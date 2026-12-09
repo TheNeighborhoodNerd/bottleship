@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "key": "listenarr",
+  "name": "Listenarr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/system/storage",
+      "lines": [
+        {
+          "main": [
+            "storage"
+          ],
+          "detail": [
+            "free"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{usedBytes|count}",
+            "max": "{totalBytes|count}"
+          },
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/download/queue",
+      "rows": "items",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "queue"
+          ],
+          "look": "number",
+          "detail": [
+            "queue_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "queue": "{count|not:0|count}",
+    "queue_label": "Downloading",
+    "storage": "Storage",
+    "free": "{freeBytes|size} free of {totalBytes|size}"
+  },
+  "actions": []
+}

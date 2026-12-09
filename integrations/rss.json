@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "key": "rss",
+  "name": "News feed (RSS or Atom)",
+  "version": "1.0.0",
+  "needs_key": false,
+  "every": 900,
+  "reads": [
+    {
+      "path": "",
+      "reader": "rss",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{title}"
+          ],
+          "main": [
+            "title"
+          ],
+          "moment": "published",
+          "look": "past"
+        }
+      ],
+      "newest_first": true,
+      "limit": 5
+    }
+  ],
+  "words": {
+    "title": "{title}"
+  },
+  "actions": []
+}

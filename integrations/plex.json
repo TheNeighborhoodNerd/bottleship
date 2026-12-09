@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "key": "plex",
+  "name": "Plex",
+  "version": "1.3.0",
+  "needs_key": true,
+  "sign_in": { "style": "header", "name": "X-Plex-Token" },
+  "reads": [
+    {
+      "path": "/status/sessions",
+      "rows": "MediaContainer.Metadata",
+      "lines": [
+        {
+          "require": ["{title|string}"],
+          "main": ["show_episode", "show", "title"],
+          "detail": ["user", "player", "progress", "paused"],
+          "admins_only": ["user", "player"],
+          "cells": [
+            { "label": "col_user", "value": "user" },
+            { "label": "col_player", "value": "player" },
+            { "label": "col_progress", "value": "progress" },
+            { "label": "col_state", "value": "state" }
+          ],
+          "picture": "/photo/:/transcode?width=96&height=144&minSize=1&upscale=1&url={thumb|artwork|encode}"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "show_episode": "{type|is:episode}{grandparentTitle} S{parentIndex|02}E{index|02}: {title|maybe}",
+    "show": "{type|is:episode}{grandparentTitle}: {title|maybe}",
+    "title": "{title|maybe}",
+    "user": "{User.title}",
+    "player": "{Player.title}",
+    "progress": "{viewOffset|percent_of:duration}%",
+    "paused": "{Player.state|is:paused}Paused",
+    "state": "{Player.state|word:state}",
+    "state_playing": "Playing",
+    "state_paused": "Paused",
+    "state_buffering": "Buffering",
+    "col_user": "User",
+    "col_player": "Player",
+    "col_progress": "Watched",
+    "col_state": "State"
+  },
+  "actions": []
+}

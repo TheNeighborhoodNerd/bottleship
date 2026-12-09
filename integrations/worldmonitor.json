@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "key": "worldmonitor",
+  "name": "World Monitor",
+  "version": "1.0.0",
+  "needs_key": false,
+  "health": {
+    "path": "/api/health?compact=1"
+  },
+  "reads": [
+    {
+      "path": "/api/health?compact=1",
+      "lines": [
+        {
+          "main": [
+            "healthy",
+            "warning",
+            "degraded",
+            "unhealthy"
+          ],
+          "detail": [
+            "verdict_label"
+          ],
+          "needed": true
+        },
+        {
+          "main": [
+            "fresh"
+          ],
+          "detail": [
+            "fresh_label"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "late"
+          ],
+          "detail": [
+            "late_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "healthy": "{status|is:HEALTHY}All data fresh",
+    "warning": "{status|is:WARNING}Some data late",
+    "degraded": "{status|is:DEGRADED}Some data missing",
+    "unhealthy": "{status|is:UNHEALTHY}Much data missing",
+    "verdict_label": "Data feeds",
+    "fresh": "{summary.ok|count} of {summary.total|count}",
+    "fresh_label": "Feeds fresh",
+    "late": "{summary.crit|not:0|count}",
+    "late_label": "Feeds stale or empty"
+  },
+  "actions": []
+}

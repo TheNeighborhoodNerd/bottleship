@@ -1,0 +1,270 @@
+//! Each person's own notifications (#323): alerts for admins (a copy of what
+//! Bottleship tells its alert places, kept whether or not any are set up),
+//! and "your access ends" for members. Plain text, newest first, kept to the
+//! newest 200 each.
+//!
+//! The SQL lives here, not in the page, which only shows what this module
+//! hands it. Every read and write is for one account, taken from the
+//! session: nobody sees or changes another person's rows.
+
+use rusqlite::{Connection, params};
+
+use crate::alerts;
+use crate::events::{Event, EventKind};
+
+/// What a person keeps: the newest of these.
+pub const KEEP: i64 = 200;
+/// Read ones older than this many days are removed by the hourly tidy-up.
+pub const READ_KEEP_DAYS: i64 = 90;
+/// A page of the list.
+pub const PER_PAGE: i64 = 50;
+/// The most characters of a title and of a body.
+pub const MAX_TITLE: usize = 200;
+pub const MAX_BODY: usize = 2_000;
+/// The kind of the "your access ends" notice (alerts use their event's key).
+pub const ACCESS_ENDS: &str = "access_ends";
+/// The kind of "an admin replied to your report" and "your report is done"
+/// (#468): the reporter's own, whatever their rank.
+pub const REPORT: &str = "report";
+/// The repeat key's prefix: the inbox judges repeats on its own rows in
+/// `alerts_sent`, so it never uses up or silences an alert place.
+const REPEAT_PREFIX: &str = "inbox:";
+/// The kind the inbox counts an app's alerts under (at most
+/// [`alerts::monitors::PER_MONITOR_HOUR`] an hour for each address).
+const APP_COUNT: &str = "inbox-app";
+
+/// One notification, as the page shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub created_at: i64,
+    pub unread: bool,
+}
+
+fn capped(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
+/// Adds one notification for `account` and trims them to [`KEEP`]: unread
+/// ones first, then the newest (so a flood of alerts pushes out read ones
+/// before an unread one), together (a savepoint, so it works inside a transaction too).
+pub fn add(
+    db: &Connection,
+    account: i64,
+    kind: &str,
+    title: &str,
+    body: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    db.execute_batch("SAVEPOINT notification_add")?;
+    let done = (|| {
+        db.execute(
+            "INSERT INTO notifications (account_id, kind, title, body, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                account,
+                capped(kind, 40),
+                capped(title, MAX_TITLE),
+                capped(body, MAX_BODY),
+                now
+            ],
+        )?;
+        db.execute(
+            "DELETE FROM notifications
+              WHERE account_id = ?1
+                AND id NOT IN (SELECT id FROM notifications WHERE account_id = ?1
+                               ORDER BY read_at IS NULL DESC, id DESC LIMIT ?2)",
+            params![account, KEEP],
+        )?;
+        Ok(())
+    })();
+    match done {
+        Ok(()) => db.execute_batch("RELEASE notification_add"),
+        Err(error) => {
+            let _ = db.execute_batch("ROLLBACK TO notification_add; RELEASE notification_add");
+            Err(error)
+        }
+    }
+}
+
+/// The admins an event is for. A Co-Admin's action on the Admin's things
+/// goes to the Admin only; an admin's sign-in from somewhere new to the
+/// Admin and that admin (found by the name the subject starts with); every
+/// other alert to every admin.
+fn recipients(db: &Connection, event: &Event) -> rusqlite::Result<Vec<i64>> {
+    let sql = match event.kind {
+        EventKind::CoAdminAction => "SELECT id FROM accounts WHERE role = 'admin' AND owner = 1",
+        EventKind::AdminSignIn => {
+            "SELECT id FROM accounts WHERE role = 'admin'
+               AND (owner = 1 OR substr(?1, 1, length(username) + 6) = username || ' from ')"
+        }
+        _ => "SELECT id FROM accounts WHERE role = 'admin'",
+    };
+    let mut statement = db.prepare(sql)?;
+    if event.kind == EventKind::AdminSignIn {
+        statement
+            .query_map([&event.subject], |row| row.get(0))?
+            .collect()
+    } else {
+        statement.query_map([], |row| row.get(0))?.collect()
+    }
+}
+
+/// Writes the admins' copy of an alert, whether or not any place takes it.
+/// Judged by its own repeat key (`inbox:<kind>` rows in `alerts_sent`, never
+/// released, so a failed send can't double it) and, for an app, its own count
+/// (never `monitors::take_hour`, which drives the places' catch-up).
+pub fn note_alert(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<()> {
+    // All or nothing: the repeat key is only used when every admin got it.
+    db.execute_batch("SAVEPOINT notification_alert")?;
+    match note_alert_inner(db, event, now) {
+        Ok(()) => db.execute_batch("RELEASE notification_alert"),
+        Err(error) => {
+            let _ = db.execute_batch("ROLLBACK TO notification_alert; RELEASE notification_alert");
+            Err(error)
+        }
+    }
+}
+
+fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<()> {
+    let admins = recipients(db, event)?;
+    if admins.is_empty() {
+        return Ok(());
+    }
+    let key = [REPEAT_PREFIX, event.kind.key()].concat();
+    if event.kind.is_app_alert() {
+        let address = event.address.as_deref().unwrap_or(&event.subject);
+        let lately: i64 = db.query_row(
+            "SELECT COUNT(*) FROM alerts_sent WHERE kind = ?1 AND subject = ?2 AND at > ?3",
+            params![APP_COUNT, address, now - 60 * 60],
+            |row| row.get(0),
+        )?;
+        if lately >= alerts::monitors::PER_MONITOR_HOUR {
+            return Ok(());
+        }
+        db.execute(
+            "INSERT INTO alerts_sent (kind, subject, at) VALUES (?1, ?2, ?3)",
+            params![APP_COUNT, address, now],
+        )?;
+    } else {
+        if alerts::repeats(db, event, &key, now)? {
+            return Ok(());
+        }
+        db.execute(
+            "DELETE FROM alerts_sent WHERE at < ?1 AND kind LIKE 'inbox%'",
+            [now - 8 * 24 * 60 * 60],
+        )?;
+        db.execute(
+            "INSERT INTO alerts_sent (kind, subject, at) VALUES (?1, ?2, ?3)",
+            params![key, alerts::repeat_key(event), now],
+        )?;
+    }
+    let (title, message) = alerts::words_for(event.kind);
+    let body = [message, "\n\n", alerts::SUBJECT_LABEL, &event.subject].concat();
+    for admin in admins {
+        add(db, admin, event.kind.key(), title, &body, now)?;
+    }
+    Ok(())
+}
+
+/// "Your access ends on <day>": one notification, written in the same
+/// transaction that marks the warning sent.
+pub fn note_access_ends(
+    db: &Connection,
+    account: i64,
+    title: &str,
+    body: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    add(db, account, ACCESS_ENDS, title, body, now)
+}
+
+/// What this person may see: their own rows, and alerts only while they are
+/// an admin (someone moved down to member keeps their access notices only).
+const VISIBLE: &str = "account_id = ?1 AND (?2 = 1 OR kind IN ('access_ends', 'report'))";
+
+/// How many of this person's notifications are unread.
+pub fn unread_count(db: &Connection, account: i64, admin: bool) -> rusqlite::Result<i64> {
+    db.query_row(
+        &format!("SELECT COUNT(*) FROM notifications WHERE {VISIBLE} AND read_at IS NULL"),
+        params![account, admin],
+        |row| row.get(0),
+    )
+}
+
+/// One page, newest first (by id, so Older never skips or repeats one): those with an id below `before` (all, when
+/// `None`), and whether older ones remain.
+pub fn page(
+    db: &Connection,
+    account: i64,
+    admin: bool,
+    before: Option<i64>,
+) -> rusqlite::Result<(Vec<Notification>, bool)> {
+    let mut statement = db.prepare(&format!(
+        "SELECT id, kind, title, body, created_at, read_at IS NULL FROM notifications
+          WHERE {VISIBLE} AND id < ?3
+          ORDER BY id DESC LIMIT ?4"
+    ))?;
+    let mut rows = statement
+        .query_map(
+            params![account, admin, before.unwrap_or(i64::MAX), PER_PAGE + 1],
+            |row| {
+                Ok(Notification {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    title: row.get(2)?,
+                    body: row.get(3)?,
+                    created_at: row.get(4)?,
+                    unread: row.get(5)?,
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = rows.len() as i64 > PER_PAGE;
+    rows.truncate(PER_PAGE as usize);
+    Ok((rows, more))
+}
+
+/// Marks the shown ones read.
+pub fn mark_read(db: &Connection, account: i64, ids: &[i64], now: i64) -> rusqlite::Result<()> {
+    let mut statement = db.prepare(
+        "UPDATE notifications SET read_at = ?3
+          WHERE id = ?1 AND account_id = ?2 AND read_at IS NULL",
+    )?;
+    for id in ids {
+        statement.execute(params![id, account, now])?;
+    }
+    Ok(())
+}
+
+/// Deletes one of this person's notifications (someone else's id changes
+/// nothing).
+pub fn delete(db: &Connection, account: i64, id: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM notifications WHERE id = ?1 AND account_id = ?2",
+        params![id, account],
+    )?;
+    Ok(())
+}
+
+/// Deletes this person's read notifications.
+pub fn delete_read(db: &Connection, account: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM notifications WHERE account_id = ?1 AND read_at IS NOT NULL",
+        [account],
+    )?;
+    Ok(())
+}
+
+/// The hourly tidy-up: read ones made more than [`READ_KEEP_DAYS`] days ago go; unread
+/// ones stay.
+pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < ?1",
+        [now - READ_KEEP_DAYS * 24 * 60 * 60],
+    )?;
+    Ok(())
+}

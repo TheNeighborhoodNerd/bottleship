@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "pride",
+  "name": "Pride",
+  "description": "A pride parade in your browser window: a big rainbow, flags and a dancing street parade by day, or a dark night club with lights and a dancing crowd.",
+  "light": {
+    "text": "#1d1033",
+    "muted": "#4a3d63",
+    "background": "#f1dcff",
+    "surface": "#ffffff",
+    "border": "#6e6287",
+    "link": "#750787",
+    "focus": "#ffd400",
+    "focus-outline": "#1d1033",
+    "problem": "#a51f14",
+    "done": "#13612f",
+    "important": "#750787",
+    "button": "#750787",
+    "button-text": "#ffffff"
+  },
+  "font": "system",
+  "corners": "round"
+}

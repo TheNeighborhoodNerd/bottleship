@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "key": "harbour",
+  "name": "Harbour",
+  "description": "Bright harbour blue and sea teal, with round corners and a friendly rounded typeface. Night-harbour colours on dark screens.",
+  "light": {
+    "text": "#0f1d2a",
+    "muted": "#435868",
+    "background": "#f2f8fb",
+    "surface": "#ffffff",
+    "border": "#6b8293",
+    "link": "#0b5c8a",
+    "focus": "#ffbf47",
+    "focus-outline": "#0b0c0c",
+    "problem": "#b42318",
+    "done": "#17703a",
+    "important": "#00706a",
+    "button": "#0b5c8a",
+    "button-text": "#ffffff"
+  },
+  "dark": {
+    "text": "#e6f2f8",
+    "muted": "#a8bfce",
+    "background": "#0b1a24",
+    "surface": "#12263a",
+    "border": "#5f7f96",
+    "link": "#72c6f2",
+    "focus": "#ffbf47",
+    "focus-outline": "#ffbf47",
+    "problem": "#ff8f86",
+    "done": "#6fdc9a",
+    "important": "#5fd6c8",
+    "button": "#72c6f2",
+    "button-text": "#0b1a24"
+  },
+  "font": "nunito",
+  "corners": "round"
+}

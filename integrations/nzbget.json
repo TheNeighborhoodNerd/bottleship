@@ -1,0 +1,166 @@
+{
+  "format": 1,
+  "key": "nzbget",
+  "name": "NZBGet",
+  "version": "1.2.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/jsonrpc",
+      "post": "{\"method\": \"status\", \"params\": []}",
+      "lines": [
+        {
+          "main": [
+            "rate"
+          ],
+          "detail": [
+            "rate_label",
+            "left",
+            "paused"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "views": {
+    "downloads": [
+      {
+        "path": "/jsonrpc",
+        "post": "{\"method\": \"status\", \"params\": []}",
+        "lines": [
+          {
+            "require": [
+              "{result.DownloadPaused|true}"
+            ],
+            "main": [
+              "queue_paused"
+            ]
+          },
+          {
+            "main": [
+              "total_label"
+            ],
+            "cells": [
+              {
+                "label": "col_down",
+                "value": "total_down"
+              },
+              {
+                "label": "col_left",
+                "value": "total_left"
+              }
+            ],
+            "total": true
+          }
+        ]
+      },
+      {
+        "path": "/jsonrpc",
+        "post": "{\"method\": \"listgroups\", \"params\": [0]}",
+        "rows": "result",
+        "lines": [
+          {
+            "require": [
+              "{NZBName|string}"
+            ],
+            "main": [
+              "nzb"
+            ],
+            "detail": [
+              "nzb_status",
+              "nzb_size"
+            ],
+            "look": "bar",
+            "bar": {
+              "value": "{DownloadedSizeMB|count}",
+              "max": "{FileSizeMB|count}"
+            },
+            "cells": [
+              {
+                "label": "col_state",
+                "value": "nzb_status"
+              },
+              {
+                "label": "col_left",
+                "value": "nzb_left"
+              },
+              {
+                "label": "col_size",
+                "value": "nzb_size"
+              }
+            ]
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "rate": "{result.DownloadRate|speed}",
+    "rate_label": "Download speed",
+    "left": "{result.RemainingSizeMB|not:0|size:mb} left",
+    "paused": "{result.DownloadPaused|true}Paused",
+    "nzb": "{NZBName}",
+    "nzb_status": "{Status|word:nzb}",
+    "nzb_size": "{FileSizeMB|size:mb}",
+    "nzb_queued": "Queued",
+    "nzb_pp-queued": "Queued",
+    "nzb_paused": "Paused",
+    "nzb_downloading": "Downloading",
+    "nzb_fetching": "Downloading",
+    "nzb_loading-pars": "Checking",
+    "nzb_verifying-sources": "Checking",
+    "nzb_verifying-repaired": "Checking",
+    "nzb_repairing": "Repairing",
+    "nzb_renaming": "Renaming",
+    "nzb_post-unpack-renaming": "Renaming",
+    "nzb_unpacking": "Unpacking",
+    "nzb_moving": "Moving",
+    "nzb_executing-script": "Running a script",
+    "nzb_pp-finished": "Finished",
+    "pause_all": "Pause downloading",
+    "pause_note": "Holds the whole queue.",
+    "resume_all": "Resume downloading",
+    "resume_note": "Lets the queue go on. Ones you paused one by one stay paused.",
+    "queue_paused": "The whole queue is paused",
+    "col_state": "State",
+    "col_down": "Down",
+    "col_left": "Left",
+    "col_size": "Size",
+    "nzb_left": "{RemainingSizeMB|not:0|size:mb}",
+    "total_label": "All",
+    "total_down": "{result.DownloadRate|speed}",
+    "total_left": "{result.RemainingSizeMB|not:0|size:mb}"
+  },
+  "actions": [
+    {
+      "id": "pause",
+      "words": "pause_all",
+      "confirm": "pause_note",
+      "method": "POST",
+      "path": "/jsonrpc",
+      "body": "{\"method\": \"pausedownload\", \"params\": []}",
+      "expect": [
+        "{result|true}"
+      ],
+      "on": "downloads"
+    },
+    {
+      "id": "resume",
+      "words": "resume_all",
+      "confirm": "resume_note",
+      "method": "POST",
+      "path": "/jsonrpc",
+      "body": "{\"method\": \"resumedownload\", \"params\": []}",
+      "expect": [
+        "{result|true}"
+      ],
+      "on": "downloads"
+    }
+  ]
+}

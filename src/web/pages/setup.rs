@@ -1,0 +1,453 @@
+//! First-run set-up: making the first admin account (roadmap step 4, f02).
+//!
+//! A fresh Bottleship has no accounts and no default password. The first visitor is
+//! sent here, and the account they make becomes the admin. Once an admin
+//! exists this page sends everyone to sign in instead, and the back end
+//! refuses to make a second "first" admin even if two people race.
+
+use axum::extract::Multipart;
+use axum::http::StatusCode;
+use axum::response::Response;
+use maud::html;
+
+use crate::auth::{
+    MAX_USERNAME_CHARS, MIN_PASSWORD_CHARS, NewAccountOutcome, PasswordRefused, UsernameRefused,
+};
+use crate::backup::BackupError;
+use crate::backup::archive::ArchiveError;
+use crate::backup::lock::{LockError, MAX_PASSPHRASE_BYTES};
+use crate::web::form::FormAnswers;
+use crate::web::pages::common::{
+    ADMIN_HOME, SETUP, SETUP_RESTORE, SIGN_IN, answer, problem_for, redirect, server_error,
+    start_session, with_cookie, with_status,
+};
+use crate::web::pages::two_factor::wait_text;
+use crate::web::text::Text;
+use crate::web::ui::{
+    FileField, InputKind, NoticeKind, Problem, TextField, Ui, file_field, notice, page,
+    problem_list, submit_button, text_field,
+};
+use crate::web::{Context, Posted, now};
+
+/// `/setup`, when a visitor opens it.
+pub async fn show(context: Context) -> Response {
+    match context.state.auth.needs_first_admin().await {
+        Err(error) => server_error(error),
+        Ok(false) => redirect(SIGN_IN),
+        Ok(true) => form(&Ui::current(), "", &[]),
+    }
+}
+
+/// `/setup`, when the form is sent.
+pub async fn submit(posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let username = answer(&answers, "username").trim().to_string();
+    let password = answer(&answers, "password");
+
+    // Every problem at once, before the slow password hashing and before
+    // the account exists.
+    let problems = form_problems(&username, password, answer(&answers, "password_again"));
+    if !problems.is_empty() {
+        return form(&Ui::current(), &username, &problems);
+    }
+
+    // A restore and the first admin never happen at once: a restore that
+    // finished meanwhile wins, and one under way is waited for (see
+    // [`restore`]).
+    let _no_restore = RESTORING.lock().await;
+    if crate::backup::restore::is_staged(context.state.db.data_dir()) {
+        return redirect(SIGN_IN);
+    }
+    let auth = &context.state.auth;
+    let created = match auth.create_first_admin(&username, password, now()).await {
+        Ok(outcome) => outcome,
+        Err(error) => return server_error(error),
+    };
+    let problem = match created {
+        NewAccountOutcome::Created(_) => return sign_in_new_admin(&context, &answers).await,
+        NewAccountOutcome::AlreadySetUp => return redirect(SIGN_IN),
+        refused => match new_account_problem(refused) {
+            Some(problem) => problem,
+            None => return redirect(SIGN_IN),
+        },
+    };
+    form(&Ui::current(), &username, &[problem])
+}
+
+/// The problem to show for an account that wasn't made, linked to the
+/// field it is about. `None` for the outcomes that aren't a problem with
+/// what was typed (made, or set-up already over). Shared with the admin's
+/// "Add a user" form.
+pub fn new_account_problem(outcome: NewAccountOutcome) -> Option<Problem> {
+    Some(match outcome {
+        NewAccountOutcome::Created(_) | NewAccountOutcome::AlreadySetUp => return None,
+        NewAccountOutcome::UsernameTaken => Problem {
+            field: "username",
+            text: Text::UsernameTaken,
+        },
+        NewAccountOutcome::UsernameRefused(refused) => Problem {
+            field: "username",
+            text: match refused {
+                UsernameRefused::Empty => Text::UsernameMissing,
+                UsernameRefused::TooLong => Text::UsernameTooLong {
+                    max: MAX_USERNAME_CHARS,
+                },
+                UsernameRefused::BadCharacters => Text::UsernameBadCharacters,
+            },
+        },
+        NewAccountOutcome::PasswordRefused(refused) => Problem {
+            field: "password",
+            text: password_problem(refused),
+        },
+        NewAccountOutcome::CoAdminByAdminOnly => Problem {
+            field: "rank",
+            text: Text::CoAdminByAdminOnly,
+        },
+    })
+}
+
+/// Every problem with a new account's form: the name, the password, and
+/// the two passwords matching. Shared with the admin's "Add a user" form.
+pub fn form_problems(username: &str, password: &str, again: &str) -> Vec<Problem> {
+    let (name_refused, password_refused) = crate::auth::new_account_problems(username, password);
+    let mut problems = Vec::new();
+    if let Some(refused) = name_refused {
+        problems.extend(new_account_problem(NewAccountOutcome::UsernameRefused(
+            refused,
+        )));
+    }
+    if let Some(refused) = password_refused {
+        problems.push(Problem {
+            field: "password",
+            text: password_problem(refused),
+        });
+    }
+    if password != again {
+        problems.push(Problem {
+            field: "password_again",
+            text: Text::PasswordsDiffer,
+        });
+    }
+    problems
+}
+
+/// The words for a new password that breaks a rule.
+pub fn password_problem(refused: PasswordRefused) -> Text {
+    match refused {
+        PasswordRefused::TooShort => Text::PasswordTooShort {
+            min: MIN_PASSWORD_CHARS,
+        },
+        PasswordRefused::TooLong => Text::PasswordTooLong,
+        PasswordRefused::SameAsUsername => Text::PasswordSameAsUsername,
+    }
+}
+
+/// The admin was just made. Signs them straight in, so there is no second
+/// screen asking for the password they typed a moment ago.
+async fn sign_in_new_admin(context: &Context, answers: &FormAnswers) -> Response {
+    use crate::auth::LoginOutcome;
+
+    let outcome = context
+        .state
+        .auth
+        .start_login(
+            answer(answers, "username"),
+            answer(answers, "password"),
+            context.from,
+            now(),
+        )
+        .await;
+    match outcome {
+        Ok(LoginOutcome::LoggedIn(done)) => {
+            match start_session(&context.state, &done, context.token.as_ref()).await {
+                Ok(cookie) => with_cookie(redirect(ADMIN_HOME), &cookie),
+                Err(error) => server_error(error),
+            }
+        }
+        // Not expected on a fresh install, but if so the account exists and
+        // the sign-in screen can take it from here.
+        Ok(
+            LoginOutcome::CodeNeeded { .. }
+            | LoginOutcome::SetUpNeeded { .. }
+            | LoginOutcome::PasskeyNeeded
+            | LoginOutcome::WrongUsernameOrPassword
+            | LoginOutcome::TooManyTries { .. }
+            | LoginOutcome::AccessEnded,
+        ) => redirect(SIGN_IN),
+        Err(error) => server_error(error),
+    }
+}
+
+fn form(ui: &Ui, username: &str, problems: &[Problem]) -> Response {
+    let main = html! {
+        (problem_list(ui, problems))
+        h1 { (ui.t(Text::SetupTitle)) }
+        p { (ui.t(Text::SetupIntro)) }
+        (notice(ui, NoticeKind::Important, Text::SetupFirstComesFirst))
+        p { (ui.t(Text::SetupSecondStepLater)) }
+        p { (ui.t(Text::SetupPlainHttp)) }
+
+        form method="post" action=(SETUP) novalidate {
+            (text_field(ui, &TextField {
+                name: "username",
+                label: Text::UsernameLabel,
+                hint: Some(Text::UsernameHintNew { max: MAX_USERNAME_CHARS }),
+                value: username,
+                problem: problem_for(problems, "username"),
+                autocomplete: "username",
+                input: InputKind::Username,
+            }))
+            (text_field(ui, &TextField {
+                name: "password",
+                label: Text::PasswordLabel,
+                hint: Some(Text::PasswordHintNew { min: MIN_PASSWORD_CHARS }),
+                value: "",
+                problem: problem_for(problems, "password"),
+                autocomplete: "new-password",
+                input: InputKind::Password,
+            }))
+            (text_field(ui, &TextField {
+                name: "password_again",
+                label: Text::PasswordAgainLabel,
+                hint: None,
+                value: "",
+                problem: problem_for(problems, "password_again"),
+                autocomplete: "new-password",
+                input: InputKind::Password,
+            }))
+            (submit_button(ui, Text::CreateAdminButton))
+        }
+
+        h2 #restore-heading { (ui.t(Text::SetupRestoreHeading)) }
+        p { (ui.t(Text::SetupRestoreIntro)) }
+        // The passphrase comes before the file, so Bottleship has it when the
+        // file starts to arrive and can check the backup as it comes in.
+        form method="post" action=(SETUP_RESTORE) enctype="multipart/form-data" novalidate {
+            (text_field(ui, &TextField {
+                name: "passphrase",
+                label: Text::RestorePassphraseLabel,
+                hint: None,
+                value: "",
+                problem: problem_for(problems, "passphrase"),
+                autocomplete: "current-password",
+                input: InputKind::Password,
+            }))
+            (file_field(ui, &FileField {
+                name: "backup",
+                label: Text::RestoreFileLabel,
+                hint: Some(Text::RestoreFileHint),
+                problem: problem_for(problems, "backup"),
+                accept: ".bottleship-backup",
+            }))
+            (submit_button(ui, Text::RestoreButton))
+        }
+    };
+    page(ui, Text::SetupTitle, !problems.is_empty(), main)
+}
+
+/// One restore at a time (they share the staging folder).
+static RESTORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// `POST /setup/restore`: a fresh Bottleship takes a backup instead of a first
+/// admin (step 14). Refused, before any of the file is read, once Bottleship has
+/// accounts. The backup is checked as it arrives and unpacked beside the
+/// data in use; once it all passed, Bottleship starts again and puts it in place
+/// (2026-11-14: no restore over a running Bottleship).
+pub async fn restore(context: Context, mut multipart: Multipart) -> Response {
+    match context.state.auth.needs_first_admin().await {
+        Err(error) => return server_error(error),
+        Ok(false) => return redirect(SIGN_IN),
+        Ok(true) => {}
+    }
+    // Wrong passphrases count against the address (5 per 15 minutes), as the
+    // file can be guessed at here with nothing else in the way.
+    match context.state.auth.restore_wait(context.from, now()).await {
+        Err(error) => return server_error(error),
+        Ok(Some(wait_seconds)) => {
+            return with_status(
+                StatusCode::TOO_MANY_REQUESTS,
+                form(
+                    &Ui::current(),
+                    "",
+                    &[Problem {
+                        field: "passphrase",
+                        text: wait_text(wait_seconds),
+                    }],
+                ),
+            );
+        }
+        Ok(None) => {}
+    }
+    let _only_one = RESTORING.lock().await;
+    let mut passphrase = String::new();
+    let staged = loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break None,
+            Err(_) => break None,
+        };
+        match field.name() {
+            Some("passphrase") => match read_small(field, MAX_PASSPHRASE_BYTES).await {
+                Some(text) => passphrase = text,
+                None => return restore_problem("passphrase", Text::BackupPassphraseTooLong),
+            },
+            Some("backup") if field.file_name().is_some_and(|name| !name.is_empty()) => {
+                if passphrase.is_empty() {
+                    return restore_problem("passphrase", Text::RestorePassphraseMissing);
+                }
+                break Some(stage_from(&context, field, std::mem::take(&mut passphrase)).await);
+            }
+            _ => {}
+        }
+    };
+    match staged {
+        None if passphrase.is_empty() => {
+            restore_problem("passphrase", Text::RestorePassphraseMissing)
+        }
+        None => restore_problem("backup", Text::RestoreFileMissing),
+        // An admin was made while the backup arrived: it isn't replaced.
+        Some(Ok(())) => match context.state.auth.needs_first_admin().await {
+            Ok(true) => {
+                context.state.backups.ask_for_restart();
+                restored()
+            }
+            other => {
+                let data_dir = context.state.db.data_dir();
+                if let Err(error) = crate::backup::restore::discard_staged(data_dir) {
+                    crate::backup::log_failure(&BackupError::Io(error));
+                }
+                match other {
+                    Err(error) => server_error(error),
+                    Ok(_) => redirect(SIGN_IN),
+                }
+            }
+        },
+        Some(Err(error)) => match restore_refusal(&error) {
+            Some((field, text)) => {
+                if matches!(
+                    error,
+                    BackupError::Lock(LockError::WrongPassphraseOrDamaged)
+                ) && let Err(error) =
+                    context.state.auth.restore_failed(context.from, now()).await
+                {
+                    return server_error(error);
+                }
+                restore_problem(field, text)
+            }
+            None => {
+                crate::backup::log_failure(&error);
+                server_error(match error {
+                    BackupError::Db(error) => crate::auth::AuthError::Db(error),
+                    BackupError::Io(error) => crate::auth::AuthError::Files(error),
+                    _ => crate::auth::AuthError::Interrupted,
+                })
+            }
+        },
+    }
+}
+
+/// A form box's text, read piece by piece; `None` if longer than `most`
+/// bytes (this form has no overall size limit, for the backup file).
+async fn read_small(mut field: axum::extract::multipart::Field<'_>, most: usize) -> Option<String> {
+    let mut bytes = Vec::new();
+    while let Ok(Some(piece)) = field.chunk().await {
+        if bytes.len() + piece.len() > most {
+            return None;
+        }
+        bytes.extend_from_slice(&piece);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Unlocks, checks and unpacks the file as it arrives, on a helper thread
+/// that reads what this side hands it.
+async fn stage_from(
+    context: &Context,
+    mut field: axum::extract::multipart::Field<'_>,
+    passphrase: String,
+) -> Result<(), BackupError> {
+    let (pieces, arriving) = tokio::sync::mpsc::channel(8);
+    let data_dir = context.state.db.data_dir().to_path_buf();
+    let hashing = context.state.backups.hashing_gate();
+    let staging = tokio::task::spawn_blocking(move || {
+        let reader = Arriving {
+            pieces: arriving,
+            piece: axum::body::Bytes::new(),
+        };
+        crate::backup::restore::stage(
+            &data_dir,
+            std::io::BufReader::new(reader),
+            &passphrase,
+            false,
+            now(),
+            &hashing,
+        )
+    });
+    while let Ok(Some(piece)) = field.chunk().await {
+        // The helper stopped early (a wrong passphrase, say): stop sending.
+        if pieces.send(piece).await.is_err() {
+            break;
+        }
+    }
+    drop(pieces);
+    staging
+        .await
+        .map_err(|_| BackupError::Interrupted)?
+        .map(|_note| ())
+}
+
+/// The arriving file, read on the helper thread. Ends when the sender is
+/// done.
+struct Arriving {
+    pieces: tokio::sync::mpsc::Receiver<axum::body::Bytes>,
+    piece: axum::body::Bytes,
+}
+
+impl std::io::Read for Arriving {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.piece.is_empty() {
+            match self.pieces.blocking_recv() {
+                Some(piece) => self.piece = piece,
+                None => return Ok(0),
+            }
+        }
+        let take = self.piece.len().min(out.len());
+        out[..take].copy_from_slice(&self.piece.split_to(take));
+        Ok(take)
+    }
+}
+
+/// What to tell the person about a backup that was refused, and which box
+/// it is about. `None` for failures that aren't about the backup.
+fn restore_refusal(error: &BackupError) -> Option<(&'static str, Text)> {
+    Some(match error {
+        BackupError::Lock(LockError::WrongPassphraseOrDamaged) => {
+            ("passphrase", Text::RestoreWrongPassphrase)
+        }
+        BackupError::Lock(LockError::NotABackup) => ("backup", Text::RestoreNotABackup),
+        BackupError::Lock(LockError::CutShort) => ("backup", Text::RestoreCutShort),
+        BackupError::Archive(error) if error.is_cut_short() => ("backup", Text::RestoreCutShort),
+        BackupError::Newer { .. } => ("backup", Text::RestoreNewer),
+        BackupError::NoSpace { .. } | BackupError::NoSpaceToUnpack { .. } => {
+            ("backup", Text::RestoreNoSpace)
+        }
+        BackupError::Archive(ArchiveError::Damaged(_) | ArchiveError::WrongContents(_))
+        | BackupError::Incomplete(_) => ("backup", Text::RestoreDamaged),
+        _ => return None,
+    })
+}
+
+fn restore_problem(field: &'static str, text: Text) -> Response {
+    form(&Ui::current(), "", &[Problem { field, text }])
+}
+
+/// Shown once a backup is staged, as Bottleship starts again with it.
+fn restored() -> Response {
+    let ui = Ui::current();
+    let main = html! {
+        h1 { (ui.t(Text::RestoringTitle)) }
+        (notice(&ui, NoticeKind::Done, Text::RestoringBody))
+        p { a href=(SIGN_IN) { (ui.t(Text::GoToSignIn)) } }
+    };
+    page(&ui, Text::RestoringTitle, false, main)
+}

@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "key": "bookshelf",
+  "name": "Bookshelf",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/calendar?start={time:-3600}&end={time:+2678400}&includeAuthor=true",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{releaseDate|moment}",
+            "{title|string}"
+          ],
+          "main": [
+            "book"
+          ],
+          "detail": [
+            "author"
+          ],
+          "moment": "releaseDate"
+        }
+      ],
+      "sort_by_moment": true
+    },
+    {
+      "path": "/api/v1/queue?pageSize=1",
+      "lines": [
+        {
+          "main": [
+            "queue"
+          ],
+          "look": "number",
+          "detail": [
+            "queue_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "book": "{title|string}",
+    "author": "{author.authorName|string}",
+    "queue": "{totalRecords|not:0|count}",
+    "queue_label": "Downloading"
+  },
+  "actions": []
+}

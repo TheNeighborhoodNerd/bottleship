@@ -1,0 +1,59 @@
+# cargo-deny: dependency checks (f62). Run with: cargo deny check
+
+[advisories]
+# Fail on any dependency with a known vulnerability or that is unmaintained.
+version = 2
+yanked = "deny"
+ignore = [
+    # The rsa crate's "Marvin" timing leak is in decrypting and signing with a private RSA key.
+    # Bottleship only verifies passkey signatures with public keys (webauthn-rs, step 39), and
+    # holds no RSA private key; there is no fixed release. Re-check when one appears.
+    { id = "RUSTSEC-2023-0071", reason = "passkeys only verify with public RSA keys; no private-key operations" },
+    # curve25519-dalek's AVX-512 backend gives wrong results for some scalar multiplications
+    # (2026-11-29). In 4.0.0 to 4.1.3, the version Ghostship's link uses (through snow), that
+    # backend is only built on nightly Rust; Bottleship and Ghostship build on the pinned stable
+    # toolchain (rust-toolchain.toml), so it is never compiled in. The fix (5.1) needs snow to move
+    # to curve25519-dalek 5; re-check when snow does.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.1.3; we build on pinned stable" },
+]
+
+[licenses]
+version = 2
+# Licences compatible with shipping Bottleship under AGPL-3.0-only.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # Zero-Clause BSD: no conditions at all. For quoted_printable, which lettre's
+    # message builder needs (2026-11-15).
+    "0BSD",
+    "AGPL-3.0-only",
+]
+# One crate, not a licence for all: cbindgen (MPL-2.0) is a build tool Extism runs to write a C
+# header while compiling (step 36). None of its code is in Bottleship. MPL-2.0 is also compatible
+# with AGPL-3.0 (its section 3.3). To be confirmed (issue #30).
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cbindgen" },
+    # Passkeys (step 39): webauthn-rs and its own parts, used unmodified (MPL-2.0 is per file:
+    # only changes to its files would have to be shared). The owner approved 2026-11-19 (issue #30).
+    { allow = ["MPL-2.0"], crate = "webauthn-rs" },
+    { allow = ["MPL-2.0"], crate = "webauthn-rs-core" },
+    { allow = ["MPL-2.0"], crate = "webauthn-rs-proto" },
+    { allow = ["MPL-2.0"], crate = "webauthn-attestation-ca" },
+    { allow = ["MPL-2.0"], crate = "crypto-glue" },
+]
+
+[bans]
+# Two versions of one library means twice the code to trust.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# Only crates.io. No dependencies pulled straight from a Git repository.
+unknown-registry = "deny"
+unknown-git = "deny"

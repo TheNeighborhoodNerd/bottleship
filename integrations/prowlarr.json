@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "key": "prowlarr",
+  "name": "Prowlarr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": { "style": "header", "name": "X-Api-Key" },
+  "reads": [
+    {
+      "path": "/api/v1/indexer",
+      "rows": "",
+      "summary": true,
+      "lines": [ { "main": ["count"], "detail": ["indexers"], "look": "number" } ]
+    },
+    {
+      "path": "/api/v1/indexerstatus",
+      "rows": "",
+      "summary": true,
+      "lines": [ { "main": ["count"], "detail": ["failing"], "look": "number" } ]
+    }
+  ],
+  "words": {
+    "count": "{count|count|grouped}",
+    "indexers": "Indexers",
+    "failing": "Failing now"
+  },
+  "actions": []
+}

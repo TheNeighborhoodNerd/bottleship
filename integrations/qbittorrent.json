@@ -1,0 +1,242 @@
+{
+  "format": 1,
+  "key": "qbittorrent",
+  "name": "qBittorrent",
+  "version": "1.3.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "form",
+    "path": "/api/v2/auth/login",
+    "sign_out": "/api/v2/auth/logout"
+  },
+  "reads": [
+    {
+      "path": "/api/v2/transfer/info",
+      "lines": [
+        {
+          "main": [
+            "down"
+          ],
+          "detail": [
+            "speed_label",
+            "up"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/torrents/info?filter=downloading",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "downloading"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/torrents/info?filter=seeding",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "seeding"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/torrents/info?filter=errored",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "errored"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/torrents/info",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "all"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "views": {
+    "downloads": [
+      {
+        "path": "/api/v2/torrents/info?sort=added_on&reverse=true&limit=50",
+        "rows": "",
+        "lines": [
+          {
+            "require": [
+              "{name|string}"
+            ],
+            "main": [
+              "torrent"
+            ],
+            "detail": [
+              "torrent_state",
+              "torrent_down",
+              "torrent_up",
+              "torrent_size"
+            ],
+            "look": "bar",
+            "bar": {
+              "value": "{completed|count}",
+              "max": "{size|count}"
+            },
+            "cells": [
+              {
+                "label": "col_state",
+                "value": "torrent_state"
+              },
+              {
+                "label": "col_down",
+                "value": "torrent_down_speed"
+              },
+              {
+                "label": "col_up",
+                "value": "torrent_up_speed"
+              },
+              {
+                "label": "col_left",
+                "value": "torrent_left"
+              },
+              {
+                "label": "col_size",
+                "value": "torrent_size"
+              }
+            ]
+          }
+        ],
+        "limit": 50
+      },
+      {
+        "path": "/api/v2/transfer/info",
+        "lines": [
+          {
+            "main": [
+              "total_label"
+            ],
+            "cells": [
+              {
+                "label": "col_down",
+                "value": "total_down"
+              },
+              {
+                "label": "col_up",
+                "value": "total_up"
+              }
+            ],
+            "total": true
+          }
+        ]
+      }
+    ]
+  },
+  "words": {
+    "count": "{count|count|grouped}",
+    "downloading": "Downloading",
+    "seeding": "Seeding",
+    "errored": "With errors",
+    "all": "Torrents in all",
+    "down": "{dl_info_speed|speed}",
+    "speed_label": "Download speed",
+    "up": "Up {up_info_speed|speed}",
+    "torrent": "{name}",
+    "torrent_state": "{state|word:state}",
+    "torrent_down": "↓ {dlspeed|speed}",
+    "torrent_up": "↑ {upspeed|speed}",
+    "torrent_size": "{size|size}",
+    "state_downloading": "Downloading",
+    "state_forceddl": "Downloading",
+    "state_stalleddl": "Waiting for peers",
+    "state_metadl": "Getting its details",
+    "state_forcedmetadl": "Getting its details",
+    "state_pauseddl": "Paused",
+    "state_stoppeddl": "Paused",
+    "state_queueddl": "Queued",
+    "state_queuedup": "Queued",
+    "state_checkingdl": "Checking",
+    "state_checkingup": "Checking",
+    "state_checkingresumedata": "Checking",
+    "state_allocating": "Making room",
+    "state_moving": "Moving",
+    "state_uploading": "Seeding",
+    "state_forcedup": "Seeding",
+    "state_stalledup": "Seeding",
+    "state_pausedup": "Finished",
+    "state_stoppedup": "Finished",
+    "state_error": "Stopped by an error",
+    "state_missingfiles": "Files missing",
+    "pause_all": "Pause everything",
+    "pause_note": "Stops every torrent, seeding ones too.",
+    "resume_all": "Resume everything",
+    "resume_note": "Starts every torrent, also ones you had paused one by one.",
+    "col_state": "State",
+    "col_down": "Down",
+    "col_up": "Up",
+    "col_left": "Left",
+    "col_size": "Size",
+    "torrent_down_speed": "{dlspeed|speed}",
+    "torrent_up_speed": "{upspeed|speed}",
+    "torrent_left": "{eta|not:8640000|duration}",
+    "total_label": "All",
+    "total_down": "{dl_info_speed|speed}",
+    "total_up": "{up_info_speed|speed}"
+  },
+  "actions": [
+    {
+      "id": "pause",
+      "words": "pause_all",
+      "confirm": "pause_note",
+      "method": "POST",
+      "path": "/api/v2/torrents/stop",
+      "or_path": "/api/v2/torrents/pause",
+      "body": "hashes=all",
+      "form": true,
+      "on": "downloads"
+    },
+    {
+      "id": "resume",
+      "words": "resume_all",
+      "confirm": "resume_note",
+      "method": "POST",
+      "path": "/api/v2/torrents/start",
+      "or_path": "/api/v2/torrents/resume",
+      "body": "hashes=all",
+      "form": true,
+      "on": "downloads"
+    }
+  ]
+}

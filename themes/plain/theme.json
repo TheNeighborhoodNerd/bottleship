@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "key": "plain",
+  "name": "Plain",
+  "description": "Plain and quiet, in the colour you choose: eight colour sets, each light or dark as you like.",
+  "light": {
+    "text": "#17161c",
+    "muted": "#484651",
+    "background": "#d9dbdd",
+    "surface": "#e6e8e9",
+    "border": "#78797a",
+    "link": "#3c4248",
+    "focus": "#ffbf47",
+    "focus-outline": "#0b0c0c",
+    "problem": "#b42318",
+    "done": "#166d38",
+    "important": "#3c4248",
+    "button": "#3c4248",
+    "button-text": "#ffffff"
+  },
+  "dark": {
+    "text": "#f1eff4",
+    "muted": "#c2c1cb",
+    "background": "#16181a",
+    "surface": "#212427",
+    "border": "#737476",
+    "link": "#c3cad1",
+    "focus": "#ffbf47",
+    "focus-outline": "#ffbf47",
+    "problem": "#ff8f86",
+    "done": "#6fdc9a",
+    "important": "#c3cad1",
+    "button": "#c3cad1",
+    "button-text": "#16181a"
+  },
+  "font": "system",
+  "corners": "round"
+}

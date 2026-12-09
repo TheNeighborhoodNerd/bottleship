@@ -1,0 +1,43 @@
+{
+ "meta": {
+  "rc": "ok"
+ },
+ "data": [
+  {
+   "mac": "02:00:00:00:00:06",
+   "hostname": "device-1",
+   "ip": "192.0.2.5",
+   "is_wired": true,
+   "sw_mac": "02:00:00:00:00:03",
+   "sw_port": 1,
+   "uptime": 220965,
+   "satisfaction": 100
+  },
+  {
+   "mac": "02:00:00:00:00:07",
+   "hostname": "device-2",
+   "ip": "192.0.2.6",
+   "is_wired": false,
+   "ap_mac": "02:00:00:00:00:05",
+   "signal": -65,
+   "essid": "HomeNet",
+   "uptime": 41836,
+   "tx_bytes-r": 1107555.4902315487,
+   "rx_bytes-r": 10859.578509406658,
+   "satisfaction": 99
+  },
+  {
+   "mac": "02:00:00:00:00:08",
+   "hostname": "device-3",
+   "ip": "192.0.2.7",
+   "is_wired": false,
+   "ap_mac": "02:00:00:00:00:04",
+   "signal": -39,
+   "essid": "HomeNet",
+   "uptime": 109210,
+   "tx_bytes-r": 70.00723589001447,
+   "rx_bytes-r": 0.0,
+   "satisfaction": 99
+  }
+ ]
+}

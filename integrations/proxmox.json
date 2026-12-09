@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "key": "proxmox",
+  "name": "Proxmox VE",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "Authorization",
+    "value": "PVEAPIToken={key}"
+  },
+  "reads": [
+    {
+      "path": "/api2/json/nodes",
+      "rows": "data",
+      "limit": 8,
+      "lines": [
+        {
+          "require": [
+            "{node}"
+          ],
+          "main": [
+            "node"
+          ],
+          "detail": [
+            "node_status"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api2/json/cluster/resources?type=vm",
+      "rows": "data",
+      "only": [
+        "{template|is:0}",
+        "{status|is:running}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "running_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api2/json/cluster/resources?type=vm",
+      "rows": "data",
+      "only": [
+        "{template|is:0}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "guests_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api2/json/cluster/resources?type=storage",
+      "rows": "data",
+      "limit": 4,
+      "lines": [
+        {
+          "require": [
+            "{maxdisk|not:0}"
+          ],
+          "main": [
+            "storage"
+          ],
+          "detail": [
+            "usage"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{disk|count}",
+            "max": "{maxdisk|count}"
+          }
+        }
+      ]
+    }
+  ],
+  "words": {
+    "node": "{node}",
+    "node_status": "{status}",
+    "count": "{count|count}",
+    "running_label": "Guests running",
+    "guests_label": "Guests in all",
+    "storage": "{storage}",
+    "usage": "{disk|size} used of {maxdisk|size}"
+  },
+  "actions": []
+}

@@ -1,0 +1,16 @@
+# cargo audit settings. Each ignored advisory says why it doesn't reach Bottleship.
+[advisories]
+ignore = [
+  # RUSTSEC-2023-0071, rsa (Marvin attack): a timing leak when a server *decrypts or signs* with
+  # an RSA private key. rsa comes in only through webauthn-rs (passkeys), which uses it to
+  # *check* signatures with the public key a passkey registered. Bottleship holds no RSA
+  # private key, so there is nothing to leak. Look again when webauthn-rs moves to rsa 0.10.0.
+  "RUSTSEC-2023-0071",
+  # RUSTSEC-2026-0620, curve25519-dalek's AVX-512 backend (wrong results in some scalar
+  # multiplications). In 4.1.3, the version Ghostship's link uses through snow, that backend is
+  # compiled only when `backend = "simd"` and rustc's channel is Nightly (see its build.rs and
+  # src/backend/mod.rs). We build on the pinned stable toolchain (rust-toolchain.toml), so it is never
+  # compiled in. Same exception, same reason, as deny.toml. The fix (5.1) needs snow to move to
+  # curve25519-dalek 5; look again when snow does.
+  "RUSTSEC-2026-0620",
+]

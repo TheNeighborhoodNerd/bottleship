@@ -1,0 +1,155 @@
+{
+  "format": 1,
+  "key": "tracearr",
+  "name": "Tracearr",
+  "version": "1.2.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/public/streams",
+      "lines": [
+        {
+          "main": [
+            "streams"
+          ],
+          "detail": [
+            "streams_label",
+            "transcodes"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/public/stats",
+      "lines": [
+        {
+          "main": [
+            "alerts"
+          ],
+          "detail": [
+            "alerts_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "views": {
+    "playing": [
+      {
+        "path": "/api/v1/public/streams",
+        "rows": "data",
+        "lines": [
+          {
+            "require": [
+              "{mediaTitle|string}"
+            ],
+            "main": [
+              "s_episode",
+              "s_track",
+              "s_title"
+            ],
+            "detail": [
+              "s_user",
+              "s_player",
+              "s_progress",
+              "s_paused"
+            ],
+            "cells": [
+              {
+                "label": "col_user",
+                "value": "s_user"
+              },
+              {
+                "label": "col_player",
+                "value": "s_player"
+              },
+              {
+                "label": "col_quality",
+                "value": "s_quality"
+              },
+              {
+                "label": "col_played",
+                "value": "s_played"
+              },
+              {
+                "label": "col_progress",
+                "value": "s_progress"
+              },
+              {
+                "label": "col_state",
+                "value": "s_state"
+              }
+            ],
+            "admins_only": [
+              "s_user",
+              "s_player"
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/api/v1/public/streams",
+        "lines": [
+          {
+            "require": [
+              "{summary.total|not:0}"
+            ],
+            "main": [
+              "total_label"
+            ],
+            "cells": [
+              {
+                "label": "col_played",
+                "value": "total_transcodes"
+              },
+              {
+                "label": "col_quality",
+                "value": "total_bitrate"
+              }
+            ],
+            "total": true
+          }
+        ]
+      }
+    ]
+  },
+  "words": {
+    "streams": "{summary.total|count}",
+    "streams_label": "Streaming now",
+    "transcodes": "{summary.transcodes|not:0|count} transcoding",
+    "alerts": "{recentViolations|not:0|count}",
+    "alerts_label": "Sharing alerts",
+    "s_episode": "{mediaType|is:episode}{showTitle} S{seasonNumber|02}E{episodeNumber|02}: {mediaTitle|maybe}",
+    "s_track": "{mediaType|is:track}{artistName}: {mediaTitle|maybe}",
+    "s_title": "{mediaTitle|maybe}",
+    "s_user": "{username}",
+    "s_player": "{player|maybe}",
+    "s_progress": "{progressMs|percent_of:durationMs}%",
+    "s_paused": "{state|is:paused}Paused",
+    "s_quality": "{resolution}",
+    "s_played": "{videoDecision|word:played}",
+    "played_directplay": "Direct play",
+    "played_copy": "Direct stream",
+    "played_transcode": "Transcode",
+    "s_state": "{state|word:state}",
+    "state_playing": "Playing",
+    "state_paused": "Paused",
+    "col_user": "User",
+    "col_player": "Player",
+    "col_quality": "Quality",
+    "col_played": "Played as",
+    "col_progress": "Watched",
+    "col_state": "State",
+    "total_label": "{summary.total|count} streaming",
+    "total_transcodes": "{summary.transcodes|not:0|count} transcoding",
+    "total_bitrate": "{summary.totalBitrate|not:—}"
+  },
+  "actions": []
+}

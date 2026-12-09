@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "key": "nextcloud-calendar",
+  "name": "Nextcloud Calendar",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "every": 300,
+  "sign_in": { "style": "basic" },
+  "reads": [
+    {
+      "path": "/?export&expand=1&start={seconds:-3600}&end={seconds:+1209600}",
+      "reader": "calendar",
+      "rows": "",
+      "lines": [
+        {
+          "require": ["{start|moment}", "{summary|string}"],
+          "main": ["event"],
+          "detail": ["place"],
+          "moment": "start",
+          "look": "day"
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "words": {
+    "event": "{summary|string}",
+    "place": "{location}"
+  },
+  "actions": []
+}

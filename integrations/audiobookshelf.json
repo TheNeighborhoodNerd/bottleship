@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "key": "audiobookshelf",
+  "name": "Audiobookshelf",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/libraries",
+      "rows": "libraries",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "libraries"
+          ],
+          "look": "number",
+          "detail": [
+            "libraries_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/users/online",
+      "rows": "openSessions",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "listening"
+          ],
+          "look": "number",
+          "detail": [
+            "listening_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "libraries": "{count|count}",
+    "listening": "{count|not:0|count}",
+    "libraries_label": "Libraries",
+    "listening_label": "Listening now"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "POST",
+      "path": "/api/users",
+      "body": "{\"username\": \"{username}\", \"password\": \"{password}\", \"type\": \"user\", \"isActive\": true}",
+      "id": "user.id",
+      "unique": {
+        "path": "/api/users",
+        "rows": "users",
+        "field": "username"
+      }
+    },
+    "remove": {
+      "method": "DELETE",
+      "path": "/api/users/{id}"
+    }
+  }
+}

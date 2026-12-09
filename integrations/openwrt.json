@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "key": "openwrt",
+  "name": "OpenWrt",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "login",
+    "path": "/ubus",
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"00000000000000000000000000000000\",\"session\",\"login\",{\"username\":\"{username}\",\"password\":\"{password}\",\"timeout\":60}]}",
+    "token": "result.1.ubus_rpc_session",
+    "into": "body"
+  },
+  "reads": [
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"luci-rpc\",\"getHostHints\",{}]}",
+      "rows": "result.1",
+      "keyed": "mac",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "devices_label"
+          ],
+          "look": "number"
+        }
+      ],
+      "devices": {
+        "mac": "mac",
+        "name": "name",
+        "ips": [
+          "ipaddrs",
+          "ip6addrs"
+        ]
+      }
+    },
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"luci-rpc\",\"getDHCPLeases\",{}]}",
+      "rows": "result.1.dhcp_leases",
+      "devices": {
+        "mac": "macaddr",
+        "name": "hostname",
+        "ips": [
+          "ipaddr"
+        ]
+      }
+    }
+  ],
+  "words": {
+    "count": "{count|count|grouped}",
+    "devices_label": "Devices on the network"
+  },
+  "actions": []
+}

@@ -1,0 +1,1977 @@
+//! Settings → Machines (step 44a): adding a machine and pairing its
+//! Ghostship, each machine's readings, graphs and containers, and removing
+//! one. Two-step admins only; adding, a new code and removing also ask
+//! "Confirm it's you". The WebSocket ends Ghostship dials are here too.
+
+use std::collections::HashMap;
+
+use axum::extract::ws::WebSocketUpgrade;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use maud::{Markup, html};
+
+use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
+use crate::machines::{self, AddRefused, Day, Machine, words};
+use crate::security;
+use crate::web::clock::Moment;
+use crate::web::confirm::Confirmed;
+use crate::web::pages::common::{
+    ADMIN_MACHINE, ADMIN_MACHINES, ADMIN_MACHINES_ACTION, ADMIN_MACHINES_ALLOW,
+    ADMIN_MACHINES_CODE, ADMIN_MACHINES_EXPECTED, ADMIN_MACHINES_LIMITS, ADMIN_MACHINES_LOGS,
+    ADMIN_MACHINES_LOGS_LINES, ADMIN_MACHINES_REMOVE, ADMIN_MACHINES_STAND_IN, ADMIN_MACHINES_UNIT,
+    ADMIN_MACHINES_WATCHER, ADMIN_SECURITY, answer, is_owner, problem_for, redirect, server_error,
+};
+use crate::web::pages::machines_shared::{
+    graph, machines_table, now_readings, range_links, recent_graphs, row_state, shown_time,
+    state_words,
+};
+use crate::web::text::Text;
+use crate::web::ui::{
+    InputKind, NoticeKind, Problem, TextField, Ui, hidden_field, notice, page, page_titled,
+    problem_list, secondary_button, submit_button, text_field,
+};
+use crate::web::{Context, Posted, now};
+use ghostship_proto::ContainerAction;
+use ghostship_proto::units::UnitAction;
+
+/// `GET /ghostship/pair` (WebSocket): pairing with a code.
+pub async fn pair(ws: WebSocketUpgrade, context: Context) -> Response {
+    let Some(keys) = context.state.auth.ghostship_keys() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    // "Try later" now if there's no place; the place itself is taken once
+    // the WebSocket is open (an upgrade that never finishes holds none).
+    let (from, at_home) = (context.from, context.at_home);
+    if !machines::handshake_place_free(from, at_home) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let db = context.state.db.clone();
+    ws.max_message_size(machines::MAX_MESSAGE)
+        .max_frame_size(machines::MAX_MESSAGE)
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024)
+        .on_upgrade(move |socket| machines::serve_pairing(socket, db, keys, from, at_home))
+}
+
+/// `GET /ghostship/connect` (WebSocket): a paired Ghostship's channel.
+pub async fn connect(ws: WebSocketUpgrade, context: Context) -> Response {
+    let Some(keys) = context.state.auth.ghostship_keys() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    // "Try later" now if there's no place; the place itself is taken once
+    // the WebSocket is open (an upgrade that never finishes holds none).
+    let (from, at_home) = (context.from, context.at_home);
+    if !machines::handshake_place_free(from, at_home) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let db = context.state.db.clone();
+    let sealer = context.state.auth.git_sealer();
+    ws.max_message_size(machines::MAX_MESSAGE)
+        .max_frame_size(machines::MAX_MESSAGE)
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024)
+        .on_upgrade(move |socket| machines::serve_session(socket, db, keys, from, at_home, sealer))
+}
+
+/// The address this request came to, as a starting point for Ghostship's.
+fn own_address(context: &Context) -> String {
+    match &context.host {
+        Some(host) => format!("{}://{host}", context.scheme.as_str()),
+        None => String::new(),
+    }
+}
+
+/// `GET /admin/machines/ship-down.html`: the "The ship is down" page as one
+/// file, for a second machine to show when this whole machine is down (see
+/// docs/TAKEOVER.md). It holds nothing private.
+pub async fn stand_in(_who: AdminSession, _context: Context) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+    use axum::response::IntoResponse;
+    (
+        [
+            (CONTENT_TYPE, words::STAND_IN_TYPE),
+            (CONTENT_DISPOSITION, words::STAND_IN_DISPOSITION),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        crate::maintenance::down_page_html(crate::maintenance::DownPage::Ship),
+    )
+        .into_response()
+}
+
+/// `GET /admin/machines`.
+pub async fn show(_who: AdminSession, context: Context) -> Response {
+    let message = match context.query.get("notice") {
+        Some("removed") => Some(Text::MachineRemovedNotice),
+        Some("owner_only") => Some(Text::MachineOwnerOnlyNotice),
+        Some("limits_all_saved") => Some(Text::MachineLimitsAllSaved),
+        Some("limits_refused") => Some(Text::MachineLimitsAllRefused),
+        _ => None,
+    };
+    let address = own_address(&context);
+    list_page(&context, message, &[], "", &address).await
+}
+
+async fn list_page(
+    context: &Context,
+    message: Option<Text>,
+    problems: &[Problem],
+    name: &str,
+    address: &str,
+) -> Response {
+    let found = context
+        .state
+        .db
+        .read(|db| {
+            let list = machines::list(db)?;
+            let mut latest = Vec::with_capacity(list.len());
+            let mut limits = Vec::with_capacity(list.len());
+            for machine in &list {
+                latest.push(machines::latest(db, &machine.id)?);
+                limits.push(machines::limits::get(db, &machine.id)?);
+            }
+            Ok::<_, rusqlite::Error>(
+                list.into_iter()
+                    .zip(latest)
+                    .zip(limits)
+                    .map(|((machine, reading), limits)| (machine, reading, limits))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await;
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    let hub = machines::Hub::new(context.state.db.clone());
+    let ui = Ui::current();
+    let view =
+        machines::table::View::from_query(|name| context.query.get(name).map(str::to_string));
+    let rows: Vec<machines::table::Row<'_>> = found
+        .iter()
+        .map(|(machine, reading, limits)| machines::table::Row {
+            machine,
+            reading: reading.as_ref(),
+            state: row_state(&hub, machine),
+            limits: *limits,
+        })
+        .collect();
+    let main = html! {
+        (problem_list(&ui, problems))
+        (crate::web::ui::page_head(&ui, words::TITLE, crate::web::ui::PageHead::lead(words::INTRO).more(words::INTRO_MORE)))
+        @if let Some(message) = message { (notice(&ui, NoticeKind::Done, message)) }
+        @if found.is_empty() {
+            // #323 (j): an empty page says what to do next.
+            div.empty-state {
+                p { strong { (words::NONE) } }
+                p { (crate::web::ui::linked(&ui, Text::MachinesNoneHow, "#add")) }
+            }
+        } @else {
+            (machines_table(&ui, rows, &view, |machine| [ADMIN_MACHINE, "?id=", machine.id.as_str()].concat(), true))
+            (limits_all_form(&ui))
+            p { a href=(ADMIN_MACHINES_STAND_IN) { (words::STAND_IN_LINK) } (' ') (words::STAND_IN_HINT) }
+        }
+        h2 #add { (words::ADD_HEADING) }
+        form method="post" action=(ADMIN_MACHINES) novalidate {
+            (text_field(&ui, &TextField {
+                name: "name",
+                label: Text::MachineNameLabel,
+                hint: Some(Text::MachineNameHint),
+                value: name,
+                problem: problem_for(problems, "name"),
+                autocomplete: "off",
+                input: InputKind::Text,
+            }))
+            (text_field(&ui, &TextField {
+                name: "address",
+                label: Text::MachineAddressLabel,
+                hint: Some(Text::MachineAddressHint),
+                value: address,
+                problem: problem_for(problems, "address"),
+                autocomplete: "off",
+                input: InputKind::Text,
+            }))
+            (submit_button(&ui, Text::MachineAddButton))
+        }
+    };
+    page(&ui, Text::AdminMachinesLink, !problems.is_empty(), main)
+}
+
+fn address_ok(address: &str) -> bool {
+    let rest = address
+        .strip_prefix("https://")
+        .or_else(|| address.strip_prefix("http://"));
+    rest.is_some_and(|rest| {
+        !rest.is_empty()
+            && rest.len() <= 200
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-:[]_/".contains(c))
+    })
+}
+
+/// `POST /admin/machines` (confirm it's you): adds a machine and shows its
+/// pairing code, once.
+pub async fn add(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let name = answer(&answers, "name").trim().to_string();
+    let address = answer(&answers, "address")
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    if !address_ok(&address) {
+        let problems = [Problem {
+            field: "address",
+            text: Text::MachineAddressBad,
+        }];
+        return list_page(&context, None, &problems, &name, &address).await;
+    }
+    let (from, at) = (context.from, now());
+    let added_name = name.clone();
+    let made = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let made = machines::add_by(&transaction, &added_name, Some(admin.account_id()), at)?;
+            if made.is_ok() {
+                record_admin_change(
+                    &transaction,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some(("", &added_name)),
+                    from,
+                )?;
+            }
+            transaction.commit()?;
+            Ok(made)
+        })
+        .await;
+    match made {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(Err(refused)) => {
+            let (field, text) = match refused {
+                AddRefused::NameMissing => ("name", Text::MachineNameMissing),
+                AddRefused::NameTooLong => ("name", Text::MachineNameTooLong),
+                AddRefused::TooMany => ("name", Text::MachineTooMany),
+            };
+            list_page(&context, None, &[Problem { field, text }], &name, &address).await
+        }
+        Ok(Ok((id, code))) => code_page(&id, &name, &address, &code.shown()),
+    }
+}
+
+fn code_page(id: &str, name: &str, address: &str, code: &str) -> Response {
+    let ui = Ui::current();
+    let main = html! {
+        h1 { (words::code_heading(name)) }
+        p { (words::CODE_INTRO) }
+        p.pairing-code { strong { (code) } }
+        h2 { (words::CODE_PODMAN) }
+        p { (words::CODE_PODMAN_SOCKET) }
+        pre.snippet { code { (words::PODMAN_SOCKET_COMMAND) } }
+        p { (words::CODE_PODMAN_FILE) }
+        pre.snippet { code { (words::podman_quadlet(address, words::IMAGE, code)) } }
+        p { (words::CODE_PODMAN_SAME_MACHINE) }
+        p { (words::CODE_PODMAN_START) }
+        pre.snippet { code { (words::PODMAN_START) } }
+        p { (words::CODE_PODMAN_LINGER) }
+        p { (words::CODE_PAIR) }
+        pre.snippet { code { (words::podman_pair_command(code)) } }
+        h2 { (words::CODE_DOCKER) }
+        pre.snippet { code { (words::snippet(address, words::IMAGE, code)) } }
+        p { (words::CODE_PAIR) }
+        pre.snippet { code { (words::pair_command(code)) } }
+        p { (words::CODE_THEN) }
+        // #444: a raced code shows as another machine's name there.
+        p { (words::CODE_CHECK) }
+        p { a href=([ADMIN_MACHINE, "?id=", id].concat()) { (words::CODE_CHECK_LINK) } }
+        p { (words::CODE_SOCKET_NOTE) }
+        p { a href=(ADMIN_MACHINES) { (words::BACK) } }
+    };
+    page_titled(&ui, words::CODE_TITLE, false, main)
+}
+
+/// Whether `account` is a Co-Admin and `id` a machine the Admin added. Its
+/// containers, logs, services and allowances are then the Admin's alone
+/// (the rank rule: #125, #211).
+async fn owners_machine_for_co_admin(
+    context: &Context,
+    account: crate::auth::AccountId,
+    id: &str,
+) -> Result<bool, crate::db::DbError> {
+    let id = id.to_string();
+    context
+        .state
+        .db
+        .read(move |db| {
+            Ok(crate::auth::co_admin_name(db, account)?.is_some()
+                && machines::made_by_owner(db, &id)? == Some(true))
+        })
+        .await
+}
+
+/// `POST /admin/machines/code` (confirm it's you): a new pairing code.
+pub async fn new_code(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    let address = answer(&answers, "address")
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    // The fallback (from the request's Host) is checked like a typed one.
+    let address = Some(address)
+        .filter(|address| address_ok(address))
+        .or_else(|| Some(own_address(&context)).filter(|address| address_ok(address)))
+        .unwrap_or_default();
+    let (from, at) = (context.from, now());
+    let id_for_page = id.clone();
+    let made = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let co_admin = crate::auth::co_admin_name(&transaction, admin.account_id())?;
+            if co_admin.is_some() && machines::made_by_owner(&transaction, &id)? == Some(true) {
+                return Ok(Err(()));
+            }
+            let name = machines::get(&transaction, &id)?.map(|m| m.name);
+            let code = machines::new_pairing_code(&transaction, &id, at)?;
+            if let Some(name) = &name {
+                // A new code lets a new Ghostship take the machine's place.
+                crate::auth::tell_admin(&transaction, admin.account_id(), at, |co_admin| {
+                    words::co_admin_new_code(co_admin, name)
+                })?;
+                record_admin_change(
+                    &transaction,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some(("", name)),
+                    from,
+                )?;
+            }
+            transaction.commit()?;
+            Ok(Ok(name.zip(code)))
+        })
+        .await;
+    match made {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(Err(())) => redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat()),
+        Ok(Ok(None)) => redirect(ADMIN_MACHINES),
+        Ok(Ok(Some((name, code)))) => code_page(&id_for_page, &name, &address, &code.shown()),
+    }
+}
+
+/// `POST /admin/machines/remove` (confirm it's you).
+pub async fn remove(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    // The rank rule (#125): a Co-Admin never removes the Admin's machine.
+    match owners_machine_for_co_admin(&context, admin.account_id(), &id).await {
+        Ok(true) => return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat()),
+        Ok(false) => {}
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    }
+    let hub = machines::Hub::new(context.state.db.clone());
+    let removed = match hub.remove(&id).await {
+        Ok(removed) => removed,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    if let Some(name) = removed {
+        let (from, at) = (context.from, now());
+        let logged = context
+            .state
+            .db
+            .call(move |db| {
+                record_admin_change(
+                    db,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some((&name, "")),
+                    from,
+                )?;
+                crate::auth::tell_admin(db, admin.account_id(), at, |co_admin| {
+                    words::co_admin_removed(co_admin, &name)
+                })?;
+                Ok(())
+            })
+            .await;
+        if let Err(error) = logged {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        }
+    }
+    redirect(&[ADMIN_MACHINES, "?notice=removed"].concat())
+}
+
+/// What Suricata saw at each open door (#75): for every watchdog warning
+/// that an app can be opened around the gate, by its subject, the port and
+/// the summary (`None`: Suricata never reported from this machine).
+fn open_doors(
+    db: &rusqlite::Connection,
+    machine: &str,
+    conditions: &[machines::conditions::Condition],
+    at: i64,
+) -> rusqlite::Result<HashMap<String, (u16, Option<security::OpenDoor>)>> {
+    let mut doors = HashMap::new();
+    let mut names = None;
+    for condition in conditions {
+        if condition.kind != machines::conditions::Kind::Container.key()
+            || !condition
+                .subject
+                .starts_with(machines::conditions::WATCHDOG)
+        {
+            continue;
+        }
+        let Some(port) = words::around_gate_port(&condition.detail) else {
+            continue;
+        };
+        // The network map's names, read once and only when needed.
+        let names = match &mut names {
+            Some(names) => names,
+            empty => empty.insert(security::names(db)?),
+        };
+        let door = security::open_door(db, machine, port, names, at)?;
+        doors.insert(condition.subject.clone(), (port, door));
+    }
+    Ok(doors)
+}
+
+/// The summary under an open door's warning: calm, and only what Suricata
+/// flagged (Bottleship keeps no record of connections).
+fn open_door(ui: &Ui, port: u16, door: Option<&security::OpenDoor>) -> Markup {
+    let link = [ADMIN_SECURITY, "?port=", &port.to_string()].concat();
+    html! {
+        div.open-door {
+            @match door {
+                None => { p.hint { (ui.t(Text::OpenDoorNotWatching)) } }
+                Some(door) if door.times == 0 => {
+                    p { (ui.t(Text::OpenDoorNothing { port })) }
+                    p.hint { (ui.t(Text::OpenDoorRuleHint)) }
+                }
+                Some(door) => {
+                    p {
+                        (ui.t(Text::OpenDoorSeen { times: door.times, port, devices: door.devices }))
+                        @if let Some(last) = door.last_at {
+                            (' ') (ui.t(Text::OpenDoorLast)) (' ')
+                            @let moment = Moment::in_zone(last, &ui.time_zone);
+                            time datetime=(moment.machine) { (moment.shown) }
+                        }
+                    }
+                    @if !door.top.is_empty() {
+                        p { (ui.t(Text::OpenDoorMostFrom)) }
+                        ul {
+                            @for device in &door.top {
+                                li {
+                                    @if let Some(name) = &device.name {
+                                        strong { (name) } (' ')
+                                    }
+                                    code { (device.ip) } (' ')
+                                    (ui.t(Text::OpenDoorAlerts { times: device.times }))
+                                }
+                            }
+                        }
+                    }
+                    p { a href=(link) { (ui.t(Text::OpenDoorLink { port })) } }
+                }
+            }
+        }
+    }
+}
+
+/// `GET /admin/machine?id=…`.
+pub async fn machine(who: AdminSession, context: Context) -> Response {
+    let id = context.query.get("id").unwrap_or("").to_string();
+    let owner = is_owner(&context, who.account_id()).await;
+    let locked = match owners_machine_for_co_admin(&context, who.account_id(), &id).await {
+        Ok(locked) => locked,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    let range = machines::range::Range::from_key(context.query.get("range").unwrap_or(""));
+    let since = now() - range.seconds();
+    let found = context
+        .state
+        .db
+        .read(move |db| {
+            let Some(machine) = machines::get(db, &id)? else {
+                return Ok(None);
+            };
+            let readings = machines::readings_thinned(db, &id, since, range.bucket())?;
+            let days = machines::days(db, &id)?;
+            let conditions = machines::conditions::list(db, &id)?;
+            // No open-door summary, and no link to the Security page, while
+            // intrusion alerts are switched off (#301).
+            let doors = if crate::features::Features::read(db)?.security {
+                open_doors(db, &id, &conditions, now())?
+            } else {
+                HashMap::new()
+            };
+            let services = machines::units::list(db, &id)?;
+            let limits = machines::limits::get(db, &id)?;
+            Ok::<_, rusqlite::Error>(Some((
+                machine, readings, days, conditions, doors, services, limits,
+            )))
+        })
+        .await;
+    let (machine, readings, days, conditions, doors, services, limits) = match found {
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        Ok(None) => {
+            let ui = Ui::current();
+            let main =
+                html! { h1 { (words::NOT_FOUND) } p { a href=(ADMIN_MACHINES) { (words::BACK) } } };
+            return page_titled(&ui, words::NOT_FOUND, false, main);
+        }
+        Ok(Some(found)) => found,
+    };
+    let hub = machines::Hub::new(context.state.db.clone());
+    let ui = Ui::current();
+    let latest = readings.last();
+    let address = own_address(&context);
+    let shown = context.query.get("answer").and_then(machines::take_answer);
+    let expected_notice = match context.query.get("expected") {
+        Some("done") => Some((true, words::HOST_EXPECTED_DONE)),
+        Some("gone") => Some((false, words::HOST_EXPECTED_GONE)),
+        Some("admin") => Some((false, words::HOST_EXPECTED_ADMIN_ONLY)),
+        _ => None,
+    };
+    let main = html! {
+        h1 { (machine.name) }
+        @if let Some((done, said)) = expected_notice {
+            p.notice.(if done { "notice-done" } else { "notice-important" }) role="status" { (said) }
+        }
+        @if let Some((ok, said)) = &shown {
+            p.notice.(if *ok { "notice-done" } else { "notice-important" }) role="status" {
+                strong.notice-label { (ui.t(if *ok { Text::NoticeDone } else { Text::NoticeImportant })) }
+                (' ')
+                (said)
+            }
+        }
+        p { (words::state_line(state_words(&hub, &machine), &shown_time(machine.last_seen))) }
+        @if !conditions.is_empty() {
+            h2 { (words::CONDITIONS_HEADING) }
+            ul.conditions {
+                @for condition in &conditions {
+                    li.notice {
+                        strong.notice-label {
+                            (if condition.level == machines::conditions::Level::Critical { words::CRITICAL } else { words::WARNING })
+                        }
+                        (' ')
+                        (condition.detail)
+                        (' ')
+                        small { (words::CONDITION_SINCE) (' ') (shown_time(Some(condition.first_seen))) }
+                        // Did anyone use the open door? (#75)
+                        @if let Some((port, door)) = (condition.kind == machines::conditions::Kind::Container.key())
+                            .then(|| doors.get(&condition.subject))
+                            .flatten()
+                        {
+                            (open_door(&ui, *port, door.as_ref()))
+                        }
+                        // Host watch (step 51c): an admin can say it's expected.
+                        @if condition.kind == "host"
+                            && machines::hostwatch::Subject::parse(&condition.subject)
+                                .is_some_and(|subject| subject.can_be_expected())
+                        {
+                            form.inline-form method="post" action=(ADMIN_MACHINES_EXPECTED) {
+                                (hidden_field("id", &machine.id))
+                                (hidden_field("subject", &condition.subject))
+                                (secondary_button(&ui, Text::MachineHostExpected, None))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        h2 { (words::DETAILS) }
+        dl {
+            dt { (words::HOSTNAME) } dd { (machine.hostname) }
+            dt { (words::SYSTEM) } dd { (words::system_line(&machine.os, &machine.arch)) }
+            dt { (words::VERSION) } dd { (machine.version) }
+            dt { (words::ALLOWED) } dd {
+                @if machine.allowed.is_empty() { (words::NOTHING_ALLOWED) } @else { (words::list(&machine.allowed)) }
+            }
+        }
+        h2 { (words::NOW_HEADING) }
+        @match latest {
+            None => p { (words::NO_READINGS) },
+            Some(reading) => (now_readings(reading)),
+        }
+        @if readings.len() > 1 || range != machines::range::Range::Day {
+            h2 { (words::range_heading(range)) }
+            (range_links(ADMIN_MACHINE, &machine.id, range))
+            @if readings.len() > 1 { (recent_graphs(&readings)) }
+        }
+        @if days.len() > 1 {
+            h2 { (words::DAYS_HEADING) }
+            (graph(words::GRAPH_CPU, &days.iter().map(|d| (d.day, d.cpu_avg)).collect::<Vec<_>>()))
+            (graph(words::GRAPH_MEMORY, &days.iter().map(|d: &Day| (d.day, d.memory_avg * 100.0)).collect::<Vec<_>>()))
+        }
+        p { (words::GRAPH_NOTE) }
+        h2 { (words::CONTAINERS) }
+        p { a href=(format!("{}?machine={}", crate::web::pages::common::ADMIN_CONTAINERS, machine.id)) { (words::MAP_MACHINE_LINK) } }
+        @if locked {
+            p.hint { (ui.t(Text::MachineOwnerOnlyHint)) }
+        }
+        (containers(&ui, &machine, locked))
+        (system_services(&ui, &machine, &services, locked))
+        @if !locked { (allow_form(&ui, &machine)) }
+        @if !locked { (limits_form(&ui, &machine, &limits, context.query.get("limits"))) }
+        @if owner { (watcher_form(&ui, &machine)) }
+        @if !locked {
+        h2 { (words::NEW_CODE_HEADING) }
+        p { (words::NEW_CODE_BODY) }
+        form method="post" action=(ADMIN_MACHINES_CODE) {
+            (hidden_field("id", &machine.id))
+            (hidden_field("address", &address))
+            (secondary_button(&ui, Text::MachineNewCodeButton, Some((Text::ForName, machine.name.as_str()))))
+        }
+        h2 { (words::REMOVE_HEADING) }
+        p { (words::REMOVE_BODY) }
+        form method="post" action=(ADMIN_MACHINES_REMOVE) {
+            (hidden_field("id", &machine.id))
+            (secondary_button(&ui, Text::MachineRemoveButton, Some((Text::ForName, machine.name.as_str()))))
+        }
+        }
+        p { a href=(ADMIN_MACHINES) { (words::BACK) } }
+    };
+    page_titled(&ui, &machine.name, false, main)
+}
+
+fn containers(ui: &Ui, machine: &Machine, locked: bool) -> Markup {
+    if !machine.allowed.iter().any(|word| word == "containers") {
+        return html! { p { (words::CONTAINERS_OFF) } };
+    }
+    if machine.containers.is_empty() {
+        return html! { p { (words::NO_CONTAINERS) } };
+    }
+    // On the Admin's machine a Co-Admin sees the list only (#211).
+    let logs_allowed = !locked && machine.allowed.iter().any(|word| word == "logs");
+    let actions: Vec<ContainerAction> = ContainerAction::ALL
+        .into_iter()
+        .filter(|action| !locked && machine.allowed.iter().any(|word| word == action.word()))
+        .collect();
+    html! {
+        div.table-wrap tabindex="0" role="region" aria-label=(words::CONTAINERS) {
+            table {
+                thead { tr {
+                    th scope="col" { (words::COL_CONTAINER) }
+                    th scope="col" { (words::COL_IMAGE) }
+                    th scope="col" { (words::COL_STATUS) }
+                    th scope="col" { (words::COL_PORTS) }
+                    @if !actions.is_empty() { th scope="col" { (words::COL_ACTIONS) } }
+                } }
+                tbody {
+                    @for container in &machine.containers {
+                        tr {
+                            th scope="row" {
+                                (container.name)
+                                @if logs_allowed && words::container_name_ok(&container.name) {
+                                    br;
+                                    a href=([ADMIN_MACHINES_LOGS, "?id=", machine.id.as_str(), "&container=", container.name.as_str()].concat()) { (words::LOGS_LINK) }
+                                }
+                            }
+                            td { (container.image) }
+                            td { (words::status_line(&container.status, container.health.as_deref())) }
+                            td { (words::list(&container.ports)) }
+                            @if !actions.is_empty() {
+                                td {
+                                    @for action in &actions {
+                                        // Start for a stopped one; stop and restart for a running one.
+                                        // Update for either.
+                                        @let fits = *action == ContainerAction::Update
+                                            || (*action == ContainerAction::Start) != (container.state == "running");
+                                        @if fits {
+                                            form.inline-form method="post" action=(ADMIN_MACHINES_ACTION) {
+                                                (hidden_field("id", &machine.id))
+                                                (hidden_field("container", &container.name))
+                                                (hidden_field("action", action.word()))
+                                                (secondary_button(ui, action_button(*action), Some((Text::ForName, container.name.as_str()))))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The machine's system services (step 49d-2): their state, and, when the
+/// machine's host allows control, buttons to start, stop or restart.
+fn system_services(
+    ui: &Ui,
+    machine: &Machine,
+    services: &[machines::units::Row],
+    locked: bool,
+) -> Markup {
+    if !machine.allowed.iter().any(|word| word == "units") {
+        return html! {
+            h2 { (words::SERVICES_HEADING) }
+            p { (words::SERVICES_OFF) }
+        };
+    }
+    let controlled = !locked && machine.allowed.iter().any(|word| word == "unit_control");
+    html! {
+        h2 { (words::SERVICES_HEADING) }
+        @if services.is_empty() {
+            p { (words::NO_SERVICES) }
+        } @else {
+            div.table-wrap tabindex="0" role="region" aria-label=(words::SERVICES_HEADING) {
+                table {
+                    thead { tr {
+                        th scope="col" { (words::COL_SERVICE) }
+                        th scope="col" { (words::COL_STATE) }
+                        th scope="col" { (words::COL_SINCE) }
+                        @if controlled { th scope="col" { (words::COL_ACTIONS) } }
+                    } }
+                    tbody {
+                        @for service in services {
+                            @let running = matches!(service.active.as_str(), "active" | "activating" | "reloading");
+                            @let there = !matches!(service.load.as_str(), "not-found" | "masked");
+                            tr {
+                                th scope="row" {
+                                    (service.name)
+                                    @if !service.description.is_empty() {
+                                        br;
+                                        small { (service.description) }
+                                    }
+                                }
+                                td { (words::unit_state(&service.load, &service.active)) }
+                                td { @if service.since > 0 { (shown_time(Some(service.since))) } }
+                                @if controlled {
+                                    td {
+                                        @if there {
+                                            @for action in UnitAction::ALL {
+                                                // Start for one that isn't running; stop and restart for one that is.
+                                                @if (action == UnitAction::Start) != running {
+                                                    form.inline-form method="post" action=(ADMIN_MACHINES_UNIT) {
+                                                        (hidden_field("id", &machine.id))
+                                                        (hidden_field("unit", &service.name))
+                                                        (hidden_field("action", action.word()))
+                                                        (secondary_button(ui, unit_button(action), Some((Text::ForName, service.name.as_str()))))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            @if !controlled && !locked {
+                p { (words::SERVICES_NOT_CONTROLLED) }
+            }
+        }
+    }
+}
+
+fn unit_button(action: UnitAction) -> Text {
+    match action {
+        UnitAction::Start => Text::MachineStartButton,
+        UnitAction::Stop => Text::MachineStopButton,
+        UnitAction::Restart => Text::MachineRestartButton,
+    }
+}
+
+fn action_button(action: ContainerAction) -> Text {
+    match action {
+        ContainerAction::Start => Text::MachineStartButton,
+        ContainerAction::Stop => Text::MachineStopButton,
+        ContainerAction::Restart => Text::MachineRestartButton,
+        ContainerAction::Update => Text::MachineUpdateButton,
+    }
+}
+
+/// "Watch Bottleship": this machine tells the owner when Bottleship stops
+/// answering (step 44f).
+fn watcher_form(ui: &Ui, machine: &Machine) -> Markup {
+    if !machine.paired {
+        return html! {};
+    }
+    let allowed = machine.allowed.iter().any(|word| word == "watch");
+    html! {
+        h2 #watcher { (words::WATCHER_HEADING) }
+        p { (words::WATCHER_INTRO) }
+        @if !allowed && !machine.watcher {
+            p { (words::WATCHER_NOT_ALLOWED) }
+        } @else {
+        p { (if machine.watcher { words::WATCHER_ON } else { words::WATCHER_OFF }) }
+        @if machine.watcher && !allowed {
+            p { (words::WATCHER_NOT_ALLOWED_NOW) }
+        }
+        form method="post" action=(ADMIN_MACHINES_WATCHER) {
+            (hidden_field("id", &machine.id))
+            (hidden_field("on", if machine.watcher { "0" } else { "1" }))
+            @if machine.watcher {
+                (secondary_button(ui, Text::MachineWatcherStop, None))
+            } @else {
+                (secondary_button(ui, Text::MachineWatcherStart, None))
+            }
+        }
+        }
+    }
+}
+
+/// `POST /admin/machines/watcher`: makes this machine the watcher (and no
+/// other), or stops it watching; tells the machines whose watching changed.
+pub async fn watcher(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    // The watcher gets the Admin's notification tokens and takes watching
+    // from the Admin's machine: the Admin's choice alone (#208).
+    if !is_owner(&context, who.account_id()).await {
+        return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
+    }
+    let id = answer(&answers, "id").to_string();
+    let on = answer(&answers, "on") == "1";
+    let (from, at) = (context.from, now());
+    let sealer = context.state.auth.git_sealer();
+    let machine = id.clone();
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            let Some(found) = machines::get(&db, &machine)? else {
+                return Ok(None);
+            };
+            // Only a machine that allows it (an older Ghostship never does).
+            if !found.paired || (on && !found.allowed.iter().any(|word| word == "watch")) {
+                return Ok(None);
+            }
+            let changed = machines::set_watcher(&db, &machine, on)?;
+            record_admin_change(
+                &db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                words::LOG_SUBJECT,
+                Some((&found.name, words::watcher_log(on))),
+                from,
+            )?;
+            // It copies the owner's notification settings to a machine.
+            crate::auth::tell_admin(&db, admin.account_id(), at, |co_admin| {
+                words::co_admin_watcher(co_admin, &found.name, on)
+            })?;
+            let mut requests = Vec::new();
+            for changed in changed {
+                let request = machines::watch_request(&db, &sealer, &changed, at)?;
+                requests.push((changed, request));
+            }
+            db.commit()?;
+            Ok(Some(requests))
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(None) => redirect(ADMIN_MACHINES),
+        Ok(Some(requests)) => {
+            let hub = machines::Hub::new(context.state.db.clone());
+            for (machine, request) in requests {
+                // Connected now: told at once; otherwise when it connects.
+                hub.send(&machine, ghostship_proto::ToGhostship::Watch(request));
+            }
+            redirect(&[ADMIN_MACHINE, "?id=", &id, "#watcher"].concat())
+        }
+    }
+}
+
+/// "Alert limits": a warning and a critical number for disk use,
+/// temperature, processor use and memory use.
+fn limits_form(
+    ui: &Ui,
+    machine: &Machine,
+    limits: &machines::limits::Limits,
+    said: Option<&str>,
+) -> Markup {
+    use machines::limits::Limits;
+    if !machine.paired {
+        return html! {};
+    }
+    let own = *limits != Limits::standard();
+    html! {
+        h2 #limits { (words::LIMITS_HEADING) }
+        p { (words::LIMITS_INTRO) }
+        @match said {
+            Some("saved") => p role="status" { (words::LIMITS_SAVED) },
+            Some("refused") => p role="alert" { (words::LIMITS_REFUSED) },
+            _ => {}
+        }
+        p { (if own { words::LIMITS_OWN } else { words::LIMITS_STANDARD }) }
+        form method="post" action=(ADMIN_MACHINES_LIMITS) {
+            (hidden_field("id", &machine.id))
+            (limits_table(limits))
+            (secondary_button(ui, Text::MachineLimitsSave, None))
+        }
+        @if own {
+            form method="post" action=(ADMIN_MACHINES_LIMITS) {
+                (hidden_field("id", &machine.id))
+                (hidden_field("reset", "1"))
+                (secondary_button(ui, Text::MachineLimitsReset, None))
+            }
+        }
+    }
+}
+
+/// The numbers of the limits form: a warning, a critical and the minutes
+/// each kind is held, for each kind.
+fn limits_table(limits: &machines::limits::Limits) -> Markup {
+    use machines::limits::Kind;
+    html! {
+        table {
+            thead {
+                tr {
+                    th scope="col" { }
+                    th scope="col" { (words::LIMITS_WARNING) }
+                    th scope="col" { (words::LIMITS_CRITICAL) }
+                    th scope="col" { (words::LIMITS_MINUTES) }
+                }
+            }
+            tbody {
+                @for kind in Kind::ALL {
+                    @let pair = limits.get(kind);
+                    tr {
+                        th scope="row" { (words::limit_label(kind)) }
+                        @for (part, value, label) in [
+                            ("warning", pair.warning, words::LIMITS_WARNING),
+                            ("critical", pair.critical, words::LIMITS_CRITICAL),
+                        ] {
+                            td {
+                                input.text-input type="number" inputmode="decimal" min="1"
+                                    max=(kind.highest()) step="any" required
+                                    name=(format!("{}_{part}", kind.key()))
+                                    value=(value)
+                                    aria-label=(words::limit_field(kind, label));
+                            }
+                        }
+                        td {
+                            @if kind == Kind::Disk {
+                                (words::LIMITS_AT_ONCE)
+                            } @else {
+                                input.text-input type="number" inputmode="numeric" min="1"
+                                    max=(Kind::MOST_MINUTES) step="1" required
+                                    name=(format!("{}_minutes", kind.key()))
+                                    value=(limits.minutes(kind))
+                                    aria-label=(words::limit_field(kind, words::LIMITS_MINUTES));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Alert limits for every machine", on the list of machines.
+fn limits_all_form(ui: &Ui) -> Markup {
+    html! {
+        h2 #limits-all { (words::LIMITS_ALL_HEADING) }
+        p { (words::LIMITS_ALL_INTRO) }
+        form method="post" action=(ADMIN_MACHINES_LIMITS) {
+            (hidden_field("all", "1"))
+            (limits_table(&machines::limits::Limits::standard()))
+            (secondary_button(ui, Text::MachineLimitsAll, None))
+        }
+    }
+}
+
+/// `POST /admin/machines/limits`: keeps this machine's alert limits (all or
+/// none), or puts the standard ones back.
+pub async fn limits(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    use machines::limits::{Kind, Pair};
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    let every = answer(&answers, "all") == "1";
+    // On the Admin's machine, the Admin's alone (#211). Every machine is
+    // the same rule, machine by machine, below.
+    if !every
+        && owners_machine_for_co_admin(&context, admin.account_id(), &id)
+            .await
+            .unwrap_or(true)
+    {
+        return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
+    }
+    let reset = answer(&answers, "reset") == "1";
+    // Read every number first: one bad one means none is kept.
+    let number = |name: &str| -> Option<f64> {
+        answer(&answers, name)
+            .trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+    };
+    let mut chosen = Vec::new();
+    if !reset {
+        for kind in Kind::ALL {
+            let pair = number(&format!("{}_warning", kind.key()))
+                .zip(number(&format!("{}_critical", kind.key())))
+                .map(|(warning, critical)| Pair { warning, critical });
+            // The minutes held: none for disk use, and a whole number for the rest.
+            let minutes = if kind == Kind::Disk {
+                Some(0)
+            } else {
+                answer(&answers, &format!("{}_minutes", kind.key()))
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|minutes| machines::limits::allowed_minutes(kind, *minutes))
+            };
+            match (pair, minutes) {
+                (Some(pair), Some(minutes)) if machines::limits::allowed(kind, pair) => {
+                    chosen.push((kind, pair, minutes));
+                }
+                _ => {
+                    let back = if every {
+                        [ADMIN_MACHINES, "?notice=limits_refused#limits-all"].concat()
+                    } else {
+                        [ADMIN_MACHINE, "?id=", &id, "&limits=refused#limits"].concat()
+                    };
+                    return redirect(&back);
+                }
+            }
+        }
+    }
+    let (from, at) = (context.from, now());
+    let machine = id.clone();
+    let account = admin.account_id();
+    // A Co-Admin can't change the Admin's own machines (#211), so for every
+    // machine those are left as they are.
+    let co_admin = context
+        .state
+        .db
+        .read(move |db| crate::auth::co_admin_name(db, account))
+        .await
+        .map(|name| name.is_some())
+        .unwrap_or(true);
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            let targets: Vec<machines::Machine> = if every {
+                machines::list(&db)?
+                    .into_iter()
+                    .filter(|m| m.paired)
+                    .filter(|m| {
+                        !(co_admin
+                            && machines::made_by_owner(&db, &m.id).ok().flatten() == Some(true))
+                    })
+                    .collect()
+            } else {
+                match machines::get(&db, &machine)? {
+                    Some(found) => vec![found],
+                    None => return Ok(false),
+                }
+            };
+            for found in &targets {
+                if reset {
+                    machines::limits::reset(&db, &found.id)?;
+                }
+                for (kind, pair, minutes) in &chosen {
+                    machines::limits::set_with(&db, &found.id, *kind, *pair, *minutes)?;
+                }
+            }
+            let subject = if every {
+                words::LIMITS_ALL_SUBJECT.to_string()
+            } else {
+                targets.first().map(|m| m.name.clone()).unwrap_or_default()
+            };
+            record_admin_change(
+                &db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                words::LOG_SUBJECT,
+                Some((
+                    &subject,
+                    if reset {
+                        words::LIMITS_RESET_LOG
+                    } else if every {
+                        words::LIMITS_ALL_LOG
+                    } else {
+                        words::LIMITS_LOG
+                    },
+                )),
+                from,
+            )?;
+            crate::auth::tell_admin(&db, admin.account_id(), at, |co_admin| {
+                words::co_admin_limits(co_admin, &subject)
+            })?;
+            db.commit()?;
+            Ok(true)
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(false) => redirect(ADMIN_MACHINES),
+        Ok(true) if every => redirect(&[ADMIN_MACHINES, "?notice=limits_all_saved"].concat()),
+        Ok(true) => redirect(&[ADMIN_MACHINE, "?id=", &id, "&limits=saved#limits"].concat()),
+    }
+}
+
+/// "What this machine allows": the list, a code from the authenticator, Save.
+fn allow_form(ui: &Ui, machine: &Machine) -> Markup {
+    if !machine.paired {
+        return html! {};
+    }
+    let unlocked = machine.unlocked_until.filter(|until| *until > now());
+    html! {
+        h2 #allow { (words::ALLOW_HEADING) }
+        p { (words::ALLOW_INTRO) }
+        @if let Some(until) = unlocked {
+            p { strong { (words::ALLOW_UNLOCKED) } (' ') (shown_time(Some(until))) }
+        }
+        form method="post" action=(ADMIN_MACHINES_ALLOW) novalidate {
+            (hidden_field("id", &machine.id))
+            fieldset {
+                legend { (words::ALLOW_HEADING) }
+                @for word in ghostship_words() {
+                    @let field = ["allow-", word].concat();
+                    div.checkbox-row {
+                        input type="checkbox" name="allow" value=(word) id=(field)
+                            checked[machine.allowed.iter().any(|allowed| allowed == word)];
+                        label for=(field) { (words::allow_word(word)) }
+                    }
+                }
+            }
+            (text_field(ui, &TextField {
+                name: "code",
+                label: Text::MachineCodeLabel,
+                hint: Some(Text::MachineCodeHint),
+                value: "",
+                problem: None,
+                autocomplete: "one-time-code",
+                input: InputKind::Digits,
+            }))
+            (submit_button(ui, Text::MachineAllowButton))
+        }
+    }
+}
+
+/// The words a Ghostship knows, in the order shown.
+fn ghostship_words() -> [&'static str; 15] {
+    [
+        "stats",
+        "temperatures",
+        "disks",
+        "gpus",
+        "drives",
+        "units",
+        "containers",
+        "start",
+        "stop",
+        "restart",
+        "logs",
+        "update",
+        "watch",
+        "devices",
+        "wake",
+    ]
+}
+
+fn back_to(id: &str, token: &str) -> Response {
+    redirect(&[ADMIN_MACHINE, "?id=", id, "&answer=", token, "#allow"].concat())
+}
+
+/// `POST /admin/machines/action`: start, stop or restart a container. The
+/// machine's Ghostship decides; its answer is shown on the machine's page.
+/// The request and its activity-log entry run in a task of their own, so a
+/// browser that leaves early can't skip the log.
+pub async fn action(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    // On the Admin's machine, the Admin's alone (#211).
+    if owners_machine_for_co_admin(&context, admin.account_id(), &id)
+        .await
+        .unwrap_or(true)
+    {
+        return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
+    }
+    let container = answer(&answers, "container").to_string();
+    let Some(action) = ContainerAction::from_word(answer(&answers, "action")) else {
+        return redirect(ADMIN_MACHINES);
+    };
+    if !words::container_name_ok(&container) {
+        return redirect(ADMIN_MACHINES);
+    }
+    // Only what the machine allows (an older Ghostship is never sent an
+    // action it doesn't know).
+    let lookup = id.clone();
+    let allows = context
+        .state
+        .db
+        .read(move |db| machines::get(db, &lookup))
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|machine| machine.allowed.iter().any(|word| word == action.word()));
+    if !allows {
+        let (ok, said) = words::answer(&machines::Answer::Refused(words::not_allowed(
+            action.word(),
+        )));
+        let token = machines::keep_answer(ok, said);
+        return redirect(&[ADMIN_MACHINE, "?id=", &id, "&answer=", &token].concat());
+    }
+    let db = context.state.db.clone();
+    let (from, machine) = (context.from, id.clone());
+    let done = tokio::spawn(async move {
+        let hub = machines::Hub::new(db.clone());
+        let came = hub.act(&machine, action, &container).await;
+        let what = words::outcome_log(&words::action_log(action.word(), &container), &came);
+        let at = now();
+        let logged = db
+            .call(move |db| {
+                let name = machines::get(db, &machine)?
+                    .map(|m| m.name)
+                    .unwrap_or_default();
+                record_admin_change(
+                    db,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some((&name, &what)),
+                    from,
+                )
+            })
+            .await;
+        if let Err(error) = logged {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        }
+        came
+    })
+    .await;
+    let came = done.unwrap_or(machines::Answer::NoAnswer);
+    let (ok, said) = words::answer(&came);
+    let token = machines::keep_answer(ok, said);
+    redirect(&[ADMIN_MACHINE, "?id=", &id, "&answer=", &token].concat())
+}
+
+/// `POST /admin/machines/unit`: start, stop or restart a system service the
+/// machine's host named (step 49d-2). Two-factor admins only; the machine
+/// must have said it allows `unit_control` (an older Ghostship, or one whose
+/// host doesn't, is never sent the request); Ghostship checks it all again.
+/// Logged like a container action, and a Co-Admin's use is told to the Admin.
+pub async fn unit_action(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    // On the Admin's machine, the Admin's alone (#211).
+    if owners_machine_for_co_admin(&context, admin.account_id(), &id)
+        .await
+        .unwrap_or(true)
+    {
+        return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
+    }
+    let unit = answer(&answers, "unit").to_string();
+    let Some(action) = UnitAction::from_word(answer(&answers, "action")) else {
+        return redirect(ADMIN_MACHINES);
+    };
+    if !ghostship_proto::units::unit_allowed(&unit) {
+        return redirect(ADMIN_MACHINES);
+    }
+    let lookup = id.clone();
+    let named = unit.clone();
+    let (allows, listed) = context
+        .state
+        .db
+        .read(move |db| {
+            let Some(machine) = machines::get(db, &lookup)? else {
+                return Ok((false, false));
+            };
+            let allows = ["units", "unit_control"]
+                .iter()
+                .all(|word| machine.allowed.iter().any(|allowed| allowed == word));
+            let listed = machines::units::list(db, &lookup)?
+                .iter()
+                .any(|row| row.name == named);
+            Ok::<_, rusqlite::Error>((allows, listed))
+        })
+        .await
+        .unwrap_or((false, false));
+    // Only a service this machine reported (Ghostship checks again).
+    if allows && !listed {
+        let (ok, said) = words::answer(&machines::Answer::Refused(words::UNIT_UNKNOWN.to_string()));
+        let token = machines::keep_answer(ok, said);
+        return redirect(&[ADMIN_MACHINE, "?id=", &id, "&answer=", &token].concat());
+    }
+    if !allows {
+        let (ok, said) = words::answer(&machines::Answer::Refused(words::not_allowed(
+            "unit_control",
+        )));
+        let token = machines::keep_answer(ok, said);
+        return redirect(&[ADMIN_MACHINE, "?id=", &id, "&answer=", &token].concat());
+    }
+    let db = context.state.db.clone();
+    let (from, machine) = (context.from, id.clone());
+    let done = tokio::spawn(async move {
+        let hub = machines::Hub::new(db.clone());
+        let came = hub.unit_act(&machine, action, &unit).await;
+        let what = words::outcome_log(&words::unit_action_log(action.word(), &unit), &came);
+        let changed = matches!(came, machines::Answer::Done(_));
+        let at = now();
+        let logged = db
+            .call(move |db| {
+                let name = machines::get(db, &machine)?
+                    .map(|m| m.name)
+                    .unwrap_or_default();
+                record_admin_change(
+                    db,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some((&name, &what)),
+                    from,
+                )?;
+                if changed {
+                    crate::auth::tell_admin(db, admin.account_id(), at, |co_admin| {
+                        words::co_admin_unit(co_admin, &name, &what)
+                    })?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = logged {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        }
+        came
+    })
+    .await;
+    let came = done.unwrap_or(machines::Answer::NoAnswer);
+    let (ok, said) = words::answer(&came);
+    let token = machines::keep_answer(ok, said);
+    redirect(&[ADMIN_MACHINE, "?id=", &id, "&answer=", &token].concat())
+}
+
+/// `POST /admin/machines/allow`: changes what a machine allows, with a code
+/// from its authenticator (or while it is unlocked). Ghostship checks both.
+pub async fn allow(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    // On the Admin's machine, the Admin's alone (#211).
+    if owners_machine_for_co_admin(&context, admin.account_id(), &id)
+        .await
+        .unwrap_or(true)
+    {
+        return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
+    }
+    let mut allowed: Vec<String> = answers
+        .all("allow")
+        .filter(|word| ghostship_words().contains(word))
+        .map(str::to_string)
+        .collect();
+    // Words this form doesn't show (sweep, or one a newer Ghostship knows)
+    // are kept as they are, never dropped by saving (review, 2026-11-19).
+    let kept = context.state.db.clone();
+    let machine_id = id.clone();
+    if let Ok(Some(found)) = kept.read(move |db| machines::get(db, &machine_id)).await {
+        for word in found.allowed {
+            if !ghostship_words().contains(&word.as_str()) && !allowed.contains(&word) {
+                allowed.push(word);
+            }
+        }
+    }
+    // Exactly six digits (spaces aside), or none: anything else is refused
+    // here rather than use up one of the machine's wrong-code tries.
+    let code: String = answer(&answers, "code")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if !code.is_empty() && !(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())) {
+        let token = machines::keep_answer(false, words::CODE_BAD.to_string());
+        return back_to(&id, &token);
+    }
+    let db = context.state.db.clone();
+    let (from, machine) = (context.from, id.clone());
+    let done = tokio::spawn(async move {
+        let hub = machines::Hub::new(db.clone());
+        let came = hub
+            .set_allowed(
+                &machine,
+                (!code.is_empty()).then_some(code.as_str()),
+                allowed.clone(),
+            )
+            .await;
+        let what = words::outcome_log(&words::list(&allowed), &came);
+        let changed = matches!(came, machines::Answer::Done(_));
+        let shown_list = words::list(&allowed);
+        let at = now();
+        let logged = db
+            .call(move |db| {
+                let name = machines::get(db, &machine)?
+                    .map(|m| m.name)
+                    .unwrap_or_default();
+                record_admin_change(
+                    db,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some((&name, &what)),
+                    from,
+                )?;
+                // A Co-Admin changing what a machine allows: the Admin is told.
+                if changed {
+                    crate::auth::tell_admin(db, admin.account_id(), at, |co_admin| {
+                        words::co_admin_allowed(co_admin, &name, &shown_list)
+                    })?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = logged {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        }
+        came
+    })
+    .await;
+    let came = done.unwrap_or(machines::Answer::NoAnswer);
+    let (ok, said) = words::answer(&came);
+    let token = machines::keep_answer(ok, said);
+    back_to(&id, &token)
+}
+
+/// The machine and container a logs page is for, checked: the machine
+/// exists and allows logs (checked here too, so an older Ghostship that
+/// doesn't know logs is never asked), and the name is a container name.
+async fn logs_target(
+    context: &Context,
+    account: crate::auth::AccountId,
+) -> Result<(Machine, String), &'static str> {
+    let id = context.query.get("id").unwrap_or("").to_string();
+    let container = context.query.get("container").unwrap_or("").to_string();
+    if !words::container_name_ok(&container) {
+        return Err(words::NOT_FOUND);
+    }
+    // Logs often hold tokens: on the Admin's machine, the Admin's (#211).
+    if owners_machine_for_co_admin(context, account, &id)
+        .await
+        .unwrap_or(true)
+    {
+        return Err(words::LOGS_OWNER_ONLY);
+    }
+    let machine = context
+        .state
+        .db
+        .read(move |db| machines::get(db, &id))
+        .await
+        .ok()
+        .flatten()
+        .ok_or(words::NOT_FOUND)?;
+    if !machine.allowed.iter().any(|word| word == "logs") {
+        return Err(words::LOGS_OFF);
+    }
+    Ok((machine, container))
+}
+
+/// The newest line's time (the machine's clock: the next request asks for
+/// lines after it).
+fn newest(lines: &[ghostship_proto::LogLine]) -> i64 {
+    lines.iter().map(|line| line.at_ns).max().unwrap_or(0)
+}
+
+/// `GET /admin/machines/logs?id=…&container=…`: a container's newest lines,
+/// asked for now and kept nowhere. Opening it goes in the activity log.
+pub async fn logs(who: TwoStepAdminSession, context: Context) -> Response {
+    let ui = Ui::current();
+    // Opened from this site or typed in, not started by another site's page.
+    if context
+        .fetch_site
+        .as_deref()
+        .is_some_and(|site| site != "same-origin" && site != "none")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let (machine, container) = match logs_target(&context, who.account_id()).await {
+        Ok(found) => found,
+        Err(why) => {
+            let main = html! { h1 { (words::LOGS_TITLE) } p { (why) } p { a href=(ADMIN_MACHINES) { (words::BACK) } } };
+            return page_titled(&ui, words::LOGS_TITLE, false, main);
+        }
+    };
+    // Plugins' explanations first, then the built-in ones (#31); the
+    // built-in ones alone if the database can't be read just now.
+    let explanations = context
+        .state
+        .db
+        .read(crate::log_help::all)
+        .await
+        .unwrap_or_else(|_| crate::log_help::built_in().to_vec());
+    let (admin, from, at) = (who.as_admin(), context.from, now());
+    let (name, what) = (machine.name.clone(), words::logs_log(&container));
+    let logged = context
+        .state
+        .db
+        .call(move |db| {
+            record_admin_change(
+                db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                words::LOG_SUBJECT,
+                Some((&name, &what)),
+                from,
+            )
+        })
+        .await;
+    if let Err(error) = logged {
+        crate::web::log_problem(&crate::auth::AuthError::Db(error));
+    }
+    let hub = machines::Hub::new(context.state.db.clone());
+    let asked = hub.logs(&machine.id, &container, 0, 200).await;
+    let back = [ADMIN_MACHINE, "?id=", machine.id.as_str()].concat();
+    let here = [
+        ADMIN_MACHINES_LOGS,
+        "?id=",
+        machine.id.as_str(),
+        "&container=",
+        container.as_str(),
+    ]
+    .concat();
+    let source = [
+        ADMIN_MACHINES_LOGS_LINES,
+        "?id=",
+        machine.id.as_str(),
+        "&container=",
+        container.as_str(),
+    ]
+    .concat();
+    let main = html! {
+        h1 { (words::logs_heading(&container, &machine.name)) }
+        p { (words::LOGS_INTRO) }
+        p { a.button href=(here) { (words::LOGS_REFRESH) } (' ') a href=(back) { (words::BACK) } }
+        @match &asked {
+            Err(answer) => {
+                p.notice.notice-important role="status" { (words::answer(answer).1) }
+            }
+            Ok(lines) => {
+                @if lines.is_empty() { p { (words::LOGS_NONE) } }
+                p.notice.notice-important #log-stopped hidden role="status" { (words::LOGS_STOPPED) }
+                ol.log-lines #log-lines data-source=(source) data-since=(newest(lines).to_string())
+                    data-help-summary=(words::LOG_HELP_SUMMARY) data-help-try=(words::LOG_HELP_TRY) {
+                    @for line in lines {
+                        li class=(["log-", words::log_level(&line.text, line.error_stream)].concat()) {
+                            span.log-time { (words::log_time(line.at_ns)) }
+                            (' ')
+                            (line.text)
+                            // What a known line means, under it (#31).
+                            @if let Some(help) = crate::log_help::explain(&explanations, &line.text) {
+                                details.log-help {
+                                    summary { (words::LOG_HELP_SUMMARY) (' ') (help.title) }
+                                    p { (help.means) }
+                                    p { strong { (words::LOG_HELP_TRY) } (' ') (help.to_try) }
+                                }
+                            }
+                        }
+                    }
+                }
+                script src=(crate::web::assets::MACHINE_LOGS_SCRIPT_PATH) defer {}
+            }
+        }
+    };
+    page_titled(
+        &ui,
+        &words::logs_heading(&container, &machine.name),
+        false,
+        main,
+    )
+}
+
+/// `GET /admin/machines/logs/lines?id=…&container=…&since=…`: new lines as
+/// JSON, for the page's script (same-site requests only). Kept nowhere.
+pub async fn log_lines(who: TwoStepAdminSession, context: Context) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+    // Only this page's own script: a request another site's page started
+    // (even a sibling subdomain's) is refused.
+    if context
+        .fetch_site
+        .as_deref()
+        .is_some_and(|site| site != "same-origin")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let since_ns: i64 = context
+        .query
+        .get("since")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    // Plugins' explanations first, then the built-in ones (#31); the
+    // built-in ones alone if the database can't be read just now.
+    let explanations = context
+        .state
+        .db
+        .read(crate::log_help::all)
+        .await
+        .unwrap_or_else(|_| crate::log_help::built_in().to_vec());
+    let body = match logs_target(&context, who.account_id()).await {
+        Err(why) => serde_json::json!({ "error": why }),
+        Ok((machine, container)) => {
+            let hub = machines::Hub::new(context.state.db.clone());
+            match hub.logs(&machine.id, &container, since_ns, 200).await {
+                Ok(lines) => {
+                    let next = newest(&lines).max(since_ns);
+                    let shown: Vec<serde_json::Value> = lines
+                        .iter()
+                        .map(|line| {
+                            let help =
+                                crate::log_help::explain(&explanations, &line.text).map(|help| {
+                                    serde_json::json!({
+                                        "title": help.title,
+                                        "means": help.means,
+                                        "try": help.to_try,
+                                    })
+                                });
+                            serde_json::json!({
+                                "time": words::log_time(line.at_ns),
+                                "level": words::log_level(&line.text, line.error_stream),
+                                "text": line.text,
+                                "help": help,
+                            })
+                        })
+                        .collect();
+                    // As text: a number this big loses digits in JavaScript.
+                    serde_json::json!({ "lines": shown, "since": next.to_string() })
+                }
+                Err(answer) => serde_json::json!({ "error": words::answer(&answer).1 }),
+            }
+        }
+    };
+    (
+        [
+            (CONTENT_TYPE, "application/json"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// `POST /admin/machines/expected` (step 51c): marks a host watch finding
+/// the machine has now as expected. Only the Admin may for the container
+/// socket or privileged mode; a Co-Admin's is told to the owner.
+pub async fn expected(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    let subject: String = answer(&answers, "subject").chars().take(100).collect();
+    let (from, at) = (context.from, now());
+    let machine = id.clone();
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            let Some(found) = machines::get(&db, &machine)? else {
+                return Ok(None);
+            };
+            let co_admin = crate::auth::co_admin_name(&db, admin.account_id())?;
+            let marked = machines::hostwatch::mark_expected(
+                &db,
+                &machine,
+                &subject,
+                admin.account_id().get(),
+                co_admin.is_none(),
+                at,
+            )?;
+            if marked.is_ok() {
+                record_admin_change(
+                    &db,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    words::LOG_SUBJECT,
+                    Some((&found.name, &words::expected_log(&subject))),
+                    from,
+                )?;
+                crate::auth::tell_admin(&db, admin.account_id(), at, |co_admin| {
+                    words::co_admin_expected(co_admin, &found.name, &subject)
+                })?;
+            }
+            db.commit()?;
+            Ok(Some(marked))
+        })
+        .await;
+    let back =
+        |result: &str| redirect(&[ADMIN_MACHINE, "?id=", &id, "&expected=", result].concat());
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(None) => redirect(ADMIN_MACHINES),
+        Ok(Some(Ok(_))) => back("done"),
+        Ok(Some(Err(machines::hostwatch::NotExpected::NotFound))) => back("gone"),
+        Ok(Some(Err(machines::hostwatch::NotExpected::AdminOnly))) => back("admin"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machines::Reading;
+
+    #[test]
+    fn the_limits_form_shows_every_limit_and_offers_the_standard_ones_back_only_when_changed() {
+        use crate::machines::limits::{Kind, Limits, Pair};
+        let ui = Ui::current();
+        let machine = machine_allowing(&[]);
+        let standard = Limits::standard();
+        let page = limits_form(&ui, &machine, &standard, None).into_string();
+        for kind in Kind::ALL {
+            assert!(page.contains(words::limit_label(kind)));
+            assert!(page.contains(&format!("name=\"{}_warning\"", kind.key())));
+            assert!(page.contains(&format!("name=\"{}_critical\"", kind.key())));
+        }
+        assert!(page.contains(words::LIMITS_STANDARD));
+        assert!(!page.contains("name=\"reset\""));
+        let mut own = standard;
+        own.disk = Pair {
+            warning: 70.0,
+            critical: 80.0,
+        };
+        let page = limits_form(&ui, &machine, &own, Some("saved")).into_string();
+        assert!(page.contains("value=\"70\"") && page.contains("value=\"80\""));
+        assert!(page.contains("name=\"reset\""));
+        assert!(page.contains(words::LIMITS_SAVED));
+        let page = limits_form(&ui, &machine, &own, Some("refused")).into_string();
+        assert!(page.contains(words::LIMITS_REFUSED));
+    }
+
+    #[test]
+    fn the_day_graphs_show_swap_network_and_disk_speed_only_when_reported() {
+        let reading = |at, receive| Reading {
+            at,
+            cpu: 1.0,
+            memory_used: 1,
+            memory_total: 2,
+            load1: 0.0,
+            uptime: 1,
+            disks: Vec::new(),
+            temperatures: Vec::new(),
+            gpus: Vec::new(),
+            drives: Vec::new(),
+            swap_used: 1,
+            swap_total: 4,
+            container_usage: Vec::new(),
+            cpu_cores: Vec::new(),
+            fans: Vec::new(),
+            batteries: Vec::new(),
+            pools: Vec::new(),
+            checks: Vec::new(),
+            updates: None,
+            network: vec![ghostship_proto::NetworkRate {
+                name: "eth0".into(),
+                receive,
+                send: 10,
+            }],
+            disk_io: Vec::new(),
+        };
+        let page = recent_graphs(&[reading(1, 1000), reading(2, 5 << 20)]).into_string();
+        for title in [
+            words::GRAPH_CPU,
+            words::GRAPH_SWAP,
+            words::GRAPH_NETWORK_DOWN,
+            words::GRAPH_NETWORK_UP,
+        ] {
+            assert!(page.contains(title), "{title}");
+        }
+        assert!(page.contains(&words::speed(5 << 20)));
+        assert!(!page.contains(words::GRAPH_DISK_READ));
+        let older = Reading {
+            swap_total: 0,
+            network: Vec::new(),
+            ..reading(1, 0)
+        };
+        let page = recent_graphs(&[older.clone(), older]).into_string();
+        assert!(!page.contains(words::GRAPH_SWAP) && !page.contains(words::GRAPH_NETWORK_DOWN));
+    }
+
+    #[test]
+    fn a_graphics_card_gets_a_row_with_a_memory_meter() {
+        let reading = Reading {
+            at: 1,
+            cpu: 0.0,
+            memory_used: 0,
+            memory_total: 0,
+            load1: 0.0,
+            uptime: 0,
+            disks: Vec::new(),
+            temperatures: Vec::new(),
+            gpus: vec![ghostship_proto::Gpu {
+                name: "quadro".into(),
+                temperature: Some(43.0),
+                busy_percent: Some(0.0),
+                memory_used: Some(1069 << 20),
+                memory_total: Some(8192 << 20),
+                power_watts: Some(12.32),
+            }],
+            drives: vec![ghostship_proto::Drive {
+                device: "/dev/nvme0".into(),
+                model: "samsung".into(),
+                passed: Some(true),
+                temperature: Some(41.0),
+                wear_percent: Some(7),
+                ..Default::default()
+            }],
+            swap_used: 512 << 20,
+            swap_total: 2048 << 20,
+            network: vec![ghostship_proto::NetworkRate {
+                name: "eth0".into(),
+                receive: 2 << 20,
+                send: 30 << 10,
+            }],
+            disk_io: vec![ghostship_proto::DiskRate {
+                name: "sda".into(),
+                read: 5 << 20,
+                write: 1 << 20,
+            }],
+            container_usage: vec![ghostship_proto::ContainerUsage {
+                name: "jellyfin".into(),
+                cpu_percent: 12.4,
+                memory_used: 300 << 20,
+                memory_limit: 0,
+                receive: 1024,
+                send: 2048,
+            }],
+            cpu_cores: vec![12.0, 80.0],
+            fans: vec![ghostship_proto::Fan {
+                name: "fan1".into(),
+                rpm: 1200,
+            }],
+            batteries: vec![ghostship_proto::Battery {
+                name: "bat0".into(),
+                percent: 81.0,
+                state: "charging".into(),
+            }],
+            pools: vec![ghostship_proto::Pool {
+                name: "tank".into(),
+                kind: "zfs".into(),
+                health: "degraded".into(),
+                used: 0,
+                total: 0,
+                errors: 0,
+            }],
+            checks: vec![ghostship_proto::Check {
+                name: "web".into(),
+                kind: "http".into(),
+                ok: false,
+                millis: 12,
+                detail: "refused".into(),
+                failures: 4,
+            }],
+            updates: Some(ghostship_proto::Updates {
+                count: 12,
+                security: 3,
+            }),
+        };
+        let page = now_readings(&reading).into_string();
+        assert!(page.contains(&words::pool_line(&reading.pools[0])));
+        assert!(page.contains(&words::check_line(&reading.checks[0])));
+        let waiting = ghostship_proto::Updates {
+            count: 12,
+            security: 3,
+        };
+        assert!(page.contains(&words::updates_line(waiting)));
+        assert!(page.contains(&words::cores_line(&[12.0, 80.0])));
+        assert!(page.contains(&words::fan_line(1200)));
+        assert!(page.contains(&words::battery_line(81.0, "charging")));
+        assert!(page.contains(&words::used_of(512 << 20, 2048 << 20)));
+        assert!(
+            page.contains(&words::network_line(2 << 20, 30 << 10)),
+            "{page}"
+        );
+        assert!(page.contains(&words::disk_io_line(5 << 20, 1 << 20)));
+        assert!(
+            page.contains("jellyfin")
+                && page.contains(&words::container_usage_line(&reading.container_usage[0]))
+        );
+        assert!(page.contains("quadro"));
+        assert!(page.contains(&words::gpu_line(Some(43.0), Some(0.0), Some(12.32))));
+        assert!(page.contains(words::DRIVES));
+        let drive = &reading.drives[0];
+        let line = words::labelled(&words::drive_name(drive), &words::drive_line(drive));
+        assert!(page.contains(&line), "{page}");
+        assert!(crate::machines::drive_trouble(drive).is_none() && drive.passed == Some(true));
+        assert!(page.contains("<meter"));
+        let none = Reading {
+            gpus: Vec::new(),
+            ..reading
+        };
+        assert!(!now_readings(&none).into_string().contains("quadro"));
+    }
+
+    fn machine_allowing(words: &[&str]) -> Machine {
+        Machine {
+            id: "m1".into(),
+            name: "media".into(),
+            paired: true,
+            hostname: "media".into(),
+            version: "1".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            allowed: words.iter().map(|w| (*w).to_string()).collect(),
+            made_at: 0,
+            paired_at: Some(0),
+            last_seen: Some(0),
+            containers: Vec::new(),
+            containers_at: None,
+            unlocked_until: None,
+            watcher: false,
+        }
+    }
+
+    fn service(name: &str, active: &str) -> machines::units::Row {
+        machines::units::Row {
+            name: name.into(),
+            description: "media".into(),
+            load: "loaded".into(),
+            active: active.into(),
+            sub: "x".into(),
+            since: 100,
+        }
+    }
+
+    #[test]
+    fn system_services_show_state_and_buttons_only_with_control() {
+        let ui = Ui::current();
+        let rows = [
+            service("jellyfin.service", "active"),
+            service("caddy.service", "failed"),
+        ];
+        // Not allowed: only the explanation.
+        let off = system_services(&ui, &machine_allowing(&["stats"]), &rows, false).into_string();
+        assert!(
+            off.contains(&html! { (words::SERVICES_OFF) }.into_string())
+                && !off.contains("jellyfin.service")
+        );
+        // Read only: states, no buttons, and why.
+        let read = system_services(&ui, &machine_allowing(&["units"]), &rows, false).into_string();
+        assert!(read.contains("jellyfin.service") && read.contains("running"));
+        assert!(read.contains("failed"));
+        assert!(!read.contains(ADMIN_MACHINES_UNIT));
+        assert!(read.contains("unit_control"));
+        // With control: stop and restart for the running one, start for the failed one.
+        let both = system_services(
+            &ui,
+            &machine_allowing(&["units", "unit_control"]),
+            &rows,
+            false,
+        )
+        .into_string();
+        assert_eq!(both.matches(ADMIN_MACHINES_UNIT).count(), 3);
+        assert!(both.contains(r#"value="stop""#) && both.contains(r#"value="start""#));
+        assert!(!both.contains(r#"value="update""#));
+    }
+}

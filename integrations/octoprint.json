@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "key": "octoprint",
+  "name": "OctoPrint",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/job",
+      "lines": [
+        {
+          "main": [
+            "printing",
+            "ready",
+            "offline",
+            "paused",
+            "state_other"
+          ],
+          "needed": true
+        },
+        {
+          "require": [
+            "{state|is:Printing}",
+            "{progress.completion|round}"
+          ],
+          "main": [
+            "file",
+            "print_word"
+          ],
+          "detail": [
+            "left"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{progress.completion|round}",
+            "max": "100"
+          }
+        },
+        {
+          "require": [
+            "{state|is:Paused}",
+            "{progress.completion|round}"
+          ],
+          "main": [
+            "file",
+            "print_word"
+          ],
+          "detail": [
+            "left"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{progress.completion|round}",
+            "max": "100"
+          }
+        }
+      ]
+    }
+  ],
+  "words": {
+    "printing": "{state|is:Printing}Printing",
+    "ready": "{state|is:Operational}Ready",
+    "offline": "{state|is:Offline}Offline",
+    "paused": "{state|is:Paused}Paused",
+    "state_other": "{state}",
+    "file": "{job.file.display}",
+    "print_word": "Print",
+    "left": "{progress.printTimeLeft|duration} left"
+  },
+  "actions": []
+}

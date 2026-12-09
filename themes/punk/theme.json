@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "punk",
+  "name": "Punk",
+  "description": "DIY punk for a basement show: a block wall of photocopied flyers, stickers and a sprayed stencil under a swinging bare bulb. Hot pink on black, or six other loud colours.",
+  "light": {
+    "text": "#f2f0ea",
+    "muted": "#cdc6c9",
+    "background": "#141214",
+    "surface": "#211d20",
+    "border": "#ff8cc6",
+    "link": "#ff8cc6",
+    "focus": "#ffd60a",
+    "focus-outline": "#000000",
+    "problem": "#ff8f86",
+    "done": "#7ee2a0",
+    "important": "#ffd60a",
+    "button": "#ff2e93",
+    "button-text": "#000000"
+  },
+  "font": "system",
+  "corners": "square"
+}

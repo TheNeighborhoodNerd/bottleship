@@ -1,0 +1,657 @@
+//! The containers on this machine, from the Docker or Podman API (only with
+//! `containers` allowed). Step 44a only lists them.
+
+use bollard::Docker;
+use bollard::query_parameters::ListContainersOptionsBuilder;
+use ghostship_proto::Container;
+
+/// The most containers reported.
+const MAX_CONTAINERS: usize = 200;
+
+pub fn connect(socket: &str) -> Result<Docker, String> {
+    Docker::connect_with_unix(socket, 120, bollard::API_DEFAULT_VERSION)
+        .map_err(|error| format!("can't use the container socket {socket}: {error}"))
+}
+
+/// The health a status line ends with: "(healthy)", "(unhealthy)",
+/// "(health: starting)".
+pub fn health_in_status(status: &str) -> Option<String> {
+    let status = status.trim_end();
+    if status.ends_with("(unhealthy)") {
+        Some("unhealthy".to_string())
+    } else if status.ends_with("(healthy)") {
+        Some("healthy".to_string())
+    } else if status.ends_with("(health: starting)") {
+        Some("starting".to_string())
+    } else {
+        None
+    }
+}
+
+pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
+    let options = ListContainersOptionsBuilder::default().all(true).build();
+    let found = docker
+        .list_containers(Some(options))
+        .await
+        .map_err(|error| format!("the container list couldn't be read: {error}"))?;
+    let mut containers: Vec<Container> = found
+        .into_iter()
+        .take(MAX_CONTAINERS)
+        .map(|summary| {
+            let name = summary
+                .names
+                .and_then(|names| names.into_iter().next())
+                .map(|name| name.trim_start_matches('/').to_string())
+                .unwrap_or_default();
+            let mut ports: Vec<String> = summary
+                .ports
+                .unwrap_or_default()
+                .into_iter()
+                .map(|port| {
+                    let kind = port
+                        .typ
+                        .map(|t| t.to_string())
+                        .unwrap_or_else(|| "tcp".into());
+                    // Podman may leave the address out of a port published on
+                    // every address: shown as ":8080->80/tcp", never dropped.
+                    match (port.ip.or(Some(String::new())), port.public_port) {
+                        (Some(ip), Some(public)) => {
+                            format!("{ip}:{public}->{}/{kind}", port.private_port)
+                        }
+                        _ => format!("{}/{kind}", port.private_port),
+                    }
+                })
+                .collect();
+            ports.sort();
+            ports.dedup();
+            Container {
+                name,
+                image: summary.image.unwrap_or_default(),
+                state: summary.state.map(|s| s.to_string()).unwrap_or_default(),
+                status: summary.status.clone().unwrap_or_default(),
+                // Older engines leave the field out and say it in the
+                // status ("Up 2 minutes (unhealthy)").
+                health: summary
+                    .health
+                    .and_then(|health| health.status)
+                    .map(|status| status.to_string())
+                    .filter(|status| !status.is_empty() && status != "none")
+                    .or_else(|| health_in_status(summary.status.as_deref().unwrap_or_default())),
+                ports,
+            }
+        })
+        .collect();
+    containers.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(containers)
+}
+
+/// What Ghostship needs to know about a container before acting on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub id: String,
+    pub name: String,
+    /// The image as the container names it, and every name and digest the
+    /// image itself goes by (an image used by its id still has its names).
+    pub images: Vec<String>,
+    pub labels: std::collections::HashMap<String, String>,
+}
+
+/// Images Bottleship can never stop or restart (step 44): Ghostship,
+/// Bottleship (also built from source as `siab`) and Caddy. Names that start
+/// with one of these count too (caddy-cloudflare, caddy-docker-proxy,
+/// bottleship-bottleship from a compose build): protecting too much is the
+/// safe side.
+pub const PROTECTED_IMAGES: [&str; 4] = ["ghostship", "bottleship", "caddy", "siab"];
+
+/// `registry/owner/name:tag@sha256:…` → `name`.
+pub fn image_name(image: &str) -> &str {
+    let without_digest = image.split('@').next().unwrap_or(image);
+    let last = without_digest.rsplit('/').next().unwrap_or(without_digest);
+    last.split(':').next().unwrap_or(last)
+}
+
+fn is_protected_image(image: &str) -> bool {
+    let name = image_name(image).to_ascii_lowercase();
+    PROTECTED_IMAGES.iter().any(|protected| {
+        name == *protected
+            || name.starts_with(&[protected, "-"].concat())
+            || name.starts_with(&[protected, "_"].concat())
+    })
+}
+
+/// Whether a container is in the protected set: Ghostship's own container,
+/// Bottleship, Caddy (by image), or labelled `ghostship.protected` with any
+/// value but "false".
+pub fn is_protected(target: &Target, own_id: &str) -> bool {
+    let own = own_id.len() >= 12 && target.id.starts_with(own_id);
+    let protected_image = target.images.iter().any(|image| is_protected_image(image));
+    let labelled = target
+        .labels
+        .get("ghostship.protected")
+        .is_some_and(|value| !value.trim().eq_ignore_ascii_case("false"));
+    own || protected_image || labelled
+}
+
+/// Whether systemd runs the container (a quadlet): its actions go through
+/// systemd (`crate::systemd`), never the container API, which would fight
+/// it.
+pub fn is_quadlet(target: &Target) -> bool {
+    target.labels.contains_key("PODMAN_SYSTEMD_UNIT")
+}
+
+/// Why `action` may not be done to `target`, or `None` if it may. (A
+/// quadlet's unit is checked separately, in `crate::systemd::unit_for`.) Checked by
+/// Ghostship itself, whatever Bottleship asked: the machine's allow list,
+/// the protected set (Ghostship's own container, Bottleship, Caddy, and
+/// anything labelled `ghostship.protected` with any value but "false"),
+/// quadlets (run by systemd), and the container's `ghostship.deny` label.
+pub fn refusal(
+    target: &Target,
+    action: ghostship_proto::ContainerAction,
+    allowed: &[String],
+    own_id: &str,
+) -> Option<String> {
+    let word = action.word();
+    if !allowed.iter().any(|allowed| allowed == word) {
+        return Some(format!("this machine doesn't allow \"{word}\""));
+    }
+    if is_protected(target, own_id) {
+        return Some(format!(
+            "{} is protected: Bottleship can't {word} it",
+            target.name
+        ));
+    }
+    let denied = target.labels.get("ghostship.deny").is_some_and(|words| {
+        words
+            .split(',')
+            .any(|denied| denied.trim().eq_ignore_ascii_case(word))
+    });
+    if denied {
+        return Some(format!(
+            "{}'s label ghostship.deny refuses \"{word}\"",
+            target.name
+        ));
+    }
+    None
+}
+
+/// Docker's own rule for a container name: a letter or digit first, then
+/// letters, digits, `_ . -`.
+pub fn name_ok(name: &str) -> bool {
+    name.len() <= 128
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
+/// The container by name, as it is now.
+pub async fn find(docker: &Docker, name: &str) -> Result<Target, String> {
+    if !name_ok(name) {
+        return Err("that isn't a container name".to_string());
+    }
+    let found = docker
+        .inspect_container(name, None)
+        .await
+        .map_err(|_| format!("there is no container called {name}"))?;
+    // The engine also answers to an id's first letters: only this very name.
+    if found.name.as_deref().map(|n| n.trim_start_matches('/')) != Some(name) {
+        return Err(format!("there is no container called {name}"));
+    }
+    let config = found.config.unwrap_or_default();
+    let mut images = vec![config.image.unwrap_or_default()];
+    // The names the image itself goes by (it may be used by its id).
+    if let Some(image_id) = found.image.as_deref().filter(|id| !id.is_empty())
+        && let Ok(inspected) = docker.inspect_image(image_id).await
+    {
+        images.extend(inspected.repo_tags.unwrap_or_default());
+        images.extend(inspected.repo_digests.unwrap_or_default());
+    }
+    Ok(Target {
+        id: found.id.unwrap_or_default(),
+        name: found
+            .name
+            .map(|n| n.trim_start_matches('/').to_string())
+            .unwrap_or_else(|| name.to_string()),
+        images,
+        labels: config.labels.unwrap_or_default(),
+    })
+}
+
+/// Does it. By the container's id, so the one checked is the one acted on.
+pub async fn perform(
+    docker: &Docker,
+    target: &Target,
+    action: ghostship_proto::ContainerAction,
+) -> Result<(), String> {
+    use ghostship_proto::ContainerAction;
+    let done = match action {
+        ContainerAction::Start => docker.start_container(&target.id, None).await,
+        ContainerAction::Stop => docker.stop_container(&target.id, None).await,
+        ContainerAction::Restart => docker.restart_container(&target.id, None).await,
+        // Updates go through `crate::update`, beside the loop.
+        ContainerAction::Update => {
+            return Err("an update isn't a quick action".to_string());
+        }
+    };
+    done.map_err(|error| match error {
+        bollard::errors::Error::RequestTimeoutError => {
+            "Docker didn't finish in time: it may still be doing it".to_string()
+        }
+        other => format!(
+            "Docker said: {}",
+            other.to_string().chars().take(200).collect::<String>()
+        ),
+    })
+}
+
+/// This container's own id: from its mounts (Docker's `/containers/<id>/`
+/// and Podman's `overlay-containers/<id>/`, whatever host name it was
+/// given), else the host name Docker sets to the short id.
+pub fn own_id() -> String {
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .ok()
+        .and_then(|mounts| id_in_mounts(&mounts))
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .map(|name| name.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The 64-character container id from the mount of this container's own
+/// `/etc/hostname` (or `/etc/hosts`, `/etc/resolv.conf`): its source path
+/// (field 4) holds Docker's `/containers/<id>/` or Podman's
+/// `overlay-containers/<id>/`. Other lines are never used: a mounted host
+/// folder can show other containers' paths.
+fn id_in_mounts(mounts: &str) -> Option<String> {
+    for wanted in ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"] {
+        for line in mounts.lines() {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.get(4) != Some(&wanted) {
+                continue;
+            }
+            let source = fields.get(3).copied().unwrap_or("");
+            for marker in ["/containers/", "/overlay-containers/"] {
+                for (at, _) in source.match_indices(marker) {
+                    let rest = source.get(at + marker.len()..).unwrap_or("");
+                    let id: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+                    if id.len() == 64 {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use ghostship_proto::ContainerAction::{Restart, Stop};
+
+    fn target(image: &str, labels: &[(&str, &str)]) -> Target {
+        Target {
+            id: "0123456789abcdef".into(),
+            name: "app".into(),
+            images: vec![image.into()],
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn only_allowed_unprotected_unrefused_actions_pass() {
+        let allowed = vec!["restart".to_string()];
+        let sonarr = target("lscr.io/linuxserver/sonarr:latest", &[]);
+        assert_eq!(refusal(&sonarr, Restart, &allowed, "ffffffffffff"), None);
+        assert!(
+            refusal(&sonarr, Stop, &allowed, "ffffffffffff")
+                .unwrap()
+                .contains("doesn't allow")
+        );
+        // Its own container, by id.
+        assert!(
+            refusal(&sonarr, Restart, &allowed, "0123456789ab")
+                .unwrap()
+                .contains("protected")
+        );
+        for image in [
+            "registry.example/neighborhoodnerd/bottleship:0.1.0",
+            "ghcr.io/theneighborhoodnerd/bottleship:0.0.2",
+            "ghcr.io/theneighborhoodnerd/ghostship:latest",
+            "ghostship:44b",
+            "caddy:2@sha256:abc",
+            "docker.io/library/caddy",
+            "lucaslorentz/caddy-docker-proxy:2",
+            "caddy-cloudflare:latest",
+            "bottleship-bottleship",
+            "siab:dev",
+        ] {
+            assert!(
+                refusal(&target(image, &[]), Restart, &allowed, "x")
+                    .unwrap()
+                    .contains("protected"),
+                "{image}"
+            );
+        }
+        // Labelled protected: any value but "false".
+        assert!(
+            refusal(
+                &target("nginx", &[("ghostship.protected", "yes")]),
+                Restart,
+                &allowed,
+                "x"
+            )
+            .is_some()
+        );
+        assert_eq!(
+            refusal(
+                &target("nginx", &[("ghostship.protected", "false")]),
+                Restart,
+                &allowed,
+                "x"
+            ),
+            None
+        );
+        assert!(
+            refusal(
+                &target("nginx", &[("ghostship.deny", "stop, restart")]),
+                Restart,
+                &allowed,
+                "x"
+            )
+            .unwrap()
+            .contains("label")
+        );
+        assert_eq!(
+            refusal(
+                &target("nginx", &[("ghostship.deny", "stop")]),
+                Restart,
+                &allowed,
+                "x"
+            ),
+            None
+        );
+        assert!(is_quadlet(&target(
+            "nginx",
+            &[("PODMAN_SYSTEMD_UNIT", "app.service")]
+        )));
+        assert!(!is_quadlet(&target("nginx", &[])));
+        // An image used by its id is judged by its names too.
+        let mut by_id = target("sha256:abcdef", &[]);
+        by_id.images.push("caddy:2".into());
+        assert!(refusal(&by_id, Restart, &allowed, "x").is_some());
+        assert_eq!(image_name("registry:5000/team/app:1.2"), "app");
+    }
+
+    #[test]
+    fn its_own_id_comes_from_its_mounts() {
+        let id = "a".repeat(64);
+        let mounts = format!(
+            "1 2 0:1 /var/lib/docker/containers/{id}/hostname /etc/hostname rw - ext4 /dev/vda1 rw\n"
+        );
+        assert_eq!(id_in_mounts(&mounts), Some(id.clone()));
+        let podman =
+            format!("1 2 0:1 /x/overlay-containers/{id}/userdata/hostname /etc/hostname rw\n");
+        assert_eq!(id_in_mounts(&podman), Some(id));
+        assert_eq!(id_in_mounts("nothing here"), None);
+    }
+}
+
+/// Why a container's logs may not be read, or `None` if they may: `logs`
+/// must be allowed and the container's `ghostship.deny` label mustn't
+/// refuse it. The protected containers' logs (Ghostship, Bottleship, Caddy)
+/// can hold others' secrets (a proxy's access log holds the web addresses
+/// people opened, password-reset links among them), so they are read only
+/// with the label `ghostship.allow=logs` on them.
+pub fn logs_refusal(target: &Target, allowed: &[String], own_id: &str) -> Option<String> {
+    if !allowed.iter().any(|word| word == "logs") {
+        return Some("this machine doesn't allow \"logs\"".to_string());
+    }
+    let label_has = |label: &str| {
+        target.labels.get(label).is_some_and(|words| {
+            words
+                .split(',')
+                .any(|word| word.trim().eq_ignore_ascii_case("logs"))
+        })
+    };
+    if label_has("ghostship.deny") {
+        return Some(format!(
+            "{}'s label ghostship.deny refuses \"logs\"",
+            target.name
+        ));
+    }
+    let protected = is_protected(target, own_id);
+    if protected && !label_has("ghostship.allow") {
+        return Some(format!(
+            "{} is protected: its logs can hold others' secrets, so they are read only with the label ghostship.allow=logs on it",
+            target.name
+        ));
+    }
+    None
+}
+
+/// The most raw bytes read for one request, whatever the log driver does.
+const MAX_LOG_READ: usize = 4 * 1024 * 1024;
+
+/// The container's newest log lines (after `since_ns`, at most `lines`), by
+/// its id; each cleaned and cut, the whole cut from the oldest to fit one
+/// message. Memory is bounded: at most `lines` are kept while reading, and
+/// reading stops after [`MAX_LOG_READ`] bytes.
+pub async fn logs(
+    docker: &Docker,
+    target: &Target,
+    since_ns: i64,
+    lines: u32,
+) -> Result<Vec<ghostship_proto::LogLine>, String> {
+    use futures_util::StreamExt;
+    let lines = lines.clamp(1, ghostship_proto::MAX_LOG_LINES);
+    let keep = usize::try_from(lines).unwrap_or(500);
+    // Docker counts whole seconds and includes that second: lines already
+    // seen are left out below, to the nanosecond.
+    let since_seconds = since_ns.max(0) / 1_000_000_000;
+    let options = bollard::query_parameters::LogsOptionsBuilder::new()
+        .stdout(true)
+        .stderr(true)
+        .timestamps(true)
+        .since(i32::try_from(since_seconds).unwrap_or(i32::MAX))
+        .tail(&lines.to_string())
+        .build();
+    let mut stream = docker.logs(&target.id, Some(options));
+    let mut found: std::collections::VecDeque<ghostship_proto::LogLine> =
+        std::collections::VecDeque::with_capacity(keep);
+    let mut read = 0usize;
+    while let Some(item) = stream.next().await {
+        let item = item.map_err(|error| {
+            format!(
+                "Docker said: {}",
+                error.to_string().chars().take(200).collect::<String>()
+            )
+        })?;
+        let (error_stream, bytes) = match item {
+            bollard::container::LogOutput::StdErr { message } => (true, message),
+            bollard::container::LogOutput::StdOut { message }
+            | bollard::container::LogOutput::Console { message } => (false, message),
+            bollard::container::LogOutput::StdIn { .. } => continue,
+        };
+        read = read.saturating_add(bytes.len());
+        // One frame is one line from Docker: its time is read once, at the
+        // start, so text inside the line can't set it.
+        let frame = String::from_utf8_lossy(&bytes);
+        let (at_ns, text) = split_time(&frame);
+        if since_ns > 0 && at_ns <= since_ns {
+            continue;
+        }
+        for (number, piece) in text.lines().enumerate() {
+            if found.len() >= keep {
+                found.pop_front();
+            }
+            found.push_back(ghostship_proto::LogLine {
+                at_ns: at_ns.saturating_add(i64::try_from(number).unwrap_or(0)),
+                error_stream,
+                text: clean_line(piece),
+            });
+        }
+        if read >= MAX_LOG_READ {
+            break;
+        }
+    }
+    Ok(fit(found.into_iter().collect()))
+}
+
+/// Keeps the newest lines that fit one message (the rest of it is room for
+/// the envelope).
+pub fn fit(mut lines: Vec<ghostship_proto::LogLine>) -> Vec<ghostship_proto::LogLine> {
+    let budget = ghostship_proto::MAX_MESSAGE - 4096;
+    let mut used = 0;
+    let mut keep = 0;
+    for line in lines.iter().rev() {
+        // JSON can double a line's size at most (escapes), plus the fields.
+        let size = line.text.len() * 2 + 64;
+        if used + size > budget {
+            break;
+        }
+        used += size;
+        keep += 1;
+    }
+    let drop = lines.len() - keep;
+    lines.drain(..drop);
+    lines
+}
+
+/// Removes colour codes (`ESC [ … letter`) and other control characters,
+/// keeps tabs, and cuts the line to [`ghostship_proto::MAX_LOG_LINE`] bytes.
+pub fn clean_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(ghostship_proto::MAX_LOG_LINE));
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() || next == '~' {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if c.is_control() && c != '\t' {
+            continue;
+        }
+        if out.len() + c.len_utf8() > ghostship_proto::MAX_LOG_LINE {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `2026-11-18T22:01:02.123456789Z text` (or any RFC 3339 offset, as some
+/// log drivers write the daemon's local time) → (nanoseconds, text). A line
+/// without a time gives 0.
+pub fn split_time(raw: &str) -> (i64, &str) {
+    let Some((stamp, text)) = raw.split_once(' ') else {
+        return (0, raw);
+    };
+    match stamp.parse::<jiff::Timestamp>() {
+        Ok(at) => (i64::try_from(at.as_nanosecond()).unwrap_or(i64::MAX), text),
+        Err(_) => (0, raw),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod log_tests {
+    use super::*;
+
+    fn line(at_ns: i64) -> ghostship_proto::LogLine {
+        ghostship_proto::LogLine {
+            at_ns,
+            error_stream: false,
+            text: "x".repeat(200),
+        }
+    }
+
+    #[test]
+    fn health_from_the_status_line() {
+        assert_eq!(
+            health_in_status("Up 2 minutes (unhealthy)").as_deref(),
+            Some("unhealthy")
+        );
+        assert_eq!(
+            health_in_status("Up 1 second (health: starting)").as_deref(),
+            Some("starting")
+        );
+        assert_eq!(health_in_status("Up 3 hours").as_deref(), None);
+    }
+
+    #[test]
+    fn lines_are_cleaned_timed_and_fitted() {
+        assert_eq!(
+            clean_line("\u{1b}[31mERROR\u{1b}[0m disk\u{7} full\t!"),
+            "ERROR disk full\t!"
+        );
+        assert_eq!(
+            clean_line(&"é".repeat(5000)).len(),
+            ghostship_proto::MAX_LOG_LINE
+        );
+        assert_eq!(
+            split_time("2026-11-18T22:01:02.123456789Z hello there"),
+            (1_795_039_262_123_456_789, "hello there")
+        );
+        // The daemon's local time, with an offset: the same moment.
+        assert_eq!(
+            split_time("2026-11-18T23:01:02.123456789+01:00 hi").0,
+            1_795_039_262_123_456_789
+        );
+        assert_eq!(split_time("no time here"), (0, "no time here"));
+        let kept = fit((0..1000).map(line).collect());
+        assert!(kept.len() < 1000 && !kept.is_empty());
+        assert_eq!(kept.last().unwrap().at_ns, 999, "the newest are kept");
+        let message = ghostship_proto::FromGhostship::LogLines { id: 1, lines: kept };
+        assert!(serde_json::to_vec(&message).unwrap().len() < ghostship_proto::MAX_MESSAGE);
+    }
+
+    #[test]
+    fn logs_need_logs_allowed_and_protected_ones_an_opt_in() {
+        let logs = vec!["logs".to_string()];
+        let target = |image: &str, labels: &[(&str, &str)]| Target {
+            id: "0123456789abcdef".into(),
+            name: "app".into(),
+            images: vec![image.into()],
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        };
+        assert_eq!(logs_refusal(&target("nginx", &[]), &logs, "x"), None);
+        assert!(logs_refusal(&target("nginx", &[]), &[], "x").is_some());
+        assert!(
+            logs_refusal(&target("nginx", &[("ghostship.deny", "logs")]), &logs, "x")
+                .unwrap()
+                .contains("label")
+        );
+        assert!(
+            logs_refusal(&target("caddy:2", &[]), &logs, "x")
+                .unwrap()
+                .contains("ghostship.allow=logs")
+        );
+        assert_eq!(
+            logs_refusal(
+                &target("caddy:2", &[("ghostship.allow", "logs")]),
+                &logs,
+                "x"
+            ),
+            None
+        );
+        // Its own container too.
+        assert!(logs_refusal(&target("nginx", &[]), &logs, "0123456789ab").is_some());
+    }
+}

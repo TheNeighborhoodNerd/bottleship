@@ -1,0 +1,880 @@
+//! Pieces shared by the account screens: where things live, redirects, the
+//! redirects, and the page shown when Bottleship itself has a problem.
+
+use axum::http::header::{LOCATION, SET_COOKIE};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use maud::{Markup, html};
+
+use crate::auth::{AccessDenied, AuthError, Exposure, LoggedIn};
+use crate::web::form::FormAnswers;
+use crate::web::text::Text;
+use crate::web::ui::{Problem, Ui, hidden_field, page, secondary_button};
+use crate::web::{AppState, Context, SessionToken, clear_session_cookie, session_cookie};
+
+pub const HOME: &str = "/";
+/// Bottleship's own Home, always reachable by signed-in people, whatever `/` shows.
+pub const HOME_BUILTIN: &str = "/home";
+/// The files of a page's HTML (#464), under the live version's secret
+/// folder name (always served sandboxed).
+pub const PAGE_FILES_PREFIX: &str = "/p-files/";
+pub const PAGE_FILES: &str = "/p-files/{secret}/{*path}";
+pub const PAGE_FILES_ROOT: &str = "/p-files/{secret}/";
+pub const SETUP: &str = "/setup";
+/// The first-run screen's "Restore from a backup" form.
+pub const SETUP_RESTORE: &str = "/setup/restore";
+pub const SIGN_IN: &str = "/login";
+pub const SIGN_IN_CODE: &str = "/login/code";
+pub const SIGN_IN_SET_UP: &str = "/login/set-up";
+/// Passkeys (step 39): each ceremony's two steps, and removing one.
+pub const SIGN_IN_PASSKEY_START: &str = "/login/passkey/start";
+pub const SIGN_IN_PASSKEY_FINISH: &str = "/login/passkey/finish";
+pub const ACCOUNT_PASSKEYS_START: &str = "/account/passkeys/start";
+pub const ACCOUNT_PASSKEYS_FINISH: &str = "/account/passkeys/finish";
+pub const ACCOUNT_PASSKEYS_REMOVE: &str = "/account/passkeys/remove";
+pub const CONFIRM_PASSKEY_START: &str = "/confirm/passkey/start";
+pub const CONFIRM_PASSKEY_FINISH: &str = "/confirm/passkey/finish";
+pub const SIGN_OUT: &str = "/logout";
+/// The menu of websites a visitor may open.
+pub const SITES_MENU: &str = "/sites";
+/// Where a private website sends visitors to be let in (see
+/// `crate::sites::visitors`).
+pub const SITE_ENTER: &str = "/sites/enter";
+/// On the main domain: a one-time ticket into another site of this
+/// Bottleship for someone signed in (step 48d).
+pub const HUB_SITE_ENTER: &str = "/sites/hub-enter";
+pub const ADMIN_SITE_ACCESS: &str = "/admin/pages/subdomains/website/access";
+pub const ADMIN_SITE_MOVE: &str = "/admin/pages/subdomains/website/move";
+pub const ADMIN_SITE_HIDDEN: &str = "/admin/pages/subdomains/website/hidden";
+pub const ADMIN_USER_DELETE: &str = "/admin/users/delete";
+pub const ADMIN_USER_PASSWORD: &str = "/admin/users/password";
+pub const ADMIN_INVITES: &str = "/admin/invites";
+pub const ADMIN_MAIL: &str = "/admin/mail";
+pub const ADMIN_MAIL_TEST: &str = "/admin/mail/test";
+pub const ADMIN_MAIL_FORGET: &str = "/admin/mail/forget";
+pub const ADMIN_INVITES_CANCEL: &str = "/admin/invites/cancel";
+/// The page an invite link opens.
+pub const JOIN: &str = "/join";
+pub const JOIN_CODE: &str = "/join/code";
+pub const ADMIN_HOME: &str = "/admin";
+/// A site of the hub (step 48): its Details page, renaming, removing, adding
+/// one, and remembering which groups an admin left open in the menu.
+pub const ADMIN_HUB_SITE: &str = "/admin/site";
+pub const ADMIN_HUB_SITE_REMOVE: &str = "/admin/site/remove";
+pub const ADMIN_HUB_SITE_NEW: &str = "/admin/sites/new";
+pub const ADMIN_HUB_SITE_FOLD: &str = "/admin/sites/fold";
+pub const ACCOUNT: &str = "/account";
+/// A person's own look switches (step 24, f90).
+pub const ACCOUNT_LOOK: &str = "/account/look";
+/// The colour sets in the account menu (step 26): a person's own colours only.
+pub const ACCOUNT_COLOURS: &str = "/account/colours";
+/// A person's own menu (#324): one change a post.
+pub const ACCOUNT_MENU: &str = "/account/menu";
+/// Settings, Your menu: each admin's own menu (#324; 2026-11-26: in Settings).
+pub const ADMIN_MENU: &str = "/admin/menu";
+pub const SIGN_OUT_ONE: &str = "/account/sign-out-one";
+pub const SIGN_OUT_EVERYWHERE: &str = "/account/sign-out-everywhere";
+pub const TWO_FACTOR_START: &str = "/account/two-factor/start";
+pub const TWO_FACTOR_CONFIRM: &str = "/account/two-factor/confirm";
+pub const TWO_FACTOR_REMOVE: &str = "/account/two-factor/remove";
+pub const CHANGE_PASSWORD: &str = "/account/password";
+pub const ACCOUNT_EMAIL: &str = "/account/email";
+pub const FORGOT: &str = "/login/forgot";
+pub const SIGN_IN_JELLYFIN: &str = "/login/jellyfin";
+pub const SIGN_IN_PLEX: &str = "/login/plex";
+pub const SIGN_IN_PLEX_BACK: &str = "/login/plex/back";
+pub const SIGN_IN_PROVIDER: &str = "/login/with";
+pub const SIGN_IN_PROVIDER_BACK: &str = "/login/with/back";
+pub const ACCOUNT_WAYS_PROVIDER: &str = "/account/ways/provider";
+pub const ACCOUNT_WAYS_JELLYFIN: &str = "/account/ways/jellyfin";
+pub const ACCOUNT_WAYS_PLEX: &str = "/account/ways/plex";
+pub const ACCOUNT_WAYS_PLEX_BACK: &str = "/account/ways/plex/back";
+pub const ACCOUNT_WAYS_REMOVE: &str = "/account/ways/remove";
+pub const ACCOUNT_WAYS_PASSWORD: &str = "/account/ways/password";
+pub const ADMIN_LOGINS: &str = "/admin/logins";
+pub const ADMIN_LOGINS_RULES: &str = "/admin/logins/rules";
+pub const ADMIN_LOGINS_CHECK: &str = "/admin/logins/check";
+pub const ADMIN_LOGINS_REMOVE: &str = "/admin/logins/remove";
+pub const ADMIN_PLEX_CONNECT: &str = "/admin/plex/connect";
+pub const ADMIN_PLEX_BACK: &str = "/admin/plex/back";
+pub const ADMIN_PLEX_SERVER: &str = "/admin/plex/server";
+pub const ADMIN_PLEX_CHECK: &str = "/admin/plex/check";
+pub const ADMIN_PLEX_IMPORT: &str = "/admin/plex/import";
+pub const ADMIN_PLEX_FORGET: &str = "/admin/plex/forget";
+pub const ADMIN_JELLYFIN: &str = "/admin/jellyfin";
+pub const ADMIN_JELLYFIN_CHECK: &str = "/admin/jellyfin/check";
+pub const ADMIN_JELLYFIN_IMPORT: &str = "/admin/jellyfin/import";
+pub const ADMIN_JELLYFIN_FORGET: &str = "/admin/jellyfin/forget";
+pub const FORGOT_EMAIL: &str = "/login/forgot/email";
+pub const FORGOT_ADMIN: &str = "/login/forgot/admin";
+pub const RESET: &str = "/login/reset";
+pub const ADMIN_ALERTS_DISMISS: &str = "/admin/alerts/dismiss";
+pub const EMAIL_CONFIRM: &str = "/email/confirm";
+pub const ADMIN_USER_EMAIL: &str = "/admin/users/email";
+pub const ADMIN_USER_ACCESS: &str = "/admin/users/time";
+pub const ADMIN_USERS: &str = "/admin/users";
+pub const ADMIN_LOOK: &str = "/admin/look";
+/// Where the Look page used to be; it sends people to [`ADMIN_LOOK`].
+pub const ADMIN_THEME_OLD: &str = "/admin/theme";
+/// Where the preview used to be (2026-11-20: no preview any more); both
+/// lead to [`ADMIN_LOOK`].
+pub const ADMIN_LOOK_DRAFT: &str = "/admin/look/draft";
+pub const ADMIN_LOOK_PREVIEW: &str = "/admin/look/preview";
+/// The Look form: the look is live at once.
+pub const ADMIN_LOOK_APPLY: &str = "/admin/look/apply";
+/// Puts back the look from before the last Apply.
+pub const ADMIN_LOOK_UNDO: &str = "/admin/look/undo";
+pub const ADMIN_COLLECTIONS: &str = "/admin/collections";
+pub const ADMIN_COLLECTION: &str = "/admin/collection";
+pub const ADMIN_COLLECTION_SAVE: &str = "/admin/collection/save";
+pub const ADMIN_COLLECTION_FIELD_ADD: &str = "/admin/collection/field/add";
+pub const ADMIN_COLLECTION_FIELD_REMOVE: &str = "/admin/collection/field/remove";
+pub const ADMIN_COLLECTION_DELETE: &str = "/admin/collection/delete";
+/// A collection's rows, for admins and the editors it names: `?c=<slug>`.
+pub const COLLECTION: &str = "/collection";
+pub const COLLECTION_ROW: &str = "/collection/row";
+pub const COLLECTION_ROW_ADD: &str = "/collection/row/add";
+pub const COLLECTION_ROW_SAVE: &str = "/collection/row/save";
+pub const COLLECTION_ROW_DELETE: &str = "/collection/row/delete";
+pub const COLLECTION_ROW_MOVE: &str = "/collection/row/move";
+pub const COLLECTION_ROW_RESTORE: &str = "/collection/row/restore";
+pub const ADMIN_PLUGINS: &str = "/admin/plugins";
+pub const ADMIN_PLUGINS_INSTALL: &str = "/admin/plugins/install";
+pub const ADMIN_PLUGINS_CANCEL: &str = "/admin/plugins/cancel";
+pub const ADMIN_PLUGINS_CONFIRM: &str = "/admin/plugins/confirm";
+pub const ADMIN_PLUGINS_ON: &str = "/admin/plugins/on";
+pub const ADMIN_PLUGINS_OFF: &str = "/admin/plugins/off";
+pub const ADMIN_PLUGINS_REMOVE: &str = "/admin/plugins/remove";
+pub const ADMIN_PLUGINS_UNSIGNED: &str = "/admin/plugins/unsigned";
+/// Contact forms (step 33): where a page's form sends.
+pub const CONTACT: &str = "/contact";
+/// Admin tokens (step 34).
+pub const ADMIN_TOKENS: &str = "/admin/tokens";
+/// Import from Homepage, Homarr or Organizr (steps 42, 45f).
+pub const ADMIN_HOMEPAGE_IMPORT: &str = "/admin/dashboards/import";
+/// Homarr's own database, read by the same import page (#261).
+pub const ADMIN_HOMARR_IMPORT_CONFIRM: &str = "/admin/dashboards/import/homarr";
+pub const ADMIN_HOMEPAGE_IMPORT_CONFIRM: &str = "/admin/dashboards/import/confirm";
+/// The import list's Tick all and Untick all buttons.
+pub const ADMIN_HOMEPAGE_IMPORT_TICK: &str = "/admin/dashboards/import/tick";
+/// Uptime and the status page (step 40).
+pub const ADMIN_UPTIME: &str = "/admin/uptime";
+/// The uptime monitor: what is up and down. Not a settings page.
+pub const ADMIN_MONITOR: &str = "/admin/monitor";
+pub const ADMIN_MONITOR_CHECK: &str = "/admin/monitor/check";
+pub const ADMIN_MONITOR_ITEM: &str = "/admin/monitor/item";
+pub const ADMIN_MONITOR_ALERTS: &str = "/admin/monitor/alerts";
+pub const ADMIN_MACHINES: &str = "/admin/machines";
+/// The machines view for admins (#323), and one machine in it.
+pub const MACHINES: &str = "/machines";
+pub const MACHINES_ONE: &str = "/machines/one";
+pub const ADMIN_MACHINE: &str = "/admin/machine";
+pub const ADMIN_MACHINES_CODE: &str = "/admin/machines/code";
+pub const ADMIN_MACHINES_REMOVE: &str = "/admin/machines/remove";
+pub const ADMIN_MACHINES_ACTION: &str = "/admin/machines/action";
+/// Start, stop or restart a system service on a machine (step 49d-2).
+pub const ADMIN_MACHINES_UNIT: &str = "/admin/machines/unit";
+pub const ADMIN_MACHINES_ALLOW: &str = "/admin/machines/allow";
+pub const ADMIN_MACHINES_WATCHER: &str = "/admin/machines/watcher";
+pub const ADMIN_MACHINES_LIMITS: &str = "/admin/machines/limits";
+pub const ADMIN_MACHINES_STAND_IN: &str = "/admin/machines/ship-down.html";
+/// Host watch: mark a finding expected (step 51c).
+pub const ADMIN_MACHINES_EXPECTED: &str = "/admin/machines/expected";
+pub const ADMIN_MACHINES_LOGS: &str = "/admin/machines/logs";
+pub const ADMIN_MACHINES_LOGS_LINES: &str = "/admin/machines/logs/lines";
+pub const GHOSTSHIP_PAIR: &str = "/ghostship/pair";
+pub const GHOSTSHIP_CONNECT: &str = "/ghostship/connect";
+pub const ADMIN_UPTIME_SAVE: &str = "/admin/uptime/save";
+/// One check's settings, and Add a check (design critique 2026-11-28).
+pub const ADMIN_UPTIME_CHECK: &str = "/admin/uptime/check";
+pub const ADMIN_UPTIME_NEW: &str = "/admin/uptime/new";
+pub const ADMIN_UPTIME_STATUS: &str = "/admin/uptime/status";
+pub const ADMIN_UPTIME_HEARTBEAT_MAKE: &str = "/admin/uptime/heartbeats/make";
+pub const ADMIN_UPTIME_HEARTBEAT_REMOVE: &str = "/admin/uptime/heartbeats/remove";
+pub const ADMIN_UPTIME_CHECK_ADD: &str = "/admin/uptime/checks/add";
+pub const ADMIN_UPTIME_CHECK_REMOVE: &str = "/admin/uptime/checks/remove";
+pub const ADMIN_UPTIME_METRICS_MAKE: &str = "/admin/uptime/metrics/make";
+pub const ADMIN_UPTIME_METRICS_REMOVE: &str = "/admin/uptime/metrics/remove";
+pub const STATUS: &str = "/status";
+/// Notifications (step 38): where alerts go. (`/admin/alerts` is the
+/// admins' own alerts list, from step 16.)
+pub const ADMIN_ALERTS_PAGE: &str = "/admin/notifications";
+pub const ADMIN_CLOUDFLARE: &str = "/admin/cloudflare";
+pub const ADMIN_NETWORK: &str = "/admin/network";
+/// The network map. Not a settings page.
+pub const ADMIN_NETWORK_MAP: &str = "/admin/network-map";
+/// Wake a device (step 52).
+pub const ADMIN_NETWORK_WAKE: &str = "/admin/network/wake";
+/// The container map (step 51).
+pub const ADMIN_CONTAINERS: &str = "/admin/containers";
+/// The containers view any admin may open (#323).
+pub const CONTAINERS: &str = "/containers";
+/// Each person's notifications (#323).
+/// The Alerts page (#467: "Notifications" became "Alerts"; the Rust names
+/// stay). Its old address, [`NOTIFICATIONS_OLD`], sends bookmarks on.
+pub const NOTIFICATIONS: &str = "/alerts";
+pub const NOTIFICATIONS_DELETE: &str = "/alerts/delete";
+pub const NOTIFICATIONS_DELETE_READ: &str = "/alerts/delete-read";
+pub const NOTIFICATIONS_OLD: &str = "/notifications";
+/// Report to Admin and Report to Dev (#468), for everyone signed in.
+pub const REPORT: &str = "/report";
+/// Settings → Reports: what people sent to the admins.
+pub const ADMIN_REPORTS: &str = "/admin/reports";
+pub const ADMIN_REPORTS_REPLY: &str = "/admin/reports/reply";
+pub const ADMIN_REPORTS_STATUS: &str = "/admin/reports/status";
+pub const ADMIN_REPORTS_DELETE: &str = "/admin/reports/delete";
+pub const ADMIN_REPORTS_DEV: &str = "/admin/reports/dev";
+pub const ADMIN_NETWORK_DEVICE: &str = "/admin/network/device";
+pub const ADMIN_NETWORK_FORGET: &str = "/admin/network/forget";
+pub const ADMIN_NETWORK_GONE: &str = "/admin/network/gone";
+pub const ADMIN_SECURITY: &str = "/admin/security";
+pub const ADMIN_SECURITY_FLOOR: &str = "/admin/security/floor";
+pub const ADMIN_SECURITY_MUTE: &str = "/admin/security/mute";
+pub const ADMIN_SECURITY_UNMUTE: &str = "/admin/security/unmute";
+pub const ADMIN_CLOUDFLARE_TOKEN: &str = "/admin/cloudflare/token";
+pub const ADMIN_CLOUDFLARE_CHECK: &str = "/admin/cloudflare/check";
+pub const ADMIN_CLOUDFLARE_MODE: &str = "/admin/cloudflare/mode";
+pub const ADMIN_CLOUDFLARE_PUBLISH: &str = "/admin/cloudflare/publish";
+pub const ADMIN_CLOUDFLARE_TUNNEL_SHOW: &str = "/admin/cloudflare/tunnel/show";
+pub const ADMIN_CLOUDFLARE_TUNNEL_REMOVE: &str = "/admin/cloudflare/tunnel/remove";
+pub const ADMIN_ALERTS_SAVE: &str = "/admin/notifications/save";
+/// Onboarding and app access (step 37).
+pub const ADMIN_APP_ACCESS: &str = "/admin/app-access";
+pub const ADMIN_APP_ACCESS_DECIDE: &str = "/admin/app-access/decide";
+pub const ADMIN_APP_ACCESS_RETRY: &str = "/admin/app-access/retry";
+pub const ADMIN_APP_ACCESS_LOCK_DONE: &str = "/admin/app-access/lock-done";
+pub const ACCOUNT_APPS_ASK: &str = "/account/apps/ask";
+pub const ACCOUNT_APPS_SEEN: &str = "/account/apps/password";
+pub const ADMIN_TOKENS_REVOKE: &str = "/admin/tokens/revoke";
+/// Publishing a site from Git (step 34).
+pub const ADMIN_SITE_GIT: &str = "/admin/pages/subdomains/website/git";
+pub const ADMIN_SITE_GIT_PUBLISH: &str = "/admin/pages/subdomains/website/git/publish";
+pub const ADMIN_SITE_GIT_REMOVE: &str = "/admin/pages/subdomains/website/git/remove";
+pub const ADMIN_MESSAGES: &str = "/admin/messages";
+pub const ADMIN_MESSAGES_CHANGE: &str = "/admin/messages/change";
+pub const ADMIN_MESSAGES_DELETE: &str = "/admin/messages/delete";
+/// The official plugin library (step 32).
+pub const ADMIN_PLUGINS_LIBRARY: &str = "/admin/plugins/library";
+pub const ADMIN_PLUGINS_LIBRARY_GET: &str = "/admin/plugins/library/get";
+pub const ADMIN_LOOK_PACKAGE_PREVIEW: &str = "/admin/look/package-preview";
+pub const DASHBOARDS: &str = "/dashboards";
+pub const PAGES: &str = "/pages";
+/// A page's address is this followed by its name: `/p/help`.
+pub const PAGE_PREFIX: &str = "/p/";
+pub const PAGE_PICTURE: &str = "/page-picture";
+pub const ADMIN_PAGES: &str = "/admin/pages";
+pub const ADMIN_PAGE: &str = "/admin/page";
+pub const ADMIN_PAGE_MOVE: &str = "/admin/pages/move";
+pub const ADMIN_PAGE_DELETE: &str = "/admin/pages/delete";
+pub const ADMIN_PAGE_PICTURE_DELETE: &str = "/admin/page/picture/delete";
+pub const ADMIN_PAGE_HTML: &str = "/admin/page/html";
+pub const ADMIN_PAGE_HTML_VERSION: &str = "/admin/page/html/version";
+pub const ADMIN_PAGE_HTML_DOWNLOAD: &str = "/admin/page/html/download";
+/// Allowing an outside site for a page, subdomain or own Home (#464).
+pub const ADMIN_OUTSIDE_ALLOW: &str = "/admin/outside/allow";
+pub const ADMIN_OUTSIDE_STOP: &str = "/admin/outside/stop";
+/// The Home backdrops (#461): `/home-backdrops/1` to `/home-backdrops/6`.
+pub const HOME_BACKDROPS_PREFIX: &str = "/home-backdrops/";
+pub const ADMIN_OUTSIDE_KEEP_LOCAL: &str = "/admin/outside/keep-local";
+pub const ADMIN_LANDING: &str = "/admin/landing";
+pub const ADMIN_LANDING_GROUPS: &str = "/admin/landing/groups";
+pub const ADMIN_LANDING_BACKDROPS: &str = "/admin/landing/backdrops";
+pub const DASHBOARD: &str = "/dashboard";
+/// Makes a board someone's own home, or goes back to the usual one.
+pub const DASHBOARD_HOME: &str = "/dashboard/home";
+pub const DASHBOARD_STATUS: &str = "/dashboard/status";
+/// A board's own stylesheet: its layouts and where its items sit (step 48).
+pub const DASHBOARD_CSS: &str = "/dashboard/board.css";
+/// A board's background picture.
+pub const DASHBOARD_PICTURE: &str = crate::boards::pictures::ADDRESS;
+/// Uploads or removes it.
+pub const ADMIN_BOARD_PICTURE: &str = "/admin/board/picture";
+pub const ADMIN_BOARD_PICTURE_REMOVE: &str = "/admin/board/picture/remove";
+/// Edit mode's save: the whole board at once, as a JSON file (step 48, 64b).
+pub const ADMIN_BOARD_SAVE: &str = "/admin/board/save";
+/// One item's settings page (step 48).
+pub const ADMIN_BOARD_ITEM: &str = "/admin/board/item";
+/// Step 48 (64b): one change from the board's no-JavaScript forms.
+pub const ADMIN_BOARD_EDIT: &str = "/admin/board/edit";
+/// Asks before removing an item without JavaScript.
+pub const ADMIN_BOARD_REMOVE: &str = "/admin/board/remove";
+/// Search, as a page and as the dialog's JSON (step 48, 64g).
+pub const SEARCH: &str = "/search";
+pub const SEARCH_JSON: &str = "/search.json";
+pub const ADMIN_SEARCH: &str = "/admin/search-engines";
+pub const ADMIN_SEARCH_DELETE: &str = "/admin/search-engines/delete";
+/// Ticks a box in a notebook item (step 48, 64e).
+pub const ADMIN_BOARD_TASK: &str = "/admin/board/task";
+/// A board's settings page (step 48, 64d).
+pub const ADMIN_BOARD_SETTINGS: &str = "/admin/board/settings";
+/// Each layout's columns, on Board settings.
+pub const ADMIN_BOARD_COLUMNS: &str = "/admin/board/columns";
+pub const ADMIN_DASHBOARDS: &str = "/admin/dashboards";
+/// Apps every board can show (step 48, 64c).
+pub const ADMIN_BOARD_APPS: &str = "/admin/board-apps";
+pub const ADMIN_BOARD_APPS_DELETE: &str = "/admin/board-apps/delete";
+pub const ADMIN_DASHBOARD_DELETE: &str = "/admin/dashboards/delete";
+/// What an item's apps can be asked to do (step s64).
+pub const ADMIN_BOARD_ACTIONS: &str = "/admin/dashboards/actions";
+pub const ADMIN_DASHBOARD: &str = "/admin/dashboard";
+pub const ADMIN_TILE_ADD: &str = "/admin/dashboard/tile/add";
+pub const ADMIN_TILE_SAVE: &str = "/admin/dashboard/tile";
+pub const ADMIN_TILE_DELETE: &str = "/admin/dashboard/tile/delete";
+pub const ADMIN_TILE_MOVE: &str = "/admin/dashboard/tile/move";
+pub const ADMIN_TILE_SIZE: &str = "/admin/dashboard/tile/size";
+pub const ADMIN_TILE_ICON: &str = "/admin/dashboard/tile/icon";
+/// A widget tile's history of numbers (step 49b).
+pub const ADMIN_TILE_HISTORY: &str = "/admin/dashboard/tile/history";
+/// Adding and deleting a number's alert rules (step 49c).
+pub const ADMIN_TILE_RULE_ADD: &str = "/admin/dashboard/tile/rule/add";
+pub const ADMIN_TILE_RULE_DELETE: &str = "/admin/dashboard/tile/rule/delete";
+pub const ADMIN_TILE_ICON_PICK: &str = "/admin/dashboard/tile/icon/pick";
+pub const ADMIN_TILE_ICON_UPLOAD: &str = "/admin/dashboard/tile/icon/upload";
+pub const ADMIN_TILE_ICON_ADDRESS: &str = "/admin/dashboard/tile/icon/address";
+/// A tile's icon, for anyone who may see the tile.
+pub const TILE_ICON: &str = "/dashboard/tile-icon";
+/// A line's picture on a board item (widget faces, part 4).
+pub const LINE_PICTURE: &str = "/dashboard/line-picture";
+pub const ADMIN_TILES_ARRANGE: &str = "/admin/dashboard/arrange";
+pub const ADMIN_LOOK_CSS: &str = "/admin/look/css";
+pub const ADMIN_LOOK_CSS_REMOVE: &str = "/admin/look/css/remove";
+pub const ADMIN_USER_NEW: &str = "/admin/users/new";
+/// Users, Groups tab.
+pub const ADMIN_GROUPS: &str = "/admin/users/groups";
+pub const ADMIN_GROUP_DELETE: &str = "/admin/users/groups/delete";
+/// Users, Page access tab: who can open each page, subdomain and dashboard.
+pub const ADMIN_PAGE_ACCESS: &str = "/admin/users/access";
+pub const ADMIN_SETTINGS: &str = "/admin/settings";
+pub const ADMIN_SETTINGS_UPDATES: &str = "/admin/settings/updates";
+pub const ADMIN_SETTINGS_UPDATES_CHECK: &str = "/admin/settings/updates/check";
+pub const ADMIN_UPDATES_HIDE: &str = "/admin/updates/hide";
+pub const ADMIN_ANNOUNCEMENTS: &str = "/admin/announcements";
+pub const ADMIN_ANNOUNCEMENTS_END: &str = "/admin/announcements/end";
+pub const ADMIN_ANNOUNCEMENTS_DELETE: &str = "/admin/announcements/delete";
+pub const ADMIN_MAINTENANCE: &str = "/admin/maintenance";
+pub const ADMIN_FEATURES: &str = "/admin/features";
+pub const ADMIN_MAINTENANCE_SITE: &str = "/admin/maintenance/site";
+pub const ADMIN_MAINTENANCE_OFF: &str = "/admin/maintenance/off";
+pub const ADMIN_VISITS: &str = "/admin/visits";
+pub const ADMIN_SIGN_IN_MESSAGE: &str = "/admin/settings/sign-in-message";
+pub const ADMIN_SETTINGS_LOGO: &str = "/admin/settings/logo";
+pub const ADMIN_SETTINGS_LOGO_REMOVE: &str = "/admin/settings/logo/remove";
+pub const ADMIN_SETTINGS_NOT_FOUND: &str = "/admin/settings/not-found";
+pub const ADMIN_REDIRECTS: &str = "/admin/redirects";
+pub const ADMIN_REDIRECTS_DELETE: &str = "/admin/redirects/delete";
+pub const ACCOUNT_DATA: &str = "/account/data";
+pub const ACCOUNT_DELETE: &str = "/account/delete";
+pub const ADMIN_ACTIVITY: &str = "/admin/activity";
+pub const ADMIN_CADDY: &str = "/admin/caddy";
+pub const ADMIN_CADDY_ADMIN_HOME_ONLY: &str = "/admin/caddy/admin-home-only";
+/// The access log for GeoMetrikks, on or off (GeoMetrikks part 2).
+pub const ADMIN_CADDY_ACCESS_LOG: &str = "/admin/caddy/access-log";
+pub const ADMIN_CADDY_SAFETY_HEADERS: &str = "/admin/caddy/safety-headers";
+pub const ADMIN_CADDY_TUNNEL: &str = "/admin/caddy/tunnel";
+/// Pages' Subdomains tab: every subdomain, for an app running on the server
+/// or an uploaded website, and "Add a subdomain" (2026-11-20).
+pub const ADMIN_SUBDOMAINS: &str = "/admin/pages/subdomains";
+/// The second step of adding a subdomain: `?kind=app` or `?kind=website`.
+pub const ADMIN_SUBDOMAIN_NEW: &str = "/admin/pages/subdomains/new";
+/// One app's settings (GET), saving them (POST).
+pub const ADMIN_APP: &str = "/admin/pages/subdomains/app";
+pub const ADMIN_APP_ADD: &str = "/admin/pages/subdomains/app/add";
+pub const ADMIN_BACKUPS: &str = "/admin/backups";
+pub const ADMIN_BACKUPS_PASSPHRASE: &str = "/admin/backups/passphrase";
+pub const ADMIN_BACKUPS_SCHEDULE: &str = "/admin/backups/schedule";
+pub const ADMIN_BACKUPS_DOWNLOAD: &str = "/admin/backups/download";
+pub const ADMIN_APP_DELETE: &str = "/admin/pages/subdomains/app/delete";
+pub const ADMIN_CADDY_DOMAIN: &str = "/admin/caddy/domain";
+pub const ADMIN_CADDY_SEND: &str = "/admin/caddy/send";
+pub const ADMIN_CADDY_WRITE_ONLY: &str = "/admin/caddy/write-only";
+pub const ADMIN_CADDY_ONLINE: &str = "/admin/caddy/online";
+pub const ADMIN_CADDY_OTHER_PROXIES: &str = "/admin/caddy/other-proxies";
+pub const ADMIN_CADDY_OFFLINE: &str = "/admin/caddy/offline";
+pub const ADMIN_CADDY_OUTSIDE_CHECK: &str = "/admin/caddy/outside-check";
+pub const ADMIN_CADDY_FORGET_CHECK: &str = "/admin/caddy/forget-check";
+/// Step 28: mark the edge warnings seen, and "a proxy stands before Caddy".
+pub const ADMIN_CADDY_EDGE_SEEN: &str = "/admin/caddy/edge-seen";
+pub const ADMIN_CADDY_FRONT_PROXY: &str = "/admin/caddy/front-proxy";
+pub const ADMIN_CADDY_NEW_KEY: &str = "/admin/caddy/new-key";
+pub const ADMIN_CADDY_SELF_TEST: &str = "/admin/caddy/self-test";
+pub const ADMIN_CADDY_PIHOLE: &str = "/admin/caddy/pihole";
+/// App connections (step 29).
+pub const ADMIN_CONNECTIONS: &str = "/admin/connections";
+/// Integrations (step 31).
+pub const ADMIN_INTEGRATIONS: &str = "/admin/integrations";
+pub const ADMIN_INTEGRATIONS_SWITCH: &str = "/admin/integrations/switch";
+pub const ADMIN_CONNECTIONS_EDIT: &str = "/admin/connections/edit";
+pub const ADMIN_CONNECTIONS_SAVE: &str = "/admin/connections/save";
+pub const ADMIN_CONNECTIONS_REMOVE: &str = "/admin/connections/remove";
+pub const ADMIN_CONNECTIONS_CHECK: &str = "/admin/connections/check";
+pub const ADMIN_CADDY_PIHOLE_SEND: &str = "/admin/caddy/pihole/send";
+pub const ADMIN_CADDY_PIHOLE_REMOVE: &str = "/admin/caddy/pihole/remove";
+/// The self-tests on the Caddy page.
+pub const ADMIN_CADDY_SELF_TEST_PLACE: &str = "/admin/caddy?tab=checks#self-test-heading";
+/// The edge warnings on the Caddy page.
+pub const ADMIN_CADDY_EDGE_PLACE: &str = "/admin/caddy?tab=checks#edge-heading";
+pub const ADMIN_UNBLOCK: &str = "/admin/activity/unblock";
+/// Adding a website subdomain with its first upload.
+pub const ADMIN_SITE_ADD: &str = "/admin/pages/subdomains/website/add";
+/// One website subdomain (`?id=`).
+pub const ADMIN_SITE: &str = "/admin/pages/subdomains/website";
+pub const ADMIN_SITE_UPLOAD: &str = "/admin/pages/subdomains/website/upload";
+pub const ADMIN_SITE_USE_VERSION: &str = "/admin/pages/subdomains/website/use-version";
+pub const ADMIN_SITE_DELETE: &str = "/admin/pages/subdomains/website/delete";
+
+/// Sends the browser to another page after a form. `303 See Other` makes the
+/// browser fetch the next page with a plain GET, so refreshing it never
+/// sends the form again.
+pub fn redirect(to: &str) -> Response {
+    // Built here rather than with axum's `Redirect::to`, which panics on a
+    // value that can't be a header (a line break from a form, say); with
+    // `panic = "abort"` that would stop the whole server. Anything that
+    // can't be a header goes home instead.
+    let location = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/"));
+    (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response()
+}
+
+/// Adds a `Set-Cookie` header to an answer.
+pub fn with_cookie(mut response: Response, cookie: &str) -> Response {
+    // A cookie Bottleship builds is always plain text. If it somehow weren't, no
+    // cookie is better than a broken one.
+    if let Ok(value) = HeaderValue::from_str(cookie) {
+        response.headers_mut().append(SET_COOKIE, value);
+    }
+    response
+}
+
+/// The answer with a status other than the usual 200 (too many tries, say).
+pub fn with_status(status: StatusCode, response: Response) -> Response {
+    (status, response).into_response()
+}
+
+/// Logs the browser in: the cookie for the new session, and the old session
+/// (if the browser had one) ended so it can't be picked up later.
+///
+/// Returns the cookie to set.
+pub async fn start_session(
+    state: &AppState,
+    done: &LoggedIn,
+    previous: Option<&SessionToken>,
+) -> Result<String, AuthError> {
+    if let Some(previous) = previous {
+        state.auth.log_out(previous.as_str()).await?;
+    }
+    let exposure = state.auth.exposure().await?;
+    Ok(session_cookie(exposure, &done.token))
+}
+
+/// The cookie that clears a browser's login, in the current mode.
+pub async fn end_session_cookie(state: &AppState) -> Result<String, AuthError> {
+    let exposure: Exposure = state.auth.exposure().await?;
+    Ok(clear_session_cookie(exposure))
+}
+
+/// The page for "Bottleship itself hit a problem" (the database failed, say). The
+/// detail goes to the server's log, never to the browser.
+pub fn server_error(error: AuthError) -> Response {
+    crate::web::log_problem(&error);
+    error_page()
+}
+
+/// The "something went wrong" page, for a problem the caller has already
+/// logged in its own words.
+pub fn error_page() -> Response {
+    let ui = Ui::current();
+    let admin = ui.shell.who == crate::web::shell::Who::Admin;
+    let main = html! {
+        h1 { (ui.t(Text::ServerErrorTitle)) }
+        p { (ui.t(Text::ServerErrorBody)) }
+        // The server's log is only for admins; everyone signed in can tell
+        // them (#467, #468).
+        @if admin {
+            p { (ui.t(Text::ServerErrorAdminLog)) }
+        }
+        @if ui.shell.signed_in() {
+            p { a href=(report_from(&ui.here)) { (ui.t(Text::ServerErrorReport)) } }
+        }
+        p { a href=(HOME) { (ui.t(Text::BackToStart)) } }
+    };
+    with_status(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        page(&ui, Text::ServerErrorTitle, false, main),
+    )
+}
+
+/// The Report page, with the page the person was on filled in (#468).
+pub fn report_from(here: &str) -> String {
+    let page = crate::reports::tidy_page(here);
+    if page.is_empty() || page.starts_with(REPORT) {
+        REPORT.to_string()
+    } else {
+        [REPORT, "?page=", &crate::web::form::percent_encode(&page)].concat()
+    }
+}
+
+/// Where the old "settings" address leads: the Settings overview.
+pub const SETTINGS: &str = "/settings";
+pub const ADMIN_BRANDING: &str = "/admin/branding";
+pub const ADMIN_BRANDING_ICON: &str = "/admin/branding/icon";
+pub const ADMIN_BRANDING_ICON_REMOVE: &str = "/admin/branding/icon/remove";
+pub const ADMIN_SETTINGS_ICONS: &str = "/admin/settings/icons";
+/// Pages' Menu tab: what is in the sidebar, and in what order.
+pub const ADMIN_SIDEBAR: &str = "/admin/pages/menu";
+pub const ADMIN_SIDEBAR_SAVE: &str = "/admin/pages/menu/save";
+pub const ADMIN_SIDEBAR_MOVE: &str = "/admin/pages/menu/move";
+pub const ADMIN_SIDEBAR_LINK: &str = "/admin/pages/menu/link";
+pub const ADMIN_SIDEBAR_LINK_DELETE: &str = "/admin/pages/menu/link/delete";
+pub const ADMIN_SIDEBAR_ICON: &str = "/admin/pages/menu/icon";
+pub const ADMIN_SIDEBAR_ICON_PICK: &str = "/admin/pages/menu/icon/pick";
+pub const ADMIN_SIDEBAR_ICON_UPLOAD: &str = "/admin/pages/menu/icon/upload";
+pub const ADMIN_SIDEBAR_ICON_ADDRESS: &str = "/admin/pages/menu/icon/address";
+/// A library icon's picture to look at while choosing, then `<name>`. Admins only.
+pub const ADMIN_ICON_PREVIEW: &str = "/admin/icon-preview/";
+/// A kept icon's address is this, then `selfhst/<name>` or `upload/<number>`.
+pub const ICON_PREFIX: &str = "/icon/";
+
+/// The settings pages, in named groups, each with its icon. The settings
+/// menu and the Settings overview both read this list, so a new admin page is
+/// added in one place.
+/// One settings page: its address, its short name, and its icon.
+pub type AdminLink = (&'static str, Text, &'static str);
+
+/// The settings pages of one site, in the menu's group for that site. Each
+/// takes `?site=<number>` (see [`crate::web::site_scope`]).
+pub const SITE_NAV: &[AdminLink] = &[
+    (ADMIN_HUB_SITE, Text::AdminSiteDetailsLink, "info"),
+    (ADMIN_LANDING, Text::AdminLandingLink, "house"),
+    (
+        ADMIN_DASHBOARDS,
+        Text::AdminDashboardsLink,
+        "layout-dashboard",
+    ),
+    (ADMIN_PAGES, Text::AdminPagesLink, "file-text"),
+    (ADMIN_BRANDING, Text::AdminBrandingLink, "image"),
+    (ADMIN_LOOK, Text::AdminLookLink, "palette"),
+    (
+        ADMIN_ANNOUNCEMENTS,
+        Text::AdminAnnouncementsLink,
+        "megaphone",
+    ),
+    (
+        ADMIN_REDIRECTS,
+        Text::AdminRedirectsLink,
+        "arrow-right-left",
+    ),
+];
+
+/// The shared groups of the settings menu, below the site groups.
+pub const ADMIN_NAV: &[(Text, &[AdminLink])] = &[
+    // What belongs to every site at once.
+    (
+        Text::AdminGroupAllSites,
+        &[
+            // The menu adds the unread count to this one (see
+            // `shell::settings_menu`).
+            (ADMIN_MESSAGES, Text::AdminMessagesLink, "inbox"),
+            (
+                ADMIN_COLLECTIONS,
+                Text::AdminCollectionsLink,
+                "list-ordered",
+            ),
+            (ADMIN_SEARCH, Text::AdminSearchLink, "search"),
+        ],
+    ),
+    (
+        Text::AdminGroupPeople,
+        &[
+            // Users has tabs: Users, Groups and Page access.
+            (ADMIN_USERS, Text::AdminUsersLink, "users"),
+            (ADMIN_REPORTS, Text::AdminReportsLink, "ticket"),
+            (ADMIN_INVITES, Text::AdminInvitesLink, "user-plus"),
+            (ADMIN_APP_ACCESS, Text::AdminAppAccessLink, "lock"),
+            // Sign-in options holds Jellyfin and Plex too.
+            (ADMIN_LOGINS, Text::AdminLoginsLink, "key-round"),
+        ],
+    ),
+    (
+        Text::AdminGroupConnections,
+        &[
+            (ADMIN_CADDY, Text::AdminCaddyLink, "server"),
+            (ADMIN_CLOUDFLARE, Text::AdminCloudflareLink, "globe"),
+            (ADMIN_NETWORK, Text::AdminNetworkLink, "network"),
+            (ADMIN_CONNECTIONS, Text::AdminConnectionsLink, "link"),
+            (ADMIN_UPTIME, Text::AdminUptimeLink, "activity"),
+            (ADMIN_MACHINES, Text::AdminMachinesLink, "cpu"),
+            (ADMIN_CONTAINERS, Text::AdminContainersLink, "box"),
+            (ADMIN_SECURITY, Text::AdminSecurityLink, "shield-check"),
+            (
+                ADMIN_INTEGRATIONS,
+                Text::AdminIntegrationsLink,
+                "layout-grid",
+            ),
+            (ADMIN_MAIL, Text::AdminMailLink, "mail"),
+        ],
+    ),
+    (
+        Text::AdminGroupSystem,
+        &[
+            (ADMIN_SETTINGS, Text::AdminSettingsLink, "settings"),
+            // Each admin's own menu (#324): what it holds lives in Settings,
+            // not in the menu itself (2026-11-26).
+            (ADMIN_MENU, Text::AdminMenuLink, "list-ordered"),
+            (ADMIN_PLUGINS, Text::AdminPluginsLink, "plug"),
+            (ADMIN_TOKENS, Text::AdminTokensLink, "ticket"),
+            (ADMIN_BACKUPS, Text::AdminBackupsLink, "database-backup"),
+            (ADMIN_ALERTS_PAGE, Text::AdminNotificationsLink, "bell"),
+            (ADMIN_ACTIVITY, Text::AdminActivityLink, "history"),
+            (ADMIN_VISITS, Text::AdminVisitsLink, "chart-column"),
+            (ADMIN_MAINTENANCE, Text::AdminMaintenanceLink, "wrench"),
+            (ADMIN_FEATURES, Text::AdminFeaturesLink, "check"),
+        ],
+    ),
+];
+
+/// One line saying what a settings page holds, for the Settings start page
+/// and its search (design critique 2026-11-28).
+pub fn setting_hint(link: Text) -> Option<Text> {
+    Some(match link {
+        Text::AdminSiteDetailsLink => Text::SettingsHintDetails,
+        Text::AdminLandingLink => Text::SettingsHintLanding,
+        Text::AdminDashboardsLink => Text::SettingsHintDashboards,
+        Text::AdminPagesLink => Text::SettingsHintPages,
+        Text::AdminBrandingLink => Text::SettingsHintBranding,
+        Text::AdminLookLink => Text::SettingsHintLook,
+        Text::AdminAnnouncementsLink => Text::SettingsHintNotices,
+        Text::AdminRedirectsLink => Text::SettingsHintRedirects,
+        Text::AdminMessagesLink => Text::SettingsHintInbox,
+        Text::AdminCollectionsLink => Text::SettingsHintTables,
+        Text::AdminSearchLink => Text::SettingsHintSearch,
+        Text::AdminUsersLink => Text::SettingsHintUsers,
+        Text::AdminReportsLink => Text::SettingsHintReports,
+        Text::AdminInvitesLink => Text::SettingsHintInvites,
+        Text::AdminAppAccessLink => Text::SettingsHintAppAccess,
+        Text::AdminLoginsLink => Text::SettingsHintLogins,
+        Text::AdminCaddyLink => Text::SettingsHintProxy,
+        Text::AdminCloudflareLink => Text::SettingsHintCloudflare,
+        Text::AdminNetworkLink => Text::SettingsHintNetwork,
+        Text::AdminConnectionsLink => Text::SettingsHintConnections,
+        Text::AdminUptimeLink => Text::SettingsHintUptime,
+        Text::AdminMachinesLink => Text::SettingsHintMachines,
+        Text::AdminContainersLink => Text::SettingsHintContainers,
+        Text::AdminSecurityLink => Text::SettingsHintSecurity,
+        Text::AdminIntegrationsLink => Text::SettingsHintIntegrations,
+        Text::AdminMailLink => Text::SettingsHintMail,
+        Text::AdminSettingsLink => Text::SettingsHintGeneral,
+        Text::AdminMenuLink => Text::SettingsHintMenu,
+        Text::AdminPluginsLink => Text::SettingsHintPlugins,
+        Text::AdminTokensLink => Text::SettingsHintTokens,
+        Text::AdminBackupsLink => Text::SettingsHintBackups,
+        Text::AdminNotificationsLink => Text::SettingsHintNotifications,
+        Text::AdminActivityLink => Text::SettingsHintActivity,
+        Text::AdminVisitsLink => Text::SettingsHintVisits,
+        Text::AdminMaintenanceLink => Text::SettingsHintMaintenance,
+        Text::AdminFeaturesLink => Text::SettingsHintFeatures,
+        _ => return None,
+    })
+}
+
+/// Whether the settings link to `path` is shown: the pages of an optional
+/// feature that is switched off are hidden (#301).
+pub fn shown(features: &crate::features::Features, path: &str) -> bool {
+    match path {
+        ADMIN_SECURITY => features.security,
+        ADMIN_MESSAGES => features.contact,
+        _ => true,
+    }
+}
+
+/// `Some("page")` when `path` is the page being shown (or a page inside it).
+pub fn current(ui: &Ui, path: &str) -> Option<&'static str> {
+    let here = ui.here.split('?').next().unwrap_or("");
+    let inside =
+        path != ADMIN_HOME && here.starts_with(path) && here[path.len()..].starts_with('/');
+    (here == path || inside).then_some("page")
+}
+
+/// A form button that carries one value along, such as which session to end.
+pub fn button_with_value(
+    ui: &Ui,
+    action: &str,
+    name: &'static str,
+    value: &str,
+    text: Text,
+    context: Option<(Text, &str)>,
+) -> Markup {
+    html! {
+        form method="post" action=(action) {
+            (hidden_field(name, value))
+            (secondary_button(ui, text, context))
+        }
+    }
+}
+
+/// The page's problem for `field`, if it has one.
+pub fn problem_for(problems: &[Problem], field: &str) -> Option<Text> {
+    problems
+        .iter()
+        .find(|problem| problem.field == field)
+        .map(|problem| problem.text)
+}
+
+/// What a form sent for `name`, or nothing.
+pub fn answer<'a>(answers: &'a FormAnswers, name: &str) -> &'a str {
+    answers.get(name).unwrap_or("")
+}
+
+/// The sign-in page, set to come back to `here` afterwards.
+pub fn sign_in_then(here: &str) -> String {
+    format!(
+        "{}?next={}",
+        SIGN_IN,
+        crate::web::form::percent_encode(here)
+    )
+}
+
+/// Where to go after signing in: a page on Bottleship itself, never another
+/// address (`//elsewhere` would send the browser away). `None` for nothing
+/// or something doubtful, which means the usual start page.
+pub fn next_page(asked: &str) -> Option<String> {
+    let safe = crate::sites::visitors::safe_return_path(asked);
+    (!asked.is_empty() && safe == asked).then_some(safe)
+}
+
+/// What a visitor sees when a page is not for them. The status code is the
+/// honest one (401 signed out, 403 not allowed), and the page always offers a
+/// way on, so nobody is left at a dead end.
+pub fn denied_page(denied: AccessDenied) -> Response {
+    let ui = Ui::current();
+    let (status, title, body, link) = match denied {
+        AccessDenied::SignInRequired => (
+            StatusCode::UNAUTHORIZED,
+            Text::SignInRequiredTitle,
+            Text::SignInRequiredBody,
+            (sign_in_then(&ui.here), Text::GoToSignIn),
+        ),
+        AccessDenied::NotAllowed => (
+            StatusCode::FORBIDDEN,
+            Text::NotAllowedTitle,
+            Text::NotAllowedBody,
+            (ACCOUNT.to_string(), Text::NavAccount),
+        ),
+        AccessDenied::SecondStepRequired => (
+            StatusCode::FORBIDDEN,
+            Text::SecondStepRequiredTitle,
+            Text::SecondStepRequiredBody,
+            (ACCOUNT.to_string(), Text::SetUpTwoFactorLink),
+        ),
+    };
+    if denied == AccessDenied::SecondStepRequired
+        && let Some((title, reason, lead)) = two_factor_page(&ui, &ui.here)
+    {
+        // The page's own name and its own reason, with the way out inside
+        // the box: the same pattern as the pages that show their forms
+        // switched off (design review 2026-11-23, #201).
+        // Its page head too, so a locked page still says what it is for (#234).
+        let main = html! {
+            (crate::web::ui::page_head(&ui, &ui.t(title), crate::web::ui::PageHead::lead(lead)))
+            (crate::web::ui::two_factor_gate(&ui, reason))
+        };
+        return with_status(status, page(&ui, title, false, main));
+    }
+    let main = html! {
+        h1 { (ui.t(title)) }
+        p { (ui.t(body)) }
+        p { a href=(link.0) { (ui.t(link.1)) } }
+    };
+    with_status(status, page(&ui, title, false, main))
+}
+
+/// The name, the reason and the lead for a settings page that only an admin
+/// signed in with two-factor may open, from its address (`here` may carry a
+/// query). `None` for any other address, which gets the general "Two-factor
+/// needed".
+fn two_factor_page(ui: &Ui, here: &str) -> Option<(Text, Text, String)> {
+    let path = here.split(['?', '#']).next().unwrap_or(here);
+    let under = |base: &str| {
+        path == base
+            || path
+                .strip_prefix(base)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    if under(ADMIN_PLUGINS) {
+        Some((
+            Text::PluginsTitle,
+            Text::PluginsNeedTwoStep,
+            ui.t(Text::PluginsIntro).into_owned(),
+        ))
+    } else if under(ADMIN_MACHINES) || under(ADMIN_MACHINE) {
+        Some((
+            Text::AdminMachinesLink,
+            Text::MachinesNeedTwoStep,
+            crate::machines::words::INTRO.to_string(),
+        ))
+    } else if under(ADMIN_CONTAINERS) {
+        Some((
+            Text::AdminContainersLink,
+            Text::ContainersNeedTwoStep,
+            crate::machines::words::MAP_INTRO.to_string(),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Whether this admin is the Admin (the owner). Read the narrow way: a
+/// problem reading it counts as a Co-Admin, so an owner-only change is
+/// refused rather than allowed.
+pub async fn is_owner(context: &Context, account: crate::auth::AccountId) -> bool {
+    matches!(
+        context
+            .state
+            .db
+            .read(move |db| crate::auth::is_owner(db, account))
+            .await,
+        Ok(true)
+    )
+}
+
+/// Tells the Admin about a change a Co-Admin made through a service that
+/// keeps its own transaction (#212). Nothing happens for the Admin's own
+/// changes. A failure to record is logged, not shown: the change is made.
+pub async fn tell_admin_after(
+    context: &Context,
+    account: crate::auth::AccountId,
+    words: impl FnOnce(&str) -> String + Send + 'static,
+) {
+    let at = crate::web::now();
+    let told = context
+        .state
+        .db
+        .call(move |db| crate::auth::tell_admin(db, account, at, words).map(|_| ()))
+        .await;
+    if let Err(error) = told {
+        crate::web::log_problem(&error);
+    }
+}
+
+/// The answer to a Co-Admin who tried something only the Admin may do: back
+/// to `page` with the owner-only notice.
+pub fn owner_only(page: &str) -> Response {
+    redirect(&[page, "?notice=owner_only"].concat())
+}
+
+/// Where a visitor opens the site. On the home network that is plain HTTP
+/// on the same port Bottleship is using right now; online it is HTTPS through the
+/// proxy, on the usual port.
+pub async fn site_url(context: &Context, address: &str) -> String {
+    let online = matches!(context.state.auth.exposure().await, Ok(Exposure::Online));
+    if online {
+        return format!("https://{address}/");
+    }
+    let port = context
+        .host
+        .as_deref()
+        .and_then(|host| host.rsplit_once(':'))
+        .map(|(_, port)| port)
+        .filter(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(|port| format!(":{port}"))
+        .unwrap_or_default();
+    format!("http://{address}{port}/")
+}

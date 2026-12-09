@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "key": "grimoire",
+  "name": "Grimoire",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/health",
+    "expect": "ok"
+  },
+  "sign_in": {
+    "style": "none"
+  },
+  "reads": [
+    {
+      "path": "/bookmarks/aggregates",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "look": "number",
+          "needed": true,
+          "detail": [
+            "total_label"
+          ]
+        },
+        {
+          "main": [
+            "unread"
+          ],
+          "look": "number",
+          "detail": [
+            "unread_label"
+          ]
+        },
+        {
+          "main": [
+            "later"
+          ],
+          "look": "number",
+          "detail": [
+            "later_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/bookmarks?sort=created_at&direction=desc&limit=5",
+      "rows": "data",
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{url|string}"
+          ],
+          "main": [
+            "title",
+            "url"
+          ],
+          "detail": [
+            "domain"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{data.total|count|grouped}",
+    "unread": "{data.read.unread|not:0|count|grouped}",
+    "later": "{data.read_later.yes|not:0|count|grouped}",
+    "total_label": "Bookmarks",
+    "unread_label": "Unread",
+    "later_label": "Read later",
+    "title": "{title}",
+    "url": "{url}",
+    "domain": "{domain}"
+  },
+  "actions": []
+}

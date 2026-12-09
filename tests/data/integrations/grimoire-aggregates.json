@@ -1,0 +1,37 @@
+{
+    "data": {
+        "total": 4,
+        "categories": [],
+        "tags": [],
+        "domains": [
+            {
+                "domain": "docs.rs",
+                "count": 1
+            },
+            {
+                "domain": "example.com",
+                "count": 1
+            },
+            {
+                "domain": "sqlite.org",
+                "count": 1
+            },
+            {
+                "domain": "www.rust-lang.org",
+                "count": 1
+            }
+        ],
+        "read": {
+            "read": 0,
+            "unread": 4
+        },
+        "pinned": {
+            "pinned": 0,
+            "unpinned": 4
+        },
+        "read_later": {
+            "yes": 1,
+            "no": 3
+        }
+    }
+}

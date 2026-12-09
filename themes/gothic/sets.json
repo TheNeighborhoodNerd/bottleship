@@ -1,0 +1,196 @@
+{
+  "sets": [
+    {
+      "key": "nevermore",
+      "name": "Nevermore",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#b3aac6",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#8b5cf6",
+        "link": "#c9b2ff",
+        "focus": "#c9b2ff",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#c9b2ff",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#8b5cf6",
+        "light": "#c9b2ff",
+        "glow": "#a77bff",
+        "moon": "#483770",
+        "mist": "#2a1f4a",
+        "haze": "#8b5cf6"
+      },
+      "brightest": "#483770"
+    },
+    {
+      "key": "blood-moon",
+      "name": "Blood moon",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#b3aac6",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#c8283f",
+        "link": "#ffadb8",
+        "focus": "#ffadb8",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#ffadb8",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#c8283f",
+        "light": "#ffadb8",
+        "glow": "#ff5a6e",
+        "moon": "#653043",
+        "mist": "#3e1622",
+        "haze": "#c8283f"
+      },
+      "brightest": "#653043"
+    },
+    {
+      "key": "poison",
+      "name": "Poison",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#b3aac6",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#3fae5c",
+        "link": "#a8f0b8",
+        "focus": "#a8f0b8",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#a8f0b8",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#3fae5c",
+        "light": "#a8f0b8",
+        "glow": "#6aff8e",
+        "moon": "#2d443f",
+        "mist": "#15301f",
+        "haze": "#2c8a47"
+      },
+      "brightest": "#2d443f"
+    },
+    {
+      "key": "raven",
+      "name": "Raven",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#b3aac6",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#2aa5b8",
+        "link": "#9fe6f0",
+        "focus": "#9fe6f0",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#9fe6f0",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#2aa5b8",
+        "light": "#9fe6f0",
+        "glow": "#5fe6ff",
+        "moon": "#294356",
+        "mist": "#122a36",
+        "haze": "#1f8496"
+      },
+      "brightest": "#294356"
+    },
+    {
+      "key": "candlelight",
+      "name": "Candlelight",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#bdb5cd",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#c8862b",
+        "link": "#ffd79a",
+        "focus": "#ffd79a",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#ffd79a",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#c8862b",
+        "light": "#ffd79a",
+        "glow": "#ffb54a",
+        "moon": "#5a4526",
+        "mist": "#33240f",
+        "haze": "#a06a1c"
+      },
+      "brightest": "#5a4526"
+    },
+    {
+      "key": "rosewood",
+      "name": "Rosewood",
+      "mode": "dark",
+      "colours": {
+        "text": "#e4dcef",
+        "muted": "#b4abc7",
+        "background": "#0b0914",
+        "surface": "#141024",
+        "border": "#c24f86",
+        "link": "#ffb3d4",
+        "focus": "#ffb3d4",
+        "focus-outline": "#ffffff",
+        "problem": "#ff8a80",
+        "done": "#8fd6a0",
+        "important": "#e0c070",
+        "button": "#ffb3d4",
+        "button-text": "#0b0914"
+      },
+      "scene": {
+        "sky": "#120d22",
+        "deep": "#07060c",
+        "ink": "#06050a",
+        "violet": "#c24f86",
+        "light": "#ffb3d4",
+        "glow": "#ff7ab8",
+        "moon": "#5c3550",
+        "mist": "#371a2b",
+        "haze": "#a03c6c"
+      },
+      "brightest": "#5c3550"
+    }
+  ]
+}

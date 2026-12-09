@@ -1,0 +1,108 @@
+{
+  "format": 1,
+  "key": "radarr",
+  "name": "Radarr",
+  "version": "1.1.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v3/calendar?start={time:-3600}&end={time:+2678400}",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{title|string}"
+          ],
+          "main": [
+            "title"
+          ],
+          "detail": [
+            "release"
+          ],
+          "moment": {
+            "soonest": [
+              [
+                "inCinemas",
+                "in_cinemas"
+              ],
+              [
+                "digitalRelease",
+                "digital_release"
+              ],
+              [
+                "physicalRelease",
+                "on_disc"
+              ]
+            ],
+            "not_before": -3600
+          }
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "views": {
+    "missing": [
+      {
+        "path": "/api/v3/wanted/missing?pageSize=50&sortKey=movieMetadata.year&sortDirection=descending",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "missing_film",
+              "missing_title"
+            ],
+            "detail": [
+              "missing_status"
+            ]
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "queue": [
+      {
+        "path": "/api/v3/queue?pageSize=50&includeMovie=true",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "queue_film",
+              "queue_title"
+            ],
+            "detail": [
+              "queue_status",
+              "queue_left"
+            ]
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "title": "{title|string}",
+    "release": "{@soonest}",
+    "in_cinemas": "In cinemas",
+    "digital_release": "Digital release",
+    "on_disc": "On disc",
+    "missing_film": "{title} ({year})",
+    "missing_title": "{title}",
+    "missing_status": "{status|string}",
+    "queue_film": "{movie.title}",
+    "queue_title": "{title}",
+    "queue_status": "{status}",
+    "queue_left": "{sizeleft|size} left"
+  },
+  "actions": []
+}

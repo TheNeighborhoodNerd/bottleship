@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "interface": 1,
+  "key": "evershop",
+  "name": "EverShop",
+  "version": "1.0.0",
+  "author": "Bottleship",
+  "description": "Orders and sales from an EverShop online shop, on a dashboard tile."
+}

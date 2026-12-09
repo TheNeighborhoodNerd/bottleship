@@ -1,0 +1,205 @@
+{
+  "format": 1,
+  "key": "airquality",
+  "name": "Air quality (Open-Meteo)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "place"
+  },
+  "every": 900,
+  "reads": [
+    {
+      "path": "/v1/air-quality?timezone=auto&current=european_aqi,us_aqi",
+      "lines": [
+        {
+          "main": [
+            "eu"
+          ],
+          "detail": [
+            "eu_band"
+          ],
+          "require": [
+            "{timezone|starts:Europe/}"
+          ]
+        },
+        {
+          "main": [
+            "us"
+          ],
+          "detail": [
+            "us_band"
+          ],
+          "require": [
+            "{timezone|not_starts:Europe/}"
+          ]
+        }
+      ]
+    }
+  ],
+  "views": {
+    "aqi": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=european_aqi,us_aqi",
+        "lines": [
+          {
+            "main": [
+              "eu"
+            ],
+            "detail": [
+              "eu_band"
+            ],
+            "require": [
+              "{timezone|starts:Europe/}"
+            ]
+          },
+          {
+            "main": [
+              "us"
+            ],
+            "detail": [
+              "us_band"
+            ],
+            "require": [
+              "{timezone|not_starts:Europe/}"
+            ]
+          }
+        ]
+      }
+    ],
+    "eu": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=european_aqi",
+        "lines": [
+          {
+            "main": [
+              "eu"
+            ],
+            "detail": [
+              "eu_band"
+            ]
+          }
+        ]
+      }
+    ],
+    "us": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=us_aqi",
+        "lines": [
+          {
+            "main": [
+              "us"
+            ],
+            "detail": [
+              "us_band"
+            ]
+          }
+        ]
+      }
+    ],
+    "uv": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=uv_index",
+        "lines": [
+          {
+            "main": [
+              "uv"
+            ],
+            "detail": [
+              "uv_band"
+            ],
+            "needed": true
+          }
+        ]
+      }
+    ],
+    "pollutants": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=pm2_5,pm10,ozone,nitrogen_dioxide",
+        "lines": [
+          {
+            "main": [
+              "pm2_5"
+            ]
+          },
+          {
+            "main": [
+              "pm10"
+            ]
+          },
+          {
+            "main": [
+              "ozone"
+            ]
+          },
+          {
+            "main": [
+              "no2"
+            ]
+          }
+        ]
+      }
+    ],
+    "pollen": [
+      {
+        "path": "/v1/air-quality?timezone=auto&current=alder_pollen,birch_pollen,grass_pollen,ragweed_pollen",
+        "lines": [
+          {
+            "main": [
+              "alder"
+            ]
+          },
+          {
+            "main": [
+              "birch"
+            ]
+          },
+          {
+            "main": [
+              "grass"
+            ]
+          },
+          {
+            "main": [
+              "ragweed"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "words": {
+    "eu": "European AQI {current.european_aqi|round}",
+    "eu_band": "{current.european_aqi|band:eaqi}",
+    "us": "US AQI {current.us_aqi|round}",
+    "us_band": "{current.us_aqi|band:usaqi}",
+    "uv": "UV index {current.uv_index|round}",
+    "uv_band": "{current.uv_index|band:uv}",
+    "pm2_5": "PM2.5 {current.pm2_5|round} {current_units.pm2_5|string}",
+    "pm10": "PM10 {current.pm10|round} {current_units.pm10|string}",
+    "ozone": "Ozone {current.ozone|round} {current_units.ozone|string}",
+    "no2": "Nitrogen dioxide {current.nitrogen_dioxide|round} {current_units.nitrogen_dioxide|string}",
+    "alder": "Alder pollen {current.alder_pollen|round} {current_units.alder_pollen|string}",
+    "birch": "Birch pollen {current.birch_pollen|round} {current_units.birch_pollen|string}",
+    "grass": "Grass pollen {current.grass_pollen|round} {current_units.grass_pollen|string}",
+    "ragweed": "Ragweed pollen {current.ragweed_pollen|round} {current_units.ragweed_pollen|string}",
+    "eaqi_0": "Good",
+    "eaqi_21": "Fair",
+    "eaqi_41": "Moderate",
+    "eaqi_61": "Poor",
+    "eaqi_81": "Very poor",
+    "eaqi_101": "Extremely poor",
+    "usaqi_0": "Good",
+    "usaqi_51": "Moderate",
+    "usaqi_101": "Unhealthy for sensitive groups",
+    "usaqi_151": "Unhealthy",
+    "usaqi_201": "Very unhealthy",
+    "usaqi_301": "Hazardous",
+    "uv_0": "Low",
+    "uv_3": "Moderate",
+    "uv_6": "High",
+    "uv_8": "Very high",
+    "uv_11": "Extreme"
+  },
+  "actions": []
+}

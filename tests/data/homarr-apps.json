@@ -1,0 +1,74 @@
+[
+  {
+    "id": "yg1xaqt8dkw4dakb957e3uso",
+    "name": "Help Translate",
+    "description": null,
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/homarr.svg",
+    "href": "https://homarr.dev/docs/community/translations",
+    "pingUrl": null
+  },
+  {
+    "id": "putghzio5puboh1upxvul640",
+    "name": "Homarr Docs",
+    "description": null,
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/homarr.svg",
+    "href": "https://homarr.dev/docs/getting-started",
+    "pingUrl": null
+  },
+  {
+    "id": "f6mjpjore5wiiuot2cgwc6q2",
+    "name": "Homarr GitHub",
+    "description": null,
+    "iconUrl": "https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons@master/svg/github.svg",
+    "href": "https://github.com/homarr-labs/homarr",
+    "pingUrl": null
+  },
+  {
+    "id": "w7v19enyg25ykuvypl47x2bs",
+    "name": "Jellyfin",
+    "description": "Test app",
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/jellyfin.svg",
+    "href": "https://jellyfin.example.com",
+    "pingUrl": "http://jellyfin:8096"
+  },
+  {
+    "id": "rmn35ebveb4s36y70hcfpz8p",
+    "name": "Proxmox",
+    "description": "Test app",
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/proxmox.svg",
+    "href": "https://192.168.1.10:8006",
+    "pingUrl": null
+  },
+  {
+    "id": "u8ztg4idt9kcpgztjwpwwlza",
+    "name": "Radarr",
+    "description": "Test app",
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/radarr.svg",
+    "href": "http://radarr.lan:7878",
+    "pingUrl": null
+  },
+  {
+    "id": "dw7e4uit7780oluc48px1c18",
+    "name": "Router",
+    "description": "Test app",
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/openwrt.svg",
+    "href": null,
+    "pingUrl": null
+  },
+  {
+    "id": "yhwf0kean3z8wcdg8yc6c6ka",
+    "name": "Sonarr",
+    "description": "Test app",
+    "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/sonarr.svg",
+    "href": "http://sonarr.lan:8989",
+    "pingUrl": null
+  },
+  {
+    "id": "fma5mv6j76yufzjxv2gblefv",
+    "name": "Support Homarr",
+    "description": null,
+    "iconUrl": "https://cdn.jsdelivr.net/gh/loganmarchione/homelab-svg-assets@latest/assets/opencollective.svg",
+    "href": "https://opencollective.com/homarr",
+    "pingUrl": null
+  }
+]

@@ -1,0 +1,823 @@
+//! A person's own account page, and signing out (roadmap step 5, f28).
+//!
+//! Everyone signed in has one: admins and members alike. It shows who they
+//! are, whether two-factor is on, and every browser that is signed in to the
+//! account, each with a button to end it. People who suspect someone else got
+//! in can sign out everywhere with one button.
+
+use axum::response::Response;
+use maud::html;
+
+use crate::auth::{
+    EmailChange, MIN_PASSWORD_CHARS, OwnEmailRefused, PasswordChangeOutcome, SecondStep,
+    SessionInfo, UserSession,
+};
+use crate::web::clock::Moment;
+use crate::web::pages::common::{
+    ACCOUNT, ACCOUNT_DATA, ACCOUNT_DELETE, ACCOUNT_EMAIL, ACCOUNT_LOOK, ACCOUNT_MENU, ADMIN_MENU,
+    CHANGE_PASSWORD, SIGN_IN, SIGN_OUT_EVERYWHERE, TWO_FACTOR_REMOVE, TWO_FACTOR_START, answer,
+    button_with_value, end_session_cookie, next_page, problem_for, redirect, server_error,
+    with_cookie,
+};
+use crate::web::pages::email_links::{LinkSent, send_confirm};
+use crate::web::pages::setup::password_problem;
+use crate::web::pages::two_factor::wait_text;
+use crate::web::text::Text;
+use crate::web::ui::{
+    InputKind, NoticeKind, Problem, TextField, Ui, danger_button, field_problem, hidden_field,
+    notice, page, problem_list, secondary_button, submit_button, text_field,
+};
+use crate::web::{Context, Posted, now};
+
+/// `GET /account`.
+pub async fn show(who: UserSession, context: Context) -> Response {
+    // Only these exact words are understood, so the address can't be used to
+    // put a message of someone's choosing on the page.
+    let message = match context.query.get("notice") {
+        Some("two_factor_removed") => Some((NoticeKind::Done, Text::TwoFactorRemovedNotice)),
+        Some("session_ended") => Some((NoticeKind::Done, Text::SessionEndedNotice)),
+        Some("session_gone") => Some((NoticeKind::Important, Text::SessionAlreadyGoneNotice)),
+        Some("password_changed") => Some((NoticeKind::Done, Text::PasswordChangedNotice)),
+        Some("choose_password") => Some((NoticeKind::Important, Text::ChooseYourPasswordNotice)),
+        Some("email_sent") => Some((NoticeKind::Done, Text::EmailSavedSentNotice)),
+        Some("email_no_mail") => Some((NoticeKind::Important, Text::EmailSavedNoMailNotice)),
+        Some("email_failed") => Some((NoticeKind::Important, Text::EmailSavedFailedNotice)),
+        Some("email_removed") => Some((NoticeKind::Done, Text::EmailRemovedNotice)),
+        Some("email_unchanged") => Some((NoticeKind::Done, Text::EmailUnchangedNotice)),
+        Some("look_saved") => Some((NoticeKind::Done, Text::AccountLookSavedNotice)),
+        Some("menu_saved") => Some((NoticeKind::Done, Text::AccountMenuSavedNotice)),
+        Some("app_asked") => Some((NoticeKind::Done, Text::AccountAppAskedNotice)),
+        Some("apps_failed") => Some((NoticeKind::Important, Text::AccountAppsFailedNotice)),
+        Some("passkey_added") => Some((NoticeKind::Done, Text::PasskeyAddedNotice)),
+        Some("passkey_removed") => Some((NoticeKind::Done, Text::PasskeyRemovedNotice)),
+        Some("passkey_last") => Some((NoticeKind::Important, Text::PasskeyLastNotice)),
+        Some("passkey_second_step") => Some((NoticeKind::Important, Text::PasskeySecondStepNotice)),
+        Some(word) => super::other_logins::notice_for(word),
+        None => None,
+    };
+    // Where to go once the password is chosen (see `change_password`).
+    let next = next_page(context.query.get("next").unwrap_or("")).unwrap_or_default();
+    render(&who, &context, message, &[], &next).await
+}
+
+/// The account page, with a message and any problems to fix on its forms.
+/// `next` is the page to open once the password is changed, if any.
+pub async fn render(
+    who: &UserSession,
+    context: &Context,
+    message: Option<(NoticeKind, Text)>,
+    problems: &[Problem],
+    next: &str,
+) -> Response {
+    let auth = &context.state.auth;
+    let summary = match auth.account_summary(who).await {
+        Err(error) => return server_error(error),
+        Ok(None) => return redirect(SIGN_IN),
+        Ok(Some(summary)) => summary,
+    };
+    let sessions = match auth.sessions_of(who, now()).await {
+        Err(error) => return server_error(error),
+        Ok(sessions) => sessions,
+    };
+    let email = match auth.own_email(who).await {
+        Err(error) => return server_error(error),
+        Ok(email) => email,
+    };
+    let ways = match auth.ways_in(who).await {
+        Err(error) => return server_error(error),
+        Ok(ways) => ways,
+    };
+    let personal = match auth.personal_look(who.account_id()).await {
+        Err(error) => return server_error(error),
+        Ok(personal) => personal,
+    };
+    // The live fun theme's colour sets (step 26), and this person's choice.
+    let (scene_sets, own_set) = match (
+        auth.look().await,
+        auth.personal_colour_set(who.account_id()).await,
+    ) {
+        (Ok(look), Ok(own)) => (crate::theme::scene::sets(&look.theme), own),
+        (Err(error), _) | (_, Err(error)) => return server_error(error),
+    };
+    // Collections this person may change without being an admin (step 27b).
+    let editable = match context
+        .state
+        .sites()
+        .viewer_for(context.session.as_ref())
+        .await
+    {
+        Err(error) => return server_error(error),
+        Ok(viewer) => match context.state.collections().editable_by(&viewer).await {
+            Err(error) => return server_error(error),
+            Ok(found) => found,
+        },
+    };
+    let passkeys = match auth.passkeys_of(who.account_id()).await {
+        Err(error) => return server_error(error),
+        Ok(passkeys) => passkeys,
+    };
+    let passkey_domain = match auth.passkey_domain().await {
+        Err(error) => return server_error(error),
+        Ok(domain) => domain,
+    };
+    let providers = context.state.oidc.providers().await.unwrap_or_default();
+    let jellyfin = context.state.jellyfin.is_connected().await;
+    let plex = context.state.plex.is_connected().await;
+    let current = match &context.token {
+        Some(token) => match auth.session_id_of(token.as_str(), now()).await {
+            Err(error) => return server_error(error),
+            Ok(id) => id,
+        },
+        None => None,
+    };
+
+    let access_end = match auth.own_access_end(who, now()).await {
+        Err(error) => return server_error(error),
+        Ok(end) => end,
+    };
+    let apps = super::app_access::account_section(context, who.account_id().get()).await;
+    // The reports this person sent to the admins, with replies (#468).
+    let reporter = who.account_id().get();
+    let own_reports = match context
+        .state
+        .db
+        .read(move |db| crate::reports::own(db, reporter))
+        .await
+    {
+        Ok(own) => own,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    let ui = Ui::current();
+    let rank_text = crate::web::pages::admin_users::rank_text(summary.rank);
+    let main = html! {
+        (problem_list(&ui, problems))
+        h1 { (ui.t(Text::AccountTitle)) }
+        @if let Some((kind, text)) = message {
+            (notice(&ui, kind, text))
+        }
+
+        h2 { (ui.t(Text::AccountDetailsHeading)) }
+        dl {
+            dt { (ui.t(Text::SignedInAsLabel)) }
+            dd { (summary.username) }
+            dt { (ui.t(Text::RoleLabel)) }
+            dd { (ui.t(rank_text)) }
+        }
+        @if let Some(until) = access_end {
+            p #access-ends {
+                (ui.t(Text::AccountAccessEnds)) (' ')
+                (crate::web::clock::day(until, &ui.time_zone)) (".")
+            }
+        }
+
+        (apps)
+
+        @if !editable.is_empty() {
+            h2 { (ui.t(Text::AccountCollectionsHeading)) }
+            ul {
+                @for collection in &editable {
+                    li { a href=(format!("{}?c={}", crate::web::pages::common::COLLECTION, collection.slug)) { (collection.name) } }
+                }
+            }
+        }
+
+        h2 #look-heading { (ui.t(Text::AccountLookHeading)) }
+        p { (ui.t(Text::AccountLookIntro)) }
+        form method="post" action=(ACCOUNT_LOOK) {
+            fieldset.field {
+                legend.label { (ui.t(Text::AccountLookLegend)) }
+                div.choices {
+                    @for (value, text, on) in [
+                        ("high_contrast", Text::AccountLookHighContrast, personal.high_contrast),
+                        ("larger_text", Text::AccountLookLargerText, personal.larger_text),
+                        ("less_motion", Text::AccountLookLessMotion, personal.less_motion),
+                    ] {
+                        @let id = format!("look-{value}");
+                        div.choice {
+                            input type="checkbox" id=(id) name="look" value=(value)
+                                autocomplete="off" checked[on];
+                            label.label for=(id) { (ui.t(text)) }
+                        }
+                    }
+                }
+            }
+            @if !scene_sets.is_empty() {
+                fieldset.field aria-describedby="colour-set-hint" {
+                    legend.label { (ui.t(Text::AccountColourSetLegend)) }
+                    p.hint #colour-set-hint { (ui.t(Text::AccountColourSetHint)) }
+                    // The same swatches as the Look page and the menu.
+                    div.set-choices {
+                        div.set-choice {
+                            input type="radio" id="colour-set-site" name="colour_set" value="site"
+                                autocomplete="off" checked[own_set.is_none()];
+                            label for="colour-set-site" { span { (ui.t(Text::AccountColourSetSite)) } }
+                        }
+                        @for set in scene_sets {
+                            @let id = format!("colour-set-{}", set.key);
+                            div.set-choice {
+                                input type="radio" id=(id) name="colour_set" value=(set.key)
+                                    autocomplete="off" checked[own_set.as_deref() == Some(set.key.as_str())];
+                                label for=(id) {
+                                    (crate::web::shell::set_swatch(set))
+                                    span { (set.name) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            (submit_button(&ui, Text::AccountLookSave))
+        }
+
+        // Each person's own menu (#324), the same in every theme. Admins
+        // set it in Settings (2026-11-26); members here, their settings.
+        @if ui.shell.who == crate::web::shell::Who::Admin {
+            h2 #menu-heading { (ui.t(Text::AccountMenuHeading)) }
+            p { a href=(ADMIN_MENU) { (ui.t(Text::AccountMenuInSettings)) } }
+        } @else {
+            (menu_section(&ui, false))
+        }
+
+        h2 #two-factor-heading { (ui.t(Text::TwoFactorHeading)) }
+        @match summary.second_step {
+            SecondStep::NotSetUp => {
+                p { (ui.t(Text::TwoFactorOffBody)) }
+                @if !ways.has_password {
+                    p { (ui.t(Text::TwoFactorNoPasswordProof)) }
+                }
+                form method="post" action=(TWO_FACTOR_START) novalidate {
+                    (super::other_logins::proof_field(&ui, &ways, problems, "two_factor_proof"))
+                    (submit_button(&ui, Text::TwoFactorStartButton))
+                }
+            }
+            SecondStep::SetUp => {
+                p { (ui.t(Text::TwoFactorOnBody)) }
+                p { (ui.t(Text::TwoFactorRemoveIntro)) }
+                // No Bottleship password to type for a Jellyfin account: an admin
+                // turns two-factor off for them (a review of step 17).
+                @if summary.external.is_some() {
+                    p { (ui.t(Text::TwoFactorAskAdmin)) }
+                } @else if !summary.may_remove_second_step {
+                    p { (ui.t(Text::RemoveOnlineRefused)) }
+                } @else {
+                form method="post" action=(TWO_FACTOR_REMOVE) novalidate {
+                    (text_field(&ui, &TextField {
+                        name: "remove_password",
+                        label: Text::RemovePasswordLabel,
+                        hint: None,
+                        value: "",
+                        problem: problem_for(problems, "remove_password"),
+                        autocomplete: "current-password",
+                        input: InputKind::Password,
+                    }))
+                    (secondary_button(&ui, Text::RemoveButton, None))
+                }
+                }
+            }
+        }
+
+        (super::passkeys::section(&ui, &super::passkeys::SectionView {
+            passkeys: &passkeys,
+            domain: passkey_domain.as_deref(),
+            ways: &ways,
+            problems,
+        }))
+
+        h2 #email-heading { (ui.t(Text::EmailHeading)) }
+        p { (ui.t(Text::EmailIntro)) }
+        @match &email {
+            None => p { (ui.t(Text::EmailNone)) },
+            Some(email) => dl {
+                dt { (ui.t(Text::EmailLabel)) }
+                dd { (email.address) }
+                dt { (ui.t(Text::EmailStateLabel)) }
+                dd {
+                    @if email.confirmed {
+                        (ui.t(Text::EmailConfirmedShort))
+                    } @else {
+                        (ui.t(Text::EmailWaitingShort))
+                    }
+                }
+            },
+        }
+        @if summary.external.is_some() {
+            p { (ui.t(Text::EmailAskAdmin)) }
+        } @else {
+        (crate::web::ui::add_form(&ui, Text::EmailSaveButton, !problems.is_empty() || email.is_none(), html! {
+                form method="post" action=(ACCOUNT_EMAIL) novalidate {
+                (text_field(&ui, &TextField {
+                    name: "email",
+                    label: Text::EmailLabel,
+                    hint: Some(Text::EmailHint),
+                    value: email.as_ref().map_or("", |email| email.address.as_str()),
+                    problem: problem_for(problems, "email"),
+                    autocomplete: "email",
+                    input: InputKind::Username,
+                }))
+                (text_field(&ui, &TextField {
+                    name: "email_password",
+                    label: Text::CurrentPasswordLabel,
+                    hint: None,
+                    value: "",
+                    problem: problem_for(problems, "email_password"),
+                    autocomplete: "current-password",
+                    input: InputKind::Password,
+                }))
+                (submit_button(&ui, Text::EmailSaveButton))
+            }
+        }))
+        }
+
+        (super::other_logins::ways_section(&ui, &super::other_logins::WaysView {
+            ways: &ways,
+            providers: &providers,
+            jellyfin,
+            plex,
+            problems,
+        }))
+        @if summary.external.is_none() {
+        h2 { (ui.t(Text::ChangePasswordHeading)) }
+        (crate::web::ui::add_form(&ui, Text::ChangePasswordButton, !problems.is_empty() || !next.is_empty(), html! {
+                form method="post" action=(CHANGE_PASSWORD) novalidate {
+                @if !next.is_empty() {
+                    (hidden_field("next", next))
+                }
+                (text_field(&ui, &TextField {
+                    name: "current_password",
+                    label: Text::CurrentPasswordLabel,
+                    hint: None,
+                    value: "",
+                    problem: problem_for(problems, "current_password"),
+                    autocomplete: "current-password",
+                    input: InputKind::Password,
+                }))
+                (text_field(&ui, &TextField {
+                    name: "new_password",
+                    label: Text::NewPasswordLabel,
+                    hint: Some(Text::PasswordHintNew { min: MIN_PASSWORD_CHARS }),
+                    value: "",
+                    problem: problem_for(problems, "new_password"),
+                    autocomplete: "new-password",
+                    input: InputKind::Password,
+                }))
+                (text_field(&ui, &TextField {
+                    name: "new_password_again",
+                    label: Text::NewPasswordAgainLabel,
+                    hint: None,
+                    value: "",
+                    problem: problem_for(problems, "new_password_again"),
+                    autocomplete: "new-password",
+                    input: InputKind::Password,
+                }))
+                (submit_button(&ui, Text::ChangePasswordButton))
+            }
+        }))
+        }
+
+        h2 { (ui.t(Text::SessionsHeading)) }
+        p { (ui.t(Text::SessionsIntro)) }
+        ul.sessions {
+            @for session in &sessions {
+                (session_row(&ui, session, current == Some(session.id)))
+            }
+        }
+        form method="post" action=(SIGN_OUT_EVERYWHERE) {
+            (secondary_button(&ui, Text::SignOutEverywhereButton, None))
+        }
+        p.hint { (ui.t(Text::SignOutEverywhereHint)) }
+
+        h2 #data-heading { (ui.t(Text::AccountDataHeading)) }
+        p { (ui.t(Text::AccountDataIntro)) }
+        @if !ways.has_password {
+            p { (ui.t(Text::DataNoPasswordProof)) }
+        }
+        form method="post" action=(ACCOUNT_DATA) novalidate {
+            (super::other_logins::proof_field(&ui, &ways, problems, "data_proof"))
+            (secondary_button(&ui, Text::DownloadDataButton, None))
+        }
+
+        (super::reports::yours(&ui, &own_reports))
+        h2 #delete-heading { (ui.t(Text::DeleteAccountHeading)) }
+        @if summary.owner {
+            p { (ui.t(Text::DeleteAccountOwner)) }
+        } @else {
+            p { (ui.t(Text::DeleteAccountIntro)) }
+            @if !ways.links.is_empty() {
+                p { (ui.t(Text::DeleteAccountExternal)) }
+            }
+            @if !ways.has_password {
+                p { (ui.t(Text::DeleteNoPasswordProof)) }
+            }
+            form method="post" action=(ACCOUNT_DELETE) novalidate {
+                (super::other_logins::proof_field(&ui, &ways, problems, "delete_proof"))
+                @let understand_problem = problem_for(problems, "understand");
+                div.choice {
+                    input type="checkbox" id="understand" name="understand" value="1"
+                        aria-invalid=[understand_problem.map(|_| "true")]
+                        aria-describedby=[understand_problem.map(|_| "understand-problem")];
+                    label for="understand" { (ui.t(Text::DeleteAccountUnderstandLabel)) }
+                }
+                @if let Some(problem) = understand_problem {
+                    (field_problem(&ui, Some("understand-problem"), problem))
+                }
+                (danger_button(&ui, Text::DeleteAccountButton))
+            }
+        }
+    };
+    page(&ui, Text::AccountTitle, !problems.is_empty(), main)
+}
+
+fn session_row(ui: &Ui, session: &SessionInfo, is_this_browser: bool) -> maud::Markup {
+    let started = Moment::in_zone(session.created_at, &ui.time_zone);
+    let last_used = Moment::in_zone(session.last_seen_at, &ui.time_zone);
+    // Read out only by screen readers, so each sign-out button says which
+    // browser it is for.
+    html! {
+        li {
+            dl {
+                dt { (ui.t(Text::SessionStarted)) }
+                dd { time datetime=(started.machine) { (started.shown) } }
+                dt { (ui.t(Text::SessionLastUsed)) }
+                dd { time datetime=(last_used.machine) { (last_used.shown) } }
+            }
+            @if is_this_browser {
+                p { strong { (ui.t(Text::SessionThisBrowser)) } }
+            } @else {
+                (button_with_value(
+                    ui,
+                    "/account/sign-out-one",
+                    "session_id",
+                    &session.id.to_string(),
+                    Text::SignOutOneButton,
+                    Some((Text::SignOutOneContext, &last_used.shown)),
+                ))
+            }
+        }
+    }
+}
+
+/// `POST /logout`: signs out this browser.
+pub async fn sign_out(_who: UserSession, posted: Posted) -> Response {
+    let context = posted.context;
+    if let Some(token) = &context.token
+        && let Err(error) = context
+            .state
+            .auth
+            .sign_out(token.as_str(), context.from, now())
+            .await
+    {
+        return server_error(error);
+    }
+    signed_out(&context, "/login?notice=signed_out").await
+}
+
+/// `POST /account/sign-out-one`: signs out one of the person's other
+/// browsers.
+pub async fn sign_out_one(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Ok(id) = answer(&answers, "session_id").parse::<i64>() else {
+        return redirect(ACCOUNT);
+    };
+    let auth = &context.state.auth;
+    let ended = match auth.log_out_one(&who, id, context.from, now()).await {
+        Err(error) => return server_error(error),
+        Ok(ended) => ended,
+    };
+    if !ended {
+        return redirect("/account?notice=session_gone");
+    }
+    // If it was this very browser (the page offers no button for that, but a
+    // form can be sent by hand), its cookie is dead now and should go too.
+    let own = match &context.token {
+        Some(token) => auth.session_id_of(token.as_str(), now()).await,
+        None => Ok(None),
+    };
+    match own {
+        Err(error) => server_error(error),
+        Ok(None) => signed_out(&context, "/login?notice=signed_out").await,
+        Ok(Some(_)) => redirect("/account?notice=session_ended"),
+    }
+}
+
+/// `POST /account/password`: changes the person's own password.
+pub async fn change_password(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let problem = |field: &'static str, text: Text| [Problem { field, text }];
+    let new = answer(&answers, "new_password");
+    let next = next_page(answer(&answers, "next")).unwrap_or_default();
+    if new != answer(&answers, "new_password_again") {
+        let problems = problem("new_password_again", Text::PasswordsDiffer);
+        return render(&who, &context, None, &problems, &next).await;
+    }
+    // Only a signed-in browser can reach this page, so it has a token.
+    let Some(token) = context.token.clone() else {
+        return redirect(SIGN_IN);
+    };
+    let outcome = context
+        .state
+        .auth
+        .change_password(
+            &who,
+            token.as_str(),
+            answer(&answers, "current_password"),
+            new,
+            context.from,
+            now(),
+        )
+        .await;
+    let problems = match outcome {
+        Err(error) => return server_error(error),
+        // On to the page they were opening when they were asked to choose
+        // a password, if there was one.
+        Ok(PasswordChangeOutcome::Changed) if !next.is_empty() => return redirect(&next),
+        Ok(PasswordChangeOutcome::Changed) => return redirect("/account?notice=password_changed"),
+        Ok(PasswordChangeOutcome::WrongPassword) => {
+            problem("current_password", Text::WrongPassword)
+        }
+        Ok(PasswordChangeOutcome::TooManyTries { wait_seconds }) => {
+            problem("current_password", wait_text(wait_seconds))
+        }
+        Ok(PasswordChangeOutcome::Refused(refused)) => {
+            problem("new_password", password_problem(refused))
+        }
+        Ok(PasswordChangeOutcome::SameAsCurrent) => {
+            problem("new_password", Text::NewPasswordSameAsCurrent)
+        }
+    };
+    render(&who, &context, None, &problems, &next).await
+}
+
+/// `POST /account/email`: sets the person's own address, or removes it
+/// when the box is empty. Needs their password (E5).
+pub async fn save_email(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let typed = answer(&answers, "email").trim();
+    let outcome = context
+        .state
+        .auth
+        .set_own_email(
+            &who,
+            answer(&answers, "email_password"),
+            (!typed.is_empty()).then_some(typed),
+            context.from,
+            now(),
+        )
+        .await;
+    let problem = |field: &'static str, text: Text| [Problem { field, text }];
+    let problems = match outcome {
+        Err(error) => return server_error(error),
+        Ok(Ok(EmailChange::Saved {
+            address,
+            confirm_code,
+        })) => {
+            return match send_confirm(&context, &address, &confirm_code).await {
+                LinkSent::Sent => redirect("/account?notice=email_sent"),
+                LinkSent::NoMail => redirect("/account?notice=email_no_mail"),
+                LinkSent::Failed => redirect("/account?notice=email_failed"),
+            };
+        }
+        Ok(Ok(EmailChange::Removed)) => return redirect("/account?notice=email_removed"),
+        Ok(Ok(EmailChange::Unchanged)) => return redirect("/account?notice=email_unchanged"),
+        Ok(Ok(EmailChange::Gone)) => return redirect(SIGN_IN),
+        Ok(Ok(EmailChange::NotAnAddress)) => problem("email", Text::NotAnEmailAddress),
+        Ok(Err(OwnEmailRefused::WrongPassword)) => problem("email_password", Text::WrongPassword),
+        Ok(Err(OwnEmailRefused::TooManyTries { wait_seconds })) => {
+            problem("email_password", wait_text(wait_seconds))
+        }
+    };
+    render(&who, &context, None, &problems, "").await
+}
+
+/// `POST /account/sign-out-everywhere`.
+pub async fn sign_out_everywhere(who: UserSession, posted: Posted) -> Response {
+    let context = posted.context;
+    if let Err(error) = context
+        .state
+        .auth
+        .log_out_everywhere(&who, context.from, now())
+        .await
+    {
+        return server_error(error);
+    }
+    signed_out(&context, "/login?notice=signed_out_everywhere").await
+}
+
+/// Sends the browser to the sign-in page with its login cookie cleared.
+async fn signed_out(context: &Context, to: &str) -> Response {
+    match end_session_cookie(&context.state).await {
+        Ok(cookie) => with_cookie(redirect(to), &cookie),
+        Err(error) => server_error(error),
+    }
+}
+
+/// `POST /account/look`: this person's own switches (high contrast, larger
+/// text, less motion). They change nothing for anyone else, so no "Confirm
+/// it's you"; the usual sign-in and form checks apply.
+/// Saves a person's own colour set (step 26): `site`, or one of the live
+/// theme's own sets. Anything else is refused, so nothing but a known key
+/// is stored. `None` when saved; otherwise the answer to send instead.
+async fn save_colour_set(context: &Context, who: &UserSession, wanted: &str) -> Option<Response> {
+    let auth = &context.state.auth;
+    let live = match auth.look().await {
+        Ok(look) => look.theme,
+        Err(error) => return Some(server_error(error)),
+    };
+    let set = match wanted {
+        "site" => None,
+        key if crate::theme::scene::sets(&live)
+            .iter()
+            .any(|set| set.key == key) =>
+        {
+            Some(key.to_string())
+        }
+        _ => {
+            return Some(axum::response::IntoResponse::into_response(
+                axum::http::StatusCode::BAD_REQUEST,
+            ));
+        }
+    };
+    auth.set_personal_colour_set(who, set)
+        .await
+        .err()
+        .map(server_error)
+}
+
+/// `POST /account/colours`: a colour set picked in the account menu
+/// (step 26). Only the colour set changes; the person's other look
+/// switches stay as they are. Back to the page they were on.
+pub async fn save_colours(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Some(wanted) = answers.get("colour_set") else {
+        return axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_REQUEST);
+    };
+    if let Some(refused) = save_colour_set(&context, &who, wanted).await {
+        return refused;
+    }
+    redirect(&next_page(answer(&answers, "back")).unwrap_or_else(|| ACCOUNT.to_string()))
+}
+
+pub async fn save_look(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let ticked = |word: &str| answers.all("look").any(|value| value == word);
+    let look = crate::auth::PersonalLook {
+        high_contrast: ticked("high_contrast"),
+        larger_text: ticked("larger_text"),
+        less_motion: ticked("less_motion"),
+    };
+    // The colour set (step 26), only when the form had the choice: "site",
+    // or one of the live theme's own sets. Anything else is refused.
+    if let Some(wanted) = answers.get("colour_set")
+        && let Some(refused) = save_colour_set(&context, &who, wanted).await
+    {
+        return refused;
+    }
+    match context.state.auth.set_personal_look(&who, look).await {
+        Err(error) => server_error(error),
+        Ok(()) => redirect(&format!("{}?notice=look_saved#look-heading", ACCOUNT)),
+    }
+}
+
+/// `GET /admin/menu`: Settings, Your menu, for an admin's own menu.
+pub async fn admin_menu(_who: crate::auth::AdminSession, context: Context) -> Response {
+    let ui = Ui::current();
+    let saved = context.query.get("notice") == Some("menu_saved");
+    let main = html! {
+        (crate::web::ui::page_head(&ui, &ui.t(Text::AdminMenuLink), crate::web::ui::PageHead::lead(ui.t(Text::AccountMenuIntro))))
+        @if saved {
+            (notice(&ui, NoticeKind::Done, Text::AccountMenuSavedNotice))
+        }
+        (menu_section(&ui, true))
+    };
+    page(&ui, Text::AdminMenuLink, false, main)
+}
+
+/// Account → Your menu (#324): every page that leads somewhere for this
+/// person, each shown or hidden and moved up or down. One plain form; each
+/// button sends one change, so it works with no JavaScript.
+/// `in_settings` brings the saves back to Settings.
+fn menu_section(ui: &Ui, in_settings: bool) -> maud::Markup {
+    use crate::sidebar::personal::MenuChange;
+    use crate::web::shell::{Who, menu_icon, menu_label};
+    let menu = &ui.shell.menu;
+    let last = menu.len().saturating_sub(1);
+    html! {
+        @if !in_settings {
+            h2 #menu-heading { (ui.t(Text::AccountMenuHeading)) }
+            p.hint { (ui.t(Text::AccountMenuIntro)) }
+        }
+        @if ui.shell.who == Who::Admin {
+            p.hint { (ui.t(Text::AccountMenuSettingsPinned)) }
+        }
+        form method="post" action=(ACCOUNT_MENU) novalidate {
+            @if in_settings { (crate::web::ui::hidden_field("from", "settings")) }
+            // On Settings the menu list is named by its own label.
+            ol.menu-choices aria-labelledby=[(!in_settings).then_some("menu-heading")] aria-label=[in_settings.then(|| ui.t(Text::AdminMenuLink))] {
+                @for (index, entry) in menu.iter().enumerate() {
+                    @let name = ui.t(menu_label(entry.item));
+                    li.menu-choice {
+                        span.menu-choice-name {
+                            (crate::web::shell::icon(menu_icon(entry.item)))
+                            span { (name) }
+                        }
+                        span.menu-choice-state {
+                            (ui.t(if entry.shown { Text::AccountMenuShownWord } else { Text::AccountMenuHiddenWord }))
+                        }
+                        span.menu-choice-tools {
+                            @let toggle = if entry.shown { MenuChange::Hide(entry.item) } else { MenuChange::Show(entry.item) };
+                            (menu_button(ui, toggle, if entry.shown { Text::AccountMenuHideButton } else { Text::AccountMenuShowButton }, &name, false))
+                            (menu_button(ui, MenuChange::Up(entry.item), Text::AccountMenuUpButton, &name, index == 0))
+                            (menu_button(ui, MenuChange::Down(entry.item), Text::AccountMenuDownButton, &name, index == last))
+                        }
+                    }
+                }
+            }
+            (menu_button(ui, MenuChange::Reset, Text::AccountMenuResetButton, "", false))
+        }
+    }
+}
+
+/// One button of the menu form. The item's name is read out after the words
+/// ("Move up Status"); a move that can't happen is shown but switched off.
+fn menu_button(
+    ui: &Ui,
+    change: crate::sidebar::personal::MenuChange,
+    text: Text,
+    name: &str,
+    off: bool,
+) -> maud::Markup {
+    html! {
+        button.button.button-secondary type="submit" name="change" value=(change.word()) disabled[off] {
+            (ui.t(text))
+            @if !name.is_empty() {
+                span.visually-hidden { (' ') (name) }
+            }
+        }
+    }
+}
+
+/// `POST /account/menu`: one change to the person's own menu (#324), from
+/// Account or, with `back`, from a form that returns to the page (the pages'
+/// own pin buttons were removed 2026-12-03). Only the
+/// words of real changes to items that lead somewhere for this person are
+/// taken; anything else is refused.
+pub async fn save_menu(who: UserSession, posted: Posted) -> Response {
+    use crate::sidebar::personal::{MenuChange, PersonalMenu};
+    let Posted { context, answers } = posted;
+    let Some(change) = answers.get("change").and_then(MenuChange::from_word) else {
+        return axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_REQUEST);
+    };
+    let ui = Ui::current();
+    let offered: Vec<_> = ui.shell.menu.iter().map(|entry| entry.item).collect();
+    let named = match change {
+        MenuChange::Reset => None,
+        MenuChange::Show(item)
+        | MenuChange::Hide(item)
+        | MenuChange::Up(item)
+        | MenuChange::Down(item) => Some(item),
+    };
+    if named.is_some_and(|item| !offered.contains(&item)) {
+        return axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_REQUEST);
+    }
+    // With `back` (formerly a page's own "Add to my menu" button, #323 h): only show or hide,
+    // and the way back must be exactly where that item leads for this
+    // person, so it can never send them to another page or site.
+    let back = match answers.get("back") {
+        None => None,
+        Some(asked) => {
+            let leads_to = match change {
+                MenuChange::Show(item) | MenuChange::Hide(item) => ui
+                    .shell
+                    .menu
+                    .iter()
+                    .find(|entry| entry.item == item)
+                    .map(|entry| entry.href),
+                _ => None,
+            };
+            match leads_to {
+                Some(href) if href == asked => Some(href),
+                _ => {
+                    return axum::response::IntoResponse::into_response(
+                        axum::http::StatusCode::BAD_REQUEST,
+                    );
+                }
+            }
+        }
+    };
+    let admin = matches!(
+        context.session,
+        Some(crate::auth::Session::Admin(_) | crate::auth::Session::TwoStepAdmin(_))
+    );
+    match PersonalMenu::new(context.state.db.clone())
+        .change(who.account_id(), admin, change, offered)
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => match back {
+            Some(href) => redirect(href),
+            None if admin && answers.get("from") == Some("settings") => {
+                redirect(&[ADMIN_MENU, "?notice=menu_saved"].concat())
+            }
+            None => redirect(&[ACCOUNT, "?notice=menu_saved#menu-heading"].concat()),
+        },
+    }
+}

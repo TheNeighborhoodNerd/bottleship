@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "disability-pride",
+  "name": "Disability Pride",
+  "description": "The Disability Pride flag: straight, soft stripes across a charcoal page. Nothing moves or flashes, and the typeface is made to be easy to read.",
+  "light": {
+    "text": "#fcfcfd",
+    "muted": "#d2d0d8",
+    "background": "#2e2e30",
+    "surface": "#39393c",
+    "border": "#868687",
+    "link": "#eede77",
+    "focus": "#ffbf47",
+    "focus-outline": "#ffbf47",
+    "problem": "#ff8f86",
+    "done": "#6fdc9a",
+    "important": "#eede77",
+    "button": "#eede77",
+    "button-text": "#2e2e30"
+  },
+  "font": "atkinson",
+  "corners": "round"
+}

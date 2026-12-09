@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 1440 1000">
+  <!-- A mask: the long circuit trace across the foot of the page. The
+       packet that runs along it uses the same path (scene.css). -->
+  <g fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-opacity="0.35" d="M0 760 H380 L420 720 H720 L760 680 V420 L800 380 H1440"/>
+    <path stroke-dasharray="6 18" d="M0 760 H380 L420 720 H720 L760 680 V420 L800 380 H1440"/>
+  </g>
+  <g fill="#000">
+    <circle cx="760" cy="420" r="3"/>
+    <circle cx="420" cy="720" r="3"/>
+  </g>
+</svg>

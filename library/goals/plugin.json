@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "interface": 1,
+  "key": "goals",
+  "name": "Goals",
+  "version": "1.0.0",
+  "author": "Bottleship",
+  "description": "A progress bar for donations, or any other goal, that updates as soon as you type in a new amount."
+}

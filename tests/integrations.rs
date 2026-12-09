@@ -1,0 +1,3821 @@
+//! Step 30 (the integration engine): the four widgets rewritten as data give
+//! exactly what their Rust gave, word for word, on recorded answers.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use bottleship::integrations::{built_in, lines_from};
+use serde_json::Value;
+
+fn recorded(name: &str) -> Value {
+    let path = format!(
+        "{}/tests/data/integrations/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// An integration from the plugin library (step 45g), read as a plugin's
+/// file is (uploaded files' rules), or else a built-in one.
+fn integration(key: &str) -> bottleship::integrations::Integration {
+    let path = format!(
+        "{}/library/{key}/integrations/{key}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    match std::fs::read(&path) {
+        Ok(bytes) => bottleship::integrations::read(&bytes).unwrap(),
+        Err(_) => built_in(key).unwrap(),
+    }
+}
+
+fn engine(key: &str, answer: &Value, now: i64) -> Vec<bottleship::widgets::Line> {
+    let integration = integration(key);
+    let mut lines = Vec::new();
+    for read in &integration.reads {
+        lines.extend(lines_from(&integration, read, answer, now).unwrap());
+    }
+    lines
+}
+
+/// 2026-11-18 07:00 UTC, when the answers were recorded.
+const RECORDED_AT: i64 = 1_794_985_200;
+
+#[test]
+fn sonarr_as_data_matches_its_rust() {
+    let answer = recorded("sonarr.json");
+    let rust = before::sonarr_lines(&answer);
+    assert!(rust.len() >= 5);
+    assert_eq!(engine("sonarr", &answer, RECORDED_AT), rust);
+    // Odd answers too: no title, "TBA", no numbers, a series with no title.
+    let odd: Value = serde_json::from_str(
+        r#"[{"airDateUtc":"2026-12-01T01:00:00Z","series":{"title":"A"},"title":"TBA","seasonNumber":1,"episodeNumber":2},
+            {"airDateUtc":"2026-11-30T01:00:00Z","series":{"title":"B"},"title":""},
+            {"airDateUtc":"2026-11-29T01:00:00Z","series":{"title":""},"title":"x"},
+            {"airDateUtc":"not a date","series":{"title":"C"}},
+            {"series":{"title":"D"}},
+            {"airDateUtc":"2026-11-28T01:00:00Z","title":"no series"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        engine("sonarr", &odd, RECORDED_AT),
+        before::sonarr_lines(&odd)
+    );
+    assert_eq!(
+        engine("sonarr", &Value::Null, RECORDED_AT),
+        before::sonarr_lines(&Value::Null)
+    );
+}
+
+#[test]
+fn radarr_as_data_matches_its_rust() {
+    let answer = recorded("radarr.json");
+    for now in [RECORDED_AT, 1_780_000_000, 1_800_000_000, 1_900_000_000] {
+        assert_eq!(
+            engine("radarr", &answer, now),
+            before::radarr_lines(&answer, now),
+            "{now}"
+        );
+    }
+    let odd: Value = serde_json::from_str(
+        r#"[{"title":"Only disc","physicalRelease":"2026-12-02T00:00:00Z"},
+            {"title":"All past","inCinemas":"2020-01-01T00:00:00Z"},
+            {"title":"Just now","inCinemas":"2026-11-18T06:30:00Z"},
+            {"inCinemas":"2026-12-02T00:00:00Z"},
+            {"title":"","digitalRelease":"2026-12-03T00:00:00Z"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        engine("radarr", &odd, RECORDED_AT),
+        before::radarr_lines(&odd, RECORDED_AT)
+    );
+}
+
+#[test]
+fn jellyfin_as_data_matches_its_rust() {
+    // Trimmed from real answers on 2026-11-13 (nothing was playing when
+    // this step's answers were recorded).
+    let sessions: Value = serde_json::from_str(
+        r#"[{"UserName":"owner","Client":"Bottleship test player","DeviceName":"Living room TV",
+             "PlayState":{"PositionTicks":150000000,"IsPaused":false},
+             "NowPlayingItem":{"Name":"Test Pattern (2026)","Type":"Movie","RunTimeTicks":600230000}},
+            {"UserName":"robin","DeviceName":"Phone",
+             "PlayState":{"PositionTicks":0,"IsPaused":true},
+             "NowPlayingItem":{"Name":"Dream Scenari-Moe","SeriesName":"The Simpsons",
+                               "ParentIndexNumber":38,"IndexNumber":7}},
+            {"UserName":"","DeviceName":"Tablet","PlayState":{"PositionTicks":999},
+             "NowPlayingItem":{"Name":"","SeriesName":"Show","RunTimeTicks":0}},
+            {"UserName":"idle","DeviceName":"Laptop","PlayState":{}}]"#,
+    )
+    .unwrap();
+    let rust = before::jellyfin_lines(&sessions);
+    assert_eq!(rust.len(), 3);
+    // The table's cells came later (widget faces, part 3); the rest matches.
+    let lines: Vec<_> = engine("jellyfin", &sessions, RECORDED_AT)
+        .into_iter()
+        .map(|mut line| {
+            // And the copy for everyone but admins (#396).
+            line.shared = None;
+            line.with_cells(Vec::new())
+        })
+        .collect();
+    assert_eq!(lines, rust);
+    assert_eq!(
+        engine("jellyfin", &Value::Null, RECORDED_AT),
+        before::jellyfin_lines(&Value::Null)
+    );
+}
+
+#[test]
+fn pihole_as_data_matches_its_rust() {
+    let answer = recorded("pihole.json");
+    assert_eq!(
+        engine("pihole", &answer, RECORDED_AT),
+        before::pihole_lines(&answer).unwrap()
+    );
+    let odd: Value =
+        serde_json::from_str(r#"{"queries":{"total":1234567,"blocked":0,"percent_blocked":-3}}"#)
+            .unwrap();
+    assert_eq!(
+        engine("pihole", &odd, RECORDED_AT),
+        before::pihole_lines(&odd).unwrap()
+    );
+    // Missing counts: both say the answer can't be read.
+    let broken: Value = serde_json::from_str(r#"{"queries":{"total":5}}"#).unwrap();
+    assert!(before::pihole_lines(&broken).is_none());
+    let integration = built_in("pihole").unwrap();
+    assert!(lines_from(&integration, &integration.reads[0], &broken, RECORDED_AT).is_err());
+}
+
+/// The four widgets' Rust as it was before step 30 (moved here from
+/// `src/widgets/apps.rs` when the engine replaced it, with its English words
+/// written out), kept only as the reference the data files must match.
+mod before {
+    use bottleship::widgets::Line;
+    use jiff::Timestamp;
+    use serde_json::Value;
+
+    // The original's own number grouping, not the engine's.
+    fn grouped(number: i64) -> String {
+        let digits = number.unsigned_abs().to_string();
+        let mut out = String::new();
+        for (index, digit) in digits.chars().enumerate() {
+            if index > 0 && (digits.len() - index).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(digit);
+        }
+        if number < 0 { format!("-{out}") } else { out }
+    }
+
+    /// `2026-11-16T01:00:00Z` (or with fractions of a second) as seconds.
+    fn moment(text: &str) -> Option<i64> {
+        text.parse::<Timestamp>().ok().map(Timestamp::as_second)
+    }
+
+    fn text(value: Option<&Value>) -> &str {
+        value.and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// One line per session that is playing something: the title (with its
+    /// series), then who, on what, how far in, and whether it's paused.
+    pub(super) fn jellyfin_lines(sessions: &Value) -> Vec<Line> {
+        sessions
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|session| {
+                let item = session.get("NowPlayingItem")?;
+                let name = text(item.get("Name"));
+                let main = match item.get("SeriesName").and_then(Value::as_str) {
+                    Some(series) if !series.is_empty() => {
+                        match (
+                            item.get("ParentIndexNumber").and_then(Value::as_i64),
+                            item.get("IndexNumber").and_then(Value::as_i64),
+                        ) {
+                            (Some(season), Some(episode)) => {
+                                format!("{series} S{season:02}E{episode:02}: {name}")
+                            }
+                            _ => format!("{series}: {name}"),
+                        }
+                    }
+                    _ => name.to_string(),
+                };
+                let mut details: Vec<String> = Vec::new();
+                for field in ["UserName", "DeviceName"] {
+                    let value = text(session.get(field));
+                    if !value.is_empty() {
+                        details.push(value.to_string());
+                    }
+                }
+                let position = session
+                    .pointer("/PlayState/PositionTicks")
+                    .and_then(Value::as_f64);
+                let length = item.get("RunTimeTicks").and_then(Value::as_f64);
+                if let (Some(position), Some(length)) = (position, length)
+                    && length > 0.0
+                {
+                    let percent = (position / length * 100.0).clamp(0.0, 100.0).round() as u64;
+                    details.push(format!("{percent}%"));
+                }
+                if session
+                    .pointer("/PlayState/IsPaused")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    details.push("Paused".to_string());
+                }
+                Some(Line::new(&main, &details.join(" · "), None))
+            })
+            .collect()
+    }
+
+    /// How much was blocked (of how many queries), and how big the blocklist is.
+    pub(super) fn pihole_lines(summary: &Value) -> Option<Vec<Line>> {
+        let count = |pointer: &str| -> Option<u64> {
+            summary
+                .pointer(pointer)
+                .and_then(Value::as_f64)
+                .filter(|number| *number >= 0.0)
+                .map(|number| number.round() as u64)
+        };
+        let blocked = count("/queries/blocked")?;
+        let total = count("/queries/total")?;
+        let percent = summary
+            .pointer("/queries/percent_blocked")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let tenths = (percent * 10.0).round().clamp(0.0, 1000.0) as u64;
+        let mut lines = vec![Line::new(
+            &format!("{} blocked", grouped(blocked as i64)),
+            &format!(
+                "{}.{}% of {} queries in the last 24 hours",
+                tenths / 10,
+                tenths % 10,
+                grouped(total as i64)
+            ),
+            None,
+        )];
+        if let Some(domains) = count("/gravity/domains_being_blocked") {
+            lines.push(Line::new(
+                &format!("{} domains on the blocklist", grouped(domains as i64)),
+                "",
+                None,
+            ));
+        }
+        Some(lines)
+    }
+
+    /// One line per episode, soonest first: the series, then `S38E07` and the
+    /// episode's title, at its air time.
+    pub(super) fn sonarr_lines(episodes: &Value) -> Vec<Line> {
+        let mut lines: Vec<Line> = episodes
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|episode| {
+                let at = moment(episode.get("airDateUtc")?.as_str()?)?;
+                let series = episode.pointer("/series/title").and_then(Value::as_str)?;
+                let mut sub = match (
+                    episode.get("seasonNumber").and_then(Value::as_i64),
+                    episode.get("episodeNumber").and_then(Value::as_i64),
+                ) {
+                    (Some(season), Some(number)) => format!("S{season:02}E{number:02}"),
+                    _ => String::new(),
+                };
+                let title = text(episode.get("title"));
+                if !title.is_empty() && title != "TBA" {
+                    if !sub.is_empty() {
+                        sub.push_str(" · ");
+                    }
+                    sub.push_str(title);
+                }
+                Some(Line::new(series, &sub, Some(at)))
+            })
+            .collect();
+        lines.sort_by_key(|line| line.at);
+        lines
+    }
+
+    /// One line per film, soonest first: its title, and its next release (in
+    /// cinemas, digital, or on disc) from now on.
+    pub(super) fn radarr_lines(movies: &Value, now: i64) -> Vec<Line> {
+        let mut lines: Vec<Line> = movies
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|movie| {
+                let title = movie.get("title")?.as_str()?;
+                let (at, kind) = [
+                    ("inCinemas", "In cinemas"),
+                    ("digitalRelease", "Digital release"),
+                    ("physicalRelease", "On disc"),
+                ]
+                .into_iter()
+                .filter_map(|(field, kind)| Some((moment(movie.get(field)?.as_str()?)?, kind)))
+                .filter(|(at, _)| *at + 3600 > now)
+                .min_by_key(|(at, _)| *at)?;
+                Some(Line::new(title, kind, Some(at)))
+            })
+            .collect();
+        lines.sort_by_key(|line| line.at);
+        lines
+    }
+}
+
+#[test]
+fn numbers_bars_and_calendar_days_are_shapes_a_file_can_choose() {
+    use bottleship::widgets::Look;
+    let file = r#"{
+      "format": 1, "key": "example", "name": "Example", "version": "1.0.0",
+      "reads": [{
+        "path": "/api/status", "rows": "items",
+        "lines": [
+          { "main": ["count"], "detail": ["label"], "look": "number", "require": ["{kind|not:disk}"] },
+          { "main": ["name"], "detail": ["used"], "look": "bar",
+            "bar": { "value": "{used|count}", "max": "{size|count}" }, "require": ["{kind|not:count}"] },
+          { "main": ["name"], "look": "day", "moment": "at", "require": ["{at|moment}"] }
+        ]
+      }],
+      "words": { "count": "{value|count|grouped}", "label": "{name}", "name": "{name}",
+                 "used": "{used|percent_of:size}% used" }
+    }"#;
+    let integration = bottleship::integrations::read(file.as_bytes()).unwrap();
+    let answer: Value = serde_json::from_str(
+        r#"{"items":[{"kind":"count","name":"Downloads","value":1234},
+                     {"kind":"disk","name":"Disk","used":40,"size":160},
+                     {"kind":"event","name":"Bin day","at":"2026-11-23T07:00:00Z"}]}"#,
+    )
+    .unwrap();
+    let lines = lines_from(&integration, &integration.reads[0], &answer, 0).unwrap();
+    let looks: Vec<Look> = lines.iter().map(|line| line.look).collect();
+    assert!(looks.contains(&Look::Number));
+    assert!(looks.contains(&Look::Bar {
+        value: 40,
+        max: 160
+    }));
+    assert!(looks.contains(&Look::Day));
+    let number = lines.iter().find(|line| line.look == Look::Number).unwrap();
+    assert_eq!(
+        (number.main.as_str(), number.sub.as_str()),
+        ("1,234", "Downloads")
+    );
+    // Stored and read back, the looks stay.
+    let stored = bottleship::widgets::to_stored(&lines);
+    assert_eq!(bottleship::widgets::from_stored(&stored), lines);
+    // A bar without its numbers is refused when the file is read.
+    let mut broken: Value = serde_json::from_str(file).unwrap();
+    broken["reads"][0]["lines"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("bar");
+    let broken = broken.to_string();
+    assert!(bottleship::integrations::read(broken.as_bytes()).is_err());
+}
+
+// ----- step 31's starter set ----------------------------------------------------
+
+fn texts(lines: &[bottleship::widgets::Line]) -> Vec<(String, String)> {
+    lines
+        .iter()
+        .map(|line| (line.main.clone(), line.sub.clone()))
+        .collect()
+}
+
+#[test]
+fn plex_says_whats_playing() {
+    // Plex's /status/sessions answer as JSON (Bottleship asks for JSON).
+    let answer: Value = serde_json::from_str(
+        r#"{"MediaContainer":{"size":2,"Metadata":[
+            {"type":"episode","title":"Dream Scenari-Moe","grandparentTitle":"The Simpsons","parentIndex":38,"index":7,
+             "viewOffset":300000,"duration":1200000,"User":{"title":"robin"},
+             "Player":{"title":"Living room TV","state":"paused"}},
+            {"type":"track","title":"A song","grandparentTitle":"A band","parentIndex":1,"index":7,
+             "viewOffset":0,"duration":600000,"User":{"title":"kim"},"Player":{"title":"Kitchen","state":"playing"}},
+            {"title":"Test Pattern (2026)","viewOffset":0,"duration":600000,
+             "User":{"title":"owner"},"Player":{"title":"Phone","state":"playing"}}]}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        texts(&engine("plex", &answer, RECORDED_AT)),
+        vec![
+            (
+                "The Simpsons S38E07: Dream Scenari-Moe".to_string(),
+                "robin · Living room TV · 25% · Paused".to_string()
+            ),
+            ("A song".to_string(), "kim · Kitchen · 0%".to_string()),
+            (
+                "Test Pattern (2026)".to_string(),
+                "owner · Phone · 0%".to_string()
+            ),
+        ]
+    );
+    // Nothing playing (the real answer on dev-box, 2026-11-18): no lines.
+    let empty: Value = serde_json::from_str(r#"{"MediaContainer":{"size":0}}"#).unwrap();
+    assert!(engine("plex", &empty, RECORDED_AT).is_empty());
+}
+
+#[test]
+fn lidarr_lists_albums_coming_out() {
+    let answer: Value = serde_json::from_str(
+        r#"[{"title":"Later Album","releaseDate":"2026-12-20T00:00:00Z","artist":{"artistName":"B"}},
+            {"title":"Soon Album","releaseDate":"2026-11-25T00:00:00Z","artist":{"artistName":"A"}},
+            {"title":"No artist","releaseDate":"2026-11-30T00:00:00Z"},
+            {"title":"No date"}]"#,
+    )
+    .unwrap();
+    let lines = engine("lidarr", &answer, RECORDED_AT);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| line.main.as_str())
+            .collect::<Vec<_>>(),
+        vec!["A: Soon Album", "No artist", "B: Later Album"]
+    );
+    assert!(lines.iter().all(|line| line.at.is_some()));
+}
+
+#[test]
+fn prowlarr_counts_indexers_and_failing_ones() {
+    use bottleship::widgets::Look;
+    let integration = built_in("prowlarr").unwrap();
+    let indexers: Value =
+        serde_json::from_str(r#"[{"name":"a"},{"name":"b"},{"name":"c"}]"#).unwrap();
+    let failing: Value = serde_json::from_str(r#"[{"indexerId":2}]"#).unwrap();
+    let first = lines_from(&integration, &integration.reads[0], &indexers, RECORDED_AT).unwrap();
+    let second = lines_from(&integration, &integration.reads[1], &failing, RECORDED_AT).unwrap();
+    assert_eq!(
+        texts(&first),
+        vec![("3".to_string(), "Indexers".to_string())]
+    );
+    assert_eq!(
+        texts(&second),
+        vec![("1".to_string(), "Failing now".to_string())]
+    );
+    assert_eq!(first[0].look, Look::Number);
+    // The real, empty answers on dev-box: zero of each.
+    let empty: Value = serde_json::from_str("[]").unwrap();
+    let zero = lines_from(&integration, &integration.reads[0], &empty, RECORDED_AT).unwrap();
+    assert_eq!(
+        texts(&zero),
+        vec![("0".to_string(), "Indexers".to_string())]
+    );
+}
+
+#[test]
+fn bazarr_counts_missing_subtitles() {
+    let answer = recorded("bazarr.json");
+    assert_eq!(
+        texts(&engine("bazarr", &answer, RECORDED_AT)),
+        vec![
+            ("0".to_string(), "Episodes missing subtitles".to_string()),
+            ("0".to_string(), "Films missing subtitles".to_string()),
+            ("0".to_string(), "Subtitle providers held back".to_string()),
+        ]
+    );
+    let broken: Value = serde_json::from_str(r#"{"status":1}"#).unwrap();
+    let integration = integration("bazarr");
+    assert!(lines_from(&integration, &integration.reads[0], &broken, RECORDED_AT).is_err());
+}
+
+#[test]
+fn adguard_home_counts_blocked_queries_and_says_when_protection_is_off() {
+    let integration = integration("adguardhome");
+    let stats = recorded("adguardhome-stats.json");
+    let status = recorded("adguardhome-status.json");
+    let lines = |answer: &Value, read: usize| {
+        texts(&lines_from(&integration, &integration.reads[read], answer, RECORDED_AT).unwrap())
+    };
+    // Recorded from AdGuard Home 1.0.0 on dev-box: 6 queries, 3 blocked.
+    assert_eq!(
+        lines(&stats, 0),
+        vec![("3 blocked".to_string(), "50% of 6 queries".to_string())]
+    );
+    assert_eq!(
+        lines(&status, 1),
+        vec![("Protection is on".to_string(), String::new())]
+    );
+    let off: Value = serde_json::from_str(r#"{"protection_enabled":false}"#).unwrap();
+    assert_eq!(
+        lines(&off, 1),
+        vec![("Protection is off".to_string(), String::new())]
+    );
+    // No queries yet: the count, without a share.
+    let quiet: Value =
+        serde_json::from_str(r#"{"num_dns_queries":0,"num_blocked_filtering":0}"#).unwrap();
+    assert_eq!(
+        lines(&quiet, 0),
+        vec![("0 blocked".to_string(), String::new())]
+    );
+    // Counts missing: the answer can't be read.
+    let broken: Value = serde_json::from_str(r#"{"num_dns_queries":5}"#).unwrap();
+    assert!(lines_from(&integration, &integration.reads[0], &broken, RECORDED_AT).is_err());
+}
+
+#[test]
+fn seerr_counts_requests_by_where_they_are() {
+    let integration = built_in("seerr").unwrap();
+    let lines = |answer: &Value, read: usize| {
+        texts(&lines_from(&integration, &integration.reads[read], answer, RECORDED_AT).unwrap())
+    };
+    // Recorded from Seerr 3.5.2 on dev-box: three requests, all approved,
+    // none downloaded yet (no Radarr or Sonarr behind it).
+    assert_eq!(
+        lines(&recorded("seerr-requests.json"), 0),
+        vec![
+            ("0".to_string(), "Requests waiting for approval".to_string()),
+            ("3".to_string(), "Approved, not here yet".to_string()),
+            ("0".to_string(), "Requests ready to watch".to_string()),
+        ]
+    );
+    assert_eq!(
+        lines(&recorded("seerr-issues.json"), 1),
+        vec![("0".to_string(), "Open issues".to_string())]
+    );
+    let busy: Value =
+        serde_json::from_str(r#"{"total":1204,"pending":1203,"processing":0,"available":1}"#)
+            .unwrap();
+    assert_eq!(lines(&busy, 0)[0].0, "1,203");
+    // No pending count: the answer can't be read.
+    let broken: Value = serde_json::from_str(r#"{"total":3}"#).unwrap();
+    assert!(lines_from(&integration, &integration.reads[0], &broken, RECORDED_AT).is_err());
+}
+
+// ----- form sign-in, POST reads and the session header (qBittorrent,
+// Transmission) ----------------------------------------------------------------
+
+/// What a pretend app was sent: method, path, headers (lower-case names),
+/// body.
+type Seen = (String, String, Vec<(String, String)>, String);
+
+/// A pretend app on a free port: each request is recorded and answered by
+/// `answer` (status line plus headers, and body).
+async fn pretend_app(
+    answer: impl Fn(&Seen) -> (String, String) + Send + Sync + 'static,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Seen>::new()));
+    let log = seen.clone();
+    let answer = std::sync::Arc::new(answer);
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let (log, answer) = (log.clone(), answer.clone());
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let mut buffer = [0u8; 4096];
+                // Head, then as much body as Content-Length says.
+                loop {
+                    let n = tcp.read(&mut buffer).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&raw).to_string();
+                let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+                let mut lines = head.lines();
+                let mut first = lines.next().unwrap_or("").split(' ');
+                let (method, path) = (
+                    first.next().unwrap_or("").to_string(),
+                    first.next().unwrap_or("").to_string(),
+                );
+                let headers = lines
+                    .filter_map(|line| line.split_once(':'))
+                    .map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_string()))
+                    .collect();
+                let request: Seen = (method, path, headers, body.to_string());
+                let (status_and_headers, reply) = answer(&request);
+                log.lock().unwrap().push(request);
+                let _ = tcp
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status_and_headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+                let _ = tcp.shutdown().await;
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), seen)
+}
+
+fn target(address: &str) -> bottleship::widgets::apps::Target {
+    bottleship::widgets::apps::Target {
+        address: bottleship::fetch::AppAddress::parse_connection(address).unwrap(),
+        trusted: None,
+    }
+}
+
+fn header<'a>(seen: &'a Seen, name: &str) -> Option<&'a str> {
+    seen.2
+        .iter()
+        .find(|(found, _)| found == name)
+        .map(|(_, value)| value.as_str())
+}
+
+#[tokio::test]
+async fn qbittorrent_signs_in_with_a_form_and_sends_its_cookie_back() {
+    let (address, seen) = pretend_app(|request| match request.1.as_str() {
+        "/api/v2/auth/login" => (
+            "204 No Content\r\nSet-Cookie: QBT_SID_8090=abcDEF123456; HttpOnly; path=/".into(),
+            String::new(),
+        ),
+        "/api/v2/auth/logout" => ("200 OK".into(), String::new()),
+        "/api/v2/transfer/info"
+            if header(request, "cookie") == Some("QBT_SID_8090=abcDEF123456") =>
+        {
+            (
+                "200 OK".into(),
+                r#"{"dl_info_speed":2048,"up_info_speed":0}"#.into(),
+            )
+        }
+        _ if header(request, "cookie") == Some("QBT_SID_8090=abcDEF123456") => {
+            ("200 OK".into(), r#"[{"name":"debian"}]"#.into())
+        }
+        _ => ("403 Forbidden".into(), String::new()),
+    })
+    .await;
+    let integration = built_in("qbittorrent").unwrap();
+    // A password with the characters a form must encode.
+    let lines = bottleship::integrations::run(
+        &integration,
+        &target(&address),
+        Some("admin:p&ss=w%rd:x y"),
+        RECORDED_AT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&lines),
+        vec![
+            (
+                "2.0 KB/s".to_string(),
+                "Download speed · Up 0 B/s".to_string()
+            ),
+            ("1".to_string(), "Downloading".to_string()),
+            ("1".to_string(), "Seeding".to_string()),
+            ("1".to_string(), "With errors".to_string()),
+            ("1".to_string(), "Torrents in all".to_string()),
+        ]
+    );
+    let seen = seen.lock().unwrap().clone();
+    let login = &seen[0];
+    assert_eq!(
+        (login.0.as_str(), login.1.as_str()),
+        ("POST", "/api/v2/auth/login")
+    );
+    assert_eq!(
+        header(login, "content-type"),
+        Some("application/x-www-form-urlencoded")
+    );
+    assert_eq!(login.3, "username=admin&password=p%26ss%3Dw%25rd%3Ax%20y");
+    let last = seen.last().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.1.as_str()),
+        ("POST", "/api/v2/auth/logout")
+    );
+    assert_eq!(header(last, "cookie"), Some("QBT_SID_8090=abcDEF123456"));
+}
+
+#[tokio::test]
+async fn a_form_sign_in_without_a_cookie_or_with_401_is_refused() {
+    use bottleship::widgets::Problem;
+    let integration = built_in("qbittorrent").unwrap();
+    // Older qBittorrent: 200 "Fails." and no cookie.
+    let (address, seen) = pretend_app(|_| ("200 OK".into(), "Fails.".into())).await;
+    let refused =
+        bottleship::integrations::run(&integration, &target(&address), Some("a:b"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "nothing read after a refused sign-in"
+    );
+    let (address, _) = pretend_app(|_| ("401 Unauthorized".into(), String::new())).await;
+    let refused =
+        bottleship::integrations::run(&integration, &target(&address), Some("a:b"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+    // A cookie that would break the header line is left out: refused too.
+    let (address, _) = pretend_app(|_| {
+        (
+            "204 No Content\r\nSet-Cookie: bad name=1\r\nSet-Cookie: SID=a\"b; path=/".into(),
+            String::new(),
+        )
+    })
+    .await;
+    let refused =
+        bottleship::integrations::run(&integration, &target(&address), Some("a:b"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+    // No colon: not a username and password.
+    let refused =
+        bottleship::integrations::run(&integration, &target(&address), Some("nocolon"), 0).await;
+    assert_eq!(refused, Err(Problem::NoKey));
+}
+
+#[tokio::test]
+async fn transmission_posts_and_asks_once_more_with_the_session_header() {
+    let (address, seen) = pretend_app(|request| {
+        if header(request, "x-transmission-session-id") == Some("sess-42") {
+            (
+                "200 OK".into(),
+                r#"{"arguments":{"activeTorrentCount":0,"pausedTorrentCount":1,"torrentCount":1},"result":"success"}"#.into(),
+            )
+        } else {
+            (
+                "409 Conflict\r\nX-Transmission-Session-Id: sess-42".into(),
+                String::new(),
+            )
+        }
+    })
+    .await;
+    let integration = integration("transmission");
+    let lines = bottleship::integrations::run(&integration, &target(&address), None, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        texts(&lines),
+        vec![
+            ("0".to_string(), "Active".to_string()),
+            ("1".to_string(), "Paused".to_string()),
+            ("1".to_string(), "Torrents in all".to_string()),
+        ]
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen.iter()
+            .all(|s| s.0 == "POST" && s.1 == "/transmission/rpc")
+    );
+    assert_eq!(seen[0].3, r#"{"method":"session-stats"}"#);
+    assert_eq!(header(&seen[0], "content-type"), Some("application/json"));
+
+    // An app that keeps answering 409 is asked twice, never more.
+    let (address, seen) = pretend_app(|_| {
+        (
+            "409 Conflict\r\nX-Transmission-Session-Id: again".into(),
+            String::new(),
+        )
+    })
+    .await;
+    let failed = bottleship::integrations::run(&integration, &target(&address), None, 0).await;
+    assert_eq!(failed, Err(bottleship::widgets::Problem::Status(409)));
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn files_with_an_odd_form_sign_in_or_post_are_refused() {
+    let base = |sign_in: &str, read: &str| {
+        format!(
+            r#"{{"format":1,"key":"t","name":"T","version":"1","needs_key":true,"sign_in":{sign_in},
+            "reads":[{read}],"words":{{"w":"{{a|count}}"}},"actions":[]}}"#
+        )
+    };
+    let read = r#"{"path":"/x","lines":[{"main":["w"]}]}"#;
+    let good = base(
+        r#"{"style":"form","path":"/api/auth/login","sign_out":"/api/auth/logout"}"#,
+        read,
+    );
+    assert!(bottleship::integrations::read(good.as_bytes()).is_ok());
+    for sign_in in [
+        // Sign-out anywhere but beside the sign-in.
+        r#"{"style":"form","path":"/api/auth/login","sign_out":"/api/torrents/delete"}"#,
+        r#"{"style":"form","path":"/api/auth/login","sign_out":"/api/auth/login"}"#,
+        r#"{"style":"form","path":"/a/../b"}"#,
+        r#"{"style":"form","path":"/l","username_field":"a b"}"#,
+        r#"{"style":"form","path":"/l","username_field":"x","password_field":"x"}"#,
+    ] {
+        let file = base(sign_in, read);
+        assert!(
+            bottleship::integrations::read(file.as_bytes()).is_err(),
+            "{sign_in}"
+        );
+    }
+    let basic = r#"{"style":"basic"}"#;
+    for read in [
+        r#"{"path":"/rpc","post":"not json","lines":[{"main":["w"]}]}"#,
+        r#"{"path":"/rpc","post":"[1,2]","lines":[{"main":["w"]}]}"#,
+        r#"{"path":"/rpc","session_header":"X-Id","lines":[{"main":["w"]}]}"#,
+        r#"{"path":"/rpc","post":"{}","session_header":"Cookie","lines":[{"main":["w"]}]}"#,
+        r#"{"path":"/rpc","post":"{}","session_header":"X Id","lines":[{"main":["w"]}]}"#,
+    ] {
+        let file = base(basic, read);
+        assert!(
+            bottleship::integrations::read(file.as_bytes()).is_err(),
+            "{read}"
+        );
+    }
+    let posted = base(
+        basic,
+        r#"{"path":"/rpc","post":"{\"method\":\"session-stats\"}","session_header":"X-Id","lines":[{"main":["w"]}]}"#,
+    );
+    // A plugin's file may post (#59): it then needs `post_to_app`, and
+    // every request is shown exactly as sent.
+    assert!(
+        bottleship::integrations::read(posted.as_bytes())
+            .unwrap()
+            .posts()
+    );
+    let transmission = integration("transmission");
+    let line = r#"POST /transmission/rpc {"method":"session-stats"}"#.to_string();
+    assert!(transmission.paths().contains(&line));
+    assert_eq!(transmission.posted_read_lines(), vec![line]);
+}
+
+#[tokio::test]
+async fn cookies_and_the_password_never_show_on_a_tile() {
+    // A plugin's form sign-in whose app echoes what it was sent.
+    let file = r#"{"format":1,"key":"echo","name":"Echo","version":"1","needs_key":true,
+        "sign_in":{"style":"form","path":"/login"},
+        "reads":[{"path":"/items","rows":"","lines":[{"require":["{name|string}"],"main":["name"]}]}],
+        "words":{"name":"{name|string}"},"actions":[]}"#;
+    let integration = bottleship::integrations::read(file.as_bytes()).unwrap();
+    let (address, _) = pretend_app(|request| match request.1.as_str() {
+        "/login" => (
+            "204 No Content\r\nSet-Cookie: SID=secretcookie123; path=/".into(),
+            String::new(),
+        ),
+        _ => (
+            "200 OK".into(),
+            r#"[{"name":"secretcookie123"},{"name":"the password is hunter2hunter2"},{"name":"Debian"}]"#
+                .into(),
+        ),
+    })
+    .await;
+    let lines = bottleship::integrations::run(
+        &integration,
+        &target(&address),
+        Some("admin:hunter2hunter2"),
+        0,
+    )
+    .await
+    .unwrap();
+    assert_eq!(texts(&lines), vec![("Debian".to_string(), String::new())]);
+}
+
+// ----- step 44: OpenWrt, a token in the posted body, device records --------
+
+#[test]
+fn unifi_os_says_how_clients_and_gear_are_doing_now() {
+    // Network plan, part 2. From X's UniFi OS console (2026-11-29), with
+    // every name, address and network name replaced.
+    use bottleship::integrations::devices_from;
+    let integration = built_in("unifi-os").unwrap();
+    let read = |end: &str| {
+        integration
+            .reads
+            .iter()
+            .find(|read| read.path.ends_with(end))
+            .unwrap()
+    };
+    let gear = devices_from(read("stat/device"), &recorded("unifi-os-stat-device.json")).unwrap();
+    let gateway = gear
+        .iter()
+        .find(|device| device.name.as_deref() == Some("Gateway"))
+        .unwrap();
+    assert_eq!(gateway.now.internet, Some(true));
+    assert_eq!(gateway.now.model.as_deref(), Some("UDMPRO"));
+    assert_eq!(gateway.now.firmware.as_deref(), Some("6.0.19.36569"));
+    assert_eq!(gateway.now.clients, Some(19));
+    assert_eq!(
+        (gateway.now.down, gateway.now.up),
+        (Some(15910), Some(19346))
+    );
+    assert!(gateway.now.uptime.is_some_and(|uptime| uptime > 0));
+    let access_point = gear
+        .iter()
+        .find(|device| device.name.as_deref() == Some("Access point"))
+        .unwrap();
+    assert_eq!(access_point.now.clients, Some(5));
+    // A mesh access point reaches its uplink over Wi-Fi; the gateway by cable.
+    assert_eq!(access_point.now.wireless_link, Some(true));
+    assert_eq!(gateway.now.wireless_link, Some(false));
+    let clients = devices_from(read("stat/sta"), &recorded("unifi-os-stat-sta.json")).unwrap();
+    let wired = clients
+        .iter()
+        .find(|device| device.name.as_deref() == Some("device-1"))
+        .unwrap();
+    assert_eq!((wired.now.port, wired.now.wifi.as_deref()), (Some(1), None));
+    assert_eq!(wired.now.experience, Some(100));
+    let wireless = clients
+        .iter()
+        .find(|device| device.name.as_deref() == Some("device-2"))
+        .unwrap();
+    assert_eq!(wireless.now.wifi.as_deref(), Some("HomeNet"));
+    assert!(wireless.now.down.is_some() && wireless.now.up.is_some());
+    // Odd values are left out, never kept as they came.
+    let odd = serde_json::json!({"data": [{"mac": "02:00:00:00:00:09", "is_wired": true,
+        "sw_port": 0, "uptime": -5, "satisfaction": 900, "tx_bytes-r": "fast",
+        "essid": "\u{202e}"}]});
+    let found = devices_from(read("stat/sta"), &odd).unwrap();
+    assert_eq!(
+        found[0].now,
+        bottleship::integrations::devices::Now::default()
+    );
+}
+
+#[test]
+fn openwrt_host_hints_and_leases_become_checked_devices() {
+    use bottleship::integrations::devices_from;
+    let integration = built_in("openwrt").unwrap();
+    // Recorded from OpenWrt 24.10.4 on dev-box, as the read-only user.
+    let hints = recorded("openwrt-hints.json");
+    let leases = recorded("openwrt-leases.json");
+    let found = devices_from(&integration.reads[0], &hints).unwrap();
+    assert_eq!(found.len(), 4);
+    let phone = found
+        .iter()
+        .find(|device| device.mac == "3c:22:fb:12:34:56")
+        .unwrap();
+    assert_eq!(phone.name.as_deref(), Some("robins-phone"));
+    assert_eq!(phone.ips[0].to_string(), "192.168.1.23");
+    // A name with markup stays plain text (the page escapes it).
+    assert!(
+        found
+            .iter()
+            .any(|device| device.name.as_deref() == Some("<script>x</script>"))
+    );
+    assert_eq!(
+        texts(&lines_from(&integration, &integration.reads[0], &hints, RECORDED_AT).unwrap()),
+        vec![("4".to_string(), "Devices on the network".to_string())]
+    );
+    let from_leases = devices_from(&integration.reads[1], &leases).unwrap();
+    assert_eq!(from_leases.len(), 2);
+    // Access denied is an error, not an empty network.
+    let denied: Value = serde_json::from_str(
+        r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Access denied"}}"#,
+    )
+    .unwrap();
+    assert!(lines_from(&integration, &integration.reads[0], &denied, RECORDED_AT).is_err());
+    assert!(devices_from(&integration.reads[0], &denied).is_err());
+    assert!(devices_from(&integration.reads[1], &denied).is_err());
+}
+
+/// A pretend OpenWrt: `ubus` sign-in with a username and password, then
+/// calls that must carry the session id inside what they post.
+async fn pretend_openwrt(
+    names: &'static str,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(move |request| {
+        let body: Value = serde_json::from_str(&request.3).unwrap_or(Value::Null);
+        let params = &body["params"];
+        let answer = if params[1] == "session" && params[2] == "login" {
+            if params[3]["username"] == "bottleship" && params[3]["password"] == "pa\"ss:wörd" {
+                r#"{"jsonrpc":"2.0","id":1,"result":[0,{"ubus_rpc_session":"5e55100000000000000000000000abcd"}]}"#.to_string()
+            } else {
+                r#"{"jsonrpc":"2.0","id":1,"result":[6]}"#.to_string()
+            }
+        } else if params[0] != "5e55100000000000000000000000abcd" {
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Access denied"}}"#.to_string()
+        } else if params[2] == "getHostHints" {
+            names.to_string()
+        } else {
+            r#"{"jsonrpc":"2.0","id":2,"result":[0,{"dhcp_leases":[{"macaddr":"02:00:00:00:00:09","hostname":"printer","ipaddr":"192.168.1.9"}]}]}"#.to_string()
+        };
+        ("200 OK\r\nContent-Type: application/json".into(), answer)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn openwrt_signs_in_and_sends_its_session_inside_each_call() {
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    let integration = built_in("openwrt").unwrap();
+    // The session id itself as a device name, and a password echoed back:
+    // neither reaches the page.
+    let (address, seen) = pretend_openwrt(
+        r#"{"jsonrpc":"2.0","id":2,"result":[0,{
+            "AA:BB:CC:00:11:22":{"ipaddrs":["192.168.1.40"],"name":"tv"},
+            "AA:BB:CC:00:11:23":{"ipaddrs":[],"name":"5e55100000000000000000000000abcd"},
+            "AA:BB:CC:00:11:24":{"ipaddrs":[],"name":"pa\"ss:wörd"},
+            "not-a-mac":{"ipaddrs":["192.168.1.99"],"name":"ghost"}}]}"#,
+    )
+    .await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("bottleship:pa\"ss:wörd"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    let macs: Vec<&str> = found.devices.iter().map(|d| d.mac.as_str()).collect();
+    assert_eq!(macs, vec!["aa:bb:cc:00:11:22", "02:00:00:00:00:09"]);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "a sign-in and two calls, no sign-out");
+    // The password went in escaped, inside the JSON.
+    let login: Value = serde_json::from_str(&seen[0].3).unwrap();
+    assert_eq!(login["params"][3]["password"], "pa\"ss:wörd");
+    for call in &seen[1..] {
+        let call: Value = serde_json::from_str(&call.3).unwrap();
+        assert_eq!(call["params"][0], "5e55100000000000000000000000abcd");
+    }
+    // A wrong password: a 200 without a session is refused.
+    let (address, seen) = pretend_openwrt("{}").await;
+    let wrong = run_all(
+        &integration,
+        &target(&address),
+        Some("bottleship:wrong"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    assert!(matches!(wrong, Err(Problem::Refused)));
+    assert_eq!(seen.lock().unwrap().len(), 1, "no calls without a session");
+    // A username holding `{password}` stays a username.
+    let (address, seen) = pretend_openwrt("{}").await;
+    let _ = run_all(
+        &integration,
+        &target(&address),
+        Some("{password}x:secret\\\"pw"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    let login: Value = serde_json::from_str(&seen.lock().unwrap()[0].3).unwrap();
+    assert_eq!(login["params"][3]["username"], "{password}x");
+    assert_eq!(login["params"][3]["password"], "secret\\\"pw");
+    // A key without a username is not sent at all.
+    let bare = run_all(
+        &integration,
+        &target(&address),
+        Some("justapassword"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    assert!(matches!(bare, Err(Problem::NoKey)));
+}
+
+#[test]
+fn only_built_in_files_may_list_devices_or_post_a_token() {
+    use bottleship::integrations::read;
+    let openwrt = include_str!("../integrations/openwrt.json");
+    assert!(read(openwrt.as_bytes()).is_err());
+    let base = |sign_in: &str, read_part: &str| {
+        format!(
+            r#"{{"format":1,"key":"x-test","name":"X","version":"1","sign_in":{sign_in},
+            "reads":[{read_part}],"words":{{"w":"n"}}}}"#
+        )
+    };
+    let lines = r#""lines":[{"main":["w"]}]"#;
+    // Devices from an uploaded file: refused.
+    let devices = base(
+        r#"{"style":"bearer"}"#,
+        &format!(r#"{{"path":"/a","rows":"r",{lines},"devices":{{"mac":"m"}}}}"#),
+    );
+    assert!(read(devices.as_bytes()).is_err());
+    // A plain read is still fine.
+    let plain = base(
+        r#"{"style":"bearer"}"#,
+        &format!(r#"{{"path":"/a",{lines}}}"#),
+    );
+    assert!(read(plain.as_bytes()).is_ok());
+    // A login with both `{key}` and `{username}`, a header and a body token,
+    // or a body token without a header for `into: header`: refused.
+    for sign_in in [
+        r#"{"style":"login","path":"/l","body":"{\"a\":\"{key}\",\"u\":\"{username}\",\"p\":\"{password}\"}","token":"t","header":"X-T"}"#,
+        r#"{"style":"login","path":"/l","body":"{\"a\":\"{key}\"}","token":"t","header":"X-T","into":"body"}"#,
+        r#"{"style":"login","path":"/l","body":"{\"a\":\"{key}\"}","token":"t"}"#,
+    ] {
+        assert!(
+            read(base(sign_in, &format!(r#"{{"path":"/a",{lines}}}"#)).as_bytes()).is_err(),
+            "{sign_in}"
+        );
+    }
+    // `{username}` and `{password}` with a header token: fine.
+    let pair = base(
+        r#"{"style":"login","path":"/l","body":"{\"u\":\"{username}\",\"p\":\"{password}\"}","token":"t","header":"X-T"}"#,
+        &format!(r#"{{"path":"/a",{lines}}}"#),
+    );
+    assert!(
+        read(pair.as_bytes()).is_ok(),
+        "{:?}",
+        read(pair.as_bytes()).err()
+    );
+}
+
+// ----- step 44: UniFi (the classic API, cookie sign-in) ----------------------
+
+/// A pretend UniFi Network Server. Its answers follow UniFi's documented
+/// format; the real one on dev-box has no devices to report (no hardware),
+/// so these lists are made up.
+async fn pretend_unifi() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(|request| match request.1.as_str() {
+        "/api/login" => {
+            let body: Value = serde_json::from_str(&request.3).unwrap_or(Value::Null);
+            if body["username"] == "bottleship" && body["password"] == "ui pass\"word" {
+                (
+                    "200 OK\r\nSet-Cookie: unifises=s3ssion0123456789; Path=/; Secure; HttpOnly".into(),
+                    r#"{"meta":{"rc":"ok"},"data":[]}"#.into(),
+                )
+            } else {
+                ("400 Bad Request".into(), r#"{"meta":{"rc":"error","msg":"api.err.Invalid"},"data":[]}"#.into())
+            }
+        }
+        _ if header(request, "cookie") != Some("unifises=s3ssion0123456789") => {
+            ("401 Unauthorized".into(), r#"{"meta":{"rc":"error","msg":"api.err.LoginRequired"}}"#.into())
+        }
+        "/api/logout" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[]}"#.into()),
+        "/api/s/default/stat/device" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
+            {"mac":"fc:ec:da:00:00:01","ip":"192.168.1.2","name":"Gateway","type":"ugw"},
+            {"mac":"fc:ec:da:00:00:02","ip":"192.168.1.3","name":"Office switch","type":"usw","uplink":{"uplink_mac":"fc:ec:da:00:00:01"}},
+            {"mac":"fc:ec:da:00:00:03","ip":"192.168.1.4","name":"Hall AP","type":"uap","uplink":{"uplink_mac":"fc:ec:da:00:00:02"}}]}"#.into()),
+        "/api/s/default/stat/sta" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
+            {"mac":"3c:22:fb:12:34:56","ip":"192.168.1.23","hostname":"robins-phone","is_wired":false,"ap_mac":"fc:ec:da:00:00:03","signal":-58},
+            {"mac":"00:11:32:aa:bb:cc","ip":"192.168.1.10","hostname":"nas","is_wired":true,"sw_mac":"fc:ec:da:00:00:02"}]}"#.into()),
+        _ => ("404 Not Found".into(), String::new()),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn unifi_signs_in_with_a_cookie_and_maps_devices_and_clients() {
+    use bottleship::integrations::devices::Kind;
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    let integration = built_in("unifi").unwrap();
+    let (address, seen) = pretend_unifi().await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("bottleship:ui pass\"word"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&found.lines),
+        vec![
+            ("3".to_string(), "UniFi devices".to_string()),
+            ("2".to_string(), "Clients connected".to_string()),
+        ]
+    );
+    let by = |mac: &str| found.devices.iter().find(|d| d.mac == mac).unwrap();
+    assert_eq!(by("fc:ec:da:00:00:01").kind, Some(Kind::Router));
+    assert_eq!(by("fc:ec:da:00:00:03").kind, Some(Kind::AccessPoint));
+    assert_eq!(
+        by("fc:ec:da:00:00:03").uplink.as_deref(),
+        Some("fc:ec:da:00:00:02")
+    );
+    let phone = by("3c:22:fb:12:34:56");
+    assert_eq!(
+        (phone.kind, phone.signal),
+        (Some(Kind::Wireless), Some(-58))
+    );
+    assert_eq!(phone.uplink.as_deref(), Some("fc:ec:da:00:00:03"));
+    assert_eq!(
+        by("00:11:32:aa:bb:cc").uplink.as_deref(),
+        Some("fc:ec:da:00:00:02")
+    );
+    // The password went in as JSON; the session cookie went back on reads.
+    let seen = seen.lock().unwrap().clone();
+    let login: Value = serde_json::from_str(&seen[0].3).unwrap();
+    assert_eq!(login["password"], "ui pass\"word");
+    assert!(
+        seen[1..]
+            .iter()
+            .all(|read| header(read, "cookie") == Some("unifises=s3ssion0123456789"))
+    );
+    // Signed out afterwards, with its cookie.
+    let last = seen.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("POST", "/api/logout"));
+    // A wrong password (UniFi says 400) is refused, and nothing else is asked.
+    let (address, seen) = pretend_unifi().await;
+    let wrong = run_all(
+        &integration,
+        &target(&address),
+        Some("bottleship:nope"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    assert!(matches!(wrong, Err(Problem::Refused)));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+// ----- step 52 (f151): UniFi OS consoles (Dream Machine, Cloud Gateway) -----
+
+/// A pretend UniFi OS console, as a Dream Machine answers an API key made on
+/// its Integrations page: the key in an X-API-KEY header, the Network app
+/// under /proxy/network, 401 for anything else. The lists are made up.
+async fn pretend_unifi_os() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(|request| match request.1.as_str() {
+        _ if header(request, "x-api-key") != Some("k3yFr0mTheIntegrationsPage0000ab") => {
+            ("401 Unauthorized".into(), String::new())
+        }
+        "/proxy/network/api/s/default/stat/device" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
+            {"mac":"24:5a:4c:00:00:01","ip":"203.0.113.7","lan_ip":"192.168.1.1","name":"Dream Machine Pro","type":"udm"},
+            {"mac":"24:5a:4c:00:00:02","ip":"192.168.1.5","name":"Living room AP","type":"uap","uplink":{"uplink_mac":"24:5a:4c:00:00:01"}}]}"#.into()),
+        "/proxy/network/api/s/default/stat/sta" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
+            {"mac":"3c:22:fb:12:34:56","ip":"192.168.1.23","hostname":"robins-phone","is_wired":false,"ap_mac":"24:5a:4c:00:00:02","signal":-61}]}"#.into()),
+        _ => ("404 Not Found".into(), String::new()),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_unifi_os_console_reads_under_proxy_network_with_its_api_key() {
+    use bottleship::integrations::devices::Kind;
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    let integration = built_in("unifi-os").unwrap();
+    let (address, seen) = pretend_unifi_os().await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("k3yFr0mTheIntegrationsPage0000ab"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&found.lines),
+        vec![
+            ("2".to_string(), "UniFi devices".to_string()),
+            ("1".to_string(), "Clients connected".to_string()),
+        ]
+    );
+    let by = |mac: &str| found.devices.iter().find(|d| d.mac == mac).unwrap();
+    assert_eq!(by("24:5a:4c:00:00:01").kind, Some(Kind::Router));
+    // The gateway's home address comes first, before its internet one.
+    assert_eq!(
+        by("24:5a:4c:00:00:01").ips[0],
+        "192.168.1.1".parse::<std::net::IpAddr>().unwrap()
+    );
+    let phone = by("3c:22:fb:12:34:56");
+    assert_eq!(
+        (phone.kind, phone.signal),
+        (Some(Kind::Wireless), Some(-61))
+    );
+    assert_eq!(phone.uplink.as_deref(), Some("24:5a:4c:00:00:02"));
+    // Only reads: no sign-in or sign-out, every request a GET.
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .all(|s| s.0 == "GET" && s.1.starts_with("/proxy/network/"))
+    );
+    // The key never shows on the tile.
+    assert!(!format!("{:?}", found.lines).contains("k3yFr0m"));
+    // A wrong key (401) is refused.
+    let (address, _) = pretend_unifi_os().await;
+    let wrong = run_all(
+        &integration,
+        &target(&address),
+        Some("nope"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    assert!(matches!(wrong, Err(Problem::Refused)));
+}
+
+// ----- step 45a: sums over every row, sizes and speeds ------------------------
+
+#[test]
+fn sums_add_up_every_row_of_the_answer_not_only_the_shown_ones() {
+    let file = r#"{
+      "format": 1, "key": "summing", "name": "Summing", "version": "1.0.0", "needs_key": false,
+      "reads": [{
+        "path": "/queue", "rows": "torrents", "summary": true, "limit": 1,
+        "sums": { "down": "dlspeed", "left": "amount_left" },
+        "lines": [{ "main": ["count"], "detail": ["speed", "left"], "look": "number" }]
+      }],
+      "words": { "count": "{count|count} downloading", "speed": "{down|speed}",
+                 "left": "{left|size} left" }
+    }"#;
+    let integration = bottleship::integrations::read(file.as_bytes()).unwrap();
+    // 600 rows: more than a tile ever shows (500); every one is counted and added.
+    let rows: Vec<Value> = (0..600)
+        .map(|n| {
+            serde_json::json!({
+                "dlspeed": if n == 0 { serde_json::json!("not a number") } else { serde_json::json!(21_670) },
+                "amount_left": 1_073_741_824u64 / 600
+            })
+        })
+        .collect();
+    let answer = serde_json::json!({ "torrents": rows });
+    let lines = lines_from(&integration, &integration.reads[0], &answer, 0).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].main, "600 downloading");
+    // 599 × 21,670 B/s = 12.4 MB/s; the text row counts as 0.
+    assert_eq!(lines[0].sub, "12.4 MB/s · 1.0 GB left");
+    // The same numbers are what the history keeps (step 49b).
+    let (_, numbers) = bottleship::integrations::lines_and_numbers(
+        &integration,
+        &integration.reads[0],
+        &answer,
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        numbers,
+        [
+            ("count".to_string(), 600.0),
+            ("down".to_string(), 599.0 * 21_670.0),
+            (
+                "left".to_string(),
+                600.0 * f64::from(1_073_741_824u32 / 600)
+            ),
+        ]
+    );
+    // Sums need a summary over rows, a fair name and path, and at most 8.
+    for bad in [
+        r#""summary": false, "sums": {"down": "dlspeed"}"#,
+        r#""summary": true, "sums": {"count": "dlspeed"}"#,
+        r#""summary": true, "sums": {"down": "a..b"}"#,
+        r#""summary": true, "sums": {"a":"x","b":"x","c":"x","d":"x","e":"x","f":"x","g":"x","h":"x","i":"x"}"#,
+    ] {
+        let file = format!(
+            r#"{{"format": 1, "key": "summing", "name": "Summing", "version": "1.0.0", "needs_key": false,
+               "reads": [{{"path": "/q", "rows": "t", {bad},
+                          "lines": [{{"main": ["count"]}}]}}],
+               "words": {{"count": "{{count}}"}}}}"#
+        );
+        assert!(
+            bottleship::integrations::read(file.as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// ----- step 45b: Whisparr v2 and v3 (answers recorded from the real apps,
+// 2026-11-20, titles and names replaced) ---------------------------------------
+
+#[test]
+fn whisparr_v2_shows_coming_scenes_by_their_plain_release_date() {
+    let integration = built_in("whisparr").unwrap();
+    let calendar = recorded("whisparr.json");
+    let now = 1_795_089_600;
+    let lines = lines_from(&integration, &integration.reads[1], &calendar, now).unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|l| (l.main.as_str(), l.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("Studio A", "Scene 1"),
+            ("Studio A", "Scene 2"),
+            ("Studio A", "Scene 3")
+        ]
+    );
+    // Each plain date was read as that day's start (2026-11-19 00:00 UTC first).
+    assert_eq!(lines[0].at, Some(1_795_046_400));
+    let queue = recorded("whisparr-queue.json");
+    let lines = lines_from(&integration, &integration.reads[2], &queue, now).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("3", "Downloading")
+    );
+    // An empty queue says nothing.
+    let empty: Value = serde_json::json!({"page": 1, "totalRecords": 0, "records": []});
+    assert!(
+        lines_from(&integration, &integration.reads[2], &empty, now)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn each_whisparr_file_refuses_the_other_version() {
+    // Recorded status answers from the real v2 and v3 (2026-11-20).
+    let v2 = recorded("whisparr-status.json");
+    let v3 = recorded("whisparr3-status.json");
+    let two = built_in("whisparr").unwrap();
+    let three = built_in("whisparr3").unwrap();
+    assert!(
+        lines_from(&two, &two.reads[0], &v2, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        lines_from(&three, &three.reads[0], &v3, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    // The wrong one says the answer isn't what this app sends, not "nothing coming up".
+    assert!(lines_from(&two, &two.reads[0], &v3, RECORDED_AT).is_err());
+    assert!(lines_from(&three, &three.reads[0], &v2, RECORDED_AT).is_err());
+    let sonarr = serde_json::json!({"appName": "Sonarr", "version": "4.0.0"});
+    assert!(lines_from(&two, &two.reads[0], &sonarr, RECORDED_AT).is_err());
+}
+
+#[test]
+fn whisparr_v3_shows_coming_releases_with_their_studio() {
+    let integration = built_in("whisparr3").unwrap();
+    let calendar = recorded("whisparr3.json");
+    let lines = lines_from(&integration, &integration.reads[1], &calendar, RECORDED_AT).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("Feature one", "Studio B")
+    );
+}
+
+#[test]
+fn sportarr_shows_coming_events_by_league() {
+    // Recorded from the real Sportarr 4.1 with Formula 1 added (2026-11-20).
+    let integration = built_in("sportarr").unwrap();
+    let calendar = recorded("sportarr.json");
+    let lines = lines_from(&integration, &integration.reads[0], &calendar, RECORDED_AT).unwrap();
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.main == "Formula 1" && line.at.is_some())
+    );
+    assert!(lines[0].sub.contains("Las Vegas Grand Prix"));
+    assert!(lines.windows(2).all(|pair| pair[0].at <= pair[1].at));
+}
+
+#[test]
+fn bookshelf_shows_coming_books_with_their_author() {
+    // Recorded from the real Bookshelf (Readarr fork) 0.4.21 (2026-11-20), titles replaced.
+    let integration = built_in("bookshelf").unwrap();
+    let calendar = recorded("bookshelf.json");
+    let lines = lines_from(&integration, &integration.reads[0], &calendar, RECORDED_AT).unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|l| (l.main.as_str(), l.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("Book 1", "Author A"),
+            ("Book 2", "Author A"),
+            ("Book 3", "Author A")
+        ]
+    );
+}
+
+#[test]
+fn kapowarr_shows_its_library_and_queue() {
+    let integration = built_in("kapowarr").unwrap();
+    // Recorded from the real Kapowarr 1.3.2 (2026-11-20): an empty library.
+    let empty = recorded("kapowarr-stats.json");
+    let lines = lines_from(&integration, &integration.reads[0], &empty, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0", "Volumes · 0 of 0 issues")
+    );
+    // The same shape with a library (made up).
+    let full = serde_json::json!({"error": null, "result": {"volumes": 12, "monitored": 10,
+        "unmonitored": 2, "issues": 340, "downloaded_issues": 301, "files": 301,
+        "total_file_size": 48_318_382_080u64}});
+    let lines = lines_from(&integration, &integration.reads[0], &full, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("12", "Volumes · 301 of 340 issues · 45.0 GB")
+    );
+    // Its error answer (no result) isn't a library of nothing.
+    let error = serde_json::json!({"error": "ApiKeyInvalid", "result": {}});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+    let queue = serde_json::json!({"error": null, "result": [{"id": 1}, {"id": 2}]});
+    let lines = lines_from(&integration, &integration.reads[1], &queue, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Downloading")
+    );
+}
+
+#[test]
+fn listenarr_shows_its_storage_and_queue() {
+    let integration = built_in("listenarr").unwrap();
+    // Recorded from the real Listenarr (canary, 2026-11-20). Its library has no count to read,
+    // and the whole list could pass the 1 MB answer limit, so it isn't counted (review).
+    let storage = recorded("listenarr-storage.json");
+    let lines = lines_from(&integration, &integration.reads[0], &storage, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "Storage");
+    assert!(
+        lines[0].sub.ends_with(" free of 197 GB"),
+        "{}",
+        lines[0].sub
+    );
+    assert!(matches!(
+        lines[0].look,
+        bottleship::widgets::Look::Bar { .. }
+    ));
+    let queue = recorded("listenarr-queue.json");
+    assert!(
+        lines_from(&integration, &integration.reads[1], &queue, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    let busy = serde_json::json!({"items": [{"id": "a"}], "clients": []});
+    let lines = lines_from(&integration, &integration.reads[1], &busy, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("1", "Downloading")
+    );
+}
+
+#[test]
+fn komga_counts_series_books_and_unread() {
+    // Recorded from the real Komga with a small library (2026-11-20).
+    let integration = built_in("komga").unwrap();
+    let unread = recorded("komga-unread.json");
+    let lines = lines_from(&integration, &integration.reads[2], &unread, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Unread")
+    );
+    let lines = lines_from(&integration, &integration.reads[1], &unread, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Books")
+    );
+    // An answer without a count (an error page in JSON) isn't "0 series".
+    let error = serde_json::json!({"status": 401, "error": "Unauthorized"});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn stash_shows_its_library_from_one_posted_query() {
+    let integration = built_in("stash").unwrap();
+    // Recorded from the real Stash 0.32 (2026-11-20): an empty library.
+    let empty = recorded("stash.json");
+    let lines = lines_from(&integration, &integration.reads[0], &empty, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0", "Scenes")
+    );
+    let full = serde_json::json!({"data": {"stats": {"scene_count": 1234, "scenes_size": 1_649_267_441_664u64,
+        "scenes_duration": 1_234_567.8, "image_count": 50, "performer_count": 3, "studio_count": 2}}});
+    let lines = lines_from(&integration, &integration.reads[0], &full, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "1,234");
+    assert_eq!(lines[0].sub, "Scenes · 1.5 TB · 14 d 6 h");
+    assert_eq!(
+        (lines[1].main.as_str(), lines[1].sub.as_str()),
+        ("50", "Images")
+    );
+    // GraphQL's error answer isn't an empty library.
+    let error = serde_json::json!({"errors": [{"message": "x"}], "data": null});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn audiobookshelf_counts_libraries_and_people_listening() {
+    // Recorded from the real Audiobookshelf 2.38 (2026-11-20), one library, nobody listening.
+    let integration = built_in("audiobookshelf").unwrap();
+    let libraries = recorded("audiobookshelf-libraries.json");
+    let lines = lines_from(&integration, &integration.reads[0], &libraries, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("1", "Libraries")
+    );
+    let online = recorded("audiobookshelf-online.json");
+    assert!(
+        lines_from(&integration, &integration.reads[1], &online, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    let busy = serde_json::json!({"usersOnline": [{"id": "u"}], "openSessions": [{"id": "s1"}, {"id": "s2"}]});
+    let lines = lines_from(&integration, &integration.reads[1], &busy, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Listening now")
+    );
+}
+
+#[test]
+fn tracearr_shows_streams_now_and_sharing_alerts() {
+    // Recorded from the real Tracearr 3.2.1's public API (2026-11-20): nothing playing.
+    let integration = built_in("tracearr").unwrap();
+    let streams = recorded("tracearr-streams.json");
+    let lines = lines_from(&integration, &integration.reads[0], &streams, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0", "Streaming now")
+    );
+    let stats = recorded("tracearr-stats.json");
+    assert!(
+        lines_from(&integration, &integration.reads[1], &stats, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    let busy = serde_json::json!({"data": [], "summary": {"total": 3, "transcodes": 1}});
+    let lines = lines_from(&integration, &integration.reads[0], &busy, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].sub, "Streaming now · 1 transcoding");
+    let flagged = serde_json::json!({"activeStreams": 3, "recentViolations": 2});
+    let lines = lines_from(&integration, &integration.reads[1], &flagged, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Sharing alerts")
+    );
+}
+
+#[test]
+fn tracearr_lists_who_plays_what_with_table_cells_and_a_total() {
+    // Recorded from the real Tracearr 3.2.1 (2026-11-29) watching the test
+    // Jellyfin while two test people played its test film.
+    let integration = built_in("tracearr").unwrap();
+    assert!(integration.private);
+    let view = &integration.views["playing"];
+    let streams = recorded("tracearr-streams-playing.json");
+    let rows = lines_from(&integration, &view[0], &streams, RECORDED_AT).unwrap();
+    assert_eq!(rows.len(), 2);
+    let kim = &rows[0];
+    assert_eq!(kim.main, "Test Pattern (2026)");
+    assert!(
+        kim.sub.starts_with("kim · Android TV test · "),
+        "{}",
+        kim.sub
+    );
+    let cell = |line: &bottleship::widgets::Line, label: &str| {
+        line.cells
+            .iter()
+            .find(|cell| cell.label == label)
+            .map(|cell| cell.text.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(cell(kim, "User"), "kim");
+    assert_eq!(cell(kim, "Quality"), "720p");
+    assert_eq!(cell(kim, "Played as"), "Direct play");
+    assert_eq!(cell(kim, "State"), "Playing");
+    assert!(cell(kim, "Watched").ends_with('%'));
+    let total = lines_from(&integration, &view[1], &streams, RECORDED_AT).unwrap();
+    assert_eq!(total.len(), 1);
+    assert!(total[0].total);
+    assert_eq!(total[0].main, "2 streaming");
+    assert_eq!(cell(&total[0], "Quality"), "5.5 Mbps");
+    // Nothing playing: no rows and no total, so the item says so.
+    let idle = recorded("tracearr-streams.json");
+    assert!(
+        lines_from(&integration, &view[0], &idle, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        lines_from(&integration, &view[1], &idle, RECORDED_AT)
+            .unwrap()
+            .is_empty()
+    );
+    // An episode, paused and transcoded, in Tracearr's own words for them.
+    let episode = serde_json::json!({"data": [{"mediaTitle": "Pilot", "mediaType": "episode",
+        "showTitle": "Show", "seasonNumber": 1, "episodeNumber": 2, "username": "sam",
+        "player": "TV", "state": "paused", "progressMs": 30000, "durationMs": 120000,
+        "videoDecision": "transcode", "resolution": "1080p"}],
+        "summary": {"total": 1, "transcodes": 1, "totalBitrate": "8 Mbps"}});
+    let rows = lines_from(&integration, &view[0], &episode, RECORDED_AT).unwrap();
+    assert_eq!(rows[0].main, "Show S01E02: Pilot");
+    assert_eq!(rows[0].sub, "sam · TV · 25% · Paused");
+    assert_eq!(cell(&rows[0], "Played as"), "Transcode");
+    assert_eq!(cell(&rows[0], "State"), "Paused");
+    let total = lines_from(&integration, &view[1], &episode, RECORDED_AT).unwrap();
+    assert_eq!(cell(&total[0], "Played as"), "1 transcoding");
+}
+
+#[test]
+fn jellyfin_and_plex_streams_carry_the_same_table_cells() {
+    let jellyfin = built_in("jellyfin").unwrap();
+    let read = jellyfin
+        .reads
+        .iter()
+        .find(|read| read.path.starts_with("/Sessions"))
+        .unwrap();
+    let sessions = serde_json::json!([{"UserName": "robin", "DeviceName": "Firefox",
+        "NowPlayingItem": {"Name": "Film", "RunTimeTicks": 1000},
+        "PlayState": {"PositionTicks": 500, "IsPaused": false}}]);
+    let lines = lines_from(&jellyfin, read, &sessions, RECORDED_AT).unwrap();
+    let labels: Vec<(&str, &str)> = lines[0]
+        .cells
+        .iter()
+        .map(|cell| (cell.label.as_str(), cell.text.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("User", "robin"),
+            ("Player", "Firefox"),
+            ("Watched", "50%"),
+            ("State", "Playing")
+        ]
+    );
+    let plex = built_in("plex").unwrap();
+    let sessions = serde_json::json!({"MediaContainer": {"Metadata": [{"title": "Film",
+        "type": "movie", "viewOffset": 250, "duration": 1000,
+        "User": {"title": "kim"}, "Player": {"title": "TV", "state": "paused"}}]}});
+    let lines = lines_from(&plex, &plex.reads[0], &sessions, RECORDED_AT).unwrap();
+    let labels: Vec<(&str, &str)> = lines[0]
+        .cells
+        .iter()
+        .map(|cell| (cell.label.as_str(), cell.text.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("User", "kim"),
+            ("Player", "TV"),
+            ("Watched", "25%"),
+            ("State", "Paused")
+        ]
+    );
+}
+
+// ----- step 45c: apps the engine additions unlock ------------------------------
+
+#[test]
+fn vaultwarden_counts_users_from_its_admin_page() {
+    // Recorded from the real Vaultwarden (2026-11-20) with one invited user, emails replaced.
+    let integration = built_in("vaultwarden").unwrap();
+    assert!(integration.private);
+    let users = recorded("vaultwarden-users.json");
+    let lines = lines_from(&integration, &integration.reads[0], &users, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("1", "Users")
+    );
+}
+
+#[test]
+fn qbittorrent_shows_its_speeds_never_its_address() {
+    // Recorded from the real qBittorrent (2026-11-20); its public address replaced.
+    let integration = built_in("qbittorrent").unwrap();
+    let read = integration
+        .reads
+        .iter()
+        .find(|read| read.path == "/api/v2/transfer/info")
+        .unwrap();
+    let idle = recorded("qbittorrent-transfer.json");
+    let lines = lines_from(&integration, read, &idle, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0 B/s", "Download speed · Up 0 B/s")
+    );
+    let busy = serde_json::json!({"dl_info_speed": 13_002_342, "up_info_speed": 524_288,
+        "last_external_address_v4": "192.0.2.10"});
+    let lines = lines_from(&integration, read, &busy, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("12.4 MB/s", "Download speed · Up 512 KB/s")
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.sub.contains("192.0.2") && !line.main.contains("192.0.2"))
+    );
+}
+
+#[test]
+fn qbittorrent_downloads_carry_cells_for_the_table_and_a_total() {
+    let integration = built_in("qbittorrent").unwrap();
+    let view = &integration.views["downloads"];
+    let torrents = serde_json::json!([
+        {"name": "ubuntu.iso", "state": "downloading", "dlspeed": 1_048_576, "upspeed": 0,
+         "eta": 120, "size": 4_000_000_000_u64, "completed": 1_000_000_000_u64},
+        {"name": "done.iso", "state": "uploading", "dlspeed": 0, "upspeed": 2048,
+         "eta": 8_640_000, "size": 100, "completed": 100}
+    ]);
+    let lines = lines_from(&integration, &view[0], &torrents, RECORDED_AT).unwrap();
+    let cells = |line: &bottleship::widgets::Line| -> Vec<(String, String)> {
+        line.cells
+            .iter()
+            .map(|cell| (cell.label.clone(), cell.text.clone()))
+            .collect()
+    };
+    assert_eq!(lines[0].main, "ubuntu.iso");
+    let first = cells(&lines[0]);
+    assert_eq!(first[0], ("State".into(), "Downloading".into()));
+    assert_eq!(first[1], ("Down".into(), "1.0 MB/s".into()), "{first:?}");
+    assert_eq!(first[3], ("Left".into(), "2 min".into()), "{first:?}");
+    // Finished: qBittorrent's "no estimate" (100 days) shows nothing.
+    assert_eq!(cells(&lines[1])[3], ("Left".into(), String::new()));
+    assert!(lines.iter().all(|line| !line.total));
+    // The total, from the transfer read.
+    let total = lines_from(
+        &integration,
+        &view[1],
+        &recorded("qbittorrent-transfer.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    assert!(total[0].total);
+    assert_eq!(total[0].main, "All");
+    assert_eq!(cells(&total[0])[0], ("Down".into(), "0 B/s".into()));
+}
+
+#[test]
+fn nzbget_downloads_carry_cells_and_its_status_is_the_total() {
+    let integration = built_in("nzbget").unwrap();
+    let view = &integration.views["downloads"];
+    let cells = |line: &bottleship::widgets::Line| -> Vec<(String, String)> {
+        line.cells
+            .iter()
+            .map(|cell| (cell.label.clone(), cell.text.clone()))
+            .collect()
+    };
+    // Recorded from the real NZBGet (2026-11-20): paused, nothing left.
+    let status = lines_from(
+        &integration,
+        &view[0],
+        &recorded("nzbget-status.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    let total = status.iter().find(|line| line.total).expect("a total");
+    assert_eq!(total.main, "All");
+    assert_eq!(cells(total)[0], ("Down".into(), "0 B/s".into()));
+    // The paused line stays a line, not a total.
+    assert!(
+        status
+            .iter()
+            .any(|line| !line.total && line.main == "The whole queue is paused")
+    );
+    let groups = serde_json::json!({"result": [
+        {"NZBName": "Some.Show.S01E01", "Status": "DOWNLOADING", "FileSizeMB": 2048,
+         "DownloadedSizeMB": 512, "RemainingSizeMB": 1536}
+    ]});
+    let rows = lines_from(&integration, &view[1], &groups, RECORDED_AT).unwrap();
+    assert_eq!(rows[0].main, "Some.Show.S01E01");
+    let row = cells(&rows[0]);
+    assert_eq!(row[0].0, "State");
+    assert_eq!(row[1], ("Left".into(), "1.5 GB".into()), "{row:?}");
+    assert_eq!(row[2], ("Size".into(), "2.0 GB".into()), "{row:?}");
+}
+
+#[test]
+fn jellyfin_library_counts_are_big_numbers_and_empty_libraries_are_left_out() {
+    let integration = built_in("jellyfin").unwrap();
+    let view = &integration.views["library"];
+    let counts = serde_json::json!({"MovieCount": 9331, "SeriesCount": 2698,
+        "EpisodeCount": 107_130, "SongCount": 0, "BookCount": 12});
+    let lines = lines_from(&integration, &view[0], &counts, RECORDED_AT).unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("9,331", "Movies"),
+            ("2,698", "Series"),
+            ("107,130", "Episodes")
+        ]
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.look == bottleship::widgets::Look::Number)
+    );
+}
+
+#[test]
+fn nzbget_shows_speed_and_whats_left() {
+    let integration = built_in("nzbget").unwrap();
+    // Recorded from the real NZBGet (2026-11-20): idle and paused.
+    let idle = recorded("nzbget-status.json");
+    let lines = lines_from(&integration, &integration.reads[0], &idle, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0 B/s", "Download speed · Paused")
+    );
+    let busy = serde_json::json!({"version": "1.1", "result": {"DownloadRate": 31_457_280,
+        "RemainingSizeMB": 4_710, "DownloadPaused": false}});
+    let lines = lines_from(&integration, &integration.reads[0], &busy, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("30.0 MB/s", "Download speed · 4.6 GB left")
+    );
+    // NZBGet's error answer (no result) isn't an idle downloader.
+    let error = serde_json::json!({"version": "1.1", "error": {"name": "JsonRpcError", "code": 1}});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn immich_shows_its_library_and_storage() {
+    // Recorded from the real Immich 3.4 (2026-11-20) with two photos; the user's name replaced.
+    let integration = built_in("immich").unwrap();
+    let statistics = recorded("immich-statistics.json");
+    let lines = lines_from(
+        &integration,
+        &integration.reads[0],
+        &statistics,
+        RECORDED_AT,
+    )
+    .unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("2", "Photos · 138 B used")
+    );
+    let storage = recorded("immich-storage.json");
+    let lines = lines_from(&integration, &integration.reads[1], &storage, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "Storage");
+    assert!(lines[0].sub.ends_with("free of 197 GB"), "{}", lines[0].sub);
+    // An error answer isn't an empty library.
+    let error = serde_json::json!({"message": "Missing required permission", "statusCode": 403});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn nextcloud_shows_free_space_and_who_was_active() {
+    // Recorded from the real Nextcloud 34 (2026-11-20).
+    for key in ["nextcloud", "nextcloud-info"] {
+        let integration = built_in(key).unwrap();
+        let info = recorded("nextcloud-serverinfo.json");
+        let lines = lines_from(&integration, &integration.reads[0], &info, RECORDED_AT).unwrap();
+        assert_eq!(lines[0].sub, "Free", "{key}");
+        assert!(lines[0].main.ends_with(" GB"), "{key}: {}", lines[0].main);
+        assert_eq!(
+            (lines[1].main.as_str(), lines[1].sub.as_str()),
+            ("1", "Active today · Accounts: 1")
+        );
+        // OCS says "not allowed" inside a 200: that's an error, not an empty server.
+        let refused = serde_json::json!({"ocs": {"meta": {"status": "failure", "statuscode": 997,
+            "message": "Current user is not logged in"}, "data": []}});
+        assert!(lines_from(&integration, &integration.reads[0], &refused, RECORDED_AT).is_err());
+    }
+    // The admin-password one sends OCS-APIRequest; the token one needs no admin password.
+    assert_eq!(built_in("nextcloud").unwrap().headers.len(), 1);
+    assert!(built_in("nextcloud-info").unwrap().headers.is_empty());
+}
+
+#[test]
+fn peertube_shows_its_videos_and_accounts() {
+    // Recorded from the real PeerTube (2026-11-20): a new instance with its admin.
+    let integration = built_in("peertube").unwrap();
+    let stats = recorded("peertube-stats.json");
+    let lines = lines_from(&integration, &integration.reads[0], &stats, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("0", "Videos")
+    );
+    assert_eq!(
+        (lines[1].main.as_str(), lines[1].sub.as_str()),
+        ("1", "Accounts")
+    );
+    let busy = serde_json::json!({"totalLocalVideos": 1200, "totalLocalVideoViews": 45_678,
+        "totalLocalVideoFilesSize": 805_306_368_000u64, "totalUsers": 14, "totalDailyActiveUsers": 3});
+    let lines = lines_from(&integration, &integration.reads[0], &busy, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "1,200");
+    assert_eq!(lines[0].sub, "Videos · 45,678 views · 750 GB");
+    assert_eq!(lines[1].sub, "Accounts · 3 active today");
+}
+
+#[test]
+fn invoice_ninja_shows_whats_owed_in_each_currency() {
+    // Recorded from the real Invoice Ninja 5 (2026-11-20): one $120 invoice, $50 paid.
+    let integration = built_in("invoiceninja").unwrap();
+    assert!(integration.private);
+    let totals = recorded("invoiceninja-totals.json");
+    let lines = lines_from(&integration, &integration.reads[0], &totals, RECORDED_AT).unwrap();
+    // One line for USD; the all-currency block (no code) and the dates aren't lines.
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("$70.00", "Owed · 1 unpaid · $50.00 paid in all")
+    );
+    // Two currencies: two lines, each in its own money.
+    let two = serde_json::json!({"currencies": {"1": "USD", "3": "EUR"},
+        "1": {"outstanding": {"amount": "70.0", "outstanding_count": 1, "code": "USD"}, "revenue": {"paid_to_date": "50", "code": "USD"}},
+        "3": {"outstanding": {"amount": "1240.5", "outstanding_count": 2, "code": "EUR"}, "revenue": {"paid_to_date": "0", "code": "EUR"}},
+        "999": {"outstanding": {"amount": "1310.5"}}});
+    let lines = lines_from(&integration, &integration.reads[0], &two, RECORDED_AT).unwrap();
+    let mains: Vec<&str> = lines.iter().map(|line| line.main.as_str()).collect();
+    assert_eq!(mains, vec!["$70.00", "€1,240.50"]);
+}
+
+// ----- step 49a: Prometheus metrics, picked by label ------------------------------
+
+/// Caddy's /metrics, cut down to the lines a tile reads (the format of Caddy
+/// 2.10's own answer).
+const CADDY_METRICS: &str = r#"# HELP caddy_http_requests_total Counter of HTTP(S) requests made.
+# TYPE caddy_http_requests_total counter
+caddy_http_requests_total{handler="reverse_proxy",server="srv0"} 1520
+caddy_http_requests_total{handler="file_server",server="srv0"} 211
+# HELP caddy_http_request_duration_seconds Histogram of round-trip request durations.
+# TYPE caddy_http_request_duration_seconds histogram
+caddy_http_request_duration_seconds_count{code="200",handler="reverse_proxy",method="GET",server="srv0"} 1490
+caddy_http_request_duration_seconds_count{code="502",handler="reverse_proxy",method="GET",server="srv0"} 21
+caddy_http_request_duration_seconds_count{code="503",handler="reverse_proxy",method="GET",server="srv0"} 9
+caddy_http_request_duration_seconds_count{code="404",handler="file_server",method="GET",server="srv0"} 211
+process_resident_memory_bytes 4.2856448e+07
+"#;
+
+#[test]
+fn metrics_are_read_and_picked_by_label() {
+    let file = r#"{
+      "format": 1, "key": "caddymetrics", "name": "Caddy metrics", "version": "1.0.0",
+      "needs_key": false,
+      "reads": [
+        { "path": "/metrics", "reader": "metrics", "rows": "caddy_http_requests_total",
+          "summary": true, "sums": { "all": "value" },
+          "lines": [{ "main": ["requests"], "look": "number", "detail": ["requests_label"] }] },
+        { "path": "/metrics", "reader": "metrics",
+          "rows": "caddy_http_request_duration_seconds_count",
+          "match": { "labels.code": "5*", "labels.handler": "reverse_proxy" },
+          "summary": true, "sums": { "failed": "value" },
+          "lines": [{ "main": ["failed"], "look": "number", "detail": ["failed_label"] }] },
+        { "path": "/metrics", "reader": "metrics", "rows": "process_resident_memory_bytes",
+          "lines": [{ "main": ["memory"] }] }
+      ],
+      "words": { "requests": "{all|count|grouped}", "requests_label": "Requests",
+                 "failed": "{failed|count}", "failed_label": "Server errors",
+                 "memory": "{value|size} in memory" }
+    }"#;
+    let integration = bottleship::integrations::read(file.as_bytes()).unwrap();
+    let answer = bottleship::integrations::readers::read(
+        bottleship::integrations::Reader::Metrics,
+        CADDY_METRICS,
+    )
+    .unwrap();
+    let lines: Vec<_> = integration
+        .reads
+        .iter()
+        .flat_map(|read| lines_from(&integration, read, &answer, 0).unwrap())
+        .collect();
+    assert_eq!(lines[0].main, "1,731");
+    // 502 and 503 from the proxy, not the file server's 404 or the 200s.
+    assert_eq!(lines[1].main, "30");
+    assert_eq!(lines[1].sub, "Server errors");
+    assert_eq!(lines[2].main, "40.9 MB in memory");
+
+    // A match needs rows, fair paths, one * at most and only at the end.
+    for bad in [
+        r#""match": {"labels.code": "5*"}"#,
+        r#""rows": "t", "match": {"labels..code": "5"}"#,
+        r#""rows": "t", "match": {"labels.code": "5**"}"#,
+        r#""rows": "t", "match": {"labels.code": "*5"}"#,
+    ] {
+        let file = format!(
+            r#"{{"format": 1, "key": "matching", "name": "Matching", "version": "1.0.0", "needs_key": false,
+               "reads": [{{"path": "/q", {bad}, "lines": [{{"main": ["x"]}}]}}],
+               "words": {{"x": "{{value}}"}}}}"#
+        );
+        assert!(
+            bottleship::integrations::read(file.as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// ----- step 45d: accounts sections (checked live against each app) -------------
+
+#[test]
+fn account_sections_read_and_make_ordinary_users() {
+    for key in [
+        "immich",
+        "nextcloud",
+        "komga",
+        "peertube",
+        "audiobookshelf",
+        "seerr",
+        "vaultwarden",
+        "synapse",
+        "tuwunel",
+    ] {
+        let integration = built_in(key).unwrap();
+        let accounts = integration
+            .accounts
+            .as_ref()
+            .unwrap_or_else(|| panic!("{key}"));
+        let create = accounts.create.body.clone().unwrap_or_default();
+        // Never an admin, never a role above a plain user.
+        assert!(
+            !create.contains("\"admin\":true") && !create.contains("ADMIN"),
+            "{key}"
+        );
+        // Removing keeps what people stored, except where there's nothing to keep.
+        let lock = accounts.remove.style == bottleship::integrations::RemoveStyle::Lock;
+        assert_eq!(
+            lock,
+            !matches!(key, "komga" | "audiobookshelf" | "seerr"),
+            "{key}"
+        );
+    }
+    assert!(built_in("immich").unwrap().accounts.unwrap().needs_email);
+    assert!(built_in("komga").unwrap().accounts.unwrap().needs_email);
+    assert!(built_in("seerr").unwrap().accounts.unwrap().needs_email);
+    assert!(
+        built_in("vaultwarden")
+            .unwrap()
+            .accounts
+            .unwrap()
+            .confirmed_email_only
+    );
+    // Audiobookshelf makes "PROBE" beside "probe": Bottleship asks its list first.
+    assert!(
+        built_in("audiobookshelf")
+            .unwrap()
+            .accounts
+            .unwrap()
+            .create
+            .unique
+            .is_some()
+    );
+    // Synapse's PUT also changes existing users: it's checked first, and sends no email.
+    let synapse = built_in("synapse").unwrap().accounts.unwrap();
+    assert!(synapse.create.absent.is_some());
+    assert!(!synapse.create.body.unwrap().contains("email"));
+    // Tuwunel's PUT changes existing users and answers 200 either way, so it is
+    // never used: the ordinary registration refuses a taken name by itself.
+    let tuwunel = built_in("tuwunel").unwrap().accounts.unwrap();
+    assert_eq!(tuwunel.create.method, "POST");
+    assert!(tuwunel.create.once.is_some() && tuwunel.create.taken.is_some());
+    assert!(
+        tuwunel
+            .create
+            .body
+            .unwrap()
+            .contains("\"inhibit_login\": true")
+    );
+    // PeerTube's tile signs in with nothing; making accounts signs in as an admin.
+    let peertube = built_in("peertube").unwrap();
+    assert!(!peertube.needs_key && peertube.accounts.unwrap().sign_in.is_some());
+}
+
+// ----- step 45g: Bazarr and AdGuard Home moved to the library ----------------
+
+#[tokio::test]
+async fn moved_integrations_stay_for_installs_that_use_them() {
+    use bottleship::integrations::registry::{Source, available};
+    assert!(
+        built_in("bazarr").is_none()
+            && built_in("adguardhome").is_none()
+            && built_in("transmission").is_none()
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let config = bottleship::config::Config::with_data_dir(folder.path().to_path_buf());
+    let db = bottleship::db::open(&config).await.unwrap();
+    let auth =
+        bottleship::auth::Auth::new(db.clone(), bottleship::auth::SecretKey::random().unwrap());
+    // A Bazarr connection from before the upgrade: Bazarr is kept, switched on,
+    // and AdGuard Home (unused) isn't.
+    db.call(|db| {
+        db.execute(
+            "INSERT INTO app_connections (name, kind, address, created_at) VALUES ('Bazarr', 'bazarr', 'http://127.0.0.1:6767', 1)",
+            [],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        auth.keep_moved_integrations(2).await.unwrap(),
+        vec!["bazarr".to_string()]
+    );
+    let found = db.read(available).await.unwrap();
+    let bazarr = found
+        .iter()
+        .find(|item| item.integration.key == "bazarr")
+        .unwrap();
+    assert_eq!(bazarr.source, Source::Plugin("bazarr".into()));
+    assert!(bazarr.on);
+    assert!(
+        found
+            .iter()
+            .all(|item| item.integration.key != "adguardhome")
+    );
+    // Only once, even after the admin removes it.
+    assert!(auth.keep_moved_integrations(3).await.unwrap().is_empty());
+    db.call(|db| db.execute("DELETE FROM plugins WHERE key = 'bazarr'", []))
+        .await
+        .unwrap();
+    assert!(auth.keep_moved_integrations(4).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_moved_integration_switched_off_or_brought_by_a_plugin_is_respected() {
+    use bottleship::integrations::registry::{Source, available};
+    let folder = tempfile::tempdir().unwrap();
+    let config = bottleship::config::Config::with_data_dir(folder.path().to_path_buf());
+    let db = bottleship::db::open(&config).await.unwrap();
+    let auth =
+        bottleship::auth::Auth::new(db.clone(), bottleship::auth::SecretKey::random().unwrap());
+    // An admin's own plugin already brings Bazarr's file under another name.
+    let manifest =
+        br#"{"format":1,"interface":1,"key":"arr-pack","name":"Arr pack","version":"1.0.0"}"#
+            .to_vec();
+    let bazarr = std::fs::read(format!(
+        "{}/library/bazarr/integrations/bazarr.json",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    auth.install_plugin_files(
+        vec![
+            ("plugin.json".to_string(), manifest.clone()),
+            ("integrations/bazarr.json".to_string(), bazarr.clone()),
+        ],
+        1,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // AdGuard Home was switched off as a built-in.
+    db.call(|db| {
+        db.execute_batch(
+            "INSERT INTO app_connections (name, kind, address, created_at) VALUES ('Bazarr', 'bazarr', 'http://127.0.0.1:6767', 1);
+             INSERT INTO app_connections (name, kind, address, created_at) VALUES ('AdGuard', 'adguardhome', 'http://127.0.0.1:3000', 1);
+             INSERT INTO integration_switches (key, on_, changed_at) VALUES ('adguardhome', 0, 1);
+             UPDATE plugins SET enabled = 1 WHERE key = 'arr-pack';",
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        auth.keep_moved_integrations(2).await.unwrap(),
+        vec!["adguardhome".to_string()],
+        "Bazarr stays the admin's own"
+    );
+    // Installed, switched off as the built-in was (so not offered until switched on).
+    let off: bool = db
+        .read(|db| {
+            db.query_row(
+                "SELECT enabled FROM plugins WHERE key = 'adguardhome'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    let found = db.read(available).await.unwrap();
+    assert!(
+        found
+            .iter()
+            .all(|item| item.integration.key != "adguardhome")
+    );
+    let bazarr = found
+        .iter()
+        .find(|item| item.integration.key == "bazarr")
+        .unwrap();
+    assert_eq!(bazarr.source, Source::Plugin("arr-pack".into()));
+    assert!(!off, "switched off as the built-in was");
+}
+
+fn recorded_text(name: &str) -> String {
+    let path = format!(
+        "{}/tests/data/integrations/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// 2026-11-20 13:00 UTC, when the step 45e answers were recorded.
+const RECORDED_45E: i64 = 1_795_179_600;
+
+#[test]
+fn a_news_feed_shows_its_newest_five_titles_with_their_times() {
+    use bottleship::integrations::{Reader, readers};
+    use bottleship::widgets::Look;
+    let integration = built_in("rss").unwrap();
+    let read = &integration.reads[0];
+    // Reads the connection's address itself, at most every 15 minutes.
+    assert_eq!(read.path, "");
+    assert_eq!(integration.every, Some(900));
+    // Recorded from Hacker News's RSS 2.0 feed (2026-11-20), trimmed to 7
+    // items. It is ranked, not dated in order: the tile shows the newest.
+    let rss = readers::read(Reader::Rss, &recorded_text("rss-hackernews.xml")).unwrap();
+    let lines = lines_from(&integration, read, &rss, RECORDED_45E).unwrap();
+    assert_eq!(lines.len(), 5);
+    assert!(lines.windows(2).all(|two| two[0].at >= two[1].at));
+    assert!(lines.iter().all(|line| line.look == Look::Past));
+    assert!(lines.iter().all(|line| line.sub.is_empty()));
+    let newest = rss
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|row| row["published"].as_str().unwrap().to_string())
+        .unwrap();
+    assert_eq!(lines[0].main, newest["title"].as_str().unwrap());
+    // Shown even though every item is in the past (news is).
+    let shown = bottleship::widgets::showing(&lines, 2, RECORDED_45E + 86_400);
+    assert_eq!(shown.len(), 5);
+    // Recorded from the Rust blog's Atom feed (2026-11-20), trimmed to 6.
+    let atom = readers::read(Reader::Rss, &recorded_text("atom-rust-blog.xml")).unwrap();
+    let lines = lines_from(&integration, read, &atom, RECORDED_45E).unwrap();
+    let titles: Vec<&str> = lines.iter().map(|line| line.main.as_str()).collect();
+    assert_eq!(titles.len(), 5);
+    assert_eq!(titles[0], "Enabling the parallel frontend on nightly");
+    assert_eq!(titles[1], "Announcing Rust 1.100.0");
+    // Titles are plain text, even when they look like markup; an item
+    // without a title or a date makes no line.
+    let odd: Value = serde_json::json!([
+        {"title": "<b>Bold</b> & co", "link": "javascript:alert(1)", "published": "2026-11-19T10:00:00Z", "summary": ""},
+        {"title": "", "link": "https://a/", "published": "2026-11-19T11:00:00Z", "summary": ""},
+        {"title": "No date", "link": "https://a/", "published": "", "summary": ""}
+    ]);
+    let lines = lines_from(&integration, read, &odd, RECORDED_45E).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].main, "<b>Bold</b> & co");
+}
+
+#[test]
+fn the_weather_shows_now_today_and_the_chance_of_rain() {
+    let integration = built_in("weather").unwrap();
+    assert!(integration.key_is_place());
+    assert!(integration.needs_key);
+    // Every 10 minutes, as the item says and as Homarr reads it (#116).
+    assert_eq!(integration.every, Some(600));
+    let read = &integration.reads[0];
+    // Recorded from Open-Meteo (2026-11-20), Berlin rounded to 52.5,13.4.
+    let berlin = recorded("weather-celsius.json");
+    let lines = lines_from(&integration, read, &berlin, RECORDED_45E).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("5 °C", "Overcast · feels like 2 °C")
+    );
+    assert_eq!(
+        (lines[1].main.as_str(), lines[1].sub.as_str()),
+        ("High 6 °C, low 1 °C", "95% chance of rain")
+    );
+    // New York in Fahrenheit, asked for less: what's missing drops out.
+    let new_york = recorded("weather-fahrenheit.json");
+    let lines = lines_from(&integration, read, &new_york, RECORDED_45E).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("42 °F", "Clear sky")
+    );
+    assert_eq!(lines.len(), 1, "no low, so no 'today' line");
+    // Below zero, a code not on the list, and hostile answers.
+    let cold = serde_json::json!({"current": {"temperature_2m": -0.4, "weather_code": 99, "apparent_temperature": -7.6},
+        "current_units": {"temperature_2m": "°C", "apparent_temperature": "°C"}});
+    let lines = lines_from(&integration, read, &cold, RECORDED_45E).unwrap();
+    assert_eq!(lines[0].main, "0 °C");
+    assert_eq!(
+        lines[0].sub,
+        "Thunderstorm with heavy hail · feels like -8 °C"
+    );
+    let odd = serde_json::json!({"current": {"temperature_2m": 3.0, "weather_code": 42},
+        "current_units": {"temperature_2m": "°C"}});
+    let lines = lines_from(&integration, read, &odd, RECORDED_45E).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("3 °C", "")
+    );
+    for hostile in [
+        serde_json::json!({"current": {"temperature_2m": "warm"}, "current_units": {"temperature_2m": "°C"}}),
+        serde_json::json!({"current": {"temperature_2m": 1e300}, "current_units": {"temperature_2m": "°C"}}),
+        serde_json::json!({"error": true, "reason": "Latitude must be in range of -90 to 90°."}),
+    ] {
+        assert!(
+            lines_from(&integration, read, &hostile, RECORDED_45E).is_err(),
+            "{hostile}"
+        );
+    }
+}
+
+#[test]
+fn a_place_is_kept_rounded_to_one_decimal() {
+    use bottleship::integrations::{place, place_kept};
+    assert_eq!(place_kept("52.5200, 13.4050").as_deref(), Some("52.5,13.4"));
+    assert_eq!(
+        place_kept("40.7128,-74.0060,f").as_deref(),
+        Some("40.7,-74.0,F")
+    );
+    assert_eq!(place_kept("-0.04,0.04,C").as_deref(), Some("0.0,0.0"));
+    assert_eq!(place_kept("90,180").as_deref(), Some("90.0,180.0"));
+    assert_eq!(
+        place("51.47,-0.46"),
+        Some(("51.5".into(), "-0.5".into(), false))
+    );
+    for bad in [
+        "", "Berlin", "52.5", "91,0", "0,181", "NaN,0", "inf,0", "1,2,K", "1,2,F,x", "1;2",
+    ] {
+        assert_eq!(place(bad), None, "{bad}");
+    }
+}
+
+// ----- step 45h: Grimoire and Logchef (f146) ------------------------------------
+
+#[test]
+fn grimoire_counts_bookmarks_and_lists_the_newest() {
+    // Recorded from the real Grimoire 1.4.0 (2026-11-20): four bookmarks, one
+    // for later, none read yet. Its reads need no key.
+    let integration = built_in("grimoire").unwrap();
+    assert!(!integration.needs_key);
+    assert!(integration.private);
+    let counts = recorded("grimoire-aggregates.json");
+    let lines = lines_from(&integration, &integration.reads[0], &counts, RECORDED_AT).unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![("4", "Bookmarks"), ("4", "Unread"), ("1", "Read later")]
+    );
+    let newest = recorded("grimoire-newest.json");
+    let lines = lines_from(&integration, &integration.reads[1], &newest, RECORDED_AT).unwrap();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("Example Domain", "example.com")
+    );
+    // No moment: a tile hides lines whose moment has passed.
+    assert!(lines.iter().all(|line| line.at.is_none()));
+    // A bookmark not fetched yet has no title: its address stands in.
+    let fresh = serde_json::json!({"data": [{"url": "https://example.org/a", "domain": "example.org", "title": null}]});
+    let lines = lines_from(&integration, &integration.reads[1], &fresh, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "https://example.org/a");
+    // An error answer isn't "0 bookmarks".
+    let error = serde_json::json!({"type": "about:blank", "status": 401, "title": "Unauthorized"});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn logchef_counts_and_lists_only_alerts_firing_now() {
+    // Recorded from the real Logchef 2.7.0 (2026-11-20) with a token that has
+    // only `alerts:read`: two firing, one of them paused, and one resolved.
+    let integration = built_in("logchef").unwrap();
+    // Alert names are the operator's security watch: admins only.
+    assert!(integration.private);
+    let alerts = recorded("logchef-alerts.json");
+    let lines = lines_from(&integration, &integration.reads[0], &alerts, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("1", "Alerts firing")
+    );
+    // Every alert the token can see, so "0 firing" from a token that sees
+    // none (a service account in no team gets `[]`) reads "0 set up".
+    let lines = lines_from(&integration, &integration.reads[1], &alerts, RECORDED_AT).unwrap();
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("3", "Alerts set up")
+    );
+    let lines = lines_from(&integration, &integration.reads[2], &alerts, RECORDED_AT).unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(shown, vec![("Errors in syslog", "Critical")]);
+    // Nothing firing is a calm 0, not an empty tile.
+    let calm = serde_json::json!({"status": "success", "data": []});
+    let lines = lines_from(&integration, &integration.reads[0], &calm, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "0");
+    let lines = lines_from(&integration, &integration.reads[1], &calm, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "0");
+    // Logchef's error answer isn't "0 alerts".
+    let error = serde_json::json!({"status": "error", "message": "Invalid or expired token"});
+    assert!(lines_from(&integration, &integration.reads[0], &error, RECORDED_AT).is_err());
+    assert!(lines_from(&integration, &integration.reads[1], &error, RECORDED_AT).is_err());
+}
+
+#[test]
+fn a_row_filter_needs_rows_and_good_templates() {
+    let file = |read: &str| {
+        format!(
+            r#"{{"format": 1, "key": "x", "name": "X", "version": "1", "sign_in": {{"style": "none"}},
+            "reads": [{read}], "words": {{"n": "{{count}}"}}, "actions": []}}"#
+        )
+    };
+    let good = file(
+        r#"{"path": "/a", "rows": "", "only": ["{on|true}"], "summary": true, "lines": [{"main": ["n"]}]}"#,
+    );
+    assert!(bottleship::integrations::read(good.as_bytes()).is_ok());
+    let no_rows = file(r#"{"path": "/a", "only": ["{on|true}"], "lines": [{"main": ["n"]}]}"#);
+    assert!(bottleship::integrations::read(no_rows.as_bytes()).is_err());
+    let bad = file(
+        r#"{"path": "/a", "rows": "", "only": ["{on|nonsense}"], "lines": [{"main": ["n"]}]}"#,
+    );
+    assert!(bottleship::integrations::read(bad.as_bytes()).is_err());
+    // At most eight templates.
+    let templates = |count: usize| vec![r#""{on|true}""#; count].join(", ");
+    let eight = file(&format!(
+        r#"{{"path": "/a", "rows": "", "only": [{}], "lines": [{{"main": ["n"]}}]}}"#,
+        templates(8)
+    ));
+    assert!(bottleship::integrations::read(eight.as_bytes()).is_ok());
+    let nine = file(&format!(
+        r#"{{"path": "/a", "rows": "", "only": [{}], "lines": [{{"main": ["n"]}}]}}"#,
+        templates(9)
+    ));
+    assert!(bottleship::integrations::read(nine.as_bytes()).is_err());
+}
+
+/// Pi-hole 6's device table (step 52, f150): names, addresses and makers,
+/// without a router integration. Shaped like `/api/network/devices`.
+#[test]
+fn pihole_devices_come_with_names_addresses_and_makers() {
+    use bottleship::integrations::devices_from;
+    let integration = built_in("pihole").unwrap();
+    let read = integration
+        .reads
+        .iter()
+        .find(|read| read.devices.is_some())
+        .expect("a devices read");
+    let answer: Value = serde_json::from_str(
+        r#"{"devices": [
+            {"id": 1, "hwaddr": "b8:27:eb:12:34:56", "interface": "eth0",
+             "firstSeen": 1794900000, "lastQuery": 1794985000, "numQueries": 585,
+             "macVendor": "Raspberry Pi Trading Ltd",
+             "ips": [{"ip": "192.168.104.5", "name": "octopi.lan", "lastSeen": 1794985000,
+                      "nameUpdated": 1794985000},
+                     {"ip": "fd00::5", "name": null, "lastSeen": 1794985000, "nameUpdated": 0}]},
+            {"id": 2, "hwaddr": "ip-192.168.104.77", "interface": "eth0", "firstSeen": 1794900000,
+             "lastQuery": 0, "numQueries": 3, "macVendor": "",
+             "ips": [{"ip": "192.168.104.77", "name": null}]},
+            {"id": 3, "hwaddr": "00:00:00:00:00:00", "macVendor": "", "ips": []},
+            {"id": 4, "hwaddr": "02:00:00:00:00:44", "macVendor": "",
+             "ips": [{"ip": "fd00::44", "name": null}, {"ip": "fd00::45", "name": "  "},
+                     {"ip": "192.168.104.44", "name": "tv.lan"}]}
+        ], "took": 0.003}"#,
+    )
+    .unwrap();
+    let found = devices_from(read, &answer).unwrap();
+    assert_eq!(
+        found.len(),
+        2,
+        "stand-ins and the all-zero address aren't devices"
+    );
+    // Pi-hole sorts addresses by last seen: the first good name of any of
+    // them is the device's, so an unnamed address first doesn't hide it.
+    assert_eq!(found[1].name.as_deref(), Some("tv.lan"));
+    assert_eq!(found[0].name.as_deref(), Some("octopi.lan"));
+    assert_eq!(found[0].maker.as_deref(), Some("Raspberry Pi Trading Ltd"));
+    assert_eq!(found[0].ips.len(), 2);
+    // The tile's lines are what they were: the device read makes none.
+    let summary = recorded("pihole.json");
+    assert_eq!(
+        engine("pihole", &summary, RECORDED_AT),
+        before::pihole_lines(&summary).unwrap()
+    );
+}
+
+/// Pi-hole 6's DHCP leases (step 52d, f150), shaped like `/api/dhcp/leases`
+/// as Pi-hole FTL 6.9 answers it: host names and addresses, `*` for none.
+#[test]
+fn pihole_leases_come_with_host_names_and_addresses() {
+    use bottleship::integrations::devices_from;
+    let integration = built_in("pihole").unwrap();
+    let read = integration
+        .reads
+        .iter()
+        .find(|read| read.path == "/api/dhcp/leases")
+        .expect("a leases read");
+    assert!(read.lines.is_empty(), "leases put nothing on the tile");
+    let answer: Value = serde_json::from_str(
+        r#"{"leases": [
+            {"expires": 1795326542, "hwaddr": "02:52:dd:00:00:01", "ip": "192.168.104.10",
+             "name": "lease-laptop", "clientid": "01:02:52:dd:00:00:01"},
+            {"expires": 0, "hwaddr": "02:52:DD:00:00:03", "ip": "192.168.104.12",
+             "name": "*", "clientid": "*"},
+            {"expires": 1795326542, "hwaddr": "*", "ip": "192.168.104.13", "name": "x"}
+        ], "took": 0.0001}"#,
+    )
+    .unwrap();
+    let found = devices_from(read, &answer).unwrap();
+    assert_eq!(
+        found.len(),
+        2,
+        "a lease without a hardware address is left out"
+    );
+    // Hostile host names (anyone on the network can ask for a lease):
+    // control characters become spaces, long names are cut, a padded `*`
+    // is still no name, markup stays text for the page to escape.
+    let hostile: Value = serde_json::json!({"leases": [
+        {"hwaddr": "02:52:dd:00:00:10", "ip": "192.168.104.20", "name": "evil\u{7}\nname"},
+        {"hwaddr": "02:52:dd:00:00:11", "ip": "192.168.104.21", "name": "a".repeat(200)},
+        {"hwaddr": "02:52:dd:00:00:12", "ip": "192.168.104.22", "name": " * "},
+        {"hwaddr": "02:52:dd:00:00:13", "ip": "not an address", "name": "\u{202e}<b>x</b>"}
+    ]});
+    let found_hostile = devices_from(read, &hostile).unwrap();
+    let names: Vec<Option<&str>> = found_hostile.iter().map(|d| d.name.as_deref()).collect();
+    assert_eq!(names[0], Some("evil  name"));
+    assert_eq!(names[1].map(|n| n.chars().count()), Some(64));
+    assert_eq!(names[2], None);
+    assert_eq!(names[3], Some("<b>x</b>"));
+    assert!(found_hostile[3].ips.is_empty());
+    assert_eq!(found[0].mac, "02:52:dd:00:00:01");
+    assert_eq!(found[0].name.as_deref(), Some("lease-laptop"));
+    assert_eq!(
+        found[0].ips,
+        ["192.168.104.10".parse::<std::net::IpAddr>().unwrap()]
+    );
+    assert_eq!(found[1].mac, "02:52:dd:00:00:03");
+    assert_eq!(found[1].name, None, "dnsmasq's `*` is no name");
+    // DHCP off: Pi-hole answers an empty list, which is no devices and no error.
+    let off: Value = serde_json::from_str(r#"{"leases": [], "took": 0.0001}"#).unwrap();
+    assert!(devices_from(read, &off).unwrap().is_empty());
+}
+
+/// A pretend Pi-hole 6: sign-in, summary, device table, leases and sign-out.
+async fn pretend_pihole(
+    leases: &'static str,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_pihole_leases("200 OK", leases).await
+}
+
+/// [`pretend_pihole`], with the leases answered by `status`.
+async fn pretend_pihole_leases(
+    status: &'static str,
+    leases: &'static str,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    let summary = recorded_text("pihole.json");
+    pretend_app(move |request| {
+        let signed_in = header(request, "x-ftl-sid") == Some("sidPIHOLE52d0000");
+        match (
+            request.0.as_str(),
+            request.1.split('?').next().unwrap_or(""),
+        ) {
+            ("POST", "/api/auth") => (
+                "200 OK".into(),
+                r#"{"session":{"valid":true,"sid":"sidPIHOLE52d0000","validity":300}}"#.into(),
+            ),
+            ("DELETE", "/api/auth") => ("204 No Content".into(), String::new()),
+            (_, _) if !signed_in => ("401 Unauthorized".into(), "{}".into()),
+            (_, "/api/stats/summary") => ("200 OK".into(), summary.clone()),
+            (_, "/api/network/devices") => (
+                "200 OK".into(),
+                r#"{"devices": [
+                    {"hwaddr": "b8:27:eb:12:34:56", "macVendor": "Raspberry Pi Trading Ltd",
+                     "ips": [{"ip": "192.168.104.5", "name": "octopi.lan"}]},
+                    {"hwaddr": "02:52:dd:00:00:01", "macVendor": "",
+                     "ips": [{"ip": "192.168.104.10", "name": null}]}
+                ], "took": 0.001}"#
+                    .into(),
+            ),
+            (_, "/api/dhcp/leases") => (status.into(), leases.into()),
+            _ => ("404 Not Found".into(), "{}".into()),
+        }
+    })
+    .await
+}
+
+/// The device table and the leases make one device per hardware address:
+/// the table's name and maker stay, a lease adds a name the table lacked, a
+/// new address, and devices only the leases know (step 52d).
+#[tokio::test]
+async fn pihole_leases_merge_with_its_device_table() {
+    use bottleship::integrations::run_all;
+    let integration = built_in("pihole").unwrap();
+    let (address, seen) = pretend_pihole(
+        r#"{"leases": [
+            {"expires": 1795326542, "hwaddr": "B8:27:EB:12:34:56", "ip": "192.168.104.6",
+             "name": "octopi", "clientid": "*"},
+            {"expires": 1795326542, "hwaddr": "02:52:dd:00:00:01", "ip": "192.168.104.10",
+             "name": "lease-laptop", "clientid": "*"},
+            {"expires": 1795326542, "hwaddr": "02:52:dd:00:00:02", "ip": "192.168.104.11",
+             "name": "lease-phone", "clientid": "*"}
+        ], "took": 0.0001}"#,
+    )
+    .await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("pw"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    let summary = recorded("pihole.json");
+    assert_eq!(found.lines, before::pihole_lines(&summary).unwrap());
+    let shown: Vec<(&str, Option<&str>, usize)> = found
+        .devices
+        .iter()
+        .map(|d| (d.mac.as_str(), d.name.as_deref(), d.ips.len()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("b8:27:eb:12:34:56", Some("octopi.lan"), 2),
+            ("02:52:dd:00:00:01", Some("lease-laptop"), 1),
+            ("02:52:dd:00:00:02", Some("lease-phone"), 1),
+        ]
+    );
+    assert_eq!(
+        found.devices[0].maker.as_deref(),
+        Some("Raspberry Pi Trading Ltd")
+    );
+    let paths: Vec<String> = seen.lock().unwrap().iter().map(|s| s.1.clone()).collect();
+    assert!(paths.iter().any(|path| path == "/api/dhcp/leases"));
+    // DHCP off: the same tile and the device table, no error.
+    let (address, _) = pretend_pihole(r#"{"leases": [], "took": 0.0001}"#).await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("pw"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.lines, before::pihole_lines(&summary).unwrap());
+    assert_eq!(found.devices.len(), 2);
+    // Leases refused or missing (a proxy filtering /api/dhcp, narrower
+    // rights): the read is optional, so the tile and the device table stay.
+    for status in [
+        "404 Not Found",
+        "401 Unauthorized",
+        "403 Forbidden",
+        "500 Internal Server Error",
+    ] {
+        let (address, seen) = pretend_pihole_leases(status, "{}").await;
+        let found = run_all(
+            &integration,
+            &target(&address),
+            Some("pw"),
+            RECORDED_AT,
+            None,
+        )
+        .await
+        .unwrap_or_else(|problem| panic!("{status}: {problem:?}"));
+        assert_eq!(
+            found.lines,
+            before::pihole_lines(&summary).unwrap(),
+            "{status}"
+        );
+        assert_eq!(found.devices.len(), 2, "{status}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            seen.last().map(|s| s.0.as_str()),
+            Some("DELETE"),
+            "still signs out"
+        );
+    }
+}
+
+#[test]
+fn an_uploaded_copy_of_the_stalwart_files_is_refused() {
+    use bottleship::integrations::read;
+    // The two shipped files use JMAP, a domain-id request, a to-do removal,
+    // a login and a lock: each only for built-in files (step 45, f132).
+    for text in [
+        include_str!("../integrations/stalwart.json"),
+        include_str!("../integrations/stalwart-lock.json"),
+    ] {
+        assert!(read(text.as_bytes()).is_err());
+    }
+    assert!(built_in("stalwart").is_some() && built_in("stalwart-lock").is_some());
+}
+
+// ----- step 45i (f155): nine more apps, recorded from the real ones --------------
+
+/// Every read of a built-in file run on one recorded answer (the same answer
+/// for each read), as `(main, sub)` pairs.
+fn shown(key: &str, answer: &Value) -> Vec<(String, String)> {
+    let integration = built_in(key).unwrap();
+    integration
+        .reads
+        .iter()
+        .flat_map(|read| lines_from(&integration, read, answer, RECORDED_AT).unwrap())
+        .map(|line| (line.main, line.sub))
+        .collect()
+}
+
+/// One read on its own answer.
+fn shown_read(key: &str, index: usize, answer: &Value) -> Vec<(String, String)> {
+    let integration = built_in(key).unwrap();
+    lines_from(&integration, &integration.reads[index], answer, RECORDED_AT)
+        .unwrap()
+        .into_iter()
+        .map(|line| (line.main, line.sub))
+        .collect()
+}
+
+fn pair(main: &str, sub: &str) -> (String, String) {
+    (main.to_string(), sub.to_string())
+}
+
+fn metrics_answer(text: &str) -> Value {
+    bottleship::integrations::readers::read(bottleship::integrations::Reader::Metrics, text)
+        .unwrap()
+}
+
+#[test]
+fn the_new_apps_are_built_in_and_private_as_decided() {
+    for (key, private) in [
+        ("warpgate", true),
+        ("proxmox", true),
+        ("homeassistant", true),
+        ("forgejo", false),
+        ("matomo", true),
+        ("ollama", true),
+        ("octoprint", true),
+        ("worldmonitor", false),
+        ("glances", true),
+        ("netdata", true),
+    ] {
+        let integration = built_in(key).unwrap();
+        assert_eq!(integration.private, private, "{key}");
+        assert!(bottleship::integrations::private_by_default(key) == private);
+    }
+    // Health pages: the app's own, where it has one; the front page otherwise.
+    for (key, path) in [
+        ("warpgate", Some("/@warpgate/api/info")),
+        ("homeassistant", Some("/manifest.json")),
+        ("forgejo", Some("/api/healthz")),
+        ("ollama", Some("/api/version")),
+        ("worldmonitor", Some("/api/health?compact=1")),
+        ("glances", Some("/api/4/status")),
+        ("netdata", Some("/api/v1/info")),
+        ("proxmox", None),
+        ("matomo", None),
+        ("octoprint", None),
+    ] {
+        let integration = built_in(key).unwrap();
+        assert_eq!(
+            integration
+                .health
+                .as_ref()
+                .map(|health| health.path.as_str()),
+            path,
+            "{key}"
+        );
+    }
+    // None of them stores a key that writes: the keys are read-only by
+    // construction, and Home Assistant, Ollama, World Monitor, Glances and
+    // Netdata take none.
+    for key in ["homeassistant", "ollama", "worldmonitor", "netdata"] {
+        assert!(!built_in(key).unwrap().needs_key, "{key}");
+    }
+    // Only Bottleship's own Matomo file may post its key.
+    let matomo =
+        std::str::from_utf8(include_str!("../integrations/matomo.json").as_bytes()).unwrap();
+    assert!(bottleship::integrations::read(matomo.as_bytes()).is_err());
+}
+
+#[test]
+fn warpgate_counts_only_sessions_with_a_target_and_never_shows_where_from() {
+    let sessions = recorded("warpgate-sessions.json");
+    assert_eq!(
+        shown_read("warpgate", 0, &sessions),
+        vec![pair("2", "Connected now")]
+    );
+    let lines = shown_read("warpgate", 1, &sessions);
+    assert_eq!(
+        lines,
+        vec![pair("alice → nas-ssh", "SSH"), pair("carol → wiki", "HTTP")]
+    );
+    let everything = format!("{:?}{:?}", shown_read("warpgate", 0, &sessions), lines);
+    assert!(!everything.contains("198.51.100"), "{everything}");
+    assert!(!everything.contains("bob"), "a session with no target");
+    let protection = recorded("warpgate-login-protection.json");
+    assert_eq!(
+        shown_read("warpgate", 2, &protection),
+        vec![
+            pair("3", "Failed sign-ins in the last hour"),
+            pair("11", "Failed sign-ins today"),
+            pair("2", "Addresses blocked"),
+        ]
+    );
+    // Nobody connected and nothing blocked says so plainly.
+    let calm = serde_json::json!({"items": [], "total": 0, "offset": 0});
+    assert_eq!(
+        shown_read("warpgate", 0, &calm),
+        vec![pair("0", "Connected now")]
+    );
+    let calm = serde_json::json!({"blocked_ip_count": 0, "locked_user_count": 0,
+        "failed_attempts_last_hour": 0, "failed_attempts_last_24h": 0});
+    assert_eq!(
+        shown_read("warpgate", 2, &calm),
+        vec![
+            pair("0", "Failed sign-ins in the last hour"),
+            pair("0", "Failed sign-ins today"),
+        ]
+    );
+}
+
+#[test]
+fn proxmox_shows_nodes_guests_not_templates_and_storage() {
+    let nodes = recorded("proxmox-nodes.json");
+    assert_eq!(
+        shown_read("proxmox", 0, &nodes),
+        vec![pair("pve1", "online")]
+    );
+    let guests = recorded("proxmox-cluster-resources-type-vm.json");
+    // Two guests and a template: the template isn't counted.
+    assert_eq!(
+        shown_read("proxmox", 1, &guests),
+        vec![pair("1", "Guests running")]
+    );
+    assert_eq!(
+        shown_read("proxmox", 2, &guests),
+        vec![pair("2", "Guests in all")]
+    );
+    let storage = recorded("proxmox-cluster-resources-type-storage.json");
+    let integration = built_in("proxmox").unwrap();
+    let lines = lines_from(&integration, &integration.reads[3], &storage, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "local");
+    assert_eq!(lines[0].sub, "5.4 GB used of 23.4 GB");
+    assert_eq!(
+        lines[0].look,
+        bottleship::widgets::Look::Bar {
+            value: 5_787_660_288,
+            max: 25_149_710_336
+        }
+    );
+    // A storage that isn't there (no size) makes no bar.
+    let gone =
+        serde_json::json!({"data": [{"storage": "nfs", "node": "pve1", "maxdisk": 0, "disk": 0}]});
+    assert!(shown_read("proxmox", 3, &gone).is_empty());
+    // The tile asks nothing that needs more than the audit rights.
+    let paths = integration.paths().join("\n");
+    assert!(!paths.contains("/access"), "{paths}");
+}
+
+#[test]
+fn home_assistant_reads_its_export_without_a_key() {
+    let text = recorded_text("homeassistant-metrics.txt");
+    let answer = metrics_answer(&text);
+    assert_eq!(
+        shown("homeassistant", &answer),
+        vec![
+            pair("5", "Updates waiting"),
+            // The light at brightness 0 is off.
+            pair("5", "Lights on"),
+            pair("0", "Lights not answering"),
+        ]
+    );
+    // A light that stopped answering is counted and named.
+    let down = text.replace(
+        "homeassistant_entity_available{domain=\"light\",entity=\"light.bed_light\",friendly_name=\"Bed Light\"} 1.0",
+        "homeassistant_entity_available{domain=\"light\",entity=\"light.bed_light\",friendly_name=\"Bed Light\"} 0.0",
+    );
+    let answer = metrics_answer(&down);
+    assert_eq!(
+        shown("homeassistant", &answer)[2..],
+        [
+            pair("1", "Lights not answering"),
+            pair("Bed Light isn't answering", "")
+        ]
+    );
+    // Only lights and updates are read, even from an unfiltered export: a
+    // lock or an alarm that isn't answering never shows.
+    let unfiltered = format!(
+        "{down}homeassistant_entity_available{{domain=\"lock\",entity=\"lock.front_door\",friendly_name=\"Front door\"}} 0.0\n\
+         homeassistant_light_brightness_percent{{domain=\"switch\",entity=\"switch.heater\",friendly_name=\"Heater\"}} 90.0\n"
+    );
+    let shown_all = format!("{:?}", shown("homeassistant", &metrics_answer(&unfiltered)));
+    assert!(!shown_all.contains("Front door"), "{shown_all}");
+    assert!(shown_all.contains("(\"5\", \"Lights on\")"), "{shown_all}");
+    // Nothing waiting is a calm 0.
+    let none = "homeassistant_update_state{domain=\"update\",entity=\"update.a\",friendly_name=\"A\"} 0.0\n";
+    assert_eq!(
+        shown_read("homeassistant", 0, &metrics_answer(none)),
+        vec![pair("0", "Updates waiting")]
+    );
+}
+
+#[test]
+fn forgejo_and_gitea_give_the_same_lines_and_no_version() {
+    let forgejo = shown(
+        "forgejo",
+        &metrics_answer(&recorded_text("forgejo-metrics.txt")),
+    );
+    let gitea = shown(
+        "forgejo",
+        &metrics_answer(&recorded_text("gitea-metrics.txt")),
+    );
+    assert_eq!(forgejo, gitea);
+    assert_eq!(
+        forgejo,
+        vec![
+            pair("1", "Repositories"),
+            pair("1", "Open issues"),
+            pair("1", "Accounts"),
+            pair("0", "Organisations"),
+        ]
+    );
+    // Gitea splits accounts by state: the rows are added up.
+    let split = "gitea_users{state=\"active\"} 7\ngitea_users{state=\"inactive\"} 2\n";
+    assert_eq!(
+        shown_read("forgejo", 2, &metrics_answer(split)),
+        vec![pair("9", "Accounts")]
+    );
+    // The version is in the answer, and never on the tile.
+    let everything = format!("{forgejo:?}");
+    assert!(!everything.contains("17.0.2") && !everything.contains("28.4"));
+}
+
+#[test]
+fn matomo_shows_visit_counts_per_site_as_matomo_writes_them() {
+    let sites = recorded("matomo-multisites.json");
+    assert_eq!(
+        shown_read("matomo", 0, &sites),
+        vec![pair("1", "Visits today · 3 page views")]
+    );
+    assert_eq!(
+        shown_read("matomo", 1, &sites),
+        vec![pair("Demo", "1 visits · 100% on yesterday")]
+    );
+    // Two sites add up.
+    let two = serde_json::json!([
+        {"label": "A", "idsite": 1, "nb_visits": 1200, "nb_pageviews": 3000, "visits_evolution": "-20%"},
+        {"label": "B", "idsite": 2, "nb_visits": 30, "nb_pageviews": 31, "visits_evolution": "0%"}
+    ]);
+    assert_eq!(
+        shown_read("matomo", 0, &two),
+        vec![pair("1,230", "Visits today · 3,031 page views")]
+    );
+    // Nothing leaves a visitor on the tile: only the fields named.
+    let integration = built_in("matomo").unwrap();
+    let words = serde_json::to_string(&integration.words).unwrap();
+    assert!(!words.contains("visitor") && !words.contains("ip"));
+}
+
+#[test]
+fn ollama_says_what_is_installed_and_what_is_loaded_now() {
+    let tags = recorded("ollama-tags.json");
+    assert_eq!(
+        shown_read("ollama", 0, &tags),
+        vec![pair("1", "Models · 258 MB on disk")]
+    );
+    let loaded = recorded("ollama-ps.json");
+    let lines = shown_read("ollama", 1, &loaded);
+    assert_eq!(lines, vec![pair("smollm2:135m", "365 MB in memory")]);
+    // Nothing loaded makes no line; no models is a plain 0.
+    let idle = serde_json::json!({"models": []});
+    assert!(shown_read("ollama", 1, &idle).is_empty());
+    assert_eq!(
+        shown_read("ollama", 0, &idle),
+        vec![pair("0", "Models · 0 B on disk")]
+    );
+}
+
+#[test]
+fn octoprint_says_printing_ready_or_offline_and_never_who_prints() {
+    let job = recorded("octoprint-job.json");
+    let lines = shown("octoprint", &job);
+    assert_eq!(lines[0], pair("Printing", ""));
+    assert_eq!(lines[1], pair("cube.gcode", "22 min 11 s left"));
+    assert!(!format!("{lines:?}").contains("someone"), "job.user");
+    let integration = built_in("octoprint").unwrap();
+    let bar = lines_from(&integration, &integration.reads[0], &job, RECORDED_AT).unwrap();
+    assert_eq!(
+        bar[1].look,
+        bottleship::widgets::Look::Bar {
+            value: 30,
+            max: 100
+        }
+    );
+    // Idle, offline or after an error: a word and no bar.
+    for (state, word) in [
+        ("Operational", "Ready"),
+        ("Offline", "Offline"),
+        ("Offline after error", "Offline after error"),
+    ] {
+        let idle = serde_json::json!({"state": state, "job": {"file": {"name": null, "display": null}, "user": null},
+            "progress": {"completion": null, "printTimeLeft": null}});
+        assert_eq!(shown("octoprint", &idle), vec![pair(word, "")], "{state}");
+    }
+    // A finished print left at 100% isn't shown as printing.
+    let done = serde_json::json!({"state": "Operational", "job": {"file": {"display": "x.gcode"}},
+        "progress": {"completion": 100.0, "printTimeLeft": 0}});
+    assert_eq!(shown("octoprint", &done), vec![pair("Ready", "")]);
+}
+
+#[test]
+fn world_monitor_says_how_fresh_its_data_is_and_nothing_of_what_it_lists() {
+    let health = recorded("worldmonitor-health.json");
+    let lines = shown("worldmonitor", &health);
+    assert_eq!(
+        lines,
+        vec![
+            pair("Much data missing", "Data feeds"),
+            pair("30 of 426", "Feeds fresh"),
+            pair("225", "Feeds stale or empty"),
+        ]
+    );
+    assert!(!format!("{lines:?}").contains("earthquakes"));
+    let fresh =
+        serde_json::json!({"status": "HEALTHY", "summary": {"total": 10, "ok": 10, "crit": 0}});
+    assert_eq!(
+        shown("worldmonitor", &fresh),
+        vec![
+            pair("All data fresh", "Data feeds"),
+            pair("10 of 10", "Feeds fresh"),
+        ]
+    );
+    // While it refreshes it answers 503, which the engine reports as an
+    // error answer (checked in the live test); a body without a verdict is
+    // not a tile.
+    let pending = serde_json::json!({"status": "REFRESH_PENDING", "retryAfterSeconds": 3});
+    let integration = built_in("worldmonitor").unwrap();
+    assert!(lines_from(&integration, &integration.reads[0], &pending, RECORDED_AT).is_err());
+}
+
+#[test]
+fn glances_bars_need_whole_numbers_so_they_go_through_round() {
+    let quick = recorded("glances-quicklook.json");
+    let integration = built_in("glances").unwrap();
+    let lines = lines_from(&integration, &integration.reads[0], &quick, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "Processor");
+    assert_eq!(lines[0].sub, "9%");
+    assert_eq!(
+        lines[0].look,
+        bottleship::widgets::Look::Bar { value: 9, max: 100 }
+    );
+    // Swap shows only when some is in use.
+    let swap_used = recorded("glances-quicklook.json")["swap"].as_f64().unwrap() > 0.0;
+    assert_eq!(lines.iter().any(|line| line.main == "Swap"), swap_used);
+    let mut no_swap = quick.clone();
+    no_swap["swap"] = serde_json::json!(0.0);
+    let lines = lines_from(&integration, &integration.reads[0], &no_swap, RECORDED_AT).unwrap();
+    assert!(lines.iter().all(|line| line.main != "Swap"));
+    let load = recorded("glances-load.json");
+    assert_eq!(
+        shown_read("glances", 1, &load),
+        vec![pair("0.7", "Load · 16 cores")]
+    );
+    let fs = recorded("glances-fs.json");
+    let lines = lines_from(&integration, &integration.reads[2], &fs, RECORDED_AT).unwrap();
+    assert_eq!(lines[0].main, "/etc/resolv.conf");
+    assert!(lines[0].sub.ends_with(" free"));
+    // The same bar written without `round` would drop out (a percentage
+    // with a decimal isn't a whole number).
+    let mut unrounded = serde_json::to_value(&quick).unwrap();
+    unrounded["cpu"] = serde_json::json!(19.5);
+    let lines = lines_from(&integration, &integration.reads[0], &unrounded, RECORDED_AT).unwrap();
+    assert_eq!(
+        lines[0].look,
+        bottleship::widgets::Look::Bar {
+            value: 20,
+            max: 100
+        }
+    );
+    let bars: Vec<&str> = integration
+        .reads
+        .iter()
+        .flat_map(|read| read.lines.iter())
+        .filter_map(|line| line.bar.as_ref())
+        .map(|bar| bar.value.as_str())
+        .collect();
+    assert!(!bars.is_empty());
+    assert!(
+        bars.iter()
+            .all(|value| value.contains("|round}") || value.contains("|count}"))
+    );
+    // The engine itself takes whole numbers only: the same bar without
+    // `round` isn't drawn from 19.5.
+    let file = r#"{"format": 1, "key": "pct", "name": "Pct", "version": "1.0.0", "needs_key": false,
+        "reads": [{"path": "/q", "lines": [{"main": ["n"], "look": "bar",
+                    "bar": {"value": "{cpu}", "max": "100"}}]}],
+        "words": {"n": "Processor"}}"#;
+    let plain = bottleship::integrations::read(file.as_bytes()).unwrap();
+    let answer = serde_json::json!({"cpu": 19.5});
+    let drawn = lines_from(&plain, &plain.reads[0], &answer, RECORDED_AT);
+    assert!(drawn.map_or(true, |lines| lines.is_empty()));
+}
+
+#[test]
+fn netdata_text_numbers_go_through_count_and_its_bars_through_round() {
+    let info = recorded("netdata-info.json");
+    // `cores_total` and `ram_total` are text in Netdata's answer.
+    assert_eq!(
+        shown_read("netdata", 0, &info),
+        vec![pair("16", "Cores · 23.5 GB memory"), pair("1", "Warnings")]
+    );
+    let cpu = recorded("netdata-cpu.json");
+    let integration = built_in("netdata").unwrap();
+    for index in 1..=3 {
+        let lines = lines_from(&integration, &integration.reads[index], &cpu, RECORDED_AT).unwrap();
+        assert_eq!(
+            lines[0].look,
+            bottleship::widgets::Look::Bar { value: 5, max: 100 },
+            "{index}"
+        );
+        assert_eq!(lines[0].sub, "5%");
+    }
+    // Alerts only when there are some.
+    let calm = serde_json::json!({"cores_total": "4", "ram_total": "8589934592",
+        "alarms": {"normal": 3, "warning": 0, "critical": 0}});
+    assert_eq!(
+        shown_read("netdata", 0, &calm),
+        vec![pair("4", "Cores · 8.0 GB memory")]
+    );
+}
+
+#[test]
+fn a_new_apps_read_never_shows_its_key() {
+    // A hostile answer that repeats the key doesn't put it on a tile; the
+    // engine drops such lines everywhere (see the unit tests), and here
+    // every new file's words are checked to name no key placeholder.
+    for key in [
+        "warpgate",
+        "proxmox",
+        "homeassistant",
+        "forgejo",
+        "matomo",
+        "ollama",
+        "octoprint",
+        "worldmonitor",
+        "glances",
+        "netdata",
+    ] {
+        let integration = built_in(key).unwrap();
+        assert!(
+            integration
+                .words
+                .values()
+                .all(|words| !words.contains("{key}")),
+            "{key}"
+        );
+        // Warpgate's who-line became admins-only (#396).
+        let version = if key == "warpgate" { "1.1.0" } else { "1.0.0" };
+        assert_eq!(integration.version, version, "{key}");
+    }
+}
+
+// ----- #59: Transmission moved, its posted reads with a grant of their own ----
+
+#[tokio::test]
+async fn transmission_is_kept_with_its_post_grant_and_needs_it() {
+    use bottleship::integrations::registry::{Source, available};
+    let folder = tempfile::tempdir().unwrap();
+    let config = bottleship::config::Config::with_data_dir(folder.path().to_path_buf());
+    let db = bottleship::db::open(&config).await.unwrap();
+    let auth =
+        bottleship::auth::Auth::new(db.clone(), bottleship::auth::SecretKey::random().unwrap());
+    db.call(|db| {
+        db.execute(
+            "INSERT INTO app_connections (name, kind, address, created_at) VALUES ('Torrents', 'transmission', 'http://127.0.0.1:9091', 1)",
+            [],
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        auth.keep_moved_integrations(2).await.unwrap(),
+        vec!["transmission".to_string()]
+    );
+    let granted: Vec<String> = db
+        .read(|db| {
+            db.prepare(
+                "SELECT capability FROM capability_grants
+                  WHERE holder_kind = 'plugin' AND holder = 'transmission' ORDER BY capability",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        granted,
+        vec!["ask_app".to_string(), "post_to_app".to_string()]
+    );
+    let found = db.read(available).await.unwrap();
+    let kept = found
+        .iter()
+        .find(|item| item.integration.key == "transmission")
+        .unwrap();
+    assert_eq!(kept.source, Source::Plugin("transmission".into()));
+    assert!(kept.on);
+    // Without its post grant, it isn't used.
+    db.call(|db| {
+        db.execute(
+            "DELETE FROM capability_grants WHERE holder = 'transmission' AND capability = 'post_to_app'",
+            [],
+        )
+    })
+    .await
+    .unwrap();
+    let found = db.read(available).await.unwrap();
+    assert!(
+        found
+            .iter()
+            .all(|item| item.integration.key != "transmission")
+    );
+}
+
+// ----- EverShop (library): answers recorded from EverShop 2.4.0 on dev-box,
+// 2026-11-23, with two test orders -----------------------------------------------
+
+#[test]
+fn evershop_shows_its_orders_sales_and_todays_orders() {
+    let integration = integration("evershop");
+    let lifetime = recorded("evershop-lifetimesales.json");
+    let lines = lines_from(&integration, &integration.reads[0], &lifetime, RECORDED_AT).unwrap();
+    assert_eq!(
+        texts(&lines),
+        vec![
+            ("2".to_string(), "Orders in all".to_string()),
+            (
+                "$1,259.50".to_string(),
+                "Sales in all · 50% completed".to_string()
+            ),
+        ]
+    );
+    // The last of the six days is today; its count comes as text ("1").
+    let daily = recorded("evershop-salestatistic.json");
+    let lines = lines_from(&integration, &integration.reads[1], &daily, RECORDED_AT).unwrap();
+    assert_eq!(
+        texts(&lines),
+        vec![("1".to_string(), "Orders today".to_string())]
+    );
+    // A sign-in page or an error instead of the numbers can't be read.
+    let refused: Value = serde_json::json!({"error": {"status": 401, "message": "Unauthorized"}});
+    assert!(lines_from(&integration, &integration.reads[0], &refused, RECORDED_AT).is_err());
+    // Read every 5 minutes: EverShop allows 8 sign-ins per 15 minutes.
+    assert_eq!(integration.every, Some(300));
+    assert!(integration.private);
+}
+
+#[tokio::test]
+async fn evershop_signs_in_and_sends_its_token_as_bearer() {
+    let (address, seen) = pretend_app(|request| match request.1.as_str() {
+        "/api/user/tokens" => (
+            "200 OK".into(),
+            r#"{"data":{"accessToken":"eyJ.abc.def","refreshToken":"r"}}"#.into(),
+        ),
+        "/api/lifetimesales" if header(request, "authorization") == Some("Bearer eyJ.abc.def") => (
+            "200 OK".into(),
+            r#"{"orders":3,"total":"€12,00","completed_percentage":100,"cancelled_percentage":0}"#
+                .into(),
+        ),
+        "/api/salestatistic?period=daily"
+            if header(request, "authorization") == Some("Bearer eyJ.abc.def") =>
+        {
+            (
+                "200 OK".into(),
+                r#"[{"total":0,"count":"0","time":"a"},{"total":0,"count":"0","time":"b"},{"total":0,"count":"0","time":"c"},{"total":0,"count":"0","time":"d"},{"total":0,"count":"0","time":"e"},{"total":"12.0000","count":"3","time":"f"}]"#.into(),
+            )
+        }
+        _ => (
+            "401 Unauthorized".into(),
+            r#"{"error":{"status":401}}"#.into(),
+        ),
+    })
+    .await;
+    let lines = bottleship::integrations::run(
+        &integration("evershop"),
+        &target(&address),
+        Some("shop@example.com:pa\"ss"),
+        RECORDED_AT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&lines),
+        vec![
+            ("3".to_string(), "Orders in all".to_string()),
+            (
+                "€12,00".to_string(),
+                "Sales in all · 100% completed".to_string()
+            ),
+            ("3".to_string(), "Orders today".to_string()),
+        ]
+    );
+    let seen = seen.lock().unwrap().clone();
+    // The password goes in as JSON text, escaped.
+    assert_eq!(
+        (seen[0].0.as_str(), seen[0].3.as_str()),
+        (
+            "POST",
+            r#"{"email":"shop@example.com","password":"pa\"ss"}"#
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_login_token_that_is_not_plain_header_text_is_refused() {
+    let (address, _) = pretend_app(|request| match request.1.as_str() {
+        "/api/user/tokens" => (
+            "200 OK".into(),
+            r#"{"data":{"accessToken":"abc\r\nX-Extra: 1"}}"#.into(),
+        ),
+        _ => ("200 OK".into(), r#"{"orders":1,"total":"$1"}"#.into()),
+    })
+    .await;
+    let answer = bottleship::integrations::run(
+        &integration("evershop"),
+        &target(&address),
+        Some("a@example.com:b"),
+        RECORDED_AT,
+    )
+    .await;
+    assert_eq!(answer, Err(bottleship::widgets::Problem::Unreadable));
+}
+
+#[test]
+fn a_login_header_value_holds_the_token_once_and_nothing_else() {
+    let file = |value: &str| {
+        format!(
+            r#"{{"format": 1, "key": "shop", "name": "Shop", "version": "1.0.0", "needs_key": true,
+               "sign_in": {{"style": "login", "path": "/login", "body": "{{\"p\":\"{{key}}\"}}",
+                           "token": "t", "header": "Authorization", "value": {value}}},
+               "reads": [{{"path": "/q", "lines": [{{"main": ["n"]}}]}}],
+               "words": {{"n": "{{n}}"}}}}"#
+        )
+    };
+    assert!(bottleship::integrations::read(file(r#""Bearer {token}""#).as_bytes()).is_ok());
+    assert!(bottleship::integrations::read(file(r#""Token token={token}""#).as_bytes()).is_ok());
+    for bad in [
+        r#""Bearer""#,
+        r#""{token} {token}""#,
+        r#""Bearer {token} {key}""#,
+        r#""Bearer {token}\r\nX: y""#,
+    ] {
+        assert!(
+            bottleship::integrations::read(file(bad).as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// ----- #202: Nextcloud Calendar (built in): a two-week export recorded from
+// Nextcloud 34 on dev-box, 2026-11-23, with Nextcloud expanding repeats ---------
+
+/// 2026-11-23 00:00 UTC, the start of the recorded two weeks.
+const RECORDED_202: i64 = 1_795_392_000;
+
+#[test]
+fn nextcloud_calendar_shows_the_next_two_weeks_with_repeats_expanded() {
+    use bottleship::integrations::{Reader, readers};
+    use bottleship::widgets::Look;
+    let integration = built_in("nextcloud-calendar").unwrap();
+    let read = &integration.reads[0];
+    // Nextcloud expands repeating events itself, for a window in seconds.
+    assert!(read.path.contains("expand=1"));
+    assert!(read.path.contains("start={seconds:-3600}"));
+    assert!(integration.private);
+    let rows = readers::read(
+        Reader::Calendar,
+        &recorded_text("nextcloud-calendar-expanded.ics"),
+    )
+    .unwrap();
+    let lines = lines_from(&integration, read, &rows, RECORDED_202).unwrap();
+    // "Board games night" repeats every Monday at 19:00 in Los Angeles; the
+    // week of 2026-11-30 was skipped (EXDATE), so it shows once here.
+    assert_eq!(
+        texts(&lines),
+        vec![
+            ("Board games night".to_string(), "Library".to_string()),
+            ("Thanksgiving dinner".to_string(), String::new()),
+            ("Example event - open me!".to_string(), String::new()),
+            ("Market day".to_string(), String::new()),
+        ]
+    );
+    // Monday 19:00 in Los Angeles is Tuesday 03:00 UTC.
+    assert_eq!(lines[0].at, Some(1_795_489_200));
+    assert!(lines.iter().all(|line| line.look == Look::Day));
+}
+
+/// Widget faces, part 4: pictures are fetched in the read run itself, with
+/// the read's sign-in, asking for pictures; only real pictures are kept; a
+/// redirect or an SVG never is; a run that wasn't asked to fetches none.
+#[tokio::test]
+async fn jellyfin_posters_are_fetched_while_reading_and_only_pictures_are_kept() {
+    use bottleship::boards::line_pictures;
+    use bottleship::integrations::run_view;
+    // A WebP, 96 by 128, written in plain ASCII.
+    let webp = "RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0_\0\0\x7f\0\0".to_string();
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string();
+    let (address, seen) = pretend_app(move |(_, path, _, _)| {
+        if path.starts_with("/Sessions") {
+            let session = |id: &str| {
+                serde_json::json!({"UserName": "robin", "DeviceName": "TV",
+                    "NowPlayingItem": {"Id": id, "Name": format!("Film {id}")}})
+            };
+            let body = serde_json::json!([session("abc"), session("svg1"), session("moved")]);
+            (
+                "200 OK\r\nContent-Type: application/json".into(),
+                body.to_string(),
+            )
+        } else if path.starts_with("/Items/abc/") {
+            ("200 OK\r\nContent-Type: image/webp".into(), webp.clone())
+        } else if path.starts_with("/Items/svg1/") {
+            ("200 OK\r\nContent-Type: image/webp".into(), svg.clone())
+        } else {
+            (
+                "302 Found\r\nLocation: http://169.254.169.254/".into(),
+                String::new(),
+            )
+        }
+    })
+    .await;
+    let jellyfin = built_in("jellyfin").unwrap();
+    let now = bottleship::web::now();
+    let poster = |id: &str| format!("/Items/{id}/Images/Primary?fillHeight=144&quality=80");
+
+    // Not asked to: nothing fetched.
+    let lines = run_view(
+        &jellyfin,
+        "",
+        &target(&address),
+        Some("k3y-k3y-k3y"),
+        now,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(lines[0].picture.as_deref(), Some(poster("abc").as_str()));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|seen| !seen.1.starts_with("/Items"))
+    );
+
+    run_view(
+        &jellyfin,
+        "",
+        &target(&address),
+        Some("k3y-k3y-k3y"),
+        now,
+        Some((41, address.as_str())),
+    )
+    .await
+    .unwrap();
+    let kept = line_pictures::kept(41, &address, &poster("abc"), now);
+    assert_eq!(kept.map(|(kind, _)| kind), Some("image/webp"));
+    for never in ["svg1", "moved"] {
+        assert!(
+            line_pictures::kept(41, &address, &poster(never), now).is_none(),
+            "{never}"
+        );
+    }
+    // Asked as the read was: the key in its header, and for a picture.
+    let asked: Vec<Seen> = seen.lock().unwrap().clone();
+    let picture = asked.iter().find(|seen| seen.1 == poster("abc")).unwrap();
+    assert!(
+        header(picture, "authorization")
+            .unwrap()
+            .contains("k3y-k3y-k3y")
+    );
+    assert!(header(picture, "accept").unwrap().starts_with("image/"));
+    // Nothing went to the address the redirect named.
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|seen| seen.1.starts_with("/Items/moved"))
+            .count(),
+        1
+    );
+    // Kept now: the next read doesn't ask again.
+    run_view(
+        &jellyfin,
+        "",
+        &target(&address),
+        Some("k3y-k3y-k3y"),
+        now,
+        Some((41, address.as_str())),
+    )
+    .await
+    .unwrap();
+    let again = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| seen.1 == poster("abc"))
+        .count();
+    assert_eq!(again, 1);
+}
+
+/// GeoMetrikks (2026-11-30), from answers recorded off a real
+/// GeoMetrikks 0.27.0 on dev-box reading a test Caddy log: numbers, then
+/// countries with their counts; never addresses; unknown never shown as 0;
+/// a key that can write refused.
+#[test]
+fn geometrikks_shows_numbers_and_countries_and_takes_only_a_read_key() {
+    let integration = built_in("geometrikks").unwrap();
+    assert!(integration.private, "it is about who visits");
+    let day = &integration.views["visitors_24h"];
+    let summary = recorded("geometrikks-summary.json");
+    let numbers = lines_from(&integration, &day[0], &summary, RECORDED_AT).unwrap();
+    let shown: Vec<(&str, &str)> = numbers
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [("80", "Requests"), ("10", "Visitors"), ("5", "Countries")],
+        "no server errors, still reading, no machine quiet"
+    );
+    let countries = recorded("geometrikks-top-countries.json");
+    let rows = lines_from(&integration, &day[1], &countries, RECORDED_AT).unwrap();
+    assert_eq!(rows[0].main, "United States");
+    let cell = |line: &bottleship::widgets::Line, label: &str| {
+        line.cells
+            .iter()
+            .find(|cell| cell.label == label)
+            .map(|cell| cell.text.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        (
+            cell(&rows[0], "Requests"),
+            cell(&rows[0], "Errors"),
+            cell(&rows[0], "Visitors")
+        ),
+        ("40".into(), "4".into(), "5".into())
+    );
+    // Stopped reading, a machine quiet, server errors; traffic unknown says
+    // why and shows no numbers at all.
+    let mut trouble = summary.clone();
+    trouble["ingestion"]["data"]["status"] = "degraded".into();
+    trouble["instances"]["data"]["critical"] = 1.into();
+    trouble["traffic"]["data"]["totals"]["status5xx"] = 3.into();
+    let lines = lines_from(&integration, &day[0], &trouble, RECORDED_AT).unwrap();
+    let mains: Vec<&str> = lines.iter().map(|line| line.main.as_str()).collect();
+    assert!(mains.contains(&"3"), "{mains:?}");
+    assert!(mains.contains(&"GeoMetrikks has stopped reading logs"));
+    assert!(mains.contains(&"1 of 1 GeoMetrikks machines not checking in"));
+    let unknown = serde_json::json!({
+        "traffic": {"available": false, "reason": "database_unavailable", "data": null},
+        "instances": {"available": false, "reason": "database_unavailable", "data": null},
+        "ingestion": {"available": false, "reason": "x", "data": null},
+        "crowdsec": {"available": false, "reason": "disabled", "data": null}
+    });
+    let lines = lines_from(&integration, &day[0], &unknown, RECORDED_AT).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        (lines[0].main.as_str(), lines[0].sub.as_str()),
+        ("No traffic numbers", "database_unavailable")
+    );
+    // The connection check: a Read key passes, a key that can write doesn't.
+    let connection = recorded("geometrikks-connection.json");
+    let ok = lines_from(
+        &integration,
+        &integration.reads[0],
+        &connection,
+        RECORDED_AT,
+    )
+    .unwrap();
+    assert_eq!(ok[0].main, "Read-only key");
+    assert!(integration.key_check.is_some());
+    // The file never asks GeoMetrikks for addresses, cities or paths.
+    for read in integration.all_reads() {
+        for asked in [
+            "top-ips",
+            "top-cities",
+            "top-urls",
+            "access-logs",
+            "geo-locations",
+        ] {
+            assert!(!read.path.contains(asked), "{}", read.path);
+        }
+    }
+}
+
+/// Against a real GeoMetrikks, only when asked (`GEOMETRIKKS_URL` and
+/// `GEOMETRIKKS_KEY_FILE` set; `cargo test -- --ignored live_geometrikks`).
+#[tokio::test]
+#[ignore = "needs a running GeoMetrikks"]
+async fn live_geometrikks() {
+    let (Ok(address), Ok(key_file)) = (
+        std::env::var("GEOMETRIKKS_URL"),
+        std::env::var("GEOMETRIKKS_KEY_FILE"),
+    ) else {
+        return;
+    };
+    let key = std::fs::read_to_string(key_file).unwrap();
+    let integration = built_in("geometrikks").unwrap();
+    let own = bottleship::integrations::run(&integration, &target(&address), Some(key.trim()), 0)
+        .await
+        .unwrap();
+    assert_eq!(own[0].main, "Read-only key");
+    for view in ["visitors_24h", "visitors_7d", "visitors_30d"] {
+        let lines = bottleship::integrations::run_view(
+            &integration,
+            view,
+            &target(&address),
+            Some(key.trim()),
+            0,
+            None,
+        )
+        .await
+        .unwrap();
+        println!(
+            "{view}: {:?}",
+            lines.iter().map(|l| (&l.main, &l.sub)).collect::<Vec<_>>()
+        );
+        assert!(lines.iter().any(|line| line.sub == "Requests"), "{view}");
+        assert!(lines.iter().any(|line| !line.cells.is_empty()), "{view}");
+    }
+}
+
+/// A GeoMetrikks key that can write is never used: the key check runs before
+/// every read, the Visitor map's views included, and says so in its words.
+#[tokio::test]
+async fn a_geometrikks_key_that_can_write_is_refused_before_any_read() {
+    use bottleship::integrations::run_view;
+    use bottleship::widgets::Problem;
+    for (scope, works) in [("read", true), ("read_write", false)] {
+        let summary = recorded("geometrikks-summary.json").to_string();
+        let countries = recorded("geometrikks-top-countries.json").to_string();
+        let (address, seen) = pretend_app(move |(_, path, _, _)| {
+            let body = if path.starts_with("/api/v1/auth/connection") {
+                format!(r#"{{"mode":"apiKey","appVersion":"0.27.0","scope":"{scope}"}}"#)
+            } else if path.starts_with("/api/v1/integration/summary") {
+                summary.clone()
+            } else {
+                countries.clone()
+            };
+            ("200 OK\r\nContent-Type: application/json".into(), body)
+        })
+        .await;
+        let found = run_view(
+            &built_in("geometrikks").unwrap(),
+            "visitors_7d",
+            &target(&address),
+            Some("gmk_test"),
+            0,
+            None,
+        )
+        .await;
+        let asked: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|seen| seen.1.clone())
+            .collect();
+        assert!(asked[0].starts_with("/api/v1/auth/connection"), "{asked:?}");
+        if works {
+            assert!(found.unwrap().iter().any(|line| line.sub == "Requests"));
+        } else {
+            assert_eq!(found.unwrap_err(), Problem::KeyTooStrong);
+            assert_eq!(asked.len(), 1, "nothing else asked with a write key");
+        }
+    }
+}
+
+/// #396: who is watching or connected, and on what, is for admins only.
+/// Everyone else's copy of each line has neither, in the small words or
+/// the table's cells, for Jellyfin, Plex, Tracearr and Warpgate.
+#[test]
+fn who_is_watching_is_only_for_admins() {
+    let jellyfin: Value = serde_json::from_str(
+        r#"[{"UserName":"robin","DeviceName":"Living room TV",
+             "PlayState":{"PositionTicks":150000000,"IsPaused":true},
+             "NowPlayingItem":{"Id":"abc","Name":"Test Pattern (2026)","Type":"Movie","RunTimeTicks":600230000}}]"#,
+    )
+    .unwrap();
+    let plex: Value = serde_json::from_str(
+        r#"{"MediaContainer":{"size":1,"Metadata":[
+            {"title":"Test Pattern (2026)","viewOffset":0,"duration":600000,
+             "User":{"title":"robin"},"Player":{"title":"Living room TV","state":"paused"}}]}}"#,
+    )
+    .unwrap();
+    let tracearr = recorded("tracearr-streams-playing.json");
+    let warpgate = recorded("warpgate-sessions.json");
+    let cases = [
+        ("jellyfin", None, &jellyfin, vec!["robin", "Living room TV"]),
+        ("plex", None, &plex, vec!["robin", "Living room TV"]),
+        (
+            "tracearr",
+            Some("playing"),
+            &tracearr,
+            vec!["kim", "Android TV test"],
+        ),
+        ("warpgate", None, &warpgate, vec!["alice", "nas-ssh"]),
+    ];
+    for (key, view, answer, names) in cases {
+        let integration = built_in(key).unwrap();
+        let read = match view {
+            Some(view) => &integration.views[view][0],
+            None => integration
+                .reads
+                .iter()
+                .find(|read| read.lines.iter().any(|line| !line.admins_only.is_empty()))
+                .unwrap(),
+        };
+        let lines = lines_from(&integration, read, answer, RECORDED_AT).unwrap();
+        assert!(!lines.is_empty(), "{key}");
+        let all = |lines: &[bottleship::widgets::Line]| {
+            lines
+                .iter()
+                .map(|line| {
+                    let cells: Vec<&str> = line
+                        .cells
+                        .iter()
+                        .flat_map(|cell| [cell.label.as_str(), cell.text.as_str()])
+                        .collect();
+                    format!("{} | {} | {}", line.main, line.sub, cells.join(" "))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        // Admins see the names, as before.
+        let admins = all(&lines);
+        for name in &names {
+            assert!(admins.contains(name), "{key}: {name} in {admins}");
+        }
+        // Everyone else doesn't, also after the lines are stored and read
+        // back (the board shows stored lines).
+        let stored =
+            bottleship::widgets::from_stored(&bottleship::widgets::to_stored_up_to(&lines, 50));
+        for lines in [lines.clone(), stored] {
+            let shared: Vec<_> = lines
+                .into_iter()
+                .map(bottleship::widgets::Line::for_everyone)
+                .collect();
+            let everyone = all(&shared);
+            for name in &names {
+                assert!(!everyone.contains(name), "{key}: {name} in {everyone}");
+            }
+            assert!(shared.iter().all(|line| !line.main.is_empty()), "{key}");
+        }
+    }
+}

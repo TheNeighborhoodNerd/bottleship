@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "key": "adguardhome",
+  "name": "AdGuard Home",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": { "style": "basic" },
+  "reads": [
+    {
+      "path": "/control/stats",
+      "lines": [
+        {
+          "require": ["{num_blocked_filtering|count}", "{num_dns_queries|count}"],
+          "needed": true,
+          "main": ["blocked"],
+          "detail": ["share"]
+        }
+      ]
+    },
+    {
+      "path": "/control/status",
+      "lines": [
+        {
+          "require": ["{protection_enabled|present}"],
+          "main": ["protection_off", "protection_on"]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "blocked": "{num_blocked_filtering|count|grouped} blocked",
+    "share": "{num_blocked_filtering|percent_of:num_dns_queries}% of {num_dns_queries|count|grouped} queries",
+    "protection_off": "{protection_enabled|is:false}Protection is off",
+    "protection_on": "{protection_enabled|true}Protection is on"
+  },
+  "actions": []
+}

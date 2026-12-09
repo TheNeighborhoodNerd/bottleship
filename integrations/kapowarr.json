@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "key": "kapowarr",
+  "name": "Kapowarr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "query",
+    "name": "api_key"
+  },
+  "reads": [
+    {
+      "path": "/api/volumes/stats",
+      "lines": [
+        {
+          "main": [
+            "volumes"
+          ],
+          "detail": [
+            "volumes_label",
+            "issues",
+            "size"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/activity/queue",
+      "rows": "result",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "queue"
+          ],
+          "look": "number",
+          "detail": [
+            "queue_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "volumes": "{result.volumes|count}",
+    "issues": "{result.downloaded_issues|count} of {result.issues|count} issues",
+    "size": "{result.total_file_size|not:0|size}",
+    "queue": "{count|not:0|count}",
+    "volumes_label": "Volumes",
+    "queue_label": "Downloading"
+  },
+  "actions": []
+}

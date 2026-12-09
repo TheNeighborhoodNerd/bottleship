@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 1440 1000">
+  <!-- A mask: the short trace coming in from the right. The spark runs
+       along the same path (scene.css). -->
+  <g fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke-opacity="0.35" d="M1440 860 H1100 L1060 900 H600"/>
+    <path stroke-dasharray="6 18" d="M1440 860 H1100 L1060 900 H600"/>
+  </g>
+  <circle cx="600" cy="900" r="3" fill="#000"/>
+</svg>

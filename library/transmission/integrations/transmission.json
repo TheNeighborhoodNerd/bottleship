@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "key": "transmission",
+  "name": "Transmission",
+  "version": "1.0.0",
+  "needs_key": false,
+  "sign_in": { "style": "basic" },
+  "reads": [
+    {
+      "path": "/transmission/rpc",
+      "post": "{\"method\":\"session-stats\"}",
+      "session_header": "X-Transmission-Session-Id",
+      "lines": [
+        { "require": ["{arguments.activeTorrentCount|count}"], "needed": true, "main": ["active"], "detail": ["active_label"], "look": "number" },
+        { "require": ["{arguments.pausedTorrentCount|count}"], "main": ["paused"], "detail": ["paused_label"], "look": "number" },
+        { "require": ["{arguments.torrentCount|count}"], "main": ["total"], "detail": ["total_label"], "look": "number" }
+      ]
+    }
+  ],
+  "words": {
+    "active": "{arguments.activeTorrentCount|count|grouped}",
+    "active_label": "Active",
+    "paused": "{arguments.pausedTorrentCount|count|grouped}",
+    "paused_label": "Paused",
+    "total": "{arguments.torrentCount|count|grouped}",
+    "total_label": "Torrents in all"
+  },
+  "actions": []
+}

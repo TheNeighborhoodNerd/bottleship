@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "high-contrast",
+  "name": "High contrast",
+  "description": "White and yellow on black, for low vision.",
+  "light": {
+    "text": "#ffffff",
+    "muted": "#e6e6e6",
+    "background": "#000000",
+    "surface": "#121212",
+    "border": "#ffffff",
+    "link": "#ffff00",
+    "focus": "#ffff00",
+    "focus-outline": "#ffffff",
+    "problem": "#ff9999",
+    "done": "#7dff9a",
+    "important": "#ffff00",
+    "button": "#ffff00",
+    "button-text": "#000000"
+  },
+  "font": "system",
+  "corners": "square"
+}

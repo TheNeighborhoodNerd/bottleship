@@ -1,0 +1,164 @@
+{
+  "format": 1,
+  "key": "pihole",
+  "name": "Pi-hole",
+  "version": "1.1.0",
+  "needs_key": false,
+  "sign_in": {
+    "style": "login",
+    "path": "/api/auth",
+    "body": "{\"password\":\"{key}\"}",
+    "valid": "session.valid",
+    "token": "session.sid",
+    "header": "X-FTL-SID",
+    "sign_out": "/api/auth"
+  },
+  "reads": [
+    {
+      "path": "/api/stats/summary",
+      "lines": [
+        {
+          "require": [
+            "{queries.blocked|count}",
+            "{queries.total|count}"
+          ],
+          "needed": true,
+          "main": [
+            "blocked"
+          ],
+          "detail": [
+            "share"
+          ]
+        },
+        {
+          "require": [
+            "{gravity.domains_being_blocked|count}"
+          ],
+          "main": [
+            "blocklist"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/network/devices?max_devices=500&max_addresses=8",
+      "rows": "devices",
+      "devices": {
+        "mac": "hwaddr",
+        "name": "ips",
+        "name_in": "name",
+        "ips": [
+          "ips"
+        ],
+        "ip_in": "ip",
+        "maker": "macVendor"
+      }
+    },
+    {
+      "path": "/api/dhcp/leases",
+      "rows": "leases",
+      "optional": true,
+      "devices": {
+        "mac": "hwaddr",
+        "name": "name",
+        "ips": [
+          "ip"
+        ]
+      }
+    }
+  ],
+  "words": {
+    "blocked": "{queries.blocked|count|grouped} blocked",
+    "share": "{queries.percent_blocked|or:0|tenths}% of {queries.total|count|grouped} queries in the last 24 hours",
+    "blocklist": "{gravity.domains_being_blocked|count|grouped} domains on the blocklist",
+    "off5": "Turn off for 5 minutes",
+    "off30": "Turn off for 30 minutes",
+    "off": "Turn off until turned on",
+    "on": "Turn on",
+    "off_note": "Every device that uses this Pi-hole sees ads and trackers until blocking is on again.",
+    "on_note": "Blocking starts at once.",
+    "blocking_on": "Blocking is on",
+    "blocking_off": "Blocking is off",
+    "blocking_left": "{timer|present}for a limited time"
+  },
+  "actions": [
+    {
+      "id": "off-5",
+      "words": "off5",
+      "confirm": "off_note",
+      "method": "POST",
+      "path": "/api/dns/blocking",
+      "body": "{\"blocking\": false, \"timer\": 300}",
+      "expect": [
+        "{blocking|is:disabled}",
+        "{timer|present}"
+      ],
+      "on": "dnshole"
+    },
+    {
+      "id": "off-30",
+      "words": "off30",
+      "confirm": "off_note",
+      "method": "POST",
+      "path": "/api/dns/blocking",
+      "body": "{\"blocking\": false, \"timer\": 1800}",
+      "expect": [
+        "{blocking|is:disabled}",
+        "{timer|present}"
+      ],
+      "on": "dnshole"
+    },
+    {
+      "id": "off",
+      "words": "off",
+      "confirm": "off_note",
+      "method": "POST",
+      "path": "/api/dns/blocking",
+      "body": "{\"blocking\": false, \"timer\": null}",
+      "expect": [
+        "{blocking|is:disabled}"
+      ],
+      "on": "dnshole"
+    },
+    {
+      "id": "on",
+      "words": "on",
+      "confirm": "on_note",
+      "method": "POST",
+      "path": "/api/dns/blocking",
+      "body": "{\"blocking\": true, \"timer\": null}",
+      "expect": [
+        "{blocking|is:enabled}"
+      ],
+      "on": "dnshole"
+    }
+  ],
+  "views": {
+    "blocking": [
+      {
+        "path": "/api/dns/blocking",
+        "lines": [
+          {
+            "require": [
+              "{blocking|is:enabled}"
+            ],
+            "main": [
+              "blocking_on"
+            ]
+          },
+          {
+            "require": [
+              "{blocking|is:disabled}"
+            ],
+            "main": [
+              "blocking_off"
+            ],
+            "detail": [
+              "blocking_left"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

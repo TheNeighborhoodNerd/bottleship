@@ -1,0 +1,78 @@
+/* Disability Pride scene (#257): the 2021 Disability Pride flag behind the
+   page. Its stripes run straight from the top left to the bottom right, in
+   the flag's order from the lower left: red, gold, pale grey, blue, green.
+   Decided by Claude, 2026-11-25, because the flag was redrawn with straight,
+   muted stripes so it doesn't flicker or set off migraines and seizures:
+   nothing here moves, flashes or zigzags, for anyone, switch or no switch.
+   Behind words the stripes are mixed into the page colour (`--scene-soft-*`,
+   checked for contrast); at full strength they are only where no words go. */
+
+/* The art fills the part of the window beside the menu and under the bar. */
+body { --calm-side: 0px; }
+body.with-sidebar { --calm-side: var(--side-w); }
+body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: var(--rail-w); }
+@media (max-width: 48rem) {
+  body.with-sidebar, body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: 0px; }
+}
+
+.scene {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background: var(--background);
+}
+/* "to top right" puts the middle of the gradient exactly on the line from
+   the top left corner to the bottom right one, whatever the window's shape. */
+.scene .scene-1 {
+  position: absolute; inset: var(--bar-h) 0 0; inset-inline-start: var(--calm-side);
+  background: linear-gradient(to top right,
+    transparent 33.4%,
+    var(--scene-soft-one) 33.4% 39.6%, var(--scene-soft-two) 39.6% 46%,
+    var(--scene-soft-three) 46% 54%, var(--scene-soft-four) 54% 60.4%,
+    var(--scene-soft-five) 60.4% 66.6%, transparent 66.6%);
+}
+
+/* ---- The page parts (kept plain for high contrast) ---- */
+body { background: var(--background); }
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  /* Cards and boxes keep a solid ground, so words never fight the art. */
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .empty-state, .settings-menu) {
+    background: var(--surface);
+  }
+  :root:not(.a11y-contrast) main:not(:has(.home)) {
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--corner-radius);
+    margin-block: 1.5rem 2.5rem;
+  }
+  :root:not(.a11y-contrast) .settings-layout main:not(:has(.home)) { padding-inline: var(--s5); }
+  :root:not(.a11y-contrast) .settings-menu { padding: var(--s2); border-radius: var(--corner-radius); }
+  :root:not(.a11y-contrast) .home-intro {
+    position: relative;
+    padding: 1.75rem 2rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--corner-radius);
+    overflow: hidden;
+  }
+  /* The flag itself, in the corner of the welcome card and under the bar. */
+  :root:not(.a11y-contrast) .home-intro { padding-inline-end: 11rem; }
+  :root:not(.a11y-contrast) .home-intro::after {
+    content: ""; position: absolute; inset-block: 0; inset-inline-end: 0; inline-size: 9rem; pointer-events: none;
+    background: linear-gradient(to top right,
+      var(--scene-six) 33.4%,
+      var(--scene-one) 33.4% 39.6%, var(--scene-two) 39.6% 46%,
+      var(--scene-three) 46% 54%, var(--scene-four) 54% 60.4%,
+      var(--scene-five) 60.4% 66.6%, var(--scene-six) 66.6%);
+  }
+  :root:not(.a11y-contrast) .site-header::after {
+    content: ""; position: absolute; inset-inline: 0; inset-block-end: -4px; block-size: 4px; pointer-events: none;
+    background: linear-gradient(90deg, var(--scene-one) 0 20%, var(--scene-two) 20% 40%, var(--scene-three) 40% 60%, var(--scene-four) 60% 80%, var(--scene-five) 80%);
+  }
+
+  /* Phones: the flag moves under the words, so they keep the whole width. */
+  @media (max-width: 40rem) {
+    :root:not(.a11y-contrast) .home-intro { padding: 1.25rem 1.25rem 6rem; }
+    :root:not(.a11y-contrast) .home-intro::after { inset-block: auto 1.25rem; inset-inline: 1.25rem auto; inline-size: 6rem; block-size: 4rem; border-radius: 0.25rem; }
+  }
+}
+}

@@ -1,0 +1,499 @@
+{
+  "format": 1,
+  "key": "geometrikks",
+  "name": "GeoMetrikks",
+  "version": "1.1.0",
+  "needs_key": true,
+  "private": true,
+  "health": {
+    "path": "/health/ready"
+  },
+  "key_check": {
+    "path": "/api/v1/auth/connection",
+    "expect": [
+      "{scope|is:read}"
+    ]
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/auth/connection",
+      "lines": [
+        {
+          "main": [
+            "key_ok"
+          ],
+          "detail": [
+            "key_version"
+          ],
+          "needed": true,
+          "require": []
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/integration/summary?window=24h",
+      "lines": [
+        {
+          "require": [
+            "{traffic.available|true}"
+          ],
+          "main": [
+            "requests"
+          ],
+          "detail": [
+            "requests_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{traffic.available|true}"
+          ],
+          "main": [
+            "visitors"
+          ],
+          "detail": [
+            "visitors_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{traffic.available|true}"
+          ],
+          "main": [
+            "countries"
+          ],
+          "detail": [
+            "countries_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{traffic.available|true}",
+            "{traffic.data.totals.status5xx|not:0}"
+          ],
+          "main": [
+            "server_errors"
+          ],
+          "detail": [
+            "server_errors_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{ingestion.available|true}",
+            "{ingestion.data.status|not:running}"
+          ],
+          "main": [
+            "not_reading"
+          ]
+        },
+        {
+          "require": [
+            "{instances.available|true}",
+            "{instances.data.critical|not:0}"
+          ],
+          "main": [
+            "quiet"
+          ]
+        },
+        {
+          "require": [
+            "{traffic.reason|string}"
+          ],
+          "main": [
+            "no_traffic"
+          ],
+          "detail": [
+            "no_traffic_reason"
+          ]
+        }
+      ]
+    }
+  ],
+  "views": {
+    "visitors_24h": [
+      {
+        "path": "/api/v1/integration/summary?window=24h",
+        "lines": [
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "requests"
+            ],
+            "detail": [
+              "requests_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "visitors"
+            ],
+            "detail": [
+              "visitors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "countries"
+            ],
+            "detail": [
+              "countries_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}",
+              "{traffic.data.totals.status5xx|not:0}"
+            ],
+            "main": [
+              "server_errors"
+            ],
+            "detail": [
+              "server_errors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{ingestion.available|true}",
+              "{ingestion.data.status|not:running}"
+            ],
+            "main": [
+              "not_reading"
+            ]
+          },
+          {
+            "require": [
+              "{instances.available|true}",
+              "{instances.data.critical|not:0}"
+            ],
+            "main": [
+              "quiet"
+            ]
+          },
+          {
+            "require": [
+              "{traffic.reason|string}"
+            ],
+            "main": [
+              "no_traffic"
+            ],
+            "detail": [
+              "no_traffic_reason"
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/api/v1/analytics/top-countries?window=24h&limit=100",
+        "rows": "items",
+        "lines": [
+          {
+            "main": [
+              "country",
+              "country_code",
+              "country_other"
+            ],
+            "detail": [
+              "country_hits"
+            ],
+            "cells": [
+              {
+                "label": "col_requests",
+                "value": "hits"
+              },
+              {
+                "label": "col_errors",
+                "value": "errors"
+              },
+              {
+                "label": "col_visitors",
+                "value": "country_visitors"
+              }
+            ],
+            "require": [],
+            "code": "{countryCode|string}"
+          }
+        ]
+      }
+    ],
+    "visitors_7d": [
+      {
+        "path": "/api/v1/integration/summary?window=7d",
+        "lines": [
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "requests"
+            ],
+            "detail": [
+              "requests_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "visitors"
+            ],
+            "detail": [
+              "visitors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "countries"
+            ],
+            "detail": [
+              "countries_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}",
+              "{traffic.data.totals.status5xx|not:0}"
+            ],
+            "main": [
+              "server_errors"
+            ],
+            "detail": [
+              "server_errors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{ingestion.available|true}",
+              "{ingestion.data.status|not:running}"
+            ],
+            "main": [
+              "not_reading"
+            ]
+          },
+          {
+            "require": [
+              "{instances.available|true}",
+              "{instances.data.critical|not:0}"
+            ],
+            "main": [
+              "quiet"
+            ]
+          },
+          {
+            "require": [
+              "{traffic.reason|string}"
+            ],
+            "main": [
+              "no_traffic"
+            ],
+            "detail": [
+              "no_traffic_reason"
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/api/v1/analytics/top-countries?window=7d&limit=100",
+        "rows": "items",
+        "lines": [
+          {
+            "main": [
+              "country",
+              "country_code",
+              "country_other"
+            ],
+            "detail": [
+              "country_hits"
+            ],
+            "cells": [
+              {
+                "label": "col_requests",
+                "value": "hits"
+              },
+              {
+                "label": "col_errors",
+                "value": "errors"
+              },
+              {
+                "label": "col_visitors",
+                "value": "country_visitors"
+              }
+            ],
+            "require": [],
+            "code": "{countryCode|string}"
+          }
+        ]
+      }
+    ],
+    "visitors_30d": [
+      {
+        "path": "/api/v1/integration/summary?window=30d",
+        "lines": [
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "requests"
+            ],
+            "detail": [
+              "requests_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "visitors"
+            ],
+            "detail": [
+              "visitors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}"
+            ],
+            "main": [
+              "countries"
+            ],
+            "detail": [
+              "countries_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{traffic.available|true}",
+              "{traffic.data.totals.status5xx|not:0}"
+            ],
+            "main": [
+              "server_errors"
+            ],
+            "detail": [
+              "server_errors_label"
+            ],
+            "look": "number"
+          },
+          {
+            "require": [
+              "{ingestion.available|true}",
+              "{ingestion.data.status|not:running}"
+            ],
+            "main": [
+              "not_reading"
+            ]
+          },
+          {
+            "require": [
+              "{instances.available|true}",
+              "{instances.data.critical|not:0}"
+            ],
+            "main": [
+              "quiet"
+            ]
+          },
+          {
+            "require": [
+              "{traffic.reason|string}"
+            ],
+            "main": [
+              "no_traffic"
+            ],
+            "detail": [
+              "no_traffic_reason"
+            ]
+          }
+        ]
+      },
+      {
+        "path": "/api/v1/analytics/top-countries?window=30d&limit=100",
+        "rows": "items",
+        "lines": [
+          {
+            "main": [
+              "country",
+              "country_code",
+              "country_other"
+            ],
+            "detail": [
+              "country_hits"
+            ],
+            "cells": [
+              {
+                "label": "col_requests",
+                "value": "hits"
+              },
+              {
+                "label": "col_errors",
+                "value": "errors"
+              },
+              {
+                "label": "col_visitors",
+                "value": "country_visitors"
+              }
+            ],
+            "require": [],
+            "code": "{countryCode|string}"
+          }
+        ]
+      }
+    ]
+  },
+  "words": {
+    "key_ok": "Read-only key",
+    "key_version": "GeoMetrikks {appVersion}",
+    "requests": "{traffic.data.totals.totalRequests|grouped}",
+    "requests_label": "Requests",
+    "visitors": "{traffic.data.totals.uniqueIps|grouped}",
+    "visitors_label": "Visitors",
+    "countries": "{traffic.data.totals.uniqueCountries|grouped}",
+    "countries_label": "Countries",
+    "server_errors": "{traffic.data.totals.status5xx|grouped}",
+    "server_errors_label": "Server errors",
+    "not_reading": "GeoMetrikks has stopped reading logs",
+    "quiet": "{instances.data.critical|count} of {instances.data.total|count} GeoMetrikks machines not checking in",
+    "no_traffic": "No traffic numbers",
+    "no_traffic_reason": "{traffic.reason|string}",
+    "country": "{countryName|string}",
+    "country_hits": "{hits|grouped} requests",
+    "hits": "{hits|grouped}",
+    "errors": "{errorHits|grouped}",
+    "country_visitors": "{uniqueIps|grouped}",
+    "col_requests": "Requests",
+    "col_errors": "Errors",
+    "col_visitors": "Visitors",
+    "country_code": "{countryCode|string}",
+    "country_other": "Other"
+  }
+}

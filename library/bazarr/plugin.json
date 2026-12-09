@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "interface": 1,
+  "key": "bazarr",
+  "name": "Bazarr",
+  "version": "1.0.0",
+  "author": "Bottleship",
+  "description": "Subtitles Bazarr is looking for, and how many are missing, on a dashboard tile."
+}

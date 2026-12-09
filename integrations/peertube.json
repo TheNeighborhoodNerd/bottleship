@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "key": "peertube",
+  "name": "PeerTube",
+  "version": "1.0.0",
+  "needs_key": false,
+  "reads": [
+    {
+      "path": "/api/v1/server/stats",
+      "lines": [
+        {
+          "main": [
+            "videos"
+          ],
+          "detail": [
+            "videos_label",
+            "views",
+            "size"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "accounts"
+          ],
+          "detail": [
+            "accounts_label",
+            "active"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "videos": "{totalLocalVideos|count|grouped}",
+    "videos_label": "Videos",
+    "views": "{totalLocalVideoViews|not:0|count|grouped} views",
+    "size": "{totalLocalVideoFilesSize|not:0|size}",
+    "accounts": "{totalUsers|count|grouped}",
+    "accounts_label": "Accounts",
+    "active": "{totalDailyActiveUsers|not:0|count} active today"
+  },
+  "actions": [],
+  "accounts": {
+    "sign_in": {
+      "style": "oauth_password",
+      "client": "/api/v1/oauth-clients/local",
+      "token": "/api/v1/users/token",
+      "revoke": "/api/v1/users/revoke-token"
+    },
+    "create": {
+      "method": "POST",
+      "path": "/api/v1/users",
+      "body": "{\"username\": \"{username}\", \"password\": \"{password}\", \"email\": \"{email}\", \"role\": 2, \"videoQuota\": -1, \"videoQuotaDaily\": -1}",
+      "id": "user.id"
+    },
+    "remove": {
+      "method": "POST",
+      "path": "/api/v1/users/{id}/block",
+      "style": "lock"
+    }
+  }
+}

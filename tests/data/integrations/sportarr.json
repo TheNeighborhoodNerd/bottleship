@@ -1,0 +1,47 @@
+[
+ {
+  "seriesId": 1,
+  "seasonNumber": 2026,
+  "episodeNumber": 109,
+  "title": "Las Vegas Grand Prix - Practice 3",
+  "airDate": "2026-11-21",
+  "airDateUtc": "2026-11-21T00:30:00.0000000Z",
+  "hasFile": false,
+  "monitored": true,
+  "id": 157,
+  "series": {
+   "title": "Formula 1",
+   "id": 1
+  }
+ },
+ {
+  "seriesId": 1,
+  "seasonNumber": 2026,
+  "episodeNumber": 110,
+  "title": "Las Vegas Grand Prix - Qualifying",
+  "airDate": "2026-11-21",
+  "airDateUtc": "2026-11-21T04:00:00.0000000Z",
+  "hasFile": false,
+  "monitored": true,
+  "id": 158,
+  "series": {
+   "title": "Formula 1",
+   "id": 1
+  }
+ },
+ {
+  "seriesId": 1,
+  "seasonNumber": 2026,
+  "episodeNumber": 111,
+  "title": "Las Vegas Grand Prix - Race",
+  "airDate": "2026-11-22",
+  "airDateUtc": "2026-11-22T04:00:00.0000000Z",
+  "hasFile": false,
+  "monitored": true,
+  "id": 159,
+  "series": {
+   "title": "Formula 1",
+   "id": 1
+  }
+ }
+]

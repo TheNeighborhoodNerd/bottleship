@@ -1,0 +1,157 @@
+/* The Default theme's own layout: the dashboard on Bottleship's website. Only the Default
+   theme loads this file. Default is dark only (2026-11-29). Colours come
+   from the theme's own, so an owner's accent and high contrast reach it; --glint-* are only
+   ever decoration. */
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  --mono: "Bottleship geist-mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+  --glint-a: #8b3dff;
+  --glint-b: #ff4fbf;
+  --glint-c: #0010dd;
+  --square: color-mix(in srgb, var(--text) 15%, var(--surface));
+  --ground: color-mix(in srgb, var(--background) 55%, var(--surface));
+  --layer-1: var(--surface);
+  --layer-3: color-mix(in srgb, var(--surface) 95%, var(--text));
+  --hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --glow: none;
+  /* 12 px while corners are round; the owner's choice of corners still wins. */
+  --radius: min(0.75rem, var(--corner-radius, 0.75rem));
+  --edge-light: 0 0 #0000;
+}
+:root body { background: var(--ground); letter-spacing: -0.006em; }
+:root :is(h1, h2) { letter-spacing: -0.02em; font-weight: 650; }
+:root h1 { font-size: 1.5rem; }
+:root :is(code, kbd, pre, .key, .config-text, .log-lines, .settings-group, thead th, .local-badge, .count) { font-family: var(--mono); }
+:root :is(.settings-group, thead th) { font-weight: 600; font-size: 0.6875rem; letter-spacing: 0.1em; }
+
+/* --- Top bar: mark and name, a wide search field, a round avatar --- */
+:root .site-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; gap: var(--s4); }
+:root .site-name { font-weight: 650; letter-spacing: -0.02em; }
+:root:root .site-name.wordmark { font-size: 1.3rem; }
+:root .site-header .tagline { display: none; }
+/* Wide screens only: on a phone the badge gives way, never the buttons. */
+@media (min-width: 48.0001rem) {
+  :root .bar-end { flex: 1; min-inline-size: 0; margin: 0; justify-content: flex-end; }
+  :root .search-open { order: -1; margin-inline-end: auto; }
+  :root .search-open {
+    flex: 0 1 27rem; inline-size: auto; min-inline-size: 2.25rem; justify-content: flex-start; gap: var(--s2);
+    padding-inline: var(--s3); block-size: 2.25rem;
+    /* A faint line, as on the website's picture; its words say what it is. */
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 0.5rem;
+    background: var(--ground); color: var(--muted); font-size: 0.875rem;
+  }
+  :root .search-open:hover { border-color: var(--link); background: var(--ground); }
+  :root .search-open .icon { inline-size: 1rem; block-size: 1rem; }
+}
+.search-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 48rem) {
+  .search-words { display: none; }
+  :root .site-header { gap: var(--s1); padding-inline-end: var(--s3); }
+  :root .account-menu summary { flex: none; }
+}
+:root .account-menu summary {
+  inline-size: 2.25rem; block-size: 2.25rem; min-block-size: 0; padding: 0; justify-content: center;
+  border: 0; border-radius: 50%; color: #ffffff;
+  background: linear-gradient(135deg, var(--glint-a), var(--glint-b));
+}
+@media (pointer: coarse) { :root .account-menu summary { inline-size: 2.75rem; block-size: 2.75rem; } }
+:root .account-menu summary:hover { background: linear-gradient(135deg, var(--glint-a), var(--glint-b)); box-shadow: 0 0 0 3px var(--accent-soft); }
+:root .account-menu summary > .icon:last-child { display: none; }
+:root .account-menu .account-name { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* --- Sidebar: groups under small labels, the current page a solid pill --- */
+:root .sidebar { background: var(--surface); padding: var(--s4) var(--s3); gap: var(--s1); }
+:root .sidebar a:not(.icon-button) { border-radius: 0.5rem; color: var(--muted); min-block-size: 2.5rem; font-weight: 400; }
+@media (pointer: coarse) { :root .sidebar a:not(.icon-button) { min-block-size: 2.75rem; } }
+:root .sidebar .label { font-weight: inherit; }
+:root .sidebar a:not(.icon-button):hover { color: var(--text); background: var(--layer-3); }
+:root .sidebar a[aria-current], :root .sidebar a[aria-current]:hover { color: var(--button-text); background: var(--button); font-weight: 600; }
+:root .sidebar a:not(.icon-button):focus-visible { color: var(--focus-text); }
+.side-group {
+  margin: var(--s4) var(--s3) var(--s1); color: var(--muted);
+  font: 600 0.6875rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
+}
+:root .side-items, :root .side-bottom { border: 0; padding-block-start: 0 !important; }
+/* Squares, as on the website's dashboard: each menu item's icon on a grey
+   square, each service's letter on its colour (DESIGN.md: icon + label). */
+/* 2026-11-29: dark with many colours. Every icon square has its own
+   colour, from the same pairs as the apps' letter squares (each reads at
+   4.5:1), picked by the icon so an item keeps its colour wherever it is. */
+:root svg.icon:has(use[href$="#house"]) { --app-square: var(--app-blue); --app-letter: var(--app-blue-ink); }
+:root svg.icon:has(use[href$="#layout-dashboard"]) { --app-square: var(--app-violet); --app-letter: var(--app-violet-ink); }
+:root svg.icon:has(use[href$="#activity"]) { --app-square: var(--app-green); --app-letter: var(--app-green-ink); }
+:root svg.icon:has(use[href$="#network"]) { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
+:root svg.icon:has(use[href$="#server"]) { --app-square: var(--app-orange); --app-letter: var(--app-orange-ink); }
+:root svg.icon:has(use[href$="#box"]) { --app-square: var(--app-amber); --app-letter: var(--app-amber-ink); }
+:root svg.icon:has(use[href$="#shield-check"]) { --app-square: var(--app-red); --app-letter: var(--app-red-ink); }
+:root svg.icon:has(use[href$="#bell"]) { --app-square: var(--app-pink); --app-letter: var(--app-pink-ink); }
+:root svg.icon:has(use[href$="#settings"]) { --app-square: var(--app-teal); --app-letter: var(--app-teal-ink); }
+:root svg.icon:has(use[href$="#globe"]) { --app-square: var(--app-lime); --app-letter: var(--app-lime-ink); }
+:root svg.icon:has(use[href$="#file-text"]) { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
+:root svg.icon:has(use[href$="#link"]) { --app-square: var(--app-slate); --app-letter: var(--app-slate-ink); }
+:root .sidebar a:not(.icon-button) > svg.icon { box-sizing: border-box; inline-size: 1.25rem; block-size: 1.25rem; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-indigo)); color: var(--app-letter, var(--app-indigo-ink)); }
+/* The current item: its square keeps its colour, ringed so it stands out
+   on the blue. */
+:root .sidebar a[aria-current] > :is(svg.icon, .letter-icon, .item-icon) { box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85); }
+:root .sidebar a:not(.icon-button) > :is(.letter-icon, .item-icon) { inline-size: 1.25rem; block-size: 1.25rem; border-radius: 0.3125rem; }
+@media (min-width: 48.0001rem) {
+  :is(.is-folded, .in-settings) .side-group { block-size: 1px; margin: var(--s2) 0; background: var(--hairline); font-size: 0; }
+}
+
+/* --- Boxes: panels with a thin line and 12 px corners --- */
+:root :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .empty-state, main > dl, .home-box) { border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); box-shadow: none; }
+:root .tile:hover, :root .home-tile:hover { border-color: var(--link); background: var(--layer-3); box-shadow: none; }
+
+/* --- Home --- */
+:root main:has(> .home) { max-inline-size: 76rem; }
+.home-hello { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s4); }
+:root .home-hello h1 { margin: 0; }
+.home-hello p { margin: 0; color: var(--muted); font: 400 0.8125rem/1.4 var(--mono); }
+:root .home { gap: var(--s5); }
+:root .home-group h2 { color: var(--muted); font: 600 0.6875rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; }
+:root .home-tiles { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: var(--s4); }
+:root .home-tile {
+  position: relative; block-size: 100%; box-sizing: border-box;
+  flex-direction: column; justify-content: center; gap: var(--s3);
+  padding: var(--s4) var(--s3); text-align: center; font-weight: 500; font-size: 0.9375rem;
+}
+:root .home-tile :is(.icon, .item-icon) { inline-size: 2.5rem; block-size: 2.5rem; border-radius: 0.625rem; }
+:root .home-tile .icon { box-sizing: border-box; padding: 0.625rem; color: var(--app-letter, var(--app-indigo-ink)); background: var(--app-square, var(--app-indigo)); }
+:root .home-tile:focus-visible { color: var(--focus-text); }
+.service-dot { position: absolute; inset-block-start: 0.625rem; inset-inline-end: 0.625rem; inline-size: 0.4375rem; block-size: 0.4375rem; }
+.service-dot.is-up { border-radius: 50%; background: var(--done); box-shadow: 0 0 8px var(--done); }
+.service-dot.is-down { background: var(--problem); box-shadow: 0 0 8px var(--problem); transform: rotate(45deg); }
+
+/* The boxes' layout is in bottleship.css (every theme shows the admin's
+   overview, #323); Default keeps its own fill colours and type. */
+.fill-start { stop-color: var(--glint-c); }
+.fill-end { stop-color: var(--glint-a); }
+.bar-good { fill: var(--glint-c); }
+.home-box header p, .overview-line { font: 400 0.75rem/1.4 var(--mono); }
+
+@media (forced-colors: active) {
+  :root .account-menu summary { color: ButtonText; background: ButtonFace; border: 1px solid ButtonText; }
+  .service-dot { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }
+  .service-dot.is-down { background: CanvasText; }
+  /* After Default's fill colours above, so forced colours still win. */
+  :is(.meter-fill, .bar-good, .bar-bad) { fill: CanvasText; }
+}
+
+/* An app with no picture: its first letter on a colour. The colours live in
+   static/bottleship.css (every theme has them); Default sizes them up on Home. */
+:root .home-tile .letter-icon { inline-size: 2.5rem; block-size: 2.5rem; border-radius: 0.625rem; font-size: 1.125rem; font-weight: 800; }
+
+/* Bars on boards in the website's violet. */
+:root progress.widget-bar { accent-color: var(--glint-a); }
+:root progress.widget-bar::-webkit-progress-value { background: var(--glint-a); }
+:root progress.widget-bar::-moz-progress-bar { background: var(--glint-a); }
+
+/* More contrast: plain icons with no squares, and lines you can see. */
+html.a11y-contrast :is(.sidebar a:not(.icon-button) > svg.icon, .home-tile svg.icon) { background: none; color: inherit; padding: 0; box-shadow: none; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root :is(.sidebar a:not(.icon-button) > svg.icon, .home-tile svg.icon) { background: none; color: inherit; padding: 0; box-shadow: none; }
+}
+html.a11y-contrast { --hairline: var(--border); }
+:root.a11y-contrast .search-open { border-color: var(--border); }
+@media (prefers-contrast: more) { :root { --hairline: var(--border); } :root .search-open { border-color: var(--border); } }

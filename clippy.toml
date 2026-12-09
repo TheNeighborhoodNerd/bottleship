@@ -1,0 +1,27 @@
+# CI treats these warnings as errors.
+#
+# Routes may only be added through `bottleship::web::Routes`, which makes each one
+# state who may open it (f49).
+disallowed-methods = [
+    { path = "axum::routing::Router::route", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::route_service", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::nest", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::nest_service", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::merge", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::fallback", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    { path = "axum::routing::Router::fallback_service", reason = "add routes through bottleship::web::Routes so each one states who may open it" },
+    # The lockout escape asks for no proof, so only the command line may call it.
+    { path = "bottleship::auth::service::Auth::reset_second_step_from_server_shell", reason = "resets two-factor without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::auth::directory::Auth::reset_look_from_server_shell", reason = "removes the admin's theme without asking; only the bottleship command on the server itself may call it" },
+    { path = "bottleship::auth::service::Auth::go_home_network_from_server_shell", reason = "takes Bottleship offline without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::auth::service::Auth::reset_password_from_server_shell", reason = "gives anyone a new password without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::auth::Auth::plugins_off_from_server", reason = "switches plugins off with no sign-in; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::auth::service::Auth::unblock_name_from_server_shell", reason = "lifts a name's guessing block without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::auth::service::Auth::unblock_from_server_shell", reason = "lifts guessing blocks without proof; only the bottleship command on the server itself may call it, never a web page" },
+]
+
+# maud escapes everything put on a page, so a visitor's text can never run as
+# code. `PreEscaped` skips that; screens must not use it.
+disallowed-types = [
+    { path = "maud::PreEscaped", reason = "skips escaping, so visitor text could run as code; build pages from bottleship::web::ui blocks instead" },
+]

@@ -1,0 +1,242 @@
+{
+  "sets": [
+    {
+      "key": "ultraviolet",
+      "name": "Ultraviolet",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#0c0818",
+        "surface": "#171322",
+        "border": "#9870d8",
+        "link": "#bd93f9",
+        "focus": "#bd93f9",
+        "focus-outline": "#d4bfff",
+        "problem": "#ff5555",
+        "done": "#50fa7b",
+        "important": "#ffb86c",
+        "button": "#5800f8",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#2c0c78",
+        "electric": "#7000f8",
+        "neon": "#a848f8",
+        "pale": "#d4bfff",
+        "spark": "#ff00ff",
+        "glow": "#5800f8",
+        "hover": "#24104e",
+        "hairline": "#2e2548",
+        "bar": "#180830",
+        "side": "#110b26",
+        "well": "#1c1c34"
+      },
+      "brightest": "#270566"
+    },
+    {
+      "key": "ice",
+      "name": "Ice",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#050d14",
+        "surface": "#0e1a22",
+        "border": "#4fb8c9",
+        "link": "#6ff3ff",
+        "focus": "#6ff3ff",
+        "focus-outline": "#c8fbff",
+        "problem": "#ff6b8b",
+        "done": "#50fa7b",
+        "important": "#ffd166",
+        "button": "#006f8e",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#003a4a",
+        "electric": "#0096b8",
+        "neon": "#00e5f5",
+        "pale": "#c8fbff",
+        "spark": "#ff2bd6",
+        "glow": "#0096be",
+        "hover": "#0b2a33",
+        "hairline": "#1d3a44",
+        "bar": "#04161e",
+        "side": "#06121a",
+        "well": "#12232d"
+      },
+      "brightest": "#033d50"
+    },
+    {
+      "key": "toxic",
+      "name": "Toxic",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#070d05",
+        "surface": "#111a0d",
+        "border": "#7fbf5a",
+        "link": "#a6ff7a",
+        "focus": "#a6ff7a",
+        "focus-outline": "#e0ffd0",
+        "problem": "#ff6b6b",
+        "done": "#50fa7b",
+        "important": "#ffe600",
+        "button": "#2f7d00",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#1f4a00",
+        "electric": "#46a800",
+        "neon": "#7cff3a",
+        "pale": "#e0ffd0",
+        "spark": "#ffe600",
+        "glow": "#46a800",
+        "hover": "#142a0a",
+        "hairline": "#23361a",
+        "bar": "#0a1606",
+        "side": "#0a1208",
+        "well": "#172312"
+      },
+      "brightest": "#1d4303"
+    },
+    {
+      "key": "redline",
+      "name": "Redline",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#12060a",
+        "surface": "#1c0e12",
+        "border": "#e0707f",
+        "link": "#ff8a9a",
+        "focus": "#ff8a9a",
+        "focus-outline": "#ffd0d6",
+        "problem": "#ffa657",
+        "done": "#50fa7b",
+        "important": "#ffe600",
+        "button": "#c0002a",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#5a0010",
+        "electric": "#e0103a",
+        "neon": "#ff3355",
+        "pale": "#ffd0d6",
+        "spark": "#00e5f5",
+        "glow": "#e0103a",
+        "hover": "#33060e",
+        "hairline": "#45202a",
+        "bar": "#1e060a",
+        "side": "#18080c",
+        "well": "#261318"
+      },
+      "brightest": "#5a0a1b"
+    },
+    {
+      "key": "amber",
+      "name": "Amber",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#120c03",
+        "surface": "#1e1609",
+        "border": "#c08a3a",
+        "link": "#ffc266",
+        "focus": "#ffc266",
+        "focus-outline": "#ffe9c2",
+        "problem": "#ff5555",
+        "done": "#50fa7b",
+        "important": "#ffb86c",
+        "button": "#8a5200",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#4a2c00",
+        "electric": "#c47a00",
+        "neon": "#ffae1a",
+        "pale": "#ffe9c2",
+        "spark": "#00e5f5",
+        "glow": "#b87400",
+        "hover": "#2e1e05",
+        "hairline": "#42321a",
+        "bar": "#1c1204",
+        "side": "#161006",
+        "well": "#271d0e"
+      },
+      "brightest": "#4c3002"
+    },
+    {
+      "key": "vapor",
+      "name": "Vapor",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#140818",
+        "surface": "#20121f",
+        "border": "#c86fc0",
+        "link": "#ff9df0",
+        "focus": "#ff9df0",
+        "focus-outline": "#ffd6f7",
+        "problem": "#ff5555",
+        "done": "#50fa7b",
+        "important": "#ffb86c",
+        "button": "#a3128c",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#5a0a5c",
+        "electric": "#d41ab8",
+        "neon": "#ff5fe0",
+        "pale": "#ffd6f7",
+        "spark": "#22e6ff",
+        "glow": "#b012a0",
+        "hover": "#36103a",
+        "hairline": "#45264a",
+        "bar": "#220a28",
+        "side": "#1a0a1f",
+        "well": "#2a1730"
+      },
+      "brightest": "#4b0c48"
+    },
+    {
+      "key": "moonlight",
+      "name": "Moonlight",
+      "mode": "dark",
+      "colours": {
+        "text": "#e6e1f2",
+        "muted": "#b8b8c0",
+        "background": "#0c0f14",
+        "surface": "#171b22",
+        "border": "#8f9db3",
+        "link": "#cfdcf0",
+        "focus": "#cfdcf0",
+        "focus-outline": "#e8f0fc",
+        "problem": "#ff5555",
+        "done": "#50fa7b",
+        "important": "#ffb86c",
+        "button": "#3f4f6b",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "deep": "#253246",
+        "electric": "#5f7aa6",
+        "neon": "#b3cdf5",
+        "pale": "#e8f0fc",
+        "spark": "#ffe08a",
+        "glow": "#4a6288",
+        "hover": "#1d2736",
+        "hairline": "#2c3646",
+        "bar": "#10151d",
+        "side": "#0f131a",
+        "well": "#1d232d"
+      },
+      "brightest": "#222c3d"
+    }
+  ]
+}

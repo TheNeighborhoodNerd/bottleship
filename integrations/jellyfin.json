@@ -1,0 +1,168 @@
+{
+  "format": 1,
+  "key": "jellyfin",
+  "name": "Jellyfin",
+  "version": "1.4.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "Authorization",
+    "value": "MediaBrowser Token=\"{key}\""
+  },
+  "reads": [
+    {
+      "path": "/Sessions?activeWithinSeconds=960",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{NowPlayingItem|present}"
+          ],
+          "main": [
+            "series_episode",
+            "series",
+            "item"
+          ],
+          "detail": [
+            "user",
+            "device",
+            "progress",
+            "paused"
+          ],
+          "cells": [
+            {
+              "label": "col_user",
+              "value": "user"
+            },
+            {
+              "label": "col_player",
+              "value": "device"
+            },
+            {
+              "label": "col_progress",
+              "value": "progress"
+            },
+            {
+              "label": "col_state",
+              "value": "state"
+            }
+          ],
+          "picture": "/Items/{NowPlayingItem.Id|encode}/Images/Primary?fillHeight=144&quality=80",
+          "admins_only": [
+            "user",
+            "device"
+          ]
+        }
+      ]
+    }
+  ],
+  "views": {
+    "latest": [
+      {
+        "path": "/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie&IncludeItemTypes=Series&Recursive=true&Limit=50&Fields=DateCreated",
+        "rows": "Items",
+        "lines": [
+          {
+            "require": [
+              "{Name|string}"
+            ],
+            "main": [
+              "latest_year",
+              "latest_name"
+            ],
+            "detail": [
+              "latest_kind"
+            ],
+            "moment": "DateCreated",
+            "look": "past",
+            "picture": "/Items/{Id|encode}/Images/Primary?fillHeight=144&quality=80"
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "library": [
+      {
+        "path": "/Items/Counts",
+        "lines": [
+          {
+            "main": [
+              "lib_movies"
+            ],
+            "detail": [
+              "lib_movies_label"
+            ],
+            "look": "number"
+          },
+          {
+            "main": [
+              "lib_series"
+            ],
+            "detail": [
+              "lib_series_label"
+            ],
+            "look": "number"
+          },
+          {
+            "main": [
+              "lib_episodes"
+            ],
+            "detail": [
+              "lib_episodes_label"
+            ],
+            "look": "number"
+          },
+          {
+            "main": [
+              "lib_songs"
+            ],
+            "detail": [
+              "lib_songs_label"
+            ],
+            "look": "number"
+          }
+        ]
+      }
+    ]
+  },
+  "words": {
+    "series_episode": "{NowPlayingItem.SeriesName} S{NowPlayingItem.ParentIndexNumber|02}E{NowPlayingItem.IndexNumber|02}: {NowPlayingItem.Name|maybe}",
+    "series": "{NowPlayingItem.SeriesName}: {NowPlayingItem.Name|maybe}",
+    "item": "{NowPlayingItem.Name|maybe}",
+    "user": "{UserName}",
+    "device": "{DeviceName}",
+    "progress": "{PlayState.PositionTicks|percent_of:NowPlayingItem.RunTimeTicks}%",
+    "paused": "{PlayState.IsPaused|true}Paused",
+    "latest_year": "{Name} ({ProductionYear})",
+    "latest_name": "{Name}",
+    "latest_kind": "{Type}",
+    "lib_movies": "{MovieCount|not:0|count|grouped}",
+    "lib_movies_label": "Movies",
+    "lib_series": "{SeriesCount|not:0|count|grouped}",
+    "lib_series_label": "Series",
+    "lib_episodes": "{EpisodeCount|not:0|count|grouped}",
+    "lib_episodes_label": "Episodes",
+    "lib_songs": "{SongCount|not:0|count|grouped}",
+    "lib_songs_label": "Songs",
+    "state": "{PlayState.IsPaused|word:paused}",
+    "paused_true": "Paused",
+    "paused_false": "Playing",
+    "col_user": "User",
+    "col_player": "Player",
+    "col_progress": "Watched",
+    "col_state": "State"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "POST",
+      "path": "/Users/New",
+      "body": "{\"Name\":\"{username}\",\"Password\":\"{password}\"}",
+      "id": "Id"
+    },
+    "remove": {
+      "method": "DELETE",
+      "path": "/Users/{id}"
+    }
+  }
+}

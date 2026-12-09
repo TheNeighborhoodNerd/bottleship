@@ -1,0 +1,61 @@
+title = "Bottleship secret scanner"
+
+[extend]
+useDefault = true   # gitleaks' built-in rules; nothing outside this repository is needed
+
+# Two rules carried over from the Circuit Forge config this file used to extend, so leaving it
+# loses nothing that matters here. (Its US phone-number rule is left out: its exceptions were
+# written for Circuit Forge's code, and Bottleship's tests are full of 10-digit timestamps.)
+
+[[rules]]
+id = "env-style-token"
+description = "KEY=<long token> in an env-style line, e.g. FORGEJO_TOKEN=abc123..."
+regex = '''(?i)(token|secret|key|password|passwd|pwd|api_key)\s*[=:]\s*['"]?[A-Za-z0-9\-_]{20,}['"]?'''
+[rules.allowlist]
+regexTarget = "match"
+regexes = [
+  '''your-[a-z\-]+-here''',
+  '''paste-the-[a-z\-]+-here''',
+  '''replace-with-''',
+  '''xxxx''',
+]
+
+[[rules]]
+id = "personal-email"
+description = "A personal webmail address in code or config (docs and tests may name examples)"
+regex = '''[a-zA-Z0-9._%+\-]+@(gmail|yahoo|icloud|hotmail|outlook|proton)\.(com|me)'''
+[rules.allowlist]
+paths = [
+  '''.*\.example$''',
+  '''.*test.*''',
+  '''.*docs/.*''',
+  '''.*\.md$''',
+]
+
+[allowlist]
+description = """Made-up values in tests and examples, none of which protect anything:
+- GEZDGNBVGY3TQOJQ...: the example two-factor key published in the TOTP
+  standard (RFC 6238, the ASCII text 12345678901234567890).
+- 1794572230: an example moment (seconds since 1970) in doc comments, not a
+  phone number.
+- 0123456789abcdef0123456789abcdef: a made-up app API key in the gate's tests.
+- wrongkey0000...: a deliberately wrong widget key in the widget tests.
+- tests/data/test-app*.key: private keys of test certificates for
+  "localhost", made for the app connection tests (step 29) and used only by
+  a pretend app inside the test run. They protect nothing.
+- "key exchange, chacha20-poly1305": a sentence about SSH ciphers in the
+  Beszel dissection notes (2026-11-26), read as an API key.
+- d722ed44963a4b48acae7034e5e1beff: the made-up Sonarr key the tests use
+  (tests/sign_in.rs, tests/sites.rs, src/dashboards/tests.rs)."""
+paths = [
+  '''^tests/data/test-app(-other|-leaf)?\.key$''',
+]
+regexTarget = "match"
+regexes = [
+  '''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''',
+  '''1794572230''',
+  '''0123456789abcdef0123456789abcdef''',
+  '''wrongkey0{16}''',
+  '''key exchange, chacha20-poly1305''',
+  '''d722ed44963a4b48acae7034e5e1beff''',
+]

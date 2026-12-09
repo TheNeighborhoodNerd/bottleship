@@ -1,0 +1,520 @@
+/* Glitter scene (step 26). The design brief is the approved mockup,
+   an unpublished planning note
+   (scripts/build_glitter_sets.py): hot pink to violet with an airbrushed
+   rainbow and soft bokeh light, a mirror ball drawn as real facets that flash
+   and throw slow light beams, three butterflies, lens-flare sparkles and a
+   little falling glitter. Glitter-flecked top bar over a thin holographic
+   line, a frosted menu, white cards with a slowly turning holographic edge,
+   glossy pill buttons with a glint, a gold count badge. Script type only for
+   the site name and the big headings.
+
+   Every colour is a variable, so each colour set recolours the scene. The
+   pictures are themes/glitter/art (made by themes/glitter/make_art.py).
+
+   Decided by Claude, 2026-11-21, because Bottleship's page has more parts
+   than the mockup and words must stay readable: the whole of `main` is one
+   white holographic card (the mockup's Home is one card), and the settings
+   menu is frosted like the sidebar, so no words sit straight on the moving
+   scene. The page parts are dressed only when high contrast is off (the
+   switch, the device asking for more, forced colours), so the plain high
+   contrast page never carries the scene's own colours. */
+
+@property --glitter-turn {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* ------------------------------------------------------------ the scene */
+.scene {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 45% at 84% 14%, var(--scene-bg-c), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 30% 100%, color-mix(in srgb, #fff 28%, transparent), transparent 70%),
+    linear-gradient(155deg, var(--scene-bg-a) 0%, var(--scene-bg-b) 62%, var(--scene-bg-a) 100%);
+}
+.scene > i,
+.scene > i::before,
+.scene > i::after {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+.scene > i::before,
+.scene > i::after { content: ""; }
+
+/* 1: the airbrushed rainbow, low on the right, and two drifts of bokeh. */
+.scene-1 {
+  inset: 0;
+  opacity: 0.62;
+  background: radial-gradient(ellipse 52vw 62vh at 78% 108%,
+    transparent 70%,
+    var(--scene-rainbow-f) 73%, var(--scene-rainbow-e) 78%, var(--scene-rainbow-d) 83%,
+    var(--scene-rainbow-c) 88%, var(--scene-rainbow-b) 93%, var(--scene-rainbow-a) 98%,
+    transparent 102%);
+  filter: blur(18px);
+}
+.scene-1::before,
+.scene-1::after {
+  inset: -5%;
+  opacity: 0.45;
+  --b: color-mix(in srgb, #fff 80%, transparent);
+  animation: glitter-bokeh 12s ease-in-out infinite alternate;
+}
+.scene-1::before {
+  background:
+    radial-gradient(circle 46px at 22% 18%, var(--b), transparent),
+    radial-gradient(circle 30px at 46% 64%, var(--b), transparent),
+    radial-gradient(circle 58px at 64% 30%, var(--b), transparent),
+    radial-gradient(circle 24px at 80% 74%, var(--b), transparent),
+    radial-gradient(circle 40px at 34% 88%, var(--b), transparent),
+    radial-gradient(circle 34px at 92% 46%, var(--b), transparent),
+    radial-gradient(circle 20px at 56% 10%, var(--b), transparent),
+    radial-gradient(circle 52px at 12% 56%, var(--b), transparent);
+}
+.scene-1::after {
+  animation-duration: 15s;
+  animation-delay: -6s;
+  background:
+    radial-gradient(circle 26px at 30% 40%, var(--b), transparent),
+    radial-gradient(circle 54px at 72% 56%, var(--b), transparent),
+    radial-gradient(circle 36px at 52% 82%, var(--b), transparent),
+    radial-gradient(circle 22px at 86% 22%, var(--b), transparent),
+    radial-gradient(circle 44px at 16% 76%, var(--b), transparent),
+    radial-gradient(circle 30px at 62% 44%, var(--b), transparent),
+    radial-gradient(circle 18px at 40% 6%, var(--b), transparent),
+    radial-gradient(circle 48px at 96% 86%, var(--b), transparent);
+}
+
+/* 2: slow light beams thrown by the mirror ball (::before, its centre on
+   the ball), and one set of lens-flare sparkles (::after). */
+.scene-2 { inset: 0; }
+.scene-2::before {
+  inline-size: 240vmax;
+  block-size: 240vmax;
+  left: calc(var(--glitter-ball-x) - 120vmax);
+  top: calc(var(--glitter-ball-y) - 120vmax);
+  opacity: 0.5;
+  background: repeating-conic-gradient(from 178deg,
+    color-mix(in srgb, var(--scene-beam) 85%, transparent) 0deg 3.2deg,
+    transparent 3.2deg 17deg);
+  -webkit-mask-image: radial-gradient(closest-side, #000 4%, color-mix(in srgb, #000 40%, transparent) 30%, transparent 62%);
+  mask-image: radial-gradient(closest-side, #000 4%, color-mix(in srgb, #000 40%, transparent) 30%, transparent 62%);
+  animation: glitter-turn 60s linear infinite;
+}
+
+/* 3: the mirror ball, its string and halo, and one set of flashing facets;
+   4: two more sets of facets, flashing in turn. */
+.scene {
+  --glitter-ball: clamp(6.5rem, 12vw, 11rem);
+  --glitter-ball-x: 87vw;
+  --glitter-ball-y: calc(var(--bar-h, 3.5rem) + 1.75rem + var(--glitter-ball) / 2);
+}
+.scene-3,
+.scene-4 {
+  inline-size: var(--glitter-ball);
+  block-size: var(--glitter-ball);
+  left: calc(var(--glitter-ball-x) - var(--glitter-ball) / 2);
+  top: calc(var(--glitter-ball-y) - var(--glitter-ball) / 2);
+  border-radius: 50%;
+}
+.scene-3 {
+  background:
+    url(/static/scenes/glitter-1-ball.svg) center / 100% 100% no-repeat,
+    radial-gradient(circle at 35% 30%, #fff, var(--scene-ball) 60%);
+  box-shadow:
+    0 0 0 1.4rem color-mix(in srgb, #fff 22%, transparent),
+    0 0 3rem 1.6rem color-mix(in srgb, var(--scene-glow) 55%, transparent);
+}
+.scene-3::before {
+  /* The string it hangs from. */
+  left: calc(50% - 1px);
+  bottom: 100%;
+  inline-size: 2px;
+  block-size: 100vh;
+  background: color-mix(in srgb, #fff 85%, transparent);
+}
+.scene-3::after,
+.scene-4::before,
+.scene-4::after {
+  inset: 0;
+  background: var(--glitter-flash) center / 100% 100% no-repeat;
+  opacity: 0;
+  animation: glitter-flash 3s ease-in-out infinite;
+}
+.scene-3::after { --glitter-flash: url(/static/scenes/glitter-1-flash-a.svg); }
+.scene-4::before { --glitter-flash: url(/static/scenes/glitter-1-flash-b.svg); animation-delay: -1s; }
+.scene-4::after { --glitter-flash: url(/static/scenes/glitter-1-flash-c.svg); animation-delay: -2s; }
+
+/* 5 to 7: three butterflies. The box is the body; the wings hinge on it and
+   flap, and the whole butterfly drifts. */
+.scene-5,
+.scene-6,
+.scene-7 {
+  --w: 7rem;
+  inline-size: calc(var(--w) / 3);
+  block-size: calc(var(--w) * 1.47);
+  background: url(/static/scenes/glitter-1-body.svg) center / 100% 100% no-repeat;
+  animation: glitter-drift 18s ease-in-out infinite alternate;
+}
+.scene-5::before,
+.scene-6::before,
+.scene-7::before,
+.scene-5::after,
+.scene-6::after,
+.scene-7::after {
+  inset-block: 0;
+  left: 50%;
+  inline-size: var(--w);
+  background: var(--glitter-wing) left center / 100% 100% no-repeat;
+  transform-origin: 0 50%;
+  animation: glitter-flap 0.55s ease-in-out infinite alternate;
+}
+.scene-5::after,
+.scene-6::after,
+.scene-7::after {
+  animation-name: glitter-flap-other;
+}
+.scene-5 { --w: 6.4rem; --glitter-wing: url(/static/scenes/glitter-1-wing-1.svg); right: 7%; top: 44%; rotate: 14deg; }
+.scene-6 { --w: 3.6rem; --glitter-wing: url(/static/scenes/glitter-1-wing-2.svg); right: 19%; top: 37%; rotate: -18deg; animation-delay: -9s; }
+.scene-7 { --w: 4.6rem; --glitter-wing: url(/static/scenes/glitter-1-wing-3.svg); right: 4%; top: 80%; rotate: 8deg; animation-delay: -14s; }
+.scene-6::before, .scene-6::after { animation-delay: -0.2s; }
+.scene-7::before, .scene-7::after { animation-delay: -0.4s; }
+
+/* 8: a little falling glitter (::before) and lens-flare sparkles (::after,
+   two of them on the ball). A masked box masks everything in it, so each
+   masked picture is a box of its own. */
+.scene-8 { inset: 0; }
+.scene-8::before {
+  inset: -31.25rem 0 0;
+  background: linear-gradient(115deg, var(--scene-sparkle), var(--scene-holo-a), var(--scene-holo-d), var(--scene-holo-c), var(--scene-sparkle));
+  -webkit-mask: url(/static/scenes/glitter-1-specks.svg) 0 0 / 22.5rem 31.25rem repeat;
+  mask: url(/static/scenes/glitter-1-specks.svg) 0 0 / 22.5rem 31.25rem repeat;
+  animation: glitter-fall 14s linear infinite;
+}
+.scene-2::after,
+.scene-8::after {
+  inset: 0;
+  background: var(--scene-sparkle);
+  --s: url(/static/scenes/glitter-1-sparkle.svg);
+  animation: glitter-twinkle 3.4s ease-in-out infinite;
+}
+.scene-8::after {
+  -webkit-mask: var(--s) no-repeat 24% 12% / 3.1rem, var(--s) no-repeat 58% 22% / 2.2rem,
+    var(--s) no-repeat 88% 66% / 3.6rem, var(--s) no-repeat 38% 78% / 2.0rem,
+    var(--s) no-repeat 70% 90% / 2.8rem, var(--s) no-repeat 10% 44% / 2.5rem,
+    var(--s) no-repeat 96% 30% / 2.0rem,
+    var(--s) no-repeat calc(var(--glitter-ball-x) - var(--glitter-ball) * 0.62) calc(var(--glitter-ball-y) - var(--glitter-ball) * 0.66) / calc(var(--glitter-ball) * 0.48),
+    var(--s) no-repeat calc(var(--glitter-ball-x) + var(--glitter-ball) * 0.06) calc(var(--glitter-ball-y) - var(--glitter-ball) * 0.1) / calc(var(--glitter-ball) * 0.3);
+  mask: var(--s) no-repeat 24% 12% / 3.1rem, var(--s) no-repeat 58% 22% / 2.2rem,
+    var(--s) no-repeat 88% 66% / 3.6rem, var(--s) no-repeat 38% 78% / 2.0rem,
+    var(--s) no-repeat 70% 90% / 2.8rem, var(--s) no-repeat 10% 44% / 2.5rem,
+    var(--s) no-repeat 96% 30% / 2.0rem,
+    var(--s) no-repeat calc(var(--glitter-ball-x) - var(--glitter-ball) * 0.62) calc(var(--glitter-ball-y) - var(--glitter-ball) * 0.66) / calc(var(--glitter-ball) * 0.48),
+    var(--s) no-repeat calc(var(--glitter-ball-x) + var(--glitter-ball) * 0.06) calc(var(--glitter-ball-y) - var(--glitter-ball) * 0.1) / calc(var(--glitter-ball) * 0.3);
+}
+.scene-2::after {
+  animation-delay: -1.7s;
+  -webkit-mask: var(--s) no-repeat 44% 8% / 2.0rem, var(--s) no-repeat 78% 40% / 2.8rem,
+    var(--s) no-repeat 16% 70% / 3.4rem, var(--s) no-repeat 52% 56% / 1.7rem,
+    var(--s) no-repeat 92% 94% / 2.5rem, var(--s) no-repeat 30% 30% / 1.7rem,
+    var(--s) no-repeat 66% 74% / 2.2rem,
+    var(--s) no-repeat calc(var(--glitter-ball-x) - var(--glitter-ball) * 0.2) calc(var(--glitter-ball-y) + var(--glitter-ball) * 0.3) / calc(var(--glitter-ball) * 0.22);
+  mask: var(--s) no-repeat 44% 8% / 2.0rem, var(--s) no-repeat 78% 40% / 2.8rem,
+    var(--s) no-repeat 16% 70% / 3.4rem, var(--s) no-repeat 52% 56% / 1.7rem,
+    var(--s) no-repeat 92% 94% / 2.5rem, var(--s) no-repeat 30% 30% / 1.7rem,
+    var(--s) no-repeat 66% 74% / 2.2rem,
+    var(--s) no-repeat calc(var(--glitter-ball-x) - var(--glitter-ball) * 0.2) calc(var(--glitter-ball-y) + var(--glitter-ball) * 0.3) / calc(var(--glitter-ball) * 0.22);
+}
+
+/* Phones: a smaller ball tucked in the corner, two butterflies. */
+@media (max-width: 48rem) {
+  .scene { --glitter-ball: 5.5rem; --glitter-ball-x: calc(100vw - 4rem); }
+  .scene-6 { display: none; }
+  .scene-5 { --w: 4.2rem; right: 2%; top: 58%; }
+  .scene-7 { --w: 3.4rem; right: 70%; top: 86%; }
+}
+
+@keyframes glitter-bokeh {
+  from { opacity: 0.3; transform: translate(0, 0); }
+  to { opacity: 0.6; transform: translate(24px, -18px); }
+}
+@keyframes glitter-turn { to { transform: rotate(360deg); } }
+@keyframes glitter-flash { 0%, 66%, 100% { opacity: 0; } 80% { opacity: 1; } }
+@keyframes glitter-twinkle { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+@keyframes glitter-flap { from { transform: scaleX(1); } to { transform: scaleX(0.4); } }
+@keyframes glitter-flap-other { from { transform: scaleX(-1); } to { transform: scaleX(-0.4); } }
+@keyframes glitter-drift {
+  from { transform: translate(-20px, 14px); }
+  to { transform: translate(30px, -26px); }
+}
+@keyframes glitter-fall { to { transform: translateY(31.25rem); } }
+@keyframes glitter-holo { to { --glitter-turn: 360deg; } }
+@keyframes glitter-glint { 0%, 70% { inset-inline-start: -4.5rem; } 100% { inset-inline-start: 110%; } }
+@keyframes glitter-star { 0%, 100% { opacity: 0.35; transform: scale(0.6) rotate(0deg); } 50% { opacity: 1; transform: scale(1) rotate(20deg); } }
+
+/* ------------------------------------------------------------ the page's parts
+   Dressed only when high contrast is off. */
+@media (forced-colors: none) {
+@media not (prefers-contrast: more) {
+html:not(.a11y-contrast) {
+  --glitter-holo: var(--scene-holo-a), var(--scene-holo-b), var(--scene-holo-c), var(--scene-holo-d), var(--scene-holo-a);
+  --glitter-noise: url(/static/scenes/glitter-1-noise.svg);
+  --glitter-star: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  --glitter-shadow: color-mix(in srgb, var(--scene-shadow) 24%, transparent);
+
+  & body {
+    background: var(--scene-bg-b);
+    font-weight: 500;
+  }
+  & h3 { font-family: var(--font-body); }
+
+  /* The top bar: glitter-flecked, over a thin holographic line. */
+  & .site-header {
+    color: var(--scene-bar-ink);
+    background: var(--glitter-noise), linear-gradient(180deg, var(--scene-bar-hi), var(--scene-bar));
+    border-block-end: 0;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  & .site-header::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    block-size: 4px;
+    background: linear-gradient(90deg, var(--glitter-holo), var(--glitter-holo));
+    box-shadow: 0 0 14px var(--scene-glow), 0 6px 18px var(--glitter-shadow);
+    pointer-events: none;
+  }
+  & .site-header .brand,
+  & .site-header .icon-button,
+  & .site-header .tagline { color: var(--scene-bar-ink); }
+  & .site-header .icon-button:hover { background: color-mix(in srgb, var(--scene-bar-ink) 18%, transparent); }
+  & .site-header .icon-button:focus-visible,
+  & .site-header .brand:focus-visible { outline: 3px solid var(--scene-bar-ink); outline-offset: -3px; }
+  & .site-name {
+    font-size: 1.6rem;
+    font-weight: 400;
+    line-height: 1.6;
+    text-shadow: 0 2px 0 color-mix(in srgb, #000 18%, transparent), 0 0 16px var(--scene-glow);
+  }
+  & .local-badge { color: var(--text); background: var(--surface); border-color: transparent; }
+  /* The account button: a white ghost pill, as in the mockup. */
+  & .account-menu summary {
+    color: var(--text);
+    background: var(--surface);
+    border: 0;
+    font-weight: 800;
+    box-shadow: inset 0 0 0 2px var(--scene-pink), 0 6px 18px var(--glitter-shadow);
+  }
+  & .account-menu summary:hover { background: var(--scene-pink-lt); }
+  & .account-menu ul {
+    border: 0;
+    border-radius: 1.25rem;
+    box-shadow: 0 0 0 3px var(--scene-pink-lt), 0 14px 30px var(--glitter-shadow);
+  }
+
+  /* The menu: frosted, with pill links; the current one glossy, with a star. */
+  & .sidebar,
+  & .settings-menu {
+    background: color-mix(in srgb, var(--scene-side) 86%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-inline-end: 0;
+    box-shadow: inset -1px 0 0 color-mix(in srgb, #fff 90%, transparent), 4px 0 24px var(--glitter-shadow);
+  }
+  & .settings-menu {
+    padding: var(--s2);
+    border-radius: 1.5rem;
+    box-shadow: 0 0 0 2px color-mix(in srgb, #fff 60%, transparent), 0 10px 26px var(--glitter-shadow);
+  }
+  & .side-items,
+  & .side-bottom { border-color: color-mix(in srgb, var(--scene-pink) 35%, transparent); }
+  & .sidebar a:not(.icon-button),
+  & .settings-menu a {
+    position: relative;
+    border-radius: 999px;
+    color: var(--text);
+    font-weight: 800;
+  }
+  & .sidebar a:not(.icon-button):hover,
+  & .settings-menu a:hover { background: var(--scene-pink-lt); color: var(--text); }
+  & .sidebar a[aria-current],
+  & .sidebar a[aria-current]:hover,
+  & .settings-menu a[aria-current],
+  & .tabs a[aria-current] {
+    color: var(--button-text);
+    background: var(--glitter-noise), linear-gradient(90deg, var(--button), var(--scene-btn-hi));
+    box-shadow: 0 6px 18px var(--glitter-shadow), inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
+    filter: none;
+  }
+  & .sidebar a[aria-current]::after,
+  & .settings-menu a[aria-current]::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: 0.875rem;
+    inset-block-start: calc(50% - 0.4375rem);
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    background: currentColor;
+    clip-path: var(--glitter-star);
+    animation: glitter-star 2.4s ease-in-out infinite;
+  }
+  & .is-folded .sidebar a[aria-current]::after { display: none; }
+  & .sidebar a:focus-visible,
+  & .settings-menu a:focus-visible,
+  & .tabs a:focus-visible { outline: 3px solid var(--focus-outline); outline-offset: -3px; box-shadow: inset 0 0 0 6px var(--focus); }
+  & .settings-group { color: var(--muted); }
+
+  /* The page: one white card with a slowly turning holographic edge. */
+  & .page-body > main,
+  & .settings-layout main {
+    box-sizing: border-box;
+    margin-block: 2rem 3rem;
+    padding: 2.25rem 2.75rem 2.5rem;
+    border: 3px solid transparent;
+    border-radius: 1.625rem;
+    background:
+      linear-gradient(var(--surface), var(--surface)) padding-box,
+      conic-gradient(from var(--glitter-turn), var(--glitter-holo)) border-box;
+    box-shadow: 0 18px 40px var(--glitter-shadow), 0 0 30px color-mix(in srgb, var(--scene-glow) 55%, transparent);
+    animation: glitter-holo 8s linear infinite;
+  }
+  & .settings-layout main { margin-block-start: var(--s6); padding-inline: 2.25rem; }
+  & main h1 {
+    font-size: clamp(2.25rem, 5vw, 3.6rem);
+    font-weight: 400;
+    line-height: 1.35;
+    letter-spacing: 0;
+    text-shadow: 3px 3px 0 var(--scene-pink-lt);
+  }
+  & main h2 { font-weight: 400; font-size: 1.6rem; line-height: 1.4; letter-spacing: 0; }
+  & .home-tagline { color: var(--link); font-weight: 800; font-size: 1.25rem; }
+
+  /* Boxes inside the card: soft rounded, with a pink ring. */
+  & main > form:not(:has(> .button:only-child)),
+  & main > dl, & .admin-group, & .table-wrap, & .problem-list, & .card, & .empty-state,
+  & details.add-tile, & details.faq, & .sessions li {
+    border: 0;
+    border-radius: 1.375rem;
+    background: var(--surface);
+    box-shadow: 0 0 0 3px var(--scene-pink-lt), 0 10px 26px var(--glitter-shadow);
+  }
+  & .notice, & .banner {
+    border: 0;
+    border-radius: 1.75rem;
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: 0 0 0 3px var(--scene-pink-lt), inset 0.375rem 0 0 var(--important), 0 10px 26px var(--glitter-shadow);
+  }
+  & .banner { margin: var(--s3) var(--s4) 0; }
+
+  /* Tiles: holographic-edged cards with a glossy round icon, that lift. */
+  & .tile,
+  & .home-tile {
+    border: 3px solid transparent;
+    border-radius: 1.375rem;
+    background:
+      linear-gradient(var(--surface), var(--surface)) padding-box,
+      conic-gradient(from var(--glitter-turn), var(--glitter-holo)) border-box;
+    box-shadow: 0 10px 24px var(--glitter-shadow);
+    animation: glitter-holo 8s linear infinite;
+    transition: transform 250ms cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  & .home-tile { font-weight: 800; }
+  & .home-tile:hover { transform: translateY(-4px); color: var(--text); }
+  & .home-tile .icon,
+  & .home-tile .item-icon {
+    box-sizing: border-box;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    padding: 0.5rem;
+    border-radius: 50%;
+    color: var(--button-text);
+    background: radial-gradient(circle at 35% 30%, var(--scene-btn-hi), var(--button) 70%);
+    box-shadow: 0 6px 14px var(--glitter-shadow), 0 0 0 3px var(--scene-pink-lt);
+  }
+  & .home-tile .item-icon { background: var(--surface); padding: 0.3rem; }
+  & .home-tile:focus-visible,
+  & .tile:focus-within { outline: 3px solid var(--focus-outline); outline-offset: -6px; }
+
+  /* Glossy buttons with a glint that passes now and then. */
+  & .button {
+    position: relative;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    font-weight: 800;
+    color: var(--button-text);
+    background: var(--glitter-noise), linear-gradient(180deg, var(--scene-btn-hi), var(--button) 80%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 45%, transparent), inset 0 -3px 0 color-mix(in srgb, #000 15%, transparent), 0 8px 22px var(--glitter-shadow);
+  }
+  & .button::after {
+    content: "";
+    position: absolute;
+    inset-block: -20%;
+    inset-inline-start: -4.5rem;
+    inline-size: 2.25rem;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, #fff 70%, transparent), transparent);
+    transform: skewX(-20deg);
+    animation: glitter-glint 5s ease-in-out infinite;
+    pointer-events: none;
+  }
+  & .button-secondary,
+  & .button-danger {
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: inset 0 0 0 2px var(--scene-pink), 0 8px 22px var(--glitter-shadow);
+  }
+  & .button-danger { color: var(--problem); box-shadow: inset 0 0 0 2px var(--problem), 0 8px 22px var(--glitter-shadow); }
+  & .button-secondary::after,
+  & .button-danger::after { display: none; }
+  & .button:focus-visible { outline: 3px solid var(--focus-outline); outline-offset: -3px; box-shadow: inset 0 0 0 6px var(--focus); }
+  & .tabs a { border-radius: 999px; font-weight: 800; border-color: var(--scene-pink); }
+
+  /* The count badge: gold, as the mockup's "Update ready". */
+  & .count {
+    color: var(--scene-gold-ink);
+    background: var(--glitter-noise), linear-gradient(135deg, var(--scene-gold-hi), var(--scene-gold));
+    box-shadow: 0 0 0 2px var(--surface), 0 4px 10px var(--glitter-shadow);
+  }
+  & .sidebar a[aria-current] .count { box-shadow: none; }
+
+  /* Fields: rounded, with a pink ring. */
+  & .text-input,
+  & input[type="text"], & input[type="password"], & input[type="email"], & input[type="url"],
+  & input[type="number"], & input[type="search"], & select, & textarea {
+    border-radius: 1rem;
+  }
+}
+}
+}
+
+/* Wide screens: the card sits on the left, as in the mockup, so the mirror
+   ball and the butterflies have the right-hand side to themselves. */
+@media (min-width: 75rem) {
+  html:not(.a11y-contrast) .page-body > main {
+    margin-inline: clamp(2rem, 4vw, 3.5rem) auto;
+    max-inline-size: min(52rem, calc(100vw - var(--side-w) - 20rem));
+  }
+}
+
+/* Phones: the card fills the width with a little scene showing round it. */
+@media (max-width: 48rem) {
+  html:not(.a11y-contrast) .page-body > main {
+    margin: var(--s4) var(--s3) var(--s6);
+    padding: 1.5rem 1.25rem 1.75rem;
+  }
+  html:not(.a11y-contrast) .settings-layout main {
+    margin: var(--s3) var(--s3) var(--s6);
+    padding: 1.5rem 1.25rem 1.75rem;
+  }
+  html:not(.a11y-contrast) .settings-menu { margin-inline: var(--s3); }
+}
+@media (max-width: 48rem) and ((prefers-contrast: more) or (forced-colors: active)) {
+  html .page-body > main, html .settings-layout main { margin: 0 auto; padding: 1.5rem var(--s4) 4rem; }
+}

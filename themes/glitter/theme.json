@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "glitter",
+  "name": "Rainbow Vomit",
+  "description": "A pink nightmare of sparkles: hot pink to violet, an airbrushed rainbow, a mirror ball throwing slow light beams, butterflies and falling glitter.",
+  "light": {
+    "text": "#4d002e",
+    "muted": "#7a1450",
+    "background": "#ffe0f1",
+    "surface": "#fff7fb",
+    "border": "#c2187a",
+    "link": "#a8005f",
+    "focus": "#ffd23f",
+    "focus-outline": "#4d002e",
+    "problem": "#a3121f",
+    "done": "#14663a",
+    "important": "#a8005f",
+    "button": "#b8006f",
+    "button-text": "#ffffff"
+  },
+  "font": "system",
+  "corners": "round"
+}

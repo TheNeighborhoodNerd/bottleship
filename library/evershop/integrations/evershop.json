@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "key": "evershop",
+  "name": "EverShop",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "every": 300,
+  "sign_in": {
+    "style": "login",
+    "path": "/api/user/tokens",
+    "body": "{\"email\":\"{username}\",\"password\":\"{password}\"}",
+    "token": "data.accessToken",
+    "header": "Authorization",
+    "value": "Bearer {token}"
+  },
+  "reads": [
+    {
+      "path": "/api/lifetimesales",
+      "lines": [
+        {
+          "require": [
+            "{orders|count}"
+          ],
+          "needed": true,
+          "main": [
+            "orders"
+          ],
+          "detail": [
+            "orders_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{total}"
+          ],
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label",
+            "completed"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/salestatistic?period=daily",
+      "lines": [
+        {
+          "require": [
+            "{5.count|count}"
+          ],
+          "main": [
+            "today"
+          ],
+          "detail": [
+            "today_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "orders": "{orders|count|grouped}",
+    "orders_label": "Orders in all",
+    "total": "{total}",
+    "total_label": "Sales in all",
+    "completed": "{completed_percentage|count}% completed",
+    "today": "{5.count|count|grouped}",
+    "today_label": "Orders today"
+  },
+  "actions": []
+}

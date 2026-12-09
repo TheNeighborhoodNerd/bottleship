@@ -1,0 +1,265 @@
+/* Cyberpunk scene (step 26): the Neighborhood Nerd's Night look, lifted
+   from an unpublished planning note.
+   A circuit board under violet glows, two traces with light running along
+   them, scanlines, stepped pixel corners and one magenta spark.
+   Every colour is a variable, so each colour set recolours it all:
+   --background (page), --surface (cards), --border (the board's lines),
+   --link, --button and the set's own --scene-* colours (deep, electric,
+   neon, pale, spark, glow, hover, hairline, bar, side, well).
+   look.rs turns all of it off for high contrast and stops it for less
+   motion; the page parts below are also kept to the plain look there. */
+
+/* ---- The layer behind the page ---- */
+.scene {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background: var(--background);
+}
+.scene > i { position: absolute; display: block; pointer-events: none; }
+
+/* How strongly each layer shows. The defaults are the Neighborhood Nerd's
+   own board (2026-12-03: "toned like the site"): faint lavender lines,
+   quiet chips, softer glows. Each can be overridden on :root. */
+:root {
+  --cy-lines: 0.14;              /* the board's traces */
+  --cy-chips: 0.16;              /* the chips, coils and connectors */
+  --cy-chip-colour: var(--border);
+  --cy-glows: 0.75;              /* the two violet glows */
+  --cy-runs: 0.35;               /* the two traces along the foot */
+}
+
+/* 1: the circuit board (#260): one big tile, its traces and its parts in
+   the board's line colour. It repeats with no seam, and starts off centre
+   so a phone sees a busy part of it too. */
+.scene .scene-1 { inset: 0; }
+.scene .scene-1::before, .scene .scene-1::after {
+  content: ""; position: absolute; inset: 0;
+  -webkit-mask: var(--cy-board) -160px -80px / 1600px 1200px repeat;
+  mask: var(--cy-board) -160px -80px / 1600px 1200px repeat;
+}
+.scene .scene-1::before { --cy-board: url(/static/scenes/cyberpunk-1-traces.svg); background: var(--border); opacity: var(--cy-lines); }
+.scene .scene-1::after { --cy-board: url(/static/scenes/cyberpunk-1-parts.svg); background: var(--cy-chip-colour); opacity: var(--cy-chips); }
+
+/* 2 and 3: the two traces, drawn in a 1440 x 1000 frame held to the foot
+   of the window (as in the mockup), and gently breathing. */
+.scene .scene-2, .scene .scene-3 {
+  left: 0; bottom: 0; inline-size: 1440px; block-size: 1000px; opacity: var(--cy-runs);
+  -webkit-mask-size: 1440px 1000px; mask-size: 1440px 1000px;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  animation: cy-breathe 6s ease-in-out infinite;
+}
+.scene .scene-2 {
+  background: var(--scene-neon);
+  -webkit-mask-image: url(/static/scenes/cyberpunk-2-trace-a.svg);
+  mask-image: url(/static/scenes/cyberpunk-2-trace-a.svg);
+}
+.scene .scene-3 {
+  background: var(--scene-electric);
+  -webkit-mask-image: url(/static/scenes/cyberpunk-3-trace-b.svg);
+  mask-image: url(/static/scenes/cyberpunk-3-trace-b.svg);
+  animation-delay: -3s;
+}
+
+/* 4 and 5: the violet glows (the mockup's blurred ellipses, drawn as soft
+   gradients so no filter has to run on every frame). */
+.scene .scene-4 {
+  inline-size: 780px; block-size: 580px; right: -200px; top: 0; opacity: var(--cy-glows);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--scene-glow) 35%, transparent), color-mix(in srgb, var(--scene-glow) 28%, transparent) 40%, color-mix(in srgb, var(--scene-glow) 10%, transparent) 75%, transparent);
+  animation: cy-glow 11s ease-in-out infinite;
+}
+.scene .scene-5 {
+  inline-size: 520px; block-size: 420px; left: min(180px, 20vw); bottom: -160px; opacity: var(--cy-glows);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--scene-neon) 22%, transparent), color-mix(in srgb, var(--scene-neon) 10%, transparent) 55%, transparent);
+  animation: cy-glow 13s ease-in-out infinite reverse;
+}
+
+/* 6 and 7: light running along the traces. Each sits at the window's top
+   left and is moved down to the trace frame, so its path's numbers are
+   the same as the trace pictures'. 7 is the screen's one magenta spark. */
+.scene .scene-6, .scene .scene-7 {
+  top: 0; left: 0; inline-size: 5px; block-size: 5px;
+  translate: 0 calc(100vh - 1000px);
+  offset-rotate: 0deg;
+}
+.scene .scene-6 {
+  background: var(--scene-pale);
+  box-shadow: 0 0 6px 2px var(--scene-neon), 0 0 18px 4px color-mix(in srgb, var(--scene-neon) 60%, transparent);
+  offset-path: path("M0 760 H380 L420 720 H720 L760 680 V420 L800 380 H1440");
+  animation: cy-run 9s linear infinite;
+}
+.scene .scene-7 {
+  background: var(--scene-spark);
+  box-shadow: 0 0 6px 2px var(--scene-spark), 0 0 18px 4px color-mix(in srgb, var(--scene-spark) 55%, transparent);
+  offset-path: path("M1440 860 H1100 L1060 900 H600");
+  animation: cy-run 7s linear infinite;
+  animation-delay: -2s;
+}
+
+/* 8: scanlines, with one faint band rolling slowly down. */
+.scene .scene-8 {
+  inset: 0;
+  background:
+    linear-gradient(180deg, transparent, color-mix(in srgb, var(--scene-neon) 5%, transparent) 50%, transparent) 0 -30vh / 100% 30vh no-repeat,
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--text) 3%, transparent) 0 1px, transparent 1px 3px);
+  animation: cy-roll 14s linear infinite;
+}
+
+@keyframes cy-breathe { 50% { opacity: calc(var(--cy-runs) * 1.6); } }
+@keyframes cy-glow { 50% { opacity: calc(var(--cy-glows) * 0.7); transform: scale(1.06); } }
+@keyframes cy-run {
+  0% { offset-distance: 0%; opacity: 0; }
+  6% { opacity: 1; }
+  94% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+@keyframes cy-roll { to { background-position: 0 130vh, 0 0; } }
+
+/* ---- Words: Michroma for the name and headings, mono for labels ---- */
+body { background: var(--background); }
+:root :is(h1, h2, .site-name) { font-weight: 400; letter-spacing: 0.02em; }
+:root h1 { line-height: 1.25; }
+:root .site-name { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.08em; }
+/* Bottleship's own name is the wordmark in Pirata One, which can't be read at
+   13 px: it keeps a size of its own (dev-box's review, 2026-11-25). */
+:root:root .site-name.wordmark { font-size: 1.3rem; }
+:root :is(code, kbd, pre, .key, .config-text, .log-lines, .local-badge, .notice-label, .home-tagline, .tagline, th, .settings-group, .count) {
+  font-family: "Bottleship JetBrains Mono", ui-monospace, monospace;
+}
+:root .home-intro h1 { font-size: clamp(1.75rem, 4.4vw, 2.875rem); }
+:root .home-tagline { color: var(--link); font-size: 0.9375rem; }
+.home-tagline::before { content: "// "; content: "// " / ""; }
+:root .sidebar a:not(.icon-button):not([aria-current]) { font-weight: 400; }
+:root .home-welcome { font-size: 1.0625rem; line-height: 1.65; }
+::selection { background: var(--scene-deep); color: var(--text); }
+
+/* ---- The page parts (kept plain for high contrast) ---- */
+/* These follow the Neighborhood Nerd's stylesheet (assets/css/site.css, "pixel corners"):
+   a staircase of 4 steps cut from every box, an outline that runs along the
+   staircase (one 9-slice mask, so every colour set recolours it), small
+   things on 2 px steps and boxes on 3 px steps. No glow on hover, as there. */
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  :root:not(.a11y-contrast) {
+    --hairline: var(--scene-hairline);
+    --accent-soft: var(--scene-hover);
+    --layer-3: var(--scene-well);
+    --cy-line: color-mix(in srgb, var(--border) 30%, var(--scene-deep));
+    --cy-line-hover: var(--border);
+  }
+  :root:not(.a11y-contrast) :is(.notice, .home-tile, .tile, .admin-group, .card, .empty-state, .account-menu ul, .problem-list, .sidebar-row, details.faq, details.add-tile, .sessions li, main > form:not(:has(> .button:only-child)), main > dl, .table-wrap, .button, .sidebar a:not(.icon-button), .settings-menu a, .tabs a, .local-badge, .account-menu summary, .text-input, textarea.text-input, select) {
+    --cy-pu: 3px;
+    clip-path: polygon(0 calc(var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(var(--cy-pu)*2),calc(var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(var(--cy-pu)*3) var(--cy-pu),calc(var(--cy-pu)*4) var(--cy-pu),calc(var(--cy-pu)*4) 0,calc(100% - var(--cy-pu)*4) 0,calc(100% - var(--cy-pu)*4) var(--cy-pu),calc(100% - var(--cy-pu)*3) var(--cy-pu),calc(100% - var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)) calc(var(--cy-pu)*4),100% calc(var(--cy-pu)*4),100% calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)),calc(100% - var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(100% - var(--cy-pu)*4) 100%,calc(var(--cy-pu)*4) 100%,calc(var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),var(--cy-pu) calc(100% - var(--cy-pu)*3),var(--cy-pu) calc(100% - var(--cy-pu)*4),0 calc(100% - var(--cy-pu)*4));
+    border-radius: 0;
+  }
+  :root:not(.a11y-contrast) :is(.button, .sidebar a:not(.icon-button), .settings-menu a, .tabs a, .local-badge, .account-menu summary, .text-input, textarea.text-input, select) { --cy-pu: 2px; }
+
+  /* The outline: a staircase one pixel (--cy-pu) wide, drawn just outside
+     the box and clipped by it, in the line colour (brighter on hover). Its
+     shape is the Neighborhood Nerd's pixel border (cyberpunk-4-pixel-border.svg). */
+  :root:not(.a11y-contrast) :is(.notice, .button-secondary, .button-danger, .home-tile, .tile, .admin-group, .card, .empty-state, .problem-list, .sidebar-row, details.faq, details.add-tile, .sessions li, main > form:not(:has(> .button:only-child)), main > dl, .table-wrap) { position: relative; border: 0; box-shadow: none; }
+  /* The account menu keeps its own absolute place (a drop-down over the
+     page), which already anchors the ring. */
+  :root:not(.a11y-contrast) .account-menu ul { border: 0; box-shadow: none; }
+  :root:not(.a11y-contrast) :is(.notice, .button-secondary, .button-danger, .home-tile, .tile, .admin-group, .card, .empty-state, .account-menu ul, .problem-list, .sidebar-row, details.faq, details.add-tile, .sessions li, main > form:not(:has(> .button:only-child)), main > dl, .table-wrap)::after {
+    content: ""; position: absolute; inset: -1px; pointer-events: none;
+    background: var(--cy-line);
+    /* The staircase ring itself: the outer steps, less the same steps one
+       pixel in, filled even-odd. Every browser draws a clip-path; the old
+       -webkit-mask-box-image was Chrome's alone, and Firefox painted the
+       whole box over its contents (2026-12-03). */
+    clip-path: polygon(evenodd,0 calc(var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(var(--cy-pu)*2),calc(var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(var(--cy-pu)*3) var(--cy-pu),calc(var(--cy-pu)*4) var(--cy-pu),calc(var(--cy-pu)*4) 0,calc(100% - var(--cy-pu)*4) 0,calc(100% - var(--cy-pu)*4) var(--cy-pu),calc(100% - var(--cy-pu)*3) var(--cy-pu),calc(100% - var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)) calc(var(--cy-pu)*4),100% calc(var(--cy-pu)*4),100% calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)),calc(100% - var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(100% - var(--cy-pu)*4) 100%,calc(var(--cy-pu)*4) 100%,calc(var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),var(--cy-pu) calc(100% - var(--cy-pu)*3),var(--cy-pu) calc(100% - var(--cy-pu)*4),0 calc(100% - var(--cy-pu)*4),0 calc(var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*4),calc(var(--cy-pu)*2) calc(var(--cy-pu)*4),calc(var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(var(--cy-pu)*3) calc(var(--cy-pu)*3),calc(var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(var(--cy-pu)*4) calc(var(--cy-pu)*2),calc(var(--cy-pu)*4) var(--cy-pu),calc(100% - var(--cy-pu)*4) var(--cy-pu),calc(100% - var(--cy-pu)*4) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(var(--cy-pu)*2),calc(100% - var(--cy-pu)*3) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*3),calc(100% - var(--cy-pu)*2) calc(var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(var(--cy-pu)*4),calc(100% - var(--cy-pu)) calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*4),calc(100% - var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)*3),calc(100% - var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*4) calc(100% - var(--cy-pu)*2),calc(100% - var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*4) calc(100% - var(--cy-pu)),calc(var(--cy-pu)*4) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)*2),calc(var(--cy-pu)*3) calc(100% - var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*3),calc(var(--cy-pu)*2) calc(100% - var(--cy-pu)*4),var(--cy-pu) calc(100% - var(--cy-pu)*4),var(--cy-pu) calc(var(--cy-pu)*4));
+  }
+  :root:not(.a11y-contrast) :is(.home-tile, .tile, .button-secondary, .button-danger):hover::after { background: var(--cy-line-hover); }
+  :root:not(.a11y-contrast) .button-danger::after { background: var(--problem); }
+
+  /* Words on the board get a soft halo of the page colour, so the traces
+     never run through them. */
+  :root:not(.a11y-contrast) :is(main, .settings-menu) { text-shadow: 0 0 2px var(--background), 0 0 6px var(--background), 0 0 12px var(--background); }
+  :root:not(.a11y-contrast) :is(main :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .notice, .empty-state, .problem-list, .sidebar-row, dl, form, .button, .tabs a, input, select, textarea), .settings-menu a[aria-current]) { text-shadow: none; }
+  :root:not(.a11y-contrast) .home-welcome { color: var(--scene-pale); }
+  :root:not(.a11y-contrast) .home-intro { text-shadow: 0 0 2px var(--background), 0 0 6px var(--background), 0 0 14px var(--background), 0 0 24px var(--background); }
+  :root:not(.a11y-contrast) .home-intro h1, :root:not(.a11y-contrast) main > h1 {
+    text-shadow: 0 0 2px var(--background), 0 0 10px var(--background), 0 0 24px color-mix(in srgb, var(--scene-neon) 45%, transparent);
+  }
+
+  /* The top bar: deep violet glass with a hairline under it, as on the site. */
+  :root:not(.a11y-contrast) .site-header {
+    background: color-mix(in srgb, var(--scene-bar) 92%, transparent);
+    border-block-end-color: var(--scene-hairline);
+  }
+  :root:not(.a11y-contrast) .account-menu summary {
+    background: transparent; border: 0; box-shadow: none;
+  }
+  :root:not(.a11y-contrast) .account-menu summary:hover { background: var(--scene-hover); }
+  :root:not(.a11y-contrast) .account-menu ul { background: var(--surface); border-color: var(--scene-hairline); }
+
+  /* The menu: a dark band; the current page lit in violet. */
+  :root:not(.a11y-contrast) .sidebar {
+    background: color-mix(in srgb, var(--scene-side) 86%, transparent);
+    border-inline-end-color: var(--scene-hairline);
+  }
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button):hover { background: var(--scene-hover); }
+  :root:not(.a11y-contrast) :is(.sidebar a[aria-current], .sidebar a[aria-current]:hover, .tabs a[aria-current], .settings-menu a[aria-current]) {
+    color: var(--button-text);
+    background: linear-gradient(135deg, var(--scene-deep) 0%, var(--button) 100%);
+    border-color: transparent; box-shadow: none; filter: none;
+  }
+
+  /* Buttons: the violet gradient in Exo 2 semibold; outlined ghosts for the
+     second kind (outline above). Nothing glows on hover, as on the site. */
+  :root:not(.a11y-contrast) .button {
+    color: var(--button-text); font-weight: 600;
+    background: linear-gradient(135deg, var(--scene-deep) 0%, var(--button) 100%);
+    border: 0; box-shadow: none;
+  }
+  :root:not(.a11y-contrast) .button:hover { filter: brightness(1.15); transform: none; box-shadow: none; }
+  :root:not(.a11y-contrast) :is(.button-secondary, .button-danger) { background: transparent; color: var(--text); }
+  :root:not(.a11y-contrast) .button-danger { color: var(--problem); }
+  :root:not(.a11y-contrast) :is(.button-secondary, .button-danger):hover { background: var(--scene-hover); filter: none; }
+  /* Focus rings sit inside the stepped shape, so it never cuts them off. */
+  :root:not(.a11y-contrast) :is(.button, .sidebar a, .settings-menu a, .tabs a, .home-tile, .account-menu summary):focus-visible {
+    color: var(--text);
+    background: var(--scene-hover);
+    outline: 2px solid var(--focus-outline);
+    outline-offset: -5px;
+    box-shadow: inset 0 0 0 1px var(--link);
+  }
+
+  /* Cards and boxes: a solid ground inside the stepped outline. */
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .empty-state, .sidebar-row) {
+    background: var(--surface); border: 0; box-shadow: none;
+    transition: background-color 0.15s;
+  }
+  :root:not(.a11y-contrast) :is(.home-tile, .tile):hover { transform: none; color: var(--text); background: color-mix(in srgb, var(--surface) 90%, var(--scene-glow)); }
+  :root:not(.a11y-contrast) .admin-group a:hover { background: var(--scene-hover); color: var(--link); }
+  :root:not(.a11y-contrast) :is(.text-input, textarea.text-input, select) {
+    background: var(--scene-well); border-color: var(--border);
+  }
+  :root:not(.a11y-contrast) tbody tr:hover td { background: var(--scene-well); }
+
+  /* The announcement: a dark panel with the spark down its edge and its
+     label in mono, in the spark colour. */
+  :root:not(.a11y-contrast) :is(.notice, .banner:not(.banner-testing)) {
+    border: 0;
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    box-shadow: inset 3px 0 0 var(--scene-spark);
+    color: var(--scene-pale);
+  }
+  :root:not(.a11y-contrast) .notice-done { box-shadow: inset 3px 0 0 var(--done); }
+  :root:not(.a11y-contrast) .notice-important { animation: cy-pulse 4s ease-in-out infinite; }
+  :root:not(.a11y-contrast) .notice-label {
+    font-weight: 400; font-size: 0.8125rem;
+    color: var(--scene-spark);
+    text-shadow: 0 0 10px color-mix(in srgb, var(--scene-spark) 70%, transparent);
+  }
+  :root:not(.a11y-contrast) .notice-done .notice-label { color: var(--done); text-shadow: none; }
+}
+}
+
+@keyframes cy-pulse {
+  50% { box-shadow: inset 0 0 0 1px var(--scene-spark), inset 3px 0 0 var(--scene-spark), inset 0 0 22px color-mix(in srgb, var(--scene-spark) 18%, transparent); }
+}
+
+/* Phones: the glows shrink so they stay a light, not a wall of colour. */
+@media (max-width: 48rem) {
+  .scene .scene-4 { inline-size: 360px; block-size: 300px; right: -140px; }
+}

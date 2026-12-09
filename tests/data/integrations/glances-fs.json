@@ -1,0 +1,24 @@
+[
+ {
+  "device_name": "/dev/vda1",
+  "fs_type": "ext4",
+  "mnt_point": "/etc/resolv.conf",
+  "options": "rw,relatime,errors=remount-ro",
+  "size": 316742545408,
+  "used": 237904871424,
+  "free": 65533095936,
+  "percent": 78.4,
+  "key": "mnt_point"
+ },
+ {
+  "device_name": "/dev/sdb1",
+  "fs_type": "ext4",
+  "mnt_point": "/mnt/data",
+  "options": "rw,relatime,errors=remount-ro",
+  "size": 316742545408,
+  "used": 237904871424,
+  "free": 65533095936,
+  "percent": 78.4,
+  "key": "mnt_point"
+ }
+]

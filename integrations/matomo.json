@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "key": "matomo",
+  "name": "Matomo",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "post_field",
+    "name": "token_auth"
+  },
+  "reads": [
+    {
+      "path": "/index.php?module=API&method=MultiSites.getAll&period=day&date=today&format=JSON&filter_limit=-1",
+      "rows": "",
+      "only": [
+        "{idsite|present}"
+      ],
+      "summary": true,
+      "sums": {
+        "visits": "nb_visits",
+        "views": "nb_pageviews"
+      },
+      "lines": [
+        {
+          "main": [
+            "visits"
+          ],
+          "detail": [
+            "visits_label",
+            "views"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/index.php?module=API&method=MultiSites.getAll&period=day&date=today&format=JSON&filter_limit=-1",
+      "rows": "",
+      "only": [
+        "{idsite|present}"
+      ],
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{label|string}"
+          ],
+          "main": [
+            "site"
+          ],
+          "detail": [
+            "site_visits",
+            "evolution"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "visits": "{visits|count|grouped}",
+    "visits_label": "Visits today",
+    "views": "{views|count|grouped} page views",
+    "site": "{label}",
+    "site_visits": "{nb_visits|count|grouped} visits",
+    "evolution": "{visits_evolution} on yesterday"
+  },
+  "actions": []
+}

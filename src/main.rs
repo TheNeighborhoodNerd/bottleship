@@ -1,0 +1,749 @@
+use std::net::{Ipv4Addr, SocketAddr};
+use std::process::ExitCode;
+
+use bottleship::auth::{Auth, ResetOutcome, SecretKey, ServerReset};
+use bottleship::config::Config;
+use bottleship::web::{AppState, router};
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+
+const HELP: &str = "\
+Bottleship (the website in a bottle)
+
+Usage:
+  bottleship                              Start the server.
+  bottleship reset-two-factor <username>  Remove a locked-out person's two-factor and
+                                    log them out everywhere. Their password is
+                                    kept. Run this on the server itself, for
+                                    example: podman exec bottleship bottleship reset-two-factor sam
+  bottleship reset-password <username>    Give someone a new password that Bottleship makes,
+                                    for when nobody can sign in as an admin.
+                                    It is printed once and must be changed at
+                                    the next sign-in. Two-factor is kept. For
+                                    example: podman exec bottleship bottleship reset-password sam
+  bottleship unblock <address|all>        Let an address sign in, and join with an
+                                    invite, again after too many wrong tries
+                                    stopped it (everyone sharing it, admins
+                                    included). For example:
+                                    podman exec bottleship bottleship unblock all
+  bottleship unblock <username>           Let one account sign in again after many
+                                    wrong tries at it from several addresses.
+  bottleship theme reset                  Go back to the Default theme and remove the
+                                    admin's own CSS, for a theme that hides the
+                                    way to fix it. For example:
+                                    podman exec bottleship bottleship theme reset
+  bottleship plugin off <key>             Switch one plugin off (or every one, with
+                                    the word all), for a plugin whose CSS hides the
+                                    way to fix it. For example:
+                                    podman exec bottleship bottleship plugin off all
+  bottleship restore <file>               Restore a backup (stop Bottleship first). Asks
+                                    for the backup's passphrase. What was in
+                                    the data folder is kept aside. See
+                                    docs/BACKUPS.md for Podman. With Docker,
+                                    in the folder with compose.yaml:
+                                    docker compose stop bottleship
+                                    docker compose run --rm -v ./backups:/backups
+                                      bottleship restore /backups/bottleship-backup-….bottleship-backup
+  bottleship offline                      Take Bottleship off the internet: back to
+                                    home-network mode, where it answers only
+                                    devices at home. The way back if Caddy,
+                                    the domain or a certificate is broken.
+                                    For example: podman exec bottleship bottleship offline
+  bottleship healthcheck                  Ask the Bottleship running beside it whether it is
+                                    well (for Docker's health check). Prints ok.
+  bottleship version                      Show which version of Bottleship this is.
+  bottleship help                         Show this text.
+
+With Docker, use docker exec in place of podman exec in the examples above.
+
+Settings (environment variables):
+  BOTTLESHIP_DATA_DIR       Folder for the database and key file. Default: /data
+  BOTTLESHIP_PORT           Port to listen on. Default: 8585
+  BOTTLESHIP_BACKUP_DIR     Folder for scheduled backups. Default: backups in the
+                      data folder. Another disk is better: a backup on the
+                      same disk doesn't survive that disk dying.
+  BOTTLESHIP_BACKUP_PASSPHRASE  The passphrase for bottleship restore, instead of typing it.
+  BOTTLESHIP_HOME_NETWORKS  Extra address ranges that count as the home network,
+                      separated by commas (for example 2001:db8:1::/48).
+  BOTTLESHIP_LIBRARY_URL    Not used yet. Plugins come with Bottleship (Settings, Plugins,
+                      Library); Bottleship never contacts another server for them.
+  BOTTLESHIP_SECOND_STEP    required (the default): pages that hold keys or act on other
+                      machines need an admin signed in with two-factor. not-at-home:
+                      an admin signed in with a password alone may open them too,
+                      from the home network, while Bottleship is not online
+                      (ignored once online). Anyone at home who learns an admin's
+                      password can then use those pages. See docs/HARDENING.md.
+
+  Connecting to Caddy (see the Proxy page inside Bottleship):
+  BOTTLESHIP_CADDY_DIR      Folder Bottleship writes its Caddy file into. Mount it at the
+                      same path for Caddy. Default: /etc/caddy/bottleship
+  BOTTLESHIP_CADDYFILE      Your Caddyfile, which Bottleship only reads.
+                      Default: /etc/caddy/Caddyfile
+  BOTTLESHIP_CADDY_ADMIN    Caddy's admin address. Default: http://localhost:2019
+                      For a socket file: unix:/run/caddy/admin.sock
+  BOTTLESHIP_CADDY_UPSTREAM Where Caddy reaches Bottleship. Default: localhost:<port>
+  BOTTLESHIP_CADDY_ACCESS_LOG Where Caddy writes the access log for GeoMetrikks when it is on.
+                              Default: /var/log/caddy/bottleship-access.log
+";
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+
+    let result = match arguments.as_slice() {
+        [] => serve().await,
+        ["reset-two-factor", username] => reset_two_factor(username).await,
+        ["reset-password", username] => reset_password(username).await,
+        ["unblock", which] => unblock(which).await,
+        ["theme", "reset"] => theme_reset().await,
+        ["plugin", "off", which] => plugin_off(which).await,
+        ["offline"] => offline().await,
+        ["restore", file] => restore(file).await,
+        ["healthcheck"] => healthcheck().await,
+        ["version" | "--version" | "-V"] => {
+            println!("bottleship {}", bottleship::VERSION);
+            Ok(())
+        }
+        ["help" | "--help" | "-h"] => {
+            print!("{HELP}");
+            Ok(())
+        }
+        _ => {
+            eprint!("Bottleship did not understand that command.\n\n{HELP}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Bottleship could not do that: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Opens the database and key file the same way for every command.
+async fn open(config: &Config) -> Result<(bottleship::db::Db, Auth), Box<dyn std::error::Error>> {
+    let db = bottleship::db::open(config).await?;
+    let key = SecretKey::load_or_create(&config.data_dir)?;
+    let auth = Auth::new(db.clone(), key);
+    Ok((db, auth))
+}
+
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    bottleship::db::prepare_data_dir(&config.data_dir)?;
+    // Held while Bottleship runs, so `bottleship restore` can't run beside it.
+    let _in_use = bottleship::backup::restore::InUse::take(&config.data_dir).map_err(|_| {
+        "another Bottleship is already running on this data folder. Stop it first, or set BOTTLESHIP_DATA_DIR to another folder."
+    })?;
+
+    // Each time round is one start of Bottleship. It goes round again (without
+    // the process stopping) after a backup was staged on the first-run
+    // screen: the restore is put in place before the database opens.
+    loop {
+        if put_restore_in_place(&config.data_dir)? == Some(false) {
+            println!(
+                "Restored a backup without subdomain files. Upload any subdomains' HTML again."
+            );
+        }
+        let (db, auth) = open(&config).await?;
+        if let Err(error) = bottleship::backup::restore::log_restore(
+            &config.data_dir,
+            &auth,
+            bottleship::web::now(),
+        )
+        .await
+        {
+            eprintln!("Bottleship could not write the restore to the activity log: {error}");
+        }
+        let restart = run(&config, db.clone(), auth).await?;
+        // Finish pending writes before the container stops (or Bottleship starts again).
+        db.close().await;
+        if !restart {
+            println!("Bottleship stopped.");
+            return Ok(());
+        }
+        println!("Bottleship is starting again to put a restored backup in place.");
+    }
+}
+
+/// Puts a backup staged by the first-run screen in place. `Some(website
+/// files included)` if one was.
+fn put_restore_in_place(
+    data_dir: &std::path::Path,
+) -> Result<Option<bool>, Box<dyn std::error::Error>> {
+    let applied = bottleship::backup::restore::apply_staged(data_dir).map_err(|error| {
+        format!(
+            "a restored backup could not be put in place: {error}. Start Bottleship again to retry."
+        )
+    })?;
+    if applied.is_some() {
+        println!("A restored backup is in place.");
+    }
+    Ok(applied.map(|(website_files, _)| website_files))
+}
+
+/// Runs Bottleship until it is told to stop (`false`) or to start again for a
+/// restore (`true`).
+async fn run(
+    config: &Config,
+    db: bottleship::db::Db,
+    auth: Auth,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    // Widgets and checks may never ask Bottleship's own port or Caddy's admin port
+    // on this machine (any of its addresses), nor Caddy's admin where it
+    // answers as another container (#130).
+    let mut protected = vec![config.port];
+    if let bottleship::caddy::admin::AdminAddress::Tcp { host, port } = &config.caddy.admin {
+        protected.push(*port);
+        bottleship::fetch::protect_caddy_admin(host, *port);
+    }
+    bottleship::fetch::protect_ports(&protected);
+    bottleship::fetch::know_home_networks(&config.home_networks);
+    // #412: never silent. A line at every start, and the activity log when
+    // it changed since the last start.
+    let auth = auth.with_second_step_rule(config.second_step);
+    if config.second_step == bottleship::auth::SecondStepRule::NotAtHome {
+        println!(
+            "BOTTLESHIP_SECOND_STEP=not-at-home: an admin signed in with a password alone may open the pages that need two-factor, from the home network, while Bottleship is not online."
+        );
+    }
+    auth.note_second_step_rule(bottleship::web::now()).await?;
+    let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
+    let listener = TcpListener::bind(address).await.map_err(|error| {
+        format!(
+            "port {} can't be used ({error}). If another app already uses it, set BOTTLESHIP_PORT to a different number.",
+            config.port
+        )
+    })?;
+
+    println!(
+        "Bottleship is running on port {}. Data folder: {}",
+        config.port,
+        config.data_dir.display()
+    );
+
+    // Website files: anything a crash left half-written, and files no
+    // version uses, go before the first visitor arrives. Likewise a
+    // backup's work folder.
+    if let Err(error) = bottleship::sites::Sites::new(db.clone()).tidy_files().await {
+        eprintln!("Bottleship could not tidy its subdomain files: {error}");
+    }
+    // #464: every page can be HTML, so each site's own Home moves over as
+    // a page (nothing left to move after the first time).
+    match bottleship::sites::Sites::new(db.clone())
+        .move_own_homes_to_pages(bottleship::web::now())
+        .await
+    {
+        Ok(moved) if moved.is_empty() => {}
+        Ok(moved) => println!(
+            "Your own Home is a page now: {} moved, see Pages.",
+            moved.len()
+        ),
+        Err(error) => eprintln!("Bottleship could not move the own Home to a page: {error}"),
+    }
+    // #464: outside files are blocked unless allowed. Once, subdomains and
+    // pages are allowed the sites their live uploads already use (tried
+    // again at every start until it has run).
+    match bottleship::sites::Sites::new(db.clone())
+        .allow_what_uploads_use(bottleship::web::now())
+        .await
+    {
+        Ok(0) => {}
+        Ok(places) => println!(
+            "Outside files are now blocked unless allowed: {places} subdomains or pages keep the sites they already used."
+        ),
+        Err(error) => {
+            eprintln!("Bottleship could not check its uploads for outside files: {error}")
+        }
+    }
+    if let Err(error) = bottleship::backup::make::clear_work(&config.data_dir) {
+        eprintln!("Bottleship could not tidy its backup work folder: {error}");
+    }
+    // Step 29: widget tiles from before app connections move onto them (their
+    // keys sealed again for the connection). Tried again at every start.
+    match bottleship::connections::Connections::new(db.clone(), auth.widget_sealer())
+        .move_old_tiles(bottleship::web::now())
+        .await
+    {
+        Ok(0) => {}
+        Ok(moved) => println!("Moved {moved} app widget tiles onto app connections."),
+        Err(error) => {
+            eprintln!("Bottleship could not move widget tiles onto app connections: {error}")
+        }
+    }
+
+    // Integrations that moved into the library stay for installs using them.
+    match auth.keep_moved_integrations(bottleship::web::now()).await {
+        Ok(kept) if kept.is_empty() => {}
+        Ok(kept) => println!(
+            "Moved to the plugin library and kept installed for you: {}.",
+            kept.join(", ")
+        ),
+        Err(error) => eprintln!("Bottleship could not keep moved integrations: {error}"),
+    }
+
+    // App tiles' up/down lights: a simple check once a minute. App widgets:
+    // each app asked every 30 seconds, from the server. Scheduled backups:
+    // checked once a minute.
+    let dashboards = bottleship::dashboards::Dashboards::new(db.clone(), auth.widget_sealer());
+    let backups = bottleship::backup::Backups::new(
+        db.clone(),
+        auth.backup_sealer(),
+        config.backup_dir.clone(),
+    )
+    .sharing_hashing_limit(auth.hashing_gate());
+    // The country list ships in the image (#460); elsewhere, countries are
+    // unknown unless BOTTLESHIP_COUNTRIES names a copy.
+    let countries = std::env::var_os("BOTTLESHIP_COUNTRIES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| bottleship::visits::country::DEFAULT_PATH.into());
+    let visits = bottleship::visits::Visits::new().with_countries(&countries);
+    let caddy = bottleship::caddy::Caddy::new(db.clone(), config.caddy.clone());
+    // One events hub: delivered from here, listened to through the state.
+    let events = bottleship::events::Events::new(db.clone());
+    let updates = bottleship::updates::Updates::new(db.clone())
+        .with_home_networks(config.home_networks.clone().into());
+    let tasks = [
+        tokio::spawn(bottleship::auth::keep_tidy(auth.clone())),
+        tokio::spawn(bottleship::visits::keep_counting(
+            visits.clone(),
+            db.clone(),
+            auth.clone(),
+        )),
+        tokio::spawn(bottleship::updates::keep_checking(updates.clone())),
+        tokio::spawn(bottleship::announcements::keep_tidy(db.clone())),
+        // #461: the Home backdrops, fetched once a day.
+        tokio::spawn(bottleship::home::backdrops::keep_fresh(
+            db.clone(),
+            auth.widget_sealer(),
+        )),
+        // Step 40: real checks with history feed the tile lights too.
+        tokio::spawn(bottleship::uptime::keep_checking(db.clone(), caddy.clone())),
+        tokio::spawn(bottleship::widgets::keep_fetching(dashboards)),
+        // Step 44: the devices on the home network, from routers and controllers.
+        tokio::spawn(bottleship::network::keep_looking(
+            db.clone(),
+            auth.widget_sealer(),
+        )),
+        tokio::spawn(bottleship::backup::keep_backing_up(backups.clone())),
+        tokio::spawn(bottleship::caddy::edge::keep_writing(caddy.clone())),
+        tokio::spawn(bottleship::caddy::self_test::keep_testing(caddy.clone())),
+        tokio::spawn(bottleship::events::keep_delivering(events.clone())),
+        tokio::spawn(bottleship::alerts::checks::keep_checking(
+            db.clone(),
+            caddy.clone(),
+            backups.clone(),
+        )),
+        tokio::spawn(bottleship::codeplugins::keep_telling(
+            bottleship::codeplugins::CodePlugins::new(db.clone()),
+            events.clone(),
+        )),
+        // Step 44a: machines' daily summaries and tidying.
+        tokio::spawn(bottleship::machines::keep_tidy(db.clone())),
+        // Step 49b: widgets' numbers' daily summaries and tidying.
+        tokio::spawn(bottleship::history::keep_tidy(db.clone())),
+        tokio::spawn(bottleship::machines::watch_offline(db.clone())),
+        tokio::spawn(bottleship::api::keep_sending(
+            events.clone(),
+            db.clone(),
+            auth.git_sealer(),
+        )),
+    ];
+
+    // What was counted since the last minute is saved on the way out.
+    let counted = (visits.clone(), db.clone());
+    let state = AppState {
+        mail: bottleship::mail::Mail::new(
+            db.clone(),
+            auth.mail_sealer(),
+            std::sync::Arc::new(bottleship::mail::SmtpSender),
+        ),
+        jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
+        plex: bottleship::plex::Plex::new(db.clone(), auth.plex_sealer()),
+        oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
+        visits,
+        updates,
+        icons: bottleship::icons::Icons::new(db.clone()),
+        caddy: caddy.clone(),
+        events,
+        library: config
+            .library_url
+            .as_deref()
+            .map(bottleship::library::Library::new),
+        db,
+        auth,
+        home_networks: config.home_networks.clone().into(),
+        backups: backups.clone(),
+    };
+    // Alerts go out through the same mail service the pages use (step 38).
+    let alerting = tokio::spawn(bottleship::alerts::keep_alerting(
+        state.events.clone(),
+        state.db.clone(),
+        state.auth.git_sealer(),
+        state.mail.clone(),
+    ));
+    // #315: accounts whose time is up are locked, and warned beforehand.
+    let watching = tokio::spawn(bottleship::auth::keep_watching(
+        state.auth.clone(),
+        state.mail.clone(),
+    ));
+    // Step 43: Cloudflare records kept right (does nothing until set up).
+    let cloudflare = tokio::spawn(bottleship::cloudflare::keep_synced(
+        state.db.clone(),
+        state.auth.cloudflare_sealer(),
+    ));
+    let restart = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = std::sync::Arc::clone(&restart);
+    let stop = async move {
+        tokio::select! {
+            () = shutdown_signal() => {}
+            () = backups.restart_asked() => asked.store(true, std::sync::atomic::Ordering::SeqCst),
+        }
+    };
+    // Bottleship's own loop records each connection's real address (which the
+    // home-network check and the guessing limits rely on) and sets time
+    // limits.
+    let served = bottleship::web::serve(listener, router(state), stop).await;
+    for task in tasks {
+        task.abort();
+    }
+    alerting.abort();
+    watching.abort();
+    cloudflare.abort();
+    if let Err(error) = counted.0.flush(&counted.1, bottleship::web::now()).await {
+        eprintln!("Bottleship could not save its visitor counts: {error}");
+    }
+    if let Err(error) = caddy.write_edge_notes().await {
+        eprintln!("Bottleship could not save what it noticed at its edge: {error}");
+    }
+    served?;
+    Ok(restart.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// The lockout escape. It asks for no password, because anyone who can run
+/// commands on the server already controls Bottleship. That is exactly why it is a
+/// command here and not a web page.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the command line is the one place allowed to reset two-factor without proof"
+)]
+async fn reset_two_factor(username: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    let outcome = auth
+        .reset_second_step_from_server_shell(username, bottleship::web::now())
+        .await;
+    db.close().await;
+
+    match outcome? {
+        ResetOutcome::Reset => {
+            println!(
+                "Two-factor is now off for \"{username}\" and they are logged out everywhere. Their password still works. If Bottleship is online and they are an admin, they will be asked to set two-factor up again when they next log in."
+            );
+            Ok(())
+        }
+        ResetOutcome::NotSetUp => {
+            println!("\"{username}\" has no two-factor set up. Nothing was changed.");
+            Ok(())
+        }
+        ResetOutcome::NoSuchAccount => {
+            Err(format!("there is no account called \"{username}\". Nothing was changed.").into())
+        }
+    }
+}
+
+/// The way back in when nobody can sign in as an admin. Like the two-factor
+/// reset, it asks for no proof: whoever runs commands on the server already
+/// controls Bottleship.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the command line is the one place allowed to give a new password without proof"
+)]
+async fn reset_password(username: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    let outcome = auth
+        .reset_password_from_server_shell(username, bottleship::web::now())
+        .await;
+    db.close().await;
+
+    match outcome? {
+        ServerReset::Reset { temporary } => {
+            println!(
+                "\"{username}\" has a new password and is signed out everywhere:\n\n    {temporary}\n\nIt is shown only this once. They must choose their own when they sign in with it. Their two-factor is kept."
+            );
+            Ok(())
+        }
+        ServerReset::NoSuchAccount => {
+            Err(format!("there is no account called \"{username}\". Nothing was changed.").into())
+        }
+        ServerReset::External(service) => Err(format!(
+            "\"{username}\" signs in with {name}, so their password is changed in {name}, not Bottleship. Nothing was changed.",
+            name = service.name()
+        )
+        .into()),
+    }
+}
+
+async fn unblock(which: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let address = match which {
+        "all" => None,
+        text => match bottleship::auth::read_counted_address(text) {
+            Some(address) => Some(address),
+            // Not an address: a username whose account is blocked.
+            None => return unblock_name(text).await,
+        },
+    };
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let lifted = auth
+        .unblock_from_server_shell(address, bottleship::web::now())
+        .await;
+    db.close().await;
+    match lifted? {
+        0 => println!("Nothing was blocked. Nothing was changed."),
+        1 => println!("1 address can sign in again."),
+        many => println!("{many} addresses can sign in again."),
+    }
+    Ok(())
+}
+
+/// `bottleship unblock <username>`: lifts the guessing block on one account.
+async fn unblock_name(username: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let lifted = auth
+        .unblock_name_from_server_shell(username, bottleship::web::now())
+        .await;
+    db.close().await;
+    if lifted? {
+        println!("\"{username}\" can sign in again (wrong tries at that account are forgotten).");
+        Ok(())
+    } else {
+        Err(format!(
+            "\"{username}\" is neither an address (like 192.168.1.20) nor a username here, nor the word all."
+        )
+        .into())
+    }
+}
+
+/// `bottleship plugin off <key>` or `bottleship plugin off all`: switches
+/// plugins off from the server, for when one's CSS hides the buttons.
+async fn plugin_off(which: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    let key = (which != "all").then(|| which.to_string());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let switched = auth
+        .plugins_off_from_server(key, bottleship::web::now())
+        .await;
+    db.close().await;
+    match (switched?, which) {
+        (0, "all") => println!("No plugin was switched on. Nothing was changed."),
+        (0, key) => {
+            return Err(format!(
+                "No plugin \"{key}\" is switched on. See Settings → Plugins for their keys."
+            )
+            .into());
+        }
+        (1, _) => println!("1 plugin is switched off. Switch it on again on Settings → Plugins."),
+        (many, _) => {
+            println!("{many} plugins are switched off. Switch them on again on Settings → Plugins.")
+        }
+    }
+    Ok(())
+}
+
+/// `bottleship healthcheck`: asks the Bottleship running beside it (same
+/// container, `BOTTLESHIP_PORT`) for `/healthz`, and fails unless it answers
+/// "ok" within five seconds. For Docker's HEALTHCHECK: the image has no shell
+/// or curl (2026-11-12 build review: a comment said the container used
+/// `/healthz`; nothing did).
+async fn healthcheck() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let ask = async {
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", config.port)).await?;
+        let request = hyper::Request::get("/healthz")
+            .header(hyper::header::HOST, "localhost")
+            .body(http_body_util::Full::new(hyper::body::Bytes::new()))?;
+        let (status, body) = bottleship::fetch::exchange(stream, request, 64)
+            .await
+            .map_err(|_| "Bottleship didn't answer like a web server")?;
+        Ok::<_, Box<dyn std::error::Error>>((status, body))
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), ask).await {
+        Err(_) => Err("Bottleship didn't answer within 5 seconds.".into()),
+        Ok(Err(error)) => Err(format!("Bottleship isn't answering: {error}").into()),
+        Ok(Ok((200, _))) => {
+            println!("ok");
+            Ok(())
+        }
+        Ok(Ok((status, _))) => Err(format!("Bottleship answered {status}, not ok.").into()),
+    }
+}
+
+/// `bottleship offline`: back to home-network mode, from the server itself.
+async fn offline() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let changed = auth
+        .go_home_network_from_server_shell(bottleship::web::now())
+        .await;
+    db.close().await;
+    if changed? {
+        println!(
+            "Bottleship is back in home-network mode. It now answers only devices on the home network, at its local address (for example http://your-server:{}). Caddy is unchanged: visitors who reach Bottleship through it are told Bottleship is not online. To go online again, use the Proxy page.",
+            config.port
+        );
+    } else {
+        println!("Bottleship was already in home-network mode. Nothing was changed.");
+    }
+    Ok(())
+}
+
+async fn theme_reset() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let reset = auth
+        .reset_look_from_server_shell(bottleship::web::now())
+        .await;
+    db.close().await;
+    reset?;
+    println!("Bottleship is back to the Default theme, with no custom CSS.");
+    Ok(())
+}
+
+/// `bottleship restore <file>`: with Bottleship stopped, checks the backup and puts it
+/// in place. What was there is kept aside.
+async fn restore(file: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    bottleship::db::prepare_data_dir(&config.data_dir)?;
+    let backup =
+        std::fs::File::open(file).map_err(|error| format!("can't open {file}: {error}"))?;
+    // Find out now whether Bottleship is running, before asking for anything.
+    drop(bottleship::backup::restore::InUse::take(&config.data_dir)?);
+    // Room for it first (step 46): what is unpacked is never bigger than the
+    // locked file, so its size is enough to ask for.
+    let size = backup.metadata().map(|found| found.len()).unwrap_or(0);
+    bottleship::backup::check_room(&config.data_dir, size)?;
+    let passphrase = read_passphrase()?;
+    println!("Checking and restoring the backup. A big one takes a while…");
+    let data_dir = config.data_dir.clone();
+    let restored = tokio::task::spawn_blocking(move || {
+        bottleship::backup::restore::restore_now(
+            &data_dir,
+            std::io::BufReader::new(backup),
+            &passphrase,
+            bottleship::web::now(),
+        )
+    })
+    .await??;
+    let made = bottleship::backup::restore::stamp(restored.note.made_at);
+    println!(
+        "Restored the backup made {made} (UTC) by Bottleship {}. Start Bottleship again to use it.",
+        restored.note.bottleship_version
+    );
+    if !restored.note.website_files {
+        println!(
+            "This backup had no subdomain files: the ones already here were kept. A subdomain whose files are missing needs its HTML uploading again."
+        );
+    }
+    if let Some(old) = restored.kept_old {
+        println!(
+            "What was in the data folder before is in {}. Delete it once Bottleship works as expected.",
+            old.display()
+        );
+    }
+    Ok(())
+}
+
+/// The backup passphrase: from `BOTTLESHIP_BACKUP_PASSPHRASE`, or typed (hidden
+/// as it is typed, when there is a terminal).
+fn read_passphrase() -> Result<String, Box<dyn std::error::Error>> {
+    if let Ok(passphrase) = std::env::var("BOTTLESHIP_BACKUP_PASSPHRASE")
+        && !passphrase.is_empty()
+    {
+        return Ok(passphrase);
+    }
+    eprint!("Backup passphrase: ");
+    let hidden = hide_typing();
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    if let Some(shown_again) = hidden {
+        shown_again();
+        eprintln!();
+    }
+    read?;
+    let passphrase = line.trim_end_matches(['\r', '\n']).to_string();
+    if passphrase.is_empty() {
+        return Err(
+            "no passphrase was typed. Type it, or set BOTTLESHIP_BACKUP_PASSPHRASE.".into(),
+        );
+    }
+    Ok(passphrase)
+}
+
+/// Stops the terminal showing what is typed. Gives back what turns it on
+/// again, or `None` with no terminal.
+#[cfg(unix)]
+fn hide_typing() -> Option<impl FnOnce()> {
+    use rustix::termios::{LocalModes, OptionalActions, isatty, tcgetattr, tcsetattr};
+    let stdin = std::io::stdin();
+    if !isatty(&stdin) {
+        return None;
+    }
+    let before = tcgetattr(&stdin).ok()?;
+    let mut quiet = before.clone();
+    quiet.local_modes.remove(LocalModes::ECHO);
+    tcsetattr(&stdin, OptionalActions::Now, &quiet).ok()?;
+    Some(move || {
+        let _ = tcsetattr(std::io::stdin(), OptionalActions::Now, &before);
+    })
+}
+
+#[cfg(not(unix))]
+fn hide_typing() -> Option<fn()> {
+    None
+}
+
+/// Resolves on Ctrl+C or when the container runtime asks Bottleship to stop.
+/// Without this, `docker stop` would wait ten seconds and then kill it.
+async fn shutdown_signal() {
+    let mut terminate = signal(SignalKind::terminate()).ok();
+    let terminated = async {
+        match terminate.as_mut() {
+            Some(stream) => {
+                stream.recv().await;
+            }
+            None => std::future::pending().await,
+        }
+    };
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = terminated => {}
+    }
+}
