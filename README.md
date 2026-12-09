@@ -4,9 +4,13 @@
 
 # Bottleship: the website in a bottle
 
-A self-hosted dashboard, sign-in gate and page host for your home server, by
-[The Neighborhood Nerd](https://theneighborhoodnerd.net). It runs as one container, with
-[Ghostship](docs/GHOSTSHIP.md), its optional companion, on each other machine you want to watch.
+Bottleship is a self-hosted website host, dashboard, sign-in gate, uptime monitor and server
+watch in one program, by [The Neighborhood Nerd](https://theneighborhoodnerd.net). It does the
+work of several separate apps, and adds features you won't find in any of them. It is built to
+be easy to start with, and to keep up as your servers grow. It runs as one container, and
+[Ghostship](docs/GHOSTSHIP.md), its optional companion, reports on each of your other machines.
+
+**Website: [bottleship.tech](https://bottleship.tech)**
 
 > **Bottleship is in alpha.** Its security has not been independently reviewed. Don't use
 > it to protect anything yet.
@@ -22,10 +26,27 @@ A self-hosted dashboard, sign-in gate and page host for your home server, by
 
 ## Why Bottleship
 
-Bottleship is for beginner homelabbers.
+Bottleship is for every homelab, from your first server to a rack of them: powerful when you
+need it, simple when you don't.
 
-- **One place for the basics.** Your front page, your household's accounts and your
-  pages and subdomains, managed in the browser. Pick the parts you want.
+- **Several apps in one.** A dashboard like Homarr, Homepage or Organizr, uptime checks and a
+  status page like Uptime Kuma, invites like Wizarr, machine readings like Beszel, a sign-in
+  gate for your other apps, and a host for your own website. One set of accounts, one set of
+  settings, one backup. Turn on only the parts you want.
+- **Parts that work together.** Because it is one program, the pieces share what they know.
+  The sign-in gate uses the same people and groups as your dashboards. An invite can give
+  [access that ends](docs/MEMBERS.md#access-that-ends) after a set number of days. Each kind
+  of person gets their own [homepage](docs/HOMEPAGE.md).
+- **More than a dashboard.** Host pages and whole HTML sites on subdomains of their own, with
+  earlier versions kept, [publish from Git](docs/PUBLISHING.md), and keep small tables of your
+  own as [collections](docs/COLLECTIONS.md).
+- **Watches every machine.** [Ghostship](docs/GHOSTSHIP.md) brings each machine's readings,
+  containers and changes to the host, maps the devices on your [network](docs/NETWORK.md), and
+  can raise [intrusion alerts](docs/SURICATA.md) from Suricata.
+- **Easy to start, built to grow.** Set up in the browser with plain-language guides. When you
+  want more: [plugins](docs/PLUGINS.md), an [API](docs/API.md) with limited-power tokens,
+  Prometheus metrics, [LDAP](docs/LDAP.md), [OpenID Connect](docs/OTHER-LOGINS.md) and
+  [passkeys](docs/PASSKEYS.md).
 - **Careful on first start.** It starts in home-network mode, which refuses visits that
   look like they come from outside. This is a safety net, not a firewall: don't forward
   port 8585 to the internet or run it like this on a public server.
