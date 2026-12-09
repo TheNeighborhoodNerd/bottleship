@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "key": "synapse",
+  "name": "Matrix (Synapse)",
+  "version": "1.0.1",
+  "needs_key": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/_synapse/admin/v2/users?limit=1&guests=false",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{total|count|grouped}",
+    "total_label": "Accounts"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "PUT",
+      "path": "/_synapse/admin/v2/users/@{username}:{domain}",
+      "body": "{\"password\": \"{password}\", \"admin\": false, \"displayname\": \"{username}\"}",
+      "id": "name",
+      "id_starts": "@{username}:{domain}",
+      "absent": {
+        "field": "errcode",
+        "is": "M_NOT_FOUND"
+      }
+    },
+    "remove": {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/deactivate/{id}",
+      "body": "{\"erase\": false}",
+      "style": "lock"
+    }
+  }
+}

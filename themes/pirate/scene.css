@@ -1,0 +1,361 @@
+/* Pirate scene (step 26): a stormy sea at dusk, from the approved mockup
+
+   Layers (.scene .scene-1 to .scene-8, fixed behind the page):
+   1 sky and moon; ::before the foam line, ::after rhumb lines
+   2 clouds, drifting; ::before lantern glow, ::after bow spray (both rock
+     with the ship)
+   3 the galleon's hull, masts and lit stern windows, rocking
+   4 its sails, rocking with it
+   5 far wave, 6 middle wave, 7 near wave, each rolling
+   8 compass rose, turning: ::before brass ring, ::after the points
+
+   A mask clips an element's own ::before and ::after, so anything drawn in
+   a second colour hangs off an unmasked layer (1, 2 and 8).
+
+   Every colour is a variable, so each colour set recolours the whole sea
+   and sky. The pictures are shapes only (masks), filled with the variables.
+
+   Decided by Claude, 2026-11-21, because the mockup keeps the same
+   parchment and wood in every colour set: parchment cards and the wooden
+   top bar and menu get their own small palette (ink on parchment,
+   parchment on wood, all 4.5:1 or more, from each set's `scene` colours).
+   High contrast never uses it. */
+
+/* ---------- The layer ---------- */
+.scene {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+  --ship-w: clamp(9.5rem, 26vw, 25rem);
+  --ship-right: clamp(0.5rem, 10vw, 12rem);
+  --rose: clamp(9rem, 21vw, 18.75rem);
+}
+.scene > i { position: absolute; display: block; pointer-events: none; }
+.scene > i::before, .scene > i::after { content: ""; position: absolute; display: block; pointer-events: none; }
+
+/* 1: sky from storm clouds to the haze on the horizon, the moon, the sea. */
+.scene .scene-1 {
+  inset: 0;
+  background:
+    radial-gradient(circle 2.875rem at 84% 19%, var(--scene-moon) 0 96%, transparent 100%),
+    radial-gradient(circle 12rem at 84% 19%, color-mix(in srgb, var(--scene-moon) 60%, transparent) 0, color-mix(in srgb, var(--scene-halo) 22%, transparent) 35%, transparent 100%),
+    linear-gradient(180deg, var(--scene-sky-top) 0%, var(--scene-sky-high) 30%, var(--scene-sky-haze) 47%, var(--scene-sea-top) 49.5%, var(--scene-sea-deep) 100%);
+}
+/* Foam riding the middle wave's crest, rolling with it. */
+.scene .scene-1::before {
+  inset-inline-start: 0; inset-block-start: calc(57.5% - 1px); block-size: 50px; inline-size: calc(100% + 480px);
+  background: var(--scene-foam); opacity: 0.5;
+  -webkit-mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
+  mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
+  animation: pirate-roll-480 9s linear infinite reverse;
+  z-index: 1;
+}
+/* Rhumb lines fanning out from the compass rose, as on an old chart. */
+.scene .scene-1::after {
+  inset: 0; opacity: 0.22; background: var(--scene-brass);
+  -webkit-mask: url(/static/scenes/pirate-1-rhumbs.svg) left calc(1.25rem + var(--rose) * 0.5 - 170px) bottom calc(1.25rem + var(--rose) * 0.47 - 170px) / 3000px 2000px no-repeat;
+  mask: url(/static/scenes/pirate-1-rhumbs.svg) left calc(1.25rem + var(--rose) * 0.5 - 170px) bottom calc(1.25rem + var(--rose) * 0.47 - 170px) / 3000px 2000px no-repeat;
+}
+
+/* 2: low clouds, soft, drifting slowly. */
+.scene .scene-2 {
+  inset: 0;
+  background:
+    radial-gradient(ellipse 16rem 2.2rem at 76% 23%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%),
+    radial-gradient(ellipse 21rem 2.5rem at 26% 15%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%),
+    radial-gradient(ellipse 19rem 1.7rem at 53% 30%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%);
+  animation: pirate-drift 60s ease-in-out infinite alternate;
+}
+/* The ship's box, for the glow and spray that rock with it. */
+.scene .scene-2::before, .scene .scene-2::after,
+.scene .scene-3, .scene .scene-4 {
+  inline-size: var(--ship-w); aspect-ratio: 370 / 300;
+  inset-inline-end: var(--ship-right); inset-block-end: 49.5%;
+  transform-origin: 50% 88%;
+  animation: pirate-rock 6s ease-in-out infinite;
+}
+/* Lantern light: a warm glow round the lit stern windows, flickering. */
+.scene .scene-2::before {
+  background:
+    radial-gradient(circle 1.75rem at 9.5% 75%, color-mix(in srgb, var(--scene-lamp) 50%, transparent), transparent 100%),
+    radial-gradient(circle 1rem at 30% 89%, color-mix(in srgb, var(--scene-lamp) 30%, transparent), transparent 100%),
+    radial-gradient(circle 1rem at 54% 89%, color-mix(in srgb, var(--scene-lamp) 30%, transparent), transparent 100%);
+  animation: pirate-rock 6s ease-in-out infinite, pirate-lamp 3.5s ease-in-out infinite;
+  z-index: 1;
+}
+/* Spray thrown up at the bow. */
+.scene .scene-2::after {
+  background:
+    radial-gradient(circle 3px at 80% 95%, var(--scene-spray) 0 80%, transparent 100%),
+    radial-gradient(circle 2px at 83.5% 93%, var(--scene-spray) 0 80%, transparent 100%),
+    radial-gradient(circle 2.5px at 77.5% 98%, var(--scene-spray) 0 80%, transparent 100%),
+    radial-gradient(circle 1.6px at 86.5% 97%, var(--scene-spray) 0 80%, transparent 100%);
+  opacity: 0;
+  animation: pirate-spray 3.2s ease-out infinite;
+  z-index: 3;
+}
+
+/* 3: the hull, masts and flag, with the stern windows lit. */
+.scene .scene-3 {
+  background:
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 4.17% 75.5% / 2.7% 3.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 8.61% 75.5% / 2.7% 3.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 13.06% 75.5% / 2.7% 3.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 21.88% 89.76% / 2.43% 2.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 34.07% 89.76% / 2.43% 2.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 46.26% 89.76% / 2.43% 2.33% no-repeat,
+    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 58.45% 89.76% / 2.43% 2.33% no-repeat,
+    var(--scene-hull);
+  -webkit-mask: url(/static/scenes/pirate-1-hull.svg) 0 0 / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-hull.svg) 0 0 / 100% 100% no-repeat;
+}
+/* 4: the sails. */
+.scene .scene-4 {
+  background: var(--scene-sail);
+  -webkit-mask: url(/static/scenes/pirate-1-sails.svg) 0 0 / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-sails.svg) 0 0 / 100% 100% no-repeat;
+}
+
+/* 5 to 7: three wave layers, each a tiling crest that rolls sideways. Each
+   is one wave longer than the window and moves by exactly one wave, so the
+   roll never jumps. */
+.scene .scene-5, .scene .scene-6, .scene .scene-7 { inset-inline-start: 0; inset-block-end: 0; }
+.scene .scene-5 {
+  inset-block-start: 50%; inline-size: calc(100% + 360px); opacity: 0.9;
+  background: var(--scene-wave-far);
+  -webkit-mask: url(/static/scenes/pirate-1-wave-far.svg) 0 0 / 360px 40px repeat-x, linear-gradient(#000, #000) 0 39px / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-wave-far.svg) 0 0 / 360px 40px repeat-x, linear-gradient(#000, #000) 0 39px / 100% 100% no-repeat;
+  animation: pirate-roll-360 14s linear infinite;
+}
+.scene .scene-6 {
+  inset-block-start: 57.5%; inline-size: calc(100% + 480px);
+  background: var(--scene-wave-mid);
+  -webkit-mask: url(/static/scenes/pirate-1-wave-mid.svg) 0 0 / 480px 50px repeat-x, linear-gradient(#000, #000) 0 49px / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-wave-mid.svg) 0 0 / 480px 50px repeat-x, linear-gradient(#000, #000) 0 49px / 100% 100% no-repeat;
+  animation: pirate-roll-480 9s linear infinite reverse;
+}
+.scene .scene-7 {
+  inset-block-start: 67%; inline-size: calc(100% + 360px);
+  background: linear-gradient(180deg, var(--scene-wave-near), var(--scene-sea-deep));
+  -webkit-mask: url(/static/scenes/pirate-1-wave-near.svg) 0 0 / 360px 56px repeat-x, linear-gradient(#000, #000) 0 55px / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-wave-near.svg) 0 0 / 360px 56px repeat-x, linear-gradient(#000, #000) 0 55px / 100% 100% no-repeat;
+  animation: pirate-roll-360 14s linear infinite;
+}
+/* The foam (layer 1's ::before, z-index 1) and the lantern glow and spray
+   (layer 2's) sit over every wave: no layer makes its own stacking order. */
+
+/* 8: the compass rose, low on the left, turning very slowly. Brass ring
+   and corner points; main points split parchment and red down their
+   spines (a conic gradient behind the points' shape). */
+.scene .scene-8 {
+  inline-size: var(--rose); aspect-ratio: 320 / 340;
+  inset-inline-start: 1.25rem; inset-block-end: 1.25rem;
+  opacity: 0.85;
+  transform-origin: 50% 52.94%;
+  animation: pirate-turn 120s linear infinite;
+}
+.scene .scene-8::before, .scene .scene-8::after { inset: 0; }
+.scene .scene-8::before {
+  background: var(--scene-brass);
+  -webkit-mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100% no-repeat;
+}
+.scene .scene-8::after {
+  background: conic-gradient(from 0deg at 50% 52.94%, var(--scene-red) 0 90deg, var(--scene-paper) 90deg 180deg, var(--scene-red) 180deg 270deg, var(--scene-paper) 270deg 360deg);
+  -webkit-mask: url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100% no-repeat;
+  mask: url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100% no-repeat;
+}
+
+/* Phones: a smaller ship further right, the rose tucked into the corner. */
+@media (max-width: 48rem) {
+  .scene { --ship-right: 0.25rem; }
+  .scene .scene-8 { inset-inline-start: calc(var(--rose) * -0.25); inset-block-end: calc(var(--rose) * -0.2); }
+}
+
+@keyframes pirate-roll-360 { to { transform: translateX(-360px); } }
+@keyframes pirate-roll-480 { to { transform: translateX(-480px); } }
+@keyframes pirate-rock { 0%, 100% { transform: rotate(-1.6deg) translateY(0); } 50% { transform: rotate(1.4deg) translateY(6px); } }
+@keyframes pirate-spray { 0% { opacity: 0; translate: 0 0; } 15% { opacity: 0.9; } 100% { opacity: 0; translate: -30px -60px; } }
+@keyframes pirate-turn { to { transform: rotate(360deg); } }
+@keyframes pirate-lamp { 0%, 100% { opacity: 0.85; } 45% { opacity: 1; } 55% { opacity: 0.65; } }
+@keyframes pirate-drift { from { background-position: -3rem 0; } to { background-position: 3rem 0; } }
+
+/* ---------- Page parts ----------
+   Only without high contrast: the person's switch (.a11y-contrast), a
+   device asking for more contrast, or forced colours get the plain page. */
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+
+/* Type */
+:root:not(.a11y-contrast) body { font-size: 1.0625rem; line-height: 1.6; }
+:root:not(.a11y-contrast) h1, :root:not(.a11y-contrast) h2, :root:not(.a11y-contrast) .site-name { font-weight: 400; letter-spacing: 0.01em; }
+:root:not(.a11y-contrast) h1 { font-size: 2.5rem; line-height: 1.05; }
+:root:not(.a11y-contrast) h2 { font-size: 1.625rem; line-height: 1.15; }
+:root:not(.a11y-contrast) h3, :root:not(.a11y-contrast) .tagline, :root:not(.a11y-contrast) .home-tagline, :root:not(.a11y-contrast) .settings-group, :root:not(.a11y-contrast) th, :root:not(.a11y-contrast) .sidebar a:not(.icon-button), :root:not(.a11y-contrast) .settings-menu a, :root:not(.a11y-contrast) .notice-label, :root:not(.a11y-contrast) .tabs a {
+  font-family: "Bottleship IM Fell", var(--font-display);
+}
+:root:not(.a11y-contrast) h3 { font-size: 1rem; text-transform: none; letter-spacing: 0.02em; }
+:root:not(.a11y-contrast) th { font-size: 0.9375rem; text-transform: none; letter-spacing: 0.02em; }
+:root:not(.a11y-contrast) .settings-group { font-size: 0.9375rem; text-transform: none; letter-spacing: 0.02em; }
+
+/* Words straight on the sea and sky get a soft halo of the deepest sea, so
+   they read over the moon, the ship and the foam too. Words in boxes and
+   bars, which have their own ground, don't. */
+:root:not(.a11y-contrast) body { text-shadow: 0 0 2px var(--scene-shade), 0 0 6px var(--scene-shade), 0 0 12px var(--scene-shade); }
+:root:not(.a11y-contrast) body :is(.site-header, .sidebar, .settings-menu, .notice, .banner, .tile, .home-tile, .home-intro, .admin-group, .empty-state, .key, .recovery-codes, .config-text, table, dl, details, .text-input, select, textarea, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .sidebar-row, .bs-card, .message, .problem-list) { text-shadow: none; }
+
+/* ---------- Wood and parchment ---------- */
+/* Wood: the top bar and the menu. Parchment words on dark planks. */
+:root:not(.a11y-contrast) :is(.site-header, .sidebar, .settings-menu) {
+  --text: var(--scene-wood-text);
+  --muted: var(--scene-wood-muted);
+  --link: var(--scene-wood-text);
+  --button: var(--scene-paper);
+  --button-text: var(--scene-ink);
+  --surface: var(--scene-wood);
+  --background: var(--scene-wood-deep);
+  --border: var(--scene-brass);
+  --focus-outline: var(--scene-wood-text);
+  --layer-1: var(--scene-wood);
+  --layer-2: var(--scene-wood);
+  --layer-3: color-mix(in srgb, var(--scene-wood) 88%, var(--scene-wood-text));
+  --hairline: color-mix(in srgb, var(--scene-brass) 40%, transparent);
+  --accent: var(--scene-brass);
+  --accent-soft: color-mix(in srgb, var(--scene-brass) 20%, transparent);
+  --accent-glow: color-mix(in srgb, var(--scene-brass) 40%, transparent);
+  color: var(--text);
+}
+/* Parchment: the welcome, cards, forms, tables and tiles. Ink on paper. */
+:root:not(.a11y-contrast) :is(.home-intro, .empty-state, .card, main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
+  --text: var(--scene-ink);
+  --muted: var(--scene-ink-soft);
+  --link: var(--scene-ink-red);
+  --problem: var(--scene-paper-problem);
+  --done: var(--scene-paper-done);
+  --important: var(--scene-paper-important);
+  --background: var(--scene-paper);
+  --surface: var(--scene-paper-light);
+  --border: var(--scene-paper-border);
+  --button: var(--scene-red);
+  --button-text: var(--scene-paper-light);
+  --focus-outline: var(--scene-ink);
+  --layer-1: var(--scene-paper);
+  --layer-2: var(--scene-paper);
+  --layer-3: color-mix(in srgb, var(--scene-paper) 90%, var(--scene-ink));
+  --hairline: color-mix(in srgb, var(--scene-ink) 14%, transparent);
+  --accent: var(--scene-ink-red);
+  --accent-soft: color-mix(in srgb, var(--scene-ink-red) 18%, transparent);
+  --accent-glow: color-mix(in srgb, var(--scene-ink-red) 35%, transparent);
+  --edge-light: inset 0 0 0 transparent;
+  color: var(--text);
+  color-scheme: light;
+}
+/* Devices asking for more contrast get the high-contrast colours, not
+   these (the person's own switch is handled by :not(.a11y-contrast)). */
+:root:not(.a11y-contrast) @media (prefers-contrast: more), :root:not(.a11y-contrast) (forced-colors: active) {
+  :root :is(.site-header, .sidebar, .settings-menu, .home-intro, .empty-state, .card, main > form, main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
+    --text: inherit; color: inherit;
+  }
+:root:not(.a11y-contrast) }
+
+/* The top bar: dark planks, :root:not(.a11y-contrast) a brass edge and a rope along the bottom. */
+:root .site-header {
+  background: linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  border-block-end: 3px solid var(--scene-brass);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+:root:not(.a11y-contrast) .site-header::after {
+  content: ""; position: absolute; inset-inline: 0; inset-block-start: 100%; block-size: 8px;
+  pointer-events: none;
+  background: repeating-linear-gradient(-55deg, var(--scene-rope-mid) 0 4px, var(--scene-rope-dark) 4px 7px, var(--scene-rope-light) 7px 9px);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+:root:not(.a11y-contrast) .site-name { font-size: 1.75rem; line-height: 1; }
+:root:not(.a11y-contrast) .account-menu summary { border-radius: 3px; border: 0; background: var(--scene-paper); color: var(--scene-ink); box-shadow: inset 0 0 0 2px var(--scene-ink), 0 3px 0 var(--scene-rope-dark); font-family: var(--font-body); font-weight: 700; }
+:root:not(.a11y-contrast) .account-menu summary:hover { background: var(--scene-paper-light); }
+:root:not(.a11y-contrast) .account-menu ul { background: var(--scene-paper); border: 2px solid var(--scene-brass); border-radius: 3px; }
+
+/* The menu: dark wood with a brass edge; the current port is parchment. */
+:root:not(.a11y-contrast) .sidebar {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--scene-wood) 90%, transparent), color-mix(in srgb, var(--scene-wood-deep) 84%, transparent));
+  border-inline-end: 3px solid var(--scene-brass);
+  padding-block-start: calc(var(--s3) + 8px);
+}
+:root:not(.a11y-contrast) .sidebar a:not(.icon-button) { color: var(--text); font-size: 1.0625rem; border-radius: 3px; }
+:root:not(.a11y-contrast) .sidebar a:not(.icon-button):hover { background: color-mix(in srgb, var(--scene-brass) 16%, transparent); color: var(--scene-paper-light); }
+:root:not(.a11y-contrast) .sidebar a[aria-current], :root:not(.a11y-contrast) .sidebar a[aria-current]:hover { background: var(--scene-paper); color: var(--scene-ink); box-shadow: inset 0 0 0 2px var(--scene-brass); filter: none; }
+:root:not(.a11y-contrast) .side-items, :root:not(.a11y-contrast) .side-bottom { border-block-start-color: color-mix(in srgb, var(--scene-brass) 45%, transparent); }
+
+/* Settings menu: a wooden panel too, so its words never sit on the sea. */
+:root:not(.a11y-contrast) .settings-menu {
+  background: linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  border: 2px solid var(--scene-brass); border-radius: 3px; padding: var(--s2);
+}
+:root:not(.a11y-contrast) .settings-menu a { color: var(--text); font-size: 1rem; border-radius: 3px; }
+:root:not(.a11y-contrast) .settings-menu a[aria-current] { background: var(--scene-paper); color: var(--scene-ink); box-shadow: inset 0 0 0 2px var(--scene-brass); }
+
+/* Torn parchment: a warm, slightly darkened sheet with ragged edges (the
+   tears are a fixed size, so tall forms aren't torn deeper). */
+:root:not(.a11y-contrast) :is(.home-intro, .empty-state, .card, main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message) {
+  background:
+    radial-gradient(circle 2.2rem at 88% 22%, color-mix(in srgb, var(--scene-paper-edge) 55%, transparent), transparent 100%),
+    radial-gradient(ellipse 3rem 1.6rem at 14% 82%, color-mix(in srgb, var(--scene-paper-edge) 45%, transparent), transparent 100%),
+    radial-gradient(ellipse at 50% 50%, transparent 55%, color-mix(in srgb, var(--scene-paper-edge) 75%, transparent) 100%),
+    radial-gradient(ellipse at 30% 20%, var(--scene-paper-light) 0%, var(--scene-paper) 45%, var(--scene-paper-edge) 100%);
+  border: 0; border-radius: 0;
+  /* Scorched edges: a burnt brown rim fading into the sheet. */
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--scene-ink) 45%, transparent),
+    inset 0 0 14px 3px color-mix(in srgb, var(--scene-ink-soft) 55%, transparent);
+  clip-path: polygon(0 7px, 3% 0, 22% 4px, 40% 0, 61% 5px, 80% 0, 97% 3px, 100% 10px, calc(100% - 3px) 30%, 100% 58%, calc(100% - 4px) 82%, 100% calc(100% - 8px), 96% 100%, 74% calc(100% - 4px), 52% 100%, 30% calc(100% - 3px), 9% 100%, 0 calc(100% - 7px), 3px 70%, 0 44%, 4px 20%);
+}
+/* Focus rings move inside the torn edge, so they are never cut off. */
+:root:not(.a11y-contrast) :is(.tile, .home-tile):focus-visible { outline-offset: -7px; }
+:root:not(.a11y-contrast) .table-wrap { padding-block: 6px; }
+
+/* The welcome on Home: the big torn sheet, set a touch crooked. */
+:root:not(.a11y-contrast) .home-intro {
+  padding: 2.375rem 2.75rem 2.625rem; max-inline-size: 45rem;
+  /* A faded wax seal in the corner, as in the mockup. */
+  background:
+    radial-gradient(circle 2.5rem at 92% 84%, color-mix(in srgb, var(--scene-ink-red) 14%, transparent) 0 97%, transparent 100%),
+    radial-gradient(ellipse at 50% 50%, transparent 60%, color-mix(in srgb, var(--scene-paper-edge) 60%, transparent) 100%),
+    radial-gradient(ellipse at 30% 20%, var(--scene-paper-light) 0%, var(--scene-paper) 45%, var(--scene-paper-edge) 100%);
+  rotate: -0.4deg;
+}
+@media (max-width: 48rem) { :root:not(.a11y-contrast) .home-intro { padding: 1.75rem 1.5rem 2rem; } }
+:root:not(.a11y-contrast) .home-intro h1 { font-size: clamp(2.75rem, 7vw, 4.125rem); line-height: 1; color: var(--text); }
+:root:not(.a11y-contrast) .home-tagline { font-size: 1.3125rem; line-height: 1.4; color: var(--muted); }
+:root:not(.a11y-contrast) .home-welcome { max-inline-size: 58ch; }
+:root:not(.a11y-contrast) .home-tile { font-family: var(--font-display); font-size: 1.375rem; font-weight: 400; color: var(--text); transition: transform 0.2s; }
+:root:not(.a11y-contrast) .home-tile:hover { transform: rotate(-0.6deg) translateY(-2px); color: var(--text); }
+
+/* Notices: the ship's hold, deep and solid, with a brass rim. */
+:root:not(.a11y-contrast) :is(.notice, .banner) {
+  background: var(--surface);
+  border: 2px solid var(--scene-brass);
+  border-radius: 3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+:root:not(.a11y-contrast) .notice-label { font-family: var(--font-display); font-size: 1.25rem; color: var(--important); }
+
+/* Buttons: oxblood with a brass ring and a lip below; secondary ones are
+   parchment with an ink ring. */
+:root:not(.a11y-contrast) .button {
+  border: 0; border-radius: 3px;
+  background: var(--button); color: var(--button-text);
+  box-shadow: inset 0 0 0 2px var(--scene-brass), 0 3px 0 var(--scene-red-shade);
+  font-family: var(--font-body); font-weight: 700; font-size: 1.0625rem;
+}
+:root:not(.a11y-contrast) .button:hover { filter: brightness(1.12); transform: none; box-shadow: inset 0 0 0 2px var(--scene-brass), 0 3px 0 var(--scene-red-shade); }
+:root:not(.a11y-contrast) :is(.button-secondary, .button-danger) {
+  background: var(--scene-paper); color: var(--scene-ink);
+  box-shadow: inset 0 0 0 2px var(--scene-ink), 0 3px 0 var(--scene-rope-dark);
+}
+:root:not(.a11y-contrast) .button-danger { color: var(--scene-paper-problem); box-shadow: inset 0 0 0 2px var(--scene-paper-problem), 0 3px 0 var(--scene-rope-dark); }
+:root:not(.a11y-contrast) :is(.button-secondary, .button-danger):hover { background: var(--scene-paper-light); box-shadow: inset 0 0 0 2px var(--scene-ink), 0 3px 0 var(--scene-rope-dark); }
+:root:not(.a11y-contrast) .button:focus-visible { background: var(--focus); color: var(--focus-text); outline: 3px solid var(--focus-outline); outline-offset: 3px; }
+:root:not(.a11y-contrast) .text-input, :root:not(.a11y-contrast) select, :root:not(.a11y-contrast) textarea.text-input { border-radius: 3px; }
+
+/* Words on parchment never take the sea's halo, even in a link. */
+:root:not(.a11y-contrast) .home-intro a, :root:not(.a11y-contrast) .card a, :root:not(.a11y-contrast) .tile a { text-shadow: none; }
+
+}

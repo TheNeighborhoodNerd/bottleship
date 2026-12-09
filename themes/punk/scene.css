@@ -1,0 +1,452 @@
+/* Punk (step 26): a basement show, all made by hand. A painted block wall
+   covered in photocopied flyers, stickers and a sprayed stencil, lit by a
+   bare bulb that swings on its cord and flickers now and then. The top bar
+   is a torn paper strip with the name sprayed through a stencil, the menu
+   is label tape, the announcement a flyer with tear-off tabs, the welcome a
+   stapled zine page and the account button a "Hello, my name is" sticker.
+
+
+   Every colour is a variable, so each colour set repaints the scene. The
+   paper parts (flyers, zine, name tag) are light paper with dark ink in every
+   set: those pairs are the sets' own scene colours, checked for 4.5:1 when
+   the sets were made. High contrast puts every box back on --surface. */
+
+/* ---------- The layer: fixed behind the page, never in the way ---------- */
+.scene {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  overflow: hidden; isolation: isolate;
+  background: var(--scene-wall);
+}
+.scene > i { position: absolute; display: block; pointer-events: none; }
+.scene > i::before, .scene > i::after { content: ""; position: absolute; pointer-events: none; }
+
+/* 1: the painted block wall (staggered blocks, light from the top). */
+.scene .scene-1 {
+  inset: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--scene-mortar) 55%, transparent) 0 3px, transparent 3px) 0 0 / 120px 60px,
+    linear-gradient(color-mix(in srgb, var(--scene-mortar) 55%, transparent) 0 3px, transparent 3px) 0 0 / 120px 60px,
+    linear-gradient(90deg, color-mix(in srgb, var(--scene-mortar) 55%, transparent) 0 3px, transparent 3px) 60px 30px / 120px 60px,
+    radial-gradient(ellipse 120% 80% at 50% 0%, var(--scene-wall-lt), var(--scene-wall) 70%, var(--scene-wall-dk));
+}
+
+/* 2-4: wheatpasted photocopies, torn at the edges, one staple each. */
+.scene .scene-2, .scene .scene-3, .scene .scene-4 { inset: 0; }
+.scene .scene-2::before, .scene .scene-2::after,
+.scene .scene-3::before, .scene .scene-3::after,
+.scene .scene-4::before {
+  box-sizing: border-box; padding: 1.4rem 1.25rem 1.6rem; min-block-size: 12rem;
+  color: var(--scene-ink); white-space: pre; text-transform: uppercase;
+  font: 400 2.6rem/0.95 "Bottleship Anton", sans-serif;
+  background:
+    linear-gradient(var(--scene-staple), var(--scene-staple)) 50% 0.4rem / 1.1rem 0.2rem no-repeat,
+    var(--scene-paper);
+  filter: grayscale(1) contrast(1.4);
+  opacity: 0.24;
+  clip-path: polygon(0 1%, 7% 0.3%, 18% 0.2%, 27% 0.8%, 36% 0.2%, 46% 0.7%, 57% 0, 69% 0.2%, 80% 0.7%, 91% 0.2%, 99% 0, 99.7% 6%, 99.4% 20%, 99.9% 30%, 98.6% 40%, 98.9% 50%, 99.9% 61%, 99.2% 79%, 99.2% 94%, 100% 99%, 88% 99%, 76% 99.3%, 59% 99%, 46% 99.3%, 29% 99.8%, 17% 98.8%, 7% 99.9%, 1% 100%, 0.4% 95%, 1.3% 78%, 0.7% 63%, 0 48%, 1.3% 43%, 1.3% 30%, 0.1% 14%);
+}
+.scene .scene-2::before {
+  content: "Basement\A show"; inset-inline-start: 1.5vw; inset-block-start: 40vh; inline-size: 13rem;
+  transform: rotate(-6deg);
+}
+/* The small typed line of the basement show flyer. */
+.scene .scene-2::after {
+  content: "every 1st\A sunday"; inset-inline-start: 1.5vw; inset-block-end: -3rem; inline-size: 13rem;
+  text-transform: none; font: 400 2.1rem/1 "Bottleship Permanent Marker", cursive;
+  background:
+    linear-gradient(var(--scene-staple), var(--scene-staple)) 50% 0.4rem / 1.1rem 0.2rem no-repeat,
+    var(--scene-paper-white);
+  transform: rotate(-4deg);
+}
+.scene .scene-3::before {
+  content: "Own your\A servers"; inset-inline-end: 1.5vw; inset-block-start: 45vh; inline-size: 14.5rem;
+  padding-block-start: 6.5rem;
+  background:
+    linear-gradient(var(--scene-staple), var(--scene-staple)) 50% 0.4rem / 1.1rem 0.2rem no-repeat,
+    var(--scene-paper-grey);
+  transform: rotate(5deg);
+}
+/* A marker flyer low on the wall. */
+.scene .scene-3::after {
+  content: "fix it\A yourself"; inset-inline-start: 26vw; inset-block-end: -4rem; inline-size: 12.5rem;
+  text-transform: none; font: 400 2.1rem/1 "Bottleship Permanent Marker", cursive;
+  background:
+    linear-gradient(var(--scene-staple), var(--scene-staple)) 50% 0.4rem / 1.1rem 0.2rem no-repeat,
+    var(--scene-paper-white);
+  transform: rotate(6deg);
+}
+.scene .scene-4::before {
+  content: "No rent\A for your\A data"; inset-inline-end: 18vw; inset-block-end: -5rem; inline-size: 15rem;
+  transform: rotate(3deg);
+}
+/* A halftone patch photocopied on the "own your servers" flyer. */
+.scene .scene-4::after {
+  inset-inline-end: calc(1.5vw + 2rem); inset-block-start: calc(45vh + 1.4rem); inline-size: 10rem; block-size: 5rem;
+  background: radial-gradient(circle, var(--scene-ink) 2.2px, transparent 2.6px) 0 0 / 8px 8px;
+  -webkit-mask-image: radial-gradient(circle at 40% 50%, #000 30%, transparent 70%);
+  mask-image: radial-gradient(circle at 40% 50%, #000 30%, transparent 70%);
+  opacity: 0.12; transform: rotate(5deg);
+}
+
+/* 5: "do it yourself" sprayed through a stencil, with overspray and drips. */
+.scene .scene-5 { inset-inline-end: 1vw; inset-block-start: 24vh; transform: rotate(-6deg); }
+.scene .scene-5::before {
+  position: relative; display: block; white-space: pre; content: "Do it\A yourself";
+  font: 700 3.6rem/0.9 "Bottleship Stencil", sans-serif; text-transform: uppercase;
+  color: color-mix(in srgb, var(--scene-hot) 40%, transparent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--scene-hot) 40%, transparent), 0 0 18px color-mix(in srgb, var(--scene-hot) 20%, transparent);
+}
+:lang(de) .scene .scene-5::before { content: "Mach es\A selbst"; }
+.scene .scene-5::after {
+  inset-inline-start: 0; inset-block-start: 3.3rem; inline-size: 15rem; block-size: 4rem;
+  background:
+    linear-gradient(color-mix(in srgb, var(--scene-hot) 40%, transparent), color-mix(in srgb, var(--scene-hot) 40%, transparent)) 2.4rem 0 / 4px 2.9rem no-repeat,
+    linear-gradient(color-mix(in srgb, var(--scene-hot) 40%, transparent), color-mix(in srgb, var(--scene-hot) 40%, transparent)) 8.2rem 0 / 4px 1.6rem no-repeat,
+    linear-gradient(color-mix(in srgb, var(--scene-hot) 40%, transparent), color-mix(in srgb, var(--scene-hot) 40%, transparent)) 13.4rem 0 / 4px 3.8rem no-repeat;
+  transform-origin: top; animation: punk-drip 9s ease-in infinite;
+}
+
+/* 6: stickers slapped on the wall. */
+.scene .scene-6 { inset: 0; }
+.scene .scene-6::before, .scene .scene-6::after {
+  display: grid; place-items: center; text-align: center; white-space: pre;
+  font: 400 0.95rem/1 "Bottleship Anton", sans-serif; text-transform: uppercase; letter-spacing: 0.04em;
+  opacity: 0.55;
+}
+.scene .scene-6::before {
+  content: "No\A cloud"; inset-inline-end: 22vw; inset-block-start: 62vh; padding: 0.5rem 0.75rem;
+  background: var(--scene-paper-white); color: var(--scene-ink); border: 3px solid var(--scene-ink);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--scene-mortar) 60%, transparent); transform: rotate(-10deg);
+}
+.scene .scene-6::after {
+  content: "lan\A party"; inset-inline-end: 6vw; inset-block-start: 40vh; inline-size: 4.9rem; block-size: 4.9rem; border-radius: 50%;
+  background: var(--scene-hot); color: var(--scene-ink);
+  box-shadow: inset 0 0 0 4px var(--scene-ink), inset 0 0 0 6px var(--scene-hot); transform: rotate(-6deg);
+}
+
+/* 7: the bare bulb on its cord. It swings, its pool of light swings with
+   it, and now and then it flickers. */
+.scene .scene-7 {
+  z-index: 2; inset-inline-end: 14vw; inset-block-start: -5.5rem; inline-size: 60px; block-size: 330px;
+  transform-origin: 30px 0; animation: punk-swing 5.5s ease-in-out infinite alternate;
+  background:
+    linear-gradient(var(--scene-cord), var(--scene-cord)) 28.5px 0 / 3px 250px no-repeat,
+    repeating-linear-gradient(var(--scene-socket) 0 4.5px, var(--scene-cord) 4.5px 6px) 22px 246px / 16px 22px no-repeat;
+}
+.scene .scene-7::before {
+  inset-inline-start: 30px; inset-block-start: 300px; inline-size: 1500px; block-size: 1300px;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--scene-light) 17%, transparent), color-mix(in srgb, var(--scene-light) 6%, transparent) 45%, transparent 75%);
+  mix-blend-mode: screen; animation: punk-flicker 9s infinite;
+}
+[dir="rtl"] .scene .scene-7::before { transform: translate(50%, -50%); }
+.scene .scene-7::after {
+  inset-inline-start: 6px; inset-block-start: 266px; inline-size: 48px; block-size: 52px;
+  border-radius: 40% 40% 50% 50% / 30% 30% 70% 70%;
+  background:
+    radial-gradient(ellipse 30% 22% at 50% 45%, var(--scene-filament), transparent 70%),
+    radial-gradient(circle at 50% 55%, var(--scene-bulb) 55%, var(--scene-glow));
+  box-shadow: 0 0 10px var(--scene-bulb), 0 0 28px var(--scene-glow), 0 0 60px color-mix(in srgb, var(--scene-glow) 50%, transparent);
+  animation: punk-flicker 9s infinite;
+}
+
+/* 8: the dark corners away from the bulb, and photocopy grain. */
+.scene .scene-8 {
+  z-index: 1; inset: 0;
+  background: radial-gradient(ellipse 70% 80% at 80% 25%, transparent 35%, color-mix(in srgb, var(--scene-mortar) 55%, transparent));
+}
+.scene .scene-8::after {
+  inset: 0; background: url(/static/scenes/punk-1-grain.svg) 0 0 / 240px 240px;
+  opacity: 0.12; mix-blend-mode: overlay;
+}
+
+@keyframes punk-swing { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+@keyframes punk-flicker { 0%, 40%, 43%, 46%, 80%, 100% { opacity: 1; } 41%, 45% { opacity: 0.55; } 44% { opacity: 0.85; } }
+@keyframes punk-drip { 0% { transform: scaleY(0.4); } 60%, 100% { transform: scaleY(1); } }
+@keyframes punk-scan { 0% { transform: translateX(-140px); } 35%, 100% { transform: translateX(calc(100vw)); } }
+
+/* The flyers, stencil and stickers crowd a phone: only the wall and the
+   bulb stay (as in the mockup). The stencil needs the wide margin. */
+@media (max-width: 48rem) {
+  .scene .scene-2, .scene .scene-3, .scene .scene-4, .scene .scene-6 { display: none; }
+  .scene .scene-7 { inset-inline-end: 22vw; }
+}
+@media (max-width: 80rem) { .scene .scene-5 { display: none; } }
+
+/* ---------- Words straight on the wall get a soft halo of it ---------- */
+:root body {
+  text-shadow: 0 0 1px var(--background), 0 0 2px var(--background), 0 0 4px var(--background), 0 0 8px var(--background);
+}
+:root body :is(.site-header, .sidebar, .notice, .banner, .tile, .home-tile, .admin-group, .empty-state, .account-menu, .local-badge, .key, .recovery-codes, .config-text, table, dl, details, .text-input, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .settings-menu a[aria-current], .home-intro, .home-welcome) {
+  text-shadow: none;
+}
+
+/* ---------- Type ---------- */
+:root h1, :root h2 { font-family: var(--font-display); font-weight: 400; text-transform: uppercase; letter-spacing: 0.02em; }
+:root h1 { font-size: 2.25rem; line-height: 1.05; }
+:root h2 { font-size: 1.4rem; }
+:root h3 { font-family: "Bottleship Special Elite", monospace; font-weight: 400; letter-spacing: 0.06em; }
+
+/* ---------- The top bar: a torn strip of coloured paper ---------- */
+:root .site-header {
+  background: var(--button); color: var(--button-text);
+  border-block-end: 0; backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--scene-mortar) 35%, transparent);
+}
+:root .site-header::after {
+  content: ""; position: absolute; inset-inline: 0; inset-block-end: -12px; block-size: 14px;
+  background: var(--button); pointer-events: none;
+  clip-path: polygon(0 0, 100% 0, 100% 30%, 97% 80%, 93% 40%, 88% 100%, 83% 30%, 77% 70%, 71% 20%, 64% 90%, 58% 40%, 51% 75%, 45% 20%, 38% 100%, 31% 40%, 25% 85%, 18% 25%, 12% 70%, 6% 30%, 0 90%);
+}
+:root .site-header .icon-button, :root .site-header .brand { color: var(--button-text); }
+:root .site-header .icon-button:hover { background: color-mix(in srgb, var(--button-text) 14%, transparent); }
+:root .site-name {
+  font: 700 1.6rem/1 "Bottleship Stencil", var(--font-display), sans-serif;
+  text-transform: uppercase; letter-spacing: 0.04em;
+  text-shadow: 0 0 3px color-mix(in srgb, var(--button-text) 45%, transparent);
+}
+:root .tagline { color: var(--button-text); font: 400 0.95rem/1.2 "Bottleship Special Elite", monospace; }
+:root .local-badge { background: var(--button-text); color: var(--button); border-color: var(--button-text); border-radius: 0; }
+
+/* The account menu: a "Hello, my name is" sticker. */
+:root .account-menu summary {
+  flex-direction: column; justify-content: center; gap: 0;
+  min-inline-size: 6.5rem; min-block-size: 2.75rem; padding: 0; overflow: hidden;
+  border: 0; border-radius: 6px; background: var(--scene-paper-white); color: var(--scene-ink);
+  box-shadow: 0 0 0 2px var(--scene-ink), 3px 3px 0 var(--scene-ink); transform: rotate(2deg);
+}
+:root .account-menu summary::before {
+  content: "Hello \00b7  my name is"; align-self: stretch; padding: 0.2rem 0.5rem 0.15rem;
+  background: var(--scene-tag); color: var(--scene-tag-text);
+  font: 700 0.625rem/1 "Bottleship Archivo", sans-serif; text-transform: uppercase; letter-spacing: 0.1em; text-align: center;
+}
+:root:lang(de) .account-menu summary::before { content: "Hallo \00b7  ich hei\00df e"; }
+:root .account-menu summary .icon { display: none; }
+:root .account-menu summary .account-name { padding: 0.1rem 0.6rem 0.2rem; font: 400 1.15rem/1.1 "Bottleship Permanent Marker", cursive; }
+:root .account-menu summary:hover { background: var(--scene-paper-white); transform: rotate(-1deg) scale(1.04); }
+:root .account-menu[open] summary { transform: none; }
+@media (max-width: 48rem) {
+  /* The name is hidden on a phone: the sticker keeps its band and a face. */
+  :root .account-menu summary { min-inline-size: 4.5rem; }
+  :root .account-menu summary .icon:first-of-type { display: block; margin: 0.1rem auto 0.15rem; }
+}
+:root .account-menu ul {
+  border: 2px solid var(--text); border-radius: 0;
+  box-shadow: 5px 6px 0 color-mix(in srgb, var(--scene-mortar) 55%, transparent);
+}
+:root .account-menu li a, :root .menu-button { border-radius: 0; }
+
+/* ---------- The menu: label tape stuck on the wall ---------- */
+:root .sidebar { background: transparent; border-inline-end: 0; padding-block-start: var(--s5); }
+:root .sidebar ul { align-items: flex-start; gap: var(--s3); }
+:root .side-items, :root .side-bottom { border-block-start: 2px dashed color-mix(in srgb, var(--text) 30%, transparent); }
+:root .side-items, :root .side-bottom { align-self: stretch; }
+:root .sidebar a:not(.icon-button) {
+  max-inline-size: 100%; min-block-size: 2.75rem; padding: 0.5rem 1rem 0.5rem 0.75rem;
+  border-radius: 3px; color: var(--text); text-shadow: 0 -1px 0 var(--scene-mortar);
+  font: 700 0.875rem/1 "Bottleship Archivo", sans-serif; text-transform: uppercase; letter-spacing: 0.16em;
+  background: linear-gradient(180deg, var(--scene-wall-lt), var(--scene-wall) 45%, var(--scene-wall-dk) 55%, var(--scene-wall-lt));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 18%, transparent), inset 0 -1px 0 var(--scene-mortar), 2px 3px 0 color-mix(in srgb, var(--scene-mortar) 55%, transparent);
+  transform: rotate(-1.5deg); transition: transform 0.15s;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0 3px, #000 3px calc(100% - 3px), transparent 0);
+  mask-image: linear-gradient(90deg, transparent 0 3px, #000 3px calc(100% - 3px), transparent 0);
+}
+:root .sidebar li:nth-child(3n + 2) a:not(.icon-button) { transform: rotate(1deg); }
+:root .sidebar li:nth-child(3n) a:not(.icon-button) { transform: rotate(-0.5deg); }
+:root .sidebar li:nth-child(4n) a:not(.icon-button) { transform: rotate(1.5deg); }
+:root .sidebar a:not(.icon-button):hover { color: var(--text); background: linear-gradient(180deg, var(--scene-wall-lt), var(--scene-wall) 45%, var(--scene-wall-dk) 55%, var(--scene-wall-lt)); transform: rotate(0) translateX(4px); }
+:root .sidebar a[aria-current], :root .sidebar a[aria-current]:hover {
+  color: var(--button-text); filter: none; text-shadow: 0 1px 0 color-mix(in srgb, var(--scene-paper-white) 55%, transparent);
+  background: linear-gradient(180deg, var(--scene-hot-lt), var(--button) 45%, var(--button) 55%, var(--scene-hot-lt));
+}
+:root .sidebar a:not(.icon-button):focus-visible {
+  -webkit-mask-image: none; mask-image: none; background: var(--focus); color: var(--focus-text); text-shadow: none;
+  outline: 0.1875rem solid var(--focus-outline); box-shadow: 0 0 0 0.375rem var(--focus);
+}
+/* Focus stays visible on every reshaped part. */
+:root .account-menu summary:focus-visible { box-shadow: 0 0 0 0.1875rem var(--focus-outline), 0 0 0 0.5rem var(--focus); }
+:root .home-tile:focus-visible { background: var(--focus); color: var(--focus-text); }
+@media (max-width: 48rem) {
+  /* The drawer slides over the page, so it needs the wall behind it. */
+  :root .sidebar, :root .is-folded .sidebar { background: var(--scene-wall); }
+}
+
+/* ---------- Buttons: hand-cut card with a hard shadow ---------- */
+:root .button {
+  border: 3px solid var(--button-text); border-radius: 0;
+  font-family: var(--font-display); font-weight: 400; text-transform: uppercase; letter-spacing: 0.03em;
+  box-shadow: 4px 4px 0 var(--button-text); transform: rotate(-1deg);
+}
+:root .button:hover { filter: none; transform: rotate(0) translate(-1px, -1px); box-shadow: 5px 5px 0 var(--button-text); }
+:root .button:focus-visible { box-shadow: 0 0 0 0.375rem var(--focus); }
+:root .button-secondary, :root .button-danger { box-shadow: 3px 3px 0 color-mix(in srgb, var(--scene-mortar) 70%, transparent); }
+:root .site-header .button-secondary { border-color: var(--button-text); color: var(--button-text); }
+
+/* ---------- Boxes: black photocopies with a hard shadow ---------- */
+:root .card, :root .admin-group, :root .tile, :root .home-tile, :root .table-wrap, :root .empty-state, :root .notice, :root main > form, :root .settings-menu {
+  border-radius: 0;
+}
+:root .card, :root .admin-group, :root .tile, :root .home-tile, :root .table-wrap, :root .empty-state, :root .notice {
+  background: var(--surface);
+  box-shadow: 5px 6px 0 color-mix(in srgb, var(--scene-mortar) 55%, transparent);
+}
+:root .home-tile:nth-child(odd), :root .tile:nth-child(odd) { transform: rotate(-0.6deg); }
+:root .home-tile:nth-child(even), :root .tile:nth-child(even) { transform: rotate(0.5deg); }
+:root .home-tile:hover { transform: rotate(0) translateY(-2px); }
+:root .text-input { border-radius: 0; border-width: 2px; }
+:root .settings-menu a, :root .settings-menu a[aria-current] { border-radius: 0; }
+:root .settings-menu a[aria-current] { background: var(--button); color: var(--button-text); }
+
+/* ---------- Paper: the announcement flyer and the zine page ----------
+   Light paper, dark ink, in every set. High contrast (below) puts them back
+   on the set's own --surface. */
+:root .banner {
+  position: relative; max-inline-size: 36rem; margin-block-start: var(--s6);
+  padding: 1.25rem 1.5rem 0; border-inline-start: 0;
+  background: var(--scene-paper-white); color: var(--scene-ink);
+  font: 400 1.05rem/1.4 "Bottleship Special Elite", monospace;
+  box-shadow: 5px 7px 0 color-mix(in srgb, var(--scene-mortar) 50%, transparent); transform: rotate(-1.2deg);
+}
+:root .banner a { color: var(--scene-hot-dk); }
+:root .banner-label {
+  display: inline-block; margin-inline-end: 0.25rem; padding: 0 0.4rem;
+  background: var(--scene-hot); color: var(--scene-ink);
+  font: 400 1.5rem/1.15 "Bottleship Anton", sans-serif; text-transform: uppercase;
+}
+:root .banner-warning .banner-label { background: var(--scene-ink); color: var(--scene-paper-white); }
+:root .banner-until { color: var(--scene-ink-soft); }
+/* A strip of tape holding it up. */
+:root .banner::before {
+  content: ""; position: absolute; inset-inline-start: 40%; inset-block-start: -0.9rem; inline-size: 7rem; block-size: 1.75rem;
+  background: color-mix(in srgb, var(--scene-tape) 82%, transparent); transform: rotate(3deg); pointer-events: none;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--scene-mortar) 40%, transparent);
+  clip-path: polygon(2% 8%, 6% 0, 12% 6%, 96% 2%, 100% 40%, 97% 100%, 90% 94%, 4% 98%, 0 60%);
+}
+/* The tear-off tabs along the foot: eight, two already taken. */
+:root .banner::after {
+  content: ""; display: block; block-size: 4.5rem; margin: 0.9rem -1.5rem 0;
+  border-block-start: 2px dashed var(--scene-ink-soft);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 5.3%, color-mix(in srgb, var(--scene-ink-soft) 55%, transparent) 5.3% 5.6%, transparent 5.6% 6.9%, color-mix(in srgb, var(--scene-ink-soft) 55%, transparent) 6.9% 7.2%, transparent 7.2% 12.5%) 0 0.7rem / 100% 3.1rem no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 1px), var(--scene-ink-soft) calc(12.5% - 1px) 12.5%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0 25%, transparent 25% 37.5%, #000 37.5% 62.5%, transparent 62.5% 75%, #000 75%);
+  mask-image: linear-gradient(90deg, #000 0 25%, transparent 25% 37.5%, #000 37.5% 62.5%, transparent 62.5% 75%, #000 75%);
+}
+:root .banner-testing { transform: none; }
+:root .banner-testing::after { display: none; }
+
+/* Home: the site name, tagline and welcome are one stapled zine page,
+   photocopied, with a safety pin, a coffee ring and a sticker. */
+:root .home-intro {
+  position: relative; max-inline-size: 46rem; box-sizing: border-box;
+  padding: 2.75rem 2.75rem 2.5rem; gap: var(--s4);
+  background-color: var(--scene-paper); color: var(--scene-ink);
+  background-image:
+    linear-gradient(var(--scene-staple), var(--scene-staple)),
+    linear-gradient(var(--scene-staple), var(--scene-staple)),
+    url(/static/scenes/punk-3-pin.svg),
+    radial-gradient(circle at calc(100% - 6.5rem) calc(100% - 5.5rem), transparent 0 3.3rem, color-mix(in srgb, var(--scene-coffee) 16%, transparent) 3.3rem 3.6rem, color-mix(in srgb, var(--scene-coffee) 6%, transparent) 3.6rem 3.85rem, transparent 3.85rem),
+    radial-gradient(circle at 92% 10%, color-mix(in srgb, var(--scene-ink) 9%, transparent), transparent 30%),
+    linear-gradient(90deg, transparent 0 6%, color-mix(in srgb, var(--scene-ink) 5%, transparent) 6.5% 7%, transparent 7.5% 82%, color-mix(in srgb, var(--scene-ink) 7%, transparent) 83% 83.4%, transparent 84%);
+  background-size: 1.1rem 0.25rem, 1.1rem 0.25rem, 6.5rem 2.2rem, auto, auto, auto;
+  background-position: 22% 0.7rem, 74% 0.8rem, right -0.75rem top 0.75rem, 0 0, 0 0, 0 0;
+  background-repeat: no-repeat;
+  box-shadow: 7px 9px 0 color-mix(in srgb, var(--scene-mortar) 55%, transparent);
+  transform: rotate(-0.8deg); overflow: hidden;
+}
+:root .home-welcome { padding-inline-end: 5rem; font: 400 1.1rem/1.6 "Bottleship Special Elite", monospace; }
+:root .home-intro a { color: var(--scene-hot-dk); }
+/* The name: cut out of a poster and pasted on (one strip until the page
+   gives each letter its own span). */
+:root .home-intro h1 {
+  justify-self: start; margin: 0; padding: 0.3rem 0.7rem 0.4rem;
+  background: var(--scene-ink); color: var(--scene-hot-lt);
+  font: 700 clamp(2.25rem, 6vw, 3.6rem)/1 "Bottleship Stencil", var(--font-display), sans-serif;
+  text-transform: uppercase; letter-spacing: 0.03em;
+  box-shadow: 1px 2px 0 color-mix(in srgb, var(--scene-ink) 35%, transparent);
+  transform: rotate(-1.5deg);
+  clip-path: polygon(0 2%, 19% 0.5%, 46% 3.6%, 78% 4%, 94% 3.5%, 100% 0, 99.2% 31%, 99.6% 55%, 98.8% 82%, 100% 99%, 83% 99%, 60% 97%, 36% 96%, 7% 99%, 0.4% 100%, 0 89%, 0.8% 63%, 0.4% 25%);
+}
+/* The tagline: marker, with a scribbled line under it. */
+:root .home-tagline {
+  position: relative; justify-self: start; margin: 0; color: var(--scene-hot-dk); padding-block-end: 0.5rem;
+  font: 400 1.6rem/1.2 "Bottleship Permanent Marker", cursive; transform: rotate(-2deg);
+}
+:root .home-tagline::after {
+  content: ""; position: absolute; inset-inline: -0.4rem -0.6rem; inset-block-end: -0.3rem; block-size: 1rem;
+  background: currentColor;
+  -webkit-mask: url(/static/scenes/punk-2-scribble.svg) 0 0 / 100% 100% no-repeat;
+  mask: url(/static/scenes/punk-2-scribble.svg) 0 0 / 100% 100% no-repeat;
+}
+/* A "self hosted" sticker in the corner. */
+:root .home-intro::before {
+  content: "self\A hosted"; white-space: pre; position: absolute; inset-inline-end: 1.75rem; inset-block-end: 1.6rem;
+  display: grid; place-items: center; inline-size: 4.9rem; block-size: 4.9rem; border-radius: 50%; text-align: center;
+  background: var(--scene-hot); color: var(--scene-ink);
+  box-shadow: inset 0 0 0 4px var(--scene-ink), inset 0 0 0 6px var(--scene-hot);
+  font: 400 0.95rem/1 "Bottleship Anton", sans-serif; text-transform: uppercase; letter-spacing: 0.04em;
+  transform: rotate(-14deg); pointer-events: none;
+}
+:root:lang(de) .home-intro::before { content: "selbst\A gehostet"; font-size: 0.8rem; }
+/* Now and then the photocopier light sweeps across the page. */
+:root .home-intro::after {
+  content: ""; position: absolute; inset-block: -20%; inset-inline-start: 0; inline-size: 90px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--scene-paper-white) 55%, transparent) 50%, transparent);
+  mix-blend-mode: screen; filter: blur(4px); transform: translateX(-140px);
+  animation: punk-scan 11s ease-in-out infinite 1.5s;
+}
+@media (max-width: 48rem) {
+  :root .banner { transform: none; margin-inline: var(--s4); }
+  :root .home-intro { padding: 2.25rem 1.4rem 2rem; transform: none; }
+  :root .home-welcome { padding-inline-end: 0; }
+  :root .home-intro::before { display: none; }
+}
+
+/* ---------- The ransom-note name (Home) ----------
+   Each letter is a scrap cut from a different poster: its own paper, ink,
+   face, tilt and torn edge, as in the mockup. Six kinds, in turn. */
+:root .home-intro h1:has(.ransom) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.12rem;
+  background: none; padding: 0; clip-path: none; box-shadow: none; transform: rotate(-1deg);
+  text-transform: none; letter-spacing: 0;
+}
+:root .ransom { display: contents; }
+:root .ransom-gap { inline-size: 0.45em; }
+:root .ransom-letter {
+  display: inline-block; padding: 0.12rem 0.3rem 0.18rem; line-height: 1;
+  font-size: clamp(2rem, 5.2vw, 3.3rem);
+  box-shadow: 1px 2px 0 color-mix(in srgb, var(--scene-ink) 35%, transparent);
+  clip-path: polygon(0 2%, 22% 0.5%, 47% 3.6%, 78% 2%, 96% 0, 97.7% 14%, 98.7% 32%, 98.3% 55%, 97.5% 71%, 95% 82%, 100% 99%, 83% 99.4%, 60% 97%, 36% 96%, 7% 99%, 3.4% 100%, 0.2% 89%, 5.5% 74%, 5% 63%, 3.2% 45%, 3.6% 25%);
+}
+:root .ransom-letter:nth-child(6n+1) { background: var(--scene-paper-white); color: var(--scene-ink); font-family: "Bottleship Archivo", sans-serif; font-weight: 700; transform: rotate(-2.9deg); }
+:root .ransom-letter:nth-child(6n+2) { background: var(--scene-ink); color: var(--scene-hot-lt); font-family: "Bottleship Stencil", sans-serif; transform: rotate(-3.9deg) translateY(1px); font-size: clamp(2.3rem, 6vw, 3.8rem); }
+:root .ransom-letter:nth-child(6n+3) { background: var(--scene-hot-lt); color: var(--scene-ink); font-family: "Bottleship Anton", sans-serif; transform: rotate(3.5deg); }
+:root .ransom-letter:nth-child(6n+4) { background: var(--scene-paper-grey); color: var(--scene-ink); font-family: "Bottleship Special Elite", monospace; transform: rotate(1deg) translateY(-1px); font-size: clamp(2.2rem, 5.8vw, 3.6rem); }
+:root .ransom-letter:nth-child(6n+5) { background: var(--scene-paper); color: var(--scene-ink); font-family: "Bottleship Permanent Marker", cursive; transform: rotate(-5deg) translateY(-1px); }
+:root .ransom-letter:nth-child(6n) { background: var(--scene-paper-white); color: var(--scene-ink); font-family: "Bottleship Anton", sans-serif; transform: rotate(4.4deg); font-size: clamp(2.2rem, 5.8vw, 3.6rem); }
+html.a11y-contrast .ransom-letter { background: transparent; color: var(--text); transform: none; box-shadow: none; font-family: var(--font-body); }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root .ransom-letter { background: transparent; color: var(--text); transform: none; box-shadow: none; font-family: var(--font-body); }
+}
+
+/* ---------- High contrast: boxes back on the set's own colours ---------- */
+html.a11y-contrast :is(.banner, .home-intro, .account-menu summary) {
+  background: var(--surface); color: var(--text); transform: none; border: 2px solid var(--border);
+}
+html.a11y-contrast :is(.home-intro h1, .home-tagline, .banner-label, .banner-until, .home-intro a, .banner a) {
+  background: transparent; color: var(--text); transform: none;
+}
+html.a11y-contrast :is(.home-intro, .banner)::before,
+html.a11y-contrast :is(.home-intro, .banner, .site-header, .home-tagline)::after { display: none; }
+html.a11y-contrast .account-menu summary::before { background: transparent; color: var(--text); }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root :is(.banner, .home-intro, .account-menu summary) {
+    background: var(--surface); color: var(--text); transform: none; border: 2px solid var(--border);
+  }
+  :root :is(.home-intro h1, .home-tagline, .banner-label, .banner-until, .home-intro a, .banner a) {
+    background: transparent; color: var(--text); transform: none;
+  }
+  :root :is(.home-intro, .banner)::before,
+  :root :is(.home-intro, .banner, .site-header, .home-tagline)::after { display: none; }
+  :root .account-menu summary::before { background: transparent; color: var(--text); }
+}

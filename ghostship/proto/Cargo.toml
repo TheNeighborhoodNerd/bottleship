@@ -1,0 +1,40 @@
+[package]
+name = "ghostship-proto"
+version = "0.0.2"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+description = "The messages and secure channel Bottleship and Ghostship share, and the network rules they share (step 44)."
+
+[dependencies]
+# The Noise protocol (as in WireGuard) for the channel between Bottleship and Ghostship: pairing
+# with a code (NNpsk0), then both keys known (KK). Mature; RustCrypto primitives. Step 44a.
+snow = { version = "=0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+sha2 = { version = "=0.11.1", default-features = false }
+# Already in the tree through Bottleship's passwords: stretches the pairing code's secret into
+# the pre-shared key, so a captured first message can't be guessed offline quickly (#188).
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc"] }
+# Already in the tree through snow: the public half of a key Bottleship derives from its own
+# secret key (so a restored backup keeps its machines paired).
+curve25519-dalek = { version = "=4.1.3", default-features = false }
+# One base32 for authenticator secrets (RFC 4648), in place of three hand-written coders (#340).
+# Already in the tree; no default features, just alloc.
+data-encoding = { version = "=2.11.1", default-features = false, features = ["alloc"] }
+# Comparing a typed code in constant time, as Bottleship did before the shared core (#340).
+subtle = { version = "=2.6.1", default-features = false }
+# The six-digit codes themselves (RFC 6238), in place of our own HMAC truncation (#331).
+# Widely used; 6.0 shares our hmac, sha1 and sha2 versions and adds only constant_time_eq.
+# Only "alloc" (secrets of any length; adds the small base32 crate) and "zeroize" (its copy
+# of a secret is wiped, as ours is, #142): no QR codes, URLs,
+# serde or random secrets. The no-reuse rule and recovery codes stay ours.
+totp-rs = { version = "=6.0.0", default-features = false, features = ["alloc", "zeroize"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

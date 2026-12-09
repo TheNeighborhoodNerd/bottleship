@@ -1,0 +1,7 @@
+# Findings gitleaks reports that are not secrets. One line each, with why.
+# The cipher name "chacha20-poly1305" in the Beszel dissection (generic-api-key rule).
+ee3703bd52c5197b3e48752e111abace352275e0:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656
+# The same line after develop's history was rewritten (2026-11-29), under its new commit.
+0d02bbe6e4189f2624dcb3bc22d75d1225a4c004:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656
+# The same line again after the history was rewritten for publishing (2026-12-02), under its new commit.
+f04758f7949b5dab6848d88ee526f65391b12f2d:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656

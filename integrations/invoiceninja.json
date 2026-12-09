@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "key": "invoiceninja",
+  "name": "Invoice Ninja",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-API-TOKEN"
+  },
+  "headers": [
+    {
+      "name": "X-Requested-With",
+      "value": "XMLHttpRequest"
+    }
+  ],
+  "reads": [
+    {
+      "path": "/api/v1/charts/totals",
+      "post": "{\"start_date\": \"2000-01-01\", \"end_date\": \"2100-12-31\"}",
+      "rows": "",
+      "keyed": "currency_id",
+      "lines": [
+        {
+          "require": [
+            "{outstanding.code|string}"
+          ],
+          "main": [
+            "owed"
+          ],
+          "detail": [
+            "owed_label",
+            "count",
+            "paid"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "owed": "{outstanding.amount|money_in:outstanding.code}",
+    "owed_label": "Owed",
+    "count": "{outstanding.outstanding_count|not:0|count} unpaid",
+    "paid": "{revenue.paid_to_date|money_in:revenue.code} paid in all"
+  },
+  "actions": []
+}

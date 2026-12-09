@@ -1,0 +1,63 @@
+[package]
+name = "ghostship"
+version = "0.0.2"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+description = "Ghostship, the Bottleship agent: one per machine, no open port, signed requests only (step 44)."
+
+[dependencies]
+ghostship-proto = { version = "=0.0.2", path = "proto" }
+tokio = { version = "=1.54.1", default-features = false, features = ["fs", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+# The outgoing WebSocket to Bottleship (the same version axum uses there). TLS through rustls
+# with the system's certificate authorities, for a Bottleship behind Caddy's https.
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["logging", "std", "tls12", "ring"] }
+# The watcher (step 44f): when Bottleship stops answering, the chosen machine's Ghostship sends
+# the alerts Bottleship prepared for it, over HTTPS. All already in the tree (Bottleship uses
+# them); no new packages.
+hyper = { version = "=1.12.0", default-features = false, features = ["http1", "client"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = { version = "=0.1.5", default-features = false }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["logging", "tls12", "ring"] }
+rustls-native-certs = { version = "=0.8.5", default-features = false }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+# The Docker (and Podman, through its Docker-compatible API) client: the mature one. Only the
+# Unix socket is used. Step 44a lists containers; later parts add the allowed actions.
+bollard = { version = "=0.21.1", default-features = false, features = ["pipe"] }
+serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+qrcodegen = { version = "=1.8.0", default-features = false }
+# Reading Docker's and Podman's log times (RFC 3339, any offset). Already in the tree
+# (Bottleship uses it); no time-zone data needed here (step 44c).
+jiff = { version = "=0.2.43", default-features = false, features = ["std"] }
+# Quadlets (Podman containers run by systemd) are started, stopped and updated through systemd
+# over D-Bus, never the container API (step 44d). Mature (systemd and GNOME tools use it); 6.x
+# (zvariant merged in; 5.x is unmaintained). Ghostship only. The owner approved 2026-11-19.
+zbus = { version = "=6.2.1", default-features = false, features = ["tokio", "proxy"] }
+# HMAC-SHA256 for keyed hashes in Ghostship's inventory. The authenticator codes' HMAC-SHA1 is in
+# ghostship-proto's shared TOTP core (#340).
+hmac = { version = "=0.13.0", default-features = false }
+# The container map's file hashes (step 51): HMAC-SHA256 with a key only Ghostship holds, so
+# Bottleship sees a quadlet file change without anyone guessing its contents. Already in the
+# tree (ghostship-proto and Bottleship use it).
+sha2 = { version = "=0.11.1", default-features = false }
+# `net`: the kernel's IPv6 neighbour table over netlink (step 52, f151); no new packages.
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "net", "std"] }
+# Names for the devices a sweep finds (step 52, f150): reverse lookups (PTR) through the home's
+# resolver and one multicast DNS question. The mature Rust DNS library (Hickory DNS), used only to
+# write the questions and to read the answers, which are untrusted packets from the network
+# (names, compression, lengths and pointer loops are checked by it). Only the protocol part: no
+# resolver, no DNSSEC; "mdns" reads multicast DNS's class bits. Ghostship only.
+hickory-proto = { version = "=0.26.3", default-features = false, features = ["std", "mdns"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

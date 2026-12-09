@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "autistic-pride",
+  "name": "Autistic Pride",
+  "description": "The infinity sign, in gold, rainbow or red, for autistic and neurodivergent people. Calm on purpose: nothing moves, and two quiet colour sets go easy on the senses.",
+  "light": {
+    "text": "#f1eff4",
+    "muted": "#c7c5cf",
+    "background": "#1c1810",
+    "surface": "#29231a",
+    "border": "#777470",
+    "link": "#f0cd6b",
+    "focus": "#ffbf47",
+    "focus-outline": "#ffbf47",
+    "problem": "#ff8f86",
+    "done": "#6fdc9a",
+    "important": "#f0cd6b",
+    "button": "#f0cd6b",
+    "button-text": "#1c1810"
+  },
+  "font": "atkinson",
+  "corners": "round"
+}

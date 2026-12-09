@@ -1,0 +1,179 @@
+{
+  "sets": [
+    {
+      "key": "charcoal",
+      "name": "Charcoal flag",
+      "mode": "dark",
+      "colours": {
+        "text": "#fcfcfd",
+        "muted": "#d2d0d8",
+        "background": "#2e2e30",
+        "surface": "#39393c",
+        "border": "#868687",
+        "link": "#eede77",
+        "focus": "#ffbf47",
+        "focus-outline": "#ffbf47",
+        "problem": "#ff8f86",
+        "done": "#6fdc9a",
+        "important": "#eede77",
+        "button": "#eede77",
+        "button-text": "#2e2e30"
+      },
+      "scene": {
+        "one": "#cf7280",
+        "two": "#eede77",
+        "three": "#e8e8e8",
+        "four": "#7bc2e0",
+        "five": "#3bb07d",
+        "six": "#595959",
+        "soft-one": "#513d42",
+        "soft-two": "#585540",
+        "soft-three": "#575758",
+        "soft-four": "#3f4f57",
+        "soft-five": "#314b41",
+        "soft-six": "#373739"
+      },
+      "brightest": "#575758"
+    },
+    {
+      "key": "daylight",
+      "name": "Daylight",
+      "mode": "light",
+      "colours": {
+        "text": "#17161c",
+        "muted": "#46434f",
+        "background": "#dedede",
+        "surface": "#ebebeb",
+        "border": "#7c7c7c",
+        "link": "#7b2938",
+        "focus": "#ffbf47",
+        "focus-outline": "#0b0c0c",
+        "problem": "#b42318",
+        "done": "#176f39",
+        "important": "#7b2938",
+        "button": "#7b2938",
+        "button-text": "#ffffff"
+      },
+      "scene": {
+        "one": "#cf7280",
+        "two": "#eede77",
+        "three": "#e8e8e8",
+        "four": "#7bc2e0",
+        "five": "#3bb07d",
+        "six": "#595959",
+        "soft-one": "#d9bec2",
+        "soft-two": "#e3debf",
+        "soft-three": "#e1e1e1",
+        "soft-four": "#c0d6df",
+        "soft-five": "#add0c1",
+        "soft-six": "#b6b6b6"
+      },
+      "brightest": "#b6b6b6"
+    },
+    {
+      "key": "low-light",
+      "name": "Low light",
+      "mode": "dark",
+      "colours": {
+        "text": "#f1eff4",
+        "muted": "#c2bfca",
+        "background": "#1a1817",
+        "surface": "#242120",
+        "border": "#767474",
+        "link": "#e0c9a0",
+        "focus": "#ffbf47",
+        "focus-outline": "#ffbf47",
+        "problem": "#ff8f86",
+        "done": "#6fdc9a",
+        "important": "#e0c9a0",
+        "button": "#e0c9a0",
+        "button-text": "#1a1817"
+      },
+      "scene": {
+        "one": "#8a5a5f",
+        "two": "#9c9468",
+        "three": "#98958f",
+        "four": "#667f89",
+        "five": "#55806b",
+        "six": "#3a3836",
+        "soft-one": "#3c2c2d",
+        "soft-two": "#413d2f",
+        "soft-three": "#403d3b",
+        "soft-four": "#313739",
+        "soft-five": "#2c3730",
+        "soft-six": "#242220"
+      },
+      "brightest": "#403d3b"
+    },
+    {
+      "key": "evergreen",
+      "name": "Evergreen",
+      "mode": "dark",
+      "colours": {
+        "text": "#f1eff4",
+        "muted": "#c2bfca",
+        "background": "#12241c",
+        "surface": "#1b3128",
+        "border": "#717c77",
+        "link": "#8fe0b8",
+        "focus": "#ffbf47",
+        "focus-outline": "#ffbf47",
+        "problem": "#ff8f86",
+        "done": "#6fdc9a",
+        "important": "#8fe0b8",
+        "button": "#8fe0b8",
+        "button-text": "#12241c"
+      },
+      "scene": {
+        "one": "#cf7280",
+        "two": "#eede77",
+        "three": "#e8e8e8",
+        "four": "#7bc2e0",
+        "five": "#3bb07d",
+        "six": "#3b5a4c",
+        "soft-one": "#383430",
+        "soft-two": "#3e492e",
+        "soft-three": "#3d4b45",
+        "soft-four": "#274443",
+        "soft-five": "#1a402f",
+        "soft-six": "#1a2f26"
+      },
+      "brightest": "#3d4b45"
+    },
+    {
+      "key": "skyline",
+      "name": "Skyline",
+      "mode": "dark",
+      "colours": {
+        "text": "#f1eff4",
+        "muted": "#c2bfca",
+        "background": "#14222d",
+        "surface": "#1d2f3c",
+        "border": "#727a81",
+        "link": "#9bd6f0",
+        "focus": "#ffbf47",
+        "focus-outline": "#ffbf47",
+        "problem": "#ff8f86",
+        "done": "#6fdc9a",
+        "important": "#9bd6f0",
+        "button": "#9bd6f0",
+        "button-text": "#14222d"
+      },
+      "scene": {
+        "one": "#cf7280",
+        "two": "#eede77",
+        "three": "#e8e8e8",
+        "four": "#7bc2e0",
+        "five": "#3bb07d",
+        "six": "#3c5566",
+        "soft-one": "#39323e",
+        "soft-two": "#40483c",
+        "soft-three": "#3e4a52",
+        "soft-four": "#294251",
+        "soft-five": "#1c3e3d",
+        "soft-six": "#1c2c38"
+      },
+      "brightest": "#3e4a52"
+    }
+  ]
+}

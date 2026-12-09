@@ -1,0 +1,449 @@
+//! Settings → Notifications (step 38, `f65`): where alerts go, which ones each
+//! place gets, a test button, and the switch for asking a domain registry.
+
+use axum::response::Response;
+use maud::{Markup, html};
+
+use crate::alerts::{self, Destination};
+use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
+use crate::events::EventKind;
+use crate::web::clock::Moment;
+use crate::web::confirm::Confirmed;
+use crate::web::pages::common::{
+    ADMIN_ALERTS_PAGE, ADMIN_ALERTS_SAVE, answer, problem_for, redirect, server_error,
+};
+use crate::web::text::Text;
+use crate::web::ui::{
+    Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, grouped_checkboxes, hidden_field,
+    notice, page, problem_list, secondary_button, submit_button, text_field,
+};
+use crate::web::{Context, Posted, now};
+
+/// The alerts offered, in the order shown, and those ticked for a new place.
+const OFFERED: [EventKind; 31] = [
+    EventKind::ReportNew,
+    EventKind::CertExpiring,
+    EventKind::DomainExpiring,
+    EventKind::AdminSignIn,
+    EventKind::CoAdminAction,
+    EventKind::FailedSignIns,
+    EventKind::BackupFailed,
+    EventKind::BackupStale,
+    EventKind::AppDown,
+    EventKind::AppUp,
+    EventKind::EdgeWarning,
+    EventKind::MemberJoined,
+    EventKind::MemberExpired,
+    EventKind::MachineWarning,
+    EventKind::MachineCleared,
+    EventKind::UpdatePutBack,
+    EventKind::UpdateBroken,
+    EventKind::BottleshipDown,
+    EventKind::CloudflareProblem,
+    EventKind::CloudflareAddress,
+    EventKind::DeviceNew,
+    EventKind::DeviceChanged,
+    EventKind::DevicePortNew,
+    EventKind::DeviceGone,
+    EventKind::NumberAlert,
+    EventKind::NumberCleared,
+    EventKind::HeartbeatLate,
+    EventKind::HeartbeatBack,
+    EventKind::IntrusionAlert,
+    EventKind::SuricataStopped,
+    EventKind::SuricataBack,
+];
+const TICKED_FOR_NEW: [EventKind; 16] = [
+    // Someone asked the admins for something (#468).
+    EventKind::ReportNew,
+    EventKind::CertExpiring,
+    EventKind::DomainExpiring,
+    EventKind::AdminSignIn,
+    EventKind::CoAdminAction,
+    EventKind::FailedSignIns,
+    EventKind::BackupFailed,
+    EventKind::BackupStale,
+    EventKind::MachineWarning,
+    EventKind::UpdatePutBack,
+    EventKind::UpdateBroken,
+    // An admin who makes a rule wants to hear it (step 49c).
+    EventKind::NumberAlert,
+    EventKind::NumberCleared,
+    EventKind::HeartbeatLate,
+    // Step 50b: only alerts at or above the Security page's floor (high
+    // only by default), so ticked; Suricata coming back isn't.
+    EventKind::IntrusionAlert,
+    EventKind::SuricataStopped,
+];
+
+/// The kinds that belong to intrusion alerts: not offered while that
+/// feature is switched off (#301).
+const SECURITY_KINDS: [EventKind; 3] = [
+    EventKind::IntrusionAlert,
+    EventKind::SuricataStopped,
+    EventKind::SuricataBack,
+];
+
+/// The groups whose alerts only a machine's Ghostship sends.
+const GHOSTSHIP_GROUPS: [crate::events::EventGroup; 2] = [
+    crate::events::EventGroup::Machines,
+    crate::events::EventGroup::Intrusions,
+];
+
+/// Whether a kind is shown as a box now.
+fn offered_now(ui: &Ui, kind: &EventKind) -> bool {
+    ui.shell.features.security || !SECURITY_KINDS.contains(kind)
+}
+
+/// The hidden kinds that are ticked, kept as they are by hidden fields so
+/// saving the form while intrusion alerts are off does not drop them.
+fn kept_hidden(ui: &Ui, ticked: &[String]) -> Markup {
+    html! {
+        @for kind in SECURITY_KINDS.iter().filter(|kind| !offered_now(ui, kind)) {
+            @if ticked.iter().any(|key| key == kind.key()) {
+                (hidden_field("kind", kind.key()))
+            }
+        }
+    }
+}
+
+/// The offered kinds as boxes, in their groups (#201).
+fn boxes(ui: &Ui, ticked: &[String]) -> Vec<(String, Vec<Checkbox>)> {
+    crate::events::EventGroup::ALL
+        .into_iter()
+        .map(|group| {
+            let boxes = OFFERED
+                .iter()
+                .filter(|kind| kind.group() == group && offered_now(ui, kind))
+                .map(|kind| Checkbox {
+                    value: kind.key().to_string(),
+                    label: ui.t(super::admin_tokens::kind_words(*kind)).into_owned(),
+                    checked: ticked.iter().any(|key| key == kind.key()),
+                })
+                .collect();
+            let name = ui.t(super::admin_tokens::group_words(group)).into_owned();
+            // Chosen ahead is fine, but say they stay quiet until a machine
+            // with Ghostship is added (2026-11-28).
+            let mut heading = name;
+            if !ui.shell.machines && GHOSTSHIP_GROUPS.contains(&group) {
+                heading.extend([' ', '(']);
+                heading.push_str(&ui.t(Text::AlertsGroupNeedsGhostship));
+                heading.push(')');
+            }
+            (heading, boxes)
+        })
+        .collect()
+}
+
+fn ticked(answers: &crate::web::form::FormAnswers) -> Vec<EventKind> {
+    answers
+        .all("kind")
+        .filter_map(EventKind::from_key)
+        .filter(|kind| OFFERED.contains(kind))
+        .collect()
+}
+
+async fn render(
+    context: &Context,
+    problems: &[Problem],
+    typed: &str,
+    message: Option<(NoticeKind, Text)>,
+    owner: bool,
+) -> Response {
+    let saved = match context.state.db.read(alerts::list).await {
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        Ok(saved) => saved,
+    };
+    let domain_on = context
+        .state
+        .db
+        .read(|db| {
+            rusqlite::OptionalExtension::optional(db.query_row(
+                alerts::checks::SETTING_QUERY,
+                [alerts::checks::DOMAIN_CHECK_SETTING],
+                |row| row.get::<_, String>(0),
+            ))
+        })
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|value| value == "1");
+    let ui = Ui::current();
+    let new_ticks: Vec<String> = TICKED_FOR_NEW
+        .iter()
+        .map(|kind| kind.key().to_string())
+        .collect();
+    let main = html! {
+        (problem_list(&ui, problems))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::AlertsTitle), crate::web::ui::PageHead::lead(ui.t(Text::AlertsIntro)).more(ui.t(Text::AlertsIntroMore))))
+        @if let Some((kind, text)) = message {
+            (notice(&ui, kind, text))
+        }
+        @if saved.is_empty() {
+            (crate::web::ui::empty_state(&ui, Text::AlertsNone, Text::AlertsNoneHow, Some("#alerts-add")))
+        }
+        @for place in &saved {
+            (place_item(&ui, place, owner))
+        }
+        (crate::web::ui::section(&ui, "alerts-add", Text::AlertsAddHeading, None, html! {
+            form method="post" action=(ADMIN_ALERTS_SAVE) novalidate {
+                (hidden_field("do", "add"))
+                (text_field(&ui, &TextField {
+                    name: "address",
+                    label: Text::AlertsAddressLabel,
+                    hint: Some(Text::AlertsAddressHint),
+                    value: typed,
+                    problem: problem_for(problems, "address"),
+                    autocomplete: "off",
+                    input: InputKind::Code,
+                }))
+                (grouped_checkboxes(&ui, "kind-new", "kind", Text::AlertsKindsLegend, &boxes(&ui, &new_ticks), Text::NoGroupsToChoose))
+                (kept_hidden(&ui, &new_ticks))
+                (submit_button(&ui, Text::AlertsAddButton))
+            }
+        }))
+        (crate::web::ui::section(&ui, "alerts-domain", Text::AlertsDomainHeading, None, html! {
+            p { (ui.t(Text::AlertsDomainBody)) }
+            // What is set now, in words, before the button that changes it (#234).
+            p { strong { (ui.t(if domain_on { Text::AlertsDomainNowOn } else { Text::AlertsDomainNowOff })) } }
+            form method="post" action=(ADMIN_ALERTS_SAVE) {
+                (hidden_field("do", "domain"))
+                (hidden_field("on", if domain_on { "0" } else { "1" }))
+                (secondary_button(&ui, if domain_on { Text::AlertsDomainOff } else { Text::AlertsDomainOn }, None))
+            }
+        }))
+    };
+    page(&ui, Text::AlertsTitle, !problems.is_empty(), main)
+}
+
+/// One place alerts go. A Co-Admin may test it, never change or remove it
+/// (#126): unticking their own actions would blind the Admin.
+fn place_item(ui: &Ui, place: &alerts::Saved, owner: bool) -> Markup {
+    let id = place.id.to_string();
+    html! {
+        section.message {
+            h2 { (place.service) (' ') ("·") (' ') code { (place.shown) } }
+            @if let Some(at) = place.last_sent_at {
+                @let when = Moment::in_zone(at, &ui.time_zone);
+                p.hint {
+                    (ui.t(Text::AlertsLastWord)) (' ') time datetime=(when.machine) { (when.shown) }
+                    (' ') ("·") (' ')
+                    @match &place.last_problem {
+                        None => (ui.t(Text::AlertsDelivered)),
+                        Some(problem) => { (ui.t(Text::AlertsProblemWord)) (' ') code { (problem) } }
+                    }
+                }
+            }
+            @if owner {
+                form method="post" action=(ADMIN_ALERTS_SAVE) {
+                    (hidden_field("do", "kinds"))
+                    (hidden_field("id", &id))
+                    (grouped_checkboxes(ui, &["kind-", id.as_str()].concat(), "kind", Text::AlertsKindsLegend, &boxes(ui, &place.kinds), Text::NoGroupsToChoose))
+                    (kept_hidden(ui, &place.kinds))
+                    (submit_button(ui, Text::AlertsSaveKindsButton))
+                }
+            } @else {
+                p.hint { (ui.t(Text::AlertsOwnerOnlyHint)) }
+            }
+            div.message-actions {
+                form method="post" action=(ADMIN_ALERTS_SAVE) {
+                    (hidden_field("do", "test"))
+                    (hidden_field("id", &id))
+                    (secondary_button(ui, Text::AlertsTestButton, Some((Text::ForName, &place.shown))))
+                }
+                @if owner {
+                    form method="post" action=(ADMIN_ALERTS_SAVE) {
+                        (hidden_field("do", "remove"))
+                        (hidden_field("id", &id))
+                        (secondary_button(ui, Text::AlertsRemoveButton, Some((Text::ForName, &place.shown))))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `GET /admin/notifications`.
+/// Whether this admin is the Admin (the owner). Read the narrow way: a
+/// problem reading it counts as a Co-Admin.
+async fn is_owner(context: &Context, account: crate::auth::AccountId) -> bool {
+    matches!(
+        context
+            .state
+            .db
+            .read(move |db| crate::auth::co_admin_name(db, account))
+            .await,
+        Ok(None)
+    )
+}
+
+pub async fn show(who: AdminSession, context: Context) -> Response {
+    let message = match context.query.get("notice") {
+        Some("added") => Some((NoticeKind::Done, Text::AlertsAddedNotice)),
+        Some("saved") => Some((NoticeKind::Done, Text::AlertsSavedNotice)),
+        Some("removed") => Some((NoticeKind::Done, Text::AlertsRemovedNotice)),
+        Some("test_sent") => Some((NoticeKind::Done, Text::AlertsTestSentNotice)),
+        Some("test_failed") => Some((NoticeKind::Important, Text::AlertsTestFailedNotice)),
+        Some("owner_only") => Some((NoticeKind::Important, Text::AlertsOwnerOnlyNotice)),
+        _ => None,
+    };
+    let owner = is_owner(&context, who.account_id()).await;
+    render(&context, &[], "", message, owner).await
+}
+
+/// `POST /admin/notifications/save`: add, change kinds, test, remove, the
+/// domain switch. Two-step and "Confirm it's you"; changes are logged.
+/// Changing or removing a place is the Admin's alone, and the Admin is told
+/// of a Co-Admin's other changes (#126).
+pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let Posted { context, answers } = posted;
+    let admin = who.as_admin();
+    let (from, at) = (context.from, now());
+    let id: Option<i64> = answer(&answers, "id").parse().ok();
+    let action = answer(&answers, "do").to_string();
+    if action == "test" {
+        let Some(id) = id else {
+            return redirect(ADMIN_ALERTS_PAGE);
+        };
+        let sealer = context.state.auth.git_sealer();
+        let found = context
+            .state
+            .db
+            .read(move |db| alerts::opened(db, &sealer, id))
+            .await;
+        let Ok(Some(destination)) = found else {
+            return redirect(ADMIN_ALERTS_PAGE);
+        };
+        let problem =
+            alerts::send(&destination, &alerts::test_alert(), &context.state.mail, 1).await;
+        let ok = problem.is_none();
+        let _ = context
+            .state
+            .db
+            .call(move |db| alerts::note(db, id, problem.as_deref(), at))
+            .await;
+        return redirect(
+            &[
+                ADMIN_ALERTS_PAGE,
+                if ok {
+                    "?notice=test_sent"
+                } else {
+                    "?notice=test_failed"
+                },
+            ]
+            .concat(),
+        );
+    }
+    let mut destination = None;
+    let typed = answer(&answers, "address").trim().to_string();
+    if action == "add" {
+        destination = Destination::parse(&typed);
+        if destination.is_none() {
+            let problem = Problem {
+                field: "address",
+                text: Text::AlertsAddressProblem,
+            };
+            let owner = is_owner(&context, admin.account_id()).await;
+            return render(&context, &[problem], &typed, None, owner).await;
+        }
+    }
+    let kinds = ticked(&answers);
+    let on = answer(&answers, "on") == "1";
+    let sealer = context.state.auth.git_sealer();
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let co_admin = crate::auth::co_admin_name(&transaction, admin.account_id())?;
+            if co_admin.is_some() && matches!(action.as_str(), "kinds" | "remove") {
+                return Ok(Some(("owner_only", None)));
+            }
+            let (said, words) = match (action.as_str(), id, &destination) {
+                ("add", _, Some(destination)) => {
+                    let id = alerts::add(&transaction, destination, &kinds, at)?;
+                    let Ok(sealed) = sealer.seal(id, alerts::SEALED, &typed) else {
+                        return Ok(None);
+                    };
+                    alerts::set_sealed(&transaction, id, &sealed)?;
+                    ("added", destination.shown())
+                }
+                ("kinds", Some(id), _) => {
+                    if !alerts::set_kinds(&transaction, id, &kinds)? {
+                        return Ok(None);
+                    }
+                    ("saved", alerts::kinds_words(&kinds))
+                }
+                ("remove", Some(id), _) => match alerts::remove(&transaction, id)? {
+                    Some(shown) => ("removed", shown),
+                    None => return Ok(None),
+                },
+                ("domain", _, _) => {
+                    alerts::checks::set_domain_check(&transaction, on)?;
+                    ("saved", alerts::checks::domain_check_words(on))
+                }
+                _ => return Ok(None),
+            };
+            record_admin_change(
+                &transaction,
+                at,
+                &admin,
+                Event::SettingChanged,
+                alerts::LOG_SUBJECT,
+                Some(("", &words)),
+                from,
+            )?;
+            crate::auth::tell_admin(&transaction, admin.account_id(), at, |co_admin| {
+                alerts::co_admin_words(co_admin, &words)
+            })?;
+            transaction.commit()?;
+            // The watcher machine's copy follows (step 44f): a removed or
+            // unticked service is gone from it too.
+            // Saved already: a problem here is logged, not shown.
+            let watching = (|| -> rusqlite::Result<_> {
+                Ok(match crate::machines::watcher(db)? {
+                    Some(machine) => {
+                        let request = crate::machines::watch_request(db, &sealer, &machine, at)?;
+                        Some((machine, request))
+                    }
+                    None => None,
+                })
+            })()
+            .unwrap_or_else(|error| {
+                crate::web::log_problem(&crate::auth::AuthError::Sql(error));
+                None
+            });
+            Ok(Some((said, watching)))
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(None) => redirect(ADMIN_ALERTS_PAGE),
+        Ok(Some((said, watching))) => {
+            if let Some((machine, request)) = watching {
+                // Not connected now: it gets the new copy when it connects.
+                crate::machines::Hub::new(context.state.db.clone())
+                    .send(&machine, ghostship_proto::ToGhostship::Watch(request));
+            }
+            redirect(&[ADMIN_ALERTS_PAGE, "?notice=", said].concat())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ghostships_alerts_can_be_chosen() {
+        for kind in [
+            EventKind::MachineWarning,
+            EventKind::MachineCleared,
+            EventKind::UpdatePutBack,
+            EventKind::UpdateBroken,
+        ] {
+            assert!(OFFERED.contains(&kind), "{}", kind.key());
+        }
+        assert!(TICKED_FOR_NEW.iter().all(|kind| OFFERED.contains(kind)));
+    }
+}

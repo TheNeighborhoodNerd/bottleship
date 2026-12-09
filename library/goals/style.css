@@ -1,0 +1,4 @@
+/* The Goals plugin: a little room between goals. Colours come from the theme. */
+.bs-plugin-goals .bs-progress-item + .bs-progress-item {
+  margin-block-start: var(--s4, 1.5rem);
+}

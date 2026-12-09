@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "key": "paper",
+  "name": "Paper",
+  "description": "Warm paper colours and a very readable typeface. Lamplight colours on dark screens.",
+  "light": {
+    "text": "#2a231c",
+    "muted": "#5c4f42",
+    "background": "#f8f4ec",
+    "surface": "#eee6d7",
+    "border": "#857560",
+    "link": "#7a3a00",
+    "focus": "#ffbf47",
+    "focus-outline": "#2a231c",
+    "problem": "#9c1c1c",
+    "done": "#2b6331",
+    "important": "#7a4500",
+    "button": "#7a3a00",
+    "button-text": "#ffffff"
+  },
+  "dark": {
+    "text": "#efe6d6",
+    "muted": "#c7b9a4",
+    "background": "#1e1a15",
+    "surface": "#2a241d",
+    "border": "#8f8069",
+    "link": "#e9b27a",
+    "focus": "#ffbf47",
+    "focus-outline": "#efe6d6",
+    "problem": "#f19a8f",
+    "done": "#9fd3a0",
+    "important": "#e8bb6e",
+    "button": "#e9b27a",
+    "button-text": "#1e1a15"
+  },
+  "font": "atkinson",
+  "corners": "small"
+}

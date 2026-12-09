@@ -1,0 +1,84 @@
+{
+  "format": 1,
+  "key": "lidarr",
+  "name": "Lidarr",
+  "version": "1.1.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/calendar?start={time:-3600}&end={time:+2678400}&includeArtist=true",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{releaseDate|moment}",
+            "{title|string}"
+          ],
+          "main": [
+            "artist_album",
+            "album"
+          ],
+          "moment": "releaseDate"
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "views": {
+    "missing": [
+      {
+        "path": "/api/v1/wanted/missing?pageSize=50&includeArtist=true&sortKey=albums.releaseDate&sortDirection=descending",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "missing_album",
+              "missing_title"
+            ],
+            "moment": "releaseDate",
+            "look": "past"
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "queue": [
+      {
+        "path": "/api/v1/queue?pageSize=50&includeArtist=true&includeAlbum=true",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "queue_title"
+            ],
+            "detail": [
+              "queue_status",
+              "queue_left"
+            ]
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "artist_album": "{artist.artistName}: {title|string}",
+    "album": "{title|string}",
+    "missing_album": "{artist.artistName}: {title}",
+    "missing_title": "{title}",
+    "queue_title": "{title}",
+    "queue_status": "{status}",
+    "queue_left": "{sizeleft|size} left"
+  },
+  "actions": []
+}

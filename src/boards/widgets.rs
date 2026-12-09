@@ -1,0 +1,1332 @@
+//! What each kind of board item is (step s64, 64b): its name, its default
+//! size, its options, which integrations it reads and how often it
+//! refreshes. The picker, the option forms and the save check are all made
+//! from this one list, so they can't disagree.
+//!
+//! Options follow Homarr's for each widget (docs/plans/reference/
+//! 2026-11-21-homarr-2.14-dissection.md, section 3), stored as a JSON object
+//! with the same camelCase keys. Saving keeps only known keys, fills in
+//! defaults and checks every value ([`clean_options`]): nothing a page sends
+//! can put an unchecked value in the database.
+//!
+//! The six kinds from step 9 keep their keys (`app`, `link`, `note`,
+//! `clock`, `widget`, `machine`) so converted boards work unchanged.
+
+use serde_json::{Map, Value};
+
+/// What kind of value an option takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionKind {
+    /// On or off.
+    Switch { default: bool },
+    /// One line of text, at most `max` characters.
+    Text { default: &'static str, max: usize },
+    /// A whole number from `min` to `max`.
+    Number { default: i64, min: i64, max: i64 },
+    /// One of `choices`.
+    Select {
+        default: &'static str,
+        choices: &'static [&'static str],
+    },
+    /// Up to `max_items` lines, each at most `max_len` characters.
+    TextList { max_items: usize, max_len: usize },
+    /// An IANA time zone name, or "" for the site's.
+    TimeZone,
+    /// Up to `max_items` of the shared apps, by number (step 48, 64c).
+    Apps { max_items: usize },
+    /// Up to `max_items` plain links, each `Name | http(s)://address`.
+    Links { max_items: usize },
+    /// Up to `max_items` dates to count down to, each `Name | 2027-01-31`,
+    /// with a time (`2027-01-31 18:00`) and `| yearly` if wanted.
+    Events { max_items: usize },
+    /// Many lines of words, at most `max` characters.
+    LongText { max: usize },
+    /// Up to `max_items` app connections, by number, of the apps the kind
+    /// reads. Whether they exist is checked where the database is at hand
+    /// ([`super::reads::check_new`]).
+    Connections { max_items: usize },
+    /// One `http(s)://` address a frame may show, or "" for none yet.
+    FrameAddress,
+}
+
+/// One option of a kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionSpec {
+    /// The JSON key (Homarr's name for it).
+    pub key: &'static str,
+    /// What the option form calls it.
+    pub label: &'static str,
+    pub kind: OptionKind,
+}
+
+/// One kind of item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Definition {
+    pub kind: &'static str,
+    /// What the picker calls it, and one line on what it shows.
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Its size when first placed, in cells.
+    pub width: u16,
+    pub height: u16,
+    pub options: &'static [OptionSpec],
+    /// Integration keys (`integrations/<key>.json`) it can read. Empty: none.
+    pub integrations: &'static [&'static str],
+    /// Seconds between refreshes, or `None` for none (or a manual refresh).
+    pub refresh: Option<u32>,
+}
+
+const fn switch(key: &'static str, label: &'static str, default: bool) -> OptionSpec {
+    OptionSpec {
+        key,
+        label,
+        kind: OptionKind::Switch { default },
+    }
+}
+
+const fn select(
+    key: &'static str,
+    label: &'static str,
+    default: &'static str,
+    choices: &'static [&'static str],
+) -> OptionSpec {
+    OptionSpec {
+        key,
+        label,
+        kind: OptionKind::Select { default, choices },
+    }
+}
+
+const fn text(
+    key: &'static str,
+    label: &'static str,
+    default: &'static str,
+    max: usize,
+) -> OptionSpec {
+    OptionSpec {
+        key,
+        label,
+        kind: OptionKind::Text { default, max },
+    }
+}
+
+// The clock's time formats (H§3.1 clock), as shown to the admin.
+use super::faces::TIME_FORMATS;
+
+const CLOCK: &[OptionSpec] = &[
+    switch("customTitleToggle", "Show a title of its own", false),
+    text("customTitle", "Title", "", 64),
+    switch("useCustomTimezone", "Use another time zone", false),
+    OptionSpec {
+        key: "timezone",
+        label: "Time zone",
+        kind: OptionKind::TimeZone,
+    },
+    switch("showDate", "Show the date", true),
+    select("customTimeFormat", "Time format", "HH:mm", TIME_FORMATS),
+    OptionSpec {
+        key: "worldClockCities",
+        label: "Other time zones (one per line, up to 6)",
+        kind: OptionKind::TextList {
+            max_items: 6,
+            max_len: 64,
+        },
+    },
+];
+
+const APP: &[OptionSpec] = &[
+    select(
+        "openIn",
+        "Opens in",
+        "newTab",
+        &["currentTab", "newTab", "newWindow"],
+    ),
+    switch("showTitle", "Show the name", true),
+    select(
+        "descriptionDisplayMode",
+        "Description",
+        "hidden",
+        &["normal", "tooltip", "hidden"],
+    ),
+    select(
+        "layout",
+        "Layout",
+        "column",
+        &["column", "column-reverse", "row", "row-reverse"],
+    ),
+    switch("pingEnabled", "Show its status", true),
+];
+
+const LINK: &[OptionSpec] = &[
+    select(
+        "openIn",
+        "Opens in",
+        "newTab",
+        &["currentTab", "newTab", "newWindow"],
+    ),
+    switch("showTitle", "Show the name", true),
+];
+
+// Homarr's `showToolbar` is left out: the words are written on the settings
+// page, so there is no toolbar to show.
+const NOTE: &[OptionSpec] = &[
+    OptionSpec {
+        key: super::notes::CONTENT,
+        label: "Words",
+        kind: OptionKind::LongText {
+            max: crate::dashboards::MAX_NOTE_CHARS,
+        },
+    },
+    switch(
+        "allowReadOnlyCheck",
+        "Admins can tick task boxes while not editing",
+        true,
+    ),
+];
+
+// Homarr's, every permission off (H§3.1 iframe). What each one gives the
+// page is in `faces::frame`.
+const IFRAME: &[OptionSpec] = &[
+    OptionSpec {
+        key: "embedUrl",
+        label: "Address of the page to show",
+        kind: OptionKind::FrameAddress,
+    },
+    switch("allowScrolling", "It may scroll", true),
+    switch("allowFullScreen", "It may fill the screen", false),
+    switch(
+        "allowAutoPlay",
+        "It may play sound and video by itself",
+        false,
+    ),
+    switch("allowModals", "It may show pop-up questions", false),
+    switch("allowPayment", "It may ask for payments", false),
+    switch("allowMicrophone", "It may ask for the microphone", false),
+    switch("allowCamera", "It may ask for the camera", false),
+    switch("allowGeolocation", "It may ask where you are", false),
+];
+
+const BOOKMARKS: &[OptionSpec] = &[
+    text("title", "Title", "", 64),
+    select("layout", "Layout", "grid", &["grid", "column", "row"]),
+    switch("openNewTab", "Open in a new tab", true),
+    switch("hideHostname", "Hide the addresses", false),
+    OptionSpec {
+        key: "apps",
+        label: "Apps",
+        kind: OptionKind::Apps { max_items: 50 },
+    },
+    OptionSpec {
+        key: "links",
+        label: "Other links (one per line: Name | address)",
+        kind: OptionKind::Links { max_items: 30 },
+    },
+];
+
+const COUNTDOWN: &[OptionSpec] = &[
+    OptionSpec {
+        key: "events",
+        label: "Dates (one per line: Name | 2027-01-31 18:00 | yearly)",
+        kind: OptionKind::Events { max_items: 20 },
+    },
+    switch("showSeconds", "Show seconds", false),
+];
+
+const fn minutes(key: &'static str, label: &'static str, default: i64, max: i64) -> OptionSpec {
+    OptionSpec {
+        key,
+        label,
+        kind: OptionKind::Number {
+            default,
+            min: 1,
+            max,
+        },
+    }
+}
+
+const TIMER: &[OptionSpec] = &[
+    select("mode", "Kind", "pomodoro", &["timer", "pomodoro"]),
+    minutes("timerMinutes", "Timer: minutes", 10, 1440),
+    minutes("focusMinutes", "Pomodoro: focus minutes", 25, 240),
+    minutes("shortBreakMinutes", "Pomodoro: short break minutes", 5, 120),
+    minutes("longBreakMinutes", "Pomodoro: long break minutes", 15, 240),
+    minutes(
+        "sessionsBeforeLongBreak",
+        "Pomodoro: focus times before a long break",
+        4,
+        12,
+    ),
+    switch(
+        "autoStartBreaks",
+        "Pomodoro: start breaks by themselves",
+        false,
+    ),
+    switch(
+        "autoStartFocus",
+        "Pomodoro: start focus times by themselves",
+        false,
+    ),
+];
+
+const fn count(key: &'static str, label: &'static str, default: i64, max: i64) -> OptionSpec {
+    OptionSpec {
+        key,
+        label,
+        kind: OptionKind::Number {
+            default,
+            min: 1,
+            max,
+        },
+    }
+}
+
+const fn connections(label: &'static str, max_items: usize) -> OptionSpec {
+    OptionSpec {
+        key: super::reads::CONNECTIONS,
+        label,
+        kind: OptionKind::Connections { max_items },
+    }
+}
+
+// Units and the place are the weather connection's own (`40.7,-74.0,F`).
+const WEATHER: &[OptionSpec] = &[connections("Place", 1)];
+
+// Homarr's names, so its boards' choices come over (s65). The place is the
+// connection's, as for the weather.
+const AIR_QUALITY: &[OptionSpec] = &[
+    connections("Place", 1),
+    select(
+        "aqiStandard",
+        "Air quality index",
+        "auto",
+        &["auto", "european", "us"],
+    ),
+    switch("showUv", "Show the UV index", true),
+    switch("showPollutants", "Show the pollutants", true),
+    switch("showPollen", "Show the pollen", true),
+];
+
+const RSS: &[OptionSpec] = &[
+    connections("Feeds", 10),
+    count("maximumAmountPosts", "At most this many posts", 10, 60),
+    switch("hideFeedTitle", "Hide the feeds' names", false),
+];
+
+const CALENDAR: &[OptionSpec] = &[
+    connections("Apps and calendars", 10),
+    count("daysAhead", "Days ahead", 14, 31),
+    count("maximumEvents", "At most this many entries", 20, 100),
+    switch("showSource", "Show which app each is from", true),
+];
+
+const STREAMS: &[OptionSpec] = &[
+    connections("Media servers", 5),
+    count("maximum", "At most this many", 10, 50),
+    // Widget faces, part 2: the library's counts as big numbers above what
+    // is playing (a real Homarr board). Off, so boards don't change by
+    // themselves.
+    switch("showLibrary", "Show library counts", false),
+    // Widget faces, part 3: what is playing as a table (user, player,
+    // quality, progress). The list stays the default.
+    // Widget faces, part 4: each stream a card with its poster.
+    select("face", "Look", "list", &["list", "table", "rich"]),
+];
+
+const DOWNLOADS: &[OptionSpec] = &[
+    connections("Download apps", 5),
+    count(
+        "limitPerIntegration",
+        "At most this many from each app",
+        20,
+        50,
+    ),
+    switch("showCompleted", "Show finished ones", true),
+    // Widget faces, part 1: Bottleship's own option (not Homarr's), so an
+    // imported item has none and keeps the list.
+    select("face", "Look", "list", &["list", "table"]),
+];
+
+const MISSING: &[OptionSpec] = &[
+    connections("Apps", 10),
+    switch("showMissing", "Show what is missing", true),
+    switch("showQueued", "Show what is on its way", true),
+    select(
+        "pageSize",
+        "At most this many of each",
+        "10",
+        &["10", "20", "30", "50"],
+    ),
+];
+
+/// GeoMetrikks (2026-11-30; plan 2026-11-30-geometrikks.md).
+const VISITOR_MAP: &[OptionSpec] = &[
+    connections("GeoMetrikks", 3),
+    select("window", "Over the last", "day", &["day", "week", "month"]),
+    // A view keeps at most 60 lines, numbers included.
+    count("maximum", "At most this many countries", 10, 50),
+    // GeoMetrikks part 3: a world map above the countries' table.
+    select("face", "Look", "list", &["list", "table", "map"]),
+];
+
+const LATEST: &[OptionSpec] = &[
+    connections("Media servers", 5),
+    count("maximumAmountPosts", "At most this many", 10, 60),
+    switch("hideFeedTitle", "Hide the servers' names", false),
+    // Widget faces, part 4: each new item a card with its poster.
+    select("face", "Look", "list", &["list", "rich"]),
+];
+
+const DNS: &[OptionSpec] = &[connections("DNS blockers", 5)];
+const REQUESTS: &[OptionSpec] = &[connections("Request apps", 5)];
+const INDEXERS: &[OptionSpec] = &[connections("Indexer managers", 5)];
+
+const NONE: &[OptionSpec] = &[];
+
+/// Every kind there is, in the picker's order.
+pub const DEFINITIONS: &[Definition] = &[
+    Definition {
+        kind: "app",
+        name: "App",
+        description: "Opens one of your apps, with a green or red light for whether it answers.",
+        width: 1,
+        height: 1,
+        options: APP,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "link",
+        name: "Link",
+        description: "Opens any web address.",
+        width: 1,
+        height: 1,
+        options: LINK,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "note",
+        name: "Notebook",
+        description: "Words you write, with headings, lists and task boxes.",
+        width: 2,
+        height: 2,
+        options: NOTE,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "clock",
+        name: "Date and time",
+        description: "The time and date, ticking, here or in other time zones.",
+        width: 2,
+        height: 1,
+        options: CLOCK,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "bookmarks",
+        name: "Bookmarks",
+        description: "A set of links: your apps and any other addresses.",
+        width: 2,
+        height: 2,
+        options: BOOKMARKS,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "countdown",
+        name: "Countdowns",
+        description: "How long until the dates you choose, once or every year.",
+        // Taller than Homarr's 2 by 1, which can't show one date (checked live).
+        width: 2,
+        height: 2,
+        options: COUNTDOWN,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "timer",
+        name: "Timer",
+        description: "A countdown timer, or Pomodoro: focus times with breaks between.",
+        // Room for its buttons (Homarr's is 2 by 1).
+        width: 3,
+        height: 2,
+        options: TIMER,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "iframe",
+        name: "Frame",
+        description: "Another page, shown inside the board. Switch frames on in the board's settings first.",
+        width: 4,
+        height: 3,
+        options: IFRAME,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "weather",
+        name: "Weather",
+        description: "The weather now and today's high and low, for a place you connected.",
+        // Room for its lines (Homarr's is 2 by 1).
+        width: 3,
+        height: 2,
+        options: WEATHER,
+        integrations: &["weather"],
+        refresh: Some(600),
+    },
+    Definition {
+        kind: "airquality",
+        name: "Air quality",
+        description: "The air quality index, the UV index, pollutants and pollen, for a place you connected.",
+        // Room for its lines (Homarr's is 2 by 1).
+        width: 2,
+        height: 2,
+        options: AIR_QUALITY,
+        integrations: &["airquality"],
+        refresh: Some(900),
+    },
+    Definition {
+        kind: "visitormap",
+        name: "Visitor map",
+        description: "Where your visitors come from and how many, from GeoMetrikks: countries and counts, never addresses.",
+        width: 3,
+        height: 3,
+        options: VISITOR_MAP,
+        integrations: &["geometrikks"],
+        refresh: Some(300),
+    },
+    Definition {
+        kind: "rss",
+        name: "News feeds",
+        description: "The newest posts from the feeds you connected, together.",
+        width: 3,
+        height: 3,
+        options: RSS,
+        integrations: &["rss"],
+        refresh: Some(900),
+    },
+    Definition {
+        kind: "calendar",
+        name: "Calendar",
+        description: "What comes next, day by day: episodes, films, albums and your own calendar.",
+        width: 3,
+        height: 3,
+        options: CALENDAR,
+        integrations: &[
+            "bookshelf",
+            "lidarr",
+            "nextcloud-calendar",
+            "radarr",
+            "sonarr",
+            "sportarr",
+            "whisparr",
+            "whisparr3",
+        ],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "mediaserver",
+        name: "Streams",
+        description: "What is being watched or listened to now.",
+        width: 3,
+        height: 2,
+        options: STREAMS,
+        integrations: &["jellyfin", "plex", "tracearr"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "downloads",
+        name: "Downloads",
+        description: "What is being downloaded, and how far along each is.",
+        width: 4,
+        height: 3,
+        options: DOWNLOADS,
+        integrations: &["nzbget", "qbittorrent"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "mediamissing",
+        name: "Missing and queued media",
+        description: "What your apps still look for, and what is on its way.",
+        width: 3,
+        height: 3,
+        options: MISSING,
+        integrations: &["lidarr", "radarr", "sonarr"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "latest",
+        name: "Newest media",
+        description: "What was added to your media server last.",
+        width: 3,
+        height: 3,
+        options: LATEST,
+        integrations: &["jellyfin"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "dnshole",
+        name: "DNS blocking",
+        description: "How many look-ups were blocked.",
+        width: 3,
+        height: 2,
+        options: DNS,
+        integrations: &["pihole"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "requests",
+        name: "Media requests",
+        description: "How many requests are waiting, on their way and there.",
+        width: 3,
+        height: 2,
+        options: REQUESTS,
+        integrations: &["seerr"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "indexers",
+        name: "Indexers",
+        description: "How many indexers there are, and how many fail.",
+        width: 3,
+        height: 2,
+        options: INDEXERS,
+        integrations: &["prowlarr"],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "widget",
+        name: "App news",
+        description: "Live information from an app you connected.",
+        width: 2,
+        height: 2,
+        options: NONE,
+        integrations: &[
+            "audiobookshelf",
+            "bookshelf",
+            "grimoire",
+            "immich",
+            "invoiceninja",
+            "jellyfin",
+            "kapowarr",
+            "komga",
+            "lidarr",
+            "listenarr",
+            "logchef",
+            "nextcloud",
+            "nextcloud-info",
+            "nzbget",
+            "openwrt",
+            "peertube",
+            "pihole",
+            "plex",
+            "prowlarr",
+            "qbittorrent",
+            "radarr",
+            "rss",
+            "seerr",
+            "sonarr",
+            "sportarr",
+            "stash",
+            "synapse",
+            "tracearr",
+            "tuwunel",
+            "unifi",
+            "vaultwarden",
+            "weather",
+            "airquality",
+            "geometrikks",
+            "whisparr",
+            "whisparr3",
+        ],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "machine",
+        name: "Server health",
+        description: "A paired Ghostship machine's latest readings and warnings.",
+        width: 2,
+        height: 2,
+        options: NONE,
+        integrations: &[],
+        refresh: Some(30),
+    },
+];
+
+impl Definition {
+    /// Whether edit mode can add this kind by itself: everything about it is
+    /// in its options. Step 9's app, link, widget and machine items keep an
+    /// address, a key or a machine outside them, so until later parts move
+    /// those into options they are added on the admin page.
+    pub fn addable_on_the_board(&self) -> bool {
+        matches!(
+            self.kind,
+            "note"
+                | "clock"
+                | "bookmarks"
+                | "countdown"
+                | "timer"
+                | "iframe"
+                | "weather"
+                | "airquality"
+                | "visitormap"
+                | "rss"
+                | "calendar"
+                | "mediaserver"
+                | "downloads"
+                | "mediamissing"
+                | "latest"
+                | "dnshole"
+                | "requests"
+                | "indexers"
+        )
+    }
+}
+
+/// The definition of `kind`, if it is one.
+pub fn definition(kind: &str) -> Option<&'static Definition> {
+    DEFINITIONS
+        .iter()
+        .find(|definition| definition.kind == kind)
+}
+
+/// Whether an item of `kind` with these options shows pictures: its kind
+/// offers the rich face and the item chose it (widget faces, part 4).
+pub fn shows_pictures(kind: &str, options: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let offers = definition(kind).is_some_and(|definition| {
+        definition.options.iter().any(|spec| {
+            spec.key == "face"
+                && matches!(spec.kind, OptionKind::Select { choices, .. } if choices.contains(&"rich"))
+        })
+    });
+    offers && options.get("face").and_then(serde_json::Value::as_str) == Some("rich")
+}
+
+/// Why an option was refused. Carries the option's label, for the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OptionRefused {
+    /// Not the right kind of value (text for a switch, a fraction, …).
+    WrongType {
+        label: &'static str,
+    },
+    TooLong {
+        label: &'static str,
+        max: usize,
+    },
+    OutOfRange {
+        label: &'static str,
+        min: i64,
+        max: i64,
+    },
+    NotAChoice {
+        label: &'static str,
+    },
+    TooMany {
+        label: &'static str,
+        max: usize,
+    },
+    UnknownTimeZone {
+        label: &'static str,
+    },
+    /// A link that isn't `Name | http(s)://address`.
+    NotALink {
+        label: &'static str,
+    },
+    /// A date line that isn't `Name | date`, `Name | date time`, either with
+    /// `| yearly`.
+    NotADate {
+        label: &'static str,
+    },
+    /// Not an `http(s)://` address a frame can show.
+    NotAFrameAddress {
+        label: &'static str,
+    },
+    /// Choosing connected apps needs an admin signed in with two-factor.
+    NeedsTwoStep {
+        label: &'static str,
+    },
+    /// Not a connection of an app this kind shows.
+    NotThatApp {
+        label: &'static str,
+    },
+    /// The options aren't a JSON object at all.
+    NotAnObject,
+}
+
+/// The options to store for `definition`: every option it has, from `given`
+/// where `given` has a valid value and the default where it has none.
+/// Unknown keys are dropped. A value of the wrong type or out of bounds is
+/// refused, not quietly replaced: the admin should see that it didn't take.
+pub fn clean_options(
+    definition: &Definition,
+    given: &Value,
+) -> Result<Map<String, Value>, Vec<OptionRefused>> {
+    let empty = Map::new();
+    let given = match given {
+        Value::Object(map) => map,
+        Value::Null => &empty,
+        _ => return Err(vec![OptionRefused::NotAnObject]),
+    };
+    let mut clean = Map::new();
+    let mut refused = Vec::new();
+    for spec in definition.options {
+        match clean_one(spec, given.get(spec.key)) {
+            Ok(value) => {
+                clean.insert(spec.key.to_string(), value);
+            }
+            Err(problem) => refused.push(problem),
+        }
+    }
+    if refused.is_empty() {
+        Ok(clean)
+    } else {
+        Err(refused)
+    }
+}
+
+fn clean_one(spec: &OptionSpec, given: Option<&Value>) -> Result<Value, OptionRefused> {
+    let label = spec.label;
+    let given = given.filter(|value| !value.is_null());
+    match spec.kind {
+        OptionKind::Switch { default } => match given {
+            None => Ok(Value::Bool(default)),
+            Some(Value::Bool(on)) => Ok(Value::Bool(*on)),
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Text { default, max } => match given {
+            None => Ok(Value::String(default.to_string())),
+            Some(Value::String(words)) if words.chars().count() <= max => {
+                Ok(Value::String(words.trim().to_string()))
+            }
+            Some(Value::String(_)) => Err(OptionRefused::TooLong { label, max }),
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Number { default, min, max } => match given {
+            None => Ok(Value::from(default)),
+            Some(Value::Number(number)) => match number.as_i64() {
+                Some(whole) if (min..=max).contains(&whole) => Ok(Value::from(whole)),
+                Some(_) => Err(OptionRefused::OutOfRange { label, min, max }),
+                None => Err(OptionRefused::WrongType { label }),
+            },
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Select { default, choices } => match given {
+            None => Ok(Value::String(default.to_string())),
+            Some(Value::String(choice)) if choices.contains(&choice.as_str()) => {
+                Ok(Value::String(choice.clone()))
+            }
+            Some(Value::String(_)) => Err(OptionRefused::NotAChoice { label }),
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::TextList { max_items, max_len } => match given {
+            None => Ok(Value::Array(Vec::new())),
+            Some(Value::Array(lines)) => {
+                let mut kept = Vec::new();
+                for line in lines {
+                    let Value::String(line) = line else {
+                        return Err(OptionRefused::WrongType { label });
+                    };
+                    let line = line.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if line.chars().count() > max_len {
+                        return Err(OptionRefused::TooLong {
+                            label,
+                            max: max_len,
+                        });
+                    }
+                    kept.push(Value::String(line.to_string()));
+                }
+                if kept.len() > max_items {
+                    return Err(OptionRefused::TooMany {
+                        label,
+                        max: max_items,
+                    });
+                }
+                Ok(Value::Array(kept))
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Apps { max_items } | OptionKind::Connections { max_items } => match given {
+            None => Ok(Value::Array(Vec::new())),
+            Some(Value::Array(ids)) => {
+                let mut kept: Vec<i64> = Vec::new();
+                for id in ids {
+                    match id.as_i64() {
+                        Some(id) if id > 0 => {
+                            if !kept.contains(&id) {
+                                kept.push(id);
+                            }
+                        }
+                        _ => return Err(OptionRefused::WrongType { label }),
+                    }
+                }
+                if kept.len() > max_items {
+                    return Err(OptionRefused::TooMany {
+                        label,
+                        max: max_items,
+                    });
+                }
+                Ok(Value::Array(kept.into_iter().map(Value::from).collect()))
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Links { max_items } => match given {
+            None => Ok(Value::Array(Vec::new())),
+            Some(Value::Array(lines)) => {
+                let mut kept = Vec::new();
+                for line in lines {
+                    let Value::String(line) = line else {
+                        return Err(OptionRefused::WrongType { label });
+                    };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let Some(link) = clean_link(line) else {
+                        return Err(OptionRefused::NotALink { label });
+                    };
+                    kept.push(Value::String(link));
+                }
+                if kept.len() > max_items {
+                    return Err(OptionRefused::TooMany {
+                        label,
+                        max: max_items,
+                    });
+                }
+                Ok(Value::Array(kept))
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::Events { max_items } => match given {
+            None => Ok(Value::Array(Vec::new())),
+            Some(Value::Array(lines)) => {
+                let mut kept = Vec::new();
+                for line in lines {
+                    let Value::String(line) = line else {
+                        return Err(OptionRefused::WrongType { label });
+                    };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let Some(event) = event_parts(line) else {
+                        return Err(OptionRefused::NotADate { label });
+                    };
+                    kept.push(Value::String(event.line()));
+                }
+                if kept.len() > max_items {
+                    return Err(OptionRefused::TooMany {
+                        label,
+                        max: max_items,
+                    });
+                }
+                Ok(Value::Array(kept))
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::LongText { max } => match given {
+            None => Ok(Value::String(String::new())),
+            Some(Value::String(words)) => {
+                // Browsers send line ends as two characters; count and keep one.
+                let words = words.replace("\r\n", "\n");
+                let words = words.trim();
+                if words.chars().count() > max {
+                    Err(OptionRefused::TooLong { label, max })
+                } else {
+                    Ok(Value::String(words.to_string()))
+                }
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::FrameAddress => match given {
+            None => Ok(Value::String(String::new())),
+            Some(Value::String(address)) if address.trim().is_empty() => {
+                Ok(Value::String(String::new()))
+            }
+            Some(Value::String(address)) => {
+                let address = address.trim();
+                if super::faces::frame_origin(address).is_some() {
+                    Ok(Value::String(address.to_string()))
+                } else {
+                    Err(OptionRefused::NotAFrameAddress { label })
+                }
+            }
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+        OptionKind::TimeZone => match given {
+            None => Ok(Value::String(String::new())),
+            Some(Value::String(zone)) if zone.is_empty() => Ok(Value::String(String::new())),
+            Some(Value::String(zone)) if crate::auth::time_zone(zone).is_some() => {
+                Ok(Value::String(zone.clone()))
+            }
+            Some(Value::String(_)) => Err(OptionRefused::UnknownTimeZone { label }),
+            Some(_) => Err(OptionRefused::WrongType { label }),
+        },
+    }
+}
+
+/// `Name | address` tidied, or `None` when the name is missing or too long
+/// or the address isn't a plain web address.
+fn clean_link(line: &str) -> Option<String> {
+    let (name, address) = line.split_once('|')?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return None;
+    }
+    let address = crate::dashboards::check_address(address.trim()).ok()?;
+    Some(format!("{name} | {address}"))
+}
+
+/// One date to count down to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub name: String,
+    /// In the site's time zone; midnight when no time was given.
+    pub at: jiff::civil::DateTime,
+    pub yearly: bool,
+}
+
+/// How an event's date is written and stored.
+const EVENT_TIME: &str = "%Y-%m-%d %H:%M";
+
+impl Event {
+    /// The line it is stored as.
+    fn line(&self) -> String {
+        let at = self.at.strftime(EVENT_TIME);
+        let yearly = if self.yearly { " | yearly" } else { "" };
+        format!("{} | {at}{yearly}", self.name)
+    }
+}
+
+/// `Name | date`, `Name | date time`, either with `| yearly`, or `None` when
+/// it isn't one.
+pub fn event_parts(line: &str) -> Option<Event> {
+    let mut parts = line.split('|').map(str::trim);
+    let (name, when) = (parts.next()?, parts.next()?);
+    let yearly = match parts.next() {
+        None => false,
+        Some(word) if word.eq_ignore_ascii_case("yearly") => true,
+        Some(_) => return None,
+    };
+    // A line break in a name would split the line in the settings form.
+    if parts.next().is_some()
+        || name.is_empty()
+        || name.chars().count() > 64
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let at = jiff::civil::DateTime::strptime(EVENT_TIME, when)
+        .ok()
+        .or_else(|| {
+            let day = jiff::civil::Date::strptime("%Y-%m-%d", when).ok()?;
+            Some(day.to_datetime(jiff::civil::Time::midnight()))
+        })?;
+    // Four-digit years only: far-off dates have no use here and some zones
+    // can't hold them.
+    if !(1900..=2999).contains(&at.year()) {
+        return None;
+    }
+    Some(Event {
+        name: name.to_string(),
+        at,
+        yearly,
+    })
+}
+
+/// A link option's name and address.
+pub fn link_parts(link: &str) -> Option<(&str, &str)> {
+    let (name, address) = link.split_once(" | ")?;
+    Some((name, address))
+}
+
+/// A choice's words: `newTab` → "New tab", `column-reverse` → "Column
+/// reverse". Choices that aren't plain words (`HH:mm`) are shown as they are.
+pub fn choice_words(choice: &str) -> String {
+    // Words that the rule below would get wrong.
+    match choice {
+        "auto" => return "Automatic".to_string(),
+        "us" => return "US".to_string(),
+        // Widget faces, part 4.
+        "rich" => return "Cards with pictures".to_string(),
+        _ => {}
+    }
+    let plain = choice
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase())
+        && choice
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return choice.to_string();
+    }
+    let mut words = String::new();
+    for character in choice.chars() {
+        if character == '-' || character == '_' {
+            words.push(' ');
+        } else if character.is_ascii_uppercase() {
+            words.push(' ');
+            words.push(character.to_ascii_lowercase());
+        } else {
+            words.push(character);
+        }
+    }
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_kind_is_listed_once_and_has_a_sane_size_and_options()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (index, definition) in DEFINITIONS.iter().enumerate() {
+            assert!(
+                DEFINITIONS[..index]
+                    .iter()
+                    .all(|other| other.kind != definition.kind),
+                "{} twice",
+                definition.kind
+            );
+            assert!((1..=super::super::grid::MAX_CELLS).contains(&definition.width));
+            assert!((1..=super::super::grid::MAX_CELLS).contains(&definition.height));
+            // The defaults pass their own check.
+            assert!(
+                clean_options(definition, &Value::Null).is_ok(),
+                "{}",
+                definition.kind
+            );
+            for spec in definition.options {
+                if let OptionKind::Select { default, choices } = spec.kind {
+                    assert!(
+                        choices.contains(&default),
+                        "{}.{}",
+                        definition.kind,
+                        spec.key
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_integration_a_widget_names_exists() -> Result<(), Box<dyn std::error::Error>> {
+        for definition in DEFINITIONS {
+            for key in definition.integrations {
+                let path = format!("{}/integrations/{key}.json", env!("CARGO_MANIFEST_DIR"));
+                assert!(
+                    std::path::Path::new(&path).exists(),
+                    "{}: {key}",
+                    definition.kind
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn options_are_cleaned_defaults_filled_and_unknown_keys_dropped()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let clock = definition("clock").ok_or("clock")?;
+        let clean = clean_options(
+            clock,
+            &json!({"showDate": false, "customTitle": "  Kitchen  ", "evil": "<script>",
+                    "worldClockCities": ["Europe/Berlin", "", " Asia/Tokyo "]}),
+        )
+        .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(clean["showDate"], json!(false));
+        assert_eq!(clean["customTitle"], json!("Kitchen"));
+        assert_eq!(clean["customTimeFormat"], json!("HH:mm"));
+        assert_eq!(
+            clean["worldClockCities"],
+            json!(["Europe/Berlin", "Asia/Tokyo"])
+        );
+        assert!(!clean.contains_key("evil"));
+        Ok(())
+    }
+
+    #[test]
+    fn bookmarks_keep_apps_once_and_only_good_links() -> Result<(), Box<dyn std::error::Error>> {
+        let bookmarks = definition("bookmarks").ok_or("bookmarks")?;
+        let clean = clean_options(
+            bookmarks,
+            &json!({"apps": [3, 3, 7], "links": ["Docs | https://docs.example.org/x", " "]}),
+        )
+        .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(clean["apps"], json!([3, 7]));
+        assert_eq!(clean["links"], json!(["Docs | https://docs.example.org/x"]));
+        assert_eq!(
+            link_parts("Docs | https://docs.example.org/x"),
+            Some(("Docs", "https://docs.example.org/x"))
+        );
+        for bad in [
+            json!({"links": ["no bar here"]}),
+            json!({"links": ["Trap | javascript:alert(1)"]}),
+            json!({"links": [" | https://x.org"]}),
+        ] {
+            assert!(
+                clean_options(bookmarks, &bad).is_err_and(|refused| refused.contains(
+                    &OptionRefused::NotALink {
+                        label: "Other links (one per line: Name | address)"
+                    }
+                )),
+                "{bad}"
+            );
+        }
+        assert!(clean_options(bookmarks, &json!({"apps": [-1]})).is_err());
+        assert!(clean_options(bookmarks, &json!({"apps": ["1"]})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn countdowns_keep_good_dates_and_refuse_others() -> Result<(), Box<dyn std::error::Error>> {
+        let countdown = definition("countdown").ok_or("countdown")?;
+        let clean = clean_options(
+            countdown,
+            &json!({"events": ["Holiday | 2027-07-01", " Party|2027-01-31 18:30 |Yearly ", " "]}),
+        )
+        .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(
+            clean["events"],
+            json!([
+                "Holiday | 2027-07-01 00:00",
+                "Party | 2027-01-31 18:30 | yearly"
+            ])
+        );
+        assert_eq!(clean["showSeconds"], json!(false));
+        // What was stored reads back the same.
+        let again = clean_options(countdown, &json!({"events": clean["events"]}))
+            .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(again["events"], clean["events"]);
+        for bad in [
+            "no bar",
+            " | 2027-01-31",
+            "Never | soon",
+            "Leap | 2027-02-29",
+            "Odd | 2027-01-31 25:00",
+            "Far | 9999-12-31",
+            "Word | 2027-01-31 | weekly",
+            "More | 2027-01-31 | yearly | x",
+            "Two\nlines | 2027-01-31",
+        ] {
+            assert!(
+                clean_options(countdown, &json!({"events": [bad]})).is_err(),
+                "{bad}"
+            );
+        }
+        let many = vec!["A | 2027-01-31"; 21];
+        assert!(clean_options(countdown, &json!({"events": many})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_timer_takes_whole_minutes_in_bounds() -> Result<(), Box<dyn std::error::Error>> {
+        let timer = definition("timer").ok_or("timer")?;
+        let clean = clean_options(timer, &json!({"mode": "timer", "timerMinutes": 90}))
+            .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(clean["timerMinutes"], json!(90));
+        assert_eq!(clean["focusMinutes"], json!(25));
+        for bad in [
+            json!({"timerMinutes": 0}),
+            json!({"timerMinutes": 1441}),
+            json!({"focusMinutes": 2.5}),
+            json!({"mode": "alarm"}),
+            json!({"autoStartFocus": "yes"}),
+        ] {
+            assert!(clean_options(timer, &bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_keeps_its_lines_and_a_frame_its_address() -> Result<(), Box<dyn std::error::Error>> {
+        let note = definition("note").ok_or("note")?;
+        let clean = clean_options(note, &json!({"content": " # A\r\n\r\n- [ ] b\r\n"}))
+            .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(clean["content"], json!("# A\n\n- [ ] b"));
+        // 2,000 characters fit however the browser ends lines.
+        let lines = "a\r\n".repeat(1_000);
+        assert!(clean_options(note, &json!({"content": lines})).is_ok());
+        assert!(clean_options(note, &json!({"content": "a".repeat(2_001)})).is_err());
+
+        let frame = definition("iframe").ok_or("iframe")?;
+        let clean = clean_options(
+            frame,
+            &json!({"embedUrl": " https://grafana.lan/d/1?kiosk "}),
+        )
+        .map_err(|refused| format!("{refused:?}"))?;
+        assert_eq!(clean["embedUrl"], json!("https://grafana.lan/d/1?kiosk"));
+        for (key, value) in &clean {
+            if key.starts_with("allow") {
+                assert_eq!(*value, json!(key == "allowScrolling"), "{key}");
+            }
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "//x.org",
+            "data:text/html,x",
+            "https://x.org; script-src *",
+        ] {
+            assert_eq!(
+                clean_options(frame, &json!({"embedUrl": bad})),
+                Err(vec![OptionRefused::NotAFrameAddress {
+                    label: "Address of the page to show"
+                }]),
+                "{bad}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bad_values_are_refused_with_their_label() -> Result<(), Box<dyn std::error::Error>> {
+        let clock = definition("clock").ok_or("clock")?;
+        let refused = clean_options(
+            clock,
+            &json!({"showDate": "yes", "customTimeFormat": "%H", "timezone": "Mars/Olympus",
+                    "customTitle": "x".repeat(65),
+                    "worldClockCities": ["a", "b", "c", "d", "e", "f", "g"]}),
+        )
+        .err()
+        .ok_or("refused")?;
+        assert!(refused.contains(&OptionRefused::WrongType {
+            label: "Show the date"
+        }));
+        assert!(refused.contains(&OptionRefused::NotAChoice {
+            label: "Time format"
+        }));
+        assert!(refused.contains(&OptionRefused::UnknownTimeZone { label: "Time zone" }));
+        assert!(refused.contains(&OptionRefused::TooLong {
+            label: "Title",
+            max: 64
+        }));
+        assert!(
+            refused
+                .iter()
+                .any(|problem| matches!(problem, OptionRefused::TooMany { max: 6, .. }))
+        );
+        assert_eq!(
+            clean_options(clock, &json!([1, 2])),
+            Err(vec![OptionRefused::NotAnObject])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn choices_read_as_words() {
+        assert_eq!(choice_words("newTab"), "New tab");
+        assert_eq!(choice_words("column-reverse"), "Column reverse");
+        assert_eq!(choice_words("HH:mm"), "HH:mm");
+        assert_eq!(choice_words("h:mm A"), "h:mm A");
+    }
+}

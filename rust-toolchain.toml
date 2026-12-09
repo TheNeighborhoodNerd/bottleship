@@ -1,0 +1,4 @@
+# Everyone (and CI) builds with the same Rust version.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]

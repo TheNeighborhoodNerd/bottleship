@@ -1,0 +1,1504 @@
+//! Alerts and push notifications (step 38, `s25`, `f65`).
+//!
+//! Bottleship sends alerts to services people already run, by an
+//! Apprise-style address, natively (no Apprise, nothing but Rust in the
+//! container):
+//!
+//! - `ntfy://host/topic`, `ntfys://host/topic`, `ntfys://token@host/topic`
+//! - `gotify://host/token`, `gotifys://host/token`
+//! - `discord://webhook_id/webhook_token`, or Discord's own
+//!   `https://discord.com/api/webhooks/id/token`
+//! - `mailto:someone@example.com` (Bottleship's email set-up)
+//!
+//! What is alerted comes from Bottleship's events (`crate::events`). The same
+//! alert (kind and subject) isn't sent again soon (six hours; a week for
+//! certificates and domains running out). App alerts are the exception:
+//! every change is told (limited per monitor, see [`monitors`]).
+
+pub mod checks;
+pub mod monitors;
+
+use std::net::IpAddr;
+
+use rusqlite::Connection;
+
+use crate::auth::GitSealer;
+use crate::db::Db;
+use crate::events::{Event, EventKind, Events};
+use crate::fetch::{self, AppAddress, Request};
+
+/// Where an alert goes. (Its `Debug` leaves out tokens.)
+#[derive(Clone, PartialEq, Eq)]
+pub enum Destination {
+    Ntfy {
+        base: String,
+        topic: String,
+        token: Option<String>,
+    },
+    Gotify {
+        base: String,
+        token: String,
+    },
+    Discord {
+        id: String,
+        token: String,
+    },
+    Email {
+        to: String,
+    },
+}
+
+fn plain(text: &str, also: &[u8]) -> bool {
+    !text.is_empty()
+        && text.len() <= 200
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || also.contains(&b))
+}
+
+/// Plain http only to a place on the home network (a private address or a
+/// local name), so a token never crosses the internet unencrypted (review,
+/// 2026-11-18).
+fn home_or_secure(secure: bool, base: &str) -> bool {
+    AppAddress::parse_connection(base)
+        .is_some_and(|address| secure || crate::tokens::local_host(&address.host))
+}
+
+impl Destination {
+    /// Reads an address as people paste it.
+    pub fn parse(typed: &str) -> Option<Self> {
+        let typed = typed.trim();
+        if let Some(to) = typed.strip_prefix("mailto:") {
+            return crate::mail::parse_address(to).map(|_| Self::Email { to: to.to_string() });
+        }
+        if let Some(rest) = typed.strip_prefix("https://discord.com/api/webhooks/") {
+            let (id, token) = rest.trim_end_matches('/').split_once('/')?;
+            return (plain(id, b"") && plain(token, b"")).then(|| Self::Discord {
+                id: id.to_string(),
+                token: token.to_string(),
+            });
+        }
+        let (scheme, rest) = typed.split_once("://")?;
+        match scheme {
+            "discord" => {
+                let (id, token) = rest.trim_end_matches('/').split_once('/')?;
+                (plain(id, b"") && plain(token, b"")).then(|| Self::Discord {
+                    id: id.to_string(),
+                    token: token.to_string(),
+                })
+            }
+            "ntfy" | "ntfys" => {
+                let secure = scheme == "ntfys";
+                let (token, rest) = match rest.split_once('@') {
+                    Some((token, rest)) => (Some(token.to_string()), rest),
+                    None => (None, rest),
+                };
+                let (host, topic) = rest.trim_end_matches('/').split_once('/')?;
+                let base = [if secure { "https://" } else { "http://" }, host].concat();
+                let token_ok = token.as_deref().is_none_or(|token| plain(token, b""));
+                (home_or_secure(secure, &base) && plain(topic, b"") && token_ok).then(|| {
+                    Self::Ntfy {
+                        base,
+                        topic: topic.to_string(),
+                        token,
+                    }
+                })
+            }
+            "gotify" | "gotifys" => {
+                let secure = scheme == "gotifys";
+                let (host, token) = rest.trim_end_matches('/').rsplit_once('/')?;
+                let base = [if secure { "https://" } else { "http://" }, host].concat();
+                (home_or_secure(secure, &base) && plain(token, b".")).then(|| Self::Gotify {
+                    base,
+                    token: token.to_string(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The service's name, as stored.
+    pub fn service(&self) -> &'static str {
+        match self {
+            Self::Ntfy { .. } => "ntfy",
+            Self::Gotify { .. } => "gotify",
+            Self::Discord { .. } => "discord",
+            Self::Email { .. } => "email",
+        }
+    }
+
+    /// The address with its secret parts left out, for the page.
+    pub fn shown(&self) -> String {
+        match self {
+            Self::Ntfy { base, topic, .. } => [base.as_str(), "/", topic].concat(),
+            Self::Gotify { base, .. } => base.clone(),
+            Self::Discord { id, .. } => ["discord: ", id.as_str()].concat(),
+            Self::Email { to } => to.clone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Destination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Destination({} {})", self.service(), self.shown())
+    }
+}
+
+/// One alert's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    pub title: String,
+    pub message: String,
+}
+
+/// The words for an event (English; f08 adds others).
+pub fn alert_for(event: &Event) -> Alert {
+    let (title, message) = words_for(event.kind);
+    Alert {
+        title: title.to_string(),
+        message: [message, "\n\n", SUBJECT_LABEL, &defanged(&event.subject)].concat(),
+    }
+}
+
+/// An alert's title and message, without its subject.
+pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
+    match kind {
+        EventKind::CertExpiring => (
+            "Certificate running out",
+            "This address's HTTPS certificate runs out soon. Caddy normally renews it by itself: check Caddy can reach the internet.",
+        ),
+        EventKind::DomainExpiring => (
+            "Domain running out",
+            "This domain's registration runs out soon. Renew it with your registrar.",
+        ),
+        EventKind::AdminSignIn => (
+            "Admin signed in from somewhere new",
+            "An admin signed in from an address not seen for them in 90 days. If it wasn't them, change their password and end their sessions.",
+        ),
+        EventKind::CoAdminAction => (
+            "A Co-Admin changed something of yours",
+            "A Co-Admin acted on something the Admin made. Co-Admins may do this; if you didn't expect it, ask them, or see Settings, Activity.",
+        ),
+        EventKind::UpdatePutBack => (
+            "App update put back",
+            "An app's update failed (it stopped, or failed its health check), so Ghostship put the old version back. Its logs on the machine's page may say why.",
+        ),
+        EventKind::MachineWarning => (
+            "Something needs attention on a machine",
+            "Ghostship's readings show a problem: a disk nearly full, running hot, a container in trouble, or the machine not answering. See Settings, Machines.",
+        ),
+        EventKind::CloudflareAddress => (
+            "Home's address changed",
+            "Bottleship pointed your Cloudflare records at home's new address.",
+        ),
+        EventKind::HeartbeatLate => (
+            "A job didn't check in",
+            "A job that pings a heartbeat didn't in time: it may not have run. Settings, Status checks shows when it last did.",
+        ),
+        EventKind::HeartbeatBack => (
+            "A job checked in again",
+            "A late job pinged its heartbeat again.",
+        ),
+        EventKind::DeviceNew => (
+            "A new device joined the network",
+            "Your router or controller sees a device it hasn't seen before. If you don't know it, see Settings, Network.",
+        ),
+        EventKind::DeviceChanged => (
+            "A known device changed its name or maker",
+            "A device you marked as known now gives another name or maker. That can be harmless (it was renamed or updated) or a sign of something pretending to be it. See Settings, Network.",
+        ),
+        EventKind::DevicePortNew => (
+            "A known device opened a new port",
+            "The daily service check found a known device answering on a port it didn't answer on before. If you didn't just set something up on it, see Settings, Network.",
+        ),
+        EventKind::DeviceGone => (
+            "A known device has been away a while",
+            "A device you marked as known hasn't been seen on the network for the days you chose on Settings, Network. It may be off, moved or lost.",
+        ),
+        EventKind::NumberAlert => (
+            "A number needs attention",
+            "One of your alert rules started: a widget's number has been past its limit for as long as the rule says. See the widget's History page (Settings, Dashboards).",
+        ),
+        EventKind::NumberCleared => (
+            "A number is back to normal",
+            "A widget's number that an alert rule warned about has been back within its limit for as long as the rule says.",
+        ),
+        EventKind::IntrusionAlert => (
+            "Suricata flagged something",
+            "Suricata, which watches your network traffic, flagged something at or above the level you chose. It may be harmless: rules are cautious. Settings, Security shows what, from where, and lets you mute a rule or a device.",
+        ),
+        EventKind::SuricataStopped => (
+            "Suricata stopped",
+            "Suricata hasn't reported for 5 minutes on a machine, so nothing on its network is being watched. Check its container on that machine.",
+        ),
+        EventKind::SuricataBack => (
+            "Suricata is running again",
+            "Suricata reports again on a machine that had stopped.",
+        ),
+        EventKind::ReportNew => (
+            "New report",
+            "Someone sent a report to the admins. Read it and reply under Settings, Reports.",
+        ),
+        EventKind::CloudflareProblem => (
+            "Cloudflare needs attention",
+            "Bottleship couldn't keep your Cloudflare records right. See Settings, Cloudflare.",
+        ),
+        EventKind::BottleshipDown => (
+            "Bottleship isn't answering",
+            "The watching machine can't reach Bottleship. The ship may be down: check the machine it runs on.",
+        ),
+        EventKind::MachineCleared => (
+            "A machine's problem cleared",
+            "Something Bottleship warned about on a machine is back to normal.",
+        ),
+        EventKind::UpdateBroken => (
+            "App update went wrong",
+            "An app's update failed and Ghostship couldn't put the old version back. The app may be down: check it on the machine's page (its logs may say why).",
+        ),
+        EventKind::FailedSignIns => (
+            "Many wrong passwords",
+            "Bottleship stopped wrong passwords from this address, or for this account. Nothing is needed if it was someone mistyping.",
+        ),
+        EventKind::BackupFailed => (
+            "Backup failed",
+            "A scheduled backup failed. Settings, Backups says why.",
+        ),
+        EventKind::BackupStale => (
+            "No recent backup",
+            "Scheduled backups are on, but there has been no good backup for over two days.",
+        ),
+        EventKind::BackupFinished => ("Backup finished", "A scheduled backup finished."),
+        EventKind::AppDown => ("App not answering", "An app stopped answering."),
+        EventKind::AppUp => ("App answering again", "An app answers again."),
+        EventKind::AppStillDown => (
+            "App still not answering",
+            "An app is still not answering. This message comes again every few checks while it stays down.",
+        ),
+        EventKind::MemberJoined => ("Someone joined", "Someone made an account."),
+        EventKind::MemberLeft => ("Someone left", "An account was removed."),
+        EventKind::MemberExpired => (
+            "Someone's access ended",
+            "An invite's time ran out, so their account is locked. Give them more time on the People page.",
+        ),
+        EventKind::EdgeWarning => (
+            "Request around Caddy",
+            "Bottleship saw a request that didn't come through your Caddy.",
+        ),
+    }
+}
+
+/// What the subject is labelled with in a message.
+pub(crate) const SUBJECT_LABEL: &str = "About: ";
+
+/// A subject made harmless to paste into a message: no links (`://`
+/// broken), and Discord's markdown and mentions escaped. Subjects can hold
+/// usernames people chose (review, 2026-11-18).
+pub fn defanged(subject: &str) -> String {
+    let mut out = String::with_capacity(subject.len() + 8);
+    for c in subject.replace("://", ":/ /").chars() {
+        if "\\*_~`|>[]()#@<".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The test alert's words.
+pub fn test_alert() -> Alert {
+    Alert {
+        title: "Bottleship test".to_string(),
+        message: "This is a test alert from Bottleship. It works.".to_string(),
+    }
+}
+
+/// How long the same alert isn't sent again.
+pub(crate) fn quiet_seconds(kind: EventKind) -> i64 {
+    match kind {
+        EventKind::CertExpiring | EventKind::DomainExpiring => 7 * 24 * 60 * 60,
+        _ => 6 * 60 * 60,
+    }
+}
+
+/// What a service is sent: its base address, the path, headers, and body.
+pub type Outgoing = (String, String, Vec<(String, String)>, String);
+
+/// What a service is sent (email goes through the mail service instead).
+pub fn request_for(destination: &Destination, alert: &Alert) -> Option<Outgoing> {
+    match destination {
+        Destination::Ntfy { base, topic, token } => {
+            let mut headers = vec![
+                ("Title".to_string(), alert.title.clone()),
+                ("Tags".to_string(), "bottleship".to_string()),
+            ];
+            if let Some(token) = token {
+                headers.push(("Authorization".to_string(), ["Bearer ", token].concat()));
+            }
+            Some((
+                base.clone(),
+                ["/", topic.as_str()].concat(),
+                headers,
+                alert.message.clone(),
+            ))
+        }
+        Destination::Gotify { base, token } => Some((
+            base.clone(),
+            "/message".to_string(),
+            vec![("X-Gotify-Key".to_string(), token.clone())],
+            serde_json::json!({"title": alert.title, "message": alert.message, "priority": 5})
+                .to_string(),
+        )),
+        Destination::Discord { id, token } => Some((
+            "https://discord.com".to_string(),
+            ["/api/webhooks/", id.as_str(), "/", token.as_str()].concat(),
+            Vec::new(),
+            {
+                let content = ["**", alert.title.as_str(), "**\n", alert.message.as_str()].concat();
+                // Never pings anyone, whatever a username says.
+                serde_json::json!({ "content": content, "allowed_mentions": { "parse": [] } })
+                    .to_string()
+            },
+        )),
+        Destination::Email { .. } => None,
+    }
+}
+
+/// Sends one alert to one destination (three tries). `None` when it went.
+pub async fn send(
+    destination: &Destination,
+    alert: &Alert,
+    mail: &crate::mail::Mail,
+    tries: u64,
+) -> Option<String> {
+    if let Destination::Email { to } = destination {
+        let subject = ["Bottleship: ", alert.title.as_str()].concat();
+        let message = match crate::mail::Message::new(to, &subject, &alert.message) {
+            Ok(message) => message,
+            Err(_) => return Some("not an email address".to_string()),
+        };
+        return match mail.send(message, jiff::Timestamp::now().as_second()).await {
+            Ok(()) => None,
+            Err(error) => Some(error.to_string()),
+        };
+    }
+    let Some((base, path, headers, body)) = request_for(destination, alert) else {
+        return Some("nothing to send".to_string());
+    };
+    let Some(address) = AppAddress::parse_connection(&base) else {
+        return Some("bad address".to_string());
+    };
+    let header_refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    let mut problem = String::new();
+    for attempt in 0..tries.max(1) {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
+        }
+        // ntfy takes the body as the message whatever its type; Gotify and
+        // Discord read JSON.
+        let request = Request {
+            method: "POST",
+            path: &path,
+            headers: &header_refs,
+            json: Some(body.as_str()),
+            form: None,
+        };
+        let answer = fetch::send(&address, &request).await;
+        match answer {
+            Ok(answer) if (200..300).contains(&answer.status) => return None,
+            Ok(answer) => problem = format!("answered {}", answer.status),
+            Err(error) => problem = error.to_string(),
+        }
+    }
+    Some(problem)
+}
+
+/// A saved destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub id: i64,
+    pub service: String,
+    pub shown: String,
+    pub kinds: Vec<String>,
+    pub last_sent_at: Option<i64>,
+    pub last_problem: Option<String>,
+}
+
+/// The sealing purpose of a destination's address.
+pub const SEALED: &str = "alert-destination";
+
+pub fn list(db: &Connection) -> rusqlite::Result<Vec<Saved>> {
+    db.prepare(
+        "SELECT id, service, shown, kinds, last_sent_at, last_problem
+         FROM alert_destinations ORDER BY id",
+    )?
+    .query_map([], |row| {
+        let kinds: String = row.get(3)?;
+        Ok(Saved {
+            id: row.get(0)?,
+            service: row.get(1)?,
+            shown: row.get(2)?,
+            kinds: kinds
+                .split(',')
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect(),
+            last_sent_at: row.get(4)?,
+            last_problem: row.get(5)?,
+        })
+    })?
+    .collect()
+}
+
+/// Saves a destination with the kinds it gets. Gives its number.
+pub fn add(
+    db: &Connection,
+    destination: &Destination,
+    kinds: &[EventKind],
+    now: i64,
+) -> rusqlite::Result<i64> {
+    db.execute(
+        "INSERT INTO alert_destinations (service, shown, sealed, kinds, made_at)
+         VALUES (?1, ?2, x'', ?3, ?4)",
+        (
+            destination.service(),
+            destination.shown(),
+            kinds_text(kinds),
+            now,
+        ),
+    )?;
+    Ok(db.last_insert_rowid())
+}
+
+/// Stores a destination's sealed address (sealed with its number).
+pub fn set_sealed(db: &Connection, id: i64, sealed: &[u8]) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE alert_destinations SET sealed = ?1 WHERE id = ?2",
+        (sealed, id),
+    )?;
+    Ok(())
+}
+
+pub fn set_kinds(db: &Connection, id: i64, kinds: &[EventKind]) -> rusqlite::Result<bool> {
+    Ok(db.execute(
+        "UPDATE alert_destinations SET kinds = ?1 WHERE id = ?2",
+        (kinds_text(kinds), id),
+    )? == 1)
+}
+
+pub fn remove(db: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let shown: Option<String> = rusqlite::OptionalExtension::optional(db.query_row(
+        "SELECT shown FROM alert_destinations WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    ))?;
+    db.execute("DELETE FROM alert_destinations WHERE id = ?1", [id])?;
+    Ok(shown)
+}
+
+/// What the activity log calls these.
+pub const LOG_SUBJECT: &str = "notifications";
+
+/// What the Admin is told when a Co-Admin changes Notifications (#126).
+pub fn co_admin_words(co_admin: &str, words: &str) -> String {
+    format!("{co_admin} changed Alerts: {words}")
+}
+
+/// The kinds, for the activity log.
+pub fn kinds_words(kinds: &[EventKind]) -> String {
+    kinds_text(kinds)
+}
+
+fn kinds_text(kinds: &[EventKind]) -> String {
+    kinds
+        .iter()
+        .map(|kind| kind.key())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A destination's address, opened.
+pub fn opened(
+    db: &Connection,
+    sealer: &GitSealer,
+    id: i64,
+) -> rusqlite::Result<Option<Destination>> {
+    let sealed: Option<Vec<u8>> = rusqlite::OptionalExtension::optional(db.query_row(
+        "SELECT sealed FROM alert_destinations WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    ))?;
+    Ok(sealed
+        .and_then(|sealed| sealer.open(id, SEALED, &sealed))
+        .and_then(|address| Destination::parse(&address)))
+}
+
+/// Notes how sending went.
+pub fn note(db: &Connection, id: i64, problem: Option<&str>, now: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE alert_destinations SET last_sent_at = ?1, last_problem = ?2 WHERE id = ?3",
+        (now, problem, id),
+    )?;
+    Ok(())
+}
+
+/// What a repeat is judged by: the kind and subject, except "many wrong
+/// passwords", judged by kind alone, so many addresses (an IPv6 /48 holds
+/// 65,536 /64s) can't each raise one (review, 2026-11-18).
+pub(crate) fn repeat_key(event: &Event) -> &str {
+    match event.kind {
+        EventKind::FailedSignIns => "",
+        _ => &event.subject,
+    }
+}
+
+/// How long "many wrong passwords" stays quiet whatever the address.
+pub(crate) const BURST_QUIET: i64 = 60 * 60;
+
+/// Whether this alert was sent lately.
+pub fn sent_lately(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<bool> {
+    repeats(db, event, event.kind.key(), now)
+}
+
+/// Whether an alert counts as a repeat: `alerts_sent` holds a row under
+/// `key` (the kind's key, or the inbox's own `inbox:` one) for the same
+/// subject within the kind's quiet time.
+pub(crate) fn repeats(
+    db: &Connection,
+    event: &Event,
+    key: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    // Every change of an app is told (U3): a change happens once per flip, so
+    // this filter only ever hid real ones. Each monitor is limited to
+    // [`monitors::PER_MONITOR_HOUR`] instead.
+    if event.kind.is_app_alert() || never_repeat(event.kind) {
+        return Ok(false);
+    }
+    let quiet = match event.kind {
+        EventKind::FailedSignIns => BURST_QUIET,
+        kind => quiet_seconds(kind),
+    };
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM alerts_sent WHERE kind = ?1 AND subject = ?2 AND at > ?3)",
+        (key, repeat_key(event), now - quiet),
+        |row| row.get(0),
+    )
+}
+
+/// Kinds not judged as repeats. Machine warnings and number rules are told
+/// once per change already (limited per machine, and by each rule's
+/// minutes): a problem that comes back after "fixed" is always told.
+fn never_repeat(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::MachineWarning
+            | EventKind::MachineCleared
+            | EventKind::NumberAlert
+            | EventKind::NumberCleared
+            // Already one per rule and source an hour, at most 10 an hour
+            // in all (`crate::security`); their words don't name the rule.
+            | EventKind::IntrusionAlert
+    )
+}
+
+/// Reserves an alert as sent, in the same step that found it wasn't sent
+/// lately, so alerts arriving together can't all pass. Gives the row, to
+/// let go of if nothing accepted it (so an outage doesn't silence it for a
+/// week).
+pub fn reserve(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<i64> {
+    db.execute(
+        "DELETE FROM alerts_sent WHERE at < ?1",
+        [now - 8 * 24 * 60 * 60],
+    )?;
+    db.execute(
+        "INSERT INTO alerts_sent (kind, subject, at) VALUES (?1, ?2, ?3)",
+        (event.kind.key(), repeat_key(event), now),
+    )?;
+    Ok(db.last_insert_rowid())
+}
+
+/// Lets go of a reservation: nothing accepted the alert.
+pub fn release(db: &Connection, row: i64) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM alerts_sent WHERE rowid = ?1", [row])?;
+    Ok(())
+}
+
+/// Alerts one place gets in an hour; past this, one "quiet for an hour"
+/// message, then nothing until the hour is over.
+pub const PER_HOUR: i64 = 30;
+
+/// What a destination may be sent now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allowance {
+    Send,
+    /// The last one this hour (the number is how many that was): say that
+    /// more are held back.
+    LastThisHour(i64),
+    Quiet,
+}
+
+/// Of [`PER_HOUR`], kept for sign-in and Co-Admin alerts: a flood of others
+/// (one machine that was taken over, say, or Suricata alerts, which a
+/// machine can make up) can't crowd them out (#218).
+pub const KEPT_FOR_URGENT: i64 = 10;
+
+/// Alerts the [`KEPT_FOR_URGENT`] part of the hour is for.
+fn urgent(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::AdminSignIn | EventKind::FailedSignIns | EventKind::CoAdminAction
+    )
+}
+
+/// Counts one alert of `kind` against a destination's hour.
+pub fn take_allowance(
+    db: &Connection,
+    id: i64,
+    kind: EventKind,
+    now: i64,
+) -> rusqlite::Result<Allowance> {
+    let (start, count): (i64, i64) = db.query_row(
+        "SELECT hour_start, hour_count FROM alert_destinations WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let (start, count) = if now - start >= 60 * 60 {
+        (now, 0)
+    } else {
+        (start, count)
+    };
+    let limit = if urgent(kind) {
+        PER_HOUR
+    } else {
+        PER_HOUR - KEPT_FOR_URGENT
+    };
+    if count >= limit {
+        return Ok(Allowance::Quiet);
+    }
+    db.execute(
+        "UPDATE alert_destinations SET hour_start = ?1, hour_count = ?2 WHERE id = ?3",
+        (start, count + 1, id),
+    )?;
+    Ok(if count + 1 == limit {
+        Allowance::LastThisHour(limit)
+    } else {
+        Allowance::Send
+    })
+}
+
+/// Gives one alert back to a destination's hour: nothing reached it (it
+/// couldn't be opened, or every try failed). A dead webhook then doesn't
+/// use up the hour, and urgent alerts still get through once it is mended
+/// (review of #225). Never below zero, and only into the hour it was
+/// counted in (`hour_start`): a slow failure after the hour turned over
+/// doesn't take from the new hour (review of the give-back).
+pub fn give_back_allowance(db: &Connection, id: i64, hour_start: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE alert_destinations SET hour_count = max(hour_count - 1, 0)
+          WHERE id = ?1 AND hour_start = ?2",
+        (id, hour_start),
+    )?;
+    Ok(())
+}
+
+/// The start of a destination's current hour (after [`take_allowance`]).
+pub fn hour_start(db: &Connection, id: i64) -> rusqlite::Result<i64> {
+    db.query_row(
+        "SELECT hour_start FROM alert_destinations WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+}
+
+/// Where one event goes, once it is judged worth sending.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Routed {
+    /// The places that take it (not yet counted against their hours).
+    pub places: Vec<i64>,
+    /// The repeat reservation, to let go of if nothing accepts it.
+    pub reserved: Option<i64>,
+    /// The last app alert about this monitor this hour: say it keeps changing.
+    pub keeps_changing: bool,
+    /// The monitor and the hour its alert was counted in, to give back when
+    /// nothing is delivered.
+    pub monitor_hour: Option<(String, i64)>,
+}
+
+/// Which places an event goes to, and whether it is sent at all: the places
+/// that take its kind (an app alert only the ones its monitor chose, when it
+/// chose), not a repeat, and for an app alert within its monitor's hour.
+/// `None`: nothing to send.
+pub fn route(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option<Routed>> {
+    let mut places: Vec<i64> = list(db)?
+        .into_iter()
+        .filter(|saved| {
+            saved
+                .kinds
+                .iter()
+                .any(|kind| kind == event.kind.grant_key())
+        })
+        .map(|saved| saved.id)
+        .collect();
+    if event.kind.is_app_alert()
+        && let Some(address) = &event.address
+    {
+        // Only the places it chose, when it chose: with every one of them
+        // deleted, nobody (not everyone).
+        if monitors::only_chosen(db, address)? {
+            let chosen = monitors::chosen_places(db, address)?;
+            places.retain(|id| chosen.contains(id));
+        }
+    }
+    if places.is_empty() || sent_lately(db, event, now)? {
+        return Ok(None);
+    }
+    let mut keeps_changing = false;
+    let mut monitor_hour = None;
+    if event.kind.is_app_alert()
+        && let Some(address) = &event.address
+    {
+        match monitors::take_hour(db, address, now)? {
+            monitors::MonitorAllowance::Quiet => return Ok(None),
+            monitors::MonitorAllowance::Last => keeps_changing = true,
+            monitors::MonitorAllowance::Send => {}
+        }
+        monitor_hour = Some((address.clone(), monitors::hour_start(db, address)?));
+    }
+    // App alerts aren't judged as repeats, so nothing is reserved for them.
+    let reserved = if event.kind.is_app_alert() {
+        None
+    } else {
+        Some(reserve(db, event, now)?)
+    };
+    Ok(Some(Routed {
+        places,
+        reserved,
+        keeps_changing,
+        monitor_hour,
+    }))
+}
+
+/// An event ready to send: where it was routed, and the places that still
+/// have room this hour (each with the hour it was counted in).
+pub struct Planned {
+    pub routed: Routed,
+    pub granted: Vec<(i64, Allowance, i64)>,
+}
+
+/// [`route`], then counts the alert against each place's hour. When no place
+/// has room, its monitor's count is given back (nothing was told), as is the
+/// repeat reservation. `None`: nothing to send.
+pub fn plan(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option<Planned>> {
+    let Some(routed) = route(db, event, now)? else {
+        return Ok(None);
+    };
+    let mut granted = Vec::new();
+    for &id in &routed.places {
+        let allowance = take_allowance(db, id, event.kind, now)?;
+        if allowance != Allowance::Quiet {
+            granted.push((id, allowance, hour_start(db, id)?));
+        }
+    }
+    if granted.is_empty() {
+        if let Some((address, start)) = &routed.monitor_hour {
+            monitors::give_back_hour(db, address, *start)?;
+        }
+        if let Some(reserved) = routed.reserved {
+            release(db, reserved)?;
+        }
+        return Ok(None);
+    }
+    Ok(Some(Planned { routed, granted }))
+}
+
+/// At most this many alerts are being sent at once.
+static SENDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// Sends alerts for events, for as long as Bottleship runs.
+pub async fn keep_alerting(events: Events, db: Db, sealer: GitSealer, mail: crate::mail::Mail) {
+    let mut heard = events.subscribe_all();
+    loop {
+        let event = match heard.recv().await {
+            Ok(event) => event,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        let now = jiff::Timestamp::now().as_second();
+        let (kept, sealer_for) = (event.clone(), sealer.clone());
+        let found = db
+            .call(move |db| {
+                // The admins' own copy first, whatever `plan` decides: it has
+                // its own repeat key and never touches a place's allowance.
+                if let Err(error) = crate::notifications::note_alert(db, &kept, now) {
+                    eprintln!("Bottleship could not write a notification: {error}");
+                }
+                let Some(planned) = plan(db, &kept, now)? else {
+                    return Ok(None);
+                };
+                let routed = planned.routed;
+                let mut found = Vec::new();
+                for (id, allowance, counted_in) in planned.granted {
+                    match opened(db, &sealer_for, id)? {
+                        Some(destination) => found.push((id, destination, allowance, counted_in)),
+                        None => give_back_allowance(db, id, counted_in)?,
+                    }
+                }
+                // Nothing opened: the spawned task below finds nothing sent
+                // and gives the monitor's hour back once (not here too).
+                Ok(Some((
+                    routed.reserved,
+                    found,
+                    routed.keeps_changing,
+                    routed.monitor_hour,
+                )))
+            })
+            .await;
+        let Ok(Some((reserved, found, keeps_changing, monitor_hour))) = found else {
+            continue;
+        };
+        let mut alert = alert_for(&event);
+        if keeps_changing {
+            alert.message.push_str(&monitors::keeps_changing_note());
+        }
+        let db = db.clone();
+        let mail = mail.clone();
+        let (told_address, told_kind) = (event.address.clone(), event.kind);
+        tokio::spawn(async move {
+            let mut any = false;
+            for (id, destination, allowance, counted_in) in found {
+                let Ok(_turn) = SENDING.acquire().await else {
+                    return;
+                };
+                let mut alert = alert.clone();
+                if let Allowance::LastThisHour(limit) = allowance {
+                    alert.message.push_str(&quiet_note(limit));
+                }
+                let problem = send(&destination, &alert, &mail, 3).await;
+                any |= problem.is_none();
+                let at = jiff::Timestamp::now().as_second();
+                let failed = problem.is_some();
+                let _ = db
+                    .call(move |db| {
+                        // Given back first, so a note that can't be written
+                        // doesn't keep the place.
+                        if failed {
+                            give_back_allowance(db, id, counted_in)?;
+                        }
+                        note(db, id, problem.as_deref(), at)
+                    })
+                    .await;
+            }
+            if !any {
+                // Nothing was told: the monitor's hour and the repeat
+                // reservation are given back.
+                let _ = db
+                    .call(move |db| {
+                        if let Some(reserved) = reserved {
+                            release(db, reserved)?;
+                        }
+                        if let Some((address, start)) = &monitor_hour {
+                            monitors::give_back_hour(db, address, *start)?;
+                        }
+                        Ok(())
+                    })
+                    .await;
+            } else if let (Some(address), true) = (told_address, told_kind.is_app_alert()) {
+                let up = told_kind == EventKind::AppUp;
+                let _ = db
+                    .call(move |db| monitors::set_told(db, &address, up))
+                    .await;
+            }
+        });
+    }
+}
+
+/// Added to the hour's last alert to a place.
+/// Said with the last alert a place gets this hour. `limit` is the share
+/// that ran out: all 30 for urgent alerts, 20 for the rest (#218, review
+/// of #225: the note said 30 either way).
+fn quiet_note(limit: i64) -> String {
+    let urgent_room = if limit < PER_HOUR {
+        " Room is kept for sign-in, Co-Admin and intrusion alerts."
+    } else {
+        ""
+    };
+    format!(
+        "\n\nThat is {limit} alerts here this hour: more are held back until the hour is over.{urgent_room}"
+    )
+}
+
+/// Notes an admin's sign-in place; raises "signed in from somewhere new"
+/// when they have signed in before, but not from here in 90 days.
+pub fn admin_signed_in(
+    db: &Connection,
+    account: i64,
+    username: &str,
+    from: IpAddr,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let place = crate::auth::counted_address(from);
+    let known: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM admin_sign_in_places
+                        WHERE account_id = ?1 AND place = ?2 AND last_seen > ?3)",
+        (account, &place, now - 90 * 24 * 60 * 60),
+        |row| row.get(0),
+    )?;
+    let any: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM admin_sign_in_places WHERE account_id = ?1)",
+        [account],
+        |row| row.get(0),
+    )?;
+    db.execute(
+        "INSERT INTO admin_sign_in_places (account_id, place, last_seen) VALUES (?1, ?2, ?3)
+         ON CONFLICT (account_id, place) DO UPDATE SET last_seen = excluded.last_seen",
+        (account, &place, now),
+    )?;
+    // Places older than 90 days go; the newest always stays, so "has signed
+    // in before" survives a long absence (review, 2026-11-18).
+    db.execute(
+        "DELETE FROM admin_sign_in_places WHERE account_id = ?1 AND last_seen < ?2
+           AND place != ?3",
+        (account, now - 90 * 24 * 60 * 60, &place),
+    )?;
+    if any && !known {
+        crate::events::record(
+            db,
+            EventKind::AdminSignIn,
+            &[username, " from ", &place].concat(),
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn an_alert_that_reached_nobody_is_given_back() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        db.execute(
+            "INSERT INTO alert_destinations (service, shown, sealed, kinds, made_at)
+             VALUES ('ntfy', 'x', x'', '', 1)",
+            [],
+        )
+        .unwrap();
+        let id = db.last_insert_rowid();
+        let count = |db: &Connection| -> i64 {
+            db.query_row(
+                "SELECT hour_count FROM alert_destinations WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        take_allowance(&db, id, EventKind::AppDown, 100).unwrap();
+        take_allowance(&db, id, EventKind::AppDown, 100).unwrap();
+        assert_eq!(count(&db), 2);
+        let start = hour_start(&db, id).unwrap();
+        give_back_allowance(&db, id, start).unwrap();
+        assert_eq!(count(&db), 1);
+        give_back_allowance(&db, id, start).unwrap();
+        give_back_allowance(&db, id, start).unwrap();
+        assert_eq!(count(&db), 0, "never below zero");
+        // A give-back from an hour that is over doesn't touch the new one.
+        take_allowance(&db, id, EventKind::AppDown, 100 + 3_600).unwrap();
+        assert_eq!(count(&db), 1);
+        give_back_allowance(&db, id, start).unwrap();
+        assert_eq!(count(&db), 1, "the old hour's give-back is ignored");
+    }
+
+    #[test]
+    fn the_quiet_note_says_which_share_ran_out() {
+        // Review of #225: it said 30 for the 20 that other alerts get.
+        let others = quiet_note(PER_HOUR - KEPT_FOR_URGENT);
+        assert!(others.contains("That is 20 alerts"), "{others}");
+        assert!(others.contains("Room is kept"), "{others}");
+        let urgent = quiet_note(PER_HOUR);
+        assert!(urgent.contains("That is 30 alerts"), "{urgent}");
+        assert!(!urgent.contains("Room is kept"), "{urgent}");
+    }
+
+    #[test]
+    fn intrusion_alerts_cant_take_the_room_kept_for_sign_ins() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let id = add(
+            &db,
+            &Destination::Email {
+                to: "sam@example.com".into(),
+            },
+            &[],
+            1,
+        )
+        .unwrap();
+        let now = 1_000;
+        for _ in 0..(PER_HOUR - KEPT_FOR_URGENT) {
+            let taken = take_allowance(&db, id, EventKind::IntrusionAlert, now).unwrap();
+            assert_ne!(taken, Allowance::Quiet);
+        }
+        assert_eq!(
+            take_allowance(&db, id, EventKind::IntrusionAlert, now).unwrap(),
+            Allowance::Quiet,
+            "the kept room is not for intrusion alerts"
+        );
+        for kind in [
+            EventKind::AdminSignIn,
+            EventKind::FailedSignIns,
+            EventKind::CoAdminAction,
+        ] {
+            assert_ne!(
+                take_allowance(&db, id, kind, now).unwrap(),
+                Allowance::Quiet,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn addresses_are_read_as_people_paste_them() {
+        assert_eq!(
+            Destination::parse("ntfys://ntfy.sh/bottleship-alerts"),
+            Some(Destination::Ntfy {
+                base: "https://ntfy.sh".into(),
+                topic: "bottleship-alerts".into(),
+                token: None
+            })
+        );
+        assert_eq!(
+            Destination::parse("ntfy://tk_abc@ntfy.lan:8080/home"),
+            Some(Destination::Ntfy {
+                base: "http://ntfy.lan:8080".into(),
+                topic: "home".into(),
+                token: Some("tk_abc".into())
+            })
+        );
+        assert_eq!(
+            Destination::parse("gotifys://gotify.example.com/AbC.123"),
+            Some(Destination::Gotify {
+                base: "https://gotify.example.com".into(),
+                token: "AbC.123".into()
+            })
+        );
+        let discord = Some(Destination::Discord {
+            id: "123".into(),
+            token: "abc-DEF_9".into(),
+        });
+        assert_eq!(Destination::parse("discord://123/abc-DEF_9"), discord);
+        assert_eq!(
+            Destination::parse("https://discord.com/api/webhooks/123/abc-DEF_9"),
+            discord
+        );
+        assert_eq!(
+            Destination::parse("mailto:sam@example.com"),
+            Some(Destination::Email {
+                to: "sam@example.com".into()
+            })
+        );
+        for bad in [
+            "ntfy://host",
+            "gotify://host/",
+            "discord://1",
+            "mailto:nobody",
+            "slack://x/y",
+            "ntfy://a b/c",
+            "ntfys://host/topic?x=1",
+        ] {
+            assert!(Destination::parse(bad).is_none(), "{bad}");
+        }
+        // The page never shows a token.
+        assert_eq!(
+            Destination::parse("ntfys://secret@ntfy.sh/t")
+                .unwrap()
+                .shown(),
+            "https://ntfy.sh/t"
+        );
+        assert!(
+            !Destination::parse("discord://123/abc")
+                .unwrap()
+                .shown()
+                .contains("abc")
+        );
+    }
+
+    #[test]
+    fn each_service_gets_what_it_expects() {
+        let alert = test_alert();
+        let (base, path, headers, body) = request_for(
+            &Destination::parse("ntfys://tok@ntfy.sh/t").unwrap(),
+            &alert,
+        )
+        .unwrap();
+        assert_eq!((base.as_str(), path.as_str()), ("https://ntfy.sh", "/t"));
+        assert!(headers.contains(&("Title".into(), "Bottleship test".into())));
+        assert!(headers.contains(&("Authorization".into(), "Bearer tok".into())));
+        assert!(body.contains("It works"));
+        let (_, path, headers, body) =
+            request_for(&Destination::parse("gotify://g.lan/KEY").unwrap(), &alert).unwrap();
+        assert_eq!(path, "/message");
+        assert!(headers.contains(&("X-Gotify-Key".into(), "KEY".into())));
+        assert!(body.contains("\"priority\":5"));
+        let (base, path, _, body) =
+            request_for(&Destination::parse("discord://1/t").unwrap(), &alert).unwrap();
+        assert_eq!(
+            (base.as_str(), path.as_str()),
+            ("https://discord.com", "/api/webhooks/1/t")
+        );
+        assert!(body.contains("**Bottleship test**"));
+        assert!(body.contains("\"allowed_mentions\":{\"parse\":[]}"));
+    }
+
+    fn app_db() -> Connection {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", "ON").unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        for address in ["http://a", "http://b", "http://c"] {
+            db.execute(
+                "INSERT INTO monitors (address, name, seen_at) VALUES (?1, ?1, 1)",
+                [address],
+            )
+            .unwrap();
+        }
+        db
+    }
+
+    fn place(db: &Connection, name: &str, kinds: &[EventKind]) -> i64 {
+        add(
+            db,
+            &Destination::Email {
+                to: format!("{name}@example.com"),
+            },
+            kinds,
+            1,
+        )
+        .unwrap()
+    }
+
+    fn app_event(kind: EventKind, address: &str, at: i64) -> Event {
+        Event {
+            kind,
+            subject: address.into(),
+            at,
+            address: Some(address.into()),
+        }
+    }
+
+    fn places_of(db: &Connection, event: &Event) -> Vec<i64> {
+        route(db, event, event.at)
+            .unwrap()
+            .map(|routed| routed.places)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn app_alerts_are_never_judged_as_repeats() {
+        let db = app_db();
+        let event = app_event(EventKind::AppDown, "http://a", 100);
+        assert!(!sent_lately(&db, &event, 100).unwrap());
+        reserve(&db, &event, 100).unwrap();
+        for kind in [
+            EventKind::AppDown,
+            EventKind::AppUp,
+            EventKind::AppStillDown,
+        ] {
+            assert!(!sent_lately(&db, &app_event(kind, "http://a", 101), 101).unwrap());
+        }
+        // Others still are.
+        let other = Event {
+            kind: EventKind::BackupFailed,
+            subject: "x".into(),
+            at: 100,
+            address: None,
+        };
+        reserve(&db, &other, 100).unwrap();
+        assert!(sent_lately(&db, &other, 101).unwrap());
+    }
+
+    #[test]
+    fn with_no_choice_every_place_that_takes_app_alerts_hears_it() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown, EventKind::AppUp]);
+        let two = place(&db, "two", &[EventKind::AppDown]);
+        let _none = place(&db, "none", &[EventKind::BackupFailed]);
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://a", 1)),
+            [one, two]
+        );
+        // Only a place ticking app_down gets "still down", and not "up".
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppStillDown, "http://a", 2)),
+            [one, two]
+        );
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppUp, "http://a", 3)),
+            [one]
+        );
+        let only_down = place(&db, "d", &[EventKind::AppDown]);
+        assert!(!places_of(&db, &app_event(EventKind::AppUp, "http://a", 4)).contains(&only_down));
+    }
+
+    #[test]
+    fn a_chosen_place_only_and_only_if_it_still_takes_app_alerts() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown]);
+        let two = place(&db, "two", &[EventKind::AppDown]);
+        assert!(monitors::set_places(&db, "http://a", &[two]).unwrap());
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://a", 1)),
+            [two]
+        );
+        // The other monitor keeps the default.
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://b", 2)),
+            [one, two]
+        );
+        // The chosen place stops taking app alerts: nothing goes, not even
+        // to the others.
+        set_kinds(&db, two, &[EventKind::BackupFailed]).unwrap();
+        assert!(places_of(&db, &app_event(EventKind::AppDown, "http://a", 3)).is_empty());
+        // The default choice clears the rows.
+        assert!(monitors::set_places(&db, "http://a", &[]).unwrap());
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://a", 4)),
+            [one]
+        );
+    }
+
+    #[test]
+    fn routing_is_by_address_so_a_rename_or_two_of_one_name_dont_mix_choices() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown]);
+        let two = place(&db, "two", &[EventKind::AppDown]);
+        monitors::set_places(&db, "http://a", &[one]).unwrap();
+        monitors::set_places(&db, "http://b", &[two]).unwrap();
+        // Both are called the same, and one is renamed: the address decides.
+        db.execute("UPDATE monitors SET name = 'Same'", []).unwrap();
+        let mut event = app_event(EventKind::AppDown, "http://a", 1);
+        event.subject = "Same".into();
+        assert_eq!(places_of(&db, &event), [one]);
+        event.address = Some("http://b".into());
+        event.at = 2;
+        assert_eq!(places_of(&db, &event), [two]);
+        db.execute(
+            "UPDATE monitors SET name = 'Renamed' WHERE address = 'http://a'",
+            [],
+        )
+        .unwrap();
+        event.address = Some("http://a".into());
+        event.subject = "Renamed".into();
+        event.at = 3;
+        assert_eq!(places_of(&db, &event), [one]);
+    }
+
+    #[test]
+    fn deleting_a_place_or_a_monitor_deletes_its_rows() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown]);
+        let two = place(&db, "two", &[EventKind::AppDown]);
+        monitors::set_places(&db, "http://a", &[one, two]).unwrap();
+        monitors::set_places(&db, "http://b", &[one]).unwrap();
+        remove(&db, one).unwrap();
+        assert_eq!(monitors::chosen_places(&db, "http://a").unwrap(), [two]);
+        assert!(monitors::chosen_places(&db, "http://b").unwrap().is_empty());
+        db.execute("DELETE FROM monitors WHERE address = 'http://a'", [])
+            .unwrap();
+        assert!(monitors::chosen_places(&db, "http://a").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_place_that_does_not_exist_is_refused() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown]);
+        assert!(!monitors::set_places(&db, "http://a", &[one, 9999]).unwrap());
+        assert!(monitors::chosen_places(&db, "http://a").unwrap().is_empty());
+        assert!(!monitors::set_places(&db, "http://nope", &[one]).unwrap());
+    }
+
+    #[test]
+    fn a_flapping_monitor_stays_within_six_an_hour_and_machine_alerts_still_go() {
+        let db = app_db();
+        let id = place(
+            &db,
+            "one",
+            &[
+                EventKind::AppDown,
+                EventKind::AppUp,
+                EventKind::MachineWarning,
+            ],
+        );
+        // Three monitors flap 30 times each: without the per-monitor guard
+        // the place's 20 an hour would be used up long before the end.
+        let mut gone = std::collections::HashMap::new();
+        let mut last = std::collections::HashMap::new();
+        for n in 0..30 {
+            for address in ["http://a", "http://b", "http://c"] {
+                let kind = if n % 2 == 0 {
+                    EventKind::AppDown
+                } else {
+                    EventKind::AppUp
+                };
+                let event = app_event(kind, address, 1_000 + n);
+                if let Some(planned) = plan(&db, &event, event.at).unwrap() {
+                    *gone.entry(address).or_insert(0) += 1;
+                    last.insert(address, planned.routed.keeps_changing);
+                }
+            }
+        }
+        for address in ["http://a", "http://b", "http://c"] {
+            assert_eq!(gone[address], 6, "six an hour for {address}");
+            assert!(last[address], "the sixth says it keeps changing");
+        }
+        // 18 of the place's 20 are used; a machine alert still goes out.
+        let machine = Event {
+            kind: EventKind::MachineWarning,
+            subject: "m".into(),
+            at: 1_200,
+            address: None,
+        };
+        let planned = plan(&db, &machine, 1_200).unwrap();
+        assert!(planned.is_some(), "machine alerts still go out");
+        assert_eq!(planned.unwrap().granted[0].0, id);
+        // An hour later the monitor may alert again.
+        let later = app_event(EventKind::AppDown, "http://a", 1_000 + 3_700);
+        assert!(plan(&db, &later, later.at).unwrap().is_some());
+    }
+
+    #[test]
+    fn deleting_the_only_chosen_place_means_nobody_not_everyone() {
+        let db = app_db();
+        let one = place(&db, "one", &[EventKind::AppDown]);
+        let two = place(&db, "two", &[EventKind::AppDown]);
+        monitors::set_places(&db, "http://a", &[one]).unwrap();
+        remove(&db, one).unwrap();
+        assert!(monitors::only_chosen(&db, "http://a").unwrap());
+        assert!(places_of(&db, &app_event(EventKind::AppDown, "http://a", 1)).is_empty());
+        // Others are not affected, and choosing "every place" mends it.
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://b", 2)),
+            [two]
+        );
+        monitors::set_places(&db, "http://a", &[]).unwrap();
+        assert_eq!(
+            places_of(&db, &app_event(EventKind::AppDown, "http://a", 3)),
+            [two]
+        );
+    }
+
+    #[test]
+    fn a_monitors_hour_is_given_back_when_no_place_has_room() {
+        let db = app_db();
+        let id = place(&db, "one", &[EventKind::AppDown]);
+        db.execute(
+            "UPDATE alert_destinations SET hour_start = 1000, hour_count = 20 WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        let count = |db: &Connection| -> i64 {
+            db.query_row(
+                "SELECT alert_hour_count FROM monitors WHERE address = 'http://a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        for n in 0..10 {
+            let event = app_event(EventKind::AppDown, "http://a", 1_000 + n);
+            assert!(plan(&db, &event, event.at).unwrap().is_none(), "all Quiet");
+        }
+        assert_eq!(count(&db), 0, "nothing was told, so nothing was counted");
+        assert_eq!(
+            monitors::take_hour(&db, "http://a", 1_100).unwrap(),
+            monitors::MonitorAllowance::Send
+        );
+    }
+
+    /// Records one round for `http://a` and delivers what it made, as
+    /// `keep_alerting` would: the kinds that went to a place.
+    fn round_and_deliver(db: &Connection, up: bool, now: i64) -> (usize, Vec<&'static str>) {
+        crate::uptime::record(
+            db,
+            &[(
+                crate::uptime::Target {
+                    address: "http://a".into(),
+                    name: "a".into(),
+                    trusted: None,
+                    health: None,
+                    timing: Default::default(),
+                },
+                up,
+                up.then_some(5),
+            )],
+            now,
+        )
+        .unwrap();
+        let rows: Vec<(String, Option<String>)> = db
+            .prepare("SELECT kind, address FROM event_outbox ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        db.execute("DELETE FROM event_outbox", []).unwrap();
+        let mut told = Vec::new();
+        for (kind, address) in &rows {
+            let kind = EventKind::from_key(kind).unwrap();
+            let event = Event {
+                kind,
+                subject: "a".into(),
+                at: now,
+                address: address.clone(),
+            };
+            if plan(db, &event, now).unwrap().is_some() {
+                monitors::set_told(db, "http://a", kind == EventKind::AppUp).unwrap();
+                told.push(kind.key());
+            }
+        }
+        (rows.len(), told)
+    }
+
+    #[test]
+    fn a_monitor_that_flaps_past_six_and_stays_down_is_told_once_the_hour_is_over() {
+        let db = app_db();
+        place(&db, "one", &[EventKind::AppDown, EventKind::AppUp]);
+        let mut now = 1_000;
+        let mut told = Vec::new();
+        let step = |up: bool, now: &mut i64| {
+            let (_, got) = round_and_deliver(&db, up, *now);
+            *now += 60;
+            got
+        };
+        told.extend(step(true, &mut now));
+        // Three down-up flaps: six changes, the sixth is "up".
+        for _ in 0..3 {
+            for up in [false, false, true] {
+                told.extend(step(up, &mut now));
+            }
+        }
+        assert_eq!(told.len(), 6, "{told:?}");
+        assert_eq!(told.last(), Some(&"app_up"));
+        // Down again and it stays down: held back, not told.
+        for _ in 0..10 {
+            assert!(step(false, &mut now).is_empty());
+        }
+        // Once the hour is over, exactly one app_down goes out.
+        let late = 1_000 + 3_700;
+        let (made, got) = round_and_deliver(&db, false, late);
+        assert_eq!((made, got), (1, vec!["app_down"]));
+        for n in 1..5 {
+            let (made, _) = round_and_deliver(&db, false, late + n * 60);
+            assert_eq!(made, 0, "no more, the state is told");
+        }
+    }
+
+    #[test]
+    fn still_down_has_words() {
+        let alert = alert_for(&app_event(EventKind::AppStillDown, "http://a", 1));
+        assert_eq!(alert.title, "App still not answering");
+    }
+}

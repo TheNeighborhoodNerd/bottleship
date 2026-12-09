@@ -1,0 +1,748 @@
+//! Invite links (f47, roadmap step 15): the normal way someone gets an
+//! account. An admin makes a link; the person opens it and chooses their own
+//! username and password.
+//!
+//! 2026-11-14: a link always makes a **User** (an admin changes the rank
+//! afterwards, so a lost or forwarded link can never give more), it works
+//! once, and it lasts 1 day unless the admin picks up to 7. Bottleship keeps only
+//! the link's fingerprint.
+//!
+//! 2026-11-15: a wrong code sent with the join form counts as a try for
+//! the visitor's address, on a count of its own, so it never stops anyone
+//! signing in; merely opening a link never counts. A link works only while
+//! the admin who made it is still an admin.
+//!
+//! Step 20 (f47): an invite can be used by several people (1 by default, up
+//! to [`INVITE_USES_MAX`]), so one invite can serve a whole club. New
+//! invites use a short code a person can type (16 characters, 80 bits); the
+//! link carries the same code. Links made before step 20 (64 hex letters)
+//! keep working. Each join is a row in `invite_uses`.
+
+use std::net::IpAddr;
+
+use rusqlite::{Connection, OptionalExtension};
+
+use super::access_ends;
+use super::access_ends::ACCESS_DAYS_MAX;
+use super::activity::{self, Event, Record};
+use super::directory::{GroupId, Rank, put_in_groups};
+use super::limits::{self, invite_name_subject, invite_subject};
+use super::password::{self, PasswordRefused};
+use super::service::{
+    Auth, AuthError, LoggedIn, UsernameRefused, account_by_id, check_username, insert_account,
+    name_taken, read_exposure, role_text, store_session,
+};
+use super::{AdminSession, AfterPassword, PasswordChecked, Role, secrets};
+
+/// How long a new link lasts unless the admin picks otherwise.
+pub const INVITE_DAYS_DEFAULT: u8 = 1;
+/// The longest a link may last.
+pub const INVITE_DAYS_MAX: u8 = 7;
+/// How many people one invite may let in unless the admin picks otherwise.
+pub const INVITE_USES_DEFAULT: u8 = 1;
+/// The most people one invite may let in.
+pub const INVITE_USES_MAX: u8 = 50;
+/// Invite emails Bottleship sends in an hour, across the whole site, so a stolen
+/// admin session can't be used to send spam.
+const INVITE_EMAILS_PER_HOUR: i64 = 10;
+const DAY_SECONDS: i64 = 24 * 60 * 60;
+/// Used, cancelled and run-out links are kept this long for the waiting
+/// list's sake, then deleted when the next link is made.
+const KEEP_OLD_SECONDS: i64 = 30 * DAY_SECONDS;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InviteId(i64);
+
+impl InviteId {
+    pub fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// A link just made. `code` is shown to the admin once and never stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewInvite {
+    pub id: InviteId,
+    pub code: String,
+    pub expires_at: i64,
+    pub max_uses: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewInviteOutcome {
+    Made(NewInvite),
+    /// Days must be from 1 to [`INVITE_DAYS_MAX`].
+    DaysRefused,
+    /// Uses must be from 1 to [`INVITE_USES_MAX`].
+    UsesRefused,
+    /// The account's access must be 1 to [`ACCESS_DAYS_MAX`] days, or no end.
+    AccessRefused,
+}
+
+/// A link that can be used, as the join page needs to know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InviteOpened {
+    /// The invite's row id.
+    pub id: i64,
+    /// How many days of access it gives, counted from joining; `None` for
+    /// no end.
+    pub access_days: Option<u16>,
+}
+
+/// A link still waiting to be used, for the admin's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteInfo {
+    pub id: InviteId,
+    /// Who made it, if that account still exists.
+    pub made_by: Option<String>,
+    pub made_at: i64,
+    pub expires_at: i64,
+    /// How many people have joined with it so far, and how many may.
+    pub uses: i64,
+    pub max_uses: i64,
+    /// How many days of access the account gets, counted from joining; `None`
+    /// means no end.
+    pub access_days: Option<u16>,
+    /// The groups the new person will be put in, by name.
+    pub groups: Vec<String>,
+}
+
+/// One person who joined with an invite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteJoin {
+    /// Their name when they joined; `None` if the account was deleted since.
+    pub username: Option<String>,
+    pub used_at: i64,
+}
+
+/// How an invite ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteEnd {
+    /// Every use was taken.
+    UsedUp,
+    Cancelled,
+    /// Its time ran out.
+    RunOut,
+    /// The admin who made it is no longer an admin (or was deleted).
+    MakerNotAdmin,
+}
+
+/// An invite that has ended, for the "used invites" list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsedInviteInfo {
+    pub id: InviteId,
+    pub made_by: Option<String>,
+    pub made_at: i64,
+    pub ended: InviteEnd,
+    pub uses: i64,
+    pub max_uses: i64,
+    /// Days of access it gave; `None` for no end.
+    pub access_days: Option<u16>,
+    /// Who joined with it, oldest first.
+    pub joins: Vec<InviteJoin>,
+}
+
+/// What opening or using a link came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinOutcome {
+    /// The account was made and the person is signed in.
+    Joined(LoggedIn),
+    /// Wrong, used, cancelled or run out: deliberately one answer for all.
+    NotValid,
+    /// The link is good, but that name is taken. The link stays good.
+    NameTaken,
+    UsernameRefused(UsernameRefused),
+    PasswordRefused(PasswordRefused),
+    TooManyTries {
+        wait_seconds: i64,
+    },
+}
+
+/// Whether a link can be used, before anything is typed into its page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteCheck {
+    Good,
+    /// Not even shaped like a code (empty, cut short, letters that are never
+    /// in one). Never counted.
+    NotACode,
+    NotValid,
+    TooManyTries {
+        wait_seconds: i64,
+    },
+}
+
+impl Auth {
+    /// Makes an invite that lasts `days` (1 to 7), lets `uses` people in
+    /// (1 to 50) and puts each of them in `groups`. The accounts it makes
+    /// last `access_days` (1 to 3650) from joining, or have no end (`None`).
+    // One argument for each thing the form chooses; a struct would change every caller for nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn make_invite(
+        &self,
+        who: &AdminSession,
+        groups: Vec<GroupId>,
+        days: u8,
+        uses: u8,
+        access_days: Option<u16>,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<NewInviteOutcome, AuthError> {
+        if !(1..=INVITE_DAYS_MAX).contains(&days) {
+            return Ok(NewInviteOutcome::DaysRefused);
+        }
+        if !(1..=INVITE_USES_MAX).contains(&uses) {
+            return Ok(NewInviteOutcome::UsesRefused);
+        }
+        if access_days.is_some_and(|days| !(1..=ACCESS_DAYS_MAX).contains(&days)) {
+            return Ok(NewInviteOutcome::AccessRefused);
+        }
+        let code = secrets::invite_code()?;
+        let fingerprint = secrets::fingerprint(&code);
+        let expires_at = now + i64::from(days) * DAY_SECONDS;
+        let actor = who.account_id();
+        let id = self
+            .run(move |db, _| {
+                db.prepare(
+                    "DELETE FROM invites WHERE MAX(expires_at, COALESCE(used_at, 0),
+                         COALESCE(cancelled_at, 0)) < ?1",
+                )?
+                .execute([now - KEEP_OLD_SECONDS])?;
+                db.prepare(
+                    "INSERT INTO invites
+                         (code_hash, made_by, made_at, expires_at, max_uses, access_days)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute((
+                    &fingerprint,
+                    actor.get(),
+                    now,
+                    expires_at,
+                    i64::from(uses),
+                    access_days.map(i64::from),
+                ))?;
+                let id = db.last_insert_rowid();
+                let mut add = db.prepare(
+                    "INSERT OR IGNORE INTO invite_groups (invite_id, group_id)
+                     SELECT ?1, id FROM groups WHERE id = ?2",
+                )?;
+                for group in &groups {
+                    add.execute((id, group.get()))?;
+                }
+                // No grammar here ("1 days" would read badly): the log page
+                // shows the value as it is.
+                let access = match access_days {
+                    Some(1) => "access: 1 day".to_string(),
+                    Some(days) => format!("access: {days} days"),
+                    None => "access: no end".to_string(),
+                };
+                let lasts = format!("days: {days}, uses: {uses}, {access}");
+                activity::record(
+                    db,
+                    now,
+                    Record::new(Event::InviteMade, Some(actor), Some(from)).change("", &lasts),
+                )?;
+                Ok(InviteId::new(id))
+            })
+            .await?;
+        Ok(NewInviteOutcome::Made(NewInvite {
+            id,
+            code,
+            expires_at,
+            max_uses: i64::from(uses),
+        }))
+    }
+
+    /// Links not yet used, cancelled or run out, newest first.
+    pub async fn waiting_invites(
+        &self,
+        _who: &AdminSession,
+        now: i64,
+    ) -> Result<Vec<InviteInfo>, AuthError> {
+        self.read(move |db, _| {
+            let mut found = db.prepare(
+                "SELECT i.id, a.username, i.made_at, i.expires_at, i.max_uses,
+                        (SELECT COUNT(*) FROM invite_uses u WHERE u.invite_id = i.id),
+                        i.access_days
+                 FROM invites i
+                 JOIN accounts a ON a.id = i.made_by
+                 WHERE i.used_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > ?1
+                 AND a.role = ?2
+                 ORDER BY i.id DESC",
+            )?;
+            let rows = found
+                .query_map((now, role_text(Role::Admin)), |row| {
+                    Ok(WaitingRow {
+                        id: row.get(0)?,
+                        made_by: row.get(1)?,
+                        made_at: row.get(2)?,
+                        expires_at: row.get(3)?,
+                        max_uses: row.get(4)?,
+                        uses: row.get(5)?,
+                        access_days: days_from(row.get(6)?),
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<WaitingRow>>>()?;
+            let mut names = db.prepare(
+                "SELECT g.name FROM invite_groups ig JOIN groups g ON g.id = ig.group_id
+                 WHERE ig.invite_id = ?1 ORDER BY g.name_key",
+            )?;
+            let mut waiting = Vec::with_capacity(rows.len());
+            for row in rows {
+                let groups = names
+                    .query_map([row.id], |found| found.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                waiting.push(InviteInfo {
+                    id: InviteId::new(row.id),
+                    made_by: row.made_by,
+                    made_at: row.made_at,
+                    expires_at: row.expires_at,
+                    uses: row.uses,
+                    max_uses: row.max_uses,
+                    access_days: row.access_days,
+                    groups,
+                });
+            }
+            Ok(waiting)
+        })
+        .await
+    }
+
+    /// Invites that ended in the last 30 days (used up, cancelled or run
+    /// out), with who joined with each, newest first, at most 100.
+    pub async fn used_invites(
+        &self,
+        _who: &AdminSession,
+        now: i64,
+    ) -> Result<Vec<UsedInviteInfo>, AuthError> {
+        self.read(move |db, _| {
+            let mut found = db.prepare(
+                "SELECT i.id, a.username, i.made_at, i.used_at, i.cancelled_at, i.max_uses,
+                        (SELECT COUNT(*) FROM invite_uses u WHERE u.invite_id = i.id), i.expires_at,
+                        i.access_days
+                 FROM invites i LEFT JOIN accounts a ON a.id = i.made_by
+                 WHERE (i.used_at IS NOT NULL OR i.cancelled_at IS NOT NULL
+                        OR i.expires_at <= ?1 OR a.role IS NOT ?2)
+                 AND MAX(i.expires_at, COALESCE(i.used_at, 0), COALESCE(i.cancelled_at, 0)) > ?3
+                 ORDER BY i.id DESC LIMIT 100",
+            )?;
+            let rows = found
+                .query_map(
+                    (now, role_text(Role::Admin), now - KEEP_OLD_SECONDS),
+                    |row| {
+                        let used_at: Option<i64> = row.get(3)?;
+                        let cancelled_at: Option<i64> = row.get(4)?;
+                        let ended = if used_at.is_some() {
+                            InviteEnd::UsedUp
+                        } else if cancelled_at.is_some() {
+                            InviteEnd::Cancelled
+                        } else if row.get::<_, i64>(7)? <= now {
+                            InviteEnd::RunOut
+                        } else {
+                            InviteEnd::MakerNotAdmin
+                        };
+                        Ok(UsedInviteInfo {
+                            id: InviteId::new(row.get(0)?),
+                            made_by: row.get(1)?,
+                            made_at: row.get(2)?,
+                            ended,
+                            max_uses: row.get(5)?,
+                            uses: row.get(6)?,
+                            access_days: days_from(row.get(8)?),
+                            joins: Vec::new(),
+                        })
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut joins = db.prepare(
+                "SELECT CASE WHEN account_id IS NULL THEN NULL ELSE username END, used_at
+                 FROM invite_uses WHERE invite_id = ?1 ORDER BY used_at, rowid",
+            )?;
+            let mut ended = Vec::with_capacity(rows.len());
+            for mut invite in rows {
+                invite.joins = joins
+                    .query_map([invite.id.get()], |row| {
+                        Ok(InviteJoin {
+                            username: row.get(0)?,
+                            used_at: row.get(1)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                ended.push(invite);
+            }
+            Ok(ended)
+        })
+        .await
+    }
+
+    /// Stops a link from working. Nothing happens if it was already used.
+    pub async fn cancel_invite(
+        &self,
+        who: &AdminSession,
+        id: InviteId,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let actor = who.account_id();
+        self.run(move |db, _| {
+            let changed = db
+                .prepare(
+                    "UPDATE invites SET cancelled_at = ?1
+                     WHERE id = ?2 AND used_at IS NULL AND cancelled_at IS NULL",
+                )?
+                .execute((now, id.get()))?;
+            if changed > 0 {
+                activity::record(
+                    db,
+                    now,
+                    Record::new(Event::InviteCancelled, Some(actor), Some(from)),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// For the join page: whether the link in its address can be used.
+    /// Opening a link is never counted as a try.
+    pub async fn check_invite(
+        &self,
+        code: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<InviteCheck, AuthError> {
+        self.look_up_invite(code, from, now, Count::No).await
+    }
+
+    /// For the type-a-code form (a POST, which passes the cross-site check):
+    /// like [`Auth::check_invite`], but a wrong code counts as a try.
+    pub async fn check_typed_invite(
+        &self,
+        code: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<InviteCheck, AuthError> {
+        self.look_up_invite(code, from, now, Count::Yes).await
+    }
+
+    async fn look_up_invite(
+        &self,
+        code: &str,
+        from: IpAddr,
+        now: i64,
+        count: Count,
+    ) -> Result<InviteCheck, AuthError> {
+        let Some(code) = normalise_code(code) else {
+            return Ok(InviteCheck::NotACode);
+        };
+        let fingerprint = secrets::fingerprint(&code);
+        let usable = match count {
+            Count::No => {
+                self.read(move |db, _| usable_invite(db, &fingerprint, from, now, Count::No))
+                    .await?
+            }
+            Count::Yes => {
+                self.run(move |db, _| usable_invite(db, &fingerprint, from, now, Count::Yes))
+                    .await?
+            }
+        };
+        Ok(match usable {
+            Usable::Yes(_) => InviteCheck::Good,
+            Usable::No => InviteCheck::NotValid,
+            Usable::Wait(wait_seconds) => InviteCheck::TooManyTries { wait_seconds },
+        })
+    }
+
+    /// Counts one invite email against the hourly limit. `false` means the
+    /// limit is reached and nothing should be sent.
+    pub async fn count_invite_email(&self, now: i64) -> Result<bool, AuthError> {
+        self.run(move |db, _| {
+            db.prepare("DELETE FROM invite_emails WHERE sent_at <= ?1")?
+                .execute([now - 60 * 60])?;
+            let sent: i64 = db
+                .prepare("SELECT COUNT(*) FROM invite_emails")?
+                .query_row([], |row| row.get(0))?;
+            if sent >= INVITE_EMAILS_PER_HOUR {
+                return Ok(false);
+            }
+            db.prepare("INSERT INTO invite_emails (sent_at) VALUES (?1)")?
+                .execute([now])?;
+            Ok(true)
+        })
+        .await
+    }
+
+    /// Notes in the activity log (never the address) that an invite email
+    /// went out. Called only once sending worked.
+    pub async fn note_invite_emailed(
+        &self,
+        who: &AdminSession,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let actor = who.account_id();
+        self.run(move |db, _| {
+            activity::record(
+                db,
+                now,
+                Record::new(Event::InviteEmailed, Some(actor), Some(from)),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The invite a code belongs to, if it can still be used (never counted
+    /// as a try): for showing which apps joining makes accounts in.
+    pub async fn invite_for_code(
+        &self,
+        code: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<Option<InviteOpened>, AuthError> {
+        let Some(code) = normalise_code(code) else {
+            return Ok(None);
+        };
+        let fingerprint = secrets::fingerprint(&code);
+        self.read(move |db, _| {
+            Ok(
+                match usable_invite(db, &fingerprint, from, now, Count::No)? {
+                    Usable::Yes(invite) => Some(invite),
+                    _ => None,
+                },
+            )
+        })
+        .await
+    }
+
+    /// Makes the account a link invites, and signs the person in. The link
+    /// is used up in the same transaction that makes the account, so two
+    /// people racing with one link make one account.
+    pub async fn join_with_invite(
+        &self,
+        code: &str,
+        username: &str,
+        password: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<JoinOutcome, AuthError> {
+        let Some(code) = normalise_code(code) else {
+            return Ok(JoinOutcome::NotValid);
+        };
+        let fingerprint = secrets::fingerprint(&code);
+        let username = username.trim().to_string();
+
+        // The link first: a stranger without one never costs a slow hash.
+        let first = fingerprint.clone();
+        let wanted = username.clone();
+        let checked = self
+            .run(move |db, _| {
+                let usable = usable_invite(db, &first, from, now, Count::Yes)?;
+                if !matches!(usable, Usable::Yes(_)) {
+                    return Ok((usable, false));
+                }
+                // A good code must not let anyone list who has an account:
+                // taken names are counted apart (and loosely), and the wait
+                // is checked before the answer says taken or free.
+                if let Some(wait) = name_wait(db, from, now)? {
+                    return Ok((Usable::Wait(wait), false));
+                }
+                // A taken name is found before the slow hash, so a link
+                // can't be used to keep the server hashing.
+                let taken = name_taken(db, &wanted)?;
+                if taken {
+                    limits::record_failure(db, &invite_name_subject(from), now)?;
+                }
+                Ok((usable, taken))
+            })
+            .await?;
+        let (checked, taken) = checked;
+        if taken {
+            return Ok(JoinOutcome::NameTaken);
+        }
+        match checked {
+            Usable::Yes(_) => {}
+            Usable::No => return Ok(JoinOutcome::NotValid),
+            Usable::Wait(wait_seconds) => return Ok(JoinOutcome::TooManyTries { wait_seconds }),
+        }
+        if let Err(refused) = check_username(&username) {
+            return Ok(JoinOutcome::UsernameRefused(refused));
+        }
+        if let Err(refused) = password::check_new_password(&username, password) {
+            return Ok(JoinOutcome::PasswordRefused(refused));
+        }
+        let password = password.to_string();
+        let hash = self
+            .hash_work(move || password::hash_password(&password))
+            .await??;
+
+        self.run(move |db, _| {
+            // Checked again inside the transaction that uses it up.
+            let opened = match usable_invite(db, &fingerprint, from, now, Count::Yes)? {
+                Usable::Yes(invite) => invite,
+                Usable::No => return Ok(JoinOutcome::NotValid),
+                Usable::Wait(wait_seconds) => {
+                    return Ok(JoinOutcome::TooManyTries { wait_seconds });
+                }
+            };
+            if name_taken(db, &username)? {
+                // Someone took it while the password was being hashed.
+                limits::record_failure(db, &invite_name_subject(from), now)?;
+                return Ok(JoinOutcome::NameTaken);
+            }
+            let invite = opened.id;
+            let rank = Rank::User;
+            let id = insert_account(db, &username, &hash, Role::Member, rank.member_key(), now)?;
+            // The end is counted from joining (as Wizarr does), not from when
+            // the link was made. No warning email at once for a short stay.
+            access_ends::put_end(
+                db,
+                id,
+                access_ends::end_for_days(opened.access_days, now),
+                now,
+            )?;
+            let groups: Vec<GroupId> = db
+                .prepare("SELECT group_id FROM invite_groups WHERE invite_id = ?1")?
+                .query_map([invite], |row| row.get(0).map(GroupId::new))?
+                .collect::<rusqlite::Result<_>>()?;
+            put_in_groups(db, id, &groups)?;
+            db.prepare(
+                "INSERT INTO invite_uses (invite_id, account_id, username, used_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute((invite, id.get(), &username, now))?;
+            // The join that takes the last use ends the invite.
+            db.prepare(
+                "UPDATE invites SET used_at = ?1 WHERE id = ?2 AND max_uses <=
+                 (SELECT COUNT(*) FROM invite_uses WHERE invite_id = ?2)",
+            )?
+            .execute((now, invite))?;
+            activity::record(
+                db,
+                now,
+                Record::new(Event::InviteUsed, Some(id), Some(from)).subject(&username),
+            )?;
+            let Some(account) = account_by_id(db, id)? else {
+                return Err(AuthError::Interrupted);
+            };
+            // A new User has no two-factor, so the password is the whole
+            // sign-in; anything else would be a bug, not a visitor's doing.
+            match PasswordChecked::for_account(account).next(read_exposure(db)?) {
+                AfterPassword::Complete(done) => {
+                    // A new account has no end; if the proof ever fails it
+                    // is a bug, not a visitor.
+                    let Some(open) = access_ends::check(db, id, now)? else {
+                        return Err(AuthError::Interrupted);
+                    };
+                    Ok(JoinOutcome::Joined(store_session(
+                        db, done, open, from, now,
+                    )?))
+                }
+                AfterPassword::CodeNeeded(_)
+                | AfterPassword::SetUpNeeded(_)
+                | AfterPassword::PasskeyNeeded => Err(AuthError::Interrupted),
+            }
+        })
+        .await
+    }
+}
+
+enum Usable {
+    Yes(InviteOpened),
+    No,
+    Wait(i64),
+}
+
+/// One waiting invite as the database gives it.
+struct WaitingRow {
+    id: i64,
+    made_by: Option<String>,
+    made_at: i64,
+    expires_at: i64,
+    max_uses: i64,
+    uses: i64,
+    access_days: Option<u16>,
+}
+
+/// An invite's stored access days (the database keeps them within range).
+fn days_from(stored: Option<i64>) -> Option<u16> {
+    stored.and_then(|days| u16::try_from(days).ok())
+}
+
+/// Reads what was typed or linked as a code Bottleship makes, or `None`. Codes
+/// made before step 20 (64 small hex letters) are kept as they are; newer
+/// ones are 16 characters, read forgivingly (see
+/// [`secrets::read_invite_code`]). A bare visit, a cut-short link or a typo
+/// in the alphabet is not a guess, so it isn't counted.
+fn normalise_code(typed: &str) -> Option<String> {
+    let old = typed.len() == 64
+        && typed
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    if old {
+        return Some(typed.to_string());
+    }
+    secrets::read_invite_code(typed)
+}
+
+/// How long this address must wait before trying more names, if at all.
+fn name_wait(db: &Connection, from: IpAddr, now: i64) -> Result<Option<i64>, AuthError> {
+    Ok(limits::wait_needed(
+        db,
+        &invite_name_subject(from),
+        limits::invite_name_limit(),
+        now,
+    )?)
+}
+
+/// Looks the link up, counting a wrong one against the address if `count`.
+fn usable_invite(
+    db: &Connection,
+    fingerprint: &[u8],
+    from: IpAddr,
+    now: i64,
+    count: Count,
+) -> Result<Usable, AuthError> {
+    let subject = invite_subject(from);
+    if let Some(wait) = limits::wait_needed(db, &subject, limits::limits().per_address, now)? {
+        return Ok(Usable::Wait(wait));
+    }
+    // A link works only while the admin who made it is still an admin
+    // (2026-11-15): removing or demoting an admin ends their links at once.
+    let found: Option<InviteOpened> = db
+        .prepare(
+            "SELECT i.id, i.access_days FROM invites i JOIN accounts a ON a.id = i.made_by
+             WHERE i.code_hash = ?1 AND i.used_at IS NULL AND i.cancelled_at IS NULL
+             AND i.expires_at > ?2 AND a.role = ?3
+             AND (SELECT COUNT(*) FROM invite_uses u WHERE u.invite_id = i.id) < i.max_uses",
+        )?
+        .query_row((fingerprint, now, role_text(Role::Admin)), |row| {
+            Ok(InviteOpened {
+                id: row.get(0)?,
+                access_days: days_from(row.get(1)?),
+            })
+        })
+        .optional()?;
+    match found {
+        Some(id) => Ok(Usable::Yes(id)),
+        None => {
+            if count == Count::Yes {
+                limits::record_failure(db, &subject, now)?;
+            }
+            Ok(Usable::No)
+        }
+    }
+}
+
+/// Whether a wrong code counts as a try.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Count {
+    /// Sending the join form (a POST, which passes the cross-site check).
+    Yes,
+    /// Opening the link (a GET): never counted, so a page elsewhere can't
+    /// use up anyone's tries by making their browser open made-up links.
+    No,
+}

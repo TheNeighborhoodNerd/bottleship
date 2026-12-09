@@ -1,0 +1,93 @@
+{
+  "format": 1,
+  "key": "sonarr",
+  "name": "Sonarr",
+  "version": "1.1.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v3/calendar?start={time:-3600}&end={time:+1209600}&includeSeries=true",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{airDateUtc|moment}",
+            "{series.title|string}"
+          ],
+          "main": [
+            "series"
+          ],
+          "detail": [
+            "episode_code",
+            "episode_title"
+          ],
+          "moment": "airDateUtc"
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "views": {
+    "missing": [
+      {
+        "path": "/api/v3/wanted/missing?pageSize=50&includeSeries=true&sortKey=episodes.airDateUtc&sortDirection=descending",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{series.title|string}"
+            ],
+            "main": [
+              "missing_show"
+            ],
+            "detail": [
+              "missing_episode"
+            ],
+            "moment": "airDateUtc",
+            "look": "past"
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "queue": [
+      {
+        "path": "/api/v3/queue?pageSize=50&includeSeries=true&includeEpisode=true",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "queue_show",
+              "queue_title"
+            ],
+            "detail": [
+              "queue_status",
+              "queue_left"
+            ],
+            "look": "plain"
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "series": "{series.title|string}",
+    "episode_code": "S{seasonNumber|02}E{episodeNumber|02}",
+    "episode_title": "{title|not:TBA}",
+    "missing_show": "{series.title}",
+    "missing_episode": "S{seasonNumber|02}E{episodeNumber|02} · {title}",
+    "queue_show": "{series.title} S{episode.seasonNumber|02}E{episode.episodeNumber|02}",
+    "queue_title": "{title}",
+    "queue_status": "{status}",
+    "queue_left": "{sizeleft|size} left"
+  },
+  "actions": []
+}

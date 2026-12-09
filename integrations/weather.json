@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "key": "weather",
+  "name": "Weather (Open-Meteo)",
+  "version": "1.0.1",
+  "needs_key": true,
+  "sign_in": {
+    "style": "place"
+  },
+  "every": 600,
+  "reads": [
+    {
+      "path": "/v1/forecast?current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto",
+      "lines": [
+        {
+          "main": [
+            "now"
+          ],
+          "detail": [
+            "sky",
+            "feels"
+          ],
+          "needed": true
+        },
+        {
+          "main": [
+            "today"
+          ],
+          "detail": [
+            "rain"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "now": "{current.temperature_2m|round} {current_units.temperature_2m|string}",
+    "feels": "feels like {current.apparent_temperature|round} {current_units.apparent_temperature|string}",
+    "today": "High {daily.temperature_2m_max.0|round} {daily_units.temperature_2m_max|string}, low {daily.temperature_2m_min.0|round} {daily_units.temperature_2m_min|string}",
+    "rain": "{daily.precipitation_probability_max.0|count}% chance of rain",
+    "sky": "{current.weather_code|word:wmo}",
+    "wmo_0": "Clear sky",
+    "wmo_1": "Mainly clear",
+    "wmo_2": "Partly cloudy",
+    "wmo_3": "Overcast",
+    "wmo_45": "Fog",
+    "wmo_48": "Freezing fog",
+    "wmo_51": "Light drizzle",
+    "wmo_53": "Drizzle",
+    "wmo_55": "Heavy drizzle",
+    "wmo_56": "Light freezing drizzle",
+    "wmo_57": "Freezing drizzle",
+    "wmo_61": "Light rain",
+    "wmo_63": "Rain",
+    "wmo_65": "Heavy rain",
+    "wmo_66": "Light freezing rain",
+    "wmo_67": "Freezing rain",
+    "wmo_71": "Light snow",
+    "wmo_73": "Snow",
+    "wmo_75": "Heavy snow",
+    "wmo_77": "Snow grains",
+    "wmo_80": "Light showers",
+    "wmo_81": "Showers",
+    "wmo_82": "Heavy showers",
+    "wmo_85": "Light snow showers",
+    "wmo_86": "Snow showers",
+    "wmo_95": "Thunderstorm",
+    "wmo_96": "Thunderstorm with hail",
+    "wmo_99": "Thunderstorm with heavy hail"
+  },
+  "actions": []
+}

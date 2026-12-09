@@ -1,0 +1,12 @@
+{
+ "connection_status": "connected",
+ "dht_nodes": 267,
+ "dl_info_data": 0,
+ "dl_info_speed": 0,
+ "dl_rate_limit": 0,
+ "last_external_address_v4": "192.0.2.10",
+ "last_external_address_v6": "",
+ "up_info_data": 0,
+ "up_info_speed": 0,
+ "up_rate_limit": 0
+}

@@ -1,0 +1,7 @@
+-- No Google or YouTube search (2026-11-25: "I don't support google").
+-- Migration 89 added Google (!g) and YouTube (!yt) beside DuckDuckGo. Rust
+-- code run in the same transaction right after this file (db.rs,
+-- `search::remove_google`) deletes them and any other Google or YouTube
+-- engine, because which addresses are Google's (its many country domains,
+-- youtu.be) is decided by `search::is_google`, the same rule that now
+-- refuses them in Settings and in imports. Nothing else changes here.

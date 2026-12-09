@@ -1,0 +1,24 @@
+homeassistant_entity_available{domain="light",entity="light.bed_light",friendly_name="Bed Light"} 1.0
+homeassistant_entity_available{domain="light",entity="light.ceiling_lights",friendly_name="Ceiling Lights"} 1.0
+homeassistant_entity_available{domain="light",entity="light.kitchen_lights",friendly_name="Kitchen Lights"} 1.0
+homeassistant_entity_available{domain="light",entity="light.office_rgbw_lights",friendly_name="Office RGBW Lights"} 1.0
+homeassistant_entity_available{domain="light",entity="light.living_room_rgbww_lights",friendly_name="Living Room RGBWW Lights"} 1.0
+homeassistant_entity_available{domain="light",entity="light.entrance_color_white_lights",friendly_name="Entrance Color + White Lights"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_update_no_install",friendly_name="Demo Update No Install"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_no_update",friendly_name="Demo No Update"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_add_on",friendly_name="Demo add-on"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_living_room_bulb_update",friendly_name="Demo Living Room Bulb Update"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_update_with_progress",friendly_name="Demo Update with Progress"} 1.0
+homeassistant_entity_available{domain="update",entity="update.demo_update_with_decimal_progress",friendly_name="Demo Update with Decimal Progress"} 1.0
+homeassistant_light_brightness_percent{domain="light",entity="light.bed_light",friendly_name="Bed Light"} 0.0
+homeassistant_light_brightness_percent{domain="light",entity="light.ceiling_lights",friendly_name="Ceiling Lights"} 70.58823529411765
+homeassistant_light_brightness_percent{domain="light",entity="light.kitchen_lights",friendly_name="Kitchen Lights"} 70.58823529411765
+homeassistant_light_brightness_percent{domain="light",entity="light.office_rgbw_lights",friendly_name="Office RGBW Lights"} 70.58823529411765
+homeassistant_light_brightness_percent{domain="light",entity="light.living_room_rgbww_lights",friendly_name="Living Room RGBWW Lights"} 70.58823529411765
+homeassistant_light_brightness_percent{domain="light",entity="light.entrance_color_white_lights",friendly_name="Entrance Color + White Lights"} 70.58823529411765
+homeassistant_update_state{domain="update",entity="update.demo_update_no_install",friendly_name="Demo Update No Install"} 1.0
+homeassistant_update_state{domain="update",entity="update.demo_no_update",friendly_name="Demo No Update"} 0.0
+homeassistant_update_state{domain="update",entity="update.demo_add_on",friendly_name="Demo add-on"} 1.0
+homeassistant_update_state{domain="update",entity="update.demo_living_room_bulb_update",friendly_name="Demo Living Room Bulb Update"} 1.0
+homeassistant_update_state{domain="update",entity="update.demo_update_with_progress",friendly_name="Demo Update with Progress"} 1.0
+homeassistant_update_state{domain="update",entity="update.demo_update_with_decimal_progress",friendly_name="Demo Update with Decimal Progress"} 1.0

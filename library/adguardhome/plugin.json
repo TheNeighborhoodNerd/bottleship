@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "interface": 1,
+  "key": "adguardhome",
+  "name": "AdGuard Home",
+  "version": "1.0.0",
+  "author": "Bottleship",
+  "description": "Queries blocked today and whether protection is on, on a dashboard tile."
+}

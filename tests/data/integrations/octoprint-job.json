@@ -1,0 +1,25 @@
+{
+ "job": {
+  "averagePrintTime": null,
+  "estimatedPrintTime": null,
+  "filament": null,
+  "file": {
+   "date": 1795223460,
+   "display": "cube.gcode",
+   "name": "cube.gcode",
+   "origin": "local",
+   "path": "cube.gcode",
+   "size": 47430
+  },
+  "lastPrintTime": null,
+  "user": "someone"
+ },
+ "progress": {
+  "completion": 30.164452877925363,
+  "filepos": 14307,
+  "printTime": 584,
+  "printTimeLeft": 1331,
+  "printTimeLeftOrigin": "estimate"
+ },
+ "state": "Printing"
+}

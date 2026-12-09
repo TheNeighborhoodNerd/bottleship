@@ -1,0 +1,5 @@
+gitea_build_info{goarch="amd64",goos="linux",goversion="go1.26.11",version="17.0.2+gitea-1.22.0"} 1
+gitea_issues_open 1
+gitea_organizations 0
+gitea_repositories 1
+gitea_users 1

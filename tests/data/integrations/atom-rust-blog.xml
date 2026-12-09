@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+    <generator uri="https://blog.rust-lang.org/" version="0.1.0">Rust Blog</generator>
+    <link href="https://blog.rust-lang.org/feed.xml" rel="self" type="application/atom+xml" />
+    <link href="https://blog.rust-lang.org/" rel="alternate" type="text/html" />
+    <id>https://blog.rust-lang.org/</id>
+    <title>Rust Blog</title>
+    <subtitle>Empowering everyone to build reliable and efficient software.</subtitle>
+    <author>
+        <name>Maintained by the Rust Teams.</name>
+        <uri>https://github.com/rust-lang/blog.rust-lang.org/</uri>
+    </author>
+    <updated>2026-11-18T10:40:10+00:00</updated>
+
+    
+    <entry>
+        <title>Enabling the parallel frontend on nightly</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/" type="text/html" title="Enabling the parallel frontend on nightly" />
+        <published>2026-11-16T00:00:00+00:00</published>
+        <updated>2026-11-16T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/</id>
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+<entry>
+        <title>Announcing Rust 1.100.0</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/" type="text/html" title="Announcing Rust 1.100.0" />
+        <published>2026-11-12T00:00:00+00:00</published>
+        <updated>2026-11-12T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/</id>
+        <author>
+            <name>The Rust Release Team</name>
+        </author>
+    </entry>
+<entry>
+        <title>Google Summer of Code 2026 results</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/" type="text/html" title="Google Summer of Code 2026 results" />
+        <published>2026-11-11T00:00:00+00:00</published>
+        <updated>2026-11-11T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/</id>
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+<entry>
+        <title>Announcing rustup 1.29.3</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/03/Rustup-1.29.3/" type="text/html" title="Announcing rustup 1.29.3" />
+        <published>2026-11-03T00:00:00+00:00</published>
+        <updated>2026-11-03T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/03/Rustup-1.29.3/</id>
+        <author>
+            <name>The Rustup Team</name>
+        </author>
+    </entry>
+<entry>
+        <title>How to fund Rust contributors</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/" type="text/html" title="How to fund Rust contributors" />
+        <published>2026-10-26T00:00:00+00:00</published>
+        <updated>2026-10-26T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/</id>
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+<entry>
+        <title>Announcing rustup 1.29.2</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/20/Rustup-1.29.2/" type="text/html" title="Announcing rustup 1.29.2" />
+        <published>2026-10-20T00:00:00+00:00</published>
+        <updated>2026-10-20T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/20/Rustup-1.29.2/</id>
+        <author>
+            <name>The Rustup Team</name>
+        </author>
+    </entry>
+</feed>

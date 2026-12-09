@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "gothic",
+  "name": "Gothic",
+  "description": "Dark and dramatic in deep violet: a moonlit castle skyline in drifting fog, an iron gate, a glowing rose window, flapping bats and every edge like tattered cloth, with blackletter headings.",
+  "light": {
+    "text": "#e4dcef",
+    "muted": "#b3aac6",
+    "background": "#0b0914",
+    "surface": "#141024",
+    "border": "#8b5cf6",
+    "link": "#c9b2ff",
+    "focus": "#c9b2ff",
+    "focus-outline": "#ffffff",
+    "problem": "#ff8a80",
+    "done": "#8fd6a0",
+    "important": "#e0c070",
+    "button": "#c9b2ff",
+    "button-text": "#0b0914"
+  },
+  "font": "literata",
+  "corners": "square"
+}

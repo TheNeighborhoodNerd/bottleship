@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "key": "unifi",
+  "name": "UniFi Network",
+  "version": "1.2.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "login",
+    "path": "/api/login",
+    "body": "{\"username\":\"{username}\",\"password\":\"{password}\"}",
+    "into": "cookie",
+    "sign_out": "/api/logout"
+  },
+  "reads": [
+    {
+      "path": "/api/s/default/stat/device",
+      "rows": "data",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "devices_label"
+          ],
+          "look": "number"
+        }
+      ],
+      "devices": {
+        "mac": "mac",
+        "name": "name",
+        "ips": [
+          "lan_ip",
+          "ip"
+        ],
+        "kind_from": "type",
+        "kinds": {
+          "uap": "access_point",
+          "usw": "switch",
+          "ugw": "router",
+          "udm": "router",
+          "uxg": "router"
+        },
+        "uplink": "uplink.uplink_mac",
+        "now": {
+          "uptime": "uptime",
+          "down": "uplink.rx_bytes-r",
+          "up": "uplink.tx_bytes-r",
+          "model": "model",
+          "firmware": "version",
+          "clients": "num_sta",
+          "internet": "uplink.up",
+          "link": "uplink.type"
+        }
+      }
+    },
+    {
+      "path": "/api/s/default/stat/sta",
+      "rows": "data",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "clients_label"
+          ],
+          "look": "number"
+        }
+      ],
+      "devices": {
+        "mac": "mac",
+        "name": "hostname",
+        "ips": [
+          "ip"
+        ],
+        "kind_from": "is_wired",
+        "kinds": {
+          "true": "wired",
+          "false": "wireless"
+        },
+        "uplink": "ap_mac",
+        "uplink_or": "sw_mac",
+        "signal": "signal",
+        "now": {
+          "wifi": "essid",
+          "port": "sw_port",
+          "uptime": "uptime",
+          "down": "tx_bytes-r",
+          "up": "rx_bytes-r",
+          "experience": "satisfaction"
+        }
+      }
+    }
+  ],
+  "words": {
+    "count": "{count|count|grouped}",
+    "devices_label": "UniFi devices",
+    "clients_label": "Clients connected"
+  },
+  "actions": []
+}

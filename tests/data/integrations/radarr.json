@@ -1,0 +1,462 @@
+[
+  {
+    "title": "Spider-Man: Brand New Day",
+    "originalTitle": "Spider-Man: Brand New Day",
+    "originalLanguage": {
+      "id": 1,
+      "name": "English"
+    },
+    "alternateTitles": [
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Spider-Man 4",
+        "id": 28
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "스파이더맨 4",
+        "id": 29
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Homem-Aranha 4",
+        "id": 30
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "ספיידרמן 4",
+        "id": 31
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Человек-паук 4",
+        "id": 32
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "មនុស្សពីងពាង: ថ្ងៃថ្មីសន្លាង",
+        "id": 33
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Marvel Studios' Spider-Man: Brand New Day",
+        "id": 34
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "蜘蛛侠4",
+        "id": 35
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "ສະໄປເດີ-ແມນ: ແບນ ນິວ ເດ",
+        "id": 36
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Hörümçək Adam: Tamamilə Yeni Gün",
+        "id": 37
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "স্পাইডার-ম্যান: ব্র্যান্ড নিউ ডে",
+        "id": 38
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "ספיידרמן:יום חדש דנדש",
+        "id": 39
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Человек-паук КВМ 4",
+        "id": 40
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "مرد عنکبوتی : روز کاملاً جدید",
+        "id": 41
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "اسپایدر من : روز کاملاً جدید",
+        "id": 42
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Spider-Man: un nuevo día",
+        "id": 43
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "ადამიანი-ობობა: ახალი დღე",
+        "id": 44
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Spider-Man. Całkiem nowy dzień",
+        "id": 45
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 2,
+        "title": "Spider-Man: (Brand New) Brand New Day",
+        "id": 46
+      }
+    ],
+    "secondaryYearSourceId": 0,
+    "sortTitle": "spiderman brand new day",
+    "sizeOnDisk": 0,
+    "status": "released",
+    "overview": "Fighting crime full-time as Spider-Man in a world that doesn't remember him—and the pressure of seeing his old friends move on without him—sparks a change in Peter Parker he may not have the power to control. But that transformation might also be the only thing that can stop a shocking new threat to the city and those he loves - a powerful villain no one can even see.",
+    "inCinemas": "2026-07-29T00:00:00Z",
+    "physicalRelease": "2026-12-02T00:00:00Z",
+    "digitalRelease": "2026-10-06T00:00:00Z",
+    "releaseDate": "2026-07-29T00:00:00Z",
+    "images": [
+      {
+        "coverType": "poster",
+        "remoteUrl": "https://image.tmdb.org/t/p/original/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg"
+      },
+      {
+        "coverType": "fanart",
+        "remoteUrl": "https://image.tmdb.org/t/p/original/subj7knTn4DeS6KS7qI66EQKe9i.jpg"
+      }
+    ],
+    "website": "https://spidermanbrandnewday.movie",
+    "year": 2026,
+    "youTubeTrailerId": "P3uI5sLosKU",
+    "studio": "Marvel Studios",
+    "path": "/config/films/Spider-Man - Brand New Day (2026)",
+    "qualityProfileId": 1,
+    "hasFile": false,
+    "movieFileId": 0,
+    "monitored": true,
+    "minimumAvailability": "tba",
+    "isAvailable": true,
+    "folderName": "/config/films/Spider-Man - Brand New Day (2026)",
+    "runtime": 145,
+    "cleanTitle": "spidermanbrandnewday",
+    "imdbId": "tt22084616",
+    "tmdbId": 969681,
+    "titleSlug": "969681",
+    "certification": "PG-13",
+    "genres": [
+      "Science Fiction",
+      "Action",
+      "Adventure"
+    ],
+    "keywords": [
+      "aftercreditsstinger",
+      "based on comic",
+      "fight for justice",
+      "genetic mutation",
+      "hero",
+      "marvel cinematic universe (mcu)",
+      "masked superhero",
+      "masked vigilante",
+      "mind control",
+      "mutation",
+      "new york city",
+      "secret identity",
+      "sequel",
+      "spider",
+      "spider web",
+      "super power",
+      "superhero",
+      "transhumanism",
+      "villain"
+    ],
+    "tags": [],
+    "added": "2026-11-14T10:12:40Z",
+    "ratings": {
+      "imdb": {
+        "votes": 388438,
+        "value": 7.9,
+        "type": "user"
+      },
+      "tmdb": {
+        "votes": 6940,
+        "value": 8.5,
+        "type": "user"
+      },
+      "metacritic": {
+        "votes": 0,
+        "value": 66,
+        "type": "user"
+      }
+    },
+    "collection": {
+      "title": "Spider-Man (MCU) Collection",
+      "tmdbId": 531241
+    },
+    "popularity": 328.2605,
+    "statistics": {
+      "movieFileCount": 0,
+      "sizeOnDisk": 0,
+      "releaseGroups": [],
+      "movieFileQualities": []
+    },
+    "id": 2
+  },
+  {
+    "title": "Avengers: Doomsday",
+    "originalTitle": "Avengers: Doomsday",
+    "originalLanguage": {
+      "id": 1,
+      "name": "English"
+    },
+    "alternateTitles": [
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Marvel Studios' Avengers: The Kang Dynasty",
+        "id": 1
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Avengers: The Kang Dynasty",
+        "id": 2
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "어벤져스 5",
+        "id": 3
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Qasoskorlar: Kang sulolasi",
+        "id": 4
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "הנוקמים: דומסדיי",
+        "id": 5
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Avengers 5",
+        "id": 6
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Marvel Studios' Avengers: Doomsday",
+        "id": 7
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "復仇者聯盟5",
+        "id": 8
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "הנוקמים: עלייתו של דוקטור דום",
+        "id": 9
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Мстители: Судный день",
+        "id": 10
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Мстители 5",
+        "id": 11
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Bosszúállók: Ítéletnap",
+        "id": 12
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "復仇者聯盟：末日降臨",
+        "id": 13
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Marvel Studios Vingadores: Doutor Destino",
+        "id": 14
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "『アベンジャーズ／ドゥームズデイ』",
+        "id": 15
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "復仇者聯盟：末日崛起",
+        "id": 16
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Avengers : Docteur Doom",
+        "id": 17
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Keršytojai. Daktaro Doomo iškilimas",
+        "id": 18
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "הנוקמים: יום הדין",
+        "id": 19
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Avengers: Kıyamet Günü",
+        "id": 20
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Εκδικητές: Η Άνοδος του Doctor Doom",
+        "id": 21
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "הנוקמים 5",
+        "id": 22
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Keršytojai 5",
+        "id": 23
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Keršytojai. Kangų dinastija",
+        "id": 24
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "انتقام‌ جویان: روز قیامت",
+        "id": 25
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "Yenilmezler: Doomsday",
+        "id": 26
+      },
+      {
+        "sourceType": "tmdb",
+        "movieMetadataId": 1,
+        "title": "एभेन्जर्स: डुम्सडे",
+        "id": 27
+      }
+    ],
+    "secondaryYearSourceId": 0,
+    "sortTitle": "avengers doomsday",
+    "sizeOnDisk": 0,
+    "status": "announced",
+    "overview": "Beloved heroes from three distinct universes are set on a deadly collision course and face an existential threat unlike anything they've ever encountered.",
+    "inCinemas": "2026-12-16T00:00:00Z",
+    "releaseDate": "2026-12-16T00:00:00Z",
+    "images": [
+      {
+        "coverType": "poster",
+        "remoteUrl": "https://image.tmdb.org/t/p/original/1zqWkLwC1zLBBBtIWzmkmWeMWnT.jpg"
+      },
+      {
+        "coverType": "fanart",
+        "remoteUrl": "https://image.tmdb.org/t/p/original/rObL4of4eFA8yWaN9pRFo9aOVNi.jpg"
+      }
+    ],
+    "website": "https://www.marvel.com/movies/avengers-doomsday",
+    "year": 2026,
+    "youTubeTrailerId": "X1aFkAkFASk",
+    "studio": "Marvel Studios",
+    "path": "/config/films/Avengers - Doomsday (2026)",
+    "qualityProfileId": 1,
+    "hasFile": false,
+    "movieFileId": 0,
+    "monitored": true,
+    "minimumAvailability": "tba",
+    "isAvailable": true,
+    "folderName": "/config/films/Avengers - Doomsday (2026)",
+    "runtime": 165,
+    "cleanTitle": "avengersdoomsday",
+    "imdbId": "tt21357150",
+    "tmdbId": 1003596,
+    "titleSlug": "1003596",
+    "certification": "PG-13",
+    "genres": [
+      "Science Fiction",
+      "Action",
+      "Adventure"
+    ],
+    "keywords": [
+      "based on comic",
+      "marvel cinematic universe (mcu)",
+      "multiverse",
+      "sequel",
+      "superhero",
+      "superhero team",
+      "team up"
+    ],
+    "tags": [],
+    "added": "2026-11-14T10:12:40Z",
+    "ratings": {
+      "tmdb": {
+        "votes": 0,
+        "value": 0,
+        "type": "user"
+      }
+    },
+    "collection": {
+      "title": "The Avengers Collection",
+      "tmdbId": 86311
+    },
+    "popularity": 176.1731,
+    "statistics": {
+      "movieFileCount": 0,
+      "sizeOnDisk": 0,
+      "releaseGroups": [],
+      "movieFileQualities": []
+    },
+    "id": 1
+  }
+]

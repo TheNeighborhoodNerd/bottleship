@@ -1,0 +1,230 @@
+[
+ {
+  "seriesId": 1,
+  "episodeFileId": 0,
+  "seasonNumber": 2026,
+  "title": "Scene 1",
+  "releaseDate": "2026-11-19",
+  "runtime": 53,
+  "hasFile": false,
+  "monitored": true,
+  "series": {
+   "title": "Studio A",
+   "status": "continuing",
+   "ended": false,
+   "network": "Studio A",
+   "originalLanguage": {
+    "id": 1,
+    "name": "English"
+   },
+   "seasons": [
+    {
+     "seasonNumber": 2016,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2017,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2018,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2019,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2020,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2021,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2022,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2023,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2024,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2025,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2026,
+     "monitored": true
+    }
+   ],
+   "year": 2016,
+   "qualityProfileId": 1,
+   "monitored": true,
+   "monitorNewItems": "all",
+   "useSceneNumbering": false,
+   "runtime": 41,
+   "added": "2026-11-20T08:57:10Z",
+   "id": 1
+  },
+  "grabbed": false,
+  "id": 642
+ },
+ {
+  "seriesId": 1,
+  "episodeFileId": 0,
+  "seasonNumber": 2026,
+  "title": "Scene 2",
+  "releaseDate": "2026-11-20",
+  "runtime": 31,
+  "hasFile": false,
+  "monitored": true,
+  "series": {
+   "title": "Studio A",
+   "status": "continuing",
+   "ended": false,
+   "network": "Studio A",
+   "originalLanguage": {
+    "id": 1,
+    "name": "English"
+   },
+   "seasons": [
+    {
+     "seasonNumber": 2016,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2017,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2018,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2019,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2020,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2021,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2022,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2023,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2024,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2025,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2026,
+     "monitored": true
+    }
+   ],
+   "year": 2016,
+   "qualityProfileId": 1,
+   "monitored": true,
+   "monitorNewItems": "all",
+   "useSceneNumbering": false,
+   "runtime": 41,
+   "added": "2026-11-20T08:57:10Z",
+   "id": 1
+  },
+  "grabbed": false,
+  "id": 643
+ },
+ {
+  "seriesId": 1,
+  "episodeFileId": 0,
+  "seasonNumber": 2026,
+  "title": "Scene 3",
+  "releaseDate": "2026-11-21",
+  "runtime": 33,
+  "hasFile": false,
+  "monitored": true,
+  "series": {
+   "title": "Studio A",
+   "status": "continuing",
+   "ended": false,
+   "network": "Studio A",
+   "originalLanguage": {
+    "id": 1,
+    "name": "English"
+   },
+   "seasons": [
+    {
+     "seasonNumber": 2016,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2017,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2018,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2019,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2020,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2021,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2022,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2023,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2024,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2025,
+     "monitored": true
+    },
+    {
+     "seasonNumber": 2026,
+     "monitored": true
+    }
+   ],
+   "year": 2016,
+   "qualityProfileId": 1,
+   "monitored": true,
+   "monitorNewItems": "all",
+   "useSceneNumbering": false,
+   "runtime": 41,
+   "added": "2026-11-20T08:57:10Z",
+   "id": 1
+  },
+  "grabbed": false,
+  "id": 644
+ }
+]

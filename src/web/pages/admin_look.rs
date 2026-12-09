@@ -1,0 +1,1185 @@
+//! The Look page (roadmap step 24, `s32`; it began as the Theme page of step
+//! 9): one look for every Bottleship page, chosen without writing CSS.
+//!
+//! The owner picks a theme, an accent colour, a font, the corners and a
+//! background picture, and "Apply" makes it live at once. X's decision,
+//! 2026-11-20: the old Preview, draft, sample page, "Use this" and discard
+//! steps made applying a theme too complicated. The safety net instead is
+//! Undo: the look before the last Apply is kept, and one button puts it back.
+//! An accent colour that can't be read is still refused on the form, with
+//! the nearest readable one suggested. The admin's own CSS and the way out
+//! when a look goes wrong live here too.
+
+use axum::response::Response;
+use maud::{Markup, html};
+
+use crate::auth::{AdminSession, BackgroundChange, Look, LookChoice, PackageInfo};
+use crate::theme::board::{self, Board, ChipColour, Strength};
+use crate::theme::builtin;
+use crate::theme::look::{ICONS_ONE, MAX_BACKGROUND_BYTES, accent_reads_on, nearest_readable};
+use crate::theme::manifest::{Corners, FontChoice, Manifest, Palette, is_colour};
+use crate::web::form::FormAnswers;
+use crate::web::pages::common::{
+    ADMIN_LOOK, ADMIN_LOOK_APPLY, ADMIN_LOOK_CSS, ADMIN_LOOK_CSS_REMOVE, ADMIN_LOOK_UNDO, HOME,
+    answer, problem_for, redirect, server_error, with_cookie,
+};
+use crate::web::text::Text;
+use crate::web::theme::{
+    CUSTOM_CSS_PATH, MAX_CUSTOM_CSS_BYTES, RESET_COMMAND, THEME_OFF_PATH, THEME_ON_PATH,
+    plain_look_cookie,
+};
+use crate::web::ui::{
+    Choice, FileField, InputKind, NoticeKind, Problem, TextField, Ui, choices, file_field, notice,
+    page, problem_list, secondary_button, submit_button, text_field,
+};
+use crate::web::{Context, Posted, Uploaded, now};
+
+/// What the form asks for, as typed (or as the look in progress has it).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Form {
+    pub theme: String,
+    pub accent: String,
+    /// A font's key, or `theme` for "the theme's own".
+    pub font: String,
+    /// A corner key, or `theme`.
+    pub corners: String,
+    /// A colour set of the theme's scene (step 26), or `theme`.
+    pub colour_set: String,
+    /// Default's icons: `many` (its own) or `one`.
+    pub icons: String,
+    /// Cyberpunk's board (2026-12-03): four strengths in percent and the
+    /// chips' colour, as typed.
+    pub board_lines: String,
+    pub board_chips: String,
+    pub board_chip_colour: String,
+    pub board_glows: String,
+    pub board_runs: String,
+}
+
+const OWN: &str = "theme";
+/// Default's icons on many colours, its own (2026-11-29).
+const ICONS_MANY: &str = "many";
+
+/// A ready-made accent colour (#257): `deep` for light pages, `pale` for dark
+/// ones. `look.js` offers whichever reads on the picked theme; the box under
+/// it stays what the form sends.
+struct AccentPreset {
+    name: Text,
+    deep: &'static str,
+    pale: &'static str,
+}
+
+const ACCENT_PRESETS: &[AccentPreset] = &[
+    AccentPreset {
+        name: Text::AccentColourRed,
+        deep: "#b00900",
+        pale: "#ff8d87",
+    },
+    AccentPreset {
+        name: Text::AccentColourOrange,
+        deep: "#903f00",
+        pale: "#ff923e",
+    },
+    AccentPreset {
+        name: Text::AccentColourGold,
+        deep: "#6a5400",
+        pale: "#ffcc00",
+    },
+    AccentPreset {
+        name: Text::AccentColourLime,
+        deep: "#3a6100",
+        pale: "#77c700",
+    },
+    AccentPreset {
+        name: Text::AccentColourGreen,
+        deep: "#006522",
+        pale: "#00cf45",
+    },
+    AccentPreset {
+        name: Text::AccentColourTeal,
+        deep: "#006252",
+        pale: "#00c9a8",
+    },
+    AccentPreset {
+        name: Text::AccentColourSky,
+        deep: "#005f76",
+        pale: "#00c2f2",
+    },
+    AccentPreset {
+        name: Text::AccentColourBlue,
+        deep: "#004bcd",
+        pale: "#80aeff",
+    },
+    AccentPreset {
+        name: Text::AccentColourIndigo,
+        deep: "#2b2bff",
+        pale: "#a5a5ff",
+    },
+    AccentPreset {
+        name: Text::AccentColourPurple,
+        deep: "#6f00ed",
+        pale: "#c898ff",
+    },
+    AccentPreset {
+        name: Text::AccentColourMagenta,
+        deep: "#a00090",
+        pale: "#ff7cf2",
+    },
+    AccentPreset {
+        name: Text::AccentColourPink,
+        deep: "#ae0046",
+        pale: "#ff87b7",
+    },
+    AccentPreset {
+        name: Text::AccentColourBrown,
+        deep: "#6b4226",
+        pale: "#dcb394",
+    },
+    AccentPreset {
+        name: Text::AccentColourGrey,
+        deep: "#3c4248",
+        pale: "#c3cad1",
+    },
+];
+
+impl Form {
+    fn of(look: &Look) -> Self {
+        Self {
+            theme: look.theme.clone(),
+            accent: look.accent.clone().unwrap_or_default(),
+            font: look.font.clone().unwrap_or_else(|| OWN.to_string()),
+            corners: look.corners.clone().unwrap_or_else(|| OWN.to_string()),
+            colour_set: look.colour_set.clone().unwrap_or_else(|| OWN.to_string()),
+            icons: look.icons.clone().unwrap_or_else(|| ICONS_MANY.to_string()),
+            ..Self::default()
+        }
+        .with_board(
+            look.board
+                .as_deref()
+                .and_then(Board::parse)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// The theme choice as the form sends it: `paper`, or `gothic/blood-moon`.
+    fn picked(&self) -> String {
+        if self.colour_set.is_empty() || self.colour_set == OWN {
+            self.theme.clone()
+        } else {
+            [self.theme.as_str(), "/", self.colour_set.as_str()].concat()
+        }
+    }
+
+    /// The form with `board`'s values in its board fields.
+    fn with_board(mut self, board: Board) -> Self {
+        self.board_lines = board.lines.to_string();
+        self.board_chips = board.chips.to_string();
+        self.board_chip_colour = board.chip_colour.key().to_string();
+        self.board_glows = board.glows.to_string();
+        self.board_runs = board.runs.to_string();
+        self
+    }
+
+    /// The theme choice is a tree (step 26): `paper`, or a fun theme and
+    /// one of its colour sets, `gothic/blood-moon`. So a colour set always
+    /// comes with its own theme. A separate `colour_set` answer (a form from
+    /// before the tree) still counts when the theme has no `/`.
+    fn typed(answers: &FormAnswers) -> Self {
+        // A theme's own Apply (#442) wins over the theme in use.
+        let picked = Some(answer(answers, "apply_theme"))
+            .filter(|picked| !picked.is_empty())
+            .unwrap_or_else(|| answer(answers, "theme"));
+        let (theme, colour_set) = match picked.split_once('/') {
+            Some((theme, set)) => (theme, set),
+            None => (picked, answer(answers, "colour_set")),
+        };
+        Self {
+            theme: theme.to_string(),
+            accent: answer(answers, "accent").trim().to_lowercase(),
+            font: answer(answers, "font").to_string(),
+            corners: answer(answers, "corners").to_string(),
+            colour_set: colour_set.to_string(),
+            icons: answer(answers, "icons").to_string(),
+            board_lines: answer(answers, board::LINES.field).to_string(),
+            board_chips: answer(answers, board::CHIPS.field).to_string(),
+            board_chip_colour: answer(answers, "board_chip_colour").to_string(),
+            board_glows: answer(answers, board::GLOWS.field).to_string(),
+            board_runs: answer(answers, board::RUNS.field).to_string(),
+        }
+    }
+}
+
+/// A theme on offer: a built-in one or an installed package.
+pub(super) struct ThemeOffer {
+    pub manifest: Manifest,
+    pub package: Option<PackageInfo>,
+}
+
+impl ThemeOffer {
+    /// The colours an accent must read on: those of colour set `set` when
+    /// this is a fun theme, or the theme's own (the first set).
+    fn palette(&self, set: &str) -> &Palette {
+        if self.package.is_none()
+            && let Some(set) = crate::theme::scene::chosen(&self.manifest.key, None, Some(set))
+        {
+            return &set.colours;
+        }
+        &self.manifest.light
+    }
+
+    /// The background and surface of those colours (comma between), for the
+    /// accent check in the browser (`look.js`).
+    fn grounds(&self, set: &str) -> String {
+        let palette = self.palette(set);
+        [palette.background.as_str(), palette.surface.as_str()].join(",")
+    }
+}
+
+/// Every theme that may be chosen: the built-in ones, then the packages.
+pub(super) async fn offers(context: &Context) -> Result<Vec<ThemeOffer>, crate::auth::AuthError> {
+    let mut offers: Vec<ThemeOffer> = builtin::all()
+        .iter()
+        .map(|manifest| ThemeOffer {
+            manifest: manifest.clone(),
+            package: None,
+        })
+        .collect();
+    let auth = &context.site_auth();
+    for package in auth.packages().await? {
+        if let Some(manifest) = Manifest::parse(package.manifest.as_bytes())
+            .ok()
+            .filter(|manifest| manifest.key == package.key)
+        {
+            offers.push(ThemeOffer {
+                manifest,
+                package: Some(package),
+            });
+        }
+    }
+    Ok(offers)
+}
+
+/// `GET /admin/theme`, `/admin/look/preview` and `/admin/look/draft`: old
+/// addresses of the Look page and its preview.
+pub async fn old_address(_who: AdminSession) -> Response {
+    redirect(ADMIN_LOOK)
+}
+
+/// `GET /admin/look`.
+pub async fn show(_who: AdminSession, context: Context) -> Response {
+    let message = match context.query.get("notice") {
+        Some("applied") => Some((NoticeKind::Done, Text::LookAppliedNotice)),
+        Some("undone") => Some((NoticeKind::Done, Text::LookUndoneNotice)),
+        Some("nothing") => Some((NoticeKind::Important, Text::LookNothingToUndoNotice)),
+        Some("package_added") => Some((NoticeKind::Done, Text::PackageAddedNotice)),
+        Some("package_replaced") => Some((NoticeKind::Done, Text::PackageReplacedNotice)),
+        Some("package_removed") => Some((NoticeKind::Done, Text::PackageRemovedNotice)),
+        Some("css_saved") => Some((NoticeKind::Done, Text::CustomCssSavedNotice)),
+        Some("css_removed") => Some((NoticeKind::Done, Text::CustomCssRemovedNotice)),
+        _ => None,
+    };
+    render(&context, message, &[], None, None).await
+}
+
+/// The Look page. `typed` is the form as it was sent, when it had problems;
+/// `suggestion` is the nearest readable accent colour, when that was the
+/// problem.
+pub(super) async fn render(
+    context: &Context,
+    message: Option<(NoticeKind, Text)>,
+    problems: &[Problem],
+    typed: Option<Form>,
+    suggestion: Option<String>,
+) -> Response {
+    let auth = &context.site_auth();
+    let custom = match auth.custom_css().await {
+        Err(error) => return server_error(error),
+        Ok(custom) => custom,
+    };
+    let to_edit = match auth.look().await {
+        Err(error) => return server_error(error),
+        Ok(look) => look,
+    };
+    let can_undo = match auth.has_previous_look().await {
+        Err(error) => return server_error(error),
+        Ok(can_undo) => can_undo,
+    };
+    let offers = match offers(context).await {
+        Err(error) => return server_error(error),
+        Ok(offers) => offers,
+    };
+    let form = typed.unwrap_or_else(|| Form::of(&to_edit));
+
+    let ui = Ui::current();
+    let main = html! {
+        (problem_list(&ui, problems))
+        // Branding and Look overlap; each points to the other (2026-11-20).
+        (crate::web::ui::page_head(&ui, &ui.t(Text::LookTitle), crate::web::ui::PageHead::lead(ui.t(Text::LookIntro)).more(ui.t(Text::LookIntroMore)).see_also(Text::LookSeeAlso, crate::web::pages::common::ADMIN_BRANDING)))
+        @if let Some((kind, text)) = message {
+            (notice(&ui, kind, text))
+        }
+        // The safety net instead of a preview: put the last look back.
+        @if can_undo {
+            form.undo method="post" action=(ADMIN_LOOK_UNDO) {
+                p { (ui.t(Text::LookUndoIntro)) }
+                (secondary_button(&ui, Text::LookUndoButton, None))
+            }
+        }
+        @if ui.plain_look {
+            (notice(&ui, NoticeKind::Important, Text::ThemeOffHereNotice))
+            p { a href=(THEME_ON_PATH) { (ui.t(Text::ThemeOnLink)) } }
+        }
+        (look_form(&ui, &form, to_edit.has_background, &offers, problems, suggestion.as_deref()))
+
+        p { a href=(crate::web::pages::common::ADMIN_PLUGINS) { (ui.t(Text::LookPluginsNote)) } }
+
+        details.look-more.look-section open[custom.is_some() || problem_for(problems, "css_file").is_some()] {
+        summary { h2 { (ui.t(Text::CustomCssHeading)) } }
+        p { (ui.t(Text::CustomCssIntro)) }
+        @match &custom {
+            Some(css) => {
+                p { (ui.t(Text::CustomCssInUse { kilobytes: css.len().div_ceil(1024) })) }
+                p { a href=(CUSTOM_CSS_PATH) download="custom.css" { (ui.t(Text::CustomCssDownloadLink)) } }
+                form method="post" action=(ADMIN_LOOK_CSS_REMOVE) {
+                    (secondary_button(&ui, Text::RemoveCustomCssButton, None))
+                }
+            }
+            None => { p { (ui.t(Text::CustomCssNone)) } }
+        }
+        form method="post" action=(ADMIN_LOOK_CSS) enctype="multipart/form-data" novalidate {
+            (file_field(&ui, &FileField {
+                name: "css_file",
+                label: Text::CustomCssFileLabel,
+                hint: Some(Text::CustomCssFileHint { kilobytes: MAX_CUSTOM_CSS_BYTES / 1024 }),
+                problem: problem_for(problems, "css_file"),
+                accept: ".css,text/css",
+            }))
+            (submit_button(&ui, Text::UploadCustomCssButton))
+        }
+        }
+
+        details.look-more.look-section {
+            summary { h2 { (ui.t(Text::ThemeEscapeHeading)) } }
+            p { (ui.t(Text::ThemeEscapeBody)) }
+            p { code { (THEME_OFF_PATH) } }
+            p { code { (RESET_COMMAND) } }
+        }
+    };
+    page(&ui, Text::LookTitle, !problems.is_empty(), main)
+}
+
+fn look_form(
+    ui: &Ui,
+    form: &Form,
+    has_background: bool,
+    offers: &[ThemeOffer],
+    problems: &[Problem],
+    suggestion: Option<&str>,
+) -> Markup {
+    let any_own_font = offers.iter().any(|offer| {
+        offer
+            .package
+            .as_ref()
+            .is_some_and(|package| package.has_font)
+    });
+    let mut fonts = vec![
+        Choice {
+            value: OWN,
+            label: Text::LookFontTheme,
+        },
+        Choice {
+            value: "system",
+            label: Text::LookFontSystem,
+        },
+        Choice {
+            value: "atkinson",
+            label: Text::LookFontAtkinson,
+        },
+        Choice {
+            value: "literata",
+            label: Text::LookFontLiterata,
+        },
+        Choice {
+            value: "nunito",
+            label: Text::LookFontNunito,
+        },
+        Choice {
+            value: "geist",
+            label: Text::LookFontGeist,
+        },
+        Choice {
+            value: "opendyslexic",
+            label: Text::LookFontOpenDyslexic,
+        },
+    ];
+    if any_own_font {
+        fonts.push(Choice {
+            value: "own",
+            label: Text::LookFontOwn,
+        });
+    }
+    let corners = [
+        Choice {
+            value: OWN,
+            label: Text::LookCornersTheme,
+        },
+        Choice {
+            value: "square",
+            label: Text::LookCornersSquare,
+        },
+        Choice {
+            value: "small",
+            label: Text::LookCornersSmall,
+        },
+        Choice {
+            value: "round",
+            label: Text::LookCornersRound,
+        },
+    ];
+    let chip_colours = [
+        Choice {
+            value: "lines",
+            label: Text::LookBoardChipLines,
+        },
+        Choice {
+            value: "neon",
+            label: Text::LookBoardChipNeon,
+        },
+        Choice {
+            value: "electric",
+            label: Text::LookBoardChipElectric,
+        },
+    ];
+    let strengths = [
+        (board::LINES, Text::LookBoardLinesLabel, &form.board_lines),
+        (board::CHIPS, Text::LookBoardChipsLabel, &form.board_chips),
+        (board::GLOWS, Text::LookBoardGlowsLabel, &form.board_glows),
+        (board::RUNS, Text::LookBoardRunsLabel, &form.board_runs),
+    ];
+    let board_problem = strengths
+        .iter()
+        .any(|(strength, _, _)| problem_for(problems, strength.field).is_some())
+        || problem_for(problems, "board_chip_colour").is_some();
+    let icons = [
+        Choice {
+            value: ICONS_MANY,
+            label: Text::LookIconsMany,
+        },
+        Choice {
+            value: ICONS_ONE,
+            label: Text::LookIconsOne,
+        },
+    ];
+    html! {
+        form method="post" action=(ADMIN_LOOK_APPLY) enctype="multipart/form-data" novalidate {
+            fieldset.field {
+                legend.label { (ui.t(Text::LookThemeLegend)) }
+                p.hint { (ui.t(Text::LookColourSetHint)) }
+                @if let Some(problem) = problem_for(problems, "theme").or_else(|| problem_for(problems, "colour_set")) {
+                    p.field-problem { (ui.t(problem)) }
+                }
+                // The theme in use, sent by the Apply button at the bottom;
+                // a theme's own Apply sends `apply_theme` instead (#442).
+                // look.js reads its colours for the accent check.
+                input #look-theme type="hidden" name="theme" value=(form.picked())
+                    data-grounds=(current_grounds(offers, form));
+                // The theme in use, large (#469).
+                @if let Some(preview) = in_use_picture(form) {
+                    img.theme-picture.theme-picture-large src=(crate::theme::previews::address(preview)) alt=""
+                        width="1000" height="600" decoding="async";
+                }
+                // Every theme in its own place, whichever is in use (#442).
+                div.theme-grid {
+                    @for offer in offers {
+                        (theme_card(offer, form))
+                    }
+                }
+            }
+            (text_field(ui, &TextField {
+                name: "accent",
+                label: Text::LookAccentLabel,
+                hint: Some(Text::LookAccentHint),
+                value: &form.accent,
+                problem: problem_for(problems, "accent"),
+                autocomplete: "off",
+                input: InputKind::Code,
+            }))
+            @if let Some(suggestion) = suggestion {
+                p { (ui.t(Text::LookAccentSuggestion)) }
+                p { code { (suggestion) } }
+            }
+            // The browser's live check (`look.js`) reads these; without
+            // scripts the check happens when the look is applied.
+            // A colour picker beside the box, shown and kept in step by
+            // look.js; without scripts the box alone works (#201).
+            input #accent-picker type="color" hidden aria-label=(ui.t(Text::LookAccentPickerLabel))
+                value=(if form.accent.starts_with('#') && form.accent.len() == 7 { form.accent.as_str() } else { "#1a4fbf" });
+            // Ready-made colours (#257), shown by look.js like the picker.
+            fieldset.accent-presets #accent-presets hidden {
+                legend { (ui.t(Text::LookAccentPresetsLegend)) }
+                div.swatches {
+                    @for preset in ACCENT_PRESETS {
+                        @let name = ui.t(preset.name);
+                        button.swatch type="button" aria-label=(name) title=(name) aria-pressed="false"
+                            data-deep=(preset.deep) data-pale=(preset.pale) {
+                            (crate::web::shell::swatch(preset.deep))
+                        }
+                    }
+                }
+            }
+            div #accent-words hidden
+                data-good=(ui.t(Text::LookAccentLiveGood))
+                data-bad=(ui.t(Text::LookAccentLiveBad)) {}
+            p #accent-live aria-live="polite" {}
+            script src=(crate::web::assets::LOOK_SCRIPT_PATH) defer {}
+            // Font and corners side by side on a wide screen: two short
+            // lists, so the page is half as long (design review 2026-11-21).
+            div.look-pair {
+                div {
+                    (choices(ui, "font", Text::LookFontLegend, &fonts, &form.font))
+                    @if let Some(problem) = problem_for(problems, "font") {
+                        p.field-problem { (ui.t(problem)) }
+                    }
+                }
+                (choices(ui, "corners", Text::LookCornersLegend, &corners, &form.corners))
+            }
+            // Default's icons on many colours or one (2026-11-29).
+            div {
+                (choices(ui, "icons", Text::LookIconsLegend, &icons, &form.icons))
+                p.hint { (ui.t(Text::LookIconsHint)) }
+                @if let Some(problem) = problem_for(problems, "icons") {
+                    p.field-problem { (ui.t(problem)) }
+                }
+            }
+            // Cyberpunk's board (2026-12-03), folded away unless the
+            // theme in use is Cyberpunk or one of its numbers has a problem.
+            details.look-more open[form.theme == board::THEME || board_problem] {
+                summary { (ui.t(Text::LookBoardHeading)) }
+                p.hint { (ui.t(Text::LookBoardIntro)) }
+                div.look-pair {
+                    @for (strength, label, value) in &strengths {
+                        (text_field(ui, &TextField {
+                            name: strength.field,
+                            label: *label,
+                            hint: Some(Text::LookBoardRangeHint { max: strength.max, default: strength.default }),
+                            value,
+                            problem: problem_for(problems, strength.field),
+                            autocomplete: "off",
+                            input: InputKind::Digits,
+                        }))
+                    }
+                }
+                (choices(ui, "board_chip_colour", Text::LookBoardChipColourLegend, &chip_colours, &form.board_chip_colour))
+                @if let Some(problem) = problem_for(problems, "board_chip_colour") {
+                    p.field-problem { (ui.t(problem)) }
+                }
+            }
+            // Folded away until wanted; open when there is a picture or a
+            // problem with one, so nothing in use is hidden.
+            details.look-more open[has_background || problem_for(problems, "background").is_some()] {
+                summary { (ui.t(Text::LookBackgroundHeading)) }
+                p.hint { (ui.t(Text::LookBackgroundIntro)) }
+                p { (ui.t(if has_background { Text::LookBackgroundCurrent } else { Text::LookBackgroundNone })) }
+                (file_field(ui, &FileField {
+                    name: "background",
+                    label: Text::LookBackgroundFileLabel,
+                    hint: Some(Text::LookBackgroundFileHint { mb: MAX_BACKGROUND_BYTES / (1024 * 1024) }),
+                    problem: problem_for(problems, "background"),
+                    accept: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp",
+                }))
+                @if has_background {
+                    div.choice {
+                        input type="checkbox" id="remove_background" name="remove_background" value="1";
+                        label for="remove_background" { (ui.t(Text::LookBackgroundRemoveLabel)) }
+                    }
+                }
+            }
+            // Stays in view while scrolling the form.
+            div.look-actions { (submit_button(ui, Text::LookApplyButton)) }
+        }
+    }
+}
+
+/// The colours the accent is checked on for the theme in use (#442: the
+/// hidden `theme` field carries them for look.js).
+fn current_grounds(offers: &[ThemeOffer], form: &Form) -> String {
+    offers
+        .iter()
+        .find(|offer| offer.manifest.key == form.theme)
+        .map(|offer| {
+            offer.grounds(if form.colour_set.is_empty() {
+                OWN
+            } else {
+                &form.colour_set
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// One theme as a full-width bar (#442): its picture, name and words, its
+/// own Apply (or "In use"), and Details to open for its colour sets and the
+/// rest. Plain and fun themes look and work the same. Apply sends the whole
+/// form with this theme, so nothing else on the page is lost, and needs no
+/// script.
+fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
+    let ui = Ui::current();
+    let key = offer.manifest.key.as_str();
+    let sets = if offer.package.is_none() {
+        crate::theme::scene::sets(key)
+    } else {
+        &[]
+    };
+    let this_theme = form.theme == key;
+    let own = form.colour_set.is_empty() || form.colour_set == OWN;
+    let shown_set = sets
+        .iter()
+        .find(|set| this_theme && set.key == form.colour_set)
+        .or_else(|| sets.first());
+    let name = offer.manifest.name.as_str();
+    let mode = match (&offer.manifest.dark, shown_set) {
+        // Plain's sets are light-and-dark pairs (#470).
+        (_, Some(set)) if set.dark.is_some() => Text::LookThemeFollowsDevice,
+        (_, Some(set)) => match set.mode {
+            crate::theme::scene::Mode::Dark => Text::LookThemeDark,
+            crate::theme::scene::Mode::Light => Text::LookThemeLight,
+        },
+        (Some(_), None) => Text::LookThemeFollowsDevice,
+        (None, None) if crate::theme::contrast::is_dark(&offer.manifest.light) => {
+            Text::LookThemeDark
+        }
+        (None, None) => Text::LookThemeLight,
+    };
+    html! {
+        div.theme-card.in-use[this_theme] id=(format!("theme-{key}")) data-theme=(key) {
+            div.theme-previews {
+                @match shown_set {
+                    Some(set) => {
+                        (picture_or_drawing(key, &set.key, &set.colours))
+                        @if let Some(dark) = &set.dark {
+                            (picture_or_drawing(key, &[set.key.as_str(), "-dark"].concat(), dark))
+                        }
+                    }
+                    None => {
+                        (picture_or_drawing(key, "light", &offer.manifest.light))
+                        @if let Some(dark) = &offer.manifest.dark {
+                            (picture_or_drawing(key, "dark", dark))
+                        }
+                    }
+                }
+            }
+            div.theme-words {
+                p.theme-name {
+                    strong { (name) }
+                    @if this_theme {
+                        span.theme-in-use { (ui.t(Text::LookThemeInUse)) }
+                    }
+                }
+                p.hint { (offer.manifest.description) }
+            }
+            div.theme-apply {
+                @if !this_theme {
+                    button.button.button-secondary type="submit" name="apply_theme" value=(key) {
+                        (ui.t(Text::LookThemeApply))
+                        (crate::web::ui::screen_reader_context(&ui, Text::ForName, name))
+                    }
+                }
+            }
+            details.theme-more open[this_theme && !sets.is_empty()] {
+                summary {
+                    (ui.t(Text::LookThemeDetails))
+                    (crate::web::ui::screen_reader_context(&ui, Text::ForName, name))
+                }
+                p.hint { (ui.t(mode)) }
+                @if !sets.is_empty() {
+                    p.theme-sets-heading { (ui.t(Text::LookSetsSummary { count: sets.len() })) }
+                    ul.set-choices role="list" {
+                        @for (index, set) in sets.iter().enumerate() {
+                            @let value = format!("{key}/{}", set.key);
+                            @let in_use = this_theme && (form.colour_set == set.key || (own && index == 0));
+                            li.set-choice.in-use[in_use] data-theme=(value) {
+                                (picture_or_drawing(key, &set.key, &set.colours))
+                                span.set-name { (set.name) }
+                                @if in_use {
+                                    span.theme-in-use { (ui.t(Text::LookThemeInUse)) }
+                                } @else {
+                                    button.button.button-secondary type="submit" name="apply_theme" value=(value) {
+                                        (ui.t(Text::LookThemeApply))
+                                        (crate::web::ui::screen_reader_context(&ui, Text::ForName, &set.name))
+                                        (crate::web::ui::screen_reader_context(&ui, Text::LookThemeSetFrom, name))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `POST /admin/look/apply`: the form becomes the live look at once; the
+/// look it replaces is kept for Undo.
+pub async fn apply(who: AdminSession, uploaded: Uploaded) -> Response {
+    let Uploaded {
+        context,
+        answers,
+        file,
+        too_big,
+    } = uploaded;
+    let background = if too_big {
+        Err(Text::LookBackgroundTooBig {
+            mb: MAX_BACKGROUND_BYTES / (1024 * 1024),
+        })
+    } else {
+        background_change(file, answer(&answers, "remove_background") == "1")
+    };
+    let offers = match offers(&context).await {
+        Err(error) => return server_error(error),
+        Ok(offers) => offers,
+    };
+    let typed = Form::typed(&answers);
+    let checked = check(&typed, &offers);
+    let (choice, background) = match (checked, background) {
+        (Ok(choice), Ok(background)) => (choice, background),
+        (checked, background) => {
+            let (mut problems, suggestion) = checked.err().unwrap_or_default();
+            if let Err(text) = background {
+                problems.push(Problem {
+                    field: "background",
+                    text,
+                });
+            }
+            return render(&context, None, &problems, Some(typed), suggestion).await;
+        }
+    };
+    match context
+        .site_auth()
+        .apply_look(&who, choice, background, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => redirect(&[ADMIN_LOOK, "?notice=applied"].concat()),
+    }
+}
+
+/// What the form says about the background picture: a new one (checked by
+/// its first bytes: PNG, JPEG or WebP, never SVG or anything else), taking
+/// it away, or leaving it as it is.
+fn background_change(
+    file: Option<crate::web::FileUpload>,
+    remove: bool,
+) -> Result<BackgroundChange, Text> {
+    let Some(file) = file.filter(|file| !file.bytes.is_empty()) else {
+        return Ok(if remove {
+            BackgroundChange::Remove
+        } else {
+            BackgroundChange::Keep
+        });
+    };
+    if file.bytes.len() > MAX_BACKGROUND_BYTES {
+        return Err(Text::LookBackgroundTooBig {
+            mb: MAX_BACKGROUND_BYTES / (1024 * 1024),
+        });
+    }
+    match crate::content::picture_kind(&file.bytes) {
+        Some(kind @ ("image/png" | "image/jpeg" | "image/webp")) => Ok(BackgroundChange::Set {
+            kind,
+            bytes: file.bytes,
+        }),
+        _ => Err(Text::LookBackgroundNotAPicture),
+    }
+}
+
+/// Checks the form against the offers. Every value is one of a fixed list
+/// or a `#rrggbb` colour: nothing else ever reaches the stylesheet.
+pub(super) fn check(
+    form: &Form,
+    offers: &[ThemeOffer],
+) -> Result<LookChoice, (Vec<Problem>, Option<String>)> {
+    let mut problems = Vec::new();
+    let mut suggestion = None;
+    let offer = offers.iter().find(|offer| offer.manifest.key == form.theme);
+    if offer.is_none() {
+        problems.push(Problem {
+            field: "theme",
+            text: Text::LookChoiceNotAnOption,
+        });
+    }
+    let accent = if form.accent.is_empty() {
+        None
+    } else if !is_colour(&form.accent) {
+        problems.push(Problem {
+            field: "accent",
+            text: Text::LookAccentNotColour,
+        });
+        None
+    } else {
+        if let Some(offer) = offer
+            && !accent_reads_on(&form.accent, offer.palette(&form.colour_set))
+        {
+            problems.push(Problem {
+                field: "accent",
+                text: Text::LookAccentTooFaint,
+            });
+            suggestion = nearest_readable(&form.accent, offer.palette(&form.colour_set));
+        }
+        Some(form.accent.clone())
+    };
+    let font = if form.font == OWN {
+        None
+    } else {
+        match FontChoice::from_key(&form.font) {
+            Some(FontChoice::Own)
+                if !offer.is_some_and(|offer| {
+                    offer
+                        .package
+                        .as_ref()
+                        .is_some_and(|package| package.has_font)
+                }) =>
+            {
+                problems.push(Problem {
+                    field: "font",
+                    text: Text::PackageFontMissing,
+                });
+                None
+            }
+            Some(font) => Some(font.key().to_string()),
+            None => {
+                problems.push(Problem {
+                    field: "font",
+                    text: Text::LookChoiceNotAnOption,
+                });
+                None
+            }
+        }
+    };
+    let corners = if form.corners == OWN {
+        None
+    } else {
+        match Corners::from_key(&form.corners) {
+            Some(corners) => Some(corners.key().to_string()),
+            None => {
+                problems.push(Problem {
+                    field: "corners",
+                    text: Text::LookChoiceNotAnOption,
+                });
+                None
+            }
+        }
+    };
+    // A colour set must be one of the chosen theme's (step 26). An empty
+    // answer (a form from before the sets) is the theme's own.
+    let colour_set = match form.colour_set.as_str() {
+        "" | OWN => None,
+        key => {
+            if crate::theme::scene::sets(&form.theme)
+                .iter()
+                .any(|set| set.key == key)
+            {
+                Some(key.to_string())
+            } else {
+                problems.push(Problem {
+                    field: "colour_set",
+                    text: Text::LookColourSetNotThisTheme,
+                });
+                None
+            }
+        }
+    };
+    // An empty answer (a form from before this choice) is many colours.
+    let icons = match form.icons.as_str() {
+        "" | ICONS_MANY => None,
+        ICONS_ONE => Some(ICONS_ONE.to_string()),
+        _ => {
+            problems.push(Problem {
+                field: "icons",
+                text: Text::LookChoiceNotAnOption,
+            });
+            None
+        }
+    };
+    let board = check_board(form, &mut problems);
+    if problems.is_empty() {
+        Ok(LookChoice {
+            theme: form.theme.clone(),
+            accent,
+            font,
+            corners,
+            colour_set,
+            icons,
+            board: board.stored(),
+        })
+    } else {
+        Err((problems, suggestion))
+    }
+}
+
+/// Cyberpunk's board numbers and chip colour (2026-12-03). An empty
+/// answer (a form from before these fields) is that part's default.
+fn check_board(form: &Form, problems: &mut Vec<Problem>) -> Board {
+    let defaults = Board::default();
+    let mut read = |strength: Strength, typed: &str, default: u8| {
+        if typed.trim().is_empty() {
+            return default;
+        }
+        strength.read(typed).unwrap_or_else(|| {
+            problems.push(Problem {
+                field: strength.field,
+                text: Text::LookBoardNotInRange { max: strength.max },
+            });
+            default
+        })
+    };
+    let lines = read(board::LINES, &form.board_lines, defaults.lines);
+    let chips = read(board::CHIPS, &form.board_chips, defaults.chips);
+    let glows = read(board::GLOWS, &form.board_glows, defaults.glows);
+    let runs = read(board::RUNS, &form.board_runs, defaults.runs);
+    let chip_colour = match form.board_chip_colour.as_str() {
+        "" => defaults.chip_colour,
+        key => ChipColour::from_key(key).unwrap_or_else(|| {
+            problems.push(Problem {
+                field: "board_chip_colour",
+                text: Text::LookChoiceNotAnOption,
+            });
+            defaults.chip_colour
+        }),
+    };
+    Board {
+        lines,
+        chips,
+        chip_colour,
+        glows,
+        runs,
+    }
+}
+
+/// `POST /admin/look/undo`: puts back the look from before the last Apply.
+pub async fn undo(who: AdminSession, posted: Posted) -> Response {
+    let context = posted.context;
+    match context
+        .site_auth()
+        .undo_look(&who, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(true) => redirect(&[ADMIN_LOOK, "?notice=undone"].concat()),
+        Ok(false) => redirect(&[ADMIN_LOOK, "?notice=nothing"].concat()),
+    }
+}
+
+/// `POST /admin/look/css`: the admin's own stylesheet, as a file.
+pub async fn upload_css(who: AdminSession, uploaded: Uploaded) -> Response {
+    let Uploaded {
+        context,
+        file,
+        too_big,
+        ..
+    } = uploaded;
+    let refuse = |text| {
+        [Problem {
+            field: "css_file",
+            text,
+        }]
+    };
+    if too_big {
+        let problem = Text::CustomCssTooBig {
+            kilobytes: MAX_CUSTOM_CSS_BYTES / 1024,
+        };
+        return render(&context, None, &refuse(problem), None, None).await;
+    }
+    let Some(file) = file else {
+        return render(&context, None, &refuse(Text::UploadMissing), None, None).await;
+    };
+    let css = match check_css(file.bytes) {
+        Ok(css) => css,
+        Err(problem) => return render(&context, None, &refuse(problem), None, None).await,
+    };
+    match context
+        .site_auth()
+        .set_custom_css(&who, Some(css), context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => redirect(&format!("{}?notice=css_saved", ADMIN_LOOK)),
+    }
+}
+
+/// A stylesheet Bottleship will serve: text, not too big, and not empty.
+fn check_css(bytes: Vec<u8>) -> Result<String, Text> {
+    if bytes.len() > MAX_CUSTOM_CSS_BYTES {
+        return Err(Text::CustomCssTooBig {
+            kilobytes: MAX_CUSTOM_CSS_BYTES / 1024,
+        });
+    }
+    let css = String::from_utf8(bytes).map_err(|_| Text::CustomCssNotText)?;
+    if css.contains('\0') {
+        return Err(Text::CustomCssNotText);
+    }
+    if css.trim().is_empty() {
+        return Err(Text::UploadMissing);
+    }
+    Ok(css)
+}
+
+/// `POST /admin/look/css/remove`.
+pub async fn remove_css(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, .. } = posted;
+    match context
+        .site_auth()
+        .set_custom_css(&who, None, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => redirect(&format!("{}?notice=css_removed", ADMIN_LOOK)),
+    }
+}
+
+/// `GET /theme-off`: anyone, signed in or not, can switch the look off in
+/// their own browser. It changes nothing for anyone else, so it needs no
+/// sign-in: it is how an admin gets back in when a look hides the forms.
+/// A person's own accessibility switches stay on.
+pub async fn theme_off(context: Context, headers: axum::http::HeaderMap) -> Response {
+    if from_another_site(&headers) {
+        return redirect(HOME);
+    }
+    let ui = Ui {
+        plain_look: true,
+        ..Ui::current()
+    };
+    let main = html! {
+        h1 { (ui.t(Text::ThemeOffTitle)) }
+        p { (ui.t(Text::ThemeOffBody)) }
+        p { a href=(HOME) { (ui.t(Text::ThemeOffContinueLink)) } }
+        p { a href=(THEME_ON_PATH) { (ui.t(Text::ThemeOnLink)) } }
+    };
+    let exposure = context
+        .state
+        .auth
+        .exposure()
+        .await
+        .unwrap_or(crate::auth::Exposure::HomeNetworkOnly);
+    with_cookie(
+        page(&ui, Text::ThemeOffTitle, false, main),
+        &plain_look_cookie(true, exposure),
+    )
+}
+
+/// `GET /theme-on`: undoes [`theme_off`] in this browser.
+pub async fn theme_on(context: Context, headers: axum::http::HeaderMap) -> Response {
+    if from_another_site(&headers) {
+        return redirect(HOME);
+    }
+    let exposure = context
+        .state
+        .auth
+        .exposure()
+        .await
+        .unwrap_or(crate::auth::Exposure::HomeNetworkOnly);
+    with_cookie(redirect(HOME), &plain_look_cookie(false, exposure))
+}
+
+/// The browser says another site sent this visit (a link or a picture on
+/// another site, a subdomain's page). Switching the look on or off changes
+/// a cookie, so only a visit the person made themselves (typed, a bookmark,
+/// Bottleship's own link) may do it (2026-11-12 build review). Over plain
+/// http browsers say nothing, and the visit is allowed: the cookie only
+/// changes the look in that one browser.
+fn from_another_site(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| matches!(site.as_bytes(), b"cross-site" | b"same-site"))
+}
+
+/// A built-in theme's screenshot (#469) when it has one, otherwise the small
+/// drawing in its colours (uploaded packages, and anything not photographed
+/// yet). The picture is decorative: the theme's name and words are beside it.
+fn picture_or_drawing(
+    theme: &str,
+    name: &str,
+    colours: &crate::theme::manifest::Palette,
+) -> Markup {
+    match crate::theme::previews::find(theme, name) {
+        Some(preview) => html! {
+            img.theme-preview.theme-picture src=(crate::theme::previews::address(preview)) alt=""
+                width="500" height="300" loading="lazy" decoding="async";
+        },
+        None => crate::web::shell::theme_preview(colours),
+    }
+}
+
+/// The screenshot of the theme and colour set in use, for the top of the
+/// list (#469).
+fn in_use_picture(form: &Form) -> Option<&'static crate::theme::previews::Preview> {
+    let theme = form.theme.as_str();
+    let sets = crate::theme::scene::sets(theme);
+    let name = sets
+        .iter()
+        .find(|set| set.key == form.colour_set)
+        .or_else(|| sets.first())
+        .map_or("light", |set| set.key.as_str());
+    crate::theme::previews::find(theme, name)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::theme::{builtin, scene};
+
+    fn offer(key: &str) -> ThemeOffer {
+        ThemeOffer {
+            manifest: builtin::get(key).unwrap().clone(),
+            package: None,
+        }
+    }
+
+    #[test]
+    fn every_ready_made_accent_reads_on_every_built_in_palette() {
+        for manifest in builtin::all() {
+            let palettes = std::iter::once(&manifest.light)
+                .chain(manifest.dark.as_ref())
+                .chain(scene::sets(&manifest.key).iter().map(|set| &set.colours))
+                .chain(
+                    scene::sets(&manifest.key)
+                        .iter()
+                        .filter_map(|set| set.dark.as_ref()),
+                );
+            for palette in palettes {
+                for preset in ACCENT_PRESETS {
+                    assert!(
+                        accent_reads_on(preset.deep, palette)
+                            || accent_reads_on(preset.pale, palette),
+                        "{:?}",
+                        (preset.deep, &manifest.key, &palette.background)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_accent_is_checked_on_the_picked_colour_set() {
+        // Autistic Pride's own set is dark and its day sets are light: a
+        // pale accent fits one and not the other.
+        let offers = [offer("autistic-pride")];
+        let form = |set: &str| Form {
+            theme: "autistic-pride".to_string(),
+            accent: "#f0cd6b".to_string(),
+            font: OWN.to_string(),
+            corners: OWN.to_string(),
+            colour_set: set.to_string(),
+            icons: ICONS_MANY.to_string(),
+            ..Form::default()
+        };
+        assert!(check(&form("gold-night"), &offers).is_ok());
+        assert!(check(&form(OWN), &offers).is_ok());
+        let (problems, suggestion) = check(&form("gold-day"), &offers).unwrap_err();
+        assert!(problems.iter().any(|problem| problem.field == "accent"));
+        let suggested = suggestion.unwrap();
+        assert!(accent_reads_on(&suggested, offers[0].palette("gold-day")));
+        assert_ne!(
+            offers[0].grounds("gold-day"),
+            offers[0].grounds("gold-night")
+        );
+    }
+}

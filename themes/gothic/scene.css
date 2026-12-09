@@ -1,0 +1,669 @@
+/* Gothic scene (step 26): X's round-five mockup, "more like the Wednesday
+   website" (an unpublished planning note,
+   made by scripts/build_gothic.py). Crisp, symmetrical, deep violet: a violet
+   moon, two rows of castle spires in mist with lit windows, low in the middle
+   so the words stay clear, an iron gate glowing in the centre, a stained-glass
+   rose window at the right edge, a crow on a branch, bats, rising motes, and
+   ragged cloth for every edge (#260, #267). Every colour is a variable, so each
+   colour set recolours it; the pictures are plain black masks. */
+
+/* --- The scene layer --- */
+.scene {
+  /* The middle of the page's column: the gate and the glow sit under it. */
+  --gx: 50%;
+  --sky-h: clamp(13.75rem, 60vh, 37.5rem);
+  position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+  background:
+    radial-gradient(ellipse 34% 26% at var(--gx) 100%, color-mix(in srgb, var(--scene-haze) 30%, transparent), transparent 72%),
+    radial-gradient(ellipse 55% 45% at var(--gx) 42%, color-mix(in srgb, var(--scene-haze) 26%, transparent), transparent 70%),
+    linear-gradient(180deg, var(--scene-sky) 0%, var(--background) 55%, var(--scene-deep) 100%);
+}
+@media (min-width: 48.0001rem) {
+  .with-sidebar > .scene { --gx: calc(50% + var(--side-w) / 2); }
+  .with-sidebar.is-folded > .scene { --gx: calc(50% + var(--rail-w) / 2); }
+}
+.scene > i { position: absolute; display: block; }
+
+/* The two mist banks drift in front of the castles. */
+.scene::before, .scene::after {
+  content: ""; position: absolute; z-index: 1; left: -20%; width: 140%;
+  border-radius: 50%; filter: blur(44px);
+}
+.scene::before {
+  bottom: -60px; height: 260px;
+  background: color-mix(in srgb, var(--scene-haze) 18%, transparent);
+  animation: gothic-drift 44s ease-in-out infinite alternate;
+}
+.scene::after {
+  bottom: 160px; height: 160px;
+  background: color-mix(in srgb, var(--scene-haze) 10%, transparent);
+  animation: gothic-drift 30s ease-in-out infinite alternate-reverse;
+}
+
+/* 1: the real moon, bright, with its seas and craters where they are, in
+   tonight's real phase (2026-12-03). The face is gothic-4-moon.svg; its
+   night side is ::after, the sky's colour with a little earthshine, masked
+   by tonight's frame of gothic-4-phases.svg (the page says which, in
+   data-moon, from src/theme/moon.rs). Both are drawn by
+   scripts/gothic_moon.py. The glow is lit by the moon's lit part: none at
+   new moon, faint at a crescent, full at full. */
+.scene-1 {
+  --moon: min(13.75rem, 34vw);
+  left: calc(var(--gx) - 30vw - var(--moon) / 2); top: calc(30% - var(--moon) / 2);
+  width: var(--moon); height: var(--moon); border-radius: 50%;
+  background: url(/static/scenes/gothic-4-moon.svg) 0 0 / 100% 100% no-repeat;
+  --glow: 1;
+  box-shadow:
+    0 0 1.5rem 0.25rem color-mix(in srgb, #f4f1e6 calc(22% * var(--glow)), transparent),
+    0 0 7rem 2rem color-mix(in srgb, var(--scene-light) calc(9% * var(--glow)), transparent);
+}
+.scene-1::after {
+  content: ""; position: absolute; inset: -2.0833%;
+  background: color-mix(in srgb, var(--scene-sky) 94%, #f4f1e6);
+  mask: url(/static/scenes/gothic-4-phases.svg) var(--moon-frame, 50%) 0 / 3000% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-4-phases.svg) var(--moon-frame, 50%) 0 / 3000% 100% no-repeat;
+}
+.scene[data-moon="0"] { --moon-frame: 0.0000%; }
+.scene[data-moon="1"] { --moon-frame: 3.4483%; }
+.scene[data-moon="2"] { --moon-frame: 6.8966%; }
+.scene[data-moon="3"] { --moon-frame: 10.3448%; }
+.scene[data-moon="4"] { --moon-frame: 13.7931%; }
+.scene[data-moon="5"] { --moon-frame: 17.2414%; }
+.scene[data-moon="6"] { --moon-frame: 20.6897%; }
+.scene[data-moon="7"] { --moon-frame: 24.1379%; }
+.scene[data-moon="8"] { --moon-frame: 27.5862%; }
+.scene[data-moon="9"] { --moon-frame: 31.0345%; }
+.scene[data-moon="10"] { --moon-frame: 34.4828%; }
+.scene[data-moon="11"] { --moon-frame: 37.9310%; }
+.scene[data-moon="12"] { --moon-frame: 41.3793%; }
+.scene[data-moon="13"] { --moon-frame: 44.8276%; }
+.scene[data-moon="14"] { --moon-frame: 48.2759%; }
+.scene[data-moon="15"] { --moon-frame: 51.7241%; }
+.scene[data-moon="16"] { --moon-frame: 55.1724%; }
+.scene[data-moon="17"] { --moon-frame: 58.6207%; }
+.scene[data-moon="18"] { --moon-frame: 62.0690%; }
+.scene[data-moon="19"] { --moon-frame: 65.5172%; }
+.scene[data-moon="20"] { --moon-frame: 68.9655%; }
+.scene[data-moon="21"] { --moon-frame: 72.4138%; }
+.scene[data-moon="22"] { --moon-frame: 75.8621%; }
+.scene[data-moon="23"] { --moon-frame: 79.3103%; }
+.scene[data-moon="24"] { --moon-frame: 82.7586%; }
+.scene[data-moon="25"] { --moon-frame: 86.2069%; }
+.scene[data-moon="26"] { --moon-frame: 89.6552%; }
+.scene[data-moon="27"] { --moon-frame: 93.1034%; }
+.scene[data-moon="28"] { --moon-frame: 96.5517%; }
+.scene[data-moon="29"] { --moon-frame: 100.0000%; }
+.scene:is([data-moon="0"], [data-moon="1"], [data-moon="29"]) .scene-1 { --glow: 0; }
+.scene:is([data-moon="2"], [data-moon="3"], [data-moon="4"], [data-moon="26"], [data-moon="27"], [data-moon="28"]) .scene-1 { --glow: 0.35; }
+.scene:is([data-moon="5"], [data-moon="6"], [data-moon="7"], [data-moon="8"], [data-moon="22"], [data-moon="23"], [data-moon="24"], [data-moon="25"]) .scene-1 { --glow: 0.65; }
+
+/* 2, 3 and 5: the far castles in mist, their lit windows, and the near
+   castles with the iron gate, all one picture wide, centred on the column. */
+.scene-2, .scene-3, .scene-5 {
+  left: var(--gx); bottom: 0; height: var(--sky-h); width: calc(var(--sky-h) * 4);
+  transform: translateX(-50%);
+  mask-size: 100% 100%; mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%; -webkit-mask-repeat: no-repeat;
+}
+.scene-2 {
+  background: var(--scene-mist); opacity: 0.7;
+  mask-image: url(/static/scenes/gothic-1-far.svg); -webkit-mask-image: url(/static/scenes/gothic-1-far.svg);
+}
+.scene-3 {
+  background: var(--scene-glow); opacity: 0.75;
+  mask-image: url(/static/scenes/gothic-1-windows.svg); -webkit-mask-image: url(/static/scenes/gothic-1-windows.svg);
+  animation: gothic-window 6s ease-in-out infinite;
+}
+.scene-5 {
+  background: var(--scene-ink);
+  mask-image: url(/static/scenes/gothic-1-near.svg); -webkit-mask-image: url(/static/scenes/gothic-1-near.svg);
+}
+
+/* 4: the rose window, half off the right edge, glowing in the set's light.
+   Only on wide screens, where it sits in the margin beside the column. */
+.scene > .scene-4 {
+  display: none;
+  right: -7.375rem; top: 56%; width: 14.75rem; height: 14.75rem; margin-top: -7.375rem;
+  border-radius: 50%;
+  box-shadow: 0 0 7rem 3rem color-mix(in srgb, var(--scene-haze) 32%, transparent);
+  animation: gothic-window 6s ease-in-out infinite;
+}
+.scene-4::before, .scene-4::after {
+  content: ""; position: absolute; inset: 0;
+  mask-size: 100% 100%; -webkit-mask-size: 100% 100%;
+}
+.scene-4::before {
+  background: conic-gradient(var(--scene-light), var(--scene-violet), var(--scene-glow), var(--scene-violet), var(--scene-mist), var(--scene-light), var(--scene-glow), var(--scene-violet), var(--scene-light));
+  mask-image: url(/static/scenes/gothic-1-rose-panes.svg); -webkit-mask-image: url(/static/scenes/gothic-1-rose-panes.svg);
+}
+.scene-4::after {
+  background: var(--scene-ink);
+  mask-image: url(/static/scenes/gothic-1-rose-lead.svg); -webkit-mask-image: url(/static/scenes/gothic-1-rose-lead.svg);
+}
+@media (min-width: 90em) { .scene > .scene-4 { display: block; } }
+/* The settings pages are wider: there the window waits for a wider screen. */
+@media (min-width: 90em) and (max-width: 99.99em) { body:has(.settings-layout) > .scene > .scene-4 { display: none; } }
+
+/* 6: a bare branch reaching in from the right, a crow on it. */
+.scene-6 {
+  right: 0; top: 11%; width: min(26.25rem, 60vw); aspect-ratio: 420 / 104;
+  background: var(--scene-ink);
+  mask: url(/static/scenes/gothic-1-branch.svg) 0 0 / 100% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-1-branch.svg) 0 0 / 100% 100% no-repeat;
+  transform-origin: 100% 60%;
+  animation: gothic-sway 11s ease-in-out infinite alternate;
+}
+
+/* 7: a colony of bats streaming across the sky now and then, a bat crossing
+   the moon, and (9, 10) three bats roosting under the crow's branch.
+   The bats are drawn from a 3D model by themes/gothic/make_bats.py: every one
+   flies left and a little away from you, so its wings show as a V, then a hat
+   shape, as it beats. Each picture is a strip of frames; `gothic-beat` steps
+   through it (16 a wingbeat loop) while the bats glide smoothly.
+   .scene-7 carries the colony across: a wide, loose swarm of small bats
+   (thicker in the middle, a few nearer and bigger), with a smaller
+   swarm further off behind it (just as dark, so it shows on the sky). The two drift a little apart on the way
+   (`translate`), so the colony loosens and gathers as it goes. Every bat in
+   a swarm beats in its own time; the strip already holds that. */
+.scene-7 {
+  left: 100%; top: 22%; width: 0; height: 0;
+  animation: gothic-flight 42s linear infinite;
+  /* Entirely black, with no rim (2026-12-03: "they are bats. That's
+     kinda their whole thing"), so they all but vanish on the darkest sky. */
+}
+/* With less motion the colony holds still in the sky. */
+html.a11y-calm .scene-7 { left: 22%; }
+@media (prefers-reduced-motion: reduce) { .scene-7 { left: 22%; } }
+.scene-7::before, .scene-7::after, .scene-1::before {
+  content: ""; position: absolute;
+  background: #000;
+  will-change: translate;
+}
+.scene-7::before, .scene-7::after { mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
+.scene-7::before {
+  left: 0; top: 0; width: min(50rem, 90vw); aspect-ratio: 640 / 170;
+  mask-image: url(/static/scenes/gothic-3-colony-a.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-a.svg);
+  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
+  animation: gothic-beat 0.7s steps(16, jump-none) infinite, gothic-stream-a 42s ease-in-out infinite;
+}
+.scene-7::after {
+  left: min(14rem, 25vw); top: -4.5rem; width: min(30rem, 54vw); aspect-ratio: 520 / 150;
+  mask-image: url(/static/scenes/gothic-3-colony-b.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-b.svg);
+  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
+  animation: gothic-beat 0.78s steps(16, jump-none) -0.3s infinite, gothic-stream-b 42s ease-in-out infinite;
+}
+/* The far bat crosses in front of the moon, small and slow. With less motion
+   it rests on the moon's face. */
+.scene-1::before {
+  z-index: 1;
+  left: 50%; top: 34%; width: 2.5rem; aspect-ratio: 120 / 80;
+  mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
+  animation: gothic-beat 0.32s steps(16, jump-none) -0.1s infinite, gothic-moon-bat 37s linear -9s infinite;
+}
+
+/* 9 and 10: bats roosting upside down under the branch, in the same box as
+   the branch (so they hang on it at every size) and swaying with it. One (9)
+   sleeps through everything. The other two (10's ::before and ::after) take
+   off when the pointer comes near: static/shell.js then puts .is-startled
+   on the scene for one flight, and they circle about and come back to hang.
+   With less motion the script does nothing, and they just hang there. */
+.scene-9, .scene-10 {
+  right: 0; top: 11%; width: min(26.25rem, 60vw); aspect-ratio: 420 / 104;
+  transform-origin: 100% 60%;
+  animation: gothic-sway 11s ease-in-out infinite alternate;
+}
+.scene-9 {
+  background: #000;
+  mask: url(/static/scenes/gothic-2-roost.svg) 0 0 / 100% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-2-roost.svg) 0 0 / 100% 100% no-repeat;
+}
+/* Each hanging bat's box: its feet at the top middle, under the branch. */
+.scene-10::before, .scene-10::after {
+  content: ""; position: absolute; width: 11.43%; aspect-ratio: 120 / 80;
+  margin-left: -5.715%;
+  background: #000;
+  mask: url(/static/scenes/gothic-2-hanging.svg) 0 0 / 100% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-2-hanging.svg) 0 0 / 100% 100% no-repeat;
+}
+.scene-10::before { left: 26.19%; top: 80.38%; }
+.scene-10::after { left: 39.29%; top: 79.42%; }
+.scene.is-startled > .scene-10::before, .scene.is-startled > .scene-10::after {
+  mask-image: url(/static/scenes/gothic-2-bat.svg); -webkit-mask-image: url(/static/scenes/gothic-2-bat.svg);
+  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
+  will-change: translate, scale;
+}
+.scene.is-startled > .scene-10::before {
+  animation: gothic-beat 0.3s steps(16, jump-none) infinite, gothic-circle-a 8s ease-in-out 1;
+}
+.scene.is-startled > .scene-10::after {
+  animation: gothic-beat 0.27s steps(16, jump-none) -0.1s infinite, gothic-circle-b 9s ease-in-out 1;
+}
+
+/* 8: stars in the sky. They stay where they are and twinkle, two sheets out
+   of step (2026-11-26: they drifted upward before; "Stars don't do
+   that"). They fade out towards the fog at the foot. */
+.scene-8 {
+  inset: 0; z-index: 2;
+  mask-image: linear-gradient(0deg, transparent 10%, #000 45%);
+  -webkit-mask-image: linear-gradient(0deg, transparent 10%, #000 45%);
+}
+.scene-8::before, .scene-8::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 0;
+  --dot: radial-gradient(circle, var(--scene-light) 0 1px, color-mix(in srgb, var(--scene-glow) 45%, transparent) 1.6px, transparent 4px);
+}
+.scene-8::before {
+  height: 100%;
+  background: var(--dot) 3% 12% / 23rem 37.5rem, var(--dot) 41% 64% / 23rem 37.5rem, var(--dot) 77% 30% / 23rem 37.5rem, var(--dot) 18% 88% / 23rem 37.5rem;
+  animation: gothic-twinkle 5.5s ease-in-out infinite;
+}
+.scene-8::after {
+  height: 100%;
+  opacity: 0.7;
+  background: var(--dot) 60% 8% / 17rem 31rem, var(--dot) 12% 47% / 17rem 31rem, var(--dot) 88% 72% / 17rem 31rem;
+  animation: gothic-twinkle 4s ease-in-out -2s infinite;
+}
+
+@keyframes gothic-drift { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
+@keyframes gothic-window { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+@keyframes gothic-sway { from { transform: rotate(-0.8deg); } to { transform: rotate(0.8deg); } }
+/* Across the sky, rising and dipping gently, then out of sight till next
+   time (the colony is up to 50rem long, so it starts and ends off screen). */
+@keyframes gothic-flight {
+  from { transform: translate(1rem, 0); }
+  20% { transform: translate(calc(-35vw - 18rem), 2.5rem); }
+  42% { transform: translate(calc(-70vw - 36rem), -1rem); }
+  60%, to { transform: translate(calc(-100vw - 54rem), 1.5rem); }
+}
+/* Through a strip of frames: with steps(N, jump-none), 0% to 100% lands on
+   each of the N frames once. */
+@keyframes gothic-beat {
+  from { mask-position: 0% 0; -webkit-mask-position: 0% 0; }
+  to { mask-position: 100% 0; -webkit-mask-position: 100% 0; }
+}
+/* The colony's two streams drift apart and back as they go. */
+@keyframes gothic-stream-a {
+  0%, 100% { translate: 0 0; }
+  25% { translate: -1.5rem 1rem; }
+  45% { translate: 0.5rem -0.75rem; }
+}
+@keyframes gothic-stream-b {
+  0%, 100% { translate: 0 0; }
+  20% { translate: 2rem -0.5rem; }
+  50% { translate: 3.5rem 1.25rem; }
+}
+/* The two roosting bats drop, circle about (turning round at each end of a
+   loop, so they always face the way they fly) and come back to hang. */
+@keyframes gothic-circle-a {
+  0% { translate: 0 0; scale: 1 1; }
+  6% { translate: -1rem 2.5rem; }
+  28% { translate: -12rem 5rem; }
+  42% { translate: -19rem 1rem; scale: 1 1; }
+  46% { translate: -19.5rem -0.5rem; scale: -1 1; }
+  70% { translate: -8rem -3rem; }
+  88% { translate: 0.5rem -0.5rem; scale: -1 1; }
+  93% { translate: 0.25rem 0.5rem; scale: 1 1; }
+  100% { translate: 0 0; scale: 1 1; }
+}
+@keyframes gothic-circle-b {
+  0% { translate: 0 0; scale: 1 1; }
+  5% { translate: -0.5rem 2rem; }
+  20% { translate: -8rem 6rem; scale: 1 1; }
+  24% { translate: -9rem 5rem; scale: -1 1; }
+  40% { translate: -2rem 1rem; scale: -1 1; }
+  44% { translate: -1.5rem -1rem; scale: 1 1; }
+  62% { translate: -14rem -1.5rem; scale: 1 1; }
+  66% { translate: -15rem 0; scale: -1 1; }
+  90% { translate: 0.5rem 1rem; scale: -1 1; }
+  94% { translate: 0.25rem 0.75rem; scale: 1 1; }
+  100% { translate: 0 0; scale: 1 1; }
+}
+/* Right of the moon, across its face with a little rise and fall, off left. */
+@keyframes gothic-moon-bat {
+  0% { translate: calc(var(--moon) * 2) -0.5rem; opacity: 0; }
+  2% { opacity: 1; }
+  10% { translate: calc(var(--moon) * 0.9) 0.6rem; }
+  17% { translate: calc(var(--moon) * 0.05) -0.4rem; }
+  25% { translate: calc(var(--moon) * -1.2) 0.3rem; opacity: 1; }
+  27%, 100% { translate: calc(var(--moon) * -1.4) 0; opacity: 0; }
+}
+@keyframes gothic-twinkle { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.35; } }
+
+/* --- The frame round the whole page: torn black cloth along every side of
+   the window, violet where it frays (#260). It lies above the page but stays
+   clear of every word, and catches no clicks. Cloth hanging from a side is
+   the strip torn the other way: the hem strip hangs from the top. --- */
+body::after {
+  --cloth: 14px;
+  content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--scene-ink), color-mix(in srgb, var(--scene-violet) 75%, var(--scene-ink)) var(--cloth), transparent 0),
+    linear-gradient(0deg, var(--scene-ink), color-mix(in srgb, var(--scene-violet) 75%, var(--scene-ink)) var(--cloth), transparent 0),
+    linear-gradient(90deg, var(--scene-ink), color-mix(in srgb, var(--scene-violet) 75%, var(--scene-ink)) var(--cloth), transparent 0),
+    linear-gradient(270deg, var(--scene-ink), color-mix(in srgb, var(--scene-violet) 75%, var(--scene-ink)) var(--cloth), transparent 0);
+  --frame:
+    url(/static/scenes/gothic-2-hem.svg) 0 0 / 480px var(--cloth) repeat-x,
+    url(/static/scenes/gothic-2-top.svg) 0 100% / 960px var(--cloth) repeat-x,
+    url(/static/scenes/gothic-2-right.svg) 0 0 / var(--cloth) 720px repeat-y,
+    url(/static/scenes/gothic-2-left.svg) 100% 0 / var(--cloth) 720px repeat-y;
+  -webkit-mask: var(--frame); mask: var(--frame);
+}
+@media (max-width: 48rem) { :root body::after { --cloth: 8px; } }
+html.a11y-contrast body::after { display: none; }
+@media (prefers-contrast: more), (forced-colors: active) { body::after { display: none; } }
+
+/* --- Type: Cormorant Garamond, blackletter headings, spaced capitals --- */
+:root body { font-size: 1.1875rem; line-height: 1.55; }
+:root h1 { font-size: 2.75rem; font-weight: 700; letter-spacing: 0.01em; line-height: 1.1; }
+:root h2 { font-size: 1.75rem; font-weight: 700; letter-spacing: 0.01em; }
+:root h3, :root th, :root .sidebar a:not(.icon-button), :root .tagline, :root .account-menu summary, :root .button, :root .site-header .button {
+  font-family: "Bottleship Cinzel", var(--font-display); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.12em;
+}
+:root h3, :root th { font-size: 0.75rem; }
+:root .sidebar a:not(.icon-button), :root .button, :root .account-menu summary { font-size: 0.8125rem; }
+/* Words straight on the scene get a soft halo of the night behind them. */
+:root main { text-shadow: 0 0 2px var(--background), 0 0 8px var(--background); }
+:root main :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .notice, .empty-state, details, dl, form, .button, input, select, textarea) { text-shadow: none; }
+
+/* Headings glow, lit from above in the set's light. */
+:root h1 {
+  background: linear-gradient(180deg, var(--text) 10%, var(--scene-light) 60%, color-mix(in srgb, var(--scene-light) 55%, var(--scene-violet)) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--scene-violet) 55%, transparent));
+}
+html.a11y-contrast h1 { background: none; color: var(--text); -webkit-text-fill-color: currentColor; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root h1 { background: none; color: var(--text); -webkit-text-fill-color: currentColor; }
+}
+
+/* --- Top bar: dark glass over the sky, a glowing rule under it --- */
+:root .site-header {
+  background: color-mix(in srgb, var(--scene-deep) 80%, transparent);
+}
+/* Its lower edge hangs in tatters (#260), over the top of the page but not
+   over its words: they start below. */
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  :root:not(.a11y-contrast) .site-header { border-block-end: 0; }
+  :root:not(.a11y-contrast) .site-header::after {
+    --hem: 24px;
+    content: ""; position: absolute; inset-inline: 0; inset-block-start: 100%; block-size: var(--hem); pointer-events: none;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--scene-deep) 92%, var(--scene-violet)), color-mix(in srgb, var(--scene-violet) 70%, var(--scene-deep)));
+    -webkit-mask: url(/static/scenes/gothic-2-hem.svg) 0 0 / 960px var(--hem) repeat-x;
+    mask: url(/static/scenes/gothic-2-hem.svg) 0 0 / 960px var(--hem) repeat-x;
+  }
+}
+}
+:root .site-name { font-size: 1.75rem; letter-spacing: 0.01em; text-shadow: 0 0 18px color-mix(in srgb, var(--scene-violet) 60%, transparent); }
+:root .tagline { font-size: 0.75rem; }
+/* The account button: an outlined violet box. */
+:root .account-menu summary {
+  border-radius: 0; border-color: var(--border);
+  background: color-mix(in srgb, var(--border) 12%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--scene-violet) 35%, transparent);
+}
+:root .account-menu summary:hover { background: color-mix(in srgb, var(--border) 30%, transparent); }
+:root .account-menu ul { border-radius: 0; border-color: var(--border); }
+
+/* --- Menu: spaced capitals, the current page lit with a glowing bar --- */
+:root .sidebar {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--scene-deep) 88%, transparent), color-mix(in srgb, var(--scene-deep) 66%, transparent));
+  border-inline-end: 1px solid color-mix(in srgb, var(--scene-violet) 30%, transparent);
+}
+:root .sidebar a:not(.icon-button) { position: relative; border-radius: 0; color: var(--text); }
+:root .sidebar a:not(.icon-button):hover { color: var(--text); background: color-mix(in srgb, var(--link) 12%, transparent); }
+:root .sidebar a[aria-current], :root .sidebar a[aria-current]:hover {
+  color: var(--link); background: linear-gradient(90deg, color-mix(in srgb, var(--link) 22%, transparent), transparent); filter: none;
+}
+:root .sidebar a[aria-current]::before {
+  content: ""; position: absolute; inset-inline-start: 3px; top: 0.375rem; bottom: 0.375rem; width: 5px;
+  background: var(--link);
+  mask: url(/static/scenes/gothic-2-right.svg) 0 0 / 5px 240px repeat-y; -webkit-mask: url(/static/scenes/gothic-2-right.svg) 0 0 / 5px 240px repeat-y;
+}
+:root .side-items, :root .side-bottom { border-color: color-mix(in srgb, var(--scene-violet) 25%, transparent) !important; }
+
+/* --- Boxes: a solid ground with a violet edge and a soft glow --- */
+:root main > form:not(:has(> .button:only-child)), :root main > dl, :root .admin-group, :root .table-wrap, :root .tile, :root .problem-list,
+:root details.add-tile, :root details.faq, :root .sessions li, :root .card, :root .home-tile, :root .empty-state, :root .settings-menu, :root .monitor-summary, :root .monitor-card {
+  border-radius: 0;
+  border-color: color-mix(in srgb, var(--border) 55%, var(--surface));
+  box-shadow: 0 0 22px color-mix(in srgb, var(--scene-violet) 18%, transparent);
+}
+:root .tile:hover, :root .home-tile:hover { border-color: var(--border); box-shadow: 0 0 26px color-mix(in srgb, var(--scene-violet) 35%, transparent); }
+/* The announcement and notices: a card with a violet edge. */
+:root .notice, :root .banner {
+  border-radius: 0; background: var(--surface);
+  border-color: color-mix(in srgb, var(--border) 55%, var(--surface));
+  box-shadow: 0 0 22px color-mix(in srgb, var(--scene-violet) 25%, transparent);
+}
+:root .banner { border-inline: 0; }
+
+/* --- Torn cloth (#260): the boxes, and the menu's free edge. The mask is the
+   whole box with what is torn away taken out, so corners tear from both
+   sides; a browser that can't take out shows a whole box. It cuts everything
+   in the box, so: the top and bottom borders are only room for the tears
+   (words never reach them), the side tears stay inside the box's own padding,
+   and a focused box is whole. Every layer uses the border box: Firefox gets
+   a mask whose layers have different clips wrong. No line is clean (#267), so
+   the colour of an edge is a long soft fade, never a bar. High contrast keeps
+   the plain boxes. --- */
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  /* The sizes, in :where so any rule below can change them. */
+  :root:not(.a11y-contrast) :where(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .home-tile, .empty-state, .notice, .banner, .monitor-summary, .monitor-card) {
+    --hem: 36px; --cut: 17px; --fray: 14px; --at: 0px;
+    --rim: color-mix(in srgb, var(--border) 42%, var(--surface));
+    --rim-hem: color-mix(in srgb, var(--border) 85%, var(--surface));
+  }
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .home-tile, .empty-state, .notice, .banner, .monitor-summary, .monitor-card) {
+    border: 0 solid transparent;
+    border-block: var(--cut) solid transparent;
+    border-block-end-width: var(--hem);
+    border-radius: 9px 12px 14px 10px;
+    padding-block-end: 0.5rem;
+    background:
+      /* Each edge's colour fades in eased steps, so it reads as a lit edge,
+         not a band, and stays out of the middle of the box (2026-11-25:
+         "some of the gradiant shading needs work"). */
+      linear-gradient(0deg, var(--rim-hem), color-mix(in srgb, var(--rim-hem) 62%, transparent) calc(var(--hem) * 0.45), color-mix(in srgb, var(--rim-hem) 26%, transparent) calc(var(--hem) * 0.85), color-mix(in srgb, var(--rim-hem) 7%, transparent) calc(var(--hem) * 1.15), transparent calc(var(--hem) * 1.35)) border-box,
+      linear-gradient(180deg, var(--rim), color-mix(in srgb, var(--rim) 45%, transparent) 6px, color-mix(in srgb, var(--rim) 14%, transparent) 14px, transparent 24px) border-box,
+      linear-gradient(90deg, var(--rim), color-mix(in srgb, var(--rim) 45%, transparent) 5px, color-mix(in srgb, var(--rim) 14%, transparent) 12px, transparent 22px) border-box,
+      linear-gradient(270deg, var(--rim), color-mix(in srgb, var(--rim) 45%, transparent) 5px, color-mix(in srgb, var(--rim) 14%, transparent) 12px, transparent 22px) border-box,
+      var(--surface) border-box;
+    box-shadow: none;
+    --torn:
+      linear-gradient(#000 0 0) border-box,
+      url(/static/scenes/gothic-2-gap-hem.svg) var(--at) 100% / 960px var(--hem) repeat-x border-box,
+      url(/static/scenes/gothic-2-gap-top.svg) var(--at) 0 / 960px var(--cut) repeat-x border-box,
+      url(/static/scenes/gothic-2-gap-left.svg) 0 var(--at) / var(--fray) 720px repeat-y border-box,
+      url(/static/scenes/gothic-2-gap-right.svg) 100% var(--at) / var(--fray) 720px repeat-y border-box;
+    mask: var(--torn);
+    mask-composite: subtract, add, add, add, add;
+  }
+  /* Neighbours are torn in different places. */
+  :root:not(.a11y-contrast) :is(.admin-group, .tile, .card, .sessions li, .notice, details.faq, .table-wrap, .monitor-list > li):nth-child(3n + 2) { --at: -211px; }
+  :root:not(.a11y-contrast) :is(.admin-group, .tile, .card, .sessions li, .notice, details.faq, .table-wrap, .monitor-list > li):nth-child(3n) { --at: -467px; }
+  :root:not(.a11y-contrast) .home-tiles > li:nth-child(3n + 2) > .home-tile { --at: -211px; }
+  :root:not(.a11y-contrast) .home-tiles > li:nth-child(3n) > .home-tile { --at: -467px; }
+  /* Small boxes fray less. */
+  :root:not(.a11y-contrast) :is(.home-tile, .tile, .sessions li, details.faq, details.add-tile, .notice, .banner, .monitor-card) { --hem: 26px; --cut: 12px; --fray: 10px; }
+  :root:not(.a11y-contrast) .board-grid > .tile { --hem: 14px; --cut: 8px; --fray: 8px; }
+  /* The glow that says "this opens" is the frayed edge lighting up. */
+  :root:not(.a11y-contrast) :is(.tile, .home-tile):hover { --rim: color-mix(in srgb, var(--link) 80%, var(--surface)); --rim-hem: var(--link); }
+  /* What a box says by colour, its frayed edge says. */
+  :root:not(.a11y-contrast) :is(.problem-list, .banner-warning, .monitor-card.monitor-down) { --rim: color-mix(in srgb, var(--problem) 50%, var(--surface)); --rim-hem: color-mix(in srgb, var(--problem) 80%, var(--surface)); }
+  :root:not(.a11y-contrast) .notice-done { --rim: color-mix(in srgb, var(--done) 50%, var(--surface)); --rim-hem: color-mix(in srgb, var(--done) 80%, var(--surface)); }
+  /* Boxes that scroll keep their scrollbars clear of the side tears; boxes
+     that fold keep their summary's ring clear of the top one. */
+  :root:root:not(.a11y-contrast) body main :is(.table-wrap, .board-grid > .tile) { border-inline-width: var(--fray); }
+  :root:root:not(.a11y-contrast) body main :is(details.faq, details.add-tile) { padding-block-start: 0.5rem; }
+  /* A focused box is whole, so nothing cuts its ring. */
+  :root:not(.a11y-contrast) body main :is(.home-tile, .tile, .table-wrap, .card):focus-visible { mask: none; border-radius: 0; box-shadow: 0 0 0 0.375rem var(--focus); }
+  :root:not(.a11y-contrast) body main :is(a.home-tile, a.tile):focus-visible { background: var(--focus) border-box; box-shadow: none; }
+  /* While a board is being edited its boxes are whole: their edges are
+     handles then. */
+  :root:root:not(.a11y-contrast) body main :is(.board[data-editing] .tile, .tile:has(> .tile-tools)) { border: 1px solid var(--border); mask: none; }
+  :root:root:not(.a11y-contrast) .board[data-editing] .board-container { mask: none; border-color: var(--border); box-shadow: none; }
+
+  /* --- Everything small is torn too (#267): buttons, fields, tabs, chips,
+     menu rows and pop-ups. Their edge colour is an inner glow deeper than the
+     tears, so some of it is left all the way round. --- */
+  :root:not(.a11y-contrast) :where(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary) { --nick: 5px; --at: 0px; --edge: transparent; --edge-in: 0 0 4px 3px; }
+  :root:not(.a11y-contrast) :where(.account-menu ul, .site-picker > ul, .theme-card, .sidebar-row, .bs-card, ul.messages li.message, details.add-form, .config-text, main pre, .log-lines, .recovery-codes, .search-dialog, .board-dialog, .board-container, .widget-lines li.look-number, .net-card, .board-card-menu-list, .board-form-items details) { --nick: 9px; --at: -57px; --edge: color-mix(in srgb, var(--border) 60%, var(--surface)); --edge-in: 0 0 12px 5px; }
+  :root:not(.a11y-contrast) :is(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary, .account-menu ul, .site-picker > ul, .theme-card, .sidebar-row, .bs-card, ul.messages li.message, details.add-form, .config-text, main pre, .log-lines, .recovery-codes, .search-dialog, .board-dialog, .board-container, .widget-lines li.look-number, .net-card, .board-card-menu-list, .board-form-items details) {
+    --torn:
+      linear-gradient(#000 0 0) border-box,
+      url(/static/scenes/gothic-2-nick-foot.svg) var(--at) 100% / 360px var(--nick) repeat-x border-box,
+      url(/static/scenes/gothic-2-nick-top.svg) var(--at) 0 / 360px var(--nick) repeat-x border-box,
+      url(/static/scenes/gothic-2-nick-left.svg) 0 var(--at) / var(--nick) 240px repeat-y border-box,
+      url(/static/scenes/gothic-2-nick-right.svg) 100% var(--at) / var(--nick) 240px repeat-y border-box;
+    mask: var(--torn);
+    mask-composite: subtract, add, add, add, add;
+    border-color: transparent; border-radius: 3px 5px 4px 6px;
+    box-shadow: inset var(--edge-in) var(--edge);
+  }
+  :root:not(.a11y-contrast) :is(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary):nth-child(2n) { --at: -83px; }
+  :root:not(.a11y-contrast) :is(li, div, .set-choice):nth-child(2n) > :is(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary) { --at: -131px; }
+  :root:not(.a11y-contrast) :is(li, div, .set-choice):nth-child(3n) > :is(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary) { --at: -197px; }
+  :root:not(.a11y-contrast) :is(.text-input, textarea, select, .tabs a, .set-choice label, .site-picker > summary, .icon-choice, .button-secondary, .account-menu summary, [id="accent-picker"], .key, .locked-tag) { --edge: var(--border); }
+  :root:not(.a11y-contrast) .button:not(.button-secondary, .button-danger) { --edge: var(--button); }
+  :root:not(.a11y-contrast) :is(.button-danger, .field-has-problem .text-input) { --edge: var(--problem); }
+  :root:not(.a11y-contrast) .button-danger { border: 1px solid transparent; }
+  :root:not(.a11y-contrast) :is(.local-badge, kbd) { --nick: 3px; --edge: color-mix(in srgb, var(--border) 55%, var(--surface)); --edge-in: 0 0 3px 2px; }
+  :root:not(.a11y-contrast) :is(.tabs a[aria-current], .theme-card.in-use, .set-choice.in-use, .search-hit[aria-selected="true"], .net-filters a[aria-current]) { --edge: var(--link); }
+  :root:not(.a11y-contrast) .button:hover { --edge-in: 0 0 9px 5px; }
+  /* A field's edge is firm: it is all that says where the field is. Tears
+     here are shallower than the edge, so it never breaks. */
+  :root:not(.a11y-contrast) :is(.text-input, textarea, select) { --nick: 5px; --edge-in: 0 0 5px 5px; }
+  :root:not(.a11y-contrast) :is(.text-input, textarea, select):hover { --edge: var(--link); }
+  :root:not(.a11y-contrast) .field-has-problem :is(.text-input, textarea, select) { --edge: var(--problem); border-width: 1px; }
+  /* What is chosen has a thicker edge, not only another colour. */
+  :root:not(.a11y-contrast) :is(.tabs a[aria-current], .theme-card.in-use, .set-choice.in-use, .search-hit[aria-selected="true"], .net-filters a[aria-current]) { --edge-in: 0 0 4px 6px; }
+  /* What is locked is dim and stitched round the inside. */
+  :root:root:not(.a11y-contrast) body :is(fieldset.gated[disabled] :is(.text-input, select, textarea, .button, button), .text-input:disabled, select:disabled, textarea:disabled, .button:disabled) {
+    --edge: color-mix(in srgb, var(--border) 35%, transparent); --edge-in: 0 0 2px 2px;
+    border-color: transparent; outline: 1px dashed var(--muted); outline-offset: -6px;
+  }
+  /* Network cards and chips (2026-11-26: the shading was "in some boxes and not others"):
+     their edge is the border colour, and an offline or loose card is still dashed, now inside its tears. */
+  :root:not(.a11y-contrast) :is(.net-card, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary, .board-card-menu-list, .board-form-items details) { --edge: var(--border); }
+  :root:not(.a11y-contrast) :is(.net-filters a, .board-picker-choice, .board-card-menu > summary):hover { --edge: var(--link); }
+  :root:not(.a11y-contrast) :is(.net-card.net-offline, .net-card-loose) { outline: 1px dashed var(--muted); outline-offset: -10px; }
+  /* The settings chips on a phone have an edge; the list on a desktop doesn't. */
+  @media (max-width: 48rem) { :root:not(.a11y-contrast) .settings-menu a { --edge: var(--border); } }
+  :root:not(.a11y-contrast) :is(.account-menu ul, .site-picker > ul, .search-dialog, .board-dialog) { --edge: var(--border); }
+  :root:not(.a11y-contrast) .account-menu ul { padding: 12px 11px 14px; }
+  :root:not(.a11y-contrast) :is(.site-picker > ul, .theme-card, .sidebar-row, .bs-card, .search-dialog, .board-dialog) { padding: 1rem; }
+  /* Reached with the keyboard, each is whole, so nothing cuts its ring. */
+  :root:root:not(.a11y-contrast) :is(.button, .text-input, textarea, select, .tabs a, .settings-menu a, .sidebar a:not(.icon-button), .account-menu summary, .local-badge, .set-choice label, .site-picker > summary, .icon-choice, .search-hit, .locked-tag, [id="accent-picker"], .icon-button, .menu-button, .admin-group a, kbd, .key, .net-filters a, .board-picker-choice, .board-picker-search, .board-edit-select, .board-card-menu > summary):focus-visible, :root:root:not(.a11y-contrast) .set-choice input:focus-visible + label { mask: none; }
+  :root:root:not(.a11y-contrast) :is(.button, .text-input, textarea, select, .icon-button, [id="accent-picker"]):focus-visible { box-shadow: 0 0 0 0.375rem var(--focus); }
+  :root:root:not(.a11y-contrast) body :is(.account-menu ul, .site-picker > ul, .theme-card, .sidebar-row, .bs-card, ul.messages li.message, details.add-form, .config-text, main pre, .log-lines, .recovery-codes, .search-dialog, .board-dialog, .board-container, .widget-lines li.look-number, .net-card, .board-card-menu-list, .board-form-items details):focus-visible { mask: none; box-shadow: 0 0 0 0.375rem var(--focus); }
+  :root:not(.a11y-contrast) main pre { padding: 0.75rem 1rem; background: var(--scene-deep); }
+  :root:not(.a11y-contrast) main blockquote { padding-inline-start: 0.75rem; }
+  /* Boxes with little room inside are whole while something in them has the ring. */
+  :root:root:not(.a11y-contrast) :is(ul.messages li.message, details.add-form, .config-text, main pre, .log-lines, .recovery-codes, .board-container, .widget-lines li.look-number, .net-card, .board-card-menu-list, .board-form-items details):has(:focus-visible) { mask: none; }
+  :root:not(.a11y-contrast) .search-dialog .text-input + * { margin-block-start: 0.75rem; }
+
+  /* Dividing lines are broken thread: two strands of uneven stitches. */
+  :root:not(.a11y-contrast) :where(body) { --strand: color-mix(in srgb, var(--border) 55%, transparent); --first: 0 100%; --second: 0 calc(100% - 1px); }
+  :root:not(.a11y-contrast) :is(.side-items, .side-bottom, .look-more, .look-actions, .colour-menu, .tabs ul, th, td, .tile-tools, main hr) {
+    border-color: transparent !important;
+    background-image:
+      repeating-linear-gradient(90deg, var(--strand) 0 11px, transparent 0 13px, var(--strand) 0 34px, transparent 0 35px, var(--strand) 0 42px, transparent 0 48px, var(--strand) 0 71px, transparent 0 73px),
+      repeating-linear-gradient(90deg, transparent 0 7px, var(--strand) 0 19px, transparent 0 41px, var(--strand) 0 46px, transparent 0 67px);
+    background-size: 100% 1px; background-repeat: no-repeat;
+    background-position: var(--first), var(--second);
+    background-origin: border-box; background-clip: border-box;
+  }
+  :root:not(.a11y-contrast) :is(.side-items, .side-bottom, .look-more, .look-actions, .colour-menu, .tile-tools) { --first: 0 0; --second: 0 1px; }
+  /* On a phone a table is a card a row: one thread a row, none a cell. */
+  @media (max-width: 48rem) {
+    :root:not(.a11y-contrast) body table.stack :is(th, td) { background-image: none; }
+    :root:not(.a11y-contrast) body table.stack tr {
+      border-color: transparent;
+      background: repeating-linear-gradient(90deg, var(--strand) 0 11px, transparent 0 13px, var(--strand) 0 34px, transparent 0 35px, var(--strand) 0 42px, transparent 0 48px) 0 100% / 100% 1px no-repeat;
+    }
+  }
+  :root:not(.a11y-contrast) :is(blockquote, .page-contents) {
+    border-inline-start-color: transparent;
+    background: repeating-linear-gradient(180deg, var(--border) 0 9px, transparent 0 11px, var(--border) 0 27px, transparent 0 28px) 0 0 / 2px 100% no-repeat border-box;
+  }
+  :root[dir="rtl"]:not(.a11y-contrast) :is(blockquote, .page-contents) { background-position: 100% 0; }
+  :root:not(.a11y-contrast) main hr { border: 0; block-size: 2px; }
+  :root:not(.a11y-contrast) .site-header .tagline::before { border: 0; }
+
+  /* The menu: torn down its free side. The room for it comes out of the
+     padding, so the folded rail keeps its width. */
+  :root:not(.a11y-contrast) .sidebar {
+    --fray: 11px; --lit: 270deg; --strip: url(/static/scenes/gothic-2-right.svg) 100% 0; --rest: 0 0;
+    border-inline-end: var(--fray) solid transparent;
+    padding-inline-end: calc(var(--s3) - var(--fray));
+    padding-block-start: 1.75rem;
+    background:
+      linear-gradient(var(--lit), color-mix(in srgb, var(--scene-violet) 55%, var(--scene-deep)), transparent 26px) border-box,
+      linear-gradient(90deg, color-mix(in srgb, var(--scene-deep) 88%, transparent), color-mix(in srgb, var(--scene-deep) 70%, transparent)) border-box;
+    --torn:
+      var(--strip) / var(--fray) 720px repeat-y border-box border-box,
+      linear-gradient(#000 0 0) var(--rest) / calc(100% - var(--fray) + 1px) 100% no-repeat border-box border-box;
+    -webkit-mask: var(--torn); mask: var(--torn);
+  }
+  :root[dir="rtl"]:not(.a11y-contrast) .sidebar { --lit: 90deg; --strip: url(/static/scenes/gothic-2-left.svg) 0 0; --rest: 100% 0; }
+  /* Rings sit inside the links: there is little room beside the tears. */
+  :root:not(.a11y-contrast) .sidebar :is(a, button):focus-visible { outline-offset: -3px; }
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button):focus-visible { color: var(--focus-text); }
+}
+}
+@media (max-width: 48rem) {
+  /* Clear of the settings chips, which start close under the bar. */
+  :root:not(.a11y-contrast) .site-header::after { --hem: 12px; }
+  /* The open menu lies over the page: nothing shows through it. */
+  :root:not(.a11y-contrast) .sidebar { background-color: var(--scene-deep); }
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .card, .empty-state) { --hem: 26px; }
+}
+
+/* --- Buttons: outlined in the set's light, glowing --- */
+:root .button {
+  border-radius: 0; border: 1px solid var(--button); color: var(--text);
+  background: color-mix(in srgb, var(--button) 16%, var(--surface));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--button) 30%, transparent);
+}
+:root .button:hover { background: color-mix(in srgb, var(--button) 30%, var(--surface)); box-shadow: 0 0 18px color-mix(in srgb, var(--button) 45%, transparent); filter: none; }
+:root .button-secondary { border-color: var(--border); background: transparent; box-shadow: none; }
+:root .button-danger { color: var(--problem); background: transparent; border: 0.1875rem solid var(--problem); box-shadow: none; }
+
+/* --- Home: the title in the middle between a crest and a bat ornament,
+   the tagline in spaced capitals, the welcome under it --- */
+:root .home-intro {
+  justify-items: center; text-align: center; gap: 0.375rem;
+  padding: 0.5rem 0 1.5rem;
+  background: radial-gradient(ellipse 60% 62% at 50% 55%, color-mix(in srgb, var(--scene-deep) 62%, transparent), transparent 75%);
+}
+:root .home-intro::before, :root .home-intro h1::after {
+  content: ""; display: block; margin-inline: auto; background: var(--scene-light);
+  mask-size: 100% 100%; -webkit-mask-size: 100% 100%;
+}
+:root .home-intro::before {
+  width: min(18.75rem, 80%); aspect-ratio: 300 / 64;
+  mask-image: url(/static/scenes/gothic-1-crest.svg); -webkit-mask-image: url(/static/scenes/gothic-1-crest.svg);
+}
+:root .home-intro h1 {
+  font-size: clamp(3rem, 9vw, 6.5rem); line-height: 1; overflow-wrap: anywhere;
+  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--scene-violet) 65%, transparent));
+}
+:root .home-intro h1::after {
+  width: min(18.75rem, 80%); aspect-ratio: 300 / 34; margin-top: 0.75rem;
+  mask-image: url(/static/scenes/gothic-1-underline.svg); -webkit-mask-image: url(/static/scenes/gothic-1-underline.svg);
+}
+:root .home-tagline {
+  margin-top: 0.25rem; color: var(--link);
+  font: 600 clamp(1.05rem, 2.6vw, 1.625rem) / 1.3 "Bottleship Cinzel", var(--font-display);
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+:root .home-welcome { max-inline-size: 50ch; margin-inline: auto; color: var(--text); }
+/* With no scene (high contrast), the ornaments are plain lines of the text colour. */
+html.a11y-contrast .home-intro::before, html.a11y-contrast .home-intro h1::after { display: none; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root .home-intro::before, :root .home-intro h1::after { display: none; }
+}

@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "key": "whisparr3",
+  "name": "Whisparr (v3)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v3/system/status",
+      "expect": [
+        "{appName|is:Whisparr}",
+        "{version|starts:3.}"
+      ]
+    },
+    {
+      "path": "/api/v3/calendar?start={time:-3600}&end={time:+1209600}",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{releaseDate|moment}",
+            "{title|string}"
+          ],
+          "main": [
+            "title"
+          ],
+          "detail": [
+            "studio"
+          ],
+          "moment": "releaseDate"
+        }
+      ],
+      "sort_by_moment": true
+    },
+    {
+      "path": "/api/v3/queue?pageSize=1",
+      "lines": [
+        {
+          "main": [
+            "queue"
+          ],
+          "look": "number",
+          "detail": [
+            "queue_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "title": "{title|string}",
+    "studio": "{studioTitle|string}",
+    "queue": "{totalRecords|not:0|count}",
+    "queue_label": "Downloading"
+  },
+  "actions": []
+}

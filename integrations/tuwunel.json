@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "key": "tuwunel",
+  "name": "Matrix (Tuwunel)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/_synapse/admin/v2/users?limit=1&guests=false&deactivated=false",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/_synapse/admin/v1/rooms?limit=1",
+      "lines": [
+        {
+          "main": [
+            "rooms"
+          ],
+          "detail": [
+            "rooms_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{total|count|grouped}",
+    "total_label": "Accounts",
+    "rooms": "{total_rooms|count|grouped}",
+    "rooms_label": "Rooms"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "POST",
+      "path": "/_matrix/client/v3/register",
+      "body": "{\"username\": \"{username}\", \"password\": \"{password}\", \"inhibit_login\": true, \"auth\": {\"type\": \"m.login.registration_token\", \"token\": \"{once}\"}}",
+      "id": "user_id",
+      "id_starts": "@{username}:",
+      "once": {
+        "path": "/_synapse/admin/v1/registration_tokens/new",
+        "body": "{\"uses_allowed\": 1}",
+        "at": "token",
+        "undo": "/_synapse/admin/v1/registration_tokens/{once}"
+      },
+      "taken": {
+        "field": "errcode",
+        "is": "M_USER_IN_USE"
+      }
+    },
+    "remove": {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/deactivate/{id}",
+      "body": "{\"erase\": false}",
+      "style": "lock"
+    }
+  }
+}

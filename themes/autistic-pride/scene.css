@@ -1,0 +1,75 @@
+/* Autistic Pride scene (#257): one large infinity sign, still, behind the
+   page. The infinity sign, in gold (Au) or the rainbow, and red are symbols
+   autistic people chose for themselves. Decided by Claude, 2026-11-25,
+   because the owner asked for it: only symbols that come from the autistic community
+   go in this theme, in its art, its colours and its words.
+   Calm on purpose: nothing moves for anyone, there is one shape and no
+   pattern, and the colours behind words are mixed into the page colour
+   (`--scene-soft-*`, checked for contrast). */
+
+/* The art fills the part of the window beside the menu and under the bar. */
+body { --calm-side: 0px; }
+body.with-sidebar { --calm-side: var(--side-w); }
+body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: var(--rail-w); }
+@media (max-width: 48rem) {
+  body.with-sidebar, body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: 0px; }
+}
+
+.scene {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background: var(--background);
+}
+.scene .scene-1 {
+  position: absolute;
+  --w: min((100vw - var(--calm-side)) * 0.86, 150vh);
+  inset-block-end: 4vh; inset-inline-start: calc(var(--calm-side) + (100vw - var(--calm-side) - var(--w)) / 2);
+  inline-size: var(--w); block-size: calc(var(--w) / 2);
+  background: linear-gradient(90deg, var(--scene-soft-one), var(--scene-soft-two) 20%, var(--scene-soft-three) 40%, var(--scene-soft-four) 60%, var(--scene-soft-five) 80%, var(--scene-soft-six));
+  -webkit-mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+  mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+}
+
+/* ---- The page parts (kept plain for high contrast) ---- */
+body { background: var(--background); }
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  /* Cards and boxes keep a solid ground, so words never fight the art. */
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .empty-state, .settings-menu) {
+    background: var(--surface);
+  }
+  :root:not(.a11y-contrast) main:not(:has(.home)) {
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--corner-radius);
+    margin-block: 1.5rem 2.5rem;
+  }
+  :root:not(.a11y-contrast) .settings-layout main:not(:has(.home)) { padding-inline: var(--s5); }
+  :root:not(.a11y-contrast) .settings-menu { padding: var(--s2); border-radius: var(--corner-radius); }
+  :root:not(.a11y-contrast) .home-intro {
+    position: relative;
+    padding: 1.75rem 2rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--corner-radius);
+    overflow: hidden;
+  }
+  /* The sign at full strength, beside the welcome, and a line under the bar. */
+  :root:not(.a11y-contrast) .home-intro { padding-inline-end: 12rem; }
+  :root:not(.a11y-contrast) .home-intro::after {
+    content: ""; position: absolute; inset-block: 0; inset-inline-end: 1.5rem; inline-size: 9rem; pointer-events: none;
+    background: linear-gradient(90deg, var(--scene-one), var(--scene-two) 20%, var(--scene-three) 40%, var(--scene-four) 60%, var(--scene-five) 80%, var(--scene-six));
+    -webkit-mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+    mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+  }
+  :root:not(.a11y-contrast) .site-header::after {
+    content: ""; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 3px; pointer-events: none;
+    background: linear-gradient(90deg, var(--scene-one), var(--scene-two) 20%, var(--scene-three) 40%, var(--scene-four) 60%, var(--scene-five) 80%, var(--scene-six));
+  }
+
+  /* Phones: the sign moves under the words, so they keep the whole width. */
+  @media (max-width: 40rem) {
+    :root:not(.a11y-contrast) .home-intro { padding: 1.25rem 1.25rem 5rem; }
+    :root:not(.a11y-contrast) .home-intro::after { inset-block: auto 0.75rem; inset-inline: 1.25rem auto; inline-size: 7rem; block-size: 3.5rem; }
+  }
+}
+}

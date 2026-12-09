@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "key": "stalwart",
+  "name": "Stalwart (mail)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "every": 600,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/jmap/",
+      "post": "{\"using\": [\"urn:ietf:params:jmap:core\", \"urn:stalwart:jmap\"], \"methodCalls\": [[\"x:Domain/query\", {\"calculateTotal\": true}, \"c1\"]]}",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{methodResponses.0.1.total|count|grouped}",
+    "total_label": "Mail domains"
+  },
+  "actions": [],
+  "accounts": {
+    "reserved": [
+      "info",
+      "marketing",
+      "sales",
+      "noc",
+      "usenet",
+      "news",
+      "www",
+      "uucp",
+      "ftp",
+      "mail",
+      "smtp",
+      "imap",
+      "pop",
+      "dmarc",
+      "autoconfig",
+      "autodiscover",
+      "list",
+      "bottleship",
+      "noreply-dmarc",
+      "noreply-dkim",
+      "noreply-spf",
+      "noreply-tls",
+      "dmarc-reports",
+      "tls-reports",
+      "tlsrpt"
+    ],
+    "login": "{username}@{domain}",
+    "create": {
+      "method": "POST",
+      "path": "/jmap/",
+      "jmap": true,
+      "domain_id": {
+        "body": "{\"using\": [\"urn:ietf:params:jmap:core\", \"urn:stalwart:jmap\"], \"methodCalls\": [[\"x:Domain/query\", {\"filter\": {\"name\": \"{domain}\"}}, \"c1\"]]}",
+        "at": "methodResponses.0.1.ids"
+      },
+      "body": "{\"using\": [\"urn:ietf:params:jmap:core\", \"urn:stalwart:jmap\"], \"methodCalls\": [[\"x:Account/set\", {\"create\": {\"new\": {\"@type\": \"User\", \"name\": \"{username}\", \"domainId\": \"{domain_id}\", \"description\": \"Made by Bottleship\", \"quotas\": {\"maxDiskQuota\": 5368709120}, \"credentials\": {\"0\": {\"@type\": \"Password\", \"secret\": \"{password}\"}}}}}, \"c1\"]]}"
+    },
+    "remove": {
+      "style": "by_hand"
+    }
+  }
+}

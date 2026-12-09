@@ -1,0 +1,11 @@
+{
+  "name": "Goal",
+  "description": "One row per goal (or per month): what you are raising for, the goal, and how much is in so far. Shown as a progress bar.",
+  "fields": [
+    { "key": "name", "label": "Name", "kind": "text" },
+    { "key": "goal", "label": "Goal", "kind": "money" },
+    { "key": "raised", "label": "Raised", "kind": "money" },
+    { "key": "note", "label": "Note", "kind": "text" }
+  ],
+  "block": { "progress": { "value": "raised", "max": "goal", "title": "name", "note": "note" } }
+}

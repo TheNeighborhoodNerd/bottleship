@@ -1,0 +1,3597 @@
+/*
+ * Bottleship's look (f07 Accessibility).
+ *
+ * - Sizes are in rem, so everything grows with the browser's text size and
+ *   zoom. The page never stops people zooming and never needs sideways
+ *   scrolling at 400% zoom.
+ * - Colours come from the theme; every built-in theme meets WCAG 2.2 AA
+ *   contrast (AAA for High contrast), checked by a test.
+ * - Keyboard focus always shows a thick ring.
+ * - Nothing moves when the device asks for reduced motion.
+ * - "Logical" properties (inline-start, not left) let right-to-left
+ *   languages mirror the layout without a second stylesheet.
+ */
+
+/* Colours come from the chosen theme's own small stylesheet (see
+   src/web/theme.rs), which names each one: --text, --background and so on.
+   Everything below uses those names only. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* 100% keeps whatever text size the visitor chose in their browser. */
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: var(--font-body, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif);
+  font-size: 1.125rem;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+/* Headings and the site name take a theme's display face when it has one
+   (the fun themes, step 26); otherwise the body face. */
+h1, h2, h3, .site-name { font-family: var(--font-display, inherit); }
+
+/* The wordmark: Bottleship's own name in the top bar is its logo, so it is
+   drawn in the brand's letters in every theme (Pirata One, bundled renamed as
+   Corsair: static/fonts/README.md). Never used for headings or text. */
+@font-face { font-family: "Bottleship wordmark"; src: url(/static/fonts/corsair-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+:root:root .site-name.wordmark { font-family: "Bottleship wordmark", var(--font-display, inherit); font-weight: 400; font-synthesis: none; letter-spacing: -0.02em; text-transform: none; }
+
+main {
+  display: block;
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+/* Only the skip link focuses `main`; a ring round the whole page would look
+   like a fault. */
+main:focus,
+main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  margin-block: 0 1rem;
+}
+
+h2 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+  margin-block: 0 0.75rem;
+}
+
+p {
+  margin-block: 0 1rem;
+}
+
+a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+a:hover {
+  text-decoration-thickness: 0.15em;
+}
+
+/* One focus style for everything: a yellow band with a dark edge, which is
+   visible on any background. */
+:focus-visible {
+  outline: 0.1875rem solid var(--focus-outline);
+  outline-offset: 0;
+  box-shadow: 0 0 0 0.375rem var(--focus);
+}
+
+a:focus-visible {
+  background: var(--focus);
+  color: var(--focus-text);
+  box-shadow: none;
+  outline-offset: 0.125rem;
+  text-decoration: none;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  inline-size: 1px !important;
+  block-size: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* The Tokens link says "Tolkiens" until pointed at or focused. The real
+   word is only hidden from sight, so the link's name is "Tolkiens, Tokens". */
+.swap-real {
+  /* Pinned to a corner: left where it falls, a hidden word at the end of the
+     phone's menu row stretched every admin page sideways (2026-11-22). */
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The ", " between the two words, for the link's name only. Pinned the same
+   way: a hidden word left at the end of the phone's chip row stretched every
+   settings page to about 3,460px (#229). */
+.swap-sep {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+a:hover .swap-real,
+a:focus-visible .swap-real {
+  position: static;
+  inline-size: auto;
+  block-size: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+a:hover .swap-joke,
+a:focus-visible .swap-joke {
+  display: none;
+}
+
+/* Hidden until a keyboard reaches it, then shown at the top. */
+.skip-link {
+  position: absolute;
+  inset-inline-start: 0.5rem;
+  inset-block-start: -10rem;
+  padding: 0.5rem 1rem;
+  background: var(--focus);
+  color: var(--focus-text);
+  z-index: 10;
+}
+
+.skip-link:focus {
+  inset-block-start: 0.5rem;
+}
+
+/* Form pieces */
+
+.field {
+  margin: 0 0 1.75rem;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.field-has-problem {
+  border-inline-start: 0.3125rem solid var(--problem);
+  padding-inline-start: 0.9375rem;
+}
+
+.label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  margin-block-end: 0.25rem;
+  padding: 0;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-block-end: 0.5rem;
+}
+
+/* A grey note on its own (not under a field label), with the usual room
+   before whatever follows it. */
+.note {
+  color: var(--muted);
+}
+
+/* The file picker (uploading a website): the same height, font and
+   tap-friendly button as the rest of Bottleship's forms. */
+.file-input {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  font: inherit;
+  color: var(--text);
+}
+
+.file-input::file-selector-button {
+  min-block-size: 2.75rem;
+  margin-inline-end: 0.75rem;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--background);
+  border: 0.125rem solid var(--border);
+  border-radius: var(--radius, 0);
+  cursor: pointer;
+}
+
+.field-problem {
+  color: var(--problem);
+  font-weight: 700;
+  margin-block-end: 0.5rem;
+}
+
+.text-input {
+  display: block;
+  inline-size: 100%;
+  /* A box as wide as the answer: no 60rem boxes for a port number. */
+  max-inline-size: min(40rem, 100%);
+  min-block-size: 2.75rem;
+  padding: 0.5625rem var(--s3);
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text);
+  background: var(--layer-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.text-input:hover {
+  border-color: var(--muted);
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* A box for a small number or a short choice (#201: invite days and
+   uses), not a 40rem one. */
+.text-input.short-input,
+#uses {
+  max-inline-size: 12rem;
+}
+
+.field-has-problem .text-input {
+  border-color: var(--problem);
+  border-width: 0.25rem;
+}
+
+.choices {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+/* Big enough to hit with a shaky hand or a head pointer. */
+.choice input {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  margin: 0;
+  flex: none;
+  margin-block-start: 0.125rem;
+  accent-color: var(--link);
+}
+
+.choice label {
+  padding-block: 0.375rem;
+}
+
+/* A lone checkbox's hint (ui::checkbox_field) sits under its label, beside the box. */
+.choice .hint {
+  margin: 0;
+}
+
+/* Buttons: a flat pill (design review 2026-11-23: no glow, no lift). A
+   44px button keeps its words in the middle, link or button alike. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-block-size: 2.75rem;
+  padding: 0.5rem 1.375rem;
+  font: inherit;
+  font-weight: 650;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  color: var(--button-text);
+  background: var(--button);
+  border: 1px solid transparent;
+  border-radius: var(--pill);
+  box-shadow: none;
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+
+.button:hover {
+  filter: brightness(1.07);
+}
+
+.button:focus-visible {
+  background: var(--focus);
+  color: var(--focus-text);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 35%, transparent);
+  outline: 0.1875rem solid var(--focus-outline);
+}
+
+/* Messages */
+
+/* A notice: a flat tinted card, its edge in the message colour, as wide
+   as the forms beside it. */
+.notice {
+  max-inline-size: 46rem;
+  padding: var(--s4) var(--s5);
+  background: color-mix(in srgb, var(--important) 7%, var(--layer-2));
+  border: 1px solid var(--hairline);
+  border-inline-start: 4px solid var(--important);
+  border-radius: var(--radius);
+  box-shadow: var(--edge-light);
+}
+
+.notice-done {
+  border-inline-start-color: var(--done);
+  background: color-mix(in srgb, var(--done) 7%, var(--layer-2));
+}
+
+div.notice > p { margin: 0; }
+div.notice > p + p { margin-block-start: var(--s2); }
+
+/* A machine's conditions (step 44e): one notice each, the level in words. */
+.conditions {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+/* Under an open door's warning (#75): what Suricata saw on that port. */
+.open-door {
+  display: grid;
+  gap: var(--s1);
+  margin-block-start: var(--s2);
+}
+.open-door p,
+.open-door ul { margin: 0; }
+.open-door ul { padding-inline-start: 1.25rem; }
+
+/* Announcement banners, under the header on every page. A warning is also
+   said in words ("Warning:"), never by colour alone. */
+.banner {
+  box-sizing: border-box;
+  max-inline-size: 38rem;
+  margin: 0.75rem 1rem 0;
+  border-inline-start: 0.3125rem solid var(--important);
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+}
+
+@media (min-width: 42rem) {
+  .banner {
+    margin-inline: auto;
+  }
+}
+
+.banner-warning {
+  border-inline-start-color: var(--problem);
+}
+
+.banner-until {
+  color: var(--muted);
+}
+
+/* The visitor counts: a bar for each day, drawn by the browser's own meter
+   so it follows the theme and needs no script or inline style. */
+meter.day-bar {
+  inline-size: 100%;
+  min-inline-size: 6rem;
+  block-size: 1rem;
+}
+
+/* Visitors: where they come from (#460), side by side where there is room. */
+.visits-breakdowns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.visits-breakdown h3 {
+  margin-block-start: 0;
+}
+
+.problem-list {
+  border: 0.3125rem solid var(--problem);
+  padding: 1rem 1.25rem;
+  margin-block-end: 1.75rem;
+}
+
+.problem-list ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.problem-list a {
+  color: var(--problem);
+  font-weight: 700;
+}
+
+/* Signed-in pages */
+
+/* Room after every form, so a button never touches the heading below it. */
+form {
+  margin: 0 0 1.5rem;
+}
+
+/* Tables (the admin lists). On a narrow screen the table scrolls sideways
+   inside its own box, which keyboard users can reach and scroll too, rather
+   than making the whole page scroll. */
+.table-wrap {
+  /* `position` keeps the screen-reader-only words inside the box; without
+     it they escape and make the whole page scroll sideways on a phone. */
+  position: relative;
+  overflow-x: auto;
+  overflow-y: auto;
+  margin: 0 0 1.5rem;
+}
+
+.table-wrap table { border: 0; }
+
+table {
+  border-collapse: collapse;
+  inline-size: 100%;
+}
+
+th,
+td {
+  text-align: start;
+  vertical-align: top;
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-block-end: 0.0625rem solid var(--border);
+}
+
+th {
+  font-weight: 700;
+}
+
+.change {
+  display: block;
+}
+
+/* The users table: each row is edited in place. */
+/* The users page gets room for its table; its words keep a short line. */
+main:has(table.users) {
+  max-inline-size: 64rem;
+}
+
+main:has(table.users) > p {
+  max-inline-size: 40rem;
+}
+
+/* The import preview has six columns (Add, Group, Name, Link, Icon, Access), so
+   like the users table it gets a wider page on a wide screen, and its form is
+   not held to the 46rem card width below, instead of clipping its last columns (#405). */
+main:has(table.import-preview) {
+  max-inline-size: 72rem;
+}
+
+main:has(table.import-preview) > p {
+  max-inline-size: 40rem;
+}
+
+/* The icon matched to an app, shown big enough to tell icons apart. */
+table.import-preview img.item-icon {
+  inline-size: 2rem;
+  block-size: 2rem;
+  vertical-align: middle;
+  margin-inline-end: var(--s2);
+}
+
+.users select,
+.grouped-select {
+  inline-size: auto;
+  min-inline-size: 9rem;
+  /* Long names (America/Argentina/ComodRivadavia) mustn't push a phone's
+     screen sideways. */
+  max-inline-size: 100%;
+}
+
+.row-boxes {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.row-form {
+  margin: 0 0 0.5rem;
+}
+
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0 0 1rem;
+  border-block-end: 0.125rem solid var(--border);
+}
+
+.menu form {
+  margin: 0;
+}
+
+/* For leaving or undoing, so it doesn't compete with the main button. It
+   keeps the full size and its words; only the colours are quieter. */
+.button-secondary {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--border);
+}
+
+.button-secondary:hover {
+  background: var(--layer-3);
+}
+
+/* For what can't be undone (deleting an account). The words and the border
+   use the theme's problem colour, which every theme already keeps readable
+   on the page background, so it holds in light and dark. A thick border
+   makes it differ by more than colour. */
+.button-danger {
+  color: var(--problem);
+  background: transparent;
+  border: 0.125rem solid var(--problem);
+}
+
+.button-danger:hover {
+  background: color-mix(in srgb, var(--problem) 8%, transparent);
+}
+
+/* A link that looks like a button, for "carry on" after a page. */
+a.button {
+  text-decoration: none;
+  color: var(--button-text);
+}
+/* The quieter kinds keep their own words' colour as links too: `a.button`
+   above outranks `.button-secondary` (the top bar's "Sign in" was white on
+   a pale background, 2026-11-17). */
+a.button.button-secondary {
+  color: var(--text);
+}
+a.button.button-danger {
+  color: var(--problem);
+}
+
+dl {
+  margin: 0 0 1.5rem;
+}
+
+dt {
+  font-weight: 700;
+}
+
+dd {
+  margin: 0 0 0.5rem;
+}
+
+.sessions {
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+}
+
+.sessions li {
+  border: 0.125rem solid var(--border);
+  padding: 0.75rem 1rem;
+}
+
+.sessions dl {
+  margin-block-end: 0.75rem;
+}
+
+.sessions form,
+.sessions p {
+  margin: 0;
+}
+
+/* The key and codes people copy by hand: large, spaced, and easy to tell
+   apart (0 from O) in a monospaced face. */
+.key,
+.recovery-codes code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 1.25rem;
+  letter-spacing: 0.06em;
+}
+
+.key {
+  display: inline-block;
+  max-inline-size: 100%;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.qr-code {
+  /* Big enough for any phone camera, never wider than the screen. Its own
+     white border is part of the code, so it needs no frame here. */
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 16rem;
+  block-size: auto;
+}
+
+.recovery-codes {
+  margin: 0 0 1.5rem;
+  padding-inline-start: 2.5rem;
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  padding-block: 0.75rem;
+  padding-inline-end: 1rem;
+}
+
+.recovery-codes li {
+  padding-block: 0.25rem;
+}
+
+/* When the device asks for less motion, or this person turned on "Less
+   motion" on their account page (the a11y-calm class on <html>), nothing
+   animates or glides. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html.a11y-calm *,
+html.a11y-calm *::before,
+html.a11y-calm *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* "Larger text" on the account page: every rem grows by a quarter. */
+html.a11y-large {
+  font-size: 125%;
+}
+
+/* High contrast (the account switch, or a device that asks for more
+   contrast): its colours come from the theme stylesheet; the background
+   picture goes, so words never sit on it. */
+html.a11y-contrast body.public {
+  background-image: none;
+}
+
+@media (prefers-contrast: more) {
+  body.public {
+    background-image: none;
+  }
+}
+
+/* Windows High Contrast and similar modes pick their own colours. Borders
+   and outlines keep the shapes visible there. */
+@media (forced-colors: active) {
+  :focus-visible,
+  a:focus-visible,
+  .button:focus-visible {
+    outline: 0.25rem solid CanvasText;
+    box-shadow: none;
+  }
+
+  .button,
+  .sessions li,
+  .key,
+  .recovery-codes {
+    border-color: ButtonText;
+  }
+}
+
+/* Dashboards (step 9). A grid of tiles: four columns on a wide screen, two
+   on a tablet, one on a phone. Sizes are classes (w1-w4, h1-h3), never
+   inline styles, which Bottleship's pages don't allow. */
+main:has(.board) {
+  max-inline-size: 72rem;
+}
+
+main:has(.board) > p {
+  max-inline-size: 40rem;
+}
+
+.board {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(8rem, auto);
+  grid-auto-flow: dense;
+}
+
+.tile {
+  position: relative;
+  min-inline-size: 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.w1 { grid-column: span 1; }
+.w2 { grid-column: span 2; }
+.w3 { grid-column: span 3; }
+.w4 { grid-column: span 4; }
+.h1 { grid-row: span 1; }
+.h2 { grid-row: span 2; }
+.h3 { grid-row: span 3; }
+
+@media (max-width: 60rem) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .w3,
+  .w4 {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 36rem) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .w2,
+  .w3,
+  .w4 {
+    grid-column: span 1;
+  }
+}
+
+/* Step 48 (s64): boards on a grid of square cells, like Homarr's. The
+   board's own stylesheet (/dashboard/board.css) sets each grid's columns
+   (--cols) and where each item and container sits, one media query per
+   layout. Cells are square: a row is as tall as a column is wide, measured
+   from the frame around the grid, so the whole board scales with the page. */
+.board.board-frame {
+  display: block;
+  margin: 0 0 var(--s4);
+}
+
+.board-frame {
+  container-type: inline-size;
+  min-inline-size: 0;
+}
+
+.board-grid {
+  --cols: 3;
+  --gap: var(--s2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-auto-rows: calc((100cqi - (var(--cols) - 1) * var(--gap)) / var(--cols));
+  grid-auto-flow: dense;
+}
+
+/* A card never grows past its cells: what doesn't fit scrolls inside it. */
+.board-grid > .tile {
+  overflow: auto;
+  min-block-size: 0;
+}
+
+/* The room beside a title is for the old editor's handle only. */
+.board-grid > .tile > .tile-title { padding-inline-end: 0; }
+
+/* A board uses the whole window, as many columns need it (a Homarr board has
+   up to 24). */
+main:has(.board-frame) { max-inline-size: none; }
+
+/* Cards shrink with their cells, so a card of one cell still says what it
+   is: less room around it, then a smaller name on one line, no address, and
+   the light as its shape alone (its word is still there to be read out). */
+.board-grid > .tile {
+  container-type: inline-size;
+  padding: clamp(0.25rem, 6%, 0.75rem) clamp(0.25rem, 8%, 1rem);
+}
+
+@container (max-inline-size: 9rem) {
+  .tile-title { font-size: 1rem; margin: 0; }
+  .kind-app > .tile-title, .kind-link > .tile-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: center;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .kind-app > .tile-host, .kind-link > .tile-host { display: none; }
+  /* With an icon: the icon, then up to two lines of name, as Homarr's
+     (gap list 4); the full name is the link's title. */
+  .kind-app > .tile-title:has(.item-icon), .kind-link > .tile-title:has(.item-icon) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  /* The name above the icon, as Homarr's app tiles, editing or not: edit
+     mode keeps the board as it is. */
+  .board :is(.kind-app, .kind-link) > .tile-title:has(.item-icon) a {
+    display: flex; flex-direction: column-reverse; align-items: center; gap: 0.25rem;
+  }
+  /* A tile reads as a tile, not a link: no underline until it is pointed at. */
+  .board :is(.kind-app, .kind-link) > .tile-title a { text-decoration: none; color: var(--text); }
+  .board:not([data-editing]) :is(.kind-app, .kind-link):hover > .tile-title a { text-decoration: underline; }
+  /* The light away from the name under the icon. */
+  .board-grid > .kind-app:has(.item-icon) > .status { inset-block: 0.1875rem auto; }
+  .kind-app > .tile-title .item-icon, .kind-link > .tile-title .item-icon {
+    display: block;
+    inline-size: min(60%, 3rem);
+    block-size: auto;
+    aspect-ratio: 1;
+    object-fit: contain;
+    margin: 0 auto 0.125rem;
+  }
+  /* An app with no picture: its letter square, as big as the card's icon would be. */
+  .kind-app > .tile-title .letter-icon { display: grid; font-size: 1.25rem; border-radius: 0.5rem; }
+  /* In the corner, as on Homarr. */
+  .board-grid > .kind-app > .status {
+    position: absolute;
+    inset-block-end: 0.1875rem;
+    inset-inline-end: 0.1875rem;
+    inline-size: auto;
+    /* Paragraphs' width is in characters, which are none wide here. */
+    max-inline-size: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0;
+    line-height: 0;
+    gap: 0;
+  }
+  .board-grid > .kind-app > .status::before { flex: none; inline-size: 0.625rem; block-size: 0.625rem; }
+  /* The whole small card opens it. */
+  .board:not([data-editing]) :is(.kind-app, .kind-link) > .tile-title a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+}
+
+@container (max-inline-size: 14rem) {
+  .board-grid > .tile .clock-time { font-size: 1.5rem; }
+  .board-grid > .tile .clock-date { font-size: 0.8125rem; }
+}
+
+.board-grid > .kind-app, .board-grid > .kind-link { overflow: hidden; }
+/* A wide, short app card (two columns, one row) keeps its light (#381): the
+   address gives way first, then the name; the light never does. */
+.board-grid > .kind-app { display: flex; flex-direction: column; }
+.board-grid > .kind-app > .tile-title { flex: 0 1 auto; min-block-size: 0; overflow: hidden; }
+.board-grid > .kind-app > .tile-host {
+  flex: 0 100 auto;
+  min-block-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.board-grid > .kind-app > .status { flex: none; align-self: flex-start; }
+/* While editing, a card's content is still (Homarr: "widget content inert
+   while editing"): it is dragged, not used, and its menu opens over the
+   page, so nothing inside needs to scroll. */
+.board[data-editing] .board-grid > .tile { overflow: hidden; }
+.board[data-editing] .tile > :not(.board-card-menu, .board-resize) { pointer-events: none; }
+
+.board-container {
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s1);
+  border: 0.125rem dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.board-container > section,
+.board-container > details {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.board-container .board-frame {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.board-container-title,
+.board-container summary {
+  font-size: 1rem;
+  font-weight: 650;
+  margin: 0 0 var(--s1);
+}
+
+.board-container summary {
+  cursor: pointer;
+}
+
+.board-tabs ul {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin: 0 0 var(--s3);
+  padding: 0;
+}
+
+.board-tabs a {
+  display: inline-block;
+  padding: var(--s1) var(--s3);
+  border: 0.125rem solid var(--border);
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+
+.board-tabs a[aria-current] {
+  color: var(--button-text);
+  background: var(--button);
+  border-color: var(--button);
+  font-weight: 650;
+}
+/* In edit mode, the shown tab's tools sit after the tabs (#116). */
+.board-tabs:has(.board-tab-tools) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s2); }
+.board-tab-tools { display: inline-flex; gap: 0.25rem; }
+.board-tab-tools .board-asking { color: var(--problem); outline: 0.125rem solid var(--problem); }
+
+/* The bookmarks item: a grid, a column or a row of links. */
+.bookmarks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+
+.bookmarks-grid {
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+}
+
+.bookmarks-row {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(8rem, 1fr);
+  overflow-x: auto;
+}
+
+.bookmarks li {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.bookmarks .tile-host {
+  display: block;
+}
+
+/* Compact rows, and a card that scrolls when it is full rather than hiding
+   the last links (gap list 5). */
+.board-grid > .tile:has(> .bookmarks) { overflow: auto; }
+.bookmarks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.bookmarks a { color: var(--text); font-size: 0.875rem; font-weight: 500; text-decoration: none; }
+.bookmarks li { padding-block: 0.1875rem; line-height: 1.3; }
+.bookmarks a:hover { text-decoration: underline; }
+.bookmarks .tile-host { flex-basis: 100%; color: var(--muted); font-size: 0.75rem; }
+/* The light as its shape; its word is still read out. */
+.bookmarks .status {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0;
+  gap: 0;
+}
+.bookmarks .status::before { inline-size: 0.5rem; block-size: 0.5rem; }
+
+/* The date-and-time item's other time zones. */
+.world-clocks {
+  list-style: none;
+  margin: var(--s1) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+  color: var(--muted);
+}
+
+.world-clock-zone {
+  font-weight: 650;
+  color: var(--text);
+}
+
+/* The countdown item's dates. */
+.countdowns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+
+.countdown-name {
+  font-weight: 650;
+}
+
+.countdowns time {
+  display: block;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Search: the page's list, and the dialog over any page. */
+.search-hits { padding-inline-start: 0; list-style: none; display: grid; gap: var(--s2); }
+
+.search-dialog {
+  inline-size: min(40rem, calc(100vw - 2rem));
+  max-block-size: min(40rem, calc(100dvh - 4rem));
+  margin-block-start: 2rem;
+  padding: var(--s3);
+  color: var(--text);
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  border-radius: var(--radius, 0.75rem);
+}
+
+.search-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.search-dialog .text-input { inline-size: 100%; max-inline-size: none; }
+.search-group { margin-block-start: var(--s2); color: var(--muted); font-weight: 650; }
+
+.search-hit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  padding: var(--s2);
+  border: 0.125rem solid transparent;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.search-hit:hover { background: var(--accent-soft); }
+.search-hit[aria-selected="true"] { background: var(--accent-soft); border-color: currentColor; }
+.search-detail { color: var(--muted); }
+.search-close { margin-block-start: var(--s2); }
+
+/* The notebook item's words, and its task boxes: a box and a tick, never
+   colour alone. */
+.note-words > :last-child { margin-block-end: 0; }
+
+/* The writer's own headings, not the site's small grey section labels. */
+.tile .note-words :is(h3, h4, h5, h6) {
+  font-size: 1.125rem;
+  margin: var(--s2) 0 var(--s1);
+  color: var(--text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.tile .note-words > :first-child { margin-block-start: 0; }
+
+.note-words :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 var(--s2); }
+.note-words :is(ul, ol) { padding-inline-start: 1.5rem; }
+.note-words :is(li > ul, li > ol) { margin-block-end: 0; }
+.note-words li:has(> .task-box, > p > .task-box) { list-style: none; margin-inline-start: -1.5rem; }
+.note-words li li:has(> .task-box, > p > .task-box) { margin-inline-start: 0; }
+.note-words pre { overflow-x: auto; }
+
+.note-words blockquote {
+  padding-inline-start: var(--s2);
+  border-inline-start: 0.25rem solid var(--border);
+}
+
+.note-words :is(th, td) {
+  padding: var(--s1) var(--s2);
+  border: 0.0625rem solid var(--border);
+  text-align: start;
+}
+
+.task-box {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  margin-block: 0.125rem;
+  padding: 0;
+  vertical-align: middle;
+  color: var(--text);
+  background: transparent;
+  border: 0.125rem solid currentColor;
+  border-radius: 0.25rem;
+  font: inherit;
+  line-height: 1;
+}
+
+button.task-box { cursor: pointer; }
+.task-box[aria-checked="true"]::before { content: "\2713" / ""; font-weight: 700; }
+.note-tasks { display: none; }
+
+/* The frame item fills its card under its title. */
+.board-grid > .kind-iframe {
+  display: flex;
+  flex-direction: column;
+}
+
+.kind-iframe iframe {
+  flex: 1;
+  inline-size: 100%;
+  min-block-size: 8rem;
+  border: 0;
+  background: #fff;
+}
+
+/* The timer item. */
+.timer p {
+  margin: 0;
+}
+
+.timer-phase {
+  color: var(--muted);
+}
+
+.timer-left {
+  font-size: 1.375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer .button {
+  min-block-size: 2.25rem;
+  padding: var(--s1) 0.75rem;
+}
+
+.timer .timer-buttons:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-top: var(--s1);
+}
+
+/* The board is the page (Homarr): one slim row with the board's name (a
+   switcher when there are other boards) and small tool buttons. */
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-block: calc(var(--s2) * -1) var(--s2);
+  min-block-size: 2.5rem;
+}
+.board-name { margin: 0; font-weight: 600; font-size: 1rem; }
+.board-tools { display: flex; align-items: center; gap: 0.125rem; margin-inline-start: auto; }
+.board-tools form { margin: 0; }
+.board-tools .icon-button.is-home { color: var(--link); }
+
+/* Other boards, beside the board's name (#326). */
+.board-switch { position: relative; }
+.board-switch > summary {
+  display: inline-flex; align-items: center; gap: 0.35rem; min-block-size: 2.25rem;
+  padding: 0.25rem 0.5rem; margin-inline-start: -0.5rem; list-style: none; cursor: pointer;
+  border-radius: 0.5rem; color: var(--text);
+}
+.board-switch > summary:hover { background: var(--accent-soft); }
+.board-switch > summary::-webkit-details-marker { display: none; }
+.board-switch > summary .icon { inline-size: 1rem; block-size: 1rem; }
+.board-switch > summary:focus-visible { outline: 0.1875rem solid var(--focus); outline-offset: 1px; }
+.board-switch > ul {
+  position: absolute; z-index: 5; inset-block-start: calc(100% + 0.25rem); inset-inline-start: 0;
+  min-inline-size: 14rem; margin: 0; padding: 0.25rem; list-style: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem var(--lift, rgb(0 0 0 / 0.3));
+}
+.board-switch li a { display: block; padding: 0.4rem 0.6rem; border-radius: 0.375rem; color: var(--text); text-decoration: none; }
+.board-switch li a:hover { background: var(--accent-soft); }
+.board-switch .board-switch-all { border-block-start: 1px solid var(--hairline, var(--border)); margin-block-start: 0.25rem; padding-block-start: 0.25rem; }
+.board-head .button { display: inline-flex; align-items: center; gap: 0.4rem; min-block-size: 2.25rem; padding-block: 0.25rem; font-size: 0.875rem; text-decoration: none; }
+.board-head .button .icon { inline-size: 1rem; block-size: 1rem; }
+
+/* Edit mode (step 48, 64b): only on an admin's board with ?edit=1. The
+   board stays as it is (2026-11-26: "look and act identical" to
+   Homarr): a few tools where the pencil was, no toolbar row. */
+.board-edit-controls { display: flex; align-items: center; gap: var(--s1); }
+.board-edit-controls .icon-button,
+.board-edit-controls summary.icon-button {
+  display: grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 700;
+}
+.board-edit-controls summary::-webkit-details-marker { display: none; }
+.board-edit-controls :is(details, .board-edit-help-menu) { position: relative; }
+.board-edit-controls .board-edit-toggle { color: var(--button-text, var(--text)); background: var(--button); }
+.board-edit-controls .board-edit-toggle:hover { background: color-mix(in srgb, var(--button) 85%, var(--text)); }
+.board-edit-controls .board-edit-toggle[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.board-edit-controls :is(.icon-button, summary):focus-visible { outline: 0.1875rem solid var(--focus); outline-offset: 1px; }
+/* The how-to, behind "?". */
+.board-edit-how {
+  position: absolute;
+  inset-block-start: calc(100% + 0.25rem);
+  inset-inline-end: 0;
+  z-index: 4;
+  inline-size: min(22rem, 80vw);
+  margin: 0;
+  padding: var(--s2);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem var(--lift, rgb(0 0 0 / 0.3));
+  font-size: 0.875rem;
+}
+.board-add-list { z-index: 20; }
+.board-add-layout { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; }
+.board-dialog-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
+
+.board-edit-select {
+  min-block-size: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  color: var(--text);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.board[data-editing] .tile,
+.board[data-editing] .board-container {
+  position: relative;
+  cursor: grab;
+  /* Holding a card to drag it doesn't select its words or open the phone's
+     menu. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* No dashed outlines: a card shows it can be moved when pointed at, with a
+   thin line in the link colour, as Homarr's. */
+.board[data-editing] :is(.tile, .board-container):hover {
+  outline: 1px solid color-mix(in srgb, var(--link) 60%, transparent);
+  outline-offset: -1px;
+}
+
+.board[data-editing] .tile:focus-visible,
+.board[data-editing] .board-container:focus-visible {
+  outline: 0.1875rem solid var(--focus);
+}
+
+.board[data-editing] .board-dragging,
+.board[data-editing] .board-picked {
+  cursor: grabbing;
+  z-index: 2;
+  box-shadow: 0 0.5rem 1.5rem var(--lift, rgb(0 0 0 / 0.25));
+  outline: 0.1875rem solid var(--accent);
+}
+
+.board[data-editing] .board-dragging {
+  z-index: 3;
+  opacity: 0.92;
+  touch-action: none;
+}
+
+/* Where a dragged card will land: a soft outline in the grid. */
+.board-drop-shadow {
+  border: 2px dashed color-mix(in srgb, var(--link) 70%, transparent);
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  border-radius: var(--radius, 0.5rem);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.board[data-editing] .board-invalid {
+  outline: 0.1875rem solid var(--problem);
+}
+
+.board-card-tools {
+  cursor: default;
+}
+
+/* One corner menu per card in edit mode (gap list 2): nothing else is
+   added inside the card, so a small card never spills. */
+.board-card-menu {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  z-index: 3;
+}
+/* The menu's button lies over the card's corner and shows only when the
+   card is pointed at or focused, so it never takes room from the name.
+   On touch screens a tap focuses the card, which shows it. */
+.board[data-editing] :is(.tile, .board-container):not(:hover, :focus-within) > .board-card-menu:not([open]) > summary {
+  opacity: 0;
+}
+
+.board-card-menu > summary {
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  list-style: none;
+  border-radius: 0.375rem;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.board-card-menu > summary::-webkit-details-marker { display: none; }
+.board-card-menu > summary .icon { inline-size: 1rem; block-size: 1rem; }
+.board-card-menu > summary:hover { border-color: var(--link); }
+.board-card-menu > summary:focus-visible { outline: 0.1875rem solid var(--focus); outline-offset: 1px; }
+
+@media (pointer: coarse) {
+  .board-card-menu > summary { inline-size: 2.75rem; block-size: 2.75rem; }
+  /* No hover on touch: the menu button is always there, like the corner. */
+  .board[data-editing] :is(.tile, .board-container) > .board-card-menu > summary { opacity: 1; }
+}
+
+.board-card-menu-list {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: calc(100% + 0.25rem);
+  inset-inline-end: 0;
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 12rem;
+  padding: 0.25rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem var(--lift, rgb(0 0 0 / 0.3));
+}
+
+.board-card-menu-list > a,
+.board-card-menu-list > button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 0.375rem;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.board-card-menu-list > a:hover,
+.board-card-menu-list > button:hover { background: var(--accent-soft); }
+.board-card-menu-list .icon { inline-size: 1rem; block-size: 1rem; flex: none; }
+.board-card-menu-list > .board-card-remove { color: var(--problem); }
+.board-card-menu-list > select { margin: 0.125rem 0; }
+.board-card-steps {
+  display: grid;
+  grid-template-columns: 1fr repeat(4, 2rem);
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.board-card-steps button {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+.board-card-steps button:hover { background: var(--accent-soft); }
+.board-card-steps .icon { inline-size: 0.875rem; block-size: 0.875rem; }
+@media (pointer: coarse) {
+  .board-card-steps { grid-template-columns: 1fr repeat(4, 2.75rem); }
+  .board-card-steps button { inline-size: 2.75rem; block-size: 2.75rem; }
+}
+
+/* Eight resize handles, as Homarr's (#116): each moves its own edges, the
+   opposite ones stay. Shown when the card is pointed at or has focus; on
+   touch screens always, with room for a finger. The top-right corner is a
+   thin ring, so it never covers the card's menu. */
+.board-resize {
+  position: absolute;
+  z-index: 2;
+  opacity: 0;
+  touch-action: none;
+  --handle: color-mix(in srgb, var(--link) 70%, transparent);
+}
+.board-resize-n, .board-resize-s { inset-inline-start: calc(50% - 0.875rem); inline-size: 1.75rem; block-size: 0.5rem; cursor: ns-resize; }
+.board-resize-e, .board-resize-w { inset-block-start: calc(50% - 0.875rem); inline-size: 0.5rem; block-size: 1.75rem; cursor: ew-resize; }
+.board-resize-n { inset-block-start: 0; }
+.board-resize-s { inset-block-end: 0; }
+.board-resize-e { inset-inline-end: 0; }
+.board-resize-w { inset-inline-start: 0; }
+:is(.board-resize-n, .board-resize-s, .board-resize-e, .board-resize-w)::after {
+  content: ""; position: absolute; inset: 0.125rem; border-radius: 1rem; background: var(--handle);
+}
+.board-resize-ne, .board-resize-se, .board-resize-sw, .board-resize-nw { inline-size: 1.25rem; block-size: 1.25rem; }
+.board-resize-se { inset-inline-end: 0; inset-block-end: 0; cursor: nwse-resize;
+  border-inline-end: 0.125rem solid var(--handle); border-block-end: 0.125rem solid var(--handle); border-end-end-radius: 0.25rem; }
+.board-resize-sw { inset-inline-start: 0; inset-block-end: 0; cursor: nesw-resize;
+  border-inline-start: 0.125rem solid var(--handle); border-block-end: 0.125rem solid var(--handle); border-end-start-radius: 0.25rem; }
+.board-resize-nw { inset-inline-start: 0; inset-block-start: 0; cursor: nwse-resize;
+  border-inline-start: 0.125rem solid var(--handle); border-block-start: 0.125rem solid var(--handle); border-start-start-radius: 0.25rem; }
+.board-resize-ne { inset-inline-end: 0; inset-block-start: 0; inline-size: 0.375rem; block-size: 0.375rem; cursor: nesw-resize;
+  border-inline-end: 0.125rem solid var(--handle); border-block-start: 0.125rem solid var(--handle); }
+[dir="rtl"] .board-resize-se, [dir="rtl"] .board-resize-nw { cursor: nesw-resize; }
+[dir="rtl"] .board-resize-sw, [dir="rtl"] .board-resize-ne { cursor: nwse-resize; }
+.board[data-editing] :is(.tile, .board-container):is(:hover, :focus-within, .board-picked, .board-dragging) > .board-resize { opacity: 1; }
+@media (pointer: coarse) {
+  .board-resize { opacity: 1; }
+  .board-resize::before { content: ""; position: absolute; inset: -0.5rem; }
+}
+/* A spot that can't take the card (a full container): the grid is ringed red. */
+.board-refused { outline: 0.125rem solid var(--problem); outline-offset: 0.125rem; }
+
+/* "Changes saved": an ordinary notice in the flow without JavaScript; with it
+   (dashboard.js adds .js to the page) a toast at the foot of the screen. */
+.toast {
+  position: static;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  max-inline-size: calc(100vw - 2 * var(--s4));
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-inline-start: 0.25rem solid var(--done);
+  border-radius: var(--radius);
+  box-shadow: 0 0.5rem 1.5rem var(--lift, rgb(0 0 0 / 0.3));
+}
+.toast:empty { display: none; }
+.js .toast {
+  position: fixed;
+  inset-block-end: var(--s4);
+  inset-inline-end: var(--s4);
+}
+.toast .icon { color: var(--done); flex: none; }
+.toast-close {
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 0.375rem;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+.toast-close:hover { background: var(--accent-soft); }
+.toast-close:focus-visible { outline: 0.1875rem solid var(--focus); }
+@media (max-width: 48rem) { .toast { inset-inline: var(--s3); inset-block-end: var(--s3); } }
+
+/* A card added since the last save looks like the others (no dashed edge). */
+
+
+.board-problems:not(:empty) {
+  margin: var(--s2) 0;
+  padding: var(--s2);
+  border: 0.125rem solid var(--problem);
+  border-radius: var(--radius);
+}
+
+/* Step 48 (64b): editing a board without JavaScript. */
+.board-forms {
+  margin-block-start: var(--s4);
+  display: grid;
+  gap: var(--s3);
+}
+
+.board-form-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+
+.board-form-items details {
+  padding: var(--s2);
+  background: var(--surface);
+  border: 0.0625rem solid var(--border);
+  border-radius: var(--radius);
+}
+
+.board-form {
+  display: grid;
+  gap: var(--s2);
+}
+
+.board-form-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s2);
+  border: 0.0625rem solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+
+.board-form-number {
+  flex: 1 1 5rem;
+  min-inline-size: 0;
+}
+
+.board-form-number .text-input {
+  inline-size: 100%;
+}
+
+.board-dialog {
+  max-inline-size: min(40rem, calc(100vw - 2rem));
+  /* Fits the screen: the top is never under the bar (gap list 3). */
+  max-block-size: calc(100dvh - 2rem);
+  overflow: auto;
+  margin: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  border-radius: var(--radius);
+}
+
+.board-dialog form {
+  display: grid;
+  gap: var(--s2);
+}
+
+.board-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+}
+
+.board-picker {
+  inline-size: min(46rem, calc(100vw - 2rem));
+}
+
+.board-picker-search {
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  padding: 0.25rem 0.75rem;
+  color: var(--text);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font: inherit;
+}
+
+.board-picker-groups { display: grid; gap: var(--s3); }
+.board-picker-group h3 {
+  margin: 0 0 var(--s1);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.board-picker-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0.75rem;
+  color: var(--text);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.board-picker-choice:hover { border-color: var(--link); background: var(--accent-soft); }
+.board-picker-choice:focus-visible { outline: 0.1875rem solid var(--focus); outline-offset: 1px; }
+.board-picker-choice > .icon {
+  flex: none;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  color: var(--link);
+  background: var(--accent-soft);
+  box-sizing: border-box;
+}
+
+.board-picker-words { display: grid; gap: 0.125rem; }
+.board-picker-words > span { color: var(--muted); font-size: 0.875rem; }
+.board-picker-none { color: var(--muted); }
+.board-picker-close { justify-self: end; }
+
+.tile-title {
+  font-size: 1.25rem;
+  margin: 0 0 0.25rem;
+  padding-inline-end: 3rem;
+}
+
+/* A tile's icon sits before its title, the size of the text. */
+.tile-title .icon,
+.tile-title .item-icon {
+  inline-size: 1.25em;
+  block-size: 1.25em;
+  vertical-align: -0.2em;
+  margin-inline-end: 0.4em;
+}
+/* An app's letter square there: the letter in proportion to it. */
+.tile-title .letter-icon { display: inline-grid; font-size: 0.75em; inline-size: 1.667em; block-size: 1.667em; vertical-align: -0.25em; }
+
+.tile-host {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+/* An app's light: a word and a dot, never colour alone. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  font-weight: 700;
+}
+
+.status::before {
+  content: "";
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border: 0.125rem solid currentColor;
+  border-radius: 50%;
+}
+
+.status-up {
+  color: var(--done);
+}
+
+.status-up::before {
+  background: var(--done);
+}
+
+.status-down {
+  color: var(--problem);
+}
+
+/* Down is a square as well as a different colour. */
+.status-down::before {
+  background: var(--problem);
+  border-radius: 0;
+}
+
+.status-unknown {
+  color: var(--muted);
+}
+
+.clock {
+  margin: 0;
+}
+
+.clock time {
+  display: grid;
+  gap: 0.125rem;
+}
+
+/* On a board the clock sits in the middle of its card, as Homarr's does. */
+.board-grid > .tile:has(> .clock) {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+}
+
+.clock-time {
+  font-size: 2rem;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-date {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+/* Another zone's time stays the size of its line. */
+.world-clocks .clock-time { font-size: inherit; font-weight: 600; letter-spacing: 0; }
+
+/* Editing a dashboard: each tile carries its tools. */
+.tile-tools {
+  display: grid;
+  gap: 0.5rem;
+  margin-block-start: 0.75rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 0.0625rem solid var(--border);
+  font-size: 1rem;
+}
+
+.tile-tools form,
+.size-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0;
+}
+
+.tile-kind {
+  margin: 0;
+  color: var(--muted);
+}
+
+.text-input.size-select {
+  display: inline-block;
+  inline-size: auto;
+  min-inline-size: 4rem;
+}
+
+textarea.text-input {
+  resize: vertical;
+}
+
+summary {
+  cursor: pointer;
+  min-block-size: 2.75rem;
+  padding-block: 0.5rem;
+  font-weight: 700;
+}
+
+details.add-tile {
+  margin: 0 0 1.5rem;
+  padding: 0 1rem;
+  border: 0.125rem solid var(--border);
+}
+
+/* The drag handle and resize corner only appear when the script runs;
+   without it, the buttons and size forms do the same job. */
+.drag-handle,
+.resize-handle {
+  display: none;
+}
+
+.js .drag-handle {
+  display: block;
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  font-size: 1.25rem;
+  color: var(--text);
+  background: var(--background);
+  border: 0.125rem solid var(--border);
+  cursor: grab;
+}
+
+.js .resize-handle {
+  display: block;
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  background: linear-gradient(135deg, transparent 50%, var(--border) 50%);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.tile.dragging {
+  opacity: 0.5;
+}
+
+/* Template pages (step 10). */
+.page-contents {
+  margin: 1rem 0 1.5rem;
+  padding: 0.5rem 1rem;
+  border-inline-start: 0.25rem solid var(--border);
+}
+
+.page-contents h2 {
+  font-size: 1.125rem;
+  margin: 0 0 0.25rem;
+}
+
+details.faq {
+  margin: 0 0 0.75rem;
+  padding: 0 1rem;
+  border: 0.125rem solid var(--border);
+}
+
+details.faq > summary {
+  font-size: 1.125rem;
+}
+
+.page-picture {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin: 1rem 0;
+}
+
+.draft-badge {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border: 0.125rem solid var(--important);
+  color: var(--important);
+  font-weight: 700;
+}
+
+.marks code {
+  margin-inline-end: 0.5rem;
+}
+
+textarea.page-text {
+  font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+}
+
+/* The outside sites a page's HTML asks for, which are blocked (#464). */
+.outside-sites {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin-block: 0 1rem;
+}
+
+.outside-sites dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.outside-sites .outside-tracker {
+  margin-block: 0.25rem;
+  color: var(--problem);
+}
+
+.outside-sites .outside-allow {
+  margin-block: 0.25rem 0.75rem;
+}
+
+/* A page's own HTML inside the site's menu (#464): the full width of the
+   content, and most of the screen's height (the frame can't learn the
+   page's height without reaching into its sandbox). */
+iframe.page-html {
+  display: block;
+  inline-size: 100%;
+  block-size: 80vh;
+  min-block-size: 24rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Caddyfile text and command lines to copy: line breaks kept as written,
+   long lines wrapped inside the box so nothing is cut off (#201). Copying
+   still gives the text exactly. */
+.config-text {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A lone checkbox followed by its form's button (the Caddy page's admin
+   pages switch, the app form): room between them. */
+.choice + .button,
+.choice + button {
+  margin-block-start: 0.75rem;
+}
+
+/* The passkey button sits under a form's own button (sign-in, "Confirm it's
+   you"): room between them (#402). */
+.passkey {
+  margin-block-start: var(--s3);
+}
+
+/* The sign-in screen's message and public pages (2026-11-13). */
+.sign-in-message {
+  max-inline-size: 40rem;
+  margin-block-end: 1.5rem;
+}
+
+.sign-in-pages {
+  margin-block-start: 2rem;
+}
+
+/* An app not behind Bottleship's sign-in (2026-11-13). */
+.open-marker {
+  color: var(--important);
+}
+
+/* App widgets (step 13): a short list of lines, each with a main text, maybe
+   a moment, and a smaller detail. */
+.widget-lines {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.widget-lines li {
+  display: flex;
+  flex-direction: column;
+  padding: 0.375rem 0;
+  border-block-start: 0.0625rem solid var(--border);
+}
+
+.widget-lines li:first-child {
+  border-block-start: 0;
+}
+
+/* The Visitor map's map (GeoMetrikks part 3): countries shaded in five
+   steps of the app sky blue (an owner's accent may be grey), quiet ones in a
+   faint grey. The table below it
+   says the numbers, so colour is never the only way. */
+.visitor-map { display: block; inline-size: 100%; block-size: auto; margin-block: 0.5rem; }
+.visitor-map path { stroke: var(--background); stroke-width: 0.4; }
+.visitor-shade-0 { fill: color-mix(in srgb, var(--muted) 30%, var(--surface)); }
+.visitor-shade-1 { fill: color-mix(in srgb, var(--app-sky, #1ea0e0) 30%, var(--surface)); }
+.visitor-shade-2 { fill: color-mix(in srgb, var(--app-sky, #1ea0e0) 48%, var(--surface)); }
+.visitor-shade-3 { fill: color-mix(in srgb, var(--app-sky, #1ea0e0) 66%, var(--surface)); }
+.visitor-shade-4 { fill: color-mix(in srgb, var(--app-sky, #1ea0e0) 84%, var(--surface)); }
+.visitor-shade-5 { fill: var(--app-sky, #1ea0e0); }
+@media (forced-colors: active) {
+  /* The system's colours only: countries with visits in the highlight
+     colour, stronger for more; the table below still has every number. */
+  .visitor-map path { forced-color-adjust: none; stroke: Canvas; }
+  .visitor-shade-0 { fill: GrayText; opacity: 0.35; }
+  .visitor-shade-1, .visitor-shade-2, .visitor-shade-3, .visitor-shade-4, .visitor-shade-5 { fill: Highlight; }
+  .visitor-shade-1 { opacity: 0.45; }
+  .visitor-shade-2 { opacity: 0.6; }
+  .visitor-shade-3 { opacity: 0.75; }
+  .visitor-shade-4 { opacity: 0.9; }
+}
+
+/* The rich face (widget faces, part 4): each line a row with its picture
+   (a 2:3 poster) beside the words. A line without one keeps an empty frame,
+   so the words line up. */
+.widget-rich {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.widget-rich li {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.rich-picture {
+  display: block;
+  inline-size: 3rem;
+  block-size: 4.5rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  background: color-mix(in srgb, var(--muted) 18%, var(--surface));
+  object-fit: cover;
+}
+
+.rich-words {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.widget-main {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.widget-when,
+.widget-sub {
+  color: var(--muted);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.widget-note {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+}
+
+.widget-problem {
+  margin: 0 0 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-inline-start: 0.25rem solid var(--important);
+}
+
+.widget-problem p {
+  margin: 0;
+}
+
+.widget-fields {
+  padding: 0;
+  border: 0;
+}
+
+/* The logo as shown on the Settings page: small, never wider than the screen. */
+.logo-preview {
+  display: block;
+  max-block-size: 6rem;
+  max-inline-size: 100%;
+  inline-size: auto;
+  block-size: auto;
+  margin: 0.5rem 0 1rem;
+}
+
+/* ===== Shared look: sidebar layout, layers, lighting (all themes) ===== */
+
+/* --- Tokens: one scale for space, radius and depth --- */
+:root {
+  --s1: 0.25rem; --s2: 0.5rem; --s3: 0.75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem; --s7: 3rem;
+  /* Corners come from the theme's "corners" choice (src/theme/look.rs);
+     these fallbacks are the Default (round) look. */
+  --radius-sm: var(--corner-radius-sm, 0.5rem);
+  --radius: var(--corner-radius, 0.875rem);
+  /* Words on the focus colour. Every theme's --focus is bright (yellow,
+     or Cyberpunk's pink), so these stay near-black in light and dark. */
+  --focus-text: #0b0c0c;
+  --pill: var(--corner-pill, 999px);
+  --bar-h: 3.5rem;
+  --side-w: 15.5rem;
+  --rail-w: 4rem;
+  --settings-w: 12rem;
+  --ease: 180ms ease;
+
+  /* Layers come from the chosen theme's colours, so every theme gets them.
+     Each layer up mixes in a little of the text colour: lighter in dark
+     themes, darker in light ones. */
+  --layer-0: var(--background);
+  --layer-1: color-mix(in srgb, var(--background) 96%, var(--text));
+  --layer-2: var(--surface);
+  --layer-3: color-mix(in srgb, var(--surface) 92%, var(--text));
+  --hairline: color-mix(in srgb, var(--text) 9%, transparent);
+  --accent: var(--link);
+  --accent-glow: color-mix(in srgb, var(--link) 55%, transparent);
+  --accent-soft: color-mix(in srgb, var(--link) 25%, transparent);
+  --edge-light: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  --lift: 0 1px 2px rgba(0, 0, 0, 0.18), 0 8px 24px -8px rgba(0, 0, 0, 0.28);
+  --glow: radial-gradient(70rem 26rem at 60% -10rem, color-mix(in srgb, var(--link) 12%, transparent), transparent 70%);
+}
+
+/* --- Page --- */
+body {
+  background: var(--glow) no-repeat, var(--layer-0);
+  background-attachment: fixed;
+  font-size: 1rem;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-inline-size: 60rem; padding: var(--s6) var(--s5) var(--s7); }
+h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-block: 0 var(--s2); }
+h1 + p { color: var(--muted); margin-block-end: var(--s6); }
+h2 { font-size: 1.125rem; font-weight: 650; letter-spacing: -0.01em; margin-block: var(--s6) var(--s3); }
+h3 { font-size: 0.75rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 var(--s3); }
+a { text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+
+/* --- Icons --- */
+.icon {
+  inline-size: 1.25rem; block-size: 1.25rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.item-icon { inline-size: 1.25rem; block-size: 1.25rem; flex: none; object-fit: contain; border-radius: 0.25rem; }
+
+/* --- Top bar --- */
+.site-header {
+  position: sticky; top: 0; z-index: 30;
+  display: flex; align-items: center; gap: var(--s2);
+  block-size: var(--bar-h); box-sizing: border-box;
+  padding: 0 var(--s4);
+  background: color-mix(in srgb, var(--layer-1) 90%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-block-end: 1px solid var(--hairline);
+}
+.icon-button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  inline-size: 2.5rem; block-size: 2.5rem; padding: 0; box-sizing: border-box;
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text); cursor: pointer; text-decoration: none; font: inherit;
+}
+.icon-button:hover { background: var(--accent-soft); }
+@media (pointer: coarse) { .icon-button { inline-size: 2.75rem; block-size: 2.75rem; } }
+.fold-form, .mode-form, .bar-end form { margin: 0; }
+.menu-open { display: none; }
+.brand {
+  display: flex; align-items: center; gap: var(--s2); min-inline-size: 0;
+  color: var(--text); text-decoration: none;
+}
+.brand-icon { inline-size: 1.75rem; block-size: 1.75rem; border-radius: 0.375rem; flex: none; }
+/* Bottleship's own mark: a ship in a bottle, twice as wide as it is tall. */
+.brand-mark { inline-size: 2.75rem; block-size: auto; border-radius: 0; }
+.site-logo { block-size: 2rem; inline-size: auto; max-inline-size: 40vw; object-fit: contain; }
+.site-name { font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tagline { color: var(--muted); font-size: 0.875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tagline::before { content: "\2013"; margin-inline-end: var(--s2); }
+.local-badge {
+  margin: 0 0 0 var(--s2); padding: 0.125rem var(--s3);
+  border: 1px solid var(--hairline); border-radius: var(--pill);
+  background: var(--layer-2); color: var(--muted); font-size: 0.8125rem; white-space: nowrap;
+}
+.bar-end { margin-inline-start: auto; display: flex; align-items: center; gap: var(--s2); }
+.bar-end .button { min-block-size: 2.25rem; padding-block: 0.25rem; }
+
+/* The account menu: a button that opens Account and Sign out. */
+.account-menu { position: relative; }
+.account-menu summary {
+  display: inline-flex; align-items: center; gap: var(--s2); cursor: pointer; list-style: none;
+  min-block-size: 2.75rem; padding: 0 var(--s3); border-radius: var(--pill);
+  border: 1px solid var(--hairline); background: var(--layer-2);
+  font-weight: 550;
+  font-size: 0.875rem;
+}
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-menu summary:hover { background: var(--accent-soft); }
+.account-name { max-inline-size: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu ul {
+  position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + var(--s1)); z-index: 40;
+  min-inline-size: 12rem; margin: 0; padding: var(--s1); list-style: none;
+  background: var(--layer-2); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--lift);
+}
+.account-menu li a, .menu-button {
+  display: flex; align-items: center; gap: var(--s2); inline-size: 100%; box-sizing: border-box;
+  padding: 0.5rem var(--s3); border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text); font: inherit; font-size: 0.9375rem; text-decoration: none; cursor: pointer; text-align: start;
+}
+.account-menu li a:hover, .menu-button:hover { background: var(--accent-soft); }
+.account-menu li a[aria-current] { font-weight: 700; }
+.account-menu form { margin: 0; }
+/* The Look page's folded sections and its Apply bar (design review 2026-11-21). */
+.look-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--s4); }
+.look-more { margin-block: var(--s3); border-block-start: 1px solid var(--hairline); padding-block-start: var(--s2); }
+.look-more > summary { cursor: pointer; font-weight: 650; padding-block: var(--s1); }
+/* As big as the summary around it, not above the page's own h2s (#201). */
+.look-more > summary h2 { display: inline; font-size: inherit; margin: 0; }
+.look-actions {
+  position: sticky; inset-block-end: 0; z-index: 5; margin-block-start: var(--s3);
+  padding-block: var(--s2); background: var(--layer-2); border-block-start: 1px solid var(--hairline);
+}
+/* The Look page's themes (#442): one full-width bar each, in a fixed order.
+   Its own picture on the left, name and words, its own Apply, then Details. */
+/* minmax(0, 1fr) and the pictures' min-inline-size: 0 keep the cards inside a phone's screen in
+   Safari, which otherwise sizes them to the pictures' full width (0.0.2-rc1 rehearsal). */
+.theme-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); container-type: inline-size; }
+.theme-card {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--layer-2);
+}
+.theme-card.in-use { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-card .hint, .theme-name { margin: 0; }
+.theme-words .hint { margin-block-start: var(--s1); }
+/* Room for two pictures on every bar, so the names line up. */
+.theme-previews { display: flex; gap: var(--s2); min-inline-size: calc(24rem + var(--s2)); }
+/* Big enough to see the theme (2026-12-04: "I'd like the preview bigger"). */
+.theme-preview { inline-size: 12rem; block-size: auto; aspect-ratio: 5 / 3; flex: none; border-radius: 0.375rem; }
+/* "In use" in words, not by colour alone. */
+.theme-in-use {
+  display: inline-block; padding: 0 var(--s1); border: 1px solid currentColor; border-radius: var(--pill);
+  font-size: 0.8125rem; font-weight: 650; white-space: nowrap; margin-inline-start: var(--s1);
+}
+.theme-more { grid-column: 1 / -1; }
+.theme-more > summary {
+  cursor: pointer; color: var(--link); font-weight: 600; min-block-size: 2.75rem;
+  display: inline-flex; align-items: center; gap: var(--s1);
+}
+/* A marked expand control, the same on every theme. */
+.theme-more > summary::marker { content: ""; }
+.theme-more > summary::before { content: "\25B8"; display: inline-block; transition: transform 0.15s; }
+.theme-more[open] > summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .theme-more > summary::before { transition: none; } }
+.theme-more > .hint, .theme-sets-heading { margin: 0 0 var(--s2); }
+.theme-sets-heading { font-weight: 600; }
+.set-choices {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+}
+.set-choice {
+  display: flex; align-items: center; gap: var(--s2); padding: var(--s1);
+  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
+}
+.set-choice.in-use { border-color: var(--text); }
+.set-choice .theme-preview { inline-size: 7rem; }
+/* The themes' screenshots (#469): the same size as the drawings, with an
+   edge so a pale picture doesn't melt into the card. The one in use is
+   shown large above the list. */
+.theme-picture { object-fit: cover; border: 1px solid var(--hairline); }
+.theme-picture-large {
+  display: block; inline-size: 100%; max-inline-size: 40rem; block-size: auto; aspect-ratio: 5 / 3;
+  margin-block-end: var(--s3); border-radius: var(--radius);
+}
+.set-choice .set-name { flex: 1 1 auto; font-weight: 600; }
+/* Too narrow for two big pictures beside the words: pictures on top. */
+@container (max-width: 50rem) {
+  .theme-card { grid-template-columns: 1fr auto; }
+  .theme-previews { grid-column: 1 / -1; min-inline-size: 0; }
+  /* Each picture takes half the row (at most 15rem), so a theme with one
+     picture shows it the same size as one with two. */
+  .theme-previews .theme-preview { flex: 0 1 calc(50% - var(--s2) / 2); inline-size: auto; max-inline-size: 15rem; min-inline-size: 0; }
+}
+/* Account → Your menu (#324): one row an item, its name, whether it is in
+   the menu (in words), then its buttons. On a phone the buttons go under. */
+.menu-choices { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: var(--s2); }
+.menu-choice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3); background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: var(--radius-sm);
+}
+.menu-choice-name { display: flex; align-items: center; gap: var(--s2); font-weight: 650; flex: 1 1 10rem; }
+.menu-choice-name .icon { inline-size: 1.25rem; block-size: 1.25rem; }
+.menu-choice-state { color: var(--muted); font-size: 0.875rem; }
+.menu-choice-tools { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.menu-choice-tools .button:disabled { cursor: not-allowed; }
+@media (max-width: 48rem) { .menu-choice-tools { flex-basis: 100%; } }
+
+#accent-picker { inline-size: 3rem; block-size: 2.75rem; padding: 0; border: 1px solid var(--border); border-radius: 0.5rem; margin-block-start: var(--s2); }
+/* Ready-made accent colours (#257), under the accent box. */
+.accent-presets { margin: var(--s2) 0 0; padding: 0; border: 0; min-inline-size: 0; }
+.accent-presets legend { padding: 0 0 var(--s1); color: var(--muted); font-size: 0.875rem; }
+.accent-presets .swatches { padding: 0; }
+/* Fingers need 44px targets (WCAG 2.5.5); a mouse is fine with less. */
+@media (pointer: coarse) {
+  .swatch { inline-size: 2.75rem; block-size: 2.75rem; }
+}
+
+/* The fun themes' colour sets in the account menu (step 26). */
+.colour-menu { border-block-start: 1px solid var(--hairline); margin-block-start: var(--s1); padding-block-start: var(--s1); }
+.colour-menu fieldset { margin: 0; padding: 0; border: 0; }
+.colour-menu legend { padding: 0.25rem var(--s3); color: var(--muted); font-size: 0.8125rem; }
+.swatches { display: flex; flex-wrap: wrap; gap: var(--s1); padding: 0 var(--s3) var(--s1); }
+.swatch {
+  display: inline-grid; place-items: center; inline-size: 2rem; block-size: 2rem; padding: 0;
+  border: 2px solid transparent; border-radius: 50%; background: transparent; cursor: pointer;
+}
+.swatch svg { inline-size: 1.5rem; block-size: 1.5rem; }
+.swatch circle { stroke: var(--border); stroke-width: 1; }
+circle.swatch-dot { stroke: none; }
+.swatch:hover { border-color: var(--hairline); }
+.swatch[aria-pressed="true"] { border-color: var(--text); }
+
+/* --- Sidebar --- */
+.with-sidebar .page-body { margin-inline-start: var(--side-w); transition: margin var(--ease); }
+/* Settings pages always show the app sidebar as its rail: with the settings
+   menu beside it, the full sidebar left 488px before the page began (#201). */
+.with-sidebar:is(.is-folded, .in-settings) .page-body { margin-inline-start: var(--rail-w); }
+.sidebar {
+  position: fixed; inset-block: var(--bar-h) 0; inset-inline-start: 0; z-index: 20;
+  inline-size: var(--side-w); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: var(--s2);
+  padding: var(--s3);
+  overflow-y: auto; overflow-x: hidden;
+  background: var(--layer-1);
+  border-inline-end: 1px solid var(--hairline);
+  transition: inline-size var(--ease), transform var(--ease);
+}
+.is-folded .sidebar, .in-settings .sidebar { inline-size: var(--rail-w); }
+.sidebar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s1); }
+.side-items { padding-block-start: var(--s2) !important; border-block-start: 1px solid var(--hairline); }
+.side-bottom { margin-block-start: auto; padding-block-start: var(--s2) !important; border-block-start: 1px solid var(--hairline); }
+.sidebar a:not(.icon-button) {
+  display: flex; align-items: center; gap: var(--s3); min-block-size: 2.75rem; box-sizing: border-box;
+  padding: 0.5rem var(--s3); border-radius: var(--radius-sm);
+  color: var(--muted); text-decoration: none; font-size: 0.9375rem; font-weight: 500;
+}
+.sidebar a:not(.icon-button):hover { color: var(--text); background: var(--accent-soft); }
+.sidebar a[aria-current] { color: var(--button-text); background: var(--button); font-weight: 650; }
+.sidebar a[aria-current]:hover { color: var(--button-text); background: var(--button); filter: brightness(1.08); }
+.sidebar .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-close, .drawer-backdrop { display: none; }
+
+/* --- Page body and the settings menu --- */
+.settings-layout {
+  display: grid; grid-template-columns: var(--settings-w) minmax(0, 1fr);
+  gap: var(--s5); padding-inline: var(--s5); align-items: start;
+}
+.settings-layout main { margin-inline: 0; padding-inline: 0; max-inline-size: 60rem; }
+.settings-side {
+  position: sticky; inset-block-start: calc(var(--bar-h) + var(--s5)); margin-block-start: var(--s6);
+  max-block-size: calc(100vh - var(--bar-h) - var(--s6)); overflow-y: auto;
+}
+.settings-menu ul { list-style: none; margin: 0; padding: 0; }
+.settings-group {
+  margin: var(--s4) var(--s3) var(--s1); font-size: 0.75rem; font-weight: 650;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+}
+.settings-menu a {
+  display: flex; align-items: center; gap: var(--s2); padding: 0.375rem var(--s3);
+  border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-size: 0.875rem;
+}
+.settings-menu .icon { inline-size: 1rem; block-size: 1rem; }
+.settings-menu a:hover { background: var(--accent-soft); }
+.settings-menu a[aria-current] { background: var(--accent-soft); font-weight: 700; }
+/* Sites in the settings menu (step 48a): one name and a +, or a folding group per site. */
+.settings-group-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.settings-group-row .settings-group { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-menu .site-add {
+  flex: none; display: inline-flex; align-items: center; gap: 0.125rem;
+  /* Narrow padding: wider, it cut the site name to "BOTTLES…" (#229). */
+  min-block-size: 2.5rem; padding: 0 var(--s2); border-radius: var(--pill);
+  color: var(--link); font-weight: 600; font-size: 0.875rem; text-decoration: none;
+}
+.settings-menu .site-add:hover { background: var(--accent-soft); }
+@media (pointer: coarse) { .settings-menu .site-add { min-block-size: 2.75rem; } }
+.site-group { margin-block-end: var(--s1); }
+.site-group > summary {
+  display: flex; align-items: center; gap: var(--s2); cursor: pointer; list-style: none;
+  padding: 0.375rem var(--s3); border-radius: var(--radius-sm); min-block-size: 2.75rem; box-sizing: border-box;
+}
+.site-group > summary::-webkit-details-marker { display: none; }
+.site-group > summary:hover { background: var(--accent-soft); }
+.site-group > summary > .icon { flex: none; transition: transform 150ms ease; }
+.site-group[open] > summary > .icon { transform: rotate(90deg); }
+[dir="rtl"] .site-group > summary > .icon { transform: scaleX(-1); }
+[dir="rtl"] .site-group[open] > summary > .icon { transform: scaleX(-1) rotate(90deg); }
+.site-title { display: flex; flex-direction: column; min-inline-size: 0; }
+.site-name { font-size: 0.875rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-sub { display: flex; flex-direction: column; min-inline-size: 0; font-size: 0.75rem; color: var(--muted); }
+.site-domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-status { white-space: normal; }
+.site-group > ul { padding-inline-start: var(--s4); }
+.site-group-current > summary .site-name { color: var(--link); }
+.site-chips, .site-row { display: none; }
+.site-for { margin-block: 0 var(--s4); color: var(--muted); font-size: 0.875rem; }
+.admin-group h3 .site-sub { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; }
+/* The unread count after Inbox (menu and admin home). */
+.count {
+  margin-inline-start: auto; min-inline-size: 1.5rem; padding: 0 var(--s2); box-sizing: border-box;
+  border-radius: var(--pill); background: var(--button); color: var(--button-text);
+  font-size: 0.75rem; font-weight: 700; line-height: 1.5rem; text-align: center;
+}
+
+/* --- Tabs (Pages, Users): links, one current. They wrap on a phone. --- */
+.tabs ul {
+  display: flex; flex-wrap: wrap; gap: var(--s2); list-style: none; margin: 0; padding: 0 0 var(--s2);
+  border-block-end: 1px solid var(--border);
+}
+.tabs a {
+  display: inline-flex; align-items: center; min-block-size: 2.75rem; box-sizing: border-box;
+  padding: 0.4375rem var(--s4); border-radius: var(--pill); color: var(--text); text-decoration: none;
+  border: 1px solid var(--border);
+}
+.tabs a:hover { background: var(--accent-soft); }
+.tabs a[aria-current] {
+  background: var(--accent-soft); color: var(--text); border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent); font-weight: 700;
+}
+.tabs { margin-block: var(--s3) var(--s4); }
+
+/* --- Buttons: one rule each, near the top of this file --- */
+.file-input::file-selector-button { border-radius: var(--pill); }
+
+/* A widget's title is a small label, as Homarr's ("Useful Links"), not a
+   heading that takes the card; app and link tiles keep their own size. */
+.board-grid > .tile:not(.kind-app):not(.kind-link) > .tile-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-block-end: 0.375rem;
+}
+
+/* The house button sits with the board's tools. */
+.board-tools .board-home { margin: 0; }
+.board-home form { margin: 0; }
+
+/* --- Cards: forms, details lists, notices, tables, tiles --- */
+main > form:not(:has(> .button:only-child)),
+main > dl, .admin-group, .table-wrap, .tile, .problem-list,
+details.add-tile, details.faq, .sessions li, .card {
+  background: var(--layer-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  box-shadow: var(--edge-light);
+}
+/* Only what floats is lifted (DESIGN.md): tiles you open. Forms, facts and
+   tables sit flat, so read-only facts don't look like buttons (design
+   review 2026-11-21). */
+.tile, details.add-tile { box-shadow: var(--edge-light), var(--lift); }
+main > form:not(:has(> .button:only-child)), main > dl, .card { padding: var(--s5); }
+.card > h2:first-child { margin-block-start: 0; }
+main > dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--s2) var(--s6); }
+main > dl dt { color: var(--muted); font-weight: 500; }
+main > dl dd { margin: 0; font-weight: 600; }
+
+/* Banners: a full-width tinted strip (notices: near the top of this file) */
+.banner {
+  border: 1px solid var(--hairline); border-inline: 0;
+  border-radius: 0; padding: var(--s4) var(--s5);
+  background: color-mix(in srgb, var(--important) 7%, var(--layer-2));
+  box-shadow: var(--edge-light);
+}
+
+/* --- Fields: .label, .hint and .text-input are near the top of this file --- */
+select {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--layer-0); padding: 0.5625rem var(--s3); font-size: 1rem;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* --- Tables --- */
+th { background: transparent; color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+/* A row's own name (a machine, a connection) reads as ordinary text, not a column label. */
+tbody th[scope="row"] { color: inherit; font-size: inherit; text-transform: none; letter-spacing: normal; }
+td, th { border-color: var(--hairline); }
+/* Inside its card, a table keeps clear of the card's rounded edge: the cells
+   get room on both sides, and the outer columns a little more (2026-11-20:
+   the Users table's Username column was cut off by the edge). */
+.table-wrap th, .table-wrap td { padding: var(--s2) var(--s3); }
+.table-wrap th:first-child, .table-wrap td:first-child { padding-inline-start: var(--s4); }
+.table-wrap th:last-child, .table-wrap td:last-child { padding-inline-end: var(--s4); }
+/* A long name or email address wraps instead of running out of the box. */
+.table-wrap tbody th[scope="row"] { overflow-wrap: anywhere; min-inline-size: 8rem; }
+tbody tr:hover td { background: var(--layer-3); }
+
+/* --- Admin home groups --- */
+.admin-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--s4); }
+.admin-group { padding: var(--s4); }
+.admin-group ul { list-style: none; margin: 0; padding: 0; }
+.admin-group a {
+  display: flex; align-items: center; gap: var(--s2); padding: 0.4375rem var(--s2); margin-inline: calc(-1 * var(--s2));
+  border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-weight: 500;
+}
+.admin-group a:hover { background: var(--layer-3); color: var(--accent); }
+
+/* --- Dashboard tiles --- */
+.tile { transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease; }
+.tile:hover { transform: translateY(-2px); border-color: var(--accent-soft); box-shadow: var(--edge-light), var(--lift), 0 0 24px -8px var(--accent-soft); }
+
+/* --- Bottleship Home (the homepage plan, 2026-11-17): theme tokens only --- */
+.home { display: grid; gap: var(--s6); }
+.home-intro { display: grid; gap: var(--s2); }
+.home-intro h1 { margin: 0; }
+.home-tagline { margin: 0; color: var(--muted); font-size: 1.125rem; }
+.home-welcome { display: grid; gap: var(--s3); max-inline-size: 70ch; }
+.home-welcome p { margin: 0; }
+/* Under the example welcome, for admins only: quieter than the welcome, still
+   readable (the muted colour keeps AA contrast in every theme). */
+.home-example-note { max-inline-size: 70ch; margin: var(--s2) 0 0; color: var(--muted); font-size: 0.875rem; }
+.home-group { display: grid; gap: var(--s3); }
+.home-group h2, .empty-state h2 { margin: 0; }
+.home-tiles {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+}
+.home-tile {
+  display: flex; align-items: center; gap: var(--s3); min-block-size: 2.75rem; padding: var(--s4);
+  background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius);
+  box-shadow: var(--edge-light); color: var(--text); text-decoration: none; font-weight: 600;
+  overflow-wrap: anywhere;
+  transition: transform 160ms ease, border-color 160ms ease;
+}
+.home-tile .icon, .home-tile .item-icon { flex: none; inline-size: 1.5rem; block-size: 1.5rem; }
+.home-tile:hover { transform: translateY(-2px); border-color: var(--accent-soft); color: var(--link); }
+.empty-state {
+  display: grid; gap: var(--s3); padding: var(--s5); margin-block: 0 var(--s5);
+  background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius);
+}
+.empty-state p { margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .home-tile { transition: none; }
+  .home-tile:hover { transform: none; }
+}
+
+/* --- Wide screens: a folded sidebar is a rail of icons --- */
+@media (min-width: 48.0001rem) {
+  :is(.is-folded, .in-settings) .sidebar a:not(.icon-button) { justify-content: center; padding-inline: 0; }
+  /* On settings pages the rail is fixed, so its fold button would do nothing. */
+  .in-settings .fold-form { display: none; }
+  /* The unread count sits on the bell's corner, so the bell stays in line
+     with the other icons (#383). */
+  :is(.is-folded, .in-settings) .sidebar a:has(> .count) { position: relative; }
+  :is(.is-folded, .in-settings) .sidebar a > .count {
+    position: absolute; inset-block-start: 0.125rem; inset-inline-start: calc(50% + 0.25rem);
+    margin: 0; min-inline-size: 1.125rem; padding: 0 0.25rem;
+    font-size: 0.625rem; line-height: 1.125rem;
+  }
+  /* Words that stay in the page for screen readers but are not drawn. Only
+     here: the phone drawer is always open wide, so it always shows them. */
+  :is(.is-folded, .in-settings) .sidebar .label {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; border: 0; padding: 0; margin: -1px;
+  }
+}
+
+/* --- Phones and narrow windows --- */
+@media (max-width: 48rem) {
+  main { padding-inline: var(--s4); }
+  .tagline { display: none; }
+  .account-name { display: none; }
+  /* Label-and-value lists (the Caddy page, account details) stack on a
+     phone: a long label beside a long address made the page scroll
+     sideways. Addresses and commands may break anywhere. */
+  main > dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  main > dl dd { margin-block-end: var(--s3); }
+  main code { overflow-wrap: anywhere; }
+  /* The top bar must fit a 320 px phone: less room at the sides, the
+     brand never squashed under its icon, and the "home network" badge
+     gives way first (cut short with "..." rather than pushing the page
+     sideways). */
+  .site-header { padding-inline: var(--s2); gap: var(--s1); }
+  .brand { flex: 0 1 auto; min-inline-size: 1.75rem; }
+  .brand:has(> .brand-mark) { flex: none; }
+  .local-badge {
+    flex: 0 1 auto; min-inline-size: 0; margin-inline-start: var(--s1);
+    padding-inline: var(--s2); font-size: 0.75rem;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .bar-end { flex: none; gap: var(--s1); }
+  .account-menu summary { padding-inline: var(--s2); }
+  /* The logo stands for the name on a phone; the name stays in the page
+     for screen readers (the link's name), just not drawn. */
+  .site-name {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .menu-open { display: inline-flex; }
+  .fold-form { display: none; }
+  .with-sidebar .page-body, .with-sidebar:is(.is-folded, .in-settings) .page-body { margin-inline-start: 0; }
+  /* The sidebar becomes a drawer, opened by the menu button (the #sidebar
+     address, so it works with no script) and closed by its own button or
+     the dimmed page behind it. */
+  .sidebar, .is-folded .sidebar, .in-settings .sidebar {
+    inline-size: min(18rem, 86vw); inset-block-start: 0; padding-block-start: var(--s3);
+    z-index: 50; transform: translateX(-105%); visibility: hidden;
+    box-shadow: var(--lift);
+  }
+  [dir="rtl"] .sidebar { transform: translateX(105%); }
+  .sidebar:target { transform: none; visibility: visible; }
+  .drawer-close { display: inline-flex; align-self: flex-end; }
+  .sidebar:target + .drawer-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 45;
+    background: color-mix(in srgb, var(--background) 60%, transparent);
+  }
+  /* The settings menu: a scrolling row of chips above the page. */
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding-inline: 0; }
+  .settings-side {
+    position: static; margin: var(--s3) 0 0; max-block-size: none; overflow: visible;
+    padding-inline: var(--s4);
+  }
+  .settings-menu {
+    /* The row holds its hidden words (the Inbox's "3 unread", the Tolkiens
+       link's): without this they are placed from the page, so one far along
+       the row stretches every settings page sideways (#232). */
+    position: relative;
+    display: flex; gap: var(--s2); overflow-x: auto; padding-block-end: var(--s2);
+    scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+  }
+  .settings-group, .settings-group-row, .site-group { display: none; }
+  .site-chips { display: contents; }
+  .site-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-block-end: var(--s2); }
+  .site-row-name { font-weight: 650; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .site-row .button-secondary { display: inline-flex; align-items: center; gap: var(--s2); flex: none; }
+  .site-picker { position: relative; inline-size: 100%; }
+  .site-picker > summary {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s2); cursor: pointer; list-style: none;
+    min-block-size: 2.75rem; padding: 0 var(--s3); box-sizing: border-box; border-radius: var(--pill);
+    border: 1px solid var(--border); background: var(--layer-2);
+    font-size: 0.9375rem;
+  }
+  .site-picker > summary::-webkit-details-marker { display: none; }
+  .site-picker > ul {
+    position: absolute; inset-inline: 0; inset-block-start: calc(100% + var(--s1)); z-index: 40;
+    margin: 0; padding: var(--s1); list-style: none; background: var(--layer-2);
+    border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--lift);
+  }
+  .site-picker a {
+    display: flex; align-items: center; gap: var(--s2); padding: 0.5rem var(--s3); min-block-size: 2.75rem;
+    border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-size: 0.9375rem;
+  }
+  .site-picker a:hover { background: var(--accent-soft); }
+  .site-picker a[aria-current] { font-weight: 700; }
+  .site-picker a > .site-name, .site-picker a > .site-sub { display: block; }
+  .site-picker a > .site-sub { display: flex; }
+  .settings-menu ul { display: contents; }
+  .settings-menu li { flex: none; }
+  /* The chips keep their order (the current one used to jump to the front,
+     #201); shell.js scrolls the row so the current chip is in view. */
+  .settings-menu a { border: 1px solid var(--border); border-radius: var(--pill); padding: 0.4375rem var(--s3); white-space: nowrap; min-block-size: 2.75rem; box-sizing: border-box; }
+  .settings-layout main { padding-inline: var(--s4); }
+}
+
+/* --- Sidebar editor and icon picker (Settings, Sidebar) --- */
+.sidebar-rows { list-style: none; margin: 0 0 var(--s5); padding: 0; display: grid; gap: var(--s3); }
+.sidebar-row {
+  padding: var(--s4); background: var(--layer-2); border: 1px solid var(--hairline);
+  border-radius: var(--radius); box-shadow: var(--edge-light);
+}
+.sidebar-row-head { display: flex; align-items: center; gap: var(--s3); margin-block-end: var(--s3); }
+.sidebar-row form { margin-block-end: var(--s3); }
+.row-tools { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.row-tools form { margin: 0; }
+/* Email's service picker (#201): the chosen service is marked. */
+.preset-picker a[aria-current] { background: var(--accent-soft); font-weight: 700; }
+.preset-picker { margin-block-end: var(--s5); }
+/* Integrations (#201): the folded built-in list keeps room after it. */
+details.built-in-integrations { margin-block-end: var(--s4); }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr)); gap: var(--s2); }
+.icon-choice {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-block-size: 2.75rem; padding: 0; background: var(--layer-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer;
+}
+.icon-choice:hover { background: var(--accent-soft); }
+.icon-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.icon-label { display: flex; align-items: center; gap: var(--s3); }
+img.icon-preview { inline-size: 2rem; block-size: 2rem; flex: none; border-radius: var(--corner-radius-sm, 0.375rem); background: var(--layer-1, transparent); }
+.icon-results form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .site-group > summary > .icon { transition: none; }
+  .button, .tile, .text-input, .sidebar, .page-body { transition: none; }
+  .button:hover, .tile:hover { transform: none; }
+}
+
+@media (forced-colors: active) {
+  .sidebar a[aria-current], .settings-menu a[aria-current], .tabs a[aria-current] { outline: 2px solid CanvasText; }
+}
+
+/* ----- Collections drawn on pages (step 27b) -------------------------------
+   Bottleship's own blocks; a plugin's CSS may restyle them through these
+   classes (.bs-block-progress, .bs-plugin-<key>). */
+.bs-block { margin-block: var(--s5); }
+.bs-progress-item + .bs-progress-item { margin-block-start: var(--s5); }
+.bs-progress-title { margin-block-end: var(--s2); }
+.bs-progress {
+  inline-size: 100%;
+  block-size: 1.25rem;
+  accent-color: var(--accent, var(--link));
+}
+.bs-progress-words { margin-block: var(--s2) 0; }
+.bs-list { padding-inline-start: 1.25rem; }
+.bs-list > li + li { margin-block-start: var(--s3); }
+.bs-cards {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--s4);
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+}
+.bs-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-radius, 0.5rem);
+  padding: var(--s4);
+}
+.bs-card h3 { margin-block-start: 0; }
+.bs-value { font-size: 1.5rem; font-weight: 700; }
+
+/* Widget looks (step 30): numbers in boxes, bars, calendar days. */
+.widget-lines li.look-number { display: inline-flex; flex-direction: column; align-items: flex-start;
+  min-inline-size: 6rem; margin: 0 var(--s2) var(--s2) 0; padding: var(--s2) var(--s3);
+  border: 1px solid var(--border); border-radius: var(--radius); }
+.widget-lines li.look-number .widget-main { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+.widget-lines .widget-bar { display: block; inline-size: 100%; block-size: 0.75rem; margin-block: var(--s1); accent-color: var(--accent); }
+.widget-lines li.widget-day { font-weight: 700; margin-block-start: var(--s2); color: var(--muted); }
+
+/* Contact forms (step 33). The extra box is for programs only: kept off
+   screen (not display: none, which some fill-everything programs skip). */
+.contact-extra { position: absolute !important; inset-inline-start: -10000px; inline-size: 1px; block-size: 1px; overflow: hidden; }
+.contact-form { margin-block-start: var(--s5, 2rem); }
+.contact-form .text-input { inline-size: 100%; max-inline-size: 40rem; }
+ul.messages { list-style: none; padding: 0; margin: 0 0 var(--s4, 1.5rem); }
+ul.messages li.message { padding: var(--s3) var(--s4, 1rem); margin-block-end: var(--s3);
+  border: 1px solid var(--border); border-radius: var(--radius, 0); background: var(--surface); }
+ul.messages li.message-new { border-inline-start: 0.25rem solid var(--accent); }
+.message-about, .message-who { margin: 0 0 var(--s1); color: var(--muted); overflow-wrap: anywhere; }
+.message-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--s2); }
+.message-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.message-actions form { margin: 0; }
+
+/* A command to copy (Settings, Tokens): wraps rather than widening the page. */
+main pre { max-inline-size: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The admin's overview on Dashboards (#323) and its boxes, in every theme:
+   theme tokens only. A problem is said in words, not only by colour. */
+.overview { display: grid; gap: var(--s4); margin-block: var(--s3) var(--s6); }
+.overview-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s2) var(--s4); }
+.overview-head h2 { margin: 0; }
+.overview-line { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.overview-line.is-problem { color: var(--problem); font-weight: 700; }
+.overview-line a { color: inherit; }
+.overview-apps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.overview-apps :is(a, span:not(.service-dot, .visually-hidden)) {
+  display: inline-flex; align-items: center; gap: var(--s2);
+  min-block-size: 2.75rem; padding: 0 var(--s3);
+  color: var(--text); text-decoration: none;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.overview-apps a:hover { border-color: var(--link); }
+.overview-apps .service-dot { position: static; display: inline-block; flex: none; inline-size: 0.5rem; block-size: 0.5rem; }
+.overview .service-dot.is-up { border-radius: 50%; background: var(--done); }
+.overview .service-dot.is-down { background: var(--problem); transform: rotate(45deg); }
+.fill-names { position: absolute; }
+.home-boxes { display: grid; gap: var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); }
+.home-box { padding: var(--s4); display: grid; gap: var(--s3); align-content: start; min-inline-size: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.home-box header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+:root .home-box h2 { margin: 0; font-size: 1rem; }
+.home-box h2 a { color: inherit; text-decoration: none; }
+.home-box h2 a:hover { color: var(--link); text-decoration: underline; }
+.home-box h2 a:focus-visible { color: var(--focus-text); }
+.home-box header p { margin: 0; color: var(--muted); font-size: 0.75rem; }
+.home-box dl { display: grid; gap: var(--s2); margin: 0; }
+.home-meter { display: grid; grid-template-columns: 4.5rem 1fr; align-items: center; gap: var(--s3); color: var(--muted); font-size: 0.875rem; }
+.home-meter dt { font-weight: 400; }
+.home-meter dd { display: grid; grid-template-columns: 1fr 2.75rem; align-items: center; gap: var(--s3); margin: 0; font-variant-numeric: tabular-nums; }
+.meter { inline-size: 100%; block-size: 0.375rem; border-radius: 0.375rem; display: block; }
+.meter-ground { fill: var(--hairline); }
+.meter-fill { fill: url(#home-fill); }
+.fill-start { stop-color: var(--link); }
+.fill-end { stop-color: var(--accent); }
+.home-bars { inline-size: 100%; block-size: 2rem; display: block; }
+.bar-good { fill: var(--link); }
+.bar-bad { fill: var(--problem); }
+.bar-none { fill: var(--border); }
+.home-note { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.home-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); color: var(--muted); font-size: 0.875rem; }
+.home-feed li { position: relative; padding-inline-start: 1rem; overflow-wrap: anywhere; }
+.home-feed li::before { content: ""; position: absolute; inset-inline-start: 0; inset-block-start: 0.5em; inline-size: 0.375rem; block-size: 0.375rem; border-radius: 50%; background: var(--link); }
+.home-feed strong { color: var(--text); font-weight: 600; }
+@media (forced-colors: active) {
+  :is(.meter-fill, .bar-good, .bar-bad) { fill: CanvasText; }
+  .overview .service-dot { forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; }
+  .overview .service-dot.is-down { background: CanvasText; }
+}
+html.a11y-contrast .meter-fill { fill: var(--link); }
+@media (prefers-contrast: more) { .meter-fill { fill: var(--link); } }
+
+/* Uptime and the status page (step 40). Colours always come with words. */
+.status-light { display: inline-block; padding: 0 var(--s2); border-radius: var(--radius, 0);
+  font-size: 0.85em; font-weight: 700;
+  border: 1px solid var(--border); }
+.status-light.status-up { background: color-mix(in srgb, green 18%, var(--surface)); }
+.status-light.status-down { background: color-mix(in srgb, red 22%, var(--surface)); }
+.uptime-strip { display: flex; gap: 2px; list-style: none; padding: 0; margin: var(--s2) 0; max-inline-size: 100%; }
+.uptime-strip li { flex: 1 1 0; min-inline-size: 1px; block-size: 1.5rem; border-radius: 2px; background: var(--border); }
+.uptime-strip li.day-good { background: color-mix(in srgb, green 65%, var(--surface)); }
+.uptime-strip li.day-some { background: color-mix(in srgb, orange 75%, var(--surface)); }
+.uptime-strip li.day-bad { background: color-mix(in srgb, red 70%, var(--surface)); }
+.uptime-monitor { margin-block-end: var(--s4); }
+/* The uptime monitor (/admin/monitor): a summary bar, then a card for each
+   address, two columns on wide screens. Theme colours only. */
+.monitor-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
+  padding: var(--s3); margin-block: var(--s3) var(--s4); border: 1px solid var(--border);
+  border-radius: var(--radius, 0); background: var(--surface); }
+.monitor-summary p { margin: 0; }
+.monitor-counts { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
+.monitor-count strong { font-size: 1.5rem; }
+.monitor-count.count-down strong { color: var(--problem); }
+.monitor-round { flex: 1 1 16rem; }
+.monitor-check { margin-inline-start: auto; }
+.monitor-list { list-style: none; padding: 0; margin: 0 0 var(--s4); display: grid; gap: var(--s3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+.monitor-card { padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius, 0);
+  background: var(--surface); min-inline-size: 0; }
+.monitor-card.monitor-down { border-color: color-mix(in srgb, red 55%, var(--border)); }
+.monitor-card p { margin: 0 0 var(--s1); }
+.monitor-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s3); }
+.monitor-address code { overflow-wrap: anywhere; }
+.monitor-numbers { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); margin: var(--s2) 0 0; }
+.monitor-numbers div { display: flex; gap: var(--s1); }
+.monitor-numbers dt { color: var(--muted); }
+.monitor-numbers dd { margin: 0; font-variant-numeric: tabular-nums; }
+.monitor-links { margin-block-start: var(--s4); }
+
+/* Machines (step 44a): graphs and disk meters. */
+.machine-graph-figure { margin: 0 0 var(--s4); }
+.machine-graph { display: block; inline-size: 100%; block-size: 7.5rem; color: var(--accent); background: color-mix(in srgb, var(--border) 25%, transparent); border-radius: 0.25rem; }
+
+.machine-graph polyline { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.machine-disks { list-style: none; padding: 0; }
+.machine-disks li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-block-end: var(--s2); }
+.machine-disks meter { inline-size: min(20rem, 100%); }
+pre.snippet {
+  overflow-x: auto; padding: var(--s2) var(--s3); border: 0; border-radius: var(--radius-sm, 0.25rem);
+  background: var(--layer-1); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* --- Design review 2026-11-21: shared fixes for every page --- */
+/* Phones: a `table.stack` becomes one card per row, each cell labelled with
+   its column (`data-label`), so nothing is hidden off to the side. */
+@media (max-width: 48rem) {
+  .table-wrap > table.stack { min-inline-size: 0; }
+  table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
+  table.stack thead {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  table.stack tr { padding: var(--s3) var(--s4); border-block-end: 1px solid var(--hairline); }
+  table.stack th[scope="row"] { padding: 0 0 var(--s2); border: 0; }
+  table.stack td { padding: var(--s1) 0; border: 0; }
+  table.stack td[data-label]::before {
+    content: attr(data-label); display: block; color: var(--muted);
+    font-size: 0.8125rem; font-weight: 600;
+  }
+  table.stack td p { margin: var(--s1) 0; }
+  /* Columns a long list can do without on a phone. */
+  .table-wrap > table:has(.wide-only) { min-inline-size: 0; }
+  .wide-only { display: none; }
+}
+/* Overview: its grid of sections repeats the settings menu, so it only shows
+   where that menu is folded into chips. */
+/* An add form folded under its button words (ui::add_form). */
+details.add-form {
+  margin-block: var(--s3); padding: var(--s3) var(--s5);
+  background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius);
+  box-shadow: var(--edge-light);
+}
+details.add-form > summary { cursor: pointer; font-weight: 650; color: var(--link); }
+details.add-form[open] > summary { margin-block-end: var(--s3); }
+/* Lines of text at most about 70 letters (DESIGN.md). */
+main p, main li, main .hint { max-inline-size: 70ch; }
+main td p, main td li { max-inline-size: none; }
+/* Phones: a table keeps readable columns and shows a shadow at the edge
+   where more of it is scrolled out of sight. */
+@media (max-width: 48rem) {
+  .table-wrap > table { min-inline-size: 36rem; }
+  .table-wrap {
+    background:
+      linear-gradient(to right, var(--layer-2) 30%, transparent) left / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--layer-2) 30%, transparent) right / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 28%, transparent), transparent) left / 0.875rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 28%, transparent), transparent) right / 0.875rem 100% no-repeat scroll,
+      var(--layer-2);
+  }
+}
+.pairing-code strong { font-family: ui-monospace, monospace; font-size: 1.5rem; letter-spacing: 0.1em; }
+
+/* Machines (step 44b): a row's action buttons side by side, and the allow list. */
+.inline-form { display: inline-block; margin: 0 var(--s2) var(--s2) 0; }
+.checkbox-row { display: flex; align-items: center; gap: var(--s2); margin-block: var(--s2); }
+
+/* A container's logs (step 44c): text as written, coloured by level. */
+.log-lines { list-style: none; padding: var(--s2) var(--s3); margin: 0 0 var(--s4); font-family: ui-monospace, monospace; font-size: 0.8125rem; line-height: 1.45; overflow-x: auto; border: 0.0625rem solid var(--border); border-radius: 0.25rem; }
+.log-lines li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-time { color: var(--muted); }
+.log-error { color: color-mix(in srgb, red 70%, currentColor); }
+.log-warning { color: color-mix(in srgb, orange 75%, currentColor); }
+
+/* A table with many columns (the container map's): it keeps a readable
+   width and scrolls sideways in its box on a phone, rather than squeezing
+   each column to a letter. */
+.wide-table { min-inline-size: 64rem; }
+.wide-table code { overflow-wrap: normal; word-break: normal; }
+
+/* The network map (step 44): an outline tree drawn by the server. Colours
+   are the theme's, so every theme and dark mode draw it right. On a phone
+   the table comes first and the map opens with "Show the map". */
+.netmap-box { margin: 0 0 1.5rem; max-inline-size: 45rem; overflow-x: auto; scroll-margin-block-start: var(--bar-h); }
+.netmap { display: block; inline-size: 100%; block-size: auto; }
+.netmap path { fill: none; stroke: var(--border); stroke-width: 1.5; }
+.netmap circle { fill: var(--link); }
+.netmap circle.netmap-group { fill: var(--muted); }
+.netmap text { fill: var(--text); font-family: inherit; font-size: 0.9375rem; }
+.netmap .netmap-name.netmap-group { font-weight: 600; }
+.netmap .netmap-detail { fill: var(--muted); font-size: 0.8125rem; }
+.netmap-show { display: none; }
+.netmap-layouts ul, .netmap-open, .security-views ul { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); padding: 0; margin: 0 0 var(--s3); list-style: none; }
+.netmap-layouts a[aria-current="page"], .security-views a[aria-current="page"] { font-weight: 600; text-decoration-thickness: 0.15em; }
+@media (max-width: 600px) {
+  .netmap-show { display: block; }
+  .netmap-box { display: none; }
+  .netmap-box:target { display: block; }
+  /* Full size, scrolling sideways in its own box, so the words stay readable. */
+  .netmap { inline-size: 45rem; max-inline-size: none; }
+}
+
+/* Users, Page access: each row's own small form. */
+.access-row { display: grid; gap: var(--s2); min-inline-size: 14rem; }
+.access-row .row-boxes { margin: 0; }
+
+/* --- Design review, 2026-11-23 ("a lot of the settings pages still look clunky") --- */
+/* Menu words are not form labels: the shared .label rule made every menu
+   item bold and lifted it off its icon. */
+.settings-menu .label {
+  display: inline; margin: 0; padding: 0; font-size: inherit; font-weight: inherit;
+}
+/* (The sidebar keeps a block label for its ellipsis, without the field gap.) */
+.sidebar .label { margin-block-end: 0; }
+.settings-menu a[aria-current] { font-weight: 650; }
+/* Cards and notices as wide as what is in them: inputs stop at 40rem, so a
+   60rem card left a dead strip on the right. Tables stay full width. */
+main > form:not(:has(.theme-grid, .import-preview)), main > section > form:not(:has(.import-preview)),
+main .card:not(:has(.table-wrap)), details.add-form {
+  max-inline-size: 46rem;
+}
+/* Table rows line up with their controls. */
+.table-wrap td, .table-wrap th { vertical-align: middle; }
+/* Dates in a row header don't break mid-number on phones. */
+.table-wrap tbody th.date, .table-wrap td.date { white-space: nowrap; overflow-wrap: normal; }
+/* Forms an admin without two-factor can see but not send (ui::gated). */
+fieldset.gated { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+fieldset.gated :is(input, select, textarea, button) { cursor: not-allowed; }
+/* Phones: a long button wraps instead of pushing past the screen (WCAG 1.4.10). */
+@media (max-width: 48rem) { .button { white-space: normal; text-align: center; } }
+
+/* Empty lists in settings: one box, as wide as the forms (#201). */
+main .empty-state { max-inline-size: 46rem; }
+
+/* The Proxy page's steps (#201): one card each, its state beside the
+   heading in words, and nothing between the cards but space. */
+ol.steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--s5);
+}
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.step-head h2 {
+  margin: 0;
+}
+.card.step > dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s2) var(--s5);
+}
+details.card.advanced {
+  margin-block-start: var(--s6);
+  /* As wide as the step cards, though it holds a table. */
+  max-inline-size: 46rem;
+}
+details.card.advanced > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 40rem) {
+  .card.step > dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+/* A site's Details (#201): as wide as other cards; each "change it" link
+   in plain weight, apart from the value it is about. */
+main > dl.site-facts {
+  max-inline-size: 46rem;
+}
+.site-facts dd a,
+.site-facts dd .status-light {
+  font-weight: normal;
+  margin-inline-start: var(--s2);
+}
+
+/* The top of a settings page (ui::page_head, #201): the h1, a short lead
+   saying what the page is for, the rest folded under "How this works",
+   then one "See also" link. */
+.page-head {
+  margin-block-end: var(--s5);
+  max-inline-size: 46rem;
+}
+.page-head h1 {
+  margin-block-end: var(--s2);
+}
+.page-head .lead {
+  margin: 0 0 var(--s2);
+  font-size: 1.0625rem;
+}
+.page-head details.how {
+  margin-block: var(--s2);
+}
+.page-head details.how > summary {
+  color: var(--link);
+  font-weight: 600;
+}
+.page-head details.how > p {
+  margin-block: var(--s2) 0;
+  color: var(--muted);
+}
+.page-head .see-also {
+  margin: var(--s2) 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+/* One part of a settings page (ui::section, #201): a card holding its h2,
+   hint, what is set now and its forms. The forms inside are not cards of
+   their own. */
+section.card.part {
+  margin-block: 0 var(--s5);
+}
+section.card.part > form:last-child,
+section.card.part > :last-child {
+  margin-block-end: 0;
+}
+section.card.part > form + form {
+  margin-block-start: var(--s3);
+}
+
+/* A known log line's explanation (#31): folded under the line, in the
+   page's own type, not the log's. */
+.log-lines details.log-help {
+  margin: var(--s1) 0 var(--s2) var(--s4);
+  padding: var(--s2) var(--s3);
+  border-inline-start: 0.1875rem solid var(--border);
+  font-family: inherit;
+  color: var(--text, inherit);
+  white-space: normal;
+}
+.log-lines .log-help summary {
+  cursor: pointer;
+  font-family: system-ui, sans-serif;
+  font-weight: 600;
+}
+.log-lines .log-help p {
+  font-family: system-ui, sans-serif;
+  margin: var(--s1) 0 0;
+}
+
+/* A locked group of forms (ui::gated, #234): it says so in its legend, and
+   every control in it looks switched off, so nothing looks usable that
+   isn't. Links inside (presets) can't be followed either. */
+fieldset.gated[disabled] > legend.locked,
+.locked-tag {
+  display: flex; align-items: center; gap: var(--s2);
+  margin-block-end: var(--s4); padding: var(--s3) var(--s4);
+  font-weight: 600; color: var(--text);
+  background: var(--layer-1); border: 1px dashed var(--border); border-radius: var(--radius-sm);
+}
+.locked-tag { margin-block: var(--s2) 0; font-size: 0.9375rem; }
+fieldset.gated[disabled] :is(.text-input, select, textarea) {
+  color: var(--muted); background: var(--layer-1); border-style: dashed;
+}
+fieldset.gated[disabled] :is(.button, button) {
+  color: var(--muted); background: transparent; border: 1px dashed var(--border); filter: none;
+}
+fieldset.gated[disabled] .choice input { opacity: 0.55; }
+fieldset.gated[disabled] a { pointer-events: none; color: var(--muted); text-decoration: none; }
+
+/* The site being edited, under the SITE label (#234): plain type, so it
+   doesn't read as one more group like SERVER. */
+.site-current-name {
+  margin: 0 var(--s3) var(--s2); font-weight: 650; font-size: 0.9375rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 48rem) { .site-current-name { display: none; } }
+
+/* Command examples (Tokens' curl line) scroll in their own box instead of
+   running past the column (#234). */
+main pre { max-inline-size: 100%; overflow-x: auto; }
+
+/* A row's notes under its name ("Installed Bottleship", an email address):
+   quieter than the name itself (#234). */
+.table-wrap tbody th[scope="row"] small { font-weight: 400; color: var(--muted); }
+
+/* A select not wrapped in a .field (ui access_select) keeps room before the
+   button after it (Menu's "Who sees this link", #234). */
+select.text-input + :is(.button, button) { margin-block-start: var(--s4); }
+
+/* A long list of boxes in named groups (#201: Notifications, Tokens):
+   the groups side by side where there is room. */
+.choice-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--s4) var(--s5);
+}
+fieldset.choice-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+fieldset.choice-group > legend {
+  font-weight: 600;
+  padding: 0;
+  margin-block-end: var(--s2);
+}
+fieldset.grouped-choices > legend {
+  margin-block-end: var(--s3);
+}
+
+/* The locked legend is as wide as the cards under it, and a box notice
+   (the two-factor gate) keeps room before the card after it (#234). */
+fieldset.gated[disabled] > legend.locked { box-sizing: border-box; max-inline-size: 46rem; }
+div.notice { margin-block: 0 var(--s4); }
+
+/* Uptime like Uptime Kuma, part U1:
+   the heartbeat bar (each check a thin bar, newest on the right), the day's
+   response line, search and filters, and the detail page. Theme colours. */
+.beat-wrap { margin: 0.5rem 0 0.25rem; }
+.beat-bar { list-style: none; margin: 0; padding: 0; display: flex; gap: 2px; block-size: 1.25rem; }
+.beat { flex: 1 1 0; min-inline-size: 2px; max-inline-size: 0.5rem; border-radius: 999px; background: var(--done, #2e9d5b); }
+.beat.beat-down { background: var(--problem); }
+.beat:hover { transform: scaleY(1.15); }
+.monitor-spark { display: block; inline-size: 100%; block-size: 2.5rem; margin-block: 0.25rem; overflow: visible; }
+.monitor-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.monitor-spark-big .monitor-spark { block-size: 8rem; }
+.monitor-name a { color: inherit; text-decoration: none; }
+.monitor-name a:hover { text-decoration: underline; }
+.monitor-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-block-end: var(--s3); }
+.monitor-tools .net-filters ul { margin: 0; }
+.monitor-find { display: flex; gap: var(--s1); }
+.monitor-find .text-input { inline-size: min(18rem, 60vw); }
+.monitor-changes { list-style: none; padding: 0; display: grid; gap: 0.375rem; }
+@media (prefers-reduced-motion: reduce) { .beat:hover { transform: none; } }
+.monitor-tools .net-filters ul { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1); padding: 0; }
+.monitor-tools .net-filters a { display: inline-block; padding: 0.25rem 0.875rem; border: 1px solid var(--border); border-radius: 999px; color: var(--text); text-decoration: none; }
+.monitor-tools .net-filters a[aria-current] { background: var(--button); border-color: var(--button); color: var(--button-text); }
+.monitor-spark circle { fill: var(--accent); }
+/* U2: pending (missed, being tried again, not down yet): amber, and a dashed
+   edge so it isn't told by colour alone. */
+.status-light.status-pending { background: color-mix(in srgb, orange 26%, var(--surface)); outline: 1px dashed currentColor; outline-offset: -2px; }
+.monitor-count.count-pending strong { color: color-mix(in srgb, orange 70%, var(--text)); }
+/* The network page (2026-11-25: a complete redesign): the network as a
+   tree from the internet down, as UniFi draws it. Nested lists drawn as an
+   organisation chart on wide screens, an indented tree on phones; the lines
+   between cards are borders. Theme colours only. */
+.net-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  margin: var(--s3) 0 var(--s2);
+}
+.net-summary div { display: flex; flex-direction: column-reverse; }
+.net-summary dt { color: var(--muted); font-size: 0.8125rem; }
+.net-summary dd { margin: 0; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.net-summary-new dd { color: var(--accent); }
+/* The top strip's internet and traffic (Network plan, part 2). Down is in
+   words, not only colour. */
+.net-summary-internet dd { color: var(--done); }
+.net-summary-internet.net-summary-down dd { color: var(--problem); }
+.net-summary-traffic dd { font-size: 1rem; line-height: 1.3; }
+.net-sub, .net-rate { color: var(--muted); font-size: 0.8125rem; white-space: nowrap; }
+.net-sources { color: var(--muted); font-size: 0.875rem; margin: 0 0 var(--s3); }
+.net-filters ul { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0 0 var(--s4); padding: 0; }
+.net-filters a {
+  display: inline-block;
+  padding: 0.25rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+}
+.net-filters a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--button-text, #fff); }
+.net-map { overflow-x: auto; padding-block-end: var(--s3); margin-block-end: var(--s4); }
+.net-tree, .net-level { list-style: none; margin: 0; padding: 0; }
+.net-card {
+  box-sizing: border-box;
+  inline-size: 15rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  text-align: start;
+}
+.net-card-small { inline-size: auto; display: inline-block; padding: 0.5rem 1rem; border-radius: 999px; }
+.net-card-loose { border-style: dashed; }
+/* Offline: greyed (the box and its icon), not faded words: they must stay
+   readable. Dashed now means Wi-Fi (Network plan, part 3). */
+.net-card.net-offline { background: var(--background); }
+.net-card.net-offline .net-card-icon { background: color-mix(in srgb, var(--muted) 18%, var(--background)); color: var(--muted); }
+.net-card-head { display: flex; align-items: center; gap: 0.625rem; }
+.net-card-head > div { min-inline-size: 0; flex: 1; }
+.net-card-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+.net-card-small .net-card-icon { inline-size: 1.5rem; block-size: 1.5rem; background: none; }
+.net-card-name { font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: break-word; }
+a.net-card-name:hover { text-decoration: underline; }
+.net-card-sub { margin: 0; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.net-card-count { margin: 0.5rem 0 0.25rem; color: var(--muted); font-size: 0.8125rem; }
+.net-dot {
+  flex: none;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 2px;
+  background: var(--muted);
+}
+.net-dot-on { border-radius: 50%; background: var(--done, #2e9d5b); }
+.net-devices { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
+.net-device {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+}
+.net-device .icon { inline-size: 1rem; block-size: 1rem; color: var(--muted); }
+.net-device a { color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net-device a:hover { text-decoration: underline; }
+.net-device.net-offline a { color: var(--muted); }
+.net-ip { color: var(--muted); font-variant-numeric: tabular-nums; }
+.net-new {
+  grid-column: 2 / -1;
+  justify-self: start;
+  padding: 0 0.375rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--text);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+/* The devices on an access point hang from a dashed line (Wi-Fi), those on
+   a switch from a solid one (a cable). */
+.net-card .net-devices { padding-inline-start: 0.5rem; border-inline-start: 2px solid var(--border); }
+.net-card-wifi .net-devices { border-inline-start-style: dashed; }
+.net-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; list-style: none; margin: 0 0 var(--s3); padding: 0; color: var(--muted); font-size: 0.8125rem; }
+.net-legend li { display: flex; align-items: center; gap: 0.5rem; }
+.net-legend-line { inline-size: 1.5rem; border-block-start: 2px solid var(--muted); }
+.net-legend-wifi { border-block-start-style: dashed; }
+.net-legend-off { inline-size: 0.875rem; block-size: 0.875rem; border: 1px solid var(--border); border-radius: 3px; background: color-mix(in srgb, var(--muted) 18%, var(--background)); }
+.net-more summary { margin-block-start: 0.375rem; color: var(--link); font-size: 0.8125rem; cursor: pointer; }
+
+/* The side panel (Network plan, part 4): a device's page beside the map,
+   along the inline end, the whole height. No sliding in: it just appears. */
+.net-panel {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  margin: 0;
+  box-sizing: border-box;
+  inline-size: min(32rem, 100vw);
+  max-inline-size: 100vw;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.net-panel::backdrop { background: rgb(0 0 0 / 0.45); }
+.net-panel-head {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1.25rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+  z-index: 1;
+}
+.net-panel-body { padding: 0.5rem 1.25rem 1.5rem; }
+.net-panel-body h1 { font-size: 1.5rem; }
+
+/* Phones: an indented tree, each level hanging from a line. */
+/* Narrow steps, so four levels still leave room for a name (Network part 3). */
+.net-level { margin-inline-start: 0.5rem; padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--border); }
+.net-node { margin-block: 0.75rem; position: relative; }
+.net-level > .net-node::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -0.75rem;
+  inset-block-start: 1.5rem;
+  inline-size: 0.75rem;
+  border-block-start: 2px solid var(--border);
+}
+.net-level > .net-node.net-wireless::before { border-block-start-style: dashed; }
+.net-card { inline-size: min(100%, 22rem); }
+
+/* Wide screens: an organisation chart, each level centred under its parent,
+   joined by lines. */
+@media (min-width: 60rem) {
+  .net-tree { display: flex; justify-content: center; min-inline-size: max-content; }
+  .net-node { margin: 0; display: flex; flex-direction: column; align-items: center; padding: 1.5rem 0.5rem 0; }
+  .net-tree > .net-node { padding-block-start: 0; }
+  .net-level {
+    display: flex;
+    justify-content: center;
+    margin: 0;
+    padding: 1.5rem 0 0;
+    border: 0;
+    position: relative;
+  }
+  /* The line down from a card to the row below it. */
+  .net-level::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 50%;
+    block-size: 1.5rem;
+    border-inline-start: 2px solid var(--border);
+  }
+  /* The line across the row, and the line down to each card. */
+  .net-level > .net-node::before,
+  .net-level > .net-node::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inline-size: 50%;
+    block-size: 1.5rem;
+    border-block-start: 2px solid var(--border);
+  }
+  .net-level > .net-node::before { inset-inline-start: 0; }
+  /* The row line stays solid; only the drop to a mesh access point is dashed. */
+  .net-level > .net-node.net-wireless::before { border-block-start-style: solid; }
+  .net-level > .net-node::after { inset-inline-start: 50%; border-inline-start: 2px solid var(--border); }
+  .net-level > .net-node:first-child::before,
+  .net-level > .net-node:last-child::after { border-block-start: 0; }
+  .net-level > .net-node:only-child::before { display: none; }
+  .net-level > .net-node:only-child::after { border-block-start: 0; }
+  /* A mesh access point: the line down to it is dashed. */
+  .net-level > .net-node.net-wireless::after { border-inline-start-style: dashed; }
+  .net-level > .net-node.net-wireless:only-child::after { border-block-start: 0; }
+  .net-card { inline-size: 15rem; }
+}
+
+/* Apps with no picture of their own: the first letter on a colour, in every
+   theme (#323; 2026-11-26). Well-known apps have a fixed colour, others
+   one from their name (src/theme/app_colours.rs, which a test keeps in step
+   with this list). A theme may restyle any pair; the letter must still read
+   at 4.5:1 (also checked by a test). Decorative: the name is always beside. */
+:root {
+  --app-violet: #7c4dff; --app-violet-ink: #ffffff;
+  --app-sky: #1ea0e0; --app-sky-ink: #14110f;
+  --app-orange: #f2851f; --app-orange-ink: #14110f;
+  --app-pink: #cf2d66; --app-pink-ink: #ffffff;
+  --app-amber: #e0a030; --app-amber-ink: #14110f;
+  --app-green: #24803c; --app-green-ink: #ffffff;
+  --app-blue: #2f6fe0; --app-blue-ink: #ffffff;
+  --app-red: #cc3333; --app-red-ink: #ffffff;
+  --app-teal: #14a39a; --app-teal-ink: #14110f;
+  --app-indigo: #5b5fd6; --app-indigo-ink: #ffffff;
+  --app-lime: #7cb342; --app-lime-ink: #14110f;
+  --app-slate: #5f6b7a; --app-slate-ink: #ffffff;
+}
+.letter-icon {
+  display: inline-grid; place-items: center; flex: none;
+  inline-size: 1.25rem; block-size: 1.25rem; border-radius: 0.3rem;
+  color: var(--app-letter, #ffffff); background: var(--app-square, var(--app-slate));
+  font: 700 0.6875rem/1 var(--font-body);
+}
+.tint-violet { --app-square: var(--app-violet); --app-letter: var(--app-violet-ink); }
+.tint-sky { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
+.tint-orange { --app-square: var(--app-orange); --app-letter: var(--app-orange-ink); }
+.tint-pink { --app-square: var(--app-pink); --app-letter: var(--app-pink-ink); }
+.tint-amber { --app-square: var(--app-amber); --app-letter: var(--app-amber-ink); }
+.tint-green { --app-square: var(--app-green); --app-letter: var(--app-green-ink); }
+.tint-blue { --app-square: var(--app-blue); --app-letter: var(--app-blue-ink); }
+.tint-red { --app-square: var(--app-red); --app-letter: var(--app-red-ink); }
+.tint-teal { --app-square: var(--app-teal); --app-letter: var(--app-teal-ink); }
+.tint-indigo { --app-square: var(--app-indigo); --app-letter: var(--app-indigo-ink); }
+.tint-lime { --app-square: var(--app-lime); --app-letter: var(--app-lime-ink); }
+.tint-slate { --app-square: var(--app-slate); --app-letter: var(--app-slate-ink); }
+.home-tile .letter-icon { inline-size: 2.5rem; block-size: 2.5rem; border-radius: 0.625rem; font-size: 1.125rem; font-weight: 800; }
+/* More contrast: no colour, a plain letter in a ring. */
+html.a11y-contrast .letter-icon { color: var(--text); background: none; border: 1px solid currentColor; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  .letter-icon { color: CanvasText; background: none; border: 1px solid CanvasText; forced-color-adjust: none; }
+}
+/* A check's places sit under "Only the places I tick" (U3). */
+.choices-nested { margin-inline-start: var(--s6); display: grid; gap: var(--s2); }
+.choices-nested .choice:has(input:disabled) { opacity: 0.7; }
+
+/* Status checks (design critique 2026-11-28): the list first, one Add
+   button, search and filter chips, and Add a check's kinds as cards. */
+.page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-block: 0 var(--s5); }
+.uptime-filter { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); margin-block-end: var(--s3); }
+.uptime-filter .field { margin: 0; flex: 1 1 16rem; max-inline-size: 28rem; }
+.uptime-shows ul { display: flex; flex-wrap: wrap; gap: var(--s2); list-style: none; padding: 0; margin: 0 0 var(--s4); }
+.uptime-shows .chip {
+  display: inline-block; padding: var(--s1) var(--s3); min-block-size: 2.25rem; line-height: 1.75rem;
+  border: 1px solid var(--hairline); border-radius: var(--pill); text-decoration: none; color: inherit;
+}
+.uptime-shows .chip[aria-current] { background: var(--button); color: var(--button-text); border-color: var(--button); }
+.uptime-list th[scope="row"] small { color: var(--muted); }
+.uptime-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--s3); list-style: none; padding: 0; margin: 0 0 var(--s5); }
+.uptime-kind {
+  display: grid; align-content: start; gap: var(--s1); block-size: 100%; padding: var(--s4); text-decoration: none; color: inherit;
+  background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius);
+}
+.uptime-kind:hover, .uptime-kind[aria-current] { border-color: var(--link); }
+.uptime-kind[aria-current] { box-shadow: inset 0 0 0 1px var(--link); }
+
+/* The Settings start page (design critique 2026-11-28): every group as a
+   card on every screen, each link with a line saying what it holds, and a
+   search over them. */
+.settings-find { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); margin-block: 0 var(--s4); }
+.settings-find .field { margin: 0; flex: 1 1 16rem; max-inline-size: 28rem; }
+.admin-groups { grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+.admin-group a { flex-wrap: wrap; }
+.admin-group .setting-name { flex: 1 1 auto; }
+.admin-group .setting-hint { flex-basis: 100%; padding-inline-start: calc(1rem + var(--s2)); font-size: 0.875rem; color: var(--muted); }
+
+
+/* A settings section as what it is set to now, with Change to open its
+   form (design critique 2026-11-28). */
+.change-fold > summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3);
+  cursor: pointer; list-style: none; min-block-size: 2.75rem;
+}
+.change-fold > summary::-webkit-details-marker { display: none; }
+.change-fold .change-word { color: var(--link); font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+.change-fold[open] > summary { margin-block-end: var(--s4); }
+.change-fold[open] .change-word { display: none; }
+
+/* Widget faces, part 1: the table face. A real table; on a narrow tile
+   (the tile's own width, a container query) each row stacks as label and
+   value pairs, so nothing scrolls sideways. */
+.widget-table-wrap { overflow: auto; max-block-size: 100%; }
+.widget-table { inline-size: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.widget-table th, .widget-table td { padding: 0.25rem 0.375rem; text-align: start; vertical-align: middle; border-block-end: 1px solid var(--border); }
+.widget-table thead th { font-size: 0.75rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.widget-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.widget-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.widget-table tfoot th, .widget-table tfoot td { font-weight: 700; border-block-end: 0; }
+.widget-table .widget-bar { inline-size: 5rem; vertical-align: middle; }
+.widget-table .widget-percent { margin-inline-start: 0.25rem; font-variant-numeric: tabular-nums; }
+@container (max-inline-size: 26rem) {
+  /* Each row a block, each cell its own label and value line: pairing
+     never depends on how many cells are filled. */
+  .widget-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .widget-table tr { display: block; padding-block: 0.375rem; border-block-end: 1px solid var(--border); }
+  .widget-table th[scope="row"] { display: block; border: 0; padding: 0 0 0.125rem; }
+  .widget-table td { display: flex; justify-content: space-between; gap: var(--s2); border: 0; padding: 0.0625rem 0; white-space: normal; }
+  .widget-table td::before { content: attr(data-label); color: var(--muted); font-size: 0.75rem; }
+}
+.widget-table .widget-source { display: block; font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+.widget-table .widget-table-note td { white-space: normal; font-weight: 600; }
+@container (max-inline-size: 26rem) { .widget-table .widget-table-note td::before { content: none; } }
+
+/* Network view, part 1: the Clients tab's search. */
+.net-search { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); margin-block: 0 var(--s3); }
+.net-search .field { margin: 0; flex: 1 1 16rem; max-inline-size: 28rem; }
+.net-clients th[scope="row"], .net-gear th[scope="row"] { white-space: nowrap; }
+.net-clients thead a { color: inherit; }
+
+/* The machines table: a measure over its warning or critical limit is said in
+   words in the cell, and marked at the edge, never by colour alone. */
+td.cell-warning { border-inline-start: 0.3125rem solid var(--important); }
+td.cell-critical { border-inline-start: 0.3125rem solid var(--problem); font-weight: 600; }
+form[role="search"] { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s2, 0.5rem) var(--s3, 1rem); }
+form[role="search"] > p { margin: 0; }
+th[aria-sort="ascending"] > a::after { content: " \25B2"; }
+th[aria-sort="descending"] > a::after { content: " \25BC"; }
+
+/* The machines table keeps each figure on one line; the table scrolls sideways instead. */
+.table-wrap td { white-space: nowrap; }
+.table-wrap th[scope="row"] { white-space: nowrap; }
+
+/* The time range choice above a machine's graphs: spaced and easy to touch. */
+nav.range-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 1rem; }
+nav.range-nav a, nav.range-nav strong { padding: 0.375rem 0.75rem; border-radius: var(--corner-radius-sm, 0.375rem); border: 1px solid currentColor; text-decoration: none; }
+nav.range-nav strong { background: transparent; color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+table .text-input { inline-size: 100%; min-inline-size: 4rem; }
+
+/* Prompts for an AI (#464): long text that wraps and scrolls. */
+details.ai-prompt {
+  margin-block: 1rem;
+}
+details.ai-prompt > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ai-prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: 20rem;
+  overflow-y: auto;
+}
+
+/* A page with Bottleship's sign-in box over it (#461): the page fills the
+   window in its sandboxed frame; the box sits above it. */
+body.sign-in-over {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  align-items: center;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+.sign-in-over .page-behind {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 0;
+}
+.sign-in-over .sign-in-box {
+  position: relative;
+  z-index: 1;
+  width: min(26rem, 100%);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 1.5rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--corner-radius);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
+}
+.sign-in-over .sign-in-box h1 { margin-top: 0; }
+.sign-in-over .place-center { justify-self: center; }
+.sign-in-over .place-start { justify-self: start; }
+.sign-in-over .place-end { justify-self: end; }
+@media (min-width: 48rem) {
+  .sign-in-over .place-start { margin-inline-start: 4vw; }
+  .sign-in-over .place-end { margin-inline-end: 4vw; }
+}
+
+/* Pages, new page: "About your site" only matters for the Welcome
+   template, so it shows only while that is chosen (always without :has). */
+form:has(input[name="template"]) .welcome-only { display: none; }
+form:has(#template-welcome:checked) .welcome-only { display: block; }
+
+/* Subdomains list (#466): a subdomain at one of Bottleship's own addresses. */
+.address-clash { color: var(--problem); font-size: 0.875rem; }

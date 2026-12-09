@@ -1,0 +1,112 @@
+{
+  "format": 1,
+  "key": "homeassistant",
+  "name": "Home Assistant",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/manifest.json"
+  },
+  "reads": [
+    {
+      "path": "/api/prometheus",
+      "reader": "metrics",
+      "rows": "homeassistant_update_state",
+      "match": {
+        "labels.entity": "update.*"
+      },
+      "only": [
+        "{value|is:1}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "updates_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/prometheus",
+      "reader": "metrics",
+      "rows": "homeassistant_light_brightness_percent",
+      "match": {
+        "labels.entity": "light.*"
+      },
+      "only": [
+        "{value|not:0}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "lights_on_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/prometheus",
+      "reader": "metrics",
+      "rows": "homeassistant_entity_available",
+      "match": {
+        "labels.domain": "light"
+      },
+      "only": [
+        "{value|is:0}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "lights_down_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/prometheus",
+      "reader": "metrics",
+      "rows": "homeassistant_entity_available",
+      "match": {
+        "labels.domain": "light"
+      },
+      "only": [
+        "{value|is:0}"
+      ],
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{labels.friendly_name}"
+          ],
+          "main": [
+            "name"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "count": "{count|count}",
+    "updates_label": "Updates waiting",
+    "lights_on_label": "Lights on",
+    "lights_down_label": "Lights not answering",
+    "name": "{labels.friendly_name} isn't answering"
+  },
+  "actions": []
+}

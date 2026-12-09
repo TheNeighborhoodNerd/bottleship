@@ -1,0 +1,20 @@
+[
+ {
+  "_status": 1,
+  "createdAt": "2026-11-20 10:11:49 +00:00",
+  "creationDate": "2026-11-20T10:11:49.331523Z",
+  "culture": "en-US",
+  "emailVerified": true,
+  "forcePasswordReset": false,
+  "lastActive": null,
+  "object": "profile",
+  "premium": true,
+  "premiumFromOrganization": false,
+  "providers": [],
+  "securityStamp": "00000000-0000-0000-0000-000000000000",
+  "twoFactorEnabled": false,
+  "userEnabled": true,
+  "usesKeyConnector": false,
+  "email": "person@example.com"
+ }
+]

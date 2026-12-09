@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":2,"result":[0,{"02:42:11:47:48:FB":{"ipaddrs":["172.17.0.1"],"ip6addrs":[]},"02:42:AC:11:00:11":{"ipaddrs":["172.17.0.17"],"ip6addrs":[]},"3C:22:FB:12:34:56":{"ipaddrs":["192.168.1.23"],"ip6addrs":[],"name":"robins-phone"},"AA:BB:CC:00:11:22":{"ipaddrs":["192.168.1.40"],"ip6addrs":[],"name":"<script>x</script>"}}]}

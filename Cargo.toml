@@ -1,0 +1,200 @@
+[package]
+name = "bottleship"
+version = "0.0.2"
+edition = "2024"
+rust-version = "1.99"
+description = "Bottleship: a self-hosted website and login gateway for homelabs"
+license = "AGPL-3.0-only"
+repository = "https://github.com/TheNeighborhoodNerd/bottleship"
+publish = false
+
+# Dependency rules (2026-12-04, #331: "use well maintained dependencies whenever
+# possible. Steal the best code the rest."): a well-maintained crate beats hand-written
+# code; where none fits, port the best open-source code (with its licence notice) before
+# writing from scratch. Each crate: exact version ("="), default-features = false, a
+# comment here saying why, its own commit, a licence deny.toml allows. Cargo.lock is
+# committed and cargo-deny runs in CI.
+[dependencies]
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+# Passkeys (step 39, WebAuthn): the most complete and reviewed Rust library (Kanidm uses it).
+# 0.6 is pure Rust (p256, rsa from RustCrypto; no OpenSSL). The registration and sign-in
+# challenges are kept server-side between two requests, which needs the state-serialisation
+# feature (the "danger" is storing it client-side, which Bottleship never does). The owner approved,
+# 2026-11-19 (issue #30). MPL-2.0: see deny.toml.
+webauthn-rs = { version = "=0.6.2", default-features = false, features = ["danger-allow-state-serialisation"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "multipart", "ws"] }
+# Already used by axum. Named here to stream website files from disk in
+# pieces (src/web/ranges.rs).
+futures-util = { version = "=0.3.34", default-features = false }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+getrandom = { version = "=0.4.3", default-features = false }
+jiff = { version = "=0.2.43", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# Comparing release versions for update checks (#331): the standard semantic-versioning
+# rules, pre-releases included. dtolnay's crate, no dependencies of its own; already in
+# Cargo.lock through other crates.
+semver = { version = "=1.0.28", default-features = false, features = ["std"] }
+# Address ranges for the home-network check (#331): reading "192.168.1.0/24" and
+# matching addresses against it. Tiny, no dependencies; already in Cargo.lock.
+ipnet = { version = "=2.12.2", default-features = false, features = ["std"] }
+# File types for hosted websites' files (#331): a far longer list than ours, kept up to
+# date. Bottleship still only opens well-known kinds in the browser (src/web/hosted.rs).
+# Used by tower-http and many others; depends only on mime and unicase.
+mime_guess = { version = "=2.0.5", default-features = false }
+hmac = { version = "=0.13.0", default-features = false }
+# Already used by axum. Named here so Bottleship can run its own connection loop
+# with time limits (axum::serve sets none; see src/web/server.rs), and, with
+# "client", so app widgets ask apps over a real HTTP/1.1 client instead of
+# a hand-written one (src/fetch.rs; issue #9, the first professional review).
+hyper = { version = "=1.12.0", default-features = false, features = ["http1", "server", "client"] }
+# Already used by axum. Reads an app's answer with a size cap (src/fetch.rs).
+http-body-util = { version = "=0.1.5", default-features = false }
+# Already in Cargo.lock (webauthn-rs uses it). Reads the site out of the
+# outside addresses a page's HTML asks for (#464, src/sites/outside.rs),
+# including international names, instead of a hand-written reader.
+url = { version = "=2.5.9", default-features = false, features = ["std"] }
+# JSON from the apps widgets read, and Bottleship's own stored widget lines,
+# instead of a hand-written reader (issue #9). serde was already in
+# Cargo.lock.
+serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+# Already in Cargo.lock (through axum and lettre). Decoding form answers and
+# encoding text for web addresses (src/web/form.rs), instead of Bottleship's own.
+form_urlencoded = { version = "=1.2.3", default-features = false, features = ["std"] }
+percent-encoding = { version = "=2.3.2", default-features = false, features = ["std"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "server", "service"] }
+maud = { version = "=0.27.0", default-features = false }
+# Opening uploaded zips (src/sites/zip.rs): the zip package, with only the
+# usual "deflate" packing (the owner and the first professional review, 2026-11-15:
+# no hand-written zip reader). Bottleship keeps its own rules on top: names,
+# sizes, zip bombs, duplicates. 9.1.3 rather than the newest: the package
+# releases almost daily; this one had two weeks out in the world.
+# Reading Homepage's services.yaml for the import (step 42). Small, pure
+# Rust, maintained; only the YAML parser, no serde layer.
+yaml-rust2 = { version = "=0.10.4", default-features = false }
+# Code plugins (step 36, s37): Extism's plugin calling convention on Wasmtime's WebAssembly
+# sandbox. Default features off: no HTTP and no file access for plugins (Bottleship's own host
+# functions are their only way out); Cranelift stays, to compile plugins. ~125 packages, about
+# +15 MB in the image (spike: docs/plans/research/2026-11-18-step-36-wasm-spike.md). The owner approved
+# 2026-11-18.
+extism = { version = "=1.41.0", default-features = false }
+# Already in the tree through Extism (no new packages), used directly for code plugins' safety
+# (step 36 review, M2): Wasmtime's engine settings (a hard memory cap, compiling on one core),
+# and wasmparser, the same WebAssembly reader Wasmtime uses, to refuse modules with start-up code.
+wasmtime = { version = "=50.0.4", default-features = false }
+wasmparser = { version = "=0.261.0", default-features = false, features = ["std", "validate", "features"] }
+zip = { version = "=9.1.3", default-features = false, features = ["deflate-flate2"] }
+# The zip package's deflate, on flate2's pure-Rust backend (miniz_oxide,
+# which Bottleship used before).
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+# Reads the notebook item's Markdown (step 48, 64e). Only its events are used, never its HTML
+# writer: Bottleship draws them itself, so nothing typed reaches a page as HTML. MIT.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+qrcodegen = { version = "=1.8.0", default-features = false }
+# "serialize" opens an uploaded Homarr database in memory, never on disk, and "limits" and
+# "hooks" bound what reading it may cost (#261).
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "hooks", "limits", "serialize"] }
+sha2 = { version = "=0.11.1", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+tower-service = { version = "=0.3.3", default-features = false }
+tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "rustls", "ring", "rustls-native-certs"] }
+
+# Log in with Plex (step 18): Bottleship asks plex.tv over https, with the same
+# TLS packages lettre already brings in (named here at the versions in
+# Cargo.lock, with the same "ring" crypto, so no new packages), and the
+# system's trusted certificates (src/plex/mod.rs).
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["logging", "tls12", "ring"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["logging", "std", "tls12", "ring"] }
+rustls-native-certs = { version = "=0.8.5", default-features = false }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+# Wipes key bytes from memory when a key is dropped (#142). Already in
+# Cargo.lock (through rustls and others), at this version: no new package.
+zeroize = { version = "=1.9.1", default-features = false }
+# plex.tv gives the list of people a server is shared with only as XML (its
+# JSON version is gone). A read-only XML parser with no dependencies of its
+# own.
+roxmltree = { version = "=0.21.2", default-features = false, features = ["std"] }
+
+# Already in Cargo.lock (through tempfile). Named here for one whole-disk
+# flush after a website upload instead of one per file (src/sites/store.rs):
+# 5,000 small files took 33 s one by one on dev-box. Safe Rust (Bottleship forbids
+# `unsafe`); The whole-disk flush is Linux only (elsewhere each file is flushed in turn). Also: the
+# lock file that stops a restore beside a running Bottleship, and hiding the
+# backup passphrase as it is typed at `bottleship restore` (step 14).
+# Usernames in any language without look-alikes (#17): Unicode's standard
+# confusable "skeleton" and mixed-script check (TR39), and normalization.
+# Both from the unicode-rs project. 0.1.2: the newest had under two weeks out.
+unicode-security = { version = "=0.1.2", default-features = false }
+unicode-normalization = { version = "=0.1.26", default-features = false, features = ["std"] }
+# Other logins (step 19): checking the ID tokens sign-in services send
+# (signature with the service's published keys, issuer, audience, expiry).
+# 9.3.1: the last release on the `ring` crypto Bottleship already uses (10 and
+# later need RustCrypto's rsa, with an open advisory, or aws-lc). With its
+# default features off it adds only itself and base64 (src/oidc/).
+# CVE-2026-25537 (fixed in 10.3.0) doesn't reach Bottleship: `exp` is required
+# and `nbf` isn't used (src/oidc/tests.rs checks it, #255). Tried 2026-11-25:
+# 12.0.0 needs rsa 0.10.0, which webauthn-rs 0.6.2's crypto-glue can't use yet.
+# Look again when webauthn-rs moves to rsa 0.10.0.
+jsonwebtoken = { version = "=9.3.1", default-features = false }
+# Brought in by jsonwebtoken. Named here for the PKCE challenge and the
+# client's Authorization header (src/oidc/).
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+maxminddb = { version = "=0.33.0", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std", "termios"] }
+# Ed25519 signatures on X-Bottleship-User (step 28, src/auth/identity.rs).
+# Not a new package: rustls and lettre already use it for TLS. Also signs
+# pretend ID tokens in the sign-in service tests (src/oidc/tests.rs).
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
+# Reading XML and RSS answers in app integrations (step 30, src/integrations/
+# readers.rs). The widely used Rust XML reader (MIT); no features beyond the
+# reader.
+quick-xml = { version = "=0.42.0", default-features = false }
+
+# Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
+ghostship-proto = { version = "=0.0.2", path = "ghostship/proto" }
+
+[dev-dependencies]
+# A pretend Ghostship in tests/machines.rs (the same version Ghostship and axum use).
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
+# Checksums for the hand-made test zips (already in Cargo.lock through zip).
+crc32fast = "=1.5.5"
+tempfile = "=3.27.0"
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+
+[workspace]
+members = [".", "ghostship", "ghostship/proto"]
+# `cargo test` at the top tests Bottleship only; CI uses --workspace.
+default-members = ["."]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+lto = "thin"
+strip = true
+panic = "abort"
+
+# Tests run an unoptimised build, where Argon2 (passwords, backup keys) is
+# many times slower than in a real Bottleship. Optimising just the hashing
+# packages keeps the real settings in every test and makes the suite faster.
+# Only affects test and debug builds; releases are fully optimised anyway.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# Extism 1.41.0 with a bounds check Bottleship needs (step 36 review, M1): a plugin could make
+# Extism read past its memory and crash the server. vendor/extism is the published crate plus
+# that check in src/current_plugin.rs (memory_bytes, memory_bytes_mut), which also return an
+# error instead of unwrapping (#340: with panic = "abort" a panic stops the server). Remove once
+# a fixed release is out (extism/extism#925).
+[patch.crates-io]
+extism = { path = "vendor/extism" }

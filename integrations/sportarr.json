@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "key": "sportarr",
+  "name": "Sportarr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v3/calendar?start={time:-3600}&end={time:+1209600}&includeSeries=true",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{airDateUtc|moment}",
+            "{series.title|string}"
+          ],
+          "main": [
+            "league"
+          ],
+          "detail": [
+            "event"
+          ],
+          "moment": "airDateUtc"
+        }
+      ],
+      "sort_by_moment": true
+    },
+    {
+      "path": "/api/v3/queue?pageSize=1",
+      "lines": [
+        {
+          "main": [
+            "queue"
+          ],
+          "look": "number",
+          "detail": [
+            "queue_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "league": "{series.title|string}",
+    "event": "{title|string}",
+    "queue": "{totalRecords|not:0|count}",
+    "queue_label": "Downloading"
+  },
+  "actions": []
+}

@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "key": "logchef",
+  "name": "Logchef",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "health": {
+    "path": "/api/v1/health"
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/alerts",
+      "rows": "data",
+      "only": [
+        "{is_active|true}",
+        "{last_state|is:firing}"
+      ],
+      "summary": true,
+      "expect": [
+        "{status|is:success}"
+      ],
+      "lines": [
+        {
+          "main": [
+            "firing"
+          ],
+          "look": "number",
+          "needed": true,
+          "detail": [
+            "firing_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/alerts",
+      "rows": "data",
+      "summary": true,
+      "expect": [
+        "{status|is:success}"
+      ],
+      "lines": [
+        {
+          "main": [
+            "set_up"
+          ],
+          "look": "number",
+          "needed": true,
+          "detail": [
+            "set_up_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/alerts",
+      "rows": "data",
+      "only": [
+        "{is_active|true}",
+        "{last_state|is:firing}"
+      ],
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{name}"
+          ],
+          "main": [
+            "name"
+          ],
+          "detail": [
+            "critical",
+            "warning",
+            "info"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "firing": "{count|count}",
+    "firing_label": "Alerts firing",
+    "set_up": "{count|count}",
+    "set_up_label": "Alerts set up",
+    "name": "{name}",
+    "critical": "{severity|is:critical}Critical",
+    "warning": "{severity|is:warning}Warning",
+    "info": "{severity|is:info}Info"
+  },
+  "actions": []
+}

@@ -1,0 +1,122 @@
+{
+  "format": 1,
+  "key": "warpgate",
+  "name": "Warpgate",
+  "version": "1.1.0",
+  "needs_key": true,
+  "private": true,
+  "health": {
+    "path": "/@warpgate/api/info"
+  },
+  "sign_in": {
+    "style": "header",
+    "name": "X-Warpgate-Token"
+  },
+  "reads": [
+    {
+      "path": "/@warpgate/admin/api/sessions?active_only=true&limit=100",
+      "rows": "items",
+      "only": [
+        "{target_sessions.0.target.name}"
+      ],
+      "summary": true,
+      "expect": [],
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "connected_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/@warpgate/admin/api/sessions?active_only=true&limit=100",
+      "rows": "items",
+      "only": [
+        "{target_sessions.0.target.name}"
+      ],
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{username}",
+            "{target_sessions.0.target.name}"
+          ],
+          "main": [
+            "who",
+            "session"
+          ],
+          "detail": [
+            "protocol"
+          ],
+          "admins_only": [
+            "who"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/@warpgate/admin/api/login-protection/status",
+      "lines": [
+        {
+          "main": [
+            "failed_hour"
+          ],
+          "detail": [
+            "failed_hour_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "failed_day"
+          ],
+          "detail": [
+            "failed_day_label"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "blocked"
+          ],
+          "detail": [
+            "blocked_label"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "locked"
+          ],
+          "detail": [
+            "locked_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "count": "{count|count}",
+    "connected_label": "Connected now",
+    "who": "{username} → {target_sessions.0.target.name}",
+    "session": "Session",
+    "protocol": "{protocol}",
+    "failed_hour": "{failed_attempts_last_hour|count}",
+    "failed_hour_label": "Failed sign-ins in the last hour",
+    "failed_day": "{failed_attempts_last_24h|count}",
+    "failed_day_label": "Failed sign-ins today",
+    "blocked": "{blocked_ip_count|not:0|count}",
+    "blocked_label": "Addresses blocked",
+    "locked": "{locked_user_count|not:0|count}",
+    "locked_label": "Accounts locked"
+  },
+  "actions": []
+}

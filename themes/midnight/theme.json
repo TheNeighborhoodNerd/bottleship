@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "midnight",
+  "name": "Midnight",
+  "description": "Always dark: deep blue, under a night sky full of stars.",
+  "light": {
+    "text": "#e8eeff",
+    "muted": "#aab8e0",
+    "background": "#071140",
+    "surface": "#0c1640",
+    "border": "#8494cf",
+    "link": "#9fc2ff",
+    "focus": "#ffbf47",
+    "focus-outline": "#ffbf47",
+    "problem": "#ff9e94",
+    "done": "#8fdcaa",
+    "important": "#ecc879",
+    "button": "#9fc2ff",
+    "button-text": "#050b24"
+  },
+  "font": "system",
+  "corners": "small"
+}

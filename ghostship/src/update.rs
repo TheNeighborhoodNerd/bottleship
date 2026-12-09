@@ -1,0 +1,1615 @@
+//! Updating a container (step 44d): the newest image for the same tag, the
+//! container made again from its own settings the way Watchtower does (labels
+//! kept, so compose still knows it), and put back as it was if the new one
+//! fails its health check or stops within two minutes. No compose files are
+//! read; the old image is kept; volumes are never removed.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use bollard::Docker;
+use bollard::models::{
+    ContainerConfig, ContainerCreateBody, EndpointSettings, HealthStatusEnum, ImageConfig,
+    NetworkConnectRequest, NetworkingConfig,
+};
+use bollard::query_parameters::{
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, RemoveContainerOptionsBuilder,
+    RenameContainerOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
+};
+
+use crate::containers::Target;
+
+/// How long the new container must keep running (or become healthy).
+pub const WATCH_SECONDS: u64 = 120;
+/// How long a download of the new image may take.
+const PULL_SECONDS: u64 = 15 * 60;
+/// The old container's name while the new one is tried.
+const OLD_SUFFIX: &str = "-ghostship-old";
+
+/// What an update came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Already the newest image for its tag: nothing changed.
+    UpToDate,
+    /// Running the new image.
+    Updated,
+    /// The new one failed; the old one is back. Why.
+    PutBack(String),
+    /// Nothing changed (refused, or the download failed). Why.
+    NotUpdated(String),
+    /// It went wrong and couldn't be put back: the app may be down. Why.
+    Broken(String),
+}
+
+impl Outcome {
+    /// Its kind and words for Bottleship.
+    pub fn report(&self, name: &str) -> (ghostship_proto::UpdateOutcome, String) {
+        use ghostship_proto::UpdateOutcome as Kind;
+        match self {
+            Self::UpToDate => (Kind::UpToDate, format!("{name} is already up to date")),
+            Self::Updated => (Kind::Updated, format!("updated {name}")),
+            Self::PutBack(why) => (
+                Kind::PutBack,
+                format!("{name}'s update was put back: {why}"),
+            ),
+            Self::NotUpdated(why) => (Kind::NotUpdated, format!("{name} wasn't updated: {why}")),
+            Self::Broken(why) => (
+                Kind::Broken,
+                format!("{name}'s update went wrong: {why}. Check it by hand"),
+            ),
+        }
+    }
+}
+
+fn said(error: &bollard::errors::Error) -> String {
+    format!(
+        "Docker said: {}",
+        error.to_string().chars().take(200).collect::<String>()
+    )
+}
+
+/// The image reference to download again, with its tag (Docker would
+/// download every tag of a reference without one). `None` if it is pinned
+/// to one image (a digest or an image id): nothing can change.
+pub fn reference(image: &str) -> Option<String> {
+    let image = image.trim();
+    if image.is_empty()
+        || image.contains('@')
+        || image.starts_with("sha256:")
+        || (image.len() == 64 && image.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let name_part = image.rsplit('/').next().unwrap_or(image);
+    if name_part.contains(':') {
+        Some(image.to_string())
+    } else {
+        Some(format!("{image}:latest"))
+    }
+}
+
+/// The container's settings for making it again on a new image: what the
+/// old image set by default is left out, so the new image's defaults apply
+/// (its PATH, its command, its version label), while everything set for this
+/// container is kept.
+pub fn settings_for_new(
+    config: &ContainerConfig,
+    old_image: Option<&ImageConfig>,
+    id: &str,
+    image: &str,
+) -> ContainerCreateBody {
+    let same_vec = |own: &Option<Vec<String>>, image: Option<&Option<Vec<String>>>| {
+        own.as_ref()
+            .is_some_and(|own| image.and_then(Option::as_ref) == Some(own))
+    };
+    let minus = |own: &Option<Vec<String>>, image: Option<&Option<Vec<String>>>| {
+        own.as_ref().map(|own| {
+            own.iter()
+                .filter(|item| {
+                    !image
+                        .and_then(Option::as_ref)
+                        .is_some_and(|defaults| defaults.contains(item))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    };
+    let image_env = old_image.map(|i| &i.env);
+    let image_cmd = old_image.map(|i| &i.cmd);
+    let image_entry = old_image.map(|i| &i.entrypoint);
+    let image_ports = old_image.map(|i| &i.exposed_ports);
+    let image_volumes = old_image.map(|i| &i.volumes);
+    let image_shell = old_image.map(|i| &i.shell);
+    let same_string = |own: &Option<String>, image: Option<&Option<String>>| {
+        own.as_ref()
+            .is_some_and(|own| image.and_then(Option::as_ref) == Some(own))
+    };
+    let labels = config.labels.as_ref().map(|labels| {
+        labels
+            .iter()
+            .filter(|(key, value)| {
+                // Ghostship's own labels always stay.
+                key.starts_with("ghostship.")
+                    || !old_image
+                        .and_then(|i| i.labels.as_ref())
+                        .is_some_and(|defaults| defaults.get(*key) == Some(*value))
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<HashMap<_, _>>()
+    });
+    // Docker names a container's host after its short id unless told
+    // otherwise: the new one gets its own.
+    let hostname = config
+        .hostname
+        .clone()
+        .filter(|name| !(name.len() >= 12 && id.starts_with(name.as_str())));
+    // When the container's entrypoint was set by the image but its command by
+    // the container, both are kept (Docker clears the command otherwise).
+    // Both unset counts as the image's too. Unknown old image: kept as is.
+    let from_image = |own: &Option<Vec<String>>, image: Option<&Option<Vec<String>>>| {
+        image.is_some_and(|image| empty_is_none(image) == empty_is_none(own))
+    };
+    let entrypoint_from_image = from_image(&config.entrypoint, image_entry);
+    let cmd_from_image = from_image(&config.cmd, image_cmd);
+    ContainerCreateBody {
+        hostname,
+        domainname: config.domainname.clone(),
+        // Always kept: a new image without USER would otherwise run as root.
+        user: config.user.clone(),
+        attach_stdin: config.attach_stdin,
+        attach_stdout: config.attach_stdout,
+        attach_stderr: config.attach_stderr,
+        exposed_ports: minus(&config.exposed_ports, image_ports).filter(|p| !p.is_empty()),
+        tty: config.tty,
+        open_stdin: config.open_stdin,
+        stdin_once: config.stdin_once,
+        env: minus(&config.env, image_env),
+        cmd: if cmd_from_image && entrypoint_from_image {
+            None
+        } else {
+            config.cmd.clone()
+        },
+        healthcheck: config
+            .healthcheck
+            .clone()
+            .filter(|own| old_image.and_then(|i| i.healthcheck.as_ref()) != Some(own)),
+        args_escaped: None,
+        image: Some(image.to_string()),
+        volumes: minus(&config.volumes, image_volumes).filter(|v| !v.is_empty()),
+        working_dir: config
+            .working_dir
+            .clone()
+            .filter(|_| !same_string(&config.working_dir, old_image.map(|i| &i.working_dir))),
+        entrypoint: if entrypoint_from_image {
+            None
+        } else {
+            config.entrypoint.clone()
+        },
+        network_disabled: config.network_disabled,
+        on_build: None,
+        labels,
+        stop_signal: config
+            .stop_signal
+            .clone()
+            .filter(|_| !same_string(&config.stop_signal, old_image.map(|i| &i.stop_signal))),
+        stop_timeout: config.stop_timeout,
+        shell: if same_vec(&config.shell, image_shell) {
+            None
+        } else {
+            config.shell.clone()
+        },
+        host_config: None,
+        networking_config: None,
+    }
+}
+
+fn empty_is_none(list: &Option<Vec<String>>) -> Option<&Vec<String>> {
+    list.as_ref().filter(|list| !list.is_empty())
+}
+
+/// A network's settings as the user gave them (aliases, a fixed address,
+/// links), without what Docker filled in for this one container.
+pub fn endpoint_for_new(endpoint: &EndpointSettings, id: &str) -> EndpointSettings {
+    let short = id.get(..12).unwrap_or(id);
+    EndpointSettings {
+        ipam_config: endpoint.ipam_config.clone(),
+        links: endpoint.links.clone(),
+        aliases: endpoint
+            .aliases
+            .as_ref()
+            .map(|aliases| {
+                aliases
+                    .iter()
+                    .filter(|alias| alias.as_str() != short && !id.starts_with(alias.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .filter(|aliases| !aliases.is_empty()),
+        driver_opts: endpoint.driver_opts.clone(),
+        gw_priority: endpoint.gw_priority,
+        ..Default::default()
+    }
+}
+
+/// One update at a time on this machine (however many connections come
+/// and go).
+static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// The names and ids of containers being updated: every action on them is
+/// refused until the update is over.
+static BUSY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn busy_set() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    BUSY.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether a container (by name or id) is in the middle of an update, or is
+/// the old one kept aside by one.
+pub fn is_busy(target: &Target) -> bool {
+    if target.name.ends_with(OLD_SUFFIX) {
+        return true;
+    }
+    let busy = busy_set();
+    busy.contains(&target.name) || busy.contains(&target.id)
+}
+
+/// Keeps names and ids marked busy until dropped.
+pub struct Claim(Vec<String>);
+
+impl Claim {
+    /// Claims a container (its name and id) for one action or update, or
+    /// `None` if something already holds it (checked and taken at once).
+    pub fn take(target: &Target) -> Option<Self> {
+        if target.name.ends_with(OLD_SUFFIX) {
+            return None;
+        }
+        let keys: Vec<String> = [&target.name, &target.id]
+            .into_iter()
+            .filter(|key| !key.is_empty())
+            .cloned()
+            .collect();
+        let mut busy = busy_set();
+        if keys.iter().any(|key| busy.contains(key)) {
+            return None;
+        }
+        for key in &keys {
+            busy.insert(key.clone());
+        }
+        Some(Self(keys))
+    }
+
+    fn add(&mut self, key: &str) {
+        busy_set().insert(key.to_string());
+        self.0.push(key.to_string());
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut busy = busy_set();
+        for key in &self.0 {
+            busy.remove(key);
+        }
+    }
+}
+
+/// `docker.io/library/nginx` and `nginx` are the same repository.
+fn normal_repository(repository: &str) -> &str {
+    let without = repository
+        .strip_prefix("docker.io/")
+        .or_else(|| repository.strip_prefix("index.docker.io/"))
+        .unwrap_or(repository);
+    without.strip_prefix("library/").unwrap_or(without)
+}
+
+/// The labels that say "update this from its registry", set on the
+/// container itself (Podman's own auto-update label, or Ghostship's).
+const UPDATE_LABELS: [(&str, &str); 2] = [
+    ("io.containers.autoupdate", "registry"),
+    ("ghostship.update", "registry"),
+];
+
+/// Whether the container itself (not its image) says to update it from its
+/// registry.
+pub fn opted_in(
+    labels: &HashMap<String, String>,
+    image_labels: Option<&HashMap<String, String>>,
+) -> bool {
+    UPDATE_LABELS.iter().any(|(key, value)| {
+        labels.get(*key).map(String::as_str) == Some(*value)
+            && image_labels
+                .and_then(|image| image.get(*key))
+                .map(String::as_str)
+                != Some(*value)
+    })
+}
+
+/// The registry a reference names: its first part if that looks like a
+/// host (a dot, a port, or localhost), else Docker Hub.
+pub fn registry_of(reference: &str) -> &str {
+    match reference.split_once('/') {
+        Some((first, _)) if first.contains('.') || first.contains(':') || first == "localhost" => {
+            first
+        }
+        _ => "docker.io",
+    }
+}
+
+/// A registry on this machine itself.
+pub fn is_loopback(registry: &str) -> bool {
+    let host = registry
+        .rsplit_once(':')
+        .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+        .map_or(registry, |(host, _)| host);
+    host == "localhost" || host.starts_with("127.") || host == "[::1]" || host == "::1"
+}
+
+async fn is_podman(docker: &Docker) -> bool {
+    docker.version().await.is_ok_and(|version| {
+        version
+            .components
+            .iter()
+            .flatten()
+            .any(|component| component.name.to_ascii_lowercase().contains("podman"))
+    })
+}
+
+/// Why the image's origin can't be trusted for a download, or `None`.
+/// Podman can't confirm where an image came from (it reports a digest for
+/// any named image), and a registry on this machine could be anything's:
+/// both need the container's own say-so (see [`UPDATE_LABELS`]). With
+/// Docker, the registry must confirm it has the very image running now.
+async fn origin_refusal(
+    docker: &Docker,
+    name: &str,
+    reference: &str,
+    old: &bollard::models::ContainerInspectResponse,
+    old_image: &bollard::models::ImageInspect,
+) -> Option<String> {
+    let labels = old
+        .config
+        .as_ref()
+        .and_then(|config| config.labels.clone())
+        .unwrap_or_default();
+    let image_labels = old_image
+        .config
+        .as_ref()
+        .and_then(|config| config.labels.as_ref());
+    let say_so = opted_in(&labels, image_labels);
+    let registry = registry_of(reference);
+    let podman = is_podman(docker).await;
+    if (podman || is_loopback(registry)) && !say_so {
+        let why = if podman {
+            "Podman can't confirm where its image came from"
+        } else {
+            "its registry is on this machine"
+        };
+        return Some(format!(
+            "{name} isn't updated: {why}. To allow it, give the container (not its image) the label io.containers.autoupdate=registry (AutoUpdate=registry in a quadlet)"
+        ));
+    }
+    if podman {
+        return None;
+    }
+    let (repository, _) = split_reference(reference);
+    let digest = old_image.repo_digests.iter().flatten().find_map(|entry| {
+        let (repo, digest) = entry.split_once('@')?;
+        (normal_repository(repo) == normal_repository(repository)).then(|| digest.to_string())
+    });
+    let Some(digest) = digest else {
+        return Some(format!(
+            "{name}'s image was built or loaded on this machine, not downloaded from {repository}: there is nothing to download"
+        ));
+    };
+    match docker
+        .inspect_registry_image(&format!("{repository}@{digest}"), None)
+        .await
+    {
+        Ok(_) => None,
+        Err(error) => Some(format!(
+            "{registry} couldn't confirm it has {name}'s image ({}), so nothing was downloaded",
+            said(&error)
+        )),
+    }
+}
+
+/// Why this container can't be updated, checked before anything changes
+/// (and before Bottleship is told "updating"); `None` if it can.
+pub async fn refusal(docker: &Docker, target: &Target) -> Result<Option<String>, String> {
+    let old = docker
+        .inspect_container(&target.id, None)
+        .await
+        .map_err(|e| said(&e))?;
+    let name = &target.name;
+    let wanted = old
+        .config
+        .as_ref()
+        .and_then(|config| config.image.clone())
+        .unwrap_or_default();
+    let Some(reference) = reference(&wanted) else {
+        let shown: String = wanted.chars().take(80).collect();
+        return Ok(Some(format!(
+            "{name} is pinned to one exact image ({shown}): there is nothing newer for it"
+        )));
+    };
+    let host = old.host_config.clone().unwrap_or_default();
+    // (A quadlet is always --rm: it is put back by its tag and systemd, not
+    // by keeping the old container.)
+    if host.auto_remove == Some(true) && !crate::containers::is_quadlet(target) {
+        return Ok(Some(format!(
+            "{name} removes itself when stopped (--rm), so it can't be put back if the update fails"
+        )));
+    }
+    // Only an image that came from a registry is downloaded again, from the
+    // same repository: one built or loaded here could otherwise be swapped
+    // for someone else's image of the same name.
+    let old_image = docker
+        .inspect_image(old.image.as_deref().unwrap_or_default())
+        .await
+        .map_err(|e| said(&e))?;
+    if let Some(why) = origin_refusal(docker, name, &reference, &old, &old_image).await {
+        return Ok(Some(why));
+    }
+    // Containers that share this one's network, processes or volumes would
+    // lose them when it is made again.
+    let own_id = old.id.clone().unwrap_or_default();
+    let others = docker
+        .list_containers(Some(
+            bollard::query_parameters::ListContainersOptionsBuilder::default()
+                .all(true)
+                .build(),
+        ))
+        .await
+        .map_err(|e| said(&e))?;
+    let names_it = |value: &str| {
+        !value.is_empty()
+            && (value == name.as_str() || (value.len() >= 12 && own_id.starts_with(value)))
+    };
+    for other in others.iter().take(200) {
+        let Some(other_id) = other.id.as_deref() else {
+            continue;
+        };
+        if other_id == own_id {
+            continue;
+        }
+        let Ok(found) = docker.inspect_container(other_id, None).await else {
+            continue;
+        };
+        let other_host = found.host_config.unwrap_or_default();
+        let shares = [
+            &other_host.network_mode,
+            &other_host.pid_mode,
+            &other_host.ipc_mode,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|mode| mode.strip_prefix("container:").is_some_and(names_it))
+            || other_host
+                .volumes_from
+                .iter()
+                .flatten()
+                .any(|from| names_it(from.split(':').next().unwrap_or("")));
+        if shares {
+            let other_name = found
+                .name
+                .unwrap_or_default()
+                .trim_start_matches('/')
+                .to_string();
+            return Ok(Some(format!(
+                "{other_name} shares {name}'s network, processes or volumes, and would lose them: update it by hand"
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// What a crash in the middle of an update leaves to undo: written (and
+/// flushed to disk) before the old container is touched, again once the
+/// new one exists, and when the update is decided; removed once it is over.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Journal {
+    pub name: String,
+    pub old_id: String,
+    pub was_running: bool,
+    /// The old container's restart policy and its retry count (turned off
+    /// while it is aside, so a restart of the daemon can't run both).
+    pub restart_policy: Option<String>,
+    #[serde(default)]
+    pub restart_retries: Option<i64>,
+    /// The new container, once made: the only one a put-back removes.
+    #[serde(default)]
+    pub new_id: Option<String>,
+    /// The new one passed: only the old one is left to remove.
+    #[serde(default)]
+    pub committed: bool,
+}
+
+fn journal_path(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("update-in-progress.json")
+}
+
+/// Writes the journal and makes sure it is on disk (a power cut can't leave
+/// it half written or missing).
+fn write_journal(data: &std::path::Path, journal: &Journal) -> Result<(), String> {
+    use std::io::Write;
+    let text = serde_json::to_vec(journal).map_err(|e| e.to_string())?;
+    let path = journal_path(data);
+    let temporary = path.with_extension("tmp");
+    let written = std::fs::File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(&text)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .and_then(|()| std::fs::File::open(data).and_then(|folder| folder.sync_all()));
+    written.map_err(|e| {
+        format!("the update couldn't be noted down ({e}), so nothing more was changed")
+    })
+}
+
+fn clear_journal(data: &std::path::Path) {
+    let _ = std::fs::remove_file(journal_path(data));
+    if let Ok(folder) = std::fs::File::open(data) {
+        let _ = folder.sync_all();
+    }
+}
+
+fn restart_policy(name: Option<&str>, retries: Option<i64>) -> bollard::models::RestartPolicy {
+    use bollard::models::RestartPolicyNameEnum as Name;
+    let name = match name {
+        Some("always") => Name::ALWAYS,
+        Some("unless-stopped") => Name::UNLESS_STOPPED,
+        Some("on-failure") => Name::ON_FAILURE,
+        _ => Name::NO,
+    };
+    bollard::models::RestartPolicy {
+        maximum_retry_count: retries.filter(|_| name == Name::ON_FAILURE),
+        name: Some(name),
+    }
+}
+
+async fn set_restart_policy(
+    docker: &Docker,
+    id: &str,
+    name: Option<&str>,
+    retries: Option<i64>,
+) -> Result<(), String> {
+    docker
+        .update_container(
+            id,
+            bollard::models::ContainerUpdateBody {
+                restart_policy: Some(restart_policy(name, retries)),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| said(&e))
+}
+
+/// Why a put-back didn't finish: try again later (the engine didn't answer),
+/// or leave it to a person (something isn't as the journal says).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NotPutBack {
+    TryAgain(String),
+    ByHand(String),
+}
+
+impl NotPutBack {
+    fn why(&self) -> &str {
+        match self {
+            Self::TryAgain(why) | Self::ByHand(why) => why,
+        }
+    }
+}
+
+/// A container's name as the engine reports it (`/app` → `app`).
+fn plain_name(name: Option<&str>) -> &str {
+    name.unwrap_or_default().trim_start_matches('/')
+}
+
+/// Puts the old container back as it was, touching only the containers the
+/// journal names: the new one (by its id) removed, the old one named back,
+/// its restart policy back, started if it was running. If the update was
+/// already decided, only the old one is removed. If the old one is gone or
+/// isn't what the journal says, nothing is touched.
+async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> {
+    use bollard::errors::Error::DockerResponseServerError;
+    let old_name = format!("{}{OLD_SUFFIX}", journal.name);
+    let old = match docker.inspect_container(&journal.old_id, None).await {
+        Ok(old) => old,
+        Err(DockerResponseServerError {
+            status_code: 404, ..
+        }) => {
+            return Err(NotPutBack::ByHand(
+                "the old container is gone, so nothing was touched".to_string(),
+            ));
+        }
+        Err(error) => return Err(NotPutBack::TryAgain(said(&error))),
+    };
+    let now_named = plain_name(old.name.as_deref()).to_string();
+    if now_named != journal.name && now_named != old_name {
+        return Err(NotPutBack::ByHand(format!(
+            "the old container is now called {now_named}, so nothing was touched"
+        )));
+    }
+    if journal.committed {
+        // The new one passed: the old one, still aside, goes.
+        if now_named == old_name {
+            docker
+                .remove_container(
+                    &journal.old_id,
+                    Some(
+                        RemoveContainerOptionsBuilder::new()
+                            .v(false)
+                            .force(false)
+                            .build(),
+                    ),
+                )
+                .await
+                .map_err(|e| NotPutBack::TryAgain(said(&e)))?;
+        }
+        return Ok(());
+    }
+    if let Some(new_id) = &journal.new_id
+        && new_id != &journal.old_id
+    {
+        match docker
+            .remove_container(
+                new_id,
+                Some(
+                    RemoveContainerOptionsBuilder::new()
+                        .v(false)
+                        .force(true)
+                        .build(),
+                ),
+            )
+            .await
+        {
+            Ok(())
+            | Err(DockerResponseServerError {
+                status_code: 404, ..
+            }) => {}
+            Err(error) => {
+                return Err(NotPutBack::TryAgain(format!(
+                    "the new container couldn't be removed: {}",
+                    said(&error)
+                )));
+            }
+        }
+    }
+    if now_named != journal.name {
+        docker
+            .rename_container(
+                &journal.old_id,
+                RenameContainerOptionsBuilder::new()
+                    .name(&journal.name)
+                    .build(),
+            )
+            .await
+            .map_err(|e| {
+                NotPutBack::TryAgain(format!(
+                    "the old container couldn't be named back: {}",
+                    said(&e)
+                ))
+            })?;
+    }
+    set_restart_policy(
+        docker,
+        &journal.old_id,
+        journal.restart_policy.as_deref(),
+        journal.restart_retries,
+    )
+    .await
+    .map_err(NotPutBack::TryAgain)?;
+    if journal.was_running && old.state.and_then(|s| s.running) != Some(true) {
+        docker
+            .start_container(&journal.old_id, None)
+            .await
+            .map_err(|e| {
+                NotPutBack::TryAgain(format!(
+                    "the old container didn't start again: {}",
+                    said(&e)
+                ))
+            })?;
+    }
+    Ok(())
+}
+
+/// After Ghostship (or the machine) stopped in the middle of an update: puts
+/// the old container back (or finishes a decided one). What happened, if
+/// anything was left. If the engine isn't ready, the journal stays and this
+/// is tried again next time.
+pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<String> {
+    let text = std::fs::read(journal_path(data)).ok()?;
+    let journal = match serde_json::from_slice::<Journal>(&text) {
+        Ok(journal) if crate::containers::name_ok(&journal.name) => journal,
+        _ => {
+            clear_journal(data);
+            return Some(
+                "an unreadable note of an update was found and removed: check for containers ending in -ghostship-old"
+                    .to_string(),
+            );
+        }
+    };
+    let said = match put_back(docker, &journal).await {
+        Ok(()) if journal.committed => {
+            format!(
+                "{}'s update had finished; its old container is now removed",
+                journal.name
+            )
+        }
+        Ok(()) => format!(
+            "{}'s update was interrupted (Ghostship stopped), so the old version was put back",
+            journal.name
+        ),
+        Err(NotPutBack::TryAgain(why)) => {
+            return Some(format!(
+                "{}'s update was interrupted and couldn't be put back yet ({why}): Ghostship will try again",
+                journal.name
+            ));
+        }
+        Err(NotPutBack::ByHand(why)) => format!(
+            "{}'s update was interrupted and wasn't put back: {why}. Check it by hand",
+            journal.name
+        ),
+    };
+    clear_journal(data);
+    Some(said)
+}
+
+/// Updates the container: downloads the newest image for its tag and, if it
+/// is new, makes the container again on it, watching it for
+/// [`WATCH_SECONDS`]; put back as it was if it fails. Only the download is
+/// bounded in time; once the old container is touched, every step runs to
+/// its end (each Docker call has its own limit).
+pub async fn update(
+    docker: &Docker,
+    target: &Target,
+    systemd: Option<&str>,
+    data: &std::path::Path,
+) -> Outcome {
+    let Ok(_one) = ONE_AT_A_TIME.try_acquire() else {
+        return Outcome::NotUpdated(
+            "another update is running on this machine: try again when it's done".to_string(),
+        );
+    };
+    // An update cut short earlier is dealt with first.
+    if journal_path(data).exists() {
+        return Outcome::NotUpdated(
+            "an earlier update on this machine isn't finished yet: try again shortly".to_string(),
+        );
+    }
+    let Some(mut claim) = Claim::take(target) else {
+        return Outcome::NotUpdated(format!("{} is busy with another action", target.name));
+    };
+    match prepare(docker, target, systemd).await {
+        Err(why) => Outcome::NotUpdated(why),
+        Ok(None) => Outcome::UpToDate,
+        Ok(Some(Prepared::Quadlet {
+            bus,
+            unit,
+            reference,
+            old_image_id,
+            new_image_id,
+            old_id,
+        })) => {
+            update_quadlet(
+                docker,
+                &bus,
+                &unit,
+                &target.name,
+                &old_id,
+                &reference,
+                (&old_image_id, &new_image_id),
+            )
+            .await
+        }
+        Ok(Some(Prepared::Container(prepared))) => swap(docker, *prepared, data, &mut claim).await,
+    }
+}
+
+enum Prepared {
+    Quadlet {
+        bus: zbus::Connection,
+        unit: String,
+        reference: String,
+        old_image_id: String,
+        new_image_id: String,
+        old_id: String,
+    },
+    Container(Box<Swap>),
+}
+
+struct Swap {
+    name: String,
+    old_id: String,
+    new_image_id: String,
+    body: ContainerCreateBody,
+    later: Vec<(String, EndpointSettings)>,
+    was_running: bool,
+    stop_seconds: i32,
+    restart_policy: Option<String>,
+    restart_retries: Option<i64>,
+}
+
+/// Checks, downloads and works out the new container's settings. Nothing is
+/// changed yet. `None`: already up to date.
+async fn prepare(
+    docker: &Docker,
+    target: &Target,
+    systemd: Option<&str>,
+) -> Result<Option<Prepared>, String> {
+    if let Some(why) = refusal(docker, target).await? {
+        return Err(why);
+    }
+    // A quadlet: systemd makes the container again from its file, checked
+    // before anything is downloaded.
+    let quadlet = if crate::containers::is_quadlet(target) {
+        let bus = crate::systemd::for_quadlet(systemd, &target.name).await?;
+        let quadlet = crate::systemd::unit_for(&bus, &target.name, &target.labels).await?;
+        if quadlet.pulls_itself {
+            return Err(format!(
+                "{} downloads its own image whenever it starts (Pull=always or newer), so it couldn't be put back: update it with Podman's auto-update instead",
+                target.name
+            ));
+        }
+        Some((bus, quadlet.unit))
+    } else {
+        None
+    };
+    let old = docker
+        .inspect_container(&target.id, None)
+        .await
+        .map_err(|e| said(&e))?;
+    let config = old.config.clone().unwrap_or_default();
+    let wanted = config.image.clone().unwrap_or_default();
+    let reference = reference(&wanted).ok_or("pinned to one exact image")?;
+    let old_image_id = old.image.clone().unwrap_or_default();
+    let old_id = old.id.clone().unwrap_or_else(|| target.id.clone());
+    let name = old
+        .name
+        .clone()
+        .unwrap_or_else(|| target.name.clone())
+        .trim_start_matches('/')
+        .to_string();
+
+    // The newest image for the same tag.
+    {
+        use futures_util::StreamExt;
+        let slow = docker
+            .clone()
+            .with_timeout(Duration::from_secs(PULL_SECONDS));
+        let options = CreateImageOptionsBuilder::new()
+            .from_image(&reference)
+            .build();
+        let mut pulling = slow.create_image(Some(options), None, None);
+        let pulled = tokio::time::timeout(Duration::from_secs(PULL_SECONDS), async {
+            while let Some(step) = pulling.next().await {
+                step.map_err(|e| format!("the new image couldn't be downloaded ({})", said(&e)))?;
+            }
+            Ok::<(), String>(())
+        })
+        .await;
+        match pulled {
+            Ok(done) => done?,
+            Err(_) => return Err("the new image took too long to download".to_string()),
+        }
+    }
+    let new_image = docker
+        .inspect_image(&reference)
+        .await
+        .map_err(|e| said(&e))?;
+    let new_image_id = new_image.id.clone().unwrap_or_default();
+    if new_image_id == old_image_id {
+        return Ok(None);
+    }
+    if let Some((bus, unit)) = quadlet {
+        return Ok(Some(Prepared::Quadlet {
+            bus,
+            unit,
+            reference,
+            old_image_id,
+            new_image_id,
+            old_id,
+        }));
+    }
+    let old_image = docker.inspect_image(&old_image_id).await.ok();
+    let mut body = settings_for_new(
+        &config,
+        old_image.as_ref().and_then(|image| image.config.as_ref()),
+        &old_id,
+        &reference,
+    );
+    let mut host = old.host_config.clone().unwrap_or_default();
+    let mounts = old.mounts.clone().unwrap_or_default();
+    let volume_at = |destination: &str| {
+        mounts
+            .iter()
+            .find(|mount| {
+                mount.typ.as_deref() == Some("volume")
+                    && mount.destination.as_deref() == Some(destination)
+            })
+            .and_then(|mount| mount.name.clone())
+    };
+    // Volumes given without a name (`--mount type=volume,dst=/data`, a
+    // compose `- /data`) keep the volume they got, not a fresh empty one.
+    if let Some(given) = host.mounts.as_mut() {
+        for mount in given.iter_mut() {
+            let unnamed = mount.source.as_deref().is_none_or(str::is_empty);
+            if mount.typ == Some(bollard::models::MountType::VOLUME)
+                && unnamed
+                && let Some(volume) = mount.target.as_deref().and_then(volume_at)
+            {
+                mount.source = Some(volume);
+            }
+        }
+    }
+    // Volumes the container declares (its image's VOLUME, `-v /data`) with
+    // no name keep theirs too, read-only if they were. Volumes it borrows
+    // from another container (--volumes-from) are left to that setting.
+    let given: Vec<String> = host
+        .binds
+        .iter()
+        .flatten()
+        .filter_map(|bind| bind.split(':').nth(1).map(str::to_string))
+        .chain(
+            host.mounts
+                .iter()
+                .flatten()
+                .filter_map(|mount| mount.target.clone()),
+        )
+        .collect();
+    let declared = config.volumes.clone().unwrap_or_default();
+    let mut binds = host.binds.clone().unwrap_or_default();
+    for mount in &mounts {
+        let (Some(kind), Some(volume), Some(destination)) =
+            (&mount.typ, &mount.name, &mount.destination)
+        else {
+            continue;
+        };
+        if kind == "volume" && declared.contains(destination) && !given.contains(destination) {
+            let read_only = if mount.rw == Some(false) { ":ro" } else { "" };
+            binds.push(format!("{volume}:{destination}{read_only}"));
+        }
+    }
+    if !binds.is_empty() {
+        host.binds = Some(binds);
+    }
+    // The engine's own defaults for hidden and read-only system paths are
+    // left to the engine (a newer one may hide more); an explicit empty list
+    // (systempaths=unconfined) is kept.
+    if host.privileged != Some(true) {
+        if host
+            .masked_paths
+            .as_ref()
+            .is_some_and(|paths| !paths.is_empty())
+        {
+            host.masked_paths = None;
+        }
+        if host
+            .readonly_paths
+            .as_ref()
+            .is_some_and(|paths| !paths.is_empty())
+        {
+            host.readonly_paths = None;
+        }
+    }
+    // Inspect shows old-style links as `/other:/this/alias`; making a
+    // container takes `other:alias`.
+    if let Some(links) = host.links.as_mut() {
+        for link in links.iter_mut() {
+            if let Some((other, alias)) = link.split_once(':') {
+                let other = other.trim_start_matches('/');
+                let alias = alias.rsplit('/').next().unwrap_or(alias);
+                *link = format!("{other}:{alias}");
+            }
+        }
+    }
+    let shares_network = host
+        .network_mode
+        .as_deref()
+        .is_some_and(|mode| mode == "host" || mode == "none" || mode.starts_with("container:"));
+    let mut networks: Vec<(String, EndpointSettings)> = old
+        .network_settings
+        .as_ref()
+        .and_then(|settings| settings.networks.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(network, endpoint)| (network, endpoint_for_new(&endpoint, &old_id)))
+        .collect();
+    networks.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some(mode) = host.network_mode.as_deref()
+        && let Some(at) = networks.iter().position(|(network, _)| network == mode)
+    {
+        let first = networks.remove(at);
+        networks.insert(0, first);
+    }
+    let restart_policy = host
+        .restart_policy
+        .as_ref()
+        .and_then(|policy| policy.name)
+        .map(|name| name.to_string())
+        .filter(|name| !name.is_empty());
+    let restart_retries = host
+        .restart_policy
+        .as_ref()
+        .and_then(|policy| policy.maximum_retry_count);
+    body.host_config = Some(host);
+    let mut later = Vec::new();
+    if !shares_network {
+        let mut networks = networks.into_iter();
+        if let Some((network, endpoint)) = networks.next() {
+            body.networking_config = Some(NetworkingConfig {
+                endpoints_config: Some(HashMap::from([(network, endpoint)])),
+            });
+        }
+        later = networks.collect();
+    }
+    let was_running = old
+        .state
+        .as_ref()
+        .and_then(|state| state.running)
+        .unwrap_or(false);
+    // Its own stop time, at most 100 seconds.
+    let stop_seconds = i32::try_from(config.stop_timeout.unwrap_or(10).clamp(1, 100)).unwrap_or(10);
+    Ok(Some(Prepared::Container(Box::new(Swap {
+        name,
+        old_id,
+        new_image_id,
+        body,
+        later,
+        was_running,
+        stop_seconds,
+        restart_policy,
+        restart_retries,
+    }))))
+}
+
+/// The old container aside, the new one made and watched; put back if it
+/// fails. Runs to its end.
+async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut Claim) -> Outcome {
+    let mut journal = Journal {
+        name: swap.name.clone(),
+        old_id: swap.old_id.clone(),
+        was_running: swap.was_running,
+        restart_policy: swap.restart_policy.clone(),
+        restart_retries: swap.restart_retries,
+        new_id: None,
+        committed: false,
+    };
+    if let Err(why) = write_journal(data, &journal) {
+        return Outcome::NotUpdated(why);
+    }
+    // While it is aside, the old one must not be started by the daemon.
+    if let Err(why) = set_restart_policy(docker, &swap.old_id, None, None).await {
+        clear_journal(data);
+        return Outcome::NotUpdated(why);
+    }
+    let tried = async {
+        if swap.was_running {
+            let slow = docker.clone().with_timeout(Duration::from_secs(180));
+            slow.stop_container(
+                &swap.old_id,
+                Some(
+                    StopContainerOptionsBuilder::new()
+                        .t(swap.stop_seconds)
+                        .build(),
+                ),
+            )
+            .await
+            .map_err(|e| format!("the old container didn't stop ({})", said(&e)))?;
+        }
+        let old_name = format!("{}{OLD_SUFFIX}", swap.name);
+        docker
+            .rename_container(
+                &swap.old_id,
+                RenameContainerOptionsBuilder::new().name(&old_name).build(),
+            )
+            .await
+            .map_err(|e| format!("the old container couldn't be set aside ({})", said(&e)))?;
+        let new_id = make(
+            docker,
+            &swap.name,
+            &swap.new_image_id,
+            swap.body,
+            swap.later,
+            claim,
+        )
+        .await?;
+        journal.new_id = Some(new_id.clone());
+        write_journal(data, &journal)?;
+        if swap.was_running {
+            watch(docker, &new_id).await?;
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+    if let Err(why) = tried {
+        let result = match put_back(docker, &journal).await {
+            Ok(()) => Outcome::PutBack(why),
+            Err(NotPutBack::TryAgain(also)) => {
+                // The journal stays: Ghostship tries again when it next starts.
+                return Outcome::Broken(format!(
+                    "{why}; then putting it back failed ({also}): Ghostship will try again when it restarts"
+                ));
+            }
+            Err(NotPutBack::ByHand(also)) => Outcome::Broken(format!("{why}; then {also}")),
+        };
+        clear_journal(data);
+        return result;
+    }
+    // Decided: from here on only the old container is left to remove.
+    journal.committed = true;
+    let noted = write_journal(data, &journal);
+    let removed = put_back(docker, &journal).await;
+    if noted.is_ok() && matches!(removed, Err(NotPutBack::TryAgain(_))) {
+        // Left for the next start (the journal says what to do).
+    } else {
+        clear_journal(data);
+    }
+    match removed {
+        Ok(()) => Outcome::Updated,
+        Err(why) => Outcome::Broken(format!(
+            "the new version runs, but the old container {}{OLD_SUFFIX} couldn't be removed ({}): remove it by hand",
+            swap.name,
+            why.why()
+        )),
+    }
+}
+
+/// A quadlet's update: the new image is already under its tag, so systemd
+/// restarting the unit makes the container on it. Watched like the others,
+/// and checked to run the new image; if it fails, the tag goes back to the
+/// old image, the unit is restarted, and the old image is checked to run.
+async fn update_quadlet(
+    docker: &Docker,
+    bus: &zbus::Connection,
+    unit: &str,
+    name: &str,
+    old_id: &str,
+    reference: &str,
+    (old_image_id, new_image_id): (&str, &str),
+) -> Outcome {
+    use crate::systemd::Acted;
+    use ghostship_proto::ContainerAction::Restart;
+    let tried = match crate::systemd::act(bus, unit, Restart).await {
+        // Nothing happened (systemd refused): nothing to put back.
+        Err(Acted::NotDone(why)) => return Outcome::NotUpdated(why),
+        Err(Acted::Failed(why)) => Err(why),
+        Ok(()) => watch_by_name(docker, name, old_id, new_image_id).await,
+    };
+    let Err(why) = tried else {
+        return Outcome::Updated;
+    };
+    let (repo, tag) = split_reference(reference);
+    if let Err(error) = docker
+        .tag_image(
+            old_image_id,
+            Some(TagImageOptionsBuilder::new().repo(repo).tag(tag).build()),
+        )
+        .await
+    {
+        return Outcome::Broken(format!(
+            "{why}; and the old image couldn't be tagged back: {}",
+            said(&error)
+        ));
+    }
+    if let Err(error) = crate::systemd::act(bus, unit, Restart).await {
+        return Outcome::Broken(format!(
+            "{why}; and the old version didn't start again: {error}"
+        ));
+    }
+    // Put back only if the old image really runs again.
+    match running_image(docker, name).await {
+        Some(image) if image == old_image_id => Outcome::PutBack(why),
+        _ => Outcome::Broken(format!("{why}; and the old version isn't running again")),
+    }
+}
+
+/// The image the container of this very name runs, if it runs.
+async fn running_image(docker: &Docker, name: &str) -> Option<String> {
+    let now = docker.inspect_container(name, None).await.ok()?;
+    if plain_name(now.name.as_deref()) != name {
+        return None;
+    }
+    let running = now.state.as_ref().and_then(|state| state.running) == Some(true);
+    running.then(|| now.image.unwrap_or_default())
+}
+
+/// `registry:5000/app:1.4` → (`registry:5000/app`, `1.4`). The reference
+/// always has a tag here (see [`reference`]).
+pub fn split_reference(reference: &str) -> (&str, &str) {
+    let name_start = reference.rfind('/').map_or(0, |at| at + 1);
+    match reference.get(name_start..).and_then(|name| name.rfind(':')) {
+        Some(at) => (
+            reference.get(..name_start + at).unwrap_or(reference),
+            reference.get(name_start + at + 1..).unwrap_or("latest"),
+        ),
+        None => (reference, "latest"),
+    }
+}
+
+/// Whether the new container passed its watch: running the whole time, and
+/// healthy at the end if it has a health check.
+fn judge(state: &bollard::models::ContainerState, finished: bool) -> Option<Result<(), String>> {
+    if state.running != Some(true) {
+        let code = state.exit_code.unwrap_or(0);
+        return Some(Err(format!(
+            "the new version stopped (exit code {code}) within {WATCH_SECONDS} seconds"
+        )));
+    }
+    let health = state.health.as_ref().and_then(|health| health.status);
+    if health == Some(HealthStatusEnum::UNHEALTHY) {
+        return Some(Err("the new version failed its health check".to_string()));
+    }
+    if !finished {
+        return None;
+    }
+    match health {
+        Some(HealthStatusEnum::STARTING) => Some(Err(format!(
+            "the new version wasn't healthy after {WATCH_SECONDS} seconds"
+        ))),
+        _ => Some(Ok(())),
+    }
+}
+
+/// Watches the container systemd made (by its exact name: a new id, not
+/// `old_id`, on the new image) for [`WATCH_SECONDS`].
+async fn watch_by_name(
+    docker: &Docker,
+    name: &str,
+    old_id: &str,
+    new_image_id: &str,
+) -> Result<(), String> {
+    let started = tokio::time::Instant::now();
+    let mut seen: Option<String> = None;
+    loop {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let now = match docker.inspect_container(name, None).await {
+            Ok(now) if plain_name(now.name.as_deref()) == name => now,
+            _ => {
+                return Err(format!(
+                    "the new version stopped within {WATCH_SECONDS} seconds"
+                ));
+            }
+        };
+        let id = now.id.clone().unwrap_or_default();
+        if id == old_id {
+            return Err("systemd didn't make a new container".to_string());
+        }
+        if now.image.as_deref() != Some(new_image_id) {
+            return Err("the container systemd made doesn't run the new image".to_string());
+        }
+        // Made again by systemd's restart policy: it stopped.
+        if seen.as_ref().is_some_and(|first| *first != id) {
+            return Err(format!(
+                "the new version stopped and was restarted within {WATCH_SECONDS} seconds"
+            ));
+        }
+        seen = Some(id);
+        let finished = started.elapsed() >= Duration::from_secs(WATCH_SECONDS);
+        if let Some(verdict) = judge(&now.state.unwrap_or_default(), finished) {
+            return verdict;
+        }
+    }
+}
+
+/// Makes the new container (on exactly the image checked) and joins its
+/// other networks. Its id; or why not.
+async fn make(
+    docker: &Docker,
+    name: &str,
+    new_image_id: &str,
+    body: ContainerCreateBody,
+    networks: Vec<(String, EndpointSettings)>,
+    claim: &mut Claim,
+) -> Result<String, String> {
+    let made = docker
+        .create_container(
+            Some(CreateContainerOptionsBuilder::new().name(name).build()),
+            body,
+        )
+        .await
+        .map_err(|e| format!("the new container couldn't be made ({})", said(&e)))?;
+    let new_id = made.id;
+    claim.add(&new_id);
+    // The tag could have moved since it was checked: only the image checked.
+    let made_on = docker
+        .inspect_container(&new_id, None)
+        .await
+        .map_err(|e| said(&e))?
+        .image
+        .unwrap_or_default();
+    if made_on != new_image_id {
+        // Removed here: the put-back only knows ids it was told.
+        let _ = docker
+            .remove_container(
+                &new_id,
+                Some(
+                    RemoveContainerOptionsBuilder::new()
+                        .v(false)
+                        .force(true)
+                        .build(),
+                ),
+            )
+            .await;
+        return Err("the image's tag moved during the update".to_string());
+    }
+    for (network, endpoint) in networks {
+        if let Err(error) = docker
+            .connect_network(
+                &network,
+                NetworkConnectRequest {
+                    container: new_id.clone(),
+                    endpoint_config: Some(endpoint),
+                },
+            )
+            .await
+        {
+            let _ = docker
+                .remove_container(
+                    &new_id,
+                    Some(
+                        RemoveContainerOptionsBuilder::new()
+                            .v(false)
+                            .force(true)
+                            .build(),
+                    ),
+                )
+                .await;
+            return Err(format!(
+                "the new container couldn't join {network} ({})",
+                said(&error)
+            ));
+        }
+    }
+    Ok(new_id)
+}
+
+/// Starts the new container and watches it the whole time.
+async fn watch(docker: &Docker, new_id: &str) -> Result<(), String> {
+    docker
+        .start_container(new_id, None)
+        .await
+        .map_err(|e| format!("the new container didn't start ({})", said(&e)))?;
+    let watching = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let now = docker
+            .inspect_container(new_id, None)
+            .await
+            .map_err(|e| said(&e))?;
+        if now.restart_count.unwrap_or(0) > 0 {
+            return Err(format!(
+                "the new version stopped and was restarted within {WATCH_SECONDS} seconds"
+            ));
+        }
+        let finished = watching.elapsed() >= Duration::from_secs(WATCH_SECONDS);
+        if let Some(verdict) = judge(&now.state.unwrap_or_default(), finished) {
+            return verdict;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registries_and_say_so() {
+        assert_eq!(registry_of("nginx:latest"), "docker.io");
+        assert_eq!(registry_of("alan/tool:1"), "docker.io");
+        assert_eq!(registry_of("ghcr.io/x/app:1"), "ghcr.io");
+        assert_eq!(
+            registry_of("127.0.0.1:5077/gs-app:latest"),
+            "127.0.0.1:5077"
+        );
+        assert_eq!(registry_of("localhost/app:latest"), "localhost");
+        assert!(
+            is_loopback("127.0.0.1:5077")
+                && is_loopback("localhost")
+                && is_loopback("localhost:5000")
+        );
+        assert!(!is_loopback("ghcr.io") && !is_loopback("192.168.1.5:5000"));
+        let own = HashMap::from([(
+            "io.containers.autoupdate".to_string(),
+            "registry".to_string(),
+        )]);
+        assert!(opted_in(&own, None));
+        assert!(
+            !opted_in(&own, Some(&own)),
+            "an image can't say so for itself"
+        );
+        assert!(!opted_in(&HashMap::new(), None));
+    }
+
+    #[test]
+    fn the_same_repository_however_written() {
+        assert_eq!(normal_repository("docker.io/library/nginx"), "nginx");
+        assert_eq!(normal_repository("nginx"), "nginx");
+        assert_eq!(normal_repository("index.docker.io/alan/tool"), "alan/tool");
+        assert_eq!(
+            normal_repository("127.0.0.1:5077/gs-app"),
+            "127.0.0.1:5077/gs-app"
+        );
+    }
+
+    #[test]
+    fn the_watch_needs_running_and_healthy_at_the_end() {
+        use bollard::models::{ContainerState, Health};
+        let running = |health: Option<HealthStatusEnum>| ContainerState {
+            running: Some(true),
+            health: health.map(|status| Health {
+                status: Some(status),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(judge(&running(None), false), None, "still watching");
+        assert_eq!(judge(&running(None), true), Some(Ok(())));
+        assert_eq!(
+            judge(&running(Some(HealthStatusEnum::HEALTHY)), false),
+            None,
+            "healthy early isn't the end"
+        );
+        assert!(
+            judge(&running(Some(HealthStatusEnum::STARTING)), true)
+                .unwrap()
+                .is_err(),
+            "never became healthy"
+        );
+        assert!(
+            judge(&running(Some(HealthStatusEnum::UNHEALTHY)), false)
+                .unwrap()
+                .is_err()
+        );
+        let stopped = ContainerState {
+            running: Some(false),
+            exit_code: Some(3),
+            ..Default::default()
+        };
+        assert!(
+            judge(&stopped, false)
+                .unwrap()
+                .unwrap_err()
+                .contains("exit code 3")
+        );
+    }
+
+    #[test]
+    fn busy_containers_and_kept_aside_ones_are_refused() {
+        let target = |name: &str, id: &str| Target {
+            id: id.into(),
+            name: name.into(),
+            images: vec![],
+            labels: HashMap::new(),
+        };
+        assert!(is_busy(&target("app-ghostship-old", "1")));
+        assert!(!is_busy(&target("busy-test-app", "busy-test-id")));
+        {
+            let mut claim = Claim(Vec::new());
+            claim.add("busy-test-app");
+            assert!(is_busy(&target("busy-test-app", "x")));
+        }
+        assert!(
+            !is_busy(&target("busy-test-app", "x")),
+            "free again once it's over"
+        );
+    }
+
+    #[test]
+    fn references_keep_their_tag_and_pinned_ones_are_left() {
+        assert_eq!(reference("nginx").as_deref(), Some("nginx:latest"));
+        assert_eq!(reference("nginx:1.27").as_deref(), Some("nginx:1.27"));
+        assert_eq!(
+            reference("registry:5000/team/app").as_deref(),
+            Some("registry:5000/team/app:latest")
+        );
+        assert_eq!(
+            reference("lscr.io/linuxserver/sonarr:4").as_deref(),
+            Some("lscr.io/linuxserver/sonarr:4")
+        );
+        assert_eq!(reference("nginx@sha256:abcd"), None);
+        assert_eq!(
+            split_reference("registry:5000/team/app:1.4"),
+            ("registry:5000/team/app", "1.4")
+        );
+        assert_eq!(split_reference("nginx:latest"), ("nginx", "latest"));
+        assert_eq!(reference("sha256:abcd"), None);
+        assert_eq!(reference(&"a".repeat(64)), None);
+    }
+
+    #[test]
+    fn the_old_images_defaults_are_left_for_the_new_one() {
+        let image = ImageConfig {
+            env: Some(vec!["PATH=/usr/bin".into(), "VERSION=1".into()]),
+            cmd: Some(vec!["serve".into()]),
+            entrypoint: Some(vec!["/init".into()]),
+            labels: Some(HashMap::from([(
+                "org.opencontainers.image.version".into(),
+                "1".into(),
+            )])),
+            exposed_ports: Some(vec!["80/tcp".into()]),
+            working_dir: Some("/app".into()),
+            ..Default::default()
+        };
+        let config = ContainerConfig {
+            hostname: Some("0123456789ab".into()),
+            env: Some(vec![
+                "PATH=/usr/bin".into(),
+                "VERSION=1".into(),
+                "TZ=Europe/Berlin".into(),
+            ]),
+            cmd: Some(vec!["serve".into()]),
+            entrypoint: Some(vec!["/init".into()]),
+            labels: Some(HashMap::from([
+                ("org.opencontainers.image.version".into(), "1".into()),
+                ("com.docker.compose.project".into(), "media".into()),
+            ])),
+            exposed_ports: Some(vec!["80/tcp".into(), "9000/tcp".into()]),
+            working_dir: Some("/app".into()),
+            image: Some("app:latest".into()),
+            ..Default::default()
+        };
+        let body = settings_for_new(&config, Some(&image), "0123456789abcdef", "app:latest");
+        assert_eq!(body.env.unwrap(), vec!["TZ=Europe/Berlin".to_string()]);
+        assert_eq!(body.cmd, None);
+        assert_eq!(body.entrypoint, None);
+        assert_eq!(
+            body.hostname, None,
+            "the old short id isn't kept as the host name"
+        );
+        assert_eq!(body.working_dir, None);
+        assert_eq!(body.exposed_ports.unwrap(), vec!["9000/tcp".to_string()]);
+        let labels = body.labels.unwrap();
+        assert_eq!(
+            labels.get("com.docker.compose.project").map(String::as_str),
+            Some("media")
+        );
+        assert!(!labels.contains_key("org.opencontainers.image.version"));
+        assert_eq!(body.image.as_deref(), Some("app:latest"));
+
+        // Neither set an entrypoint: the new image's command applies.
+        let image_no_entry = ImageConfig {
+            entrypoint: None,
+            ..image.clone()
+        };
+        let plain = ContainerConfig {
+            entrypoint: None,
+            ..config.clone()
+        };
+        let body = settings_for_new(&plain, Some(&image_no_entry), "x", "app:latest");
+        assert_eq!(body.cmd, None, "the old image's command isn't carried over");
+        // A command set for this container is kept.
+        let own = ContainerConfig {
+            cmd: Some(vec!["serve".into(), "--fast".into()]),
+            entrypoint: Some(vec!["/init".into()]),
+            ..config.clone()
+        };
+        let body = settings_for_new(&own, Some(&image), "x", "app:latest");
+        assert_eq!(
+            body.cmd.unwrap(),
+            vec!["serve".to_string(), "--fast".to_string()]
+        );
+        assert_eq!(body.entrypoint, None);
+    }
+
+    #[test]
+    fn network_settings_drop_what_docker_filled_in() {
+        let endpoint = EndpointSettings {
+            aliases: Some(vec!["sonarr".into(), "0123456789ab".into()]),
+            ip_address: Some("172.18.0.5".into()),
+            network_id: Some("n".into()),
+            endpoint_id: Some("e".into()),
+            mac_address: Some("02:42:ac:12:00:05".into()),
+            ..Default::default()
+        };
+        let new = endpoint_for_new(&endpoint, "0123456789abcdef");
+        assert_eq!(new.aliases.unwrap(), vec!["sonarr".to_string()]);
+        assert_eq!(new.ip_address, None);
+        assert_eq!(new.network_id, None);
+        assert_eq!(new.mac_address, None);
+    }
+}

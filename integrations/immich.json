@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "key": "immich",
+  "name": "Immich",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "x-api-key"
+  },
+  "reads": [
+    {
+      "path": "/api/server/statistics",
+      "lines": [
+        {
+          "main": [
+            "photos"
+          ],
+          "detail": [
+            "photos_label",
+            "videos",
+            "usage"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/server/storage",
+      "lines": [
+        {
+          "main": [
+            "storage"
+          ],
+          "detail": [
+            "free"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{diskUseRaw|count}",
+            "max": "{diskSizeRaw|count}"
+          },
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "photos": "{photos|count|grouped}",
+    "photos_label": "Photos",
+    "videos": "{videos|not:0|count|grouped} videos",
+    "usage": "{usage|size} used",
+    "storage": "Storage",
+    "free": "{diskAvailableRaw|size} free of {diskSizeRaw|size}"
+  },
+  "actions": [],
+  "accounts": {
+    "needs_email": true,
+    "create": {
+      "method": "POST",
+      "path": "/api/admin/users",
+      "body": "{\"email\": \"{email}\", \"password\": \"{password}\", \"name\": \"{username}\", \"shouldChangePassword\": false}",
+      "id": "id"
+    },
+    "remove": {
+      "method": "PUT",
+      "path": "/api/admin/users/{id}",
+      "body": "{\"password\": \"{password}\"}",
+      "style": "lock"
+    }
+  }
+}

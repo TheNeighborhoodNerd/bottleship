@@ -1,0 +1,11 @@
+*
+!Cargo.toml
+!Cargo.lock
+!src/
+!migrations/
+!static/
+!themes/
+!integrations/
+!library/
+!vendor/
+!ghostship/

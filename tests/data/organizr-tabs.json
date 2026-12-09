@@ -1,0 +1,227 @@
+{
+  "response": {
+    "result": "success",
+    "message": null,
+    "data": {
+      "tabs": [
+        {
+          "id": 1,
+          "order": 1,
+          "category_id": 0,
+          "name": "Settings",
+          "url": "api/v2/page/settings",
+          "url_local": null,
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "fontawesome::cog",
+          "type": 0,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 2,
+          "order": 2,
+          "category_id": 0,
+          "name": "Homepage",
+          "url": "api/v2/page/homepage",
+          "url_local": null,
+          "default": 0,
+          "enabled": 0,
+          "group_id": 4,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "fontawesome::home",
+          "type": 0,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 3,
+          "order": 3,
+          "category_id": 1,
+          "name": "Jellyfin",
+          "url": "https://jellyfin.example.com",
+          "url_local": "http://192.168.1.5:8096",
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "plugins/images/tabs/jellyfin.png",
+          "type": 1,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 4,
+          "order": 4,
+          "category_id": 1,
+          "name": "Sonarr",
+          "url": "https://sonarr.example.com/",
+          "url_local": null,
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "plugins/images/tabs/sonarr.png",
+          "type": 1,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 5,
+          "order": 5,
+          "category_id": 1,
+          "name": "Radarr",
+          "url": "/radarr/",
+          "url_local": null,
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "plugins/images/tabs/radarr.png",
+          "type": 1,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 6,
+          "order": 6,
+          "category_id": 2,
+          "name": "Pi-hole",
+          "url": "http://pihole.lan/admin",
+          "url_local": null,
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "fontawesome::shield",
+          "type": 2,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        },
+        {
+          "id": 7,
+          "order": 7,
+          "category_id": 2,
+          "name": "Router",
+          "url": null,
+          "url_local": null,
+          "default": 0,
+          "enabled": 1,
+          "group_id": 1,
+          "group_id_max": 0,
+          "add_to_admin": 0,
+          "image": "fontawesome::wifi",
+          "type": 2,
+          "splash": null,
+          "ping": null,
+          "ping_url": null,
+          "timeout": null,
+          "timeout_ms": null,
+          "preload": null
+        }
+      ],
+      "categories": [
+        {
+          "id": 1,
+          "order": 1,
+          "category": "Unsorted",
+          "category_id": 0,
+          "image": "fontawesome::question",
+          "default": 1
+        },
+        {
+          "id": 2,
+          "order": 2,
+          "category": "Media",
+          "category_id": 1,
+          "image": "fontawesome::folder",
+          "default": 0
+        },
+        {
+          "id": 3,
+          "order": 3,
+          "category": "Network",
+          "category_id": 2,
+          "image": "fontawesome::folder",
+          "default": 0
+        }
+      ],
+      "groups": [
+        {
+          "id": 1,
+          "group": "Admin",
+          "group_id": 0,
+          "image": "plugins/images/groups/admin.png",
+          "default": 0
+        },
+        {
+          "id": 2,
+          "group": "Co-Admin",
+          "group_id": 1,
+          "image": "plugins/images/groups/coadmin.png",
+          "default": 0
+        },
+        {
+          "id": 3,
+          "group": "Super User",
+          "group_id": 2,
+          "image": "plugins/images/groups/superuser.png",
+          "default": 0
+        },
+        {
+          "id": 4,
+          "group": "Power User",
+          "group_id": 3,
+          "image": "plugins/images/groups/poweruser.png",
+          "default": 0
+        },
+        {
+          "id": 5,
+          "group": "User",
+          "group_id": 4,
+          "image": "plugins/images/groups/user.png",
+          "default": 1
+        },
+        {
+          "id": 6,
+          "group": "Guest",
+          "group_id": 999,
+          "image": "plugins/images/groups/guest.png",
+          "default": 0
+        }
+      ]
+    }
+  }
+}

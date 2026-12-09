@@ -1,0 +1,22 @@
+{
+ "status": "UNHEALTHY",
+ "dataStatus": "CRITICAL",
+ "summary": {
+  "total": 426,
+  "ok": 30,
+  "warn": 35,
+  "containedWarn": 1,
+  "onDemandWarn": 136,
+  "staleContent": 0,
+  "rolloutPending": 0,
+  "crit": 225
+ },
+ "checkedAt": "2026-11-21T01:21:04.884Z",
+ "problems": {
+  "earthquakes": {
+   "status": "EMPTY",
+   "records": 0,
+   "maxStaleMin": 30
+  }
+ }
+}

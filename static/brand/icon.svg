@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Bottleship</title>
+  <rect width="64" height="64" rx="14" fill="#09090c"/>
+  <g transform="translate(3.6 11.6) scale(0.888)">
+    <!-- The website's mark (bottleship.tech, mark.svg), held still: the app's Less motion setting can't reach into a picture. -->
+    <defs>
+      <clipPath id="c-bs"><path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z"/></clipPath>
+      <linearGradient id="f-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a46ff" stop-opacity=".42"/><stop offset=".55" stop-color="#0022f0" stop-opacity=".26"/><stop offset="1" stop-color="#000066" stop-opacity=".5"/></linearGradient>
+      <linearGradient id="e-bs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9aabff"/><stop offset=".6" stop-color="#3f5cff"/><stop offset="1" stop-color="#6a4dff"/></linearGradient>
+      <linearGradient id="sl-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#cdd3f2"/></linearGradient>
+      <linearGradient id="st-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1f3fa"/><stop offset=".55" stop-color="#a9b0c4"/><stop offset="1" stop-color="#6b7290"/></linearGradient>
+    </defs>
+    <path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z" fill="url(#f-bs)"/>
+    <g clip-path="url(#c-bs)">
+      <path d="M0 29.4q4-1.3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0V44H0Z" fill="#0022f0" opacity=".6"/>
+      <path d="M0 31.2q4-1.1 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0V44H0Z" fill="#000066" opacity=".8"/>
+    </g>
+    <g transform="translate(4.6 12.4) scale(.72)">
+      <g>
+        <path d="M10 18.4V2.6M20 18.4V.8M30 18.4V1.8M39.4 17.2 46.4 13.6" stroke="#eef0f8" stroke-width=".65" fill="none" stroke-linecap="round"/>
+        <g fill="url(#sl-bs)">
+          <path d="M8.4 3.4H11.6L12.3 6.8Q10 8 7.7 6.8Z"/><path d="M7.9 7.6H12.1L12.9 11.6Q10 12.8 7.1 11.6Z"/><path d="M7.5 12.4H12.5L13.4 16.8Q10 18 6.6 16.8Z"/>
+          <path d="M18.1 1.6H21.9L22.6 5.4Q20 6.6 17.4 5.4Z"/><path d="M17.6 6.2H22.4L23.2 10.8Q20 12 16.8 10.8Z"/><path d="M17.1 11.6H22.9L23.8 16.8Q20 18 16.2 16.8Z"/>
+          <path d="M28.3 2.6H31.7L32.4 6.2Q30 7.4 27.6 6.2Z"/><path d="M27.8 7H32.2L33 11.4Q30 12.6 27 11.4Z"/><path d="M27.3 12.2H32.7L33.6 16.8Q30 18 26.4 16.8Z"/>
+          <path d="M32 3.2L45.6 14L37.2 14.8Z"/>
+        </g>
+        <path d="M1.2 18.2H36.6Q39.6 18 41.2 16.4L39.6 21.4Q38.6 23.6 35.2 23.8H6Q2.6 23.6 1.8 21Z" fill="#c9cff0"/>
+        <path d="M20 .8l3.4.7-3.4.7Z" fill="#e535c8"/>
+      </g>
+    </g>
+    <path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z" fill="none" stroke="url(#e-bs)" stroke-width="1.6" stroke-linejoin="round"/>
+    <rect x="55.8" y="16.6" width="1.8" height="10.8" rx=".6" fill="#3f5cff"/>
+    <rect x="57.6" y="17.6" width="5.2" height="8.8" rx="1.2" fill="url(#st-bs)"/>
+    <path d="M59.3 18v8M61.1 18v8" stroke="#6b7290" stroke-opacity=".6" stroke-width=".45"/>
+    <path d="M7 11.2h14" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.3" stroke-linecap="round"/>
+  </g>
+</svg>

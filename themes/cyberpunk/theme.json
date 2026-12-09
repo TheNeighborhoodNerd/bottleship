@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "cyberpunk",
+  "name": "Cyberpunk",
+  "description": "Always dark, like a glowing circuit board: chips, coils and running traces, violet light, scanlines and stepped pixel corners, with one magenta spark. Seven colour sets, from Ultraviolet to Moonlight.",
+  "light": {
+    "text": "#e6e1f2",
+    "muted": "#b8b8c0",
+    "background": "#0c0818",
+    "surface": "#171322",
+    "border": "#9870d8",
+    "link": "#bd93f9",
+    "focus": "#bd93f9",
+    "focus-outline": "#d4bfff",
+    "problem": "#ff5555",
+    "done": "#50fa7b",
+    "important": "#ffb86c",
+    "button": "#5800f8",
+    "button-text": "#ffffff"
+  },
+  "font": "system",
+  "corners": "square"
+}

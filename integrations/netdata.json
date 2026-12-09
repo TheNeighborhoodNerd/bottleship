@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "key": "netdata",
+  "name": "Netdata",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/api/v1/info"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/info",
+      "lines": [
+        {
+          "main": [
+            "cores"
+          ],
+          "detail": [
+            "cores_label",
+            "ram"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "critical"
+          ],
+          "detail": [
+            "critical_label"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "warning"
+          ],
+          "detail": [
+            "warning_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/data?contexts=system.cpu&points=1&after=-10&time_group=average&group_by=selected&aggregation=sum&format=json2",
+      "lines": [
+        {
+          "main": [
+            "cpu"
+          ],
+          "detail": [
+            "pct_cpu"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{result.data.0.1.0|round}",
+            "max": "100"
+          }
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/data?contexts=system.ram&points=1&after=-10&time_group=average&group_by=selected&aggregation=sum&format=json2&dimensions=used&options=percentage",
+      "lines": [
+        {
+          "main": [
+            "mem"
+          ],
+          "detail": [
+            "pct_mem"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{result.data.0.1.0|round}",
+            "max": "100"
+          }
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/data?contexts=disk.space&points=1&after=-10&time_group=average&group_by=selected&aggregation=sum&format=json2&scope_instances=disk_space./&dimensions=used&options=percentage",
+      "lines": [
+        {
+          "main": [
+            "disk"
+          ],
+          "detail": [
+            "pct_disk"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{result.data.0.1.0|round}",
+            "max": "100"
+          }
+        }
+      ]
+    }
+  ],
+  "words": {
+    "cores": "{cores_total|count}",
+    "cores_label": "Cores",
+    "ram": "{ram_total|count|size} memory",
+    "critical": "{alarms.critical|not:0|count}",
+    "critical_label": "Critical alerts",
+    "warning": "{alarms.warning|not:0|count}",
+    "warning_label": "Warnings",
+    "cpu": "Processor",
+    "pct_cpu": "{result.data.0.1.0|round}%",
+    "mem": "Memory",
+    "pct_mem": "{result.data.0.1.0|round}%",
+    "disk": "Disk /",
+    "pct_disk": "{result.data.0.1.0|round}%"
+  },
+  "actions": []
+}

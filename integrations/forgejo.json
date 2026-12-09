@@ -1,0 +1,107 @@
+{
+  "format": 1,
+  "key": "forgejo",
+  "name": "Forgejo or Gitea",
+  "version": "1.0.0",
+  "needs_key": true,
+  "health": {
+    "path": "/api/healthz"
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "gitea_repositories",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "repos_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "gitea_issues_open",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "issues_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "gitea_users",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "users_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "gitea_organizations",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "orgs_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{total|count|grouped}",
+    "repos_label": "Repositories",
+    "issues_label": "Open issues",
+    "users_label": "Accounts",
+    "orgs_label": "Organisations"
+  },
+  "actions": []
+}

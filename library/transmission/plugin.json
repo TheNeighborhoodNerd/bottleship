@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "interface": 1,
+  "key": "transmission",
+  "name": "Transmission",
+  "version": "1.0.0",
+  "author": "Bottleship",
+  "description": "Active, paused and total torrents from Transmission, on a dashboard tile."
+}

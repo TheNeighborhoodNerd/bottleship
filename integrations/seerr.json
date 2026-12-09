@@ -1,0 +1,96 @@
+{
+  "format": 1,
+  "key": "seerr",
+  "name": "Seerr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/request/count",
+      "lines": [
+        {
+          "require": [
+            "{pending|count}"
+          ],
+          "needed": true,
+          "main": [
+            "pending"
+          ],
+          "detail": [
+            "pending_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{processing|count}"
+          ],
+          "main": [
+            "processing"
+          ],
+          "detail": [
+            "processing_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{available|count}"
+          ],
+          "main": [
+            "available"
+          ],
+          "detail": [
+            "available_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/issue/count",
+      "lines": [
+        {
+          "require": [
+            "{open|count}"
+          ],
+          "main": [
+            "issues"
+          ],
+          "detail": [
+            "issues_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "pending": "{pending|count|grouped}",
+    "pending_label": "Requests waiting for approval",
+    "processing": "{processing|count|grouped}",
+    "processing_label": "Approved, not here yet",
+    "available": "{available|count|grouped}",
+    "available_label": "Requests ready to watch",
+    "issues": "{open|count|grouped}",
+    "issues_label": "Open issues"
+  },
+  "actions": [],
+  "accounts": {
+    "needs_email": true,
+    "create": {
+      "method": "POST",
+      "path": "/api/v1/user",
+      "body": "{\"email\": \"{email}\", \"username\": \"{username}\", \"password\": \"{password}\"}",
+      "id": "id"
+    },
+    "remove": {
+      "method": "DELETE",
+      "path": "/api/v1/user/{id}"
+    }
+  }
+}

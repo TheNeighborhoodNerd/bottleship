@@ -1,0 +1,61 @@
+{
+  "format": 1,
+  "key": "ollama",
+  "name": "Ollama",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/api/version"
+  },
+  "reads": [
+    {
+      "path": "/api/tags",
+      "rows": "models",
+      "summary": true,
+      "sums": {
+        "disk": "size"
+      },
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "models_label",
+            "on_disk"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/ps",
+      "rows": "models",
+      "limit": 3,
+      "lines": [
+        {
+          "require": [
+            "{name}"
+          ],
+          "main": [
+            "name"
+          ],
+          "detail": [
+            "in_memory"
+          ],
+          "moment": "expires_at"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "count": "{count|count}",
+    "models_label": "Models",
+    "on_disk": "{disk|size} on disk",
+    "name": "{name}",
+    "in_memory": "{size|size} in memory"
+  },
+  "actions": []
+}

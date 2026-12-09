@@ -1,0 +1,13 @@
+/* Default with its icons on one colour (2026-11-29: many colours is an
+   option, one colour like the other themes the other). Added after
+   look.css only when the owner picks it. The icon squares go back to one
+   quiet square in the theme's colours; apps' letter squares take the
+   accent. More contrast still drops the squares (look.css), so this stays
+   out of its way. */
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button) > svg.icon { background: var(--square); color: var(--muted); }
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button):hover > svg.icon { color: var(--text); }
+  :root:not(.a11y-contrast) .sidebar a[aria-current] > svg.icon { background: rgb(255 255 255 / 0.3); color: var(--button-text); box-shadow: none; }
+  :root:not(.a11y-contrast) .home-tile svg.icon { color: var(--link); background: var(--accent-soft); }
+  :root:not(.a11y-contrast) .letter-icon { background: var(--button); color: var(--button-text); }
+}

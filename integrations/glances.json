@@ -1,0 +1,117 @@
+{
+  "format": 1,
+  "key": "glances",
+  "name": "Glances",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/api/4/status"
+  },
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/api/4/quicklook",
+      "lines": [
+        {
+          "main": [
+            "cpu"
+          ],
+          "detail": [
+            "cpu_pct"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{cpu|round}",
+            "max": "100"
+          },
+          "needed": true
+        },
+        {
+          "main": [
+            "mem"
+          ],
+          "detail": [
+            "mem_pct"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{mem|round}",
+            "max": "100"
+          }
+        },
+        {
+          "require": [
+            "{swap|not:0}"
+          ],
+          "main": [
+            "swap"
+          ],
+          "detail": [
+            "swap_pct"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{swap|round}",
+            "max": "100"
+          }
+        }
+      ]
+    },
+    {
+      "path": "/api/4/load",
+      "lines": [
+        {
+          "main": [
+            "load"
+          ],
+          "detail": [
+            "load_label",
+            "cores"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/4/fs",
+      "rows": "",
+      "limit": 4,
+      "lines": [
+        {
+          "require": [
+            "{size|not:0}"
+          ],
+          "main": [
+            "mount"
+          ],
+          "detail": [
+            "free"
+          ],
+          "look": "bar",
+          "bar": {
+            "value": "{used|count}",
+            "max": "{size|count}"
+          }
+        }
+      ]
+    }
+  ],
+  "words": {
+    "cpu": "Processor",
+    "cpu_pct": "{cpu|round}%",
+    "mem": "Memory",
+    "mem_pct": "{mem|round}%",
+    "swap": "Swap",
+    "swap_pct": "{swap|round}%",
+    "load": "{min1|tenths}",
+    "load_label": "Load",
+    "cores": "{cpucore|count} cores",
+    "mount": "{mnt_point}",
+    "free": "{free|size} free"
+  },
+  "actions": []
+}

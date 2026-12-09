@@ -1,0 +1,38 @@
+[
+ {
+  "title": "Book 1",
+  "authorId": 1,
+  "releaseDate": "2026-11-19T08:00:00Z",
+  "monitored": true,
+  "grabbed": false,
+  "id": 342,
+  "author": {
+   "authorName": "Author A",
+   "id": 1
+  }
+ },
+ {
+  "title": "Book 2",
+  "authorId": 1,
+  "releaseDate": "2026-11-20T08:00:00Z",
+  "monitored": true,
+  "grabbed": false,
+  "id": 337,
+  "author": {
+   "authorName": "Author A",
+   "id": 1
+  }
+ },
+ {
+  "title": "Book 3",
+  "authorId": 1,
+  "releaseDate": "2026-11-21T08:00:00Z",
+  "monitored": true,
+  "grabbed": false,
+  "id": 353,
+  "author": {
+   "authorName": "Author A",
+   "id": 1
+  }
+ }
+]

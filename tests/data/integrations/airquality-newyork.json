@@ -1,0 +1,39 @@
+{
+    "latitude": 40.699997,
+    "longitude": -74.0,
+    "generationtime_ms": 0.3523826599121094,
+    "utc_offset_seconds": -18000,
+    "timezone": "America/New_York",
+    "timezone_abbreviation": "GMT-5",
+    "elevation": 0.0,
+    "current_units": {
+        "time": "iso8601",
+        "interval": "seconds",
+        "european_aqi": "EAQI",
+        "us_aqi": "USAQI",
+        "uv_index": "",
+        "pm2_5": "\u03bcg/m\u00b3",
+        "pm10": "\u03bcg/m\u00b3",
+        "ozone": "\u03bcg/m\u00b3",
+        "nitrogen_dioxide": "\u03bcg/m\u00b3",
+        "alder_pollen": "grains/m\u00b3",
+        "birch_pollen": "grains/m\u00b3",
+        "grass_pollen": "grains/m\u00b3",
+        "ragweed_pollen": "grains/m\u00b3"
+    },
+    "current": {
+        "time": "2026-11-25T19:00",
+        "interval": 3600,
+        "european_aqi": 57,
+        "us_aqi": 48,
+        "uv_index": 0.0,
+        "pm2_5": 10.7,
+        "pm10": 11.6,
+        "ozone": 8.0,
+        "nitrogen_dioxide": 53.9,
+        "alder_pollen": null,
+        "birch_pollen": null,
+        "grass_pollen": null,
+        "ragweed_pollen": null
+    }
+}

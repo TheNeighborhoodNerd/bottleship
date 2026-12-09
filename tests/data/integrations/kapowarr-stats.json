@@ -1,0 +1,12 @@
+{
+  "error": null,
+  "result": {
+    "volumes": 0,
+    "monitored": null,
+    "unmonitored": null,
+    "issues": 0,
+    "downloaded_issues": 0,
+    "files": 0,
+    "total_file_size": 0
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "key": "stash",
+  "name": "Stash",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "ApiKey"
+  },
+  "reads": [
+    {
+      "path": "/graphql",
+      "post": "{\"query\": \"{ stats { scene_count scenes_size scenes_duration image_count performer_count studio_count } }\"}",
+      "lines": [
+        {
+          "main": [
+            "scenes"
+          ],
+          "detail": [
+            "scenes_label",
+            "size",
+            "length"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "images"
+          ],
+          "look": "number",
+          "detail": [
+            "images_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "scenes": "{data.stats.scene_count|count|grouped}",
+    "size": "{data.stats.scenes_size|not:0|size}",
+    "length": "{data.stats.scenes_duration|not:0|duration}",
+    "images": "{data.stats.image_count|not:0|count|grouped}",
+    "scenes_label": "Scenes",
+    "images_label": "Images"
+  },
+  "actions": []
+}

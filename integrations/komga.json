@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "key": "komga",
+  "name": "Komga",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-API-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/series?size=1",
+      "lines": [
+        {
+          "main": [
+            "series"
+          ],
+          "look": "number",
+          "needed": true,
+          "detail": [
+            "series_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/books?size=1",
+      "lines": [
+        {
+          "main": [
+            "books"
+          ],
+          "look": "number",
+          "needed": true,
+          "detail": [
+            "books_label"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/books?read_status=UNREAD&size=1",
+      "lines": [
+        {
+          "main": [
+            "unread"
+          ],
+          "look": "number",
+          "detail": [
+            "unread_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "series": "{totalElements|count|grouped}",
+    "books": "{totalElements|count|grouped}",
+    "unread": "{totalElements|not:0|count|grouped}",
+    "series_label": "Series",
+    "books_label": "Books",
+    "unread_label": "Unread"
+  },
+  "actions": [],
+  "accounts": {
+    "needs_email": true,
+    "create": {
+      "method": "POST",
+      "path": "/api/v2/users",
+      "body": "{\"email\": \"{email}\", \"password\": \"{password}\", \"roles\": []}",
+      "id": "id"
+    },
+    "remove": {
+      "method": "DELETE",
+      "path": "/api/v2/users/{id}"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "standard",
+  "name": "Default",
+  "description": "Near-black, with a colour for every app and menu item, and cobalt, violet and magenta glints.",
+  "light": {
+    "text": "#ececf2",
+    "muted": "#a0a0b1",
+    "background": "#09090c",
+    "surface": "#14141b",
+    "border": "#6c6c7c",
+    "link": "#7280ff",
+    "focus": "#f27ae0",
+    "focus-outline": "#ececf2",
+    "problem": "#f27ae0",
+    "done": "#3fd29a",
+    "important": "#b48cff",
+    "button": "#0022f0",
+    "button-text": "#ffffff"
+  },
+  "font": "geist",
+  "corners": "round"
+}
