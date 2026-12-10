@@ -24,14 +24,15 @@ def post(path, body):
     return r.status, next((v.split(";")[0] for k, v in r.getheaders()
         if k.lower() == "set-cookie" and "bottleship_session" in v), None)
 
-srv = subprocess.Popen([BIN], env=dict(os.environ, BOTTLESHIP_DATA_DIR=DATA, BOTTLESHIP_PORT=str(PORT)),
+srv = subprocess.Popen([BIN], env=dict(os.environ, BOTTLESHIP_DATA_DIR=DATA, BOTTLESHIP_PORT=str(PORT),
+                                BOTTLESHIP_SETUP_CODE="PHONE-WIDTH-SETUP-CODE"),
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 d = None
 try:
     for _ in range(120):
         try: socket.create_connection(("127.0.0.1", PORT), 1).close(); break
         except OSError: time.sleep(0.5)
-    st, ck = post("/setup", {"username": "Sam", "password": PASSWORD, "password_again": PASSWORD})
+    st, ck = post("/setup", {"setup_code": "PHONE-WIDTH-SETUP-CODE", "username": "Sam", "password": PASSWORD, "password_again": PASSWORD})
     assert ck, st
     dbs = [os.path.join(DATA, f) for f in os.listdir(DATA) if f.endswith((".db", ".sqlite", ".sqlite3"))]
     db = sqlite3.connect(dbs[0])

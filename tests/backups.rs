@@ -22,6 +22,7 @@ use tower::ServiceExt;
 
 const HOST: &str = "bottleship.lan:8585";
 const PASSWORD: &str = "correct horse battery";
+const SETUP_CODE: &str = "TEST-CODE-0000-ABCD";
 const PASSPHRASE: &str = "four words that never meet";
 const BOUNDARY: &str = "bottleshiptestboundary";
 
@@ -50,6 +51,10 @@ impl Server {
         let config = Config::with_data_dir(dir);
         let db = bottleship::db::open(&config).await.unwrap();
         let auth = Auth::new(db.clone(), SecretKey::load_or_create(dir).unwrap());
+        // #497: a fresh install has a setup code (none once there is an Admin).
+        auth.issue_setup_code(now(), Some(SETUP_CODE.to_string()))
+            .await
+            .unwrap();
         let app = router(AppState {
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(
@@ -197,7 +202,18 @@ async fn sam_with_two_factor(server: &Server) -> (TotpSecret, Vec<String>) {
 }
 
 fn multipart(passphrase: &str, file: Option<&[u8]>) -> (String, Vec<u8>) {
+    multipart_with_code(SETUP_CODE, passphrase, file)
+}
+
+/// The first-run restore form, with the setup code in its first box.
+fn multipart_with_code(code: &str, passphrase: &str, file: Option<&[u8]>) -> (String, Vec<u8>) {
     let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"restore_setup_code\"\r\n\r\n{code}\r\n"
+        )
+        .as_bytes(),
+    );
     body.extend_from_slice(
         format!(
             "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"passphrase\"\r\n\r\n{passphrase}\r\n"
@@ -536,7 +552,9 @@ async fn no_first_admin_is_made_once_a_restore_is_waiting() {
     let made = server
         .post(
             "/setup",
-            "username=Robin&password=another+long+one&password_again=another+long+one",
+            &format!(
+                "setup_code={SETUP_CODE}&username=Robin&password=another+long+one&password_again=another+long+one"
+            ),
         )
         .await;
     assert_eq!(made.status, StatusCode::SEE_OTHER);
@@ -568,5 +586,201 @@ async fn wrong_passphrases_on_the_first_run_restore_are_limited() {
     let (kind, body) = multipart(PASSPHRASE, Some(&backup));
     let blocked = new.send(Method::POST, "/setup/restore", &kind, body).await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(!bottleship::backup::restore::is_staged(dir.path()));
+}
+
+#[tokio::test]
+async fn restore_needs_the_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::on(dir.path()).await;
+    let (kind, body) = multipart_with_code("", PASSPHRASE, Some(b"anything"));
+    let refused = server
+        .send(Method::POST, "/setup/restore", &kind, body)
+        .await;
+    assert_eq!(refused.status, StatusCode::OK);
+    assert!(
+        refused.text().contains("That isn&#39;t the setup code")
+            || refused.text().contains("That isn't the setup code")
+    );
+    let (kind, body) = multipart_with_code("WRONG-CODE-0000", PASSPHRASE, Some(b"anything"));
+    let refused = server
+        .send(Method::POST, "/setup/restore", &kind, body)
+        .await;
+    assert!(refused.text().contains("setup code"));
+    assert!(!bottleship::backup::restore::is_staged(dir.path()));
+    // Wrong codes are counted: the sixth try waits, even with the right code.
+    for _ in 0..4 {
+        let (kind, body) = multipart_with_code("WRONG-CODE-0000", PASSPHRASE, Some(b"x"));
+        server
+            .send(Method::POST, "/setup/restore", &kind, body)
+            .await;
+    }
+    let (kind, body) = multipart(PASSPHRASE, Some(b"x"));
+    let waits = server
+        .send(Method::POST, "/setup/restore", &kind, body)
+        .await;
+    assert_eq!(waits.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// A restore that fails (wrong passphrase) leaves the code for the next try;
+/// a staged restore uses it up.
+#[tokio::test]
+async fn failed_restore_keeps_the_code() {
+    let old_dir = tempfile::tempdir().unwrap();
+    let old = Server::on(old_dir.path()).await;
+    let backups = bottleship::backup::Backups::new(old.db.clone(), old.auth.backup_sealer(), None);
+    backups.set_passphrase(PASSPHRASE.into()).await.unwrap();
+    let download = backups.make_for_download(false, now()).await.unwrap();
+    let backup = std::fs::read(&download.path).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut new = Server::on(dir.path()).await;
+    let (kind, body) = multipart("not the passphrase", Some(&backup));
+    let wrong = new.send(Method::POST, "/setup/restore", &kind, body).await;
+    assert!(wrong.text().contains("The passphrase is wrong"));
+    // The code still works (typed loosely).
+    let (kind, body) = multipart_with_code("test code 0000 abcd", PASSPHRASE, Some(&backup));
+    let done = new.send(Method::POST, "/setup/restore", &kind, body).await;
+    assert!(
+        done.text().contains("The backup is checked and in place"),
+        "{}",
+        done.text()
+    );
+    assert!(bottleship::backup::restore::is_staged(dir.path()));
+    // Used up now.
+    let again = new
+        .auth
+        .check_setup_code(SETUP_CODE, "192.168.1.30".parse().unwrap(), now())
+        .await
+        .unwrap();
+    assert_eq!(again, bottleship::auth::setup_code::Checked::Wrong);
+}
+
+// ----- #497 review: a stranger can't hold up the owner's set-up ---------------
+
+/// A request whose body arrives in pieces, as the test chooses. Gives the
+/// sender that feeds it, and the pending answer.
+fn slow_request(
+    app: &Router,
+    path: &str,
+    content_type: &str,
+) -> (
+    tokio::sync::mpsc::Sender<Result<Vec<u8>, std::io::Error>>,
+    tokio::task::JoinHandle<StatusCode>,
+) {
+    let (feed, pieces) = tokio::sync::mpsc::channel(8);
+    let stream = futures_util::stream::unfold(pieces, |mut pieces| async move {
+        pieces.recv().await.map(|item| (item, pieces))
+    });
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header("host", HOST)
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", content_type)
+        .body(Body::from_stream(stream))
+        .unwrap();
+    let peer: SocketAddr = "192.168.1.66:50000".parse().unwrap();
+    request.extensions_mut().insert(ConnectInfo(peer));
+    let app = app.clone();
+    let handle = tokio::spawn(async move { app.oneshot(request).await.unwrap().status() });
+    (feed, handle)
+}
+
+fn field_start(name: &str) -> String {
+    format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n")
+}
+
+fn owner_form() -> String {
+    format!(
+        "setup_code={SETUP_CODE}&username=Sam&password={0}&password_again={0}",
+        PASSWORD.replace(' ', "+")
+    )
+}
+
+/// A stranger whose restore body never gets as far as the code holds nothing:
+/// the owner's set-up goes straight through.
+#[tokio::test]
+async fn a_restore_with_a_stalled_body_does_not_hold_up_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::on(dir.path()).await;
+    let kind = format!("multipart/form-data; boundary={BOUNDARY}");
+    let (feed, stranger) = slow_request(&server.app, "/setup/restore", &kind);
+    // The code box opens and then nothing more arrives.
+    feed.send(Ok(
+        format!("{}WRO", field_start("restore_setup_code")).into_bytes()
+    ))
+    .await
+    .unwrap();
+    tokio::task::yield_now().await;
+
+    let made = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        server.post("/setup", &owner_form()),
+    )
+    .await
+    .expect("the owner's set-up must not wait for the stranger");
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.text());
+    drop(feed);
+    let _ = stranger.await;
+}
+
+/// A restore that has the right code and is still arriving is a restore under
+/// way: set-up (and a second restore) are told so at once, never kept waiting.
+#[tokio::test]
+async fn a_restore_under_way_is_answered_at_once_not_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::on(dir.path()).await;
+    let kind = format!("multipart/form-data; boundary={BOUNDARY}");
+    let (feed, restoring) = slow_request(&server.app, "/setup/restore", &kind);
+    feed.send(Ok(format!(
+        "{}{SETUP_CODE}\r\n{}half of a passphr",
+        field_start("restore_setup_code"),
+        field_start("passphrase")
+    )
+    .into_bytes()))
+        .await
+        .unwrap();
+    // Let the restore take its turn.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let told = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        server.post("/setup", &owner_form()),
+    )
+    .await
+    .expect("set-up must not wait for a restore");
+    assert_eq!(told.status, StatusCode::CONFLICT, "{}", told.text());
+    assert!(told.text().contains("A restore is under way"));
+    assert!(server.auth.needs_first_admin().await.unwrap());
+
+    let (kind, body) = multipart(PASSPHRASE, Some(b"x"));
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        server.send(Method::POST, "/setup/restore", &kind, body),
+    )
+    .await
+    .expect("a second restore must not wait either");
+    assert!(second.text().contains("A restore is under way"));
+    drop(feed);
+    let _ = restoring.await;
+}
+
+/// The code is read under a time limit before anything else: a first box that
+/// never finishes is answered "not the code" (see `CODE_READ_TIME`), and a
+/// first box that is something else is wrong too.
+#[tokio::test]
+async fn a_restore_whose_first_box_is_not_the_code_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::on(dir.path()).await;
+    let kind = format!("multipart/form-data; boundary={BOUNDARY}");
+    let body = format!(
+        "{}{PASSPHRASE}\r\n--{BOUNDARY}--\r\n",
+        field_start("passphrase")
+    );
+    let refused = server
+        .send(Method::POST, "/setup/restore", &kind, body.into_bytes())
+        .await;
+    assert!(refused.text().contains("setup code"), "{}", refused.text());
     assert!(!bottleship::backup::restore::is_staged(dir.path()));
 }

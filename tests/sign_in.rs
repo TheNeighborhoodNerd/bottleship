@@ -23,6 +23,7 @@ use tower::ServiceExt;
 const HOST: &str = "bottleship.lan:8585";
 const PASSWORD: &str = "correct horse battery";
 const ADDRESS: &str = "192.168.1.20:50000";
+const SETUP_CODE: &str = "TEST-CODE-0000-ABCD";
 
 struct Answer {
     status: StatusCode,
@@ -104,6 +105,11 @@ impl Site {
         let config = Config::with_data_dir(folder.path().to_path_buf());
         let db = bottleship::db::open(&config).await.unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap()).with_second_step_rule(rule);
+        // #497: a fresh install has a setup code, set the way
+        // BOTTLESHIP_SETUP_CODE sets it.
+        auth.issue_setup_code(now(), Some(SETUP_CODE.to_string()))
+            .await
+            .unwrap();
         let caddy = bottleship::caddy::Caddy::new(db.clone(), paths);
         let app = router(AppState {
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
@@ -439,7 +445,7 @@ async fn making_the_admin_signs_them_straight_in() {
     let mut browser = Browser::default();
 
     let form = format!(
-        "username=Sam&password={0}&password_again={0}",
+        "setup_code=TEST-CODE-0000-ABCD&username=Sam&password={0}&password_again={0}",
         encoded(PASSWORD)
     );
     let made = site.post(&mut browser, "/setup", &form).await;
@@ -476,7 +482,7 @@ async fn set_up_problems_are_explained_and_nothing_is_made() {
         .post(
             &mut browser,
             "/setup",
-            "username=&password=&password_again=x",
+            "setup_code=TEST-CODE-0000-ABCD&username=&password=&password_again=x",
         )
         .await;
     for wanted in [
@@ -490,25 +496,26 @@ async fn set_up_problems_are_explained_and_nothing_is_made() {
     for (form, wanted) in [
         (
             format!(
-                "username=Sam&password={}&password_again=something+else+entirely",
+                "setup_code=TEST-CODE-0000-ABCD&username=Sam&password={}&password_again=something+else+entirely",
                 encoded(PASSWORD)
             ),
             "The two passwords are not the same",
         ),
         (
-            "username=Sam&password=short&password_again=short".to_string(),
+            "setup_code=TEST-CODE-0000-ABCD&username=Sam&password=short&password_again=short"
+                .to_string(),
             "Password must be at least 8 characters",
         ),
         (
             format!(
-                "username=&password={0}&password_again={0}",
+                "setup_code=TEST-CODE-0000-ABCD&username=&password={0}&password_again={0}",
                 encoded(PASSWORD)
             ),
             "Enter a username",
         ),
         (
             format!(
-                "username=Sam+Smith&password={0}&password_again={0}",
+                "setup_code=TEST-CODE-0000-ABCD&username=Sam+Smith&password={0}&password_again={0}",
                 encoded(PASSWORD)
             ),
             "Username can't contain spaces",
@@ -536,7 +543,7 @@ async fn what_was_typed_for_the_username_comes_back_escaped() {
         .post(
             &mut browser,
             "/setup",
-            "username=%3Cscript%3Ealert(1)%3C%2Fscript%3E&password=x&password_again=y",
+            "setup_code=TEST-CODE-0000-ABCD&username=%3Cscript%3Ealert(1)%3C%2Fscript%3E&password=x&password_again=y",
         )
         .await;
     assert!(!answer.body.contains("<script>alert"));
@@ -553,7 +560,7 @@ async fn set_up_is_over_once_an_admin_exists() {
 
     // Sending the form anyway makes nothing.
     let form = format!(
-        "username=Eve&password={0}&password_again={0}",
+        "setup_code=TEST-CODE-0000-ABCD&username=Eve&password={0}&password_again={0}",
         encoded(PASSWORD)
     );
     let answer = site.post(&mut browser, "/setup", &form).await;
@@ -565,6 +572,296 @@ async fn set_up_is_over_once_an_admin_exists() {
         .await
         .unwrap();
     assert_eq!(eve, LoginOutcome::WrongUsernameOrPassword);
+}
+
+// ----- #497: the setup code -------------------------------------------------
+
+fn setup_form(code: &str) -> String {
+    format!(
+        "setup_code={}&username=Sam&password={1}&password_again={1}",
+        encoded(code),
+        encoded(PASSWORD)
+    )
+}
+
+#[tokio::test]
+async fn setup_needs_the_code() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    let answer = site.post(&mut browser, "/setup", &setup_form("")).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(
+        answer.body.contains("That isn&#39;t the setup code")
+            || answer.body.contains("That isn't the setup code"),
+        "{}",
+        answer.body
+    );
+    assert!(browser.cookie.is_none());
+    // Not even sent at all.
+    let none = site
+        .post(
+            &mut browser,
+            "/setup",
+            &format!(
+                "username=Sam&password={0}&password_again={0}",
+                PASSWORD.replace(' ', "+")
+            ),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert!(site.auth.needs_first_admin().await.unwrap());
+}
+
+#[tokio::test]
+async fn wrong_code_is_refused_and_counted() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    for _ in 0..5 {
+        let answer = site
+            .post(&mut browser, "/setup", &setup_form("WRONG-CODE-0000"))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+    // The sixth try from the same address waits, even with the right code.
+    let sixth = site
+        .post(&mut browser, "/setup", &setup_form(SETUP_CODE))
+        .await;
+    assert_eq!(
+        sixth.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        sixth.body
+    );
+    assert!(site.auth.needs_first_admin().await.unwrap());
+}
+
+/// How many rows the guessing counts hold for subjects like `pattern`.
+async fn failure_rows(site: &Site, pattern: &'static str) -> i64 {
+    site.db
+        .call(move |db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM login_failures WHERE subject LIKE ?1",
+                [pattern],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// A code Bottleship made can't be guessed (58 bits), so wrong ones count
+/// against nobody: not the address, not the sign-in limit (#497 review).
+#[tokio::test]
+async fn wrong_tries_at_a_made_code_are_not_counted_at_all() {
+    let site = Site::fresh().await;
+    let made = site.auth.issue_setup_code(1, None).await.unwrap().unwrap();
+    let mut browser = Browser::default();
+    for _ in 0..12 {
+        let answer = site
+            .post(&mut browser, "/setup", &setup_form("WRONG-CODE-0000"))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK);
+    }
+    assert_eq!(failure_rows(&site, "%").await, 0);
+    let right = site
+        .post(&mut browser, "/setup", &setup_form(&made.to_string()))
+        .await;
+    assert_eq!(right.status, StatusCode::SEE_OTHER, "{}", right.body);
+}
+
+/// With every visitor looking like one address, a stranger's failed sign-ins
+/// use up that address's sign-in limit; the owner's setup code is not behind
+/// that limit, for a made code or a chosen one.
+#[tokio::test]
+async fn failed_sign_ins_never_make_the_owner_wait_for_the_setup_code() {
+    for made in [true, false] {
+        let site = Site::fresh().await;
+        let code = if made {
+            site.auth
+                .issue_setup_code(1, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .to_string()
+        } else {
+            SETUP_CODE.to_string()
+        };
+        let address: SocketAddr = ADDRESS.parse().unwrap();
+        for _ in 0..6 {
+            site.auth
+                .start_login("nobody", "a wrong password", address.ip(), now())
+                .await
+                .unwrap();
+        }
+        assert!(failure_rows(&site, "address:%").await >= 5);
+        let mut browser = Browser::default();
+        let right = site.post(&mut browser, "/setup", &setup_form(&code)).await;
+        assert_eq!(
+            right.status,
+            StatusCode::SEE_OTHER,
+            "made: {made}: {}",
+            right.body
+        );
+    }
+}
+
+/// A chosen code (`BOTTLESHIP_SETUP_CODE`) counts its wrong tries on their own
+/// count, not the sign-in one.
+#[tokio::test]
+async fn wrong_tries_at_a_chosen_code_have_their_own_count() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    for _ in 0..3 {
+        site.post(&mut browser, "/setup", &setup_form("WRONG-CODE-0000"))
+            .await;
+    }
+    assert_eq!(failure_rows(&site, "address:%").await, 0);
+    assert_eq!(failure_rows(&site, "setup-code-address:%").await, 3);
+}
+
+#[tokio::test]
+async fn right_code_makes_the_admin() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    let made = site
+        .post(&mut browser, "/setup", &setup_form(SETUP_CODE))
+        .await;
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
+    assert_eq!(made.location(), "/admin");
+    assert!(!site.auth.needs_first_admin().await.unwrap());
+}
+
+#[tokio::test]
+async fn code_is_forgiving_about_case_and_spaces() {
+    for typed in [
+        "test code 0000 abcd",
+        "TESTCODE0000ABCD",
+        " test-code-0000-abcd ",
+    ] {
+        let site = Site::fresh().await;
+        let mut browser = Browser::default();
+        let made = site.post(&mut browser, "/setup", &setup_form(typed)).await;
+        assert_eq!(made.status, StatusCode::SEE_OTHER, "{typed}: {}", made.body);
+    }
+}
+
+#[tokio::test]
+async fn restart_makes_old_code_useless() {
+    let site = Site::fresh().await;
+    let first = site.auth.issue_setup_code(1, None).await.unwrap().unwrap();
+    // The container restarts: a new code, the old one stops working.
+    let second = site.auth.issue_setup_code(2, None).await.unwrap().unwrap();
+    let mut browser = Browser::default();
+    let old = site
+        .post(&mut browser, "/setup", &setup_form(&first.to_string()))
+        .await;
+    assert_eq!(old.status, StatusCode::OK);
+    assert!(site.auth.needs_first_admin().await.unwrap());
+    // (A different address, so the wrong try above isn't in the way.)
+    let new = site
+        .post(&mut browser, "/setup", &setup_form(&second.to_string()))
+        .await;
+    assert_eq!(new.status, StatusCode::SEE_OTHER, "{}", new.body);
+}
+
+#[tokio::test]
+async fn racing_setups_make_one_admin() {
+    let site = Site::fresh().await;
+    let (mut one, mut two) = (Browser::default(), Browser::default());
+    let form = setup_form(SETUP_CODE);
+    let (a, b) = tokio::join!(
+        site.post(&mut one, "/setup", &form),
+        site.post(&mut two, "/setup", &form)
+    );
+    let mut locations = [a.location().to_string(), b.location().to_string()];
+    locations.sort();
+    // One signed straight in; the other is told it is already set up.
+    assert_eq!(locations, ["/admin".to_string(), "/login".to_string()]);
+    let admins: i64 = site
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM accounts WHERE role = 'admin'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(admins, 1);
+}
+
+/// The 2026-12-08 review's attack: a visitor whose address looks private
+/// (everything arrives from the container's gateway) and who uses a local
+/// name, with no code, must not become the Admin.
+#[tokio::test]
+async fn private_address_with_local_host_and_no_code_is_refused() {
+    let site = Site::fresh().await;
+    let answer = site
+        .raw(
+            "10.0.2.100:40000",
+            Method::POST,
+            "/setup",
+            &[
+                ("host", "bottleship.lan"),
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        )
+        .await;
+    assert_ne!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert!(site.auth.needs_first_admin().await.unwrap());
+}
+
+#[tokio::test]
+async fn setup_page_names_where_the_code_is() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    let page = site.get(&mut browser, "/setup").await.body;
+    for command in [
+        "docker logs bottleship",
+        "podman logs bottleship",
+        "journalctl --user -u bottleship",
+        "bottleship setup-code",
+    ] {
+        assert!(page.contains(command), "{command}");
+    }
+    assert!(page.contains("name=\"setup_code\""));
+    assert!(page.contains("name=\"restore_setup_code\""));
+}
+
+#[tokio::test]
+async fn setup_page_warns_about_port_forwarding() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    let page = site.get(&mut browser, "/setup").await.body;
+    assert!(
+        page.contains("Never forward port 8585 on your router."),
+        "{page}"
+    );
+    assert!(page.contains("notice-important"));
+    assert!(page.contains("Go online"));
+}
+
+#[tokio::test]
+async fn setup_code_is_never_shown_in_a_page() {
+    let site = Site::fresh().await;
+    let mut browser = Browser::default();
+    let page = site.get(&mut browser, "/setup").await.body;
+    let plain = SETUP_CODE.replace('-', "");
+    assert!(!page.contains(SETUP_CODE) && !page.contains(&plain));
+    let wrong = site
+        .post(
+            &mut browser,
+            "/setup",
+            &setup_form(SETUP_CODE).replace("password_again", "x"),
+        )
+        .await;
+    assert!(!wrong.body.contains(SETUP_CODE) && !wrong.body.contains(&plain));
+    let missing = site
+        .post(&mut browser, "/setup", &setup_form("ZZZZ-ZZZZ-ZZZZ"))
+        .await;
+    assert!(!missing.body.contains(SETUP_CODE));
 }
 
 // ----- step 5: signing in and staying signed in ----------------------------
@@ -809,7 +1106,7 @@ async fn a_forged_set_up_or_sign_in_form_is_refused_too() {
     let site = Site::fresh().await;
     let mut browser = Browser::default();
     let form = format!(
-        "username=Sam&password={0}&password_again={0}",
+        "setup_code=TEST-CODE-0000-ABCD&username=Sam&password={0}&password_again={0}",
         encoded(PASSWORD)
     );
     let forged = site
@@ -4068,4 +4365,329 @@ async fn the_access_log_switch_stays_on_only_when_caddy_takes_it() {
         refused.body
     );
     assert!(!site.caddy.access_log_on().await.unwrap());
+}
+
+#[tokio::test]
+async fn home_screen_icons_pass_signed_out_unless_the_app_turns_them_off() {
+    // #499: an app's icons pass the gate signed out for "Add to home
+    // screen", unless the admin turns that off for the app (a file server).
+    let (site, key, mut sam, _) = gate_site().await;
+    let added = site
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=Files&address=files.example.com&upstream=localhost%3A8080&access=admins&home_screen_icons=1",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let ask = |uri: &'static str| {
+        let site = &site;
+        let key = key.clone();
+        async move {
+            site.raw(
+                "127.0.0.1:40000",
+                Method::GET,
+                "/.bottleship/gate",
+                &[
+                    ("host", "files.example.com"),
+                    ("x-bottleship-proxy-key", key.as_str()),
+                    ("x-bottleship-client-ip", "203.0.113.9"),
+                    ("x-bottleship-scheme", "https"),
+                    ("x-forwarded-method", "GET"),
+                    ("x-forwarded-uri", uri),
+                ],
+            )
+            .await
+        }
+    };
+    // On (the default): the icon passes; someone's file named like one doesn't.
+    assert_eq!(ask("/favicon-32x32.png").await.status, StatusCode::OK);
+    assert_eq!(
+        ask("/files/2025/icon-final.png").await.status,
+        StatusCode::FOUND
+    );
+    let id = 1; // the first app on a fresh site
+    let edit = site
+        .get(&mut sam, &format!("/admin/pages/subdomains/app?id={id}"))
+        .await;
+    assert!(
+        edit.body.contains("name=\"home_screen_icons\""),
+        "{}",
+        edit.body
+    );
+    // Off: even the real icon waits for sign-in.
+    let turned_off = site
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app",
+            &format!("id={id}&name=Files&address=files.example.com&upstream=localhost%3A8080&access=admins"),
+        )
+        .await;
+    assert_eq!(
+        turned_off.status,
+        StatusCode::SEE_OTHER,
+        "{}",
+        turned_off.body
+    );
+    assert_eq!(ask("/favicon-32x32.png").await.status, StatusCode::FOUND);
+}
+
+// ----- the sign-in lockout (#498) --------------------------------------------
+
+/// From outside, an admin with two-factor is never stopped by wrong
+/// passwords: the page goes on to the code, for the right password and a
+/// wrong one alike.
+#[tokio::test]
+async fn an_admin_with_two_factor_is_not_locked_out_by_wrong_passwords() {
+    let (site, key) = online_site().await;
+    let from = |number: u32| -> std::net::IpAddr {
+        std::net::IpAddr::from([10, 8, (number / 250) as u8, (number % 250 + 1) as u8])
+    };
+    // A stranger sends wrong passwords from many addresses, up to the limit.
+    for number in 0..bottleship::auth::limits().per_account.tries {
+        site.auth
+            .start_login("Sam", "a wrong password", from(number), now())
+            .await
+            .unwrap();
+    }
+    // The right password, and a wrong one, both reach the code page.
+    let right = site
+        .sign_in_through_caddy(&key, "198.51.100.7", PASSWORD)
+        .await;
+    assert_eq!(title(&right.body), "Enter your code – Bottleship");
+    let wrong = site
+        .sign_in_through_caddy(&key, "198.51.100.8", "not the password")
+        .await;
+    assert_eq!(title(&wrong.body), "Enter your code – Bottleship");
+}
+
+/// The page and status a visitor gets, with every form value blanked (the
+/// pending-login token and the CSRF token differ on every try).
+fn without_tokens(answer: &Answer) -> (StatusCode, String) {
+    let mut out = String::new();
+    let mut rest = answer.body.as_str();
+    while let Some(at) = rest.find("value=\"") {
+        out.push_str(&rest[..at + 7]);
+        rest = &rest[at + 7..];
+        match rest.find('"') {
+            Some(end) => rest = &rest[end..],
+            None => break,
+        }
+    }
+    out.push_str(rest);
+    (answer.status, out)
+}
+
+/// A password, then a code, as Caddy passes them on from `visitor`.
+async fn code_try(site: &Site, key: &str, visitor: &str, password: &str, code: &str) -> Answer {
+    let step = site.sign_in_through_caddy(key, visitor, password).await;
+    let pending = hidden_value(&step.body, "pending");
+    let mut request = Request::post("/login/code")
+        .header("host", "example.com")
+        .header("x-bottleship-proxy-key", key)
+        .header("x-bottleship-client-ip", visitor)
+        .header("x-bottleship-scheme", "https")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::from(format!("pending={pending}&code={code}")))
+        .unwrap();
+    let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+    request.extensions_mut().insert(ConnectInfo(peer));
+    let response = site.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    Answer {
+        status,
+        headers,
+        body: String::from_utf8(bytes.to_vec()).unwrap(),
+    }
+}
+
+/// The wrong-code limit is silent (#498): a real sign-in (right password)
+/// and a made-up one (wrong password, over the password limit) answer every
+/// code try with the same status and page, before and after the limit, and
+/// after it even the right code gets the wrong-code answer. Otherwise the
+/// limit would tell a stranger when a guessed password was right.
+#[tokio::test]
+async fn the_wrong_code_limit_is_silent_and_looks_the_same_for_a_made_up_sign_in() {
+    let site = Site::with_admin().await;
+    let mut browser = site.sam().await;
+    let (secret, _) = turn_on_two_factor(&site, &mut browser).await;
+    let Session::TwoStepAdmin(admin) = site
+        .auth
+        .session_for_token(browser.token().unwrap(), now())
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected a two-step admin");
+    };
+    site.go_online(&admin).await;
+    let key = site.caddy.proxy_key().await.unwrap().unwrap();
+    let from = |number: u32| -> std::net::IpAddr {
+        std::net::IpAddr::from([10, 8, (number / 250) as u8, (number % 250 + 1) as u8])
+    };
+    for number in 0..bottleship::auth::limits().per_account.tries {
+        site.auth
+            .start_login("Sam", "a wrong password", from(number), now())
+            .await
+            .unwrap();
+    }
+    let tries = 4;
+
+    // Made up: a wrong password, then codes. The account's count never moves.
+    let mut made_up = Vec::new();
+    for number in 0..tries {
+        let visitor = format!("198.51.100.{}", 10 + number);
+        let answer = code_try(&site, &key, &visitor, "not the password", "000000").await;
+        made_up.push(without_tokens(&answer));
+    }
+    // Real: the right password, then wrong codes into the wait (the third
+    // starts it), and last of all the right code, still inside the wait.
+    let mut real = Vec::new();
+    for number in 0..tries {
+        let visitor = format!("198.51.100.{}", 100 + number);
+        let right = number == tries - 1;
+        let code = if right {
+            secret.code_at(now()).unwrap()
+        } else {
+            "000000".to_string()
+        };
+        let answer = code_try(&site, &key, &visitor, PASSWORD, &code).await;
+        assert!(
+            answer.headers.get("set-cookie").is_none(),
+            "try {number} signed in: {}",
+            answer.body
+        );
+        real.push(without_tokens(&answer));
+    }
+    assert_eq!(made_up, real);
+    assert_eq!(real[0].0, StatusCode::OK, "{}", real[0].1);
+    assert!(!real[0].1.contains("someone else may know"));
+    // Told in the log once, on the third wrong code.
+    let told: i64 = site
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM activity WHERE event = 'code_limit_reached'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(told, 1);
+}
+
+/// Online, with "Admin pages from home only" off, the overview and the Caddy
+/// page suggest it (#498, hardening row 5).
+#[tokio::test]
+async fn online_with_admin_pages_from_home_off_the_admin_is_given_the_suggestion() {
+    let site = Site::with_admin().await;
+    let mut browser = site.sam().await;
+    let (secret, _) = turn_on_two_factor(&site, &mut browser).await;
+    let suggestion = "WireGuard or Tailscale";
+    // Home-network mode: nothing to suggest.
+    assert!(
+        !site
+            .get(&mut browser, "/admin")
+            .await
+            .body
+            .contains(suggestion)
+    );
+
+    let Session::TwoStepAdmin(admin) = site
+        .auth
+        .session_for_token(browser.token().unwrap(), now())
+        .await
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("expected a two-step admin");
+    };
+    site.go_online(&admin).await;
+    let mut online = Browser::default();
+    let step = site
+        .post(
+            &mut online,
+            "/login",
+            &format!("username=Sam&password={}", encoded(PASSWORD)),
+        )
+        .await;
+    let pending = hidden_value(&step.body, "pending");
+    let code = secret.code_at(now() + 30).unwrap();
+    let done = site
+        .post(
+            &mut online,
+            "/login/code",
+            &format!("pending={pending}&code={code}"),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+
+    for page in ["/admin", "/admin/caddy"] {
+        let shown = site.get(&mut online, page).await;
+        assert!(shown.body.contains(suggestion), "{page}: {}", shown.body);
+    }
+    site.db
+        .call(|db| {
+            db.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_home_only', '1')",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    for page in ["/admin", "/admin/caddy"] {
+        let shown = site.get(&mut online, page).await;
+        assert!(!shown.body.contains(suggestion), "{page}");
+    }
+}
+
+/// 2026-12-09 (#498): the Admin can make sign-ins from home count like
+/// any others. Off by default; saved, shown and logged.
+#[tokio::test]
+async fn strict_account_limits_can_be_turned_on() {
+    let (site, _key, mut sam, _) = gate_site().await;
+    assert!(!site.caddy.strict_account_limits().await.unwrap());
+    let page = site.get(&mut sam, "/admin/caddy?tab=home").await;
+    assert!(
+        page.body.contains("id=\"strict-limits-heading\""),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page
+            .body
+            .contains("name=\"strict_account_limits\" value=\"1\" checked")
+    );
+    let saved = site
+        .post(
+            &mut sam,
+            "/admin/caddy/strict-limits",
+            "strict_account_limits=1",
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/caddy?notice=strict_limits");
+    assert!(site.caddy.strict_account_limits().await.unwrap());
+    let page = site.get(&mut sam, "/admin/caddy?tab=home").await;
+    assert!(
+        page.body
+            .contains("name=\"strict_account_limits\" value=\"1\" checked")
+    );
+    let logged: i64 = site
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM activity WHERE subject = 'strict_account_limits'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(logged, 1);
+    // Off again.
+    site.post(&mut sam, "/admin/caddy/strict-limits", "").await;
+    assert!(!site.caddy.strict_account_limits().await.unwrap());
 }

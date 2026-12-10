@@ -1,15 +1,23 @@
-//! TCP and DNS checks (step 49e, `f138`): what an admin adds to uptime by
-//! hand, for things with no web page to ask.
+//! TCP, DNS and ping checks (step 49e, `f138`; ping X 2026-12-06): what an
+//! admin adds to uptime by hand, for things with no web page to ask.
 //!
 //! A TCP check is up when the port accepts a connection (SSH, MQTT, a
 //! database); nothing is sent and the connection is closed at once. A DNS
 //! check asks a resolver (Pi-hole, AdGuard Home, a router) for a name's IPv4
-//! address over UDP, and is up when it answers with at least one. Both go
+//! address over UDP, and is up when it answers with at least one. A ping
+//! check sends one ICMP echo and is up when the machine answers it. All go
 //! through the same address rules as widgets ([`fetch::vet`]): never a
 //! link-local address, never Bottleship's own or Caddy's admin port.
 //!
+//! A ping uses Linux's unprivileged ping socket (a datagram ICMP socket), so
+//! Bottleship needs no raw sockets and no extra privileges: the system lets
+//! the groups in `net.ipv4.ping_group_range` use it. Docker lets every group
+//! in a container; Podman only root's (`0 0`), so a Podman install sets it
+//! for Bottleship's group (docs/INSTALL.md). Where it isn't allowed,
+//! [`ping_allowed`] says so and the add form explains.
+//!
 //! Each check is a monitor like any other, keyed by its address
-//! (`tcp://nas:22`, `dns://192.168.104.2:53/nas.home`), so the two-misses rule,
+//! (`tcp://nas:22`, `dns://192.168.104.2:53/nas.home`, `ping://nas`), so the two-misses rule,
 //! history, the status page and the `app_down` / `app_up` alerts are the
 //! uptime ones.
 
@@ -45,6 +53,33 @@ pub enum Probe {
         port: u16,
         name: String,
     },
+    Ping {
+        host: String,
+    },
+}
+
+/// The kinds, as the add form and the table name them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Tcp,
+    Dns,
+    Ping,
+}
+
+impl Kind {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Dns => "dns",
+            Self::Ping => "ping",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Tcp, Self::Dns, Self::Ping]
+            .into_iter()
+            .find(|kind| kind.key() == key)
+    }
 }
 
 /// One check as the Uptime page lists it.
@@ -76,11 +111,36 @@ fn bracketed(host: &str) -> String {
 }
 
 impl Probe {
-    /// The monitor's address: `tcp://host:port` or `dns://host:port/name`.
+    /// The monitor's address: `tcp://host:port`, `dns://host:port/name` or
+    /// `ping://host`.
     pub fn address(&self) -> String {
         match self {
             Self::Tcp { host, port } => format!("tcp://{}:{port}", bracketed(host)),
             Self::Dns { host, port, name } => format!("dns://{}:{port}/{name}", bracketed(host)),
+            Self::Ping { host } => format!("ping://{}", bracketed(host)),
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Tcp { .. } => Kind::Tcp,
+            Self::Dns { .. } => Kind::Dns,
+            Self::Ping { .. } => Kind::Ping,
+        }
+    }
+
+    /// The machine it contacts.
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Tcp { host, .. } | Self::Dns { host, .. } | Self::Ping { host } => host,
+        }
+    }
+
+    /// The port it contacts; none for a ping.
+    pub fn port(&self) -> Option<u16> {
+        match self {
+            Self::Tcp { port, .. } | Self::Dns { port, .. } => Some(*port),
+            Self::Ping { .. } => None,
         }
     }
 
@@ -88,6 +148,20 @@ impl Probe {
     /// (an `http` or `https` monitor).
     pub fn parse(address: &str) -> Option<Self> {
         let (kind, rest) = address.split_once("://")?;
+        if kind == "ping" {
+            let host = rest
+                .strip_prefix('[')
+                .and_then(|inner| inner.strip_suffix(']'))
+                .unwrap_or(rest);
+            // Only what `address` writes: an IPv6 address in brackets, and
+            // nothing else with a `:`, `/` or `[` in it.
+            if host.contains(':') != rest.starts_with('[') {
+                return None;
+            }
+            return Some(Self::Ping {
+                host: host_ok(host).filter(|ok| ok == host)?,
+            });
+        }
         let (place, name) = match kind {
             "tcp" => (rest, None),
             "dns" => {
@@ -151,13 +225,59 @@ pub fn log_entry(name: &str, probe: &Probe) -> String {
     format!("{name} ({})", probe.address())
 }
 
-/// Adds a check. `lookup` is the name a DNS check asks for (`None` for TCP).
+/// Adds a TCP or DNS check. `lookup` is the name a DNS check asks for
+/// (`None` for TCP).
 pub fn add(
     db: &Connection,
     name: &str,
     probe_host: &str,
     port: Option<u16>,
     lookup: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Result<Probe, Refused>> {
+    let kind = if lookup.is_some() {
+        Kind::Dns
+    } else {
+        Kind::Tcp
+    };
+    match probe_from(kind, probe_host, port, lookup) {
+        Ok(probe) => save(db, name, probe, now),
+        Err(refused) => Ok(Err(refused)),
+    }
+}
+
+/// The check an add form describes: a TCP check needs a port, a DNS check a
+/// name to look up (port 53 unless given), and a ping only the machine (a
+/// port or name given with it is ignored).
+pub fn probe_from(
+    kind: Kind,
+    probe_host: &str,
+    port: Option<u16>,
+    lookup: Option<&str>,
+) -> Result<Probe, Refused> {
+    let host = host_ok(probe_host).ok_or(Refused::Host)?;
+    Ok(match kind {
+        Kind::Tcp => Probe::Tcp {
+            host,
+            port: port.filter(|port| *port > 0).ok_or(Refused::Port)?,
+        },
+        Kind::Dns => Probe::Dns {
+            host,
+            port: Some(port.unwrap_or(DNS_PORT))
+                .filter(|port| *port > 0)
+                .ok_or(Refused::Port)?,
+            name: lookup.and_then(name_ok).ok_or(Refused::Lookup)?,
+        },
+        Kind::Ping => Probe::Ping { host },
+    })
+}
+
+/// Saves a check under `name`, unless the name is taken, the same check is
+/// already kept, or there are [`MOST`] already.
+pub fn save(
+    db: &Connection,
+    name: &str,
+    probe: Probe,
     now: i64,
 ) -> rusqlite::Result<Result<Probe, Refused>> {
     let name = name.trim();
@@ -167,31 +287,6 @@ pub fn add(
     {
         return Ok(Err(Refused::Name));
     }
-    let Some(host) = host_ok(probe_host) else {
-        return Ok(Err(Refused::Host));
-    };
-    let probe = match lookup {
-        None => {
-            let Some(port) = port.filter(|port| *port > 0) else {
-                return Ok(Err(Refused::Port));
-            };
-            Probe::Tcp { host, port }
-        }
-        Some(lookup) => {
-            let Some(lookup) = name_ok(lookup) else {
-                return Ok(Err(Refused::Lookup));
-            };
-            let port = port.unwrap_or(DNS_PORT);
-            if port == 0 {
-                return Ok(Err(Refused::Port));
-            }
-            Probe::Dns {
-                host,
-                port,
-                name: lookup,
-            }
-        }
-    };
     let count: i64 = db.query_row("SELECT count(*) FROM port_checks", [], |row| row.get(0))?;
     if count >= MOST {
         return Ok(Err(Refused::TooMany));
@@ -207,21 +302,31 @@ pub fn add(
     if list(db)?.iter().any(|check| check.probe == probe) {
         return Ok(Err(Refused::Duplicate));
     }
-    let (kind, host, port, lookup) = match &probe {
-        Probe::Tcp { host, port } => ("tcp", host, *port, None),
-        Probe::Dns { host, port, name } => ("dns", host, *port, Some(name)),
+    let lookup = match &probe {
+        Probe::Dns { name, .. } => Some(name.as_str()),
+        Probe::Tcp { .. } | Probe::Ping { .. } => None,
     };
     db.execute(
         "INSERT INTO port_checks (name, kind, host, port, lookup, made_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        (name, kind, host, port, lookup, now),
+        (
+            name,
+            probe.kind().key(),
+            probe.host(),
+            probe.port(),
+            lookup,
+            now,
+        ),
     )?;
     Ok(Ok(probe))
 }
 
+/// A `port_checks` row: id, name, kind, host, port, lookup.
+type Row = (i64, String, String, String, Option<u16>, Option<String>);
+
 /// Every check, by name.
 pub fn list(db: &Connection) -> rusqlite::Result<Vec<PortCheck>> {
-    let rows: Vec<(i64, String, String, String, u16, Option<String>)> = db
+    let rows: Vec<Row> = db
         .prepare(
             "SELECT id, name, kind, host, port, lookup FROM port_checks
              ORDER BY name COLLATE NOCASE",
@@ -237,19 +342,21 @@ pub fn list(db: &Connection) -> rusqlite::Result<Vec<PortCheck>> {
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    // The table's checks keep each kind's columns as it needs them.
     Ok(rows
         .into_iter()
-        .map(|(id, name, kind, host, port, lookup)| PortCheck {
-            id,
-            name,
-            probe: match (kind.as_str(), lookup) {
-                ("dns", Some(lookup)) => Probe::Dns {
+        .filter_map(|(id, name, kind, host, port, lookup)| {
+            let probe = match (kind.as_str(), port, lookup) {
+                ("ping", _, _) => Probe::Ping { host },
+                ("dns", Some(port), Some(lookup)) => Probe::Dns {
                     host,
                     port,
                     name: lookup,
                 },
-                _ => Probe::Tcp { host, port },
-            },
+                (_, Some(port), _) => Probe::Tcp { host, port },
+                _ => return None,
+            };
+            Some(PortCheck { id, name, probe })
         })
         .collect())
 }
@@ -283,6 +390,7 @@ pub async fn check_within(probe: &Probe, wait: Duration) -> (bool, Option<i64>) 
     let up = match probe {
         Probe::Tcp { host, port } => tcp_answers(host, *port, wait).await,
         Probe::Dns { host, port, name } => dns_answers(host, *port, name, wait).await,
+        Probe::Ping { host } => ping_answers(host, wait).await,
     };
     let ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     (up, up.then_some(ms))
@@ -333,6 +441,128 @@ async fn ask(place: SocketAddr, query: &[u8]) -> Option<Vec<u8>> {
     let got = socket.recv(&mut buffer).await.ok()?;
     buffer.truncate(got);
     Some(buffer)
+}
+
+/// Whether this system lets Bottleship send pings (see the top of this
+/// file). Asked by the add form, so a check that can never pass isn't added.
+pub fn ping_allowed() -> bool {
+    ping_socket(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)).is_ok()
+}
+
+/// An unprivileged ping socket: the system fills in the echo's identifier
+/// and gives this socket only the replies to it.
+fn ping_socket(to: IpAddr) -> std::io::Result<std::net::UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let (domain, protocol) = match to {
+        IpAddr::V4(_) => (Domain::IPV4, Protocol::ICMPV4),
+        IpAddr::V6(_) => (Domain::IPV6, Protocol::ICMPV6),
+    };
+    let socket = Socket::new(domain, Type::DGRAM, Some(protocol))?;
+    socket.set_nonblocking(true)?;
+    Ok(socket.into())
+}
+
+async fn ping_answers(host: &str, wait: Duration) -> bool {
+    // A ping has no port; 0 is never one of the protected ports.
+    let Ok(mut places) = fetch::vet(host, 0).await else {
+        return false;
+    };
+    // IPv4 first: a machine with both is often only reachable on one, and
+    // a container often has no IPv6 route (review, 2026-12-08).
+    places.sort_by_key(|place| !place.is_ipv4());
+    let Ok(random) = crate::auth::random_bytes::<18>() else {
+        return false;
+    };
+    let (sequence, payload) = random.split_at(2);
+    let sequence = u16::from_be_bytes([sequence[0], sequence[1]]);
+    // Each address in turn, all within the one wait: up if any answers.
+    let each = async {
+        for place in places.iter().map(SocketAddr::ip) {
+            let request = echo_request(place.is_ipv4(), sequence, payload);
+            if echo(place, &request).await {
+                return true;
+            }
+        }
+        false
+    };
+    tokio::time::timeout(wait, each)
+        .await
+        .is_ok_and(|answered| answered)
+}
+
+/// Sends the echo and waits for its reply. The system hands this socket
+/// only replies carrying its identifier; the sequence and random payload
+/// make sure it is this echo's.
+async fn echo(place: IpAddr, request: &[u8]) -> bool {
+    let Ok(socket) = ping_socket(place).and_then(tokio::net::UdpSocket::from_std) else {
+        return false;
+    };
+    if socket.connect(SocketAddr::new(place, 0)).await.is_err()
+        || socket.send(request).await.is_err()
+    {
+        return false;
+    }
+    let mut buffer = vec![0u8; 1_500];
+    // Anything else that comes is passed by; an error (unreachable) is an
+    // answer of "down", and the next address is tried.
+    while let Ok(got) = socket.recv(&mut buffer).await {
+        if echo_answered(request, buffer.get(..got).unwrap_or_default()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An echo request (ICMP type 8, or 128 for IPv6) with this sequence number
+/// and payload. The identifier is left 0: the system puts the socket's own
+/// in. The checksum is filled in for IPv4 (the system does IPv6's).
+pub fn echo_request(v4: bool, sequence: u16, payload: &[u8]) -> Vec<u8> {
+    let mut request = Vec::with_capacity(8 + payload.len());
+    request.extend_from_slice(&[if v4 { 8 } else { 128 }, 0, 0, 0, 0, 0]);
+    request.extend_from_slice(&sequence.to_be_bytes());
+    request.extend_from_slice(payload);
+    if v4 {
+        let [high, low] = internet_checksum(&request).to_be_bytes();
+        request[2] = high;
+        request[3] = low;
+    }
+    request
+}
+
+/// The ones' complement sum of RFC 1071.
+fn internet_checksum(bytes: &[u8]) -> u16 {
+    let mut sum: u32 = bytes
+        .chunks(2)
+        .map(|pair| {
+            u32::from(u16::from_be_bytes([
+                pair[0],
+                pair.get(1).copied().unwrap_or(0),
+            ]))
+        })
+        .sum();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !u16::try_from(sum).unwrap_or(u16::MAX)
+}
+
+/// Whether `answer` is the reply to `request`: an echo reply (type 0, or
+/// 129 for IPv6) with the same sequence number and payload. The identifier
+/// isn't compared: the system set it, and only hands this socket its own.
+/// An IPv4 header in front (some systems keep it) is passed over.
+pub fn echo_answered(request: &[u8], answer: &[u8]) -> bool {
+    let v4 = request.first() == Some(&8);
+    let answer = match answer.first() {
+        Some(first) if v4 && first >> 4 == 4 => answer
+            .get(usize::from(first & 0x0f) * 4..)
+            .unwrap_or_default(),
+        _ => answer,
+    };
+    let reply = if v4 { 0 } else { 129 };
+    answer.len() == request.len()
+        && answer.first() == Some(&reply)
+        && answer.get(1) == Some(&0)
+        && answer.get(6..) == request.get(6..)
 }
 
 /// A query for `name`'s IPv4 address (type A), recursion wanted.
@@ -400,9 +630,20 @@ mod tests {
                 port: 53,
                 name: "nas.home".into(),
             },
+            Probe::Ping { host: "nas".into() },
+            Probe::Ping {
+                host: "fd00::5".into(),
+            },
         ] {
             assert_eq!(Probe::parse(&probe.address()), Some(probe.clone()));
         }
+        assert_eq!(
+            Probe::Ping {
+                host: "fd00::5".into()
+            }
+            .address(),
+            "ping://[fd00::5]"
+        );
         assert_eq!(
             Probe::Tcp {
                 host: "fd00::5".into(),
@@ -419,6 +660,13 @@ mod tests {
             "tcp://na s:22",
             "dns://192.168.104.2:53",
             "dns://192.168.104.2:53/bad name",
+            "ping://",
+            "ping://na s",
+            "ping://nas:22",
+            "ping://nas/x",
+            "ping://NAS",
+            "ping://fd00::5",
+            "ping://[nas]",
         ] {
             assert_eq!(Probe::parse(other), None, "{other}");
         }
@@ -610,5 +858,134 @@ mod tests {
         };
         assert!(check(&probe).await.0);
         assert!(!check(&probe).await.0);
+    }
+
+    #[test]
+    fn a_ping_check_is_kept_without_a_port() {
+        let db = db();
+        let probe = probe_from(Kind::Ping, " Printer.home. ", Some(80), Some("x")).unwrap();
+        assert_eq!(
+            probe,
+            Probe::Ping {
+                host: "printer.home".into()
+            }
+        );
+        let saved = save(&db, "Printer", probe.clone(), 1).unwrap().unwrap();
+        assert_eq!(saved.address(), "ping://printer.home");
+        assert_eq!(
+            save(&db, "Again", probe.clone(), 1).unwrap(),
+            Err(Refused::Duplicate)
+        );
+        // A TCP check of the same machine is another check.
+        add(&db, "Printer web", "printer.home", Some(80), None, 1)
+            .unwrap()
+            .unwrap();
+        let checks = list(&db).unwrap();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0].probe, probe);
+        let port: Option<i64> = db
+            .query_row(
+                "SELECT port FROM port_checks WHERE kind = 'ping'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(port, None);
+        assert_eq!(
+            probe_from(Kind::Ping, "n as", None, None),
+            Err(Refused::Host)
+        );
+        assert_eq!(
+            remove(&db, checks[0].id).unwrap().as_deref(),
+            Some("Printer (ping://printer.home)")
+        );
+    }
+
+    #[test]
+    fn the_table_refuses_a_ping_with_a_port_or_a_port_check_without_one() {
+        let db = db();
+        for (kind, port) in [("ping", Some(7)), ("tcp", None)] {
+            assert!(
+                db.execute(
+                    "INSERT INTO port_checks (name, kind, host, port, made_at)
+                     VALUES ('x', ?1, 'nas', ?2, 1)",
+                    (kind, port),
+                )
+                .is_err(),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn kinds_have_keys() {
+        for kind in [Kind::Tcp, Kind::Dns, Kind::Ping] {
+            assert_eq!(Kind::from_key(kind.key()), Some(kind));
+        }
+        assert_eq!(Kind::from_key("http"), None);
+    }
+
+    #[test]
+    fn an_echo_request_is_well_formed() {
+        let request = echo_request(true, 1, &[]);
+        assert_eq!(request, [8, 0, 0xf7, 0xfe, 0, 0, 0, 1]);
+        // A packet with its checksum in sums to 0 (RFC 1071).
+        assert_eq!(internet_checksum(&request), 0);
+        let odd = echo_request(true, 0xbeef, &[1, 2, 3]);
+        assert_eq!(internet_checksum(&odd), 0);
+        // IPv6's checksum is the system's.
+        assert_eq!(echo_request(false, 2, &[9]), [128, 0, 0, 0, 0, 0, 0, 2, 9]);
+    }
+
+    #[test]
+    fn only_the_reply_to_this_echo_counts() {
+        let request = echo_request(true, 0x0102, &[7, 7, 7]);
+        // The reply: type 0, any checksum and identifier (the system's).
+        let reply = [0, 0, 0xaa, 0xbb, 0x12, 0x34, 1, 2, 7, 7, 7];
+        assert!(echo_answered(&request, &reply));
+        // With an IPv4 header in front (20 bytes).
+        let mut with_header = vec![0x45; 1];
+        with_header.extend_from_slice(&[0; 19]);
+        with_header.extend_from_slice(&reply);
+        assert!(echo_answered(&request, &with_header));
+        for wrong in [
+            vec![8, 0, 0, 0, 0, 0, 1, 2, 7, 7, 7], // a request, not a reply
+            vec![0, 1, 0, 0, 0, 0, 1, 2, 7, 7, 7], // another code
+            vec![0, 0, 0, 0, 0, 0, 1, 3, 7, 7, 7], // another sequence
+            vec![0, 0, 0, 0, 0, 0, 1, 2, 7, 7, 8], // another payload
+            vec![0, 0, 0, 0, 0, 0, 1, 2, 7, 7],    // cut short
+            vec![],
+        ] {
+            assert!(!echo_answered(&request, &wrong), "{wrong:?}");
+        }
+        let request = echo_request(false, 5, &[1]);
+        assert!(echo_answered(&request, &[129, 0, 9, 9, 3, 3, 0, 5, 1]));
+        assert!(!echo_answered(&request, &[0, 0, 9, 9, 3, 3, 0, 5, 1]));
+    }
+
+    /// A real ping, where this system allows them (CI's container may not).
+    #[tokio::test]
+    async fn this_machine_answers_a_ping_and_a_test_address_does_not() {
+        if !ping_allowed() {
+            return;
+        }
+        let here = Probe::Ping {
+            host: "127.0.0.1".into(),
+        };
+        let (up, ms) = check_within(&here, Duration::from_secs(2)).await;
+        assert!(up);
+        assert!(ms.is_some());
+        // 192.0.2.0/24 is for documentation (RFC 5737): nothing answers.
+        let nowhere = Probe::Ping {
+            host: "192.0.2.1".into(),
+        };
+        let (up, ms) = check_within(&nowhere, Duration::from_millis(300)).await;
+        assert!(!up);
+        assert_eq!(ms, None);
+        // Never a link-local address (where cloud machines keep secrets).
+        let metadata = Probe::Ping {
+            host: "169.254.169.254".into(),
+        };
+        assert!(!check_within(&metadata, Duration::from_millis(300)).await.0);
     }
 }

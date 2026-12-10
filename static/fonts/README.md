@@ -139,6 +139,7 @@ Each licence text is bundled beside its files.
 | `corsair-regular.woff2` | Bottleship Corsair (display: headings, site name) | Pirata One, `ofl/pirataone/PirataOne-Regular.ttf` | OFL 1.1, `corsair-OFL.txt` |
 | `alegreya-regular.woff2`, `alegreya-bold.woff2` | Bottleship Alegreya (body) | Alegreya, `ofl/alegreya/Alegreya[wght].ttf` (variable) | OFL 1.1, `alegreya-OFL.txt` |
 | `im-fell-english-sc-regular.woff2` | Bottleship IM Fell (menu, tagline, small headings) | IM Fell English SC, `ofl/imfellenglishsc/IMFeENsc28P.ttf` | OFL 1.1, `im-fell-english-sc-OFL.txt` |
+| `swash-regular.woff2` | Bottleship Swash (headings, #478) | Berkshire Swash, `ofl/berkshireswash/BerkshireSwash-Regular.ttf` | OFL 1.1, `swash-OFL.txt` |
 
 **Pirata One is renamed.** Its licence reserves the font name "Pirata", and a cut-down copy is a
 modified version, which may not use a reserved name. So the cut-down copy is called "Bottleship
@@ -172,6 +173,11 @@ EOF
 ```
 
 Sizes: Corsair 11 KB, Alegreya 35 KB and 37 KB, IM Fell English SC 60 KB (all under 64 KB).
+
+**Berkshire Swash is renamed too** (#478, 2026-12-05): its licence reserves the name "Berkshire
+Swash", so the cut-down copy is "Bottleship Swash" (name IDs 1, 3, 4, 6, 16), cut and renamed the
+same way as Corsair from google/fonts commit `7af0d90b`, `--unicodes="U+0000-024F,U+2000-206F,U+20AC,U+2122"`.
+Size: 20 KB.
 
 ### Pride fonts (notes for `static/fonts/README.md`)
 
@@ -231,3 +237,23 @@ python3 -m fontTools.subset FONT.ttf --unicodes="U+0000-024F,U+2000-206F,U+20AC,
 
 Sizes: Anton 31.6 KB, Archivo 18.3 + 18.2 KB, Stencil 14.8 KB, Special Elite 59.0 KB,
 Permanent Marker 29.4 KB (all under 64 KB).
+
+### Jellyfin and Plex button fonts (#479)
+
+Used only on the Sign in with Jellyfin / Plex and Import users buttons (`.btn-jellyfin`,
+`.btn-plex` in `static/bottleship.css`). From google/fonts commit `7af0d90b`, SIL OFL 1.1, no
+reserved font names; each licence text is bundled beside its file. Downloaded 2026-12-06.
+
+| File | Family in Bottleship | Source | Licence |
+|---|---|---|---|
+| `notosans-semibold.woff2` | Bottleship Noto Sans (Jellyfin's font) | `ofl/notosans/NotoSans[wdth,wght].ttf` | OFL 1.1, `notosans-OFL.txt` |
+| `opensans-semibold.woff2` | Bottleship Open Sans (Plex's open font) | `ofl/opensans/OpenSans[wdth,wght].ttf` | OFL 1.1, `opensans-OFL.txt` |
+
+```sh
+python3 -m fontTools.varLib.instancer "NotoSans[wdth,wght].ttf" wght=600 wdth=100 -o notosans-600.ttf
+python3 -m fontTools.subset notosans-600.ttf --unicodes="U+0000-024F,U+2000-206F,U+20AC,U+2122" \
+  --flavor=woff2 --layout-features='*' --no-hinting --desubroutinize --output-file=notosans-semibold.woff2
+# ... and the same for Open Sans (opensans-semibold.woff2)
+```
+
+Sizes: Noto Sans 34 KB, Open Sans 17 KB.

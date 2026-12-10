@@ -49,6 +49,10 @@ Usage:
                                     devices at home. The way back if Caddy,
                                     the domain or a certificate is broken.
                                     For example: podman exec bottleship bottleship offline
+  bottleship setup-code                   Make a new setup code for a Bottleship that has no
+                                    Admin yet and print it, for when the one in the
+                                    log is lost. For example:
+                                    podman exec bottleship bottleship setup-code
   bottleship healthcheck                  Ask the Bottleship running beside it whether it is
                                     well (for Docker's health check). Prints ok.
   bottleship version                      Show which version of Bottleship this is.
@@ -58,6 +62,8 @@ With Docker, use docker exec in place of podman exec in the examples above.
 
 Settings (environment variables):
   BOTTLESHIP_DATA_DIR       Folder for the database and key file. Default: /data
+  BOTTLESHIP_SETUP_CODE     Use this setup code (at least 12 characters) instead of a
+                      random one, for scripts and tests. Only while there is no Admin.
   BOTTLESHIP_PORT           Port to listen on. Default: 8585
   BOTTLESHIP_BACKUP_DIR     Folder for scheduled backups. Default: backups in the
                       data folder. Another disk is better: a backup on the
@@ -99,6 +105,7 @@ async fn main() -> ExitCode {
         ["theme", "reset"] => theme_reset().await,
         ["plugin", "off", which] => plugin_off(which).await,
         ["offline"] => offline().await,
+        ["setup-code"] => setup_code().await,
         ["restore", file] => restore(file).await,
         ["healthcheck"] => healthcheck().await,
         ["version" | "--version" | "-V"] => {
@@ -132,6 +139,32 @@ async fn open(config: &Config) -> Result<(bottleship::db::Db, Auth), Box<dyn std
     Ok((db, auth))
 }
 
+/// `bottleship setup-code`: a new setup code, for an install with no Admin.
+async fn setup_code() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    let preset = bottleship::auth::setup_code::preset_from_env()?;
+    let made = auth.issue_setup_code(bottleship::web::now(), preset).await;
+    db.close().await;
+    match made? {
+        Some(code) => {
+            println!(
+                "{}",
+                bottleship::web::pages::setup::setup_code_banner(&code)
+            );
+            Ok(())
+        }
+        None => {
+            println!(
+                "{}",
+                bottleship::web::text::Text::SetupCodeNotNeeded
+                    .say(bottleship::web::text::Language::English)
+            );
+            std::process::exit(1)
+        }
+    }
+}
+
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     bottleship::db::prepare_data_dir(&config.data_dir)?;
@@ -150,6 +183,23 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         let (db, auth) = open(&config).await?;
+        // #497: a fresh install gets a one-time setup code in the log.
+        // A too-short preset only stops a start that needs a code: with an
+        // Admin already there it is never used, so it is not looked at.
+        let preset = if auth.needs_first_admin().await? {
+            bottleship::auth::setup_code::preset_from_env()?
+        } else {
+            None
+        };
+        if let Some(code) = auth
+            .issue_setup_code(bottleship::web::now(), preset)
+            .await?
+        {
+            println!(
+                "{}",
+                bottleship::web::pages::setup::setup_code_banner(&code)
+            );
+        }
         if let Err(error) = bottleship::backup::restore::log_restore(
             &config.data_dir,
             &auth,
@@ -437,10 +487,29 @@ async fn reset_two_factor(username: &str) -> Result<(), Box<dyn std::error::Erro
     let outcome = auth
         .reset_second_step_from_server_shell(username, bottleship::web::now())
         .await;
+    // The owner is told by email, if the account has a confirmed address and
+    // mail is set up (#498): someone with server access just removed their
+    // two-factor.
+    if let Ok(ResetOutcome::Reset { tell: Some(to) }) = &outcome {
+        let ui = bottleship::web::ui::Ui::current();
+        let mail = bottleship::mail::Mail::new(
+            db.clone(),
+            auth.mail_sealer(),
+            std::sync::Arc::new(bottleship::mail::SmtpSender),
+        );
+        if let Ok(message) = bottleship::mail::Message::new(
+            to,
+            &ui.t(bottleship::web::text::Text::TwoFactorResetMailSubject),
+            &ui.t(bottleship::web::text::Text::TwoFactorResetMailBody),
+        ) && let Err(error) = mail.send(message, bottleship::web::now()).await
+        {
+            eprintln!("Could not email them about it: {error:?}");
+        }
+    }
     db.close().await;
 
     match outcome? {
-        ResetOutcome::Reset => {
+        ResetOutcome::Reset { .. } => {
             println!(
                 "Two-factor is now off for \"{username}\" and they are logged out everywhere. Their password still works. If Bottleship is online and they are an admin, they will be asked to set two-factor up again when they next log in."
             );

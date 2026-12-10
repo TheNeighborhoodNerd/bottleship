@@ -2,8 +2,8 @@
    an unpublished planning note
    (scripts/build_glitter_sets.py): hot pink to violet with an airbrushed
    rainbow and soft bokeh light, a mirror ball drawn as real facets that flash
-   and throw slow light beams, three butterflies, lens-flare sparkles and a
-   little falling glitter. Glitter-flecked top bar over a thin holographic
+   and throw slow light beams, butterflies (a flock of them since #478), a
+   unicorn that throws up a rainbow when poked, lens-flare sparkles and a little falling glitter. Glitter-flecked top bar over a thin holographic
    line, a frosted menu, white cards with a slowly turning holographic edge,
    glossy pill buttons with a glint, a gold count badge. Script type only for
    the site name and the big headings.
@@ -19,6 +19,11 @@
    switch, the device asking for more, forced colours), so the plain high
    contrast page never carries the scene's own colours. */
 
+@property --glitter-sweep {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
 @property --glitter-turn {
   syntax: "<angle>";
   inherits: false;
@@ -124,7 +129,7 @@
 }
 .scene-3 {
   background:
-    url(/static/scenes/glitter-1-ball.svg) center / 100% 100% no-repeat,
+    url(/static/scenes/glitter-3-ball.svg) center / 100% 100% no-repeat,
     radial-gradient(circle at 35% 30%, #fff, var(--scene-ball) 60%);
   box-shadow:
     0 0 0 1.4rem color-mix(in srgb, #fff 22%, transparent),
@@ -150,23 +155,18 @@
 .scene-4::before { --glitter-flash: url(/static/scenes/glitter-1-flash-b.svg); animation-delay: -1s; }
 .scene-4::after { --glitter-flash: url(/static/scenes/glitter-1-flash-c.svg); animation-delay: -2s; }
 
-/* 5 to 7: three butterflies. The box is the body; the wings hinge on it and
-   flap, and the whole butterfly drifts. */
-.scene-5,
-.scene-6,
-.scene-7 {
+/* 5: the big butterfly ("Prismatic Butterfly Remix" by GDJ, OpenClipart,
+   public domain): its right half, and the same half mirrored for its left,
+   hinge on its body and flap; the whole butterfly drifts. The box is the
+   body's line; a half is 0.6 as wide as it is tall. */
+.scene-5 {
   --w: 7rem;
-  inline-size: calc(var(--w) / 3);
-  block-size: calc(var(--w) * 1.47);
-  background: url(/static/scenes/glitter-1-body.svg) center / 100% 100% no-repeat;
+  inline-size: 0;
+  block-size: calc(var(--w) / 0.6);
   animation: glitter-drift 18s ease-in-out infinite alternate;
 }
 .scene-5::before,
-.scene-6::before,
-.scene-7::before,
-.scene-5::after,
-.scene-6::after,
-.scene-7::after {
+.scene-5::after {
   inset-block: 0;
   left: 50%;
   inline-size: var(--w);
@@ -174,16 +174,66 @@
   transform-origin: 0 50%;
   animation: glitter-flap 0.55s ease-in-out infinite alternate;
 }
-.scene-5::after,
-.scene-6::after,
-.scene-7::after {
+.scene-5::after {
   animation-name: glitter-flap-other;
 }
-.scene-5 { --w: 6.4rem; --glitter-wing: url(/static/scenes/glitter-1-wing-1.svg); right: 7%; top: 44%; rotate: 14deg; }
-.scene-6 { --w: 3.6rem; --glitter-wing: url(/static/scenes/glitter-1-wing-2.svg); right: 19%; top: 37%; rotate: -18deg; animation-delay: -9s; }
-.scene-7 { --w: 4.6rem; --glitter-wing: url(/static/scenes/glitter-1-wing-3.svg); right: 4%; top: 80%; rotate: 8deg; animation-delay: -14s; }
-.scene-6::before, .scene-6::after { animation-delay: -0.2s; }
-.scene-7::before, .scene-7::after { animation-delay: -0.4s; }
+.scene-5 { --w: 6.4rem; --glitter-wing: url(/static/scenes/glitter-3-wing.svg); right: 7%; top: 44%; rotate: 14deg; }
+
+/* 6 and 7 (#478: "more butterflies"): four sheets of butterflies, near
+   to far, each wandering slowly round the screen (glitter-3-swarm-*.svg:
+   GDJ's "Prismatic Butterfly" set, OpenClipart, public domain;
+   scripts/glitter_openclipart.py). Each sheet is a strip of 12 frames in
+   which every butterfly flaps at its own pace; nothing changes brightness. */
+.scene-6, .scene-7 { inset: 0; }
+.scene-6::before, .scene-6::after, .scene-7::before, .scene-7::after {
+  aspect-ratio: 4 / 3;
+  background: var(--glitter-swarm) 0 0 / 1200% 100% no-repeat;
+  animation: glitter-swarm var(--flap) steps(12) infinite, var(--wander) ease-in-out infinite alternate;
+}
+.scene-6::before { --glitter-swarm: url(/static/scenes/glitter-3-swarm-a.svg); --flap: 0.9s; --wander: glitter-wander-a 52s; inline-size: 30rem; left: 64%; top: 26%; }
+.scene-6::after { --glitter-swarm: url(/static/scenes/glitter-3-swarm-b.svg); --flap: 0.8s; --wander: glitter-wander-b 64s; inline-size: 26rem; left: 74%; top: 52%; }
+.scene-7::before { --glitter-swarm: url(/static/scenes/glitter-3-swarm-c.svg); --flap: 0.7s; --wander: glitter-wander-c 76s; inline-size: 22rem; left: 70%; top: 4%; opacity: 0.9; }
+.scene-7::after { --glitter-swarm: url(/static/scenes/glitter-3-swarm-d.svg); --flap: 0.6s; --wander: glitter-wander-d 90s; inline-size: 20rem; left: 60%; top: 70%; opacity: 0.85; }
+
+/* The unicorn (#478; redrawn 2026-12-09). It stands in the corner and
+   blinks now and then; poke it (click, tap, or the keyboard: a real button
+   with words for screen readers, which shell.js adds) and it turns queasy,
+   poke it again and it throws up a rainbow that falls, pools and splashes,
+   and once more and it stands again. Its frames are one WebP sheet
+   (glitter-3-unicorn.webp, scripts/glitter_unicorn_sheet.py), drawn on a
+   canvas by shell.js, which colours the rainbow and its pool from the
+   colour set (--scene-rainbow-a to f, --scene-pink, --glow, --ball,
+   --holo-a); the mane and tail are the same rainbow in every set. The
+   sheet is only fetched when the unicorn shows. With less motion it
+   doesn't move: each poke shows the next pose, still.
+   The button is the unicorn's own square; the canvas spills out of it to
+   the left and below, where the rainbow lands, and takes no clicks.
+   Only where there is room beside the page (64rem and wider), never on a
+   dashboard, and never with high contrast. */
+:root {
+  --unicorn-h: clamp(11.5rem, 32vh, 18.4rem);
+  --unicorn-right: 2.5vw;
+  --unicorn-bottom: 1.5vh;
+}
+.scene { --unicorn: 1; }
+.unicorn-button {
+  position: fixed; z-index: 1;
+  right: var(--unicorn-right); bottom: var(--unicorn-bottom);
+  inline-size: var(--unicorn-h); block-size: var(--unicorn-h);
+  padding: 0; border: 0; border-radius: 1rem; background: transparent; cursor: pointer;
+}
+/* The canvas is 620 x 420 with the unicorn's 380 square at (230, 23). */
+.unicorn-button canvas {
+  position: absolute; display: block; pointer-events: none;
+  left: calc(-230 / 380 * 100%); top: calc(-23 / 380 * 100%);
+  inline-size: calc(620 / 380 * 100%); block-size: calc(420 / 380 * 100%);
+}
+.unicorn-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+@media (max-width: 64rem) { .unicorn-button { display: none; } }
+body:has(.board, .board-frame) .unicorn-button { display: none; }
+html.a11y-contrast .unicorn-button { display: none; }
+@media (prefers-contrast: more), (forced-colors: active) { .unicorn-button { display: none; } }
+@media print { .unicorn-button { display: none; } }
 
 /* 8: a little falling glitter (::before) and lens-flare sparkles (::after,
    two of them on the ball). A masked box masks everything in it, so each
@@ -234,9 +284,11 @@
 /* Phones: a smaller ball tucked in the corner, two butterflies. */
 @media (max-width: 48rem) {
   .scene { --glitter-ball: 5.5rem; --glitter-ball-x: calc(100vw - 4rem); }
-  .scene-6 { display: none; }
   .scene-5 { --w: 4.2rem; right: 2%; top: 58%; }
-  .scene-7 { --w: 3.4rem; right: 70%; top: 86%; }
+  .scene-6::before { display: none; }
+  .scene-6::after { inline-size: 16rem; left: 30%; top: 60%; }
+  .scene-7::before { inline-size: 14rem; left: 20%; top: 10%; }
+  .scene-7::after { inline-size: 12rem; left: 40%; top: 80%; }
 }
 
 @keyframes glitter-bokeh {
@@ -255,6 +307,11 @@
 @keyframes glitter-fall { to { transform: translateY(31.25rem); } }
 @keyframes glitter-holo { to { --glitter-turn: 360deg; } }
 @keyframes glitter-glint { 0%, 70% { inset-inline-start: -4.5rem; } 100% { inset-inline-start: 110%; } }
+@keyframes glitter-swarm { to { background-position-x: 109.0909%; } }
+@keyframes glitter-wander-a { 0% { transform: translate(0, 0); } 35% { transform: translate(8vw, 14vh); } 70% { transform: translate(-6vw, 24vh); } 100% { transform: translate(10vw, -8vh); } }
+@keyframes glitter-wander-b { 0% { transform: translate(0, 0); } 40% { transform: translate(-8vw, -18vh); } 75% { transform: translate(6vw, -30vh); } 100% { transform: translate(-4vw, 10vh); } }
+@keyframes glitter-wander-c { 0% { transform: translate(0, 0); } 30% { transform: translate(10vw, 12vh); } 65% { transform: translate(-8vw, 30vh); } 100% { transform: translate(6vw, 40vh); } }
+@keyframes glitter-wander-d { 0% { transform: translate(0, 0); } 45% { transform: translate(16vw, -16vh); } 80% { transform: translate(4vw, -40vh); } 100% { transform: translate(18vw, -6vh); } }
 @keyframes glitter-star { 0%, 100% { opacity: 0.35; transform: scale(0.6) rotate(0deg); } 50% { opacity: 1; transform: scale(1) rotate(20deg); } }
 
 /* ------------------------------------------------------------ the page's parts

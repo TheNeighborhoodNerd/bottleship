@@ -64,6 +64,30 @@ pub const SCENE: Scene = Scene {
             "punk-3-pin.svg",
             include_bytes!("../../../themes/punk/art/punk-3-pin.svg"),
         ),
+        (
+            "punk-4-anarchy.svg",
+            include_bytes!("../../../themes/punk/art/punk-4-anarchy.svg"),
+        ),
+        (
+            "punk-4-stencil.svg",
+            include_bytes!("../../../themes/punk/art/punk-4-stencil.svg"),
+        ),
+        (
+            "punk-5-tape.svg",
+            include_bytes!("../../../themes/punk/art/punk-5-tape.svg"),
+        ),
+        (
+            "punk-6-pins.svg",
+            include_bytes!("../../../themes/punk/art/punk-6-pins.svg"),
+        ),
+        (
+            "punk-7-toner.svg",
+            include_bytes!("../../../themes/punk/art/punk-7-toner.svg"),
+        ),
+        (
+            "punk-8-wall.svg",
+            include_bytes!("../../../themes/punk/art/punk-8-wall.svg"),
+        ),
     ],
     fonts: FONTS,
     display: "\"Bottleship Anton\"",

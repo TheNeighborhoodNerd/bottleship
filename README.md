@@ -48,8 +48,12 @@ need it, simple when you don't.
   Prometheus metrics, [LDAP](docs/LDAP.md), [OpenID Connect](docs/OTHER-LOGINS.md) and
   [passkeys](docs/PASSKEYS.md).
 - **Careful on first start.** It starts in home-network mode, which refuses visits that
-  look like they come from outside. This is a safety net, not a firewall: don't forward
-  port 8585 to the internet or run it like this on a public server.
+  look like they come from outside. This is a safety net, not a firewall: **never forward
+  port 8585** to the internet or run it like this on a public server
+  ([why](docs/INSTALL.md#never-forward-the-port)).
+- **One sign-in for your apps, with passkeys.** Bottleship's login gate is a single sign-in (passwords,
+  two-factor and passkeys) in front of the apps you choose. Apps that need OpenID Connect can use a
+  guide to [Pocket ID](docs/POCKET-ID.md) alongside it.
 - **Private visitor counts, no tracking.** Bottleship counts visits for your own admins, without
   cookies and without keeping anyone's address. It never sends visitor data to anyone, has no
   adverts, and the project never receives any of it ([privacy](docs/PRIVACY.md)).
@@ -133,6 +137,9 @@ contact forms.
 
 ## Quick start
 
+> [!WARNING]
+> **Never forward port 8585 on your router.** Until you finish "Go online" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts the setup page, and your Admin account, on the internet.
+
 You need Docker (Podman steps are in the [install guide](docs/INSTALL.md)) on an x86 computer.
 
 ```sh
@@ -142,8 +149,9 @@ docker run -d --name bottleship --restart unless-stopped \
   ghcr.io/theneighborhoodnerd/bottleship:latest
 ```
 
-Then open `http://your-server:8585` and make the admin account **straight away**: until
-there is one, whoever opens the page first makes it.
+Then open `http://your-server:8585` and make the admin account **straight away**. Bottleship asks
+for a **setup code**, which it prints in its log when it starts: `docker logs bottleship`. Nobody
+can make the admin account without it.
 
 To update, make a backup, then run `docker pull ghcr.io/theneighborhoodnerd/bottleship:latest`,
 `docker rm -f bottleship` and the command above again. Your data stays in the volume.

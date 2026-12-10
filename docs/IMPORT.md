@@ -4,6 +4,9 @@ If your apps are already listed in another dashboard, Bottleship can read that l
 don't type every app again. Go to **Settings → Dashboards → Import from Homepage, Homarr or
 Organizr**, choose the file, and press **Read the file**.
 
+Uptime checks from Uptime Kuma come in on the Status page instead: see
+[Moving from Uptime Kuma](UPTIME.md#moving-from-uptime-kuma).
+
 You then see a table of every app the file lists, with its group, link and icon. Each app
 that can be added has its box in the **Add** column ticked; untick the ones you don't want, or
 use **Tick all** and **Untick all** (no JavaScript needed). Pick a dashboard to add them to

@@ -1,19 +1,36 @@
-/* Pirate scene (step 26): a stormy sea at dusk, from the approved mockup
+/* Pirate scene (#478): a pirate ship under the moon, from the owner's brief.
 
-   Layers (.scene .scene-1 to .scene-8, fixed behind the page):
-   1 sky and moon; ::before the foam line, ::after rhumb lines
-   2 clouds, drifting; ::before lantern glow, ::after bow spray (both rock
-     with the ship)
-   3 the galleon's hull, masts and lit stern windows, rocking
-   4 its sails, rocking with it
-   5 far wave, 6 middle wave, 7 near wave, each rolling
-   8 compass rose, turning: ::before brass ring, ::after the points
+   2026-12-04: the old scene read as "vaguely nautical": no skull and
+   crossbones, no Jolly Roger. Now a ship with black, tattered sails rocks on
+   the swell under the moon, a Jolly Roger waving from the main mast. A bank
+   of cloud drifts over the moon and away again (every 48 seconds), and its
+   light catches the ship's edges. The mood is the old pirate films' (aged
+   gold, parchment, black sails, fog). The ship, the flag and the skulls
+   are human-made, public-domain art from OpenClipart (the user, 2026-12-06:
+   "I prefer human made art"; scripts/pirate_openclipart.py,
+   THIRD-PARTY-NOTICES.md); the sky, sea, clouds and paper are ours
+   (scripts/pirate_scene.py, scripts/pirate_parchment.py).
 
-   A mask clips an element's own ::before and ::after, so anything drawn in
-   a second colour hangs off an unmasked layer (1, 2 and 8).
+   Layers (.scene .scene-1 to .scene-10, fixed behind the page):
+   1  sky and moon; ::before the stars, ::after fog on the horizon
+   2  ::before thin clouds drifting, ::after the cloud bank over the moon
+   5  far wave
+   3  the ship (::before its moonlit edge, ::after the ship)
+   4  unused
+   8  ::before the Jolly Roger; its own background: the stern lamps
+   6  middle wave
+   9  ::before the moon's path on the water, ::after foam
+   7  near wave
+   10 fog in front of the ship: ::before over the swell, ::after low
 
-   Every colour is a variable, so each colour set recolours the whole sea
-   and sky. The pictures are shapes only (masks), filled with the variables.
+   A mask clips an element's own ::before and ::after, so every masked or
+   textured picture hangs off an unmasked box. The textured pictures (hull,
+   sails, clouds) are greys with the set's colour multiplied over them, and
+   masked by themselves.
+
+   Less motion: everything stands still with the moon out. High contrast: no scene (look.rs). Nothing flashes: the flag
+   waves at 10 frames a second but never changes brightness, the lamps
+   flicker gently, the moon fades in and out over seconds.
 
    Decided by Claude, 2026-11-21, because the mockup keeps the same
    parchment and wood in every colour set: parchment cards and the wooden
@@ -24,101 +41,112 @@
 /* ---------- The layer ---------- */
 .scene {
   position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
-  --ship-w: clamp(9.5rem, 26vw, 25rem);
-  --ship-right: clamp(0.5rem, 10vw, 12rem);
-  --rose: clamp(9rem, 21vw, 18.75rem);
+  --ship-w: clamp(15rem, 38vw, 38rem);
+  --ship-right: clamp(0rem, 5vw, 7rem);
+  --moon-x: 78%; --moon-y: 16%;
+  --tint-hull: color-mix(in srgb, var(--scene-hull) 72%, var(--scene-moon));
+  --tint-sail: color-mix(in srgb, var(--scene-sail) 86%, var(--scene-moon));
 }
 .scene > i { position: absolute; display: block; pointer-events: none; }
 .scene > i::before, .scene > i::after { content: ""; position: absolute; display: block; pointer-events: none; }
 
-/* 1: sky from storm clouds to the haze on the horizon, the moon, the sea. */
+/* 1: night sky down to the haze on the horizon, the moon, the sea. */
 .scene .scene-1 {
-  inset: 0;
+  inset: 0; z-index: 1;
   background:
-    radial-gradient(circle 2.875rem at 84% 19%, var(--scene-moon) 0 96%, transparent 100%),
-    radial-gradient(circle 12rem at 84% 19%, color-mix(in srgb, var(--scene-moon) 60%, transparent) 0, color-mix(in srgb, var(--scene-halo) 22%, transparent) 35%, transparent 100%),
+    radial-gradient(circle 3.25rem at var(--moon-x) var(--moon-y), var(--scene-moon) 0 96%, transparent 100%),
+    radial-gradient(circle 15rem at var(--moon-x) var(--moon-y), color-mix(in srgb, var(--scene-moon) 50%, transparent) 0, color-mix(in srgb, var(--scene-halo) 18%, transparent) 30%, transparent 100%),
     linear-gradient(180deg, var(--scene-sky-top) 0%, var(--scene-sky-high) 30%, var(--scene-sky-haze) 47%, var(--scene-sea-top) 49.5%, var(--scene-sea-deep) 100%);
 }
-/* Foam riding the middle wave's crest, rolling with it. */
 .scene .scene-1::before {
-  inset-inline-start: 0; inset-block-start: calc(57.5% - 1px); block-size: 50px; inline-size: calc(100% + 480px);
-  background: var(--scene-foam); opacity: 0.5;
-  -webkit-mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
-  mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
-  animation: pirate-roll-480 9s linear infinite reverse;
-  z-index: 1;
-}
-/* Rhumb lines fanning out from the compass rose, as on an old chart. */
-.scene .scene-1::after {
-  inset: 0; opacity: 0.22; background: var(--scene-brass);
-  -webkit-mask: url(/static/scenes/pirate-1-rhumbs.svg) left calc(1.25rem + var(--rose) * 0.5 - 170px) bottom calc(1.25rem + var(--rose) * 0.47 - 170px) / 3000px 2000px no-repeat;
-  mask: url(/static/scenes/pirate-1-rhumbs.svg) left calc(1.25rem + var(--rose) * 0.5 - 170px) bottom calc(1.25rem + var(--rose) * 0.47 - 170px) / 3000px 2000px no-repeat;
+  inset: 0 0 52% 0; background: var(--scene-star);
+  -webkit-mask: url(/static/scenes/pirate-2-stars.svg) 0 0 / 37.5rem 18.75rem repeat, linear-gradient(#000 40%, transparent);
+  mask: url(/static/scenes/pirate-2-stars.svg) 0 0 / 37.5rem 18.75rem repeat, linear-gradient(#000 40%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
 }
 
-/* 2: low clouds, soft, drifting slowly. */
-.scene .scene-2 {
-  inset: 0;
-  background:
-    radial-gradient(ellipse 16rem 2.2rem at 76% 23%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%),
-    radial-gradient(ellipse 21rem 2.5rem at 26% 15%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%),
-    radial-gradient(ellipse 19rem 1.7rem at 53% 30%, var(--scene-cloud) 0, color-mix(in srgb, var(--scene-cloud) 75%, transparent) 55%, transparent 100%);
-  animation: pirate-drift 60s ease-in-out infinite alternate;
-}
-/* The ship's box, for the glow and spray that rock with it. */
-.scene .scene-2::before, .scene .scene-2::after,
-.scene .scene-3, .scene .scene-4 {
-  inline-size: var(--ship-w); aspect-ratio: 370 / 300;
-  inset-inline-end: var(--ship-right); inset-block-end: 49.5%;
-  transform-origin: 50% 88%;
-  animation: pirate-rock 6s ease-in-out infinite;
-}
-/* Lantern light: a warm glow round the lit stern windows, flickering. */
+/* 2: clouds. Thin ones drift across the whole sky; a bank of cloud covers
+   the moon, drifts away, and comes back (pirate-cloud, 48 s). */
+.scene .scene-2 { inset: 0; z-index: 2; }
 .scene .scene-2::before {
-  background:
-    radial-gradient(circle 1.75rem at 9.5% 75%, color-mix(in srgb, var(--scene-lamp) 50%, transparent), transparent 100%),
-    radial-gradient(circle 1rem at 30% 89%, color-mix(in srgb, var(--scene-lamp) 30%, transparent), transparent 100%),
-    radial-gradient(circle 1rem at 54% 89%, color-mix(in srgb, var(--scene-lamp) 30%, transparent), transparent 100%);
-  animation: pirate-rock 6s ease-in-out infinite, pirate-lamp 3.5s ease-in-out infinite;
-  z-index: 1;
+  inset-inline-start: 0; inset-block-start: 6%; block-size: 28%; inline-size: 200%;
+  background-image: url(/static/scenes/pirate-2-clouds.svg), linear-gradient(var(--scene-cloud), var(--scene-cloud));
+  background-size: 50% 100%; background-repeat: repeat-x; background-blend-mode: multiply;
+  -webkit-mask: url(/static/scenes/pirate-2-clouds.svg) 0 0 / 50% 100% repeat-x;
+  mask: url(/static/scenes/pirate-2-clouds.svg) 0 0 / 50% 100% repeat-x;
+  opacity: 0.8;
+  animation: pirate-slide 240s linear infinite;
 }
-/* Spray thrown up at the bow. */
 .scene .scene-2::after {
-  background:
-    radial-gradient(circle 3px at 80% 95%, var(--scene-spray) 0 80%, transparent 100%),
-    radial-gradient(circle 2px at 83.5% 93%, var(--scene-spray) 0 80%, transparent 100%),
-    radial-gradient(circle 2.5px at 77.5% 98%, var(--scene-spray) 0 80%, transparent 100%),
-    radial-gradient(circle 1.6px at 86.5% 97%, var(--scene-spray) 0 80%, transparent 100%);
-  opacity: 0;
-  animation: pirate-spray 3.2s ease-out infinite;
-  z-index: 3;
+  inline-size: 44rem; block-size: 16rem;
+  inset-inline-start: calc(var(--moon-x) - 22rem); inset-block-start: calc(var(--moon-y) - 8rem);
+  --tint: color-mix(in srgb, var(--scene-cloud) 80%, var(--scene-moon));
+  background-image: url(/static/scenes/pirate-2-cloud.svg), linear-gradient(var(--tint), var(--tint));
+  background-size: 100% 100%; background-blend-mode: multiply;
+  -webkit-mask: url(/static/scenes/pirate-2-cloud.svg) 0 0 / 100% 100%;
+  mask: url(/static/scenes/pirate-2-cloud.svg) 0 0 / 100% 100%;
+  animation: pirate-cloud 48s ease-in-out infinite;
 }
 
-/* 3: the hull, masts and flag, with the stern windows lit. */
-.scene .scene-3 {
+/* The ship: "Tall Ship" by Last-Dino (OpenClipart, public domain), one
+   silhouette in the night colour of the hull, with a pale copy of itself
+   just behind, nudged toward the moon, for moonlight on its edges. Its own box
+   is the picture's shape (505 x 348); the hull's foot, about 3 % above
+   the box's foot, sits a little beyond the near swell, so the welcome
+   sheet never hides it. All of it rocks together. */
+.scene .scene-3, .scene .scene-8 {
+  inline-size: var(--ship-w); aspect-ratio: 505 / 348;
+  inset-inline-end: var(--ship-right);
+  inset-block-end: calc(47.5% - var(--ship-w) * 0.035);
+  transform-origin: 50% 90%;
+  animation: pirate-rock 7s ease-in-out infinite;
+}
+.scene .scene-3 { z-index: 4; }
+.scene .scene-8 { z-index: 6; }
+.scene .scene-4 { display: none; }
+.scene .scene-3::before, .scene .scene-3::after, .scene .scene-8::after { inset: 0; }
+.scene .scene-3::before {
+  background: var(--scene-moon);
+  -webkit-mask: url(/static/scenes/pirate-4-ship.svg) 0 0 / 100% 100%, linear-gradient(#000 88%, transparent 97%);
+  -webkit-mask-composite: source-in;
+  mask: url(/static/scenes/pirate-4-ship.svg) 0 0 / 100% 100%, linear-gradient(#000 88%, transparent 97%);
+  mask-composite: intersect;
+  translate: 0.45% -0.55%;
+  opacity: 0.45;
+  animation: pirate-rim 48s ease-in-out infinite;
+}
+.scene .scene-3::after {
+  background: color-mix(in srgb, var(--tint-hull) 45%, #05070c);
+  /* The hull's foot fades into the swell rather than ending in a line. */
+  -webkit-mask: url(/static/scenes/pirate-4-ship.svg) 0 0 / 100% 100%, linear-gradient(#000 90%, transparent 98%);
+  -webkit-mask-composite: source-in;
+  mask: url(/static/scenes/pirate-4-ship.svg) 0 0 / 100% 100%, linear-gradient(#000 90%, transparent 98%);
+  mask-composite: intersect;
+}
+/* The Jolly Roger ("Jolly Roger" by zeimusu, OpenClipart, public domain)
+   at the main masthead, stirring in the wind from the mast side. */
+.scene .scene-8::before {
+  inset-inline-start: var(--flag-x, 41%); inset-block-start: var(--flag-y, 4%);
+  inline-size: 12%; aspect-ratio: 572 / 417;
+  background: url(/static/scenes/pirate-4-flag.svg) 0 0 / 100% 100% no-repeat;
+  transform-origin: 0 50%;
+  animation: pirate-flag 2.4s ease-in-out infinite;
+}
+/* The stern lamps: the stern is on the left, the bowsprit points right. */
+.scene .scene-8 {
   background:
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 4.17% 75.5% / 2.7% 3.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 8.61% 75.5% / 2.7% 3.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 13.06% 75.5% / 2.7% 3.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 21.88% 89.76% / 2.43% 2.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 34.07% 89.76% / 2.43% 2.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 46.26% 89.76% / 2.43% 2.33% no-repeat,
-    linear-gradient(var(--scene-lamp), var(--scene-lamp)) 58.45% 89.76% / 2.43% 2.33% no-repeat,
-    var(--scene-hull);
-  -webkit-mask: url(/static/scenes/pirate-1-hull.svg) 0 0 / 100% 100% no-repeat;
-  mask: url(/static/scenes/pirate-1-hull.svg) 0 0 / 100% 100% no-repeat;
+    radial-gradient(ellipse 0.8% 1.2% at var(--lamp-x, 7%) var(--lamp-y, 78%), var(--scene-lamp) 0 80%, transparent 100%),
+    radial-gradient(ellipse 0.8% 1.2% at calc(var(--lamp-x, 7%) + 2.6%) var(--lamp-y, 78%), var(--scene-lamp) 0 80%, transparent 100%),
+    radial-gradient(ellipse 8% 7% at calc(var(--lamp-x, 7%) + 1.3%) var(--lamp-y, 78%), color-mix(in srgb, var(--scene-lamp) 30%, transparent), transparent 100%);
 }
-/* 4: the sails. */
-.scene .scene-4 {
-  background: var(--scene-sail);
-  -webkit-mask: url(/static/scenes/pirate-1-sails.svg) 0 0 / 100% 100% no-repeat;
-  mask: url(/static/scenes/pirate-1-sails.svg) 0 0 / 100% 100% no-repeat;
-}
+.scene .scene-8::after { display: none; }
 
 /* 5 to 7: three wave layers, each a tiling crest that rolls sideways. Each
    is one wave longer than the window and moves by exactly one wave, so the
    roll never jumps. */
 .scene .scene-5, .scene .scene-6, .scene .scene-7 { inset-inline-start: 0; inset-block-end: 0; }
 .scene .scene-5 {
+  z-index: 3;
   inset-block-start: 50%; inline-size: calc(100% + 360px); opacity: 0.9;
   background: var(--scene-wave-far);
   -webkit-mask: url(/static/scenes/pirate-1-wave-far.svg) 0 0 / 360px 40px repeat-x, linear-gradient(#000, #000) 0 39px / 100% 100% no-repeat;
@@ -126,6 +154,7 @@
   animation: pirate-roll-360 14s linear infinite;
 }
 .scene .scene-6 {
+  z-index: 7;
   inset-block-start: 57.5%; inline-size: calc(100% + 480px);
   background: var(--scene-wave-mid);
   -webkit-mask: url(/static/scenes/pirate-1-wave-mid.svg) 0 0 / 480px 50px repeat-x, linear-gradient(#000, #000) 0 49px / 100% 100% no-repeat;
@@ -133,50 +162,80 @@
   animation: pirate-roll-480 9s linear infinite reverse;
 }
 .scene .scene-7 {
+  z-index: 9;
   inset-block-start: 67%; inline-size: calc(100% + 360px);
   background: linear-gradient(180deg, var(--scene-wave-near), var(--scene-sea-deep));
   -webkit-mask: url(/static/scenes/pirate-1-wave-near.svg) 0 0 / 360px 56px repeat-x, linear-gradient(#000, #000) 0 55px / 100% 100% no-repeat;
   mask: url(/static/scenes/pirate-1-wave-near.svg) 0 0 / 360px 56px repeat-x, linear-gradient(#000, #000) 0 55px / 100% 100% no-repeat;
   animation: pirate-roll-360 14s linear infinite;
 }
-/* The foam (layer 1's ::before, z-index 1) and the lantern glow and spray
-   (layer 2's) sit over every wave: no layer makes its own stacking order. */
 
-/* 8: the compass rose, low on the left, turning very slowly. Brass ring
-   and corner points; main points split parchment and red down their
-   spines (a conic gradient behind the points' shape). */
-.scene .scene-8 {
-  inline-size: var(--rose); aspect-ratio: 320 / 340;
-  inset-inline-start: 1.25rem; inset-block-end: 1.25rem;
-  opacity: 0.85;
-  transform-origin: 50% 52.94%;
-  animation: pirate-turn 120s linear infinite;
+/* 9: the moon's path on the water (bright while the moon is out), starting
+   below the ship's waterline, and the foam riding the middle wave's crest. */
+.scene .scene-9 { inset: 0; z-index: 8; }
+.scene .scene-9::before {
+  inset-block: 58% 0; inset-inline-start: calc(var(--moon-x) - 7rem); inline-size: 14rem;
+  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--scene-moon) 55%, transparent) 0 2px, transparent 2px 9px);
+  -webkit-mask: radial-gradient(ellipse 50% 100% at 50% 0, #000 20%, transparent 100%);
+  mask: radial-gradient(ellipse 50% 100% at 50% 0, #000 20%, transparent 100%);
+  animation: pirate-glitter 48s ease-in-out infinite;
 }
-.scene .scene-8::before, .scene .scene-8::after { inset: 0; }
-.scene .scene-8::before {
-  background: var(--scene-brass);
-  -webkit-mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100% no-repeat;
-  mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100% no-repeat;
-}
-.scene .scene-8::after {
-  background: conic-gradient(from 0deg at 50% 52.94%, var(--scene-red) 0 90deg, var(--scene-paper) 90deg 180deg, var(--scene-red) 180deg 270deg, var(--scene-paper) 270deg 360deg);
-  -webkit-mask: url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100% no-repeat;
-  mask: url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100% no-repeat;
+.scene .scene-9::after {
+  inset-inline-start: 0; inset-block-start: calc(57.5% - 1px); block-size: 50px; inline-size: calc(100% + 480px);
+  background: var(--scene-foam); opacity: 0.45;
+  -webkit-mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
+  mask: url(/static/scenes/pirate-1-foam.svg) 0 0 / 480px 50px repeat-x;
+  animation: pirate-roll-480 9s linear infinite reverse;
 }
 
-/* Phones: a smaller ship further right, the rose tucked into the corner. */
+/* Fog: a bank on the horizon behind the ship (layer 1), one over the swell
+   in front of the hull and one low on the water (layer 10). */
+.scene .scene-10 { inset: 0; z-index: 10; }
+.scene .scene-1::after, .scene .scene-10::before, .scene .scene-10::after {
+  inset-inline-start: 0; inline-size: 200%;
+  --tint: color-mix(in srgb, var(--scene-sky-haze) 55%, var(--scene-moon));
+  background-image: url(/static/scenes/pirate-2-fog.svg), linear-gradient(var(--tint), var(--tint));
+  background-size: 50% 100%; background-repeat: repeat-x; background-blend-mode: multiply;
+  -webkit-mask: url(/static/scenes/pirate-2-fog.svg) 0 0 / 50% 100% repeat-x;
+  mask: url(/static/scenes/pirate-2-fog.svg) 0 0 / 50% 100% repeat-x;
+}
+.scene .scene-1::after { inset-block-start: 40%; block-size: 14%; opacity: 0.45; animation: pirate-slide 150s linear infinite; }
+.scene .scene-10::before { inset-block-start: 55%; block-size: 16%; opacity: 0.22; animation: pirate-slide 120s linear infinite; }
+.scene .scene-10::after { inset-block-end: 0; block-size: 26%; opacity: 0.32; animation: pirate-slide 95s linear infinite reverse; }
+
+/* Phones: a smaller ship, nearer the right edge; no thin clouds or second
+   fog bank. */
 @media (max-width: 48rem) {
-  .scene { --ship-right: 0.25rem; }
-  .scene .scene-8 { inset-inline-start: calc(var(--rose) * -0.25); inset-block-end: calc(var(--rose) * -0.2); }
+  .scene { --ship-w: clamp(13rem, 70vw, 24rem); --ship-right: -1rem; --moon-x: 70%; --moon-y: 12%; }
+  .scene .scene-2::before, .scene .scene-1::after { display: none; }
+  .scene .scene-2::after { inline-size: 26rem; block-size: 10rem; inset-inline-start: calc(var(--moon-x) - 13rem); inset-block-start: calc(var(--moon-y) - 5rem); }
 }
+
+/* With less motion, the moon stays out: moonlight, no cloud. */
+@media (prefers-reduced-motion: reduce) {
+  .scene .scene-2::after { opacity: 0; }
+  .scene .scene-9::before { opacity: 1; }
+  .scene .scene-3::before { opacity: 0.4; }
+}
+html.a11y-calm .scene .scene-2::after { opacity: 0; }
+html.a11y-calm .scene .scene-9::before { opacity: 1; }
+html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
 
 @keyframes pirate-roll-360 { to { transform: translateX(-360px); } }
 @keyframes pirate-roll-480 { to { transform: translateX(-480px); } }
-@keyframes pirate-rock { 0%, 100% { transform: rotate(-1.6deg) translateY(0); } 50% { transform: rotate(1.4deg) translateY(6px); } }
-@keyframes pirate-spray { 0% { opacity: 0; translate: 0 0; } 15% { opacity: 0.9; } 100% { opacity: 0; translate: -30px -60px; } }
-@keyframes pirate-turn { to { transform: rotate(360deg); } }
-@keyframes pirate-lamp { 0%, 100% { opacity: 0.85; } 45% { opacity: 1; } 55% { opacity: 0.65; } }
-@keyframes pirate-drift { from { background-position: -3rem 0; } to { background-position: 3rem 0; } }
+@keyframes pirate-slide { to { transform: translateX(-50%); } }
+@keyframes pirate-rock { 0%, 100% { transform: rotate(-1.4deg) translateY(0); } 50% { transform: rotate(1.2deg) translateY(6px); } }
+@keyframes pirate-flag { 0%, 100% { transform: skewY(0deg) scaleX(1); } 50% { transform: skewY(-3deg) scaleX(0.96); } }
+/* The moon's cycle, 48 s: hidden until 30 %, out from 44 % to 84 %, hidden
+   again by 96 %. Every fade takes several seconds. */
+@keyframes pirate-cloud {
+  0%, 26% { transform: translateX(0); opacity: 1; }
+  44% { transform: translateX(-32rem); opacity: 0; }
+  84% { transform: translateX(16rem); opacity: 0; }
+  96%, 100% { transform: translateX(0); opacity: 1; }
+}
+@keyframes pirate-rim { 0%, 32% { opacity: 0.08; } 42%, 86% { opacity: 0.45; } 94%, 100% { opacity: 0.08; } }
+@keyframes pirate-glitter { 0%, 32% { opacity: 0.15; } 42%, 86% { opacity: 1; } 94%, 100% { opacity: 0.15; } }
 
 /* ---------- Page parts ----------
    Only without high contrast: the person's switch (.a11y-contrast), a
@@ -223,7 +282,7 @@
   color: var(--text);
 }
 /* Parchment: the welcome, cards, forms, tables and tiles. Ink on paper. */
-:root:not(.a11y-contrast) :is(.home-intro, .empty-state, .card, main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
+:root:not(.a11y-contrast) :is(.page-body main, .home-intro, .empty-state, .card, main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
   --text: var(--scene-ink);
   --muted: var(--scene-ink-soft);
   --link: var(--scene-ink-red);
@@ -249,15 +308,19 @@
 }
 /* Devices asking for more contrast get the high-contrast colours, not
    these (the person's own switch is handled by :not(.a11y-contrast)). */
-:root:not(.a11y-contrast) @media (prefers-contrast: more), :root:not(.a11y-contrast) (forced-colors: active) {
-  :root :is(.site-header, .sidebar, .settings-menu, .home-intro, .empty-state, .card, main > form, main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root :is(.site-header, .sidebar, .settings-menu, .page-body main, .home-intro, .empty-state, .card, main > form, main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .account-menu ul) {
     --text: inherit; color: inherit;
   }
-:root:not(.a11y-contrast) }
+}
 
-/* The top bar: dark planks, :root:not(.a11y-contrast) a brass edge and a rope along the bottom. */
+/* The top bar: dark planks, a brass edge and a rope along the bottom. */
 :root .site-header {
   background: linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+}
+:root:not(.a11y-contrast) .site-header {
+  background: url(/static/scenes/pirate-2-planks.svg) 0 0 / 30rem 7.5rem repeat, linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  background-blend-mode: multiply;
   backdrop-filter: none; -webkit-backdrop-filter: none;
   border-block-end: 3px solid var(--scene-brass);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
@@ -275,7 +338,8 @@
 
 /* The menu: dark wood with a brass edge; the current port is parchment. */
 :root:not(.a11y-contrast) .sidebar {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--scene-wood) 90%, transparent), color-mix(in srgb, var(--scene-wood-deep) 84%, transparent));
+  background: url(/static/scenes/pirate-2-planks.svg) 0 0 / 30rem 7.5rem repeat, linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  background-blend-mode: multiply;
   border-inline-end: 3px solid var(--scene-brass);
   padding-block-start: calc(var(--s3) + 8px);
 }
@@ -286,7 +350,8 @@
 
 /* Settings menu: a wooden panel too, so its words never sit on the sea. */
 :root:not(.a11y-contrast) .settings-menu {
-  background: linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  background: url(/static/scenes/pirate-2-planks.svg) 0 0 / 30rem 7.5rem repeat, linear-gradient(180deg, var(--scene-wood), var(--scene-wood-deep));
+  background-blend-mode: multiply;
   border: 2px solid var(--scene-brass); border-radius: 3px; padding: var(--s2);
 }
 :root:not(.a11y-contrast) .settings-menu a { color: var(--text); font-size: 1rem; border-radius: 3px; }
@@ -312,11 +377,14 @@
 :root:not(.a11y-contrast) .table-wrap { padding-block: 6px; }
 
 /* The welcome on Home: the big torn sheet, set a touch crooked. */
-:root:not(.a11y-contrast) .home-intro {
+/* (Doubled class: the parchment rule's :is() list carries a heavier selector.) */
+:root:not(.a11y-contrast) body header.home-intro.home-intro {
+  position: relative;
   padding: 2.375rem 2.75rem 2.625rem; max-inline-size: 45rem;
-  /* A faded wax seal in the corner, as in the mockup. */
+  /* A treasure map: skull and crossbones in the top corners. */
   background:
-    radial-gradient(circle 2.5rem at 92% 84%, color-mix(in srgb, var(--scene-ink-red) 14%, transparent) 0 97%, transparent 100%),
+    url(/static/scenes/pirate-4-skull.svg) left 0.75rem top 0.75rem / 1.75rem 1.75rem no-repeat,
+    url(/static/scenes/pirate-4-skull.svg) right 0.75rem top 0.75rem / 1.75rem 1.75rem no-repeat,
     radial-gradient(ellipse at 50% 50%, transparent 60%, color-mix(in srgb, var(--scene-paper-edge) 60%, transparent) 100%),
     radial-gradient(ellipse at 30% 20%, var(--scene-paper-light) 0%, var(--scene-paper) 45%, var(--scene-paper-edge) 100%);
   rotate: -0.4deg;
@@ -357,5 +425,183 @@
 
 /* Words on parchment never take the sea's halo, even in a link. */
 :root:not(.a11y-contrast) .home-intro a, :root:not(.a11y-contrast) .card a, :root:not(.a11y-contrast) .tile a { text-shadow: none; }
+
+/* ---------- Pirate pieces (#478) ---------- */
+/* Headings in a swash script; the site name in the old blackletter. */
+:root:not(.a11y-contrast) .site-name:not(.wordmark) { font-family: "Bottleship Corsair", var(--font-display); }
+
+/* The treasure map on Home: a compass rose in the top corner and a dotted
+   route down to the X. They sit in the sheet's own wide margin, never behind
+   words, and only where there is room for them. */
+@media (min-width: 60rem) {
+  :root:not(.a11y-contrast) .home-intro { padding-inline-end: 10.5rem; }
+  :root:not(.a11y-contrast) .home-intro::before, :root:not(.a11y-contrast) .home-intro::after {
+    content: ""; position: absolute; pointer-events: none; inset-inline-end: 2rem;
+  }
+  :root:not(.a11y-contrast) .home-intro::before {
+    inset-block-start: 1.5rem; inline-size: 7rem; aspect-ratio: 320 / 340;
+    background: var(--scene-ink); opacity: 0.55;
+    -webkit-mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100%, url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100%;
+    mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100%, url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100%;
+  }
+  /* The route is 80 x 175 units and ends at (54.6, 163): the X sits there. */
+  :root:not(.a11y-contrast) .home-intro::after {
+    inset-block-start: 9.5rem; inline-size: 5rem; block-size: 10.9375rem;
+    margin-inline-end: 1rem;
+    background:
+      linear-gradient(var(--scene-paper-problem), var(--scene-paper-problem)) 3.41rem 10.19rem / 1.4rem 1.4rem no-repeat,
+      color-mix(in srgb, var(--scene-ink) 70%, transparent);
+    -webkit-mask: url(/static/scenes/pirate-2-route.svg) 0 0 / 100% 100% no-repeat, url(/static/scenes/pirate-2-x.svg) calc(3.41rem - 0.7rem) calc(10.19rem - 0.7rem) / 1.4rem 1.4rem no-repeat;
+    mask: url(/static/scenes/pirate-2-route.svg) 0 0 / 100% 100% no-repeat, url(/static/scenes/pirate-2-x.svg) calc(3.41rem - 0.7rem) calc(10.19rem - 0.7rem) / 1.4rem 1.4rem no-repeat;
+  }
+}
+:root:not(.a11y-contrast) body main .empty-state.empty-state {
+  background:
+    url(/static/scenes/pirate-4-skull.svg) left 0.6rem top 0.6rem / 1.375rem 1.375rem no-repeat,
+    url(/static/scenes/pirate-4-skull.svg) right 0.6rem top 0.6rem / 1.375rem 1.375rem no-repeat,
+    radial-gradient(ellipse at 50% 50%, transparent 55%, color-mix(in srgb, var(--scene-paper-edge) 75%, transparent) 100%),
+    radial-gradient(ellipse at 30% 20%, var(--scene-paper-light) 0%, var(--scene-paper) 45%, var(--scene-paper-edge) 100%);
+}
+
+/* X marks the spot: the page you are on, in the menus. */
+:root:not(.a11y-contrast) :is(.sidebar, .settings-menu) a[aria-current]::after {
+  content: ""; flex: none; margin-inline-start: auto; inline-size: 1rem; block-size: 1rem;
+  background: var(--scene-paper-problem);
+  -webkit-mask: url(/static/scenes/pirate-2-x.svg) 0 0 / 100% 100%;
+  mask: url(/static/scenes/pirate-2-x.svg) 0 0 / 100% 100%;
+}
+:root:not(.a11y-contrast) :is(.is-folded, .in-settings) .sidebar a[aria-current]::after { display: none; }
+
+/* Carved wood: the menu's items look cut into the planks when pointed at. */
+:root:not(.a11y-contrast) :is(.sidebar a:not(.icon-button), .settings-menu a):hover {
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.55), inset 0 -1px 0 color-mix(in srgb, var(--scene-brass) 35%, transparent);
+}
+/* A rope down the menu's edge. */
+:root:not(.a11y-contrast) .sidebar { position: relative; }
+:root:not(.a11y-contrast) .sidebar::after {
+  content: ""; position: absolute; inset-block: 0; inset-inline-end: -8px; inline-size: 6px; pointer-events: none;
+  background: repeating-linear-gradient(35deg, var(--scene-rope-mid) 0 4px, var(--scene-rope-dark) 4px 7px, var(--scene-rope-light) 7px 9px);
+}
+
+/* Cutlasses before the settings menu's group names, gold coins for list
+   bullets on parchment. */
+:root:not(.a11y-contrast) .settings-group::before {
+  content: ""; display: inline-block; vertical-align: -0.15em; inline-size: 1em; block-size: 1em; margin-inline-end: 0.4em;
+  background: var(--scene-brass);
+  -webkit-mask: url(/static/scenes/pirate-2-cutlass.svg) 0 0 / 100% 100%;
+  mask: url(/static/scenes/pirate-2-cutlass.svg) 0 0 / 100% 100%;
+}
+:root:not(.a11y-contrast) main ul:not([class]) > li { list-style-image: url(/static/scenes/pirate-2-coin.svg); }
+:root:not(.a11y-contrast) main ul:not([class]) > li::marker { font-size: 1.1em; }
+
+
+/* ---------- The chart (#478, second round) ---------- */
+/* 2026-12-06: "The ship is the only difference": the whole UI should
+   read as parchment. Every page's content is one sheet of an old sea
+   chart: aged paper with its fibres, stains and fold creases
+   (scripts/pirate_parchment.py), the rhumb lines and ticked border of a
+   portolan chart faint in the ink, scorched and torn edges. Inside it, the
+   boxes that were sheets of their own are ruled in ink instead (paper on
+   paper looked like a mistake). High contrast: none of it (plain colours). */
+:root:not(.a11y-contrast) body .page-body main {
+  position: relative; isolation: isolate;
+  margin-block: 1.25rem 2.5rem;
+  padding: 2.25rem 2.5rem 3rem;
+  text-shadow: none;
+  background:
+    url(/static/scenes/pirate-3-grain.svg) 0 0 / 20rem 20rem repeat,
+    url(/static/scenes/pirate-3-paper.svg) 0 0 / 100% 100% no-repeat,
+    var(--scene-paper);
+  background-blend-mode: multiply, multiply, normal;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--scene-ink) 50%, transparent),
+    inset 0 0 2.75rem 0.6rem color-mix(in srgb, var(--scene-ink-soft) 62%, transparent),
+    inset 0 0 0.5rem 0.15rem color-mix(in srgb, var(--scene-ink) 55%, transparent);
+  clip-path: polygon(0 10px, 2% 0, 14% 6px, 27% 1px, 41% 7px, 55% 0, 68% 5px, 83% 1px, 97% 6px, 100% 14px, calc(100% - 4px) 18%, 100% 37%, calc(100% - 5px) 55%, 100% 74%, calc(100% - 3px) 90%, 100% calc(100% - 12px), 95% 100%, 80% calc(100% - 6px), 63% 100%, 46% calc(100% - 4px), 29% 100%, 12% calc(100% - 7px), 2% 100%, 0 calc(100% - 10px), 5px 84%, 0 63%, 4px 41%, 0 22%);
+}
+/* The chart's lines, faint in the ink, under everything on the sheet. */
+:root:not(.a11y-contrast) body .page-body main::before {
+  content: ""; position: absolute; inset: 0.9rem; z-index: -1; pointer-events: none;
+  background: var(--scene-ink); opacity: 0.2;
+  -webkit-mask: url(/static/scenes/pirate-3-chart.svg) 50% 0 / max(100%, 60rem) auto no-repeat;
+  mask: url(/static/scenes/pirate-3-chart.svg) 50% 0 / max(100%, 60rem) auto no-repeat;
+}
+/* A compass rose in the top corner, where the page's title leaves room. */
+:root:not(.a11y-contrast) body .page-body main::after {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset-block-start: 1.1rem; inset-inline-end: 1.1rem; inline-size: 5.5rem; aspect-ratio: 320 / 340;
+  background: var(--scene-ink); opacity: 0.32;
+  -webkit-mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100%, url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100%;
+  mask: url(/static/scenes/pirate-1-rose-brass.svg) 0 0 / 100% 100%, url(/static/scenes/pirate-1-rose-points.svg) 0 0 / 100% 100%;
+}
+@media (max-width: 48rem) {
+  :root:not(.a11y-contrast) body .page-body main { padding: 1.75rem 1.25rem 2.25rem; margin-inline: 0.5rem; }
+  :root:not(.a11y-contrast) body .page-body main::after { inline-size: 3.5rem; opacity: 0.25; }
+}
+/* Boxes on the sheet: ruled in ink, a double line like a chart's
+   cartouche, no paper of their own. */
+:root:not(.a11y-contrast) body .page-body main :is(.empty-state, .card, main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .sidebar-row, .bs-card, ul.messages li.message, .notice, .banner) {
+  background: color-mix(in srgb, var(--scene-paper-light) 45%, transparent);
+  clip-path: none; border: 0; border-radius: 2px;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--scene-ink) 70%, transparent),
+    inset 0 0 0 4px color-mix(in srgb, var(--scene-paper-light) 60%, transparent),
+    inset 0 0 0 5px color-mix(in srgb, var(--scene-ink) 35%, transparent);
+}
+:root:not(.a11y-contrast) body main .empty-state.empty-state {
+  background:
+    url(/static/scenes/pirate-4-skull.svg) left 0.6rem top 0.6rem / 1.375rem 1.375rem no-repeat,
+    url(/static/scenes/pirate-4-skull.svg) right 0.6rem top 0.6rem / 1.375rem 1.375rem no-repeat,
+    color-mix(in srgb, var(--scene-paper-light) 45%, transparent);
+}
+/* The welcome on Home is the sheet itself now: its skulls stay. */
+:root:not(.a11y-contrast) body main header.home-intro.home-intro {
+  background:
+    url(/static/scenes/pirate-4-skull.svg) left 0 top 0 / 1.75rem 1.75rem no-repeat,
+    url(/static/scenes/pirate-4-skull.svg) right 0 top 0 / 1.75rem 1.75rem no-repeat;
+  box-shadow: none; clip-path: none; rotate: none; padding: 2.5rem 0 1rem; max-inline-size: none;
+}
+:root:not(.a11y-contrast) body main:has(.home-intro)::after { display: none; }
+/* Inked rules: under a page's title (a double rule), under headings in
+   boxes, between rows of a table, and a dotted route for a plain rule. */
+:root:not(.a11y-contrast) body .page-body main h1 {
+  color: var(--text); padding-block-end: 0.35rem; padding-inline-end: 5rem;
+  border-block-end: 3.5px double color-mix(in srgb, var(--scene-ink) 70%, transparent);
+}
+:root:not(.a11y-contrast) body .page-body main:has(.home-intro) h1 { border: 0; padding-inline-end: 0; }
+:root:not(.a11y-contrast) body .page-body main h2 { border-block-end: 1px solid color-mix(in srgb, var(--scene-ink) 35%, transparent); padding-block-end: 0.25rem; }
+:root:not(.a11y-contrast) body .page-body main :is(th, td) { border-color: color-mix(in srgb, var(--scene-ink) 30%, transparent); }
+:root:not(.a11y-contrast) body .page-body main thead th { border-block-end: 3px double color-mix(in srgb, var(--scene-ink) 60%, transparent); }
+:root:not(.a11y-contrast) body .page-body main hr { border: 0; block-size: 3px; background: radial-gradient(circle, color-mix(in srgb, var(--scene-ink) 60%, transparent) 1.2px, transparent 1.5px) 0 50% / 9px 3px repeat-x; }
+:root:not(.a11y-contrast) .notice-label { color: var(--scene-ink-red); }
+/* Dashboards and wide tables use the width they need: the sheet follows. */
+:root:not(.a11y-contrast) body .page-body main:has(.board, .board-frame) { padding: 1.5rem; clip-path: none; }
+
+/* ---------- Captain's cabin (#478, second round) ---------- */
+/* The dark variant the owner asked for: no open sea, the cabin's plank wall by a
+   lantern's light, the chart (the same sheet, older) laid out under it.
+   The lantern's light breathes slowly; with less motion it holds still. */
+:root[data-set="captains-cabin"] .scene > i { display: none; }
+:root[data-set="captains-cabin"] .scene {
+  background:
+    radial-gradient(ellipse 38% 48% at 78% 22%, color-mix(in srgb, var(--scene-lamp) 16%, transparent), transparent 100%),
+    radial-gradient(ellipse 120% 90% at 50% 40%, transparent 40%, color-mix(in srgb, var(--scene-wood-deep) 85%, transparent) 100%),
+    url(/static/scenes/pirate-3-cabin.svg) 50% 50% / cover no-repeat,
+    color-mix(in srgb, var(--scene-wood) 72%, var(--scene-rope-dark));
+  background-blend-mode: screen, normal, multiply, normal;
+}
+:root[data-set="captains-cabin"] .scene::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 30% 40% at 78% 22%, color-mix(in srgb, var(--scene-lamp) 10%, transparent), transparent 100%);
+  animation: pirate-lantern 6s ease-in-out infinite alternate;
+}
+@keyframes pirate-lantern { 0% { opacity: 0.55; } 45% { opacity: 1; } 60% { opacity: 0.8; } 100% { opacity: 0.95; } }
+/* The chart in the cabin is older and darker at the edges. */
+:root:not(.a11y-contrast)[data-set="captains-cabin"] body .page-body main {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--scene-ink) 55%, transparent),
+    inset 0 0 3.5rem 1rem color-mix(in srgb, var(--scene-ink-soft) 75%, transparent),
+    inset 0 0 0.6rem 0.2rem color-mix(in srgb, var(--scene-ink) 70%, transparent);
+}
 
 }

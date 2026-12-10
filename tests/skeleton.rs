@@ -269,6 +269,9 @@ fn the_version_command_prints_the_version() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{asked}");
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), "bottleship 0.0.2\n");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("bottleship {}\n", bottleship::VERSION)
+        );
     }
 }

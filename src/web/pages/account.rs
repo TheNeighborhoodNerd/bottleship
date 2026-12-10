@@ -46,6 +46,7 @@ pub async fn show(who: UserSession, context: Context) -> Response {
         Some("email_unchanged") => Some((NoticeKind::Done, Text::EmailUnchangedNotice)),
         Some("look_saved") => Some((NoticeKind::Done, Text::AccountLookSavedNotice)),
         Some("menu_saved") => Some((NoticeKind::Done, Text::AccountMenuSavedNotice)),
+        Some("whats_new_saved") => Some((NoticeKind::Done, Text::WhatsNewPersonalSavedNotice)),
         Some("app_asked") => Some((NoticeKind::Done, Text::AccountAppAskedNotice)),
         Some("apps_failed") => Some((NoticeKind::Important, Text::AccountAppsFailedNotice)),
         Some("passkey_added") => Some((NoticeKind::Done, Text::PasskeyAddedNotice)),
@@ -90,6 +91,13 @@ pub async fn render(
     let personal = match auth.personal_look(who.account_id()).await {
         Err(error) => return server_error(error),
         Ok(personal) => personal,
+    };
+    let (whats_new_wanted, whats_new_on) = match (
+        auth.whats_new_wanted(who.account_id()).await,
+        auth.whats_new_on().await,
+    ) {
+        (Ok(wanted), Ok(on)) => (wanted, on),
+        (Err(error), _) | (_, Err(error)) => return server_error(error),
     };
     // The live fun theme's colour sets (step 26), and this person's choice.
     let (scene_sets, own_set) = match (
@@ -154,6 +162,9 @@ pub async fn render(
         h1 { (ui.t(Text::AccountTitle)) }
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
+        }
+        @if summary.role == crate::auth::Role::Admin && summary.second_step_ways == 1 {
+            (notice(&ui, NoticeKind::Important, Text::OneSecondStepWayNotice))
         }
 
         h2 { (ui.t(Text::AccountDetailsHeading)) }
@@ -228,6 +239,8 @@ pub async fn render(
             }
             (submit_button(&ui, Text::AccountLookSave))
         }
+
+        (super::whats_new::personal_switch(&ui, whats_new_wanted, whats_new_on))
 
         // Each person's own menu (#324), the same in every theme. Admins
         // set it in Settings (2026-11-26); members here, their settings.

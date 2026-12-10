@@ -185,6 +185,22 @@ pub enum Text {
     SetupIntro,
     SetupFirstComesFirst,
     SetupSecondStepLater,
+    /// Above the setup form: never forward the port (#497).
+    SetupNeverForward,
+    SetupNeverForwardLead,
+    /// The overview's notice that every visitor looks like one address.
+    MaskedAddressesHeading,
+    MaskedAddressesBody,
+    SetupCodeLabel,
+    SetupCodeHint,
+    SetupCodeWrong,
+    RestoreUnderWay,
+    /// Where to find the setup code, for each way of running Bottleship.
+    SetupFindCode,
+    /// The framed block in the server's log. `{}` is the code.
+    SetupLogBlock,
+    /// `bottleship setup-code` on an install that already has an Admin.
+    SetupCodeNotNeeded,
     SetupPlainHttp,
     UsernameLabel,
     UsernameHintNew {
@@ -224,6 +240,27 @@ pub enum Text {
     TooManyTriesMinutes {
         minutes: i64,
     },
+    /// A password sign-in stopped by the account's own count (#498): says what
+    /// still works.
+    TooManyTriesAccountSeconds {
+        seconds: i64,
+    },
+    TooManyTriesAccountMinutes {
+        minutes: i64,
+    },
+    /// The account has had too many wrong two-factor codes (#498): only the
+    /// owner's email says so, the sign-in page never does.
+    CodeLimitMailSubject,
+    CodeLimitMailBody,
+    TwoFactorResetMailSubject,
+    TwoFactorResetMailBody,
+    OneSecondStepWayNotice,
+    ActivityFilterSecondStep,
+    ActivityFilterOn,
+    ActivityFilterShowAll,
+    AdminHomeOnlySuggestion,
+    AdminHomeOnlySuggestionLink,
+    RecoverySaveAdvice,
     SignedOutNotice,
     SignedOutEverywhereNotice,
     SignInExpired,
@@ -824,6 +861,86 @@ pub enum Text {
         count: usize,
     },
     HomarrNeedsTwoStep,
+    KumaImportLink,
+    KumaImportTitle,
+    KumaImportIntro,
+    KumaImportHowKuma2,
+    KumaImportHowKuma1,
+    KumaImportFileLabel,
+    KumaImportReadButton,
+    KumaNoFile,
+    KumaTooBig,
+    KumaNotKuma,
+    KumaNoChecks,
+    KumaNotKumaJson,
+    KumaJsonTooBig,
+    KumaTooManyChecks {
+        most: usize,
+    },
+    KumaExpired,
+    KumaReviewTitle,
+    KumaReviewIntro,
+    KumaComing {
+        count: usize,
+    },
+    KumaLeftOutHeading {
+        count: usize,
+    },
+    KumaBecomesApp,
+    KumaBecomesAppPage,
+    KumaBecomesWord,
+    KumaBecomesTcp,
+    KumaBecomesPing,
+    KumaBecomesDns,
+    KumaAppsGoWhere,
+    KumaNeedsTwoStep,
+    KumaConfirmButton,
+    KumaNothingComing,
+    KumaWhyPush,
+    KumaWhyDocker,
+    KumaWhyKind,
+    KumaWhyLogin,
+    KumaWhyExtras,
+    KumaWhySecret,
+    KumaWhyInverted,
+    KumaWhyWord,
+    KumaWhyPage,
+    KumaWhyAddress,
+    KumaWhyNoName,
+    KumaWhyDnsType,
+    KumaWhyDnsConditions,
+    KumaWhyAlready,
+    KumaWhySameAs,
+    KumaWhyTooMany {
+        most: i64,
+    },
+    KumaWhyForbidden,
+    KumaNoteShortened,
+    KumaNoteRenamed,
+    KumaNoteEvery {
+        seconds: i64,
+        minutes: i64,
+    },
+    KumaNoteRetriesCapped {
+        most: i64,
+    },
+    KumaNoteRetryPace,
+    KumaNoteWordRules,
+    KumaNoteAnyCertificate,
+    KumaNoteCodesDropped,
+    KumaNoteShared,
+    KumaNotePublicResolver,
+    KumaNotePaused,
+    KumaDoneTitle,
+    KumaDone {
+        apps: usize,
+        checks: usize,
+    },
+    KumaRefusedNow,
+    KumaDoneIcons {
+        given: usize,
+        of: usize,
+    },
     HomarrBringBoard {
         items: usize,
     },
@@ -1312,6 +1429,7 @@ pub enum Text {
     EventSignInFailed,
     EventSignInFailedUnknownName,
     EventWrongCode,
+    EventCodeLimitReached,
     EventSignedOut,
     EventSignedOutOtherBrowser,
     EventSignedOutEverywhere,
@@ -1450,6 +1568,9 @@ pub enum Text {
     AppApiKeyForget,
     AppKeyInAddressLabel,
     AppKeyInAddressHint,
+    /// The per-app switch for home-screen icons before sign-in (#499).
+    AppHomeScreenIconsLabel,
+    AppHomeScreenIconsHint,
     AppApiKeyOdd,
     ApiKeyShort,
     AppAddedNotice,
@@ -1498,6 +1619,11 @@ pub enum Text {
     CaddyAdminHomeOnlyIntro,
     CaddyAdminHomeOnlyLabel,
     CaddyAdminHomeOnlySave,
+    CaddyStrictLimitsHeading,
+    CaddyStrictLimitsIntro,
+    CaddyStrictLimitsLabel,
+    CaddyStrictLimitsSave,
+    CaddyStrictLimitsSaved,
     IntegrationsTitle,
     IntegrationsIntro,
     IntegrationsIntroMore,
@@ -2902,6 +3028,7 @@ pub enum Text {
     UptimeKindWeb,
     UptimeKindPort,
     UptimeKindDns,
+    UptimeKindPing,
     UptimeShowAll,
     UptimeShowDown,
     UptimeShowLabel,
@@ -2921,6 +3048,9 @@ pub enum Text {
     UptimeNewPortHint,
     UptimeNewDns,
     UptimeNewDnsHint,
+    UptimeNewPing,
+    UptimeNewPingHint,
+    PingNotAllowed,
     UptimeNewHeartbeat,
     UptimeNewHeartbeatHint,
     NetworkMapTitle,
@@ -4125,6 +4255,25 @@ pub enum Text {
     IconDownloadsLabel,
     IconDownloadsSaveButton,
     IconDownloadsSavedNotice,
+    WhatsNewTitle,
+    WhatsNewVersionHeading,
+    WhatsNewForAdmins,
+    WhatsNewAllLink,
+    WhatsNewGotIt,
+    WhatsNewPageTitle,
+    WhatsNewPageIntro,
+    NavWhatsNew,
+    WhatsNewSiteHeading,
+    WhatsNewSiteIntro,
+    WhatsNewSiteLabel,
+    WhatsNewSiteSaveButton,
+    WhatsNewSiteSavedNotice,
+    WhatsNewPersonalHeading,
+    WhatsNewPersonalIntro,
+    WhatsNewPersonalLabel,
+    WhatsNewPersonalSaveButton,
+    WhatsNewPersonalSavedNotice,
+    WhatsNewSiteOffNote,
     SidebarTitle,
     SidebarIntro,
     SidebarIntroMore,
@@ -4341,6 +4490,8 @@ pub enum Text {
     AccountMenuDownButton,
     AccountMenuResetButton,
     DashboardsEmptyAdminHow,
+    /// The button over Rainbow Vomit's unicorn (#478), for screen readers.
+    UnicornButton,
     DashboardsEmptyMemberHow,
     StatusNothingYet,
     StatusNothingYetAdminHow,
@@ -4587,6 +4738,36 @@ fn english(text: Text) -> Cow<'static, str> {
         SetupSecondStepLater => {
             "After this you can turn on two-factor. It is optional while Bottleship is only on your home network, and required before Bottleship can go online."
         }
+        SetupNeverForwardLead => "Never forward port 8585 on your router.",
+        SetupNeverForward => {
+            "Until you finish \"Go online\" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts this page, and your Admin account, on the internet."
+        }
+        MaskedAddressesHeading => "Bottleship can't see where visitors come from",
+        MaskedAddressesBody => {
+            "Every visit seems to come from the same container address, so home-network mode can't tell your home from the internet. Make sure port 8585 isn't forwarded on your router. With Podman 4, add Network=pasta to the quadlet's [Container] section (or --network=pasta with podman run), or move to Podman 5, which already does this."
+        }
+        SetupCodeLabel => "Setup code",
+        SetupCodeHint => "Bottleship prints it in its log when it starts. A restart makes a new one.",
+        SetupCodeWrong => "That isn't the setup code. Find it in Bottleship's log.",
+        RestoreUnderWay => {
+            "A restore is under way. Wait for it to finish, then try again."
+        }
+        SetupFindCode => {
+            "Where is the log? With Docker run: docker logs bottleship. With Podman run: podman logs bottleship. With a quadlet (Podman as a service) run: journalctl --user -u bottleship. The code is in the newest lines, in a framed block. Can't find it? Run bottleship setup-code inside the container (for example: podman exec bottleship bottleship setup-code) for a new one."
+        }
+        SetupLogBlock => {
+            "==============================================================
+ SET UP BOTTLESHIP
+ Setup code:  {}
+ Open Bottleship in a browser on your home network and type
+ this code. A restart makes a new code.
+
+ WARNING: never forward port 8585 on your router. Bottleship is
+ not safe on the internet until you finish \"Go online\" with
+ Caddy. See docs/INSTALL.md, \"Never forward the port\".
+=============================================================="
+        }
+        SetupCodeNotNeeded => "Bottleship is already set up. There is no setup code.",
         UsernameLabel => "Username",
         UsernameHintNew { max } => {
             return format!("Up to {max} characters, with no spaces.").into();
@@ -4629,6 +4810,39 @@ fn english(text: Text) -> Cow<'static, str> {
         TooManyTriesMinutes { minutes } => {
             return format!("Too many wrong tries. Wait about {minutes} minutes, then try again.")
                 .into();
+        }
+        TooManyTriesAccountSeconds { seconds } => {
+            return format!(
+                "Too many wrong tries for this account. Wait {seconds} seconds, or sign in with a passkey or from your home network."
+            )
+            .into();
+        }
+        TooManyTriesAccountMinutes { minutes } => {
+            return format!(
+                "Too many wrong tries for this account. Wait about {minutes} minutes, or sign in with a passkey or from your home network."
+            )
+            .into();
+        }
+        TwoFactorResetMailSubject => "Two-factor was removed from your Bottleship account",
+        TwoFactorResetMailBody => {
+            "Someone with access to the server removed two-factor from your account, and you were signed out everywhere. Your password still works. If this was not you or an admin helping you, change your password now and set two-factor up again."
+        }
+        OneSecondStepWayNotice => {
+            "You have only one way through the second step. Add a second passkey and keep it somewhere safe, so losing one doesn't lock you out."
+        }
+        AdminHomeOnlySuggestion => {
+            "Suggestion: open the admin pages from your home network only. When you are away, reach them through WireGuard or Tailscale."
+        }
+        AdminHomeOnlySuggestionLink => "Change this",
+        ActivityFilterSecondStep => "Show only failed second-step tries",
+        ActivityFilterOn => "Showing only failed second-step tries: wrong codes, refused passkeys and reached code limits.",
+        ActivityFilterShowAll => "Show everything",
+        RecoverySaveAdvice => {
+            "Print them and keep the paper somewhere safe, or save them in a password manager. Don't keep them on the same phone as your code app."
+        }
+        CodeLimitMailSubject => "Too many wrong codes on your Bottleship account",
+        CodeLimitMailBody => {
+            "Someone typed your password correctly and then three wrong two-factor codes, so someone else may know your password. Each further wrong code makes the next try wait longer, up to an hour. If this was you, wait a minute and try again. If not, change your password now. You can still sign in with a passkey, or, on the server, run `bottleship unblock <username>` (with your own username) to lift the wait. Then check the activity page."
         }
         SignedOutNotice => "You are signed out.",
         SignedOutEverywhereNotice => "You are signed out on every browser.",
@@ -4905,7 +5119,7 @@ fn english(text: Text) -> Cow<'static, str> {
         SettingSiteName => "Site name",
         SettingActivityDays => "Days the activity log is kept",
         SettingTimeZone => "Time zone",
-        ThemeStandard => "Default: dark, with a colour for every app and menu item",
+        ThemeStandard => "Default: dark or light grey, with a colour for every app and menu item",
         LookIconsLegend => "Icon colours",
         LookIconsMany => "Many colours",
         LookIconsOne => "One colour",
@@ -5196,6 +5410,72 @@ fn english(text: Text) -> Cow<'static, str> {
         HomarrBoardsTitle => "Boards found in Homarr",
         HomarrBoardsIntro => "Nothing is saved until you press the button, and the file itself isn't kept. Homarr's accounts, keys and passwords were not read. Side rails become the outermost columns of the board.",
         ImportNotChecked { count } => return format!("Addresses not checked in time: {count}. They are kept, and Bottleship checks each one again every time it connects to it.").into(),
+        KumaImportLink => "Import checks from Uptime Kuma",
+        KumaImportTitle => "Import from Uptime Kuma",
+        KumaImportIntro => "Bring your Uptime Kuma checks into Bottleship. Nothing is saved until you have looked over what each check becomes and confirmed it.",
+        KumaImportHowKuma2 => "Uptime Kuma 2: stop Kuma fully, then upload kuma.db from its data folder. If Kuma keeps its data in MariaDB (its db-config.json says so), this can't read it.",
+        KumaImportHowKuma1 => "Uptime Kuma 1: in Kuma, open Settings, then Backup, and choose Export. Upload the file it saves.",
+        KumaImportFileLabel => "Kuma's file (kuma.db, or the backup)",
+        KumaImportReadButton => "Read the file",
+        KumaNoFile => "Choose Kuma's file first.",
+        KumaTooBig => "That file is too big. In Kuma, open Settings, then Monitor History, choose Clear all statistics and then Shrink database. Stop Kuma, then copy kuma.db again.",
+        KumaNotKuma => "That isn't Uptime Kuma's database or backup.",
+        KumaNoChecks => "No checks were found in that file. Stop Uptime Kuma fully before copying kuma.db: a kuma.db-wal file beside it means Kuma didn't stop cleanly, and the checks are still in that file.",
+        KumaTooManyChecks { most } => return format!("That file has more than {most} checks, more than Bottleship takes at once.").into(),
+        KumaJsonTooBig => "That file is far bigger than any Uptime Kuma backup, so it wasn't read.",
+        KumaNotKumaJson => "That is a JSON file, but not a backup from Uptime Kuma 1.",
+        KumaExpired => "That import waited too long, or was already used. Upload the file again.",
+        KumaReviewTitle => "What your Kuma checks become",
+        KumaReviewIntro => "Look over what each check becomes. Nothing is saved until you confirm.",
+        KumaComing { count } => return format!("Coming in ({count})").into(),
+        KumaLeftOutHeading { count } => return format!("Left out ({count})").into(),
+        KumaBecomesApp => "An app, checked at its front page",
+        KumaBecomesAppPage => "An app, checked at its own page",
+        KumaBecomesWord => "looking for the word",
+        KumaBecomesTcp => "A TCP check of",
+        KumaBecomesPing => "A ping check of",
+        KumaBecomesDns => "A DNS check asking",
+        KumaAppsGoWhere => "The apps go into the app list (Dashboards, then Apps), where you can put them on a board. Their checks show on Status.",
+        KumaNeedsTwoStep => "Importing adds checks, which needs an admin who signed in with two-factor. If you have two-factor, sign out and in again with your code; if not, set it up on your account page first. Then upload the file again.",
+        KumaConfirmButton => "Import these checks",
+        KumaNothingComing => "None of these checks can come in.",
+        KumaWhyPush => "A push check: point its job at a Bottleship heartbeat instead (Status, Add a check, Heartbeat)",
+        KumaWhyDocker => "A Docker container: Ghostship watches containers (Settings, Machines)",
+        KumaWhyKind => "A kind of check Bottleship doesn't do:",
+        KumaWhyLogin => "It signs in (a password, a token or a certificate), which Bottleship's checks don't do",
+        KumaWhyExtras => "It sends headers or a body, uses a method other than GET, or goes through a proxy",
+        KumaWhySecret => "Its address holds a password or a key, which Bottleship won't keep in a check",
+        KumaWhyInverted => "It checks that a word is missing, which Bottleship can't do",
+        KumaWhyWord => "Its keyword isn't one word (letters, numbers and - _ . : up to 64), which is what Bottleship looks for",
+        KumaWhyPage => "Its page's address isn't one Bottleship can ask for",
+        KumaWhyNoName => "It has no name",
+        KumaWhyAddress => "Its address or machine couldn't be read",
+        KumaWhyDnsType => "A DNS check of a record other than A:",
+        KumaWhyDnsConditions => "A DNS check with conditions on the answer",
+        KumaWhyAlready => "Bottleship already checks this, as",
+        KumaWhySameAs => "Another check in the file checks the same thing:",
+        KumaWhyTooMany { most } => return format!("Bottleship's limit of {most} TCP, DNS and ping checks is reached").into(),
+        KumaWhyForbidden => "Its address leads somewhere Bottleship never connects to",
+        KumaNoteShortened => "Name shortened to fit",
+        KumaNoteRenamed => "The name was taken, so it is now",
+        KumaNoteEvery { seconds, minutes: 1 } => return format!("Kuma checked every {seconds} seconds; Bottleship checks every minute").into(),
+        KumaNoteEvery { seconds, minutes } => return format!("Kuma checked every {seconds} seconds; Bottleship checks every {minutes} minutes").into(),
+        KumaNoteRetriesCapped { most } => return format!("More retries than Bottleship allows: {most} kept").into(),
+        KumaNoteRetryPace => "Kuma's wait between retries isn't copied: Bottleship tries again at the next check",
+        KumaNoteWordRules => "Bottleship looks for the whole word, in any case, in the first 16 KB of the page, and doesn't follow redirects",
+        KumaNoteAnyCertificate => "Kuma accepted any certificate here, so Bottleship checks the front page only",
+        KumaNoteCodesDropped => "Kuma's status codes couldn't be used, so Bottleship's own rule applies",
+        KumaNoteShared => "Shares its machine's check with",
+        KumaNotePublicResolver => "It asks a public DNS server, so it checks the internet rather than your network",
+        KumaNotePaused => "Paused in Kuma, so it comes in paused",
+        KumaDoneTitle => "Kuma checks imported",
+        KumaDone { apps, checks } => {
+            let apps = if apps == 1 { "1 app".to_string() } else { format!("{apps} apps") };
+            let checks = if checks == 1 { "1 TCP, DNS or ping check".to_string() } else { format!("{checks} TCP, DNS or ping checks") };
+            return format!("Added {apps} and {checks}. Bottleship checks them from now on.").into();
+        }
+        KumaRefusedNow => "These changed since the file was read, and were left out:",
+        KumaDoneIcons { given, of } => return format!("Icons were found for {given} of the {of} apps. You can choose the others on the app list.").into(),
         HomarrNeedsTwoStep => "Bringing these over adds app connections, which needs an admin who signed in with two-factor. Sign out and in again with your code, then upload the file again.",
         HomarrBringBoard { items } => return format!("Bring this board over ({items} items)").into(),
         HomarrBoardThere => "You already have a board with this name. This makes another one beside it.",
@@ -5701,6 +5981,7 @@ fn english(text: Text) -> Cow<'static, str> {
         EventSignInFailed => "Typed a wrong password",
         EventSignInFailedUnknownName => "Tried to sign in with a name that has no account",
         EventWrongCode => "Typed a wrong two-factor code",
+        EventCodeLimitReached => "Too many wrong codes: the password may be known to someone else",
         EventSignedOut => "Signed out",
         EventSignedOutOtherBrowser => "Signed out one of their other browsers",
         EventSignedOutEverywhere => "Signed out everywhere",
@@ -5919,6 +6200,8 @@ fn english(text: Text) -> Cow<'static, str> {
         AppApiKeyHint => "For phone apps like nzb360 and LunaSea. Copy it from the app (in Sonarr: Settings, General, API Key). A request that carries this exact key goes straight to the app without Bottleship's sign-in; anything else still needs it. Bottleship keeps only a fingerprint of the key and never shows it again.",
         AppApiKeySavedHint => "A key is saved. Type a new one to replace it (do this whenever you change the key in the app), or leave this empty to keep it.",
         AppApiKeyForget => "Forget the saved API key (phone apps then need Bottleship's sign-in like everyone else)",
+        AppHomeScreenIconsLabel => "Home-screen icons without sign-in",
+        AppHomeScreenIconsHint => "Lets the app's icon and name through before sign-in, so \"Add to home screen\" shows them. Turn it off for an app that holds people's own files, like a file server or a photo gallery.",
         AppKeyInAddressLabel => "Also take the key in the web address",
         AppKeyInAddressHint => "Only for tools that can't send the key any other way, like RSS readers, some widgets and Sonarr's feed links (they add ?apikey= to the address). Leave it off if you can: a key in an address can end up in logs and browser history. Phone apps like nzb360 and LunaSea don't need it.",
         AppApiKeyOdd => "That doesn't look like an API key: copy it exactly, with no spaces (at least 16 characters).",
@@ -5969,6 +6252,11 @@ fn english(text: Text) -> Cow<'static, str> {
         CaddyAdminHomeOnlyIntro => "Once Bottleship is online, you can keep its admin pages to your home network (or its VPN). Away from home, admins then see a page saying so. If you lock yourself out, connect from home, or run bottleship offline on the server.",
         CaddyAdminHomeOnlyLabel => "Admin pages only from the home network or VPN",
         CaddyAdminHomeOnlySave => "Save admin page access",
+        CaddyStrictLimitsHeading => "Strict account limits",
+        CaddyStrictLimitsIntro => "Signing in from home normally allows more wrong passwords for an account (500 an hour instead of 50), so a household never locks itself out. That trusts the home network check above: a tunnel or proxy set up wrongly can make every visitor look like they are at home. Turn this on to count home like anywhere else. Passkeys always skip the account's limit, and bottleship unblock on the server always gets you back in.",
+        CaddyStrictLimitsLabel => "Count sign-ins from home like any others",
+        CaddyStrictLimitsSave => "Save account limits",
+        CaddyStrictLimitsSaved => "Saved.",
         IntegrationsTitle => "Integrations",
         IntegrationsIntro => "How Bottleship reads each app for dashboard widgets.",
         IntegrationsIntroMore => "These come inside Bottleship as built-in features; switch off the ones you don't use. A plugin can bring its own version of one, which then replaces the built-in one until the plugin is removed.",
@@ -7714,6 +8002,7 @@ fn english(text: Text) -> Cow<'static, str> {
         UptimeKindWeb => "Web page",
         UptimeKindPort => "Port",
         UptimeKindDns => "Name server",
+        UptimeKindPing => "Ping",
         UptimeShowAll => "All",
         UptimeShowDown => "Down",
         UptimeShowLabel => "Show",
@@ -7733,6 +8022,9 @@ fn english(text: Text) -> Cow<'static, str> {
         UptimeNewPortHint => "Something with no web page that should accept a connection: SSH, MQTT, a database.",
         UptimeNewDns => "A name server (DNS)",
         UptimeNewDnsHint => "A resolver that should answer: Pi-hole, AdGuard Home, your router.",
+        UptimeNewPing => "A machine (ping)",
+        UptimeNewPingHint => "Any machine that should answer a ping: a switch, a printer, a camera.",
+        PingNotAllowed => "This system doesn't let Bottleship send pings, so a ping check could never pass. Docker allows it; Podman needs one more line in Bottleship's container file: Sysctl=\"net.ipv4.ping_group_range=65532 65532\" (see the uptime guide). Until then, a TCP check of a port on the machine works instead.",
         UptimeNewHeartbeat => "A heartbeat from a job",
         UptimeNewHeartbeatHint => "A backup or timed task that should check in on time.",
         NetworkMapTitle => "Network",
@@ -8638,6 +8930,25 @@ fn english(text: Text) -> Cow<'static, str> {
         IconDownloadsLabel => "Download app icons from selfh.st when I choose them",
         IconDownloadsSaveButton => "Save icon downloads",
         IconDownloadsSavedNotice => "Icon download setting saved.",
+        WhatsNewTitle => "What's new in version {}",
+        WhatsNewVersionHeading => "Version {}",
+        WhatsNewForAdmins => "For admins",
+        WhatsNewAllLink => "All the changes",
+        WhatsNewGotIt => "Got it",
+        WhatsNewPageTitle => "What's new",
+        WhatsNewPageIntro => "What changed in each version of Bottleship, newest first.",
+        NavWhatsNew => "What's new",
+        WhatsNewSiteHeading => "What's new after an update",
+        WhatsNewSiteIntro => "After an update, each person sees a short window about what changed, once. Admins also see the changes only they need to know.",
+        WhatsNewSiteLabel => "Show what's new after an update",
+        WhatsNewSiteSaveButton => "Save what's new",
+        WhatsNewSiteSavedNotice => "What's new setting saved.",
+        WhatsNewPersonalHeading => "What's new after an update",
+        WhatsNewPersonalIntro => "A short window about what changed, once after each update. You can always read it under What's new in your account menu.",
+        WhatsNewPersonalLabel => "Show me what's new after an update",
+        WhatsNewPersonalSaveButton => "Save",
+        WhatsNewPersonalSavedNotice => "Saved.",
+        WhatsNewSiteOffNote => "An admin switched this window off for everyone.",
         SidebarTitle => "Menu",
         SidebarIntro => "The menu is the list down the side of every page for people who are signed in. Home and Dashboards are always first.",
         SidebarIntroMore => "Arrange the rest here: rename an item, choose its icon, hide it, or move it up or down. Pages and subdomains are added by themselves.",
@@ -8865,6 +9176,7 @@ fn english(text: Text) -> Cow<'static, str> {
         // #323 (h): a page adds itself to the person's own menu.
         // #323 (j): empty pages lead somewhere.
         DashboardsEmptyAdminHow => "[Make a dashboard] to see your apps and how they are doing in one place.",
+        UnicornButton => "Poke the unicorn",
         DashboardsEmptyMemberHow => "Ask an admin to share one with you.",
         StatusNothingYet => "Nothing is checked yet.",
         StatusNothingYetAdminHow => "Choose what is checked, and what shows here, in [Status checks].",

@@ -207,6 +207,12 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
             None
         }
     };
+    // #497: in home-network mode, every visitor seeming to come from one
+    // container gateway means home can't be told from the internet.
+    let masked = matches!(
+        context.state.auth.exposure().await,
+        Ok(crate::auth::Exposure::HomeNetworkOnly)
+    ) && context.state.caddy.addresses_look_masked();
     // Marking warnings seen is the Admin's, like the rest of the proxy page.
     let owner = crate::web::pages::common::is_owner(&context, who.account_id()).await;
     let words = context
@@ -218,6 +224,15 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         .take(60)
         .collect::<String>();
     let groups = settings_groups(&ui, &words);
+    // Online with "Admin pages from home only" off: suggest it (#498, row 5).
+    // A failed read just leaves the suggestion out.
+    let suggest_home_only = matches!(
+        context.state.auth.exposure().await,
+        Ok(crate::auth::Exposure::Online)
+    ) && matches!(
+        context.state.caddy.gate_settings().await,
+        Ok(gate) if !gate.admin_home_only
+    );
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::AdminHomeTitle), crate::web::ui::PageHead::lead(ui.t(Text::AdminHomeIntro))))
         dl {
@@ -240,6 +255,15 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
                 (crate::web::ui::two_factor_gate(&ui, Text::SecondStepOffNotice))
             }
         }
+        @if suggest_home_only {
+            p.hint #admin-home-only-suggestion {
+                (ui.t(Text::AdminHomeOnlySuggestion)) (' ')
+                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
+            }
+        }
+        @if summary.role == crate::auth::Role::Admin && summary.second_step_ways == 1 {
+            (notice(&ui, NoticeKind::Important, Text::OneSecondStepWayNotice))
+        }
         @if let Some(update) = &update {
             section.notice.notice-important #update-notice aria-labelledby="update-notice-heading" {
                 h2 #update-notice-heading { (ui.t_with(Text::UpdateIsOut, &update.tag)) }
@@ -257,6 +281,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         }
         (crate::web::pages::admin_edge::overview_notice(&ui, &edge_events, owner))
         (crate::web::pages::admin_edge::self_test_notice(&ui, self_test.as_ref()))
+        (crate::web::pages::admin_edge::masked_addresses_notice(&ui, masked))
         (alerts_section(&ui, &alerts))
         // Every settings page, by group, each saying what it holds, with a
         // search over the names and those lines (design critique

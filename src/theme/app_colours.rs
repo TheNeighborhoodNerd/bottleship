@@ -161,6 +161,36 @@ const KNOWN: &[(&str, &str)] = &[
     ("wikijs", "blue"),
 ];
 
+/// Contrast a square needs against the page around it (a shape, not words).
+pub const SQUARE_ON_GROUND: f64 = 3.0;
+
+/// `hue` as it shows on Default's light grey (#478; 2026-12-05: light
+/// grey, and every app colour checked against it): the square, darkened
+/// toward black in 4% steps (as an accent gets its readable shade, see
+/// [`crate::theme::look::nearest_readable`]) until it stands out at 3:1 on
+/// every one of `grounds`, and a letter that reads on it at 4.5:1 (its own,
+/// or else the other of white and near-black). A hue that already stands out
+/// comes back as it is.
+pub fn on_light(hue: &Hue, grounds: &[&str]) -> (String, &'static str) {
+    let ratio = |a: &str, b: &str| crate::theme::contrast::contrast(a, b).unwrap_or(1.0);
+    for step in 0..=25 {
+        let square = crate::theme::look::mix(hue.square, (0, 0, 0), step * 4);
+        if grounds
+            .iter()
+            .any(|ground| ratio(&square, ground) < SQUARE_ON_GROUND)
+        {
+            continue;
+        }
+        let other = if hue.letter == WHITE { INK } else { WHITE };
+        for letter in [hue.letter, other] {
+            if ratio(&square, letter) >= 4.5 {
+                return (square, letter);
+            }
+        }
+    }
+    (hue.square.to_owned(), hue.letter)
+}
+
 /// A name as [`KNOWN`] spells it.
 fn plain_name(label: &str) -> String {
     label
@@ -285,6 +315,33 @@ mod tests {
                 hue.key
             );
         }
+    }
+
+    /// #478: on Default's light grey every square stands out at 3:1 on the
+    /// page and on boxes, and its letter still reads at 4.5:1.
+    #[test]
+    fn every_square_stands_out_on_defaults_light_grey() {
+        let light = &crate::theme::builtin::standard().light;
+        let grounds = [light.background.as_str(), light.surface.as_str()];
+        let mut darkened = 0;
+        for hue in &HUES {
+            let (square, letter) = on_light(hue, &grounds);
+            for ground in grounds {
+                let ratio = contrast(&square, ground).unwrap();
+                assert!(
+                    ratio >= SQUARE_ON_GROUND,
+                    "{} {square} on {ground}: {ratio:.2}",
+                    hue.key
+                );
+            }
+            let ratio = contrast(&square, letter).unwrap();
+            assert!(ratio >= 4.5, "{} letter: {ratio:.2}", hue.key);
+            if square != hue.square {
+                darkened += 1;
+            }
+        }
+        // The pale ones (sky, orange, amber, teal, lime) get darker; the rest stay.
+        assert!(darkened >= 5, "{darkened}");
     }
 
     /// A theme may restyle a square or its letter; whatever pair it ends up

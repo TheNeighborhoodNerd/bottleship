@@ -564,6 +564,9 @@ pub struct Caddy {
     /// The last visitor addresses seen through the proxy (see
     /// [`home_trust`]).
     recent: Arc<std::sync::Mutex<home_trust::RecentVisits>>,
+    /// The last addresses that came straight to the port, for noticing a
+    /// container network that hides visitors (#497).
+    direct: Arc<std::sync::Mutex<home_trust::DirectVisits>>,
     /// Requests that tried to get around Caddy, counted since the last
     /// write (see [`edge`]).
     edge: Arc<std::sync::Mutex<edge::Counted>>,
@@ -592,6 +595,7 @@ impl Caddy {
             sending: Arc::new(Mutex::new(())),
             seen: Arc::new(std::sync::atomic::AtomicI64::new(0)),
             recent: Arc::default(),
+            direct: Arc::default(),
             edge: Arc::default(),
             tunnel_tally: Arc::default(),
             probe: Arc::default(),
@@ -708,6 +712,43 @@ impl Caddy {
         }
         let upstream = self.paths.upstream.clone();
         self.run(move |db| other_proxy_texts(db, &upstream)).await
+    }
+
+    /// Strict account limits (#498, 2026-12-09): sign-ins from home are
+    /// counted like any others. Off unless the Admin turned it on.
+    pub async fn strict_account_limits(&self) -> Result<bool, AuthError> {
+        self.read(|db| Ok(read(db, crate::auth::STRICT_SETTING)?.as_deref() == Some("1")))
+            .await
+    }
+
+    /// Turns strict account limits on or off. Logged as a setting change.
+    pub async fn set_strict_account_limits(
+        &self,
+        who: &TwoStepAdminSession,
+        on: bool,
+        from: std::net::IpAddr,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let who = who.as_admin();
+        self.run(move |db| {
+            let setting = crate::auth::STRICT_SETTING;
+            let before = read(db, setting)?.as_deref() == Some("1");
+            if before != on {
+                write(db, setting, if on { "1" } else { "0" })?;
+                let words = |on: bool| if on { "strict" } else { "higher from home" };
+                record_admin_change(
+                    db,
+                    now,
+                    &who,
+                    Event::SettingChanged,
+                    setting,
+                    Some((words(before), words(on))),
+                    from,
+                )?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// Online, keep Bottleship's admin pages to the home network or VPN (f71).

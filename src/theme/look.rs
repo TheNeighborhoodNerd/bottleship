@@ -6,6 +6,7 @@
 //! corner sizes and font names from fixed lists, and picture addresses
 //! that Bottleship builds itself from numbers.
 
+use super::app_colours;
 use super::board::{self, Board};
 use super::builtin;
 use super::contrast::{self, WORDS_AA};
@@ -90,7 +91,7 @@ pub fn nearest_readable(accent: &str, palette: &Palette) -> Option<String> {
 }
 
 /// `accent` mixed `percent` of the way toward `to`.
-fn mix(accent: &str, to: (u8, u8, u8), percent: u32) -> String {
+pub(crate) fn mix(accent: &str, to: (u8, u8, u8), percent: u32) -> String {
     let channel = |at: usize, target: u8| -> u8 {
         let from = u32::from(
             accent
@@ -124,6 +125,33 @@ pub fn with_accent(palette: &Palette, accent: &str) -> Palette {
         button: readable,
         ..palette.clone()
     }
+}
+
+/// Default's app and menu squares on its light grey side (#478): every hue
+/// that would not stand out on the grey gets its darker shade from
+/// [`app_colours::on_light`], only while the page is light (the person's
+/// switch, or a light device when they have not chosen).
+fn light_app_rules(light: &Palette) -> String {
+    let grounds = [light.background.as_str(), light.surface.as_str()];
+    let vars: String = app_colours::HUES
+        .iter()
+        .filter_map(|hue| {
+            let (square, letter) = app_colours::on_light(hue, &grounds);
+            (square != hue.square || letter != hue.letter).then(|| {
+                format!(
+                    "  --app-{key}: {square}; --app-{key}-ink: {letter};\n",
+                    key = hue.key
+                )
+            })
+        })
+        .collect();
+    if vars.is_empty() {
+        return String::new();
+    }
+    let indented: String = vars.lines().map(|line| format!("  {line}\n")).collect();
+    format!(
+        "@media (prefers-color-scheme: light) {{\n  :root:not([data-mode=\"dark\"]) {{\n{indented}  }}\n}}\n:root[data-mode=\"light\"] {{\n{vars}}}\n"
+    )
 }
 
 fn variables(palette: &Palette, indent: &str) -> String {
@@ -166,7 +194,11 @@ fn base(spec: &Spec<'_>) -> (String, Palette, Option<Palette>) {
 
     let font = spec.font.unwrap_or(spec.manifest.font);
     let corners = spec.corners.unwrap_or(spec.manifest.corners);
-    let (faces, family) = font_rules(font, spec);
+    let (mut faces, family) = font_rules(font, spec);
+    if font == FontChoice::OpenDyslexic {
+        // Jellyfin's and Plex's buttons (#479) keep to a dyslexia-friendly look's font.
+        faces.push_str(":root {\n  --brand-jellyfin-font: var(--font-body);\n  --brand-plex-font: var(--font-body);\n}\n");
+    }
 
     let scheme = match (dark.is_some(), contrast::is_dark(&light)) {
         (true, _) => "light dark",
@@ -216,6 +248,9 @@ pub fn build(spec: &Spec<'_>) -> String {
     }
     if spec.manifest.key == builtin::STANDARD {
         css.push_str(STANDARD_CSS);
+        if dark.is_some() {
+            css.push_str(&light_app_rules(&light));
+        }
         if spec.one_colour_icons {
             css.push_str(STANDARD_ONE_COLOUR_CSS);
         }
@@ -279,6 +314,11 @@ fn scene_rules(scene: &Scene, spec: &Spec<'_>, dress: &dyn Fn(&Palette) -> Palet
     }
     css.push_str(scene.css);
     css.push('\n');
+    // Letters cut from posters (Punk's name, menu and headings, #478) are hard for readers
+    // with dyslexia: with OpenDyslexic they are drawn plainly.
+    if spec.font == Some(FontChoice::OpenDyslexic) {
+        css.push_str(":root .ransom-letter:nth-child(n) { padding: 0; background: none; color: inherit; font: inherit; text-transform: inherit; rotate: none; translate: none; transform: none; box-shadow: none; clip-path: none; }\n:root :is(.home-intro h1, main h1, main h2):has(.ransom) { display: block; transform: none; }\n");
+    }
     // After scene.css, so the owner's board choices win over its defaults.
     if scene.theme == board::THEME
         && let Some(board) = spec.board
@@ -512,6 +552,20 @@ mod tests {
     }
 
     #[test]
+    fn defaults_light_grey_darkens_the_pale_app_squares() {
+        let css = build(&Spec::plain(builtin::standard()));
+        let light = css.find(":root[data-mode=\"light\"] {\n  --app-").unwrap();
+        assert!(css[light..].contains("--app-amber:"));
+        // Every square is checked; slate is darkened too since the grey got
+        // darker ( 2026-12-06: "basically just white").
+        assert!(css[light..].contains("--app-slate:"));
+        assert!(css.contains(":root:not([data-mode=\"dark\"])"));
+        // Not on a theme without a light grey side.
+        let paper = build(&Spec::plain(builtin::get("paper").unwrap()));
+        assert!(!paper.contains("--app-amber: #"));
+    }
+
+    #[test]
     fn a_readable_accent_is_kept_exactly() {
         // A light page (Default is dark since 2026-11-29).
         let standard = builtin::get("paper").unwrap();
@@ -541,6 +595,23 @@ mod tests {
             ..Spec::plain(manifest)
         });
         assert!(!css.contains("#abcdef") && !css.contains("#ABCDEF"));
+    }
+
+    #[test]
+    fn with_opendyslexic_punks_menu_letters_are_plain() {
+        // #478: Punk cuts the menu's words into letters from different
+        // posters; readers with dyslexia get them plainly.
+        let punk = builtin::get("punk").unwrap();
+        let plain_letters = ":root .ransom-letter:nth-child(n) { padding: 0;";
+        let dyslexic = build(&Spec {
+            font: Some(FontChoice::OpenDyslexic),
+            ..Spec::plain(punk)
+        });
+        assert!(dyslexic.contains(plain_letters));
+        assert!(!build(&Spec::plain(punk)).contains(plain_letters));
+        // Larger text and high contrast get them plainly too.
+        assert!(dyslexic.contains("html.a11y-large .ransom-letter:nth-child(n)"));
+        assert!(dyslexic.contains("html.a11y-contrast .ransom-letter:nth-child(n)"));
     }
 
     #[test]
@@ -638,12 +709,9 @@ mod tests {
 
     #[test]
     fn one_sided_themes_have_nothing_to_switch() {
-        // Paper has a dark side; Midnight and Default (2026-11-29:
-        // always dark) have only one.
-        for one_sided in [builtin::get("midnight").unwrap(), builtin::standard()] {
-            let css = build(&Spec::plain(one_sided));
-            assert!(!css.contains("[data-mode=\""));
-            assert!(!css.contains("prefers-color-scheme"));
-        }
+        // Paper and Default (#478) have both sides; Midnight has only one.
+        let css = build(&Spec::plain(builtin::get("midnight").unwrap()));
+        assert!(!css.contains("[data-mode=\""));
+        assert!(!css.contains("prefers-color-scheme"));
     }
 }

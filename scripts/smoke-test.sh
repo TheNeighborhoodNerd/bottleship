@@ -48,9 +48,14 @@ fail() {
 }
 
 # The same limits as compose.yaml.
+# A fresh Bottleship asks for a setup code (#497); this run sets its own.
+setup_code=SMOKE-TEST-SETUP-CODE-0000
 start() {
-    "$engine" run -d $pids --name "$name" \
+    # --log-driver: the CI runner's Podman keeps logs in the system journal, which its jobs
+    # can't read, so `logs` came back empty there. A file works on Docker and Podman alike.
+    "$engine" run -d $pids --name "$name" --log-driver json-file \
         --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+        -e BOTTLESHIP_SETUP_CODE="$setup_code" \
         -v "$volume:/data" "$image" >/dev/null
 }
 
@@ -110,11 +115,18 @@ echo "3. Commands run inside the running container (as the guides say)"
 inside=$("$engine" exec "$name" bottleship --version)
 [ "$inside" = "$version" ] || fail "$engine exec ... bottleship --version printed '$inside'"
 
+# The log says the code is needed, and warns about forwarding the port.
+log=$("$engine" logs "$name" 2>&1) || fail "reading the log failed: $log"
+case "$log" in
+    *"Setup code:"*"never forward port 8585"*) ;;
+    *) fail "the start-up log has no setup code block with the port warning; it says: $log" ;;
+esac
+
 step=4
 echo "4. The first admin can be made (the data folder is writable)"
 made=$(ask_form -H 'Host: bottleship.lan:8585' \
     -H 'Sec-Fetch-Site: same-origin' \
-    --data-urlencode "username=Sam" --data-urlencode "password=$password" \
+    --data-urlencode "setup_code=$setup_code" --data-urlencode "username=Sam" --data-urlencode "password=$password" \
     --data-urlencode "password_again=$password" http://127.0.0.1:8585/setup)
 [ "$made" = "303" ] || fail "making the first admin answered $made, not 303"
 

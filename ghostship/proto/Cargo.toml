@@ -1,6 +1,6 @@
 [package]
 name = "ghostship-proto"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -10,8 +10,8 @@ description = "The messages and secure channel Bottleship and Ghostship share, a
 # The Noise protocol (as in WireGuard) for the channel between Bottleship and Ghostship: pairing
 # with a code (NNpsk0), then both keys known (KK). Mature; RustCrypto primitives. Step 44a.
 snow = { version = "=0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
-serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 sha2 = { version = "=0.11.1", default-features = false }
 # Already in the tree through Bottleship's passwords: stretches the pairing code's secret into
 # the pre-shared key, so a captured first message can't be guessed offline quickly (#188).

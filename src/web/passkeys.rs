@@ -179,6 +179,7 @@ pub async fn sign_in_finish(posted: Posted) -> Response {
             LoginOutcome::CodeNeeded { .. }
             | LoginOutcome::SetUpNeeded { .. }
             | LoginOutcome::PasskeyNeeded
+            | LoginOutcome::AccountBlocked { .. }
             | LoginOutcome::WrongUsernameOrPassword,
         ) => failed(),
     }

@@ -72,7 +72,7 @@ async fn render(
                 (empty_state(&ui, Text::SearchEnginesNone, Text::SearchEnginesNoneHow, Some("#engine-form")))
             } @else {
                 (table_box("engines-heading", html! {
-                    table {
+                    table.stack {
                         thead {
                             tr {
                                 th scope="col" { (ui.t(Text::ColumnName)) }
@@ -84,12 +84,12 @@ async fn render(
                         tbody {
                             @for engine in &engines {
                                 tr {
-                                    th scope="row" {
+                                    th.cell-wrap scope="row" {
                                         (engine.name)
-                                        @if engine.is_default { (' ') (ui.t(Text::SearchEngineIsDefault)) }
+                                        @if engine.is_default { br; small { (ui.t(Text::SearchEngineIsDefault)) } }
                                     }
-                                    td { code { (format!("!{}", engine.keyword)) } }
-                                    td { code { (engine.template) } }
+                                    td data-label=(ui.t(Text::ColumnSearchKeyword)) { code { (format!("!{}", engine.keyword)) } }
+                                    td.cell-wrap data-label=(ui.t(Text::ColumnSearchTemplate)) { code { (engine.template) } }
                                     td {
                                         a href=(format!("{}?edit={}#engine-form", ADMIN_SEARCH, engine.id)) {
                                             (ui.t(Text::BoardAppEditLink))

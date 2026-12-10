@@ -692,7 +692,37 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     } else {
         (String::new(), None)
     };
+    // What's new after an update (#491): signed-in people, on Bottleship's
+    // own pages, when a page is opened. A problem reading it shows nothing
+    // (never worth a broken page).
+    let whats_new_admin = matches!(
+        signed_in,
+        Some(crate::auth::Session::Admin(_) | crate::auth::Session::TwoStepAdmin(_))
+    );
+    let whats_new = match signed_in {
+        Some(session)
+            if on_main
+                && wants_shell
+                && request.method() == axum::http::Method::GET
+                && !pages::whats_new::never_here(request.uri().path()) =>
+        {
+            match state
+                .auth
+                .whats_new_for(session.account_id(), whats_new_admin)
+                .await
+            {
+                Ok(notes) => notes.into(),
+                Err(error) => {
+                    log_problem(&error);
+                    std::sync::Arc::from([])
+                }
+            }
+        }
+        _ => std::sync::Arc::from([]),
+    };
     let mut ui = ui::Ui {
+        whats_new,
+        whats_new_admin,
         tagline: tagline.into(),
         icon_version,
         shell,
@@ -1033,6 +1063,8 @@ async fn arrival_check_parts(
                     (StatusCode::FORBIDDEN, refusal.message()).into_response(),
                 ));
             }
+            // #497: kept to notice a network that hides who is visiting.
+            edge.note_direct_visit(peer);
         }
         Exposure::Online => {
             if !arrived.via_caddy {

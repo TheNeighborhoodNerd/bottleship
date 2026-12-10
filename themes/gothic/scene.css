@@ -1,67 +1,71 @@
-/* Gothic scene (step 26): X's round-five mockup, "more like the Wednesday
-   website" (an unpublished planning note,
-   made by scripts/build_gothic.py). Crisp, symmetrical, deep violet: a violet
-   moon, two rows of castle spires in mist with lit windows, low in the middle
-   so the words stay clear, an iron gate glowing in the centre, a stained-glass
-   rose window at the right edge, a crow on a branch, bats, rising motes, and
-   ragged cloth for every edge (#260, #267). Every colour is a variable, so each
-   colour set recolours it; the pictures are plain black masks. */
+/* Gothic scene: X's moonlit purple woodland (0.0.3, replacing the castle
+   skyline of step 26), with type in blackletter and capitals, glowing violet
+   boxes and ragged cloth for every edge (#260, #267). The colours of the
+   boxes and cloth are variables, so each colour set recolours them; the
+   painting is turned to the set's colour. */
 
-/* --- The scene layer --- */
+/* --- The scene layer: the moonlit woodland (0.0.3) ---
+   The owner's painting (gothic-5-woods.webp) and what moves on it, after the owner's motion
+   mockups (gothic-woodland-motion-v7.html and v8, 2026-12-09): rolling fog, eyes that
+   open in the woods now and then, bats hanging in the branches that fly
+   off when the pointer comes near, a colony and a lone bat crossing the sky, and the real moon tonight. The pieces
+   are drawn by scripts/gothic_woods.py.
+   Every layer is the painting's own box, covering the window (a phone keeps
+   the moon's side in view), and a container: inside it 1cqw is a 1670th of
+   the painting times 16.7, so everything sits on the same spot of the
+   painting at any size. */
 .scene {
-  /* The middle of the page's column: the gate and the glow sit under it. */
-  --gx: 50%;
-  --sky-h: clamp(13.75rem, 60vh, 37.5rem);
   position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
-  background:
-    radial-gradient(ellipse 34% 26% at var(--gx) 100%, color-mix(in srgb, var(--scene-haze) 30%, transparent), transparent 72%),
-    radial-gradient(ellipse 55% 45% at var(--gx) 42%, color-mix(in srgb, var(--scene-haze) 26%, transparent), transparent 70%),
-    linear-gradient(180deg, var(--scene-sky) 0%, var(--background) 55%, var(--scene-deep) 100%);
+  background: #13012b;
 }
+.scene > i {
+  position: absolute; display: block;
+  --pw: max(100%, 177.6vh);
+  width: max(100%, 177.6vh); aspect-ratio: 1670 / 942;
+  left: clamp(calc(100% - var(--pw)), calc(50% - var(--pw) * 0.3), 0px);
+  top: 50%; translate: 0 -50%;
+  container-type: size;
+}
+.scene > i::before, .scene > i::after { position: absolute; }
+
+/* A veil of the night over the painting behind the page's column, half
+   strength in the middle and fading out at the sides, so words straight on
+   the scene stay readable on the brightest fog (sets.json's "brightest" is
+   measured through it). The moon and the bats at the sides stay bright. */
+.scene { --gx: 50%; }
 @media (min-width: 48.0001rem) {
   .with-sidebar > .scene { --gx: calc(50% + var(--side-w) / 2); }
   .with-sidebar.is-folded > .scene { --gx: calc(50% + var(--rail-w) / 2); }
 }
-.scene > i { position: absolute; display: block; }
-
-/* The two mist banks drift in front of the castles. */
-.scene::before, .scene::after {
-  content: ""; position: absolute; z-index: 1; left: -20%; width: 140%;
-  border-radius: 50%; filter: blur(44px);
-}
-.scene::before {
-  bottom: -60px; height: 260px;
-  background: color-mix(in srgb, var(--scene-haze) 18%, transparent);
-  animation: gothic-drift 44s ease-in-out infinite alternate;
-}
 .scene::after {
-  bottom: 160px; height: 160px;
-  background: color-mix(in srgb, var(--scene-haze) 10%, transparent);
-  animation: gothic-drift 30s ease-in-out infinite alternate-reverse;
+  content: ""; position: absolute; inset: 0; z-index: 1;
+  background: linear-gradient(90deg, transparent calc(var(--gx) - 40%), rgb(11 9 20 / 0.5) calc(var(--gx) - 27%), rgb(11 9 20 / 0.5) calc(var(--gx) + 27%), transparent calc(var(--gx) + 40%));
 }
+@media (max-width: 48rem) { .scene::after { background: rgb(11 9 20 / 0.5); } }
 
-/* 1: the real moon, bright, with its seas and craters where they are, in
-   tonight's real phase (2026-12-03). The face is gothic-4-moon.svg; its
-   night side is ::after, the sky's colour with a little earthshine, masked
-   by tonight's frame of gothic-4-phases.svg (the page says which, in
-   data-moon, from src/theme/moon.rs). Both are drawn by
-   scripts/gothic_moon.py. The glow is lit by the moon's lit part: none at
-   new moon, faint at a crescent, full at full. */
-.scene-1 {
-  --moon: min(13.75rem, 34vw);
-  left: calc(var(--gx) - 30vw - var(--moon) / 2); top: calc(30% - var(--moon) / 2);
-  width: var(--moon); height: var(--moon); border-radius: 50%;
-  background: url(/static/scenes/gothic-4-moon.svg) 0 0 / 100% 100% no-repeat;
-  --glow: 1;
-  box-shadow:
-    0 0 1.5rem 0.25rem color-mix(in srgb, #f4f1e6 calc(22% * var(--glow)), transparent),
-    0 0 7rem 2rem color-mix(in srgb, var(--scene-light) calc(9% * var(--glow)), transparent);
-}
-.scene-1::after {
-  content: ""; position: absolute; inset: -2.0833%;
-  background: color-mix(in srgb, var(--scene-sky) 94%, #f4f1e6);
+/* 1: the painting. */
+.scene-1 { background: url(/static/scenes/gothic-5-woods.webp) 0 0 / 100% 100% no-repeat; }
+
+/* 2: tonight's moon (data-moon, from src/theme/moon.rs) laid on the painted
+   moon (centre 21.56% across, 23.4% down, 9.28% of the width across): its
+   night side (::after, masked by tonight's frame of gothic-4-phases.svg) and
+   the painted glow dimmed to match how much is lit (1's ::after). A bat
+   crosses in front of it now and then (::before); with less motion it
+   rests on the moon's face. */
+.scene-1::after, .scene-2::before, .scene-2::after { content: ""; }
+.scene-2::after {
+  --d: 9.28cqw;
+  left: calc(21.56cqw - var(--d) / 2 - var(--d) * 0.020833); top: calc(13.19cqw - var(--d) / 2 - var(--d) * 0.020833);
+  width: calc(var(--d) * 1.041667); aspect-ratio: 1;
+  background: radial-gradient(circle, rgb(40 16 66) 0 45%, rgb(30 10 54) 75%);
   mask: url(/static/scenes/gothic-4-phases.svg) var(--moon-frame, 50%) 0 / 3000% 100% no-repeat;
   -webkit-mask: url(/static/scenes/gothic-4-phases.svg) var(--moon-frame, 50%) 0 / 3000% 100% no-repeat;
+}
+.scene-1::after {
+  left: calc(21.56cqw - 13cqw); top: calc(13.19cqw - 13cqw);
+  width: 26cqw; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, transparent 17%, rgb(24 4 46 / 0.85) 22%, rgb(24 4 46 / 0.5) 38%, transparent 70%);
+  opacity: 0;
 }
 .scene[data-moon="0"] { --moon-frame: 0.0000%; }
 .scene[data-moon="1"] { --moon-frame: 3.4483%; }
@@ -93,241 +97,209 @@
 .scene[data-moon="27"] { --moon-frame: 93.1034%; }
 .scene[data-moon="28"] { --moon-frame: 96.5517%; }
 .scene[data-moon="29"] { --moon-frame: 100.0000%; }
-.scene:is([data-moon="0"], [data-moon="1"], [data-moon="29"]) .scene-1 { --glow: 0; }
-.scene:is([data-moon="2"], [data-moon="3"], [data-moon="4"], [data-moon="26"], [data-moon="27"], [data-moon="28"]) .scene-1 { --glow: 0.35; }
-.scene:is([data-moon="5"], [data-moon="6"], [data-moon="7"], [data-moon="8"], [data-moon="22"], [data-moon="23"], [data-moon="24"], [data-moon="25"]) .scene-1 { --glow: 0.65; }
+.scene:is([data-moon="0"], [data-moon="1"], [data-moon="29"]) .scene-1::after { opacity: 0.9; }
+.scene:is([data-moon="2"], [data-moon="3"], [data-moon="4"], [data-moon="26"], [data-moon="27"], [data-moon="28"]) .scene-1::after { opacity: 0.6; }
+.scene:is([data-moon="5"], [data-moon="6"], [data-moon="7"], [data-moon="8"], [data-moon="22"], [data-moon="23"], [data-moon="24"], [data-moon="25"]) .scene-1::after { opacity: 0.3; }
 
-/* 2, 3 and 5: the far castles in mist, their lit windows, and the near
-   castles with the iron gate, all one picture wide, centred on the column. */
-.scene-2, .scene-3, .scene-5 {
-  left: var(--gx); bottom: 0; height: var(--sky-h); width: calc(var(--sky-h) * 4);
-  transform: translateX(-50%);
-  mask-size: 100% 100%; mask-repeat: no-repeat;
-  -webkit-mask-size: 100% 100%; -webkit-mask-repeat: no-repeat;
+/* 3 to 5: eyes in the woods. Each pair opens now and then, blinks twice and
+   closes, every pair in its own time. */
+.scene-3::before, .scene-3::after, .scene-4::before, .scene-4::after, .scene-5::before {
+  content: ""; aspect-ratio: 4; opacity: 0;
+  mask: url(/static/scenes/gothic-5-eyes.svg) 0 0 / 100% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-5-eyes.svg) 0 0 / 100% 100% no-repeat;
 }
-.scene-2 {
-  background: var(--scene-mist); opacity: 0.7;
-  mask-image: url(/static/scenes/gothic-1-far.svg); -webkit-mask-image: url(/static/scenes/gothic-1-far.svg);
-}
-.scene-3 {
-  background: var(--scene-glow); opacity: 0.75;
-  mask-image: url(/static/scenes/gothic-1-windows.svg); -webkit-mask-image: url(/static/scenes/gothic-1-windows.svg);
-  animation: gothic-window 6s ease-in-out infinite;
-}
-.scene-5 {
-  background: var(--scene-ink);
-  mask-image: url(/static/scenes/gothic-1-near.svg); -webkit-mask-image: url(/static/scenes/gothic-1-near.svg);
-}
+.scene-3::before { left: 19.420cqw; top: 34.137cqw; width: 0.920cqw; background: #d2a16d; animation: gothic-eyes-1 28s linear 10.6s infinite; }
+.scene-3::after { left: 67.327cqw; top: 30.095cqw; width: 0.675cqw; background: #d7b3ec; animation: gothic-eyes-2 32s linear 15.8s infinite; }
+.scene-4::before { left: 38.584cqw; top: 36.143cqw; width: 0.675cqw; background: #e1b882; animation: gothic-eyes-3 31s linear 21s infinite; }
+.scene-4::after { left: 84.616cqw; top: 32.456cqw; width: 0.949cqw; background: #e5b381; animation: gothic-eyes-4 39s linear 25s infinite; }
+.scene-5::before { left: 54.443cqw; top: 35.317cqw; width: 0.575cqw; background: #c7a8e2; animation: gothic-eyes-5 43s linear 31s infinite; }
 
-/* 4: the rose window, half off the right edge, glowing in the set's light.
-   Only on wide screens, where it sits in the margin beside the column. */
-.scene > .scene-4 {
-  display: none;
-  right: -7.375rem; top: 56%; width: 14.75rem; height: 14.75rem; margin-top: -7.375rem;
-  border-radius: 50%;
-  box-shadow: 0 0 7rem 3rem color-mix(in srgb, var(--scene-haze) 32%, transparent);
-  animation: gothic-window 6s ease-in-out infinite;
+/* 6 to 8: three bands of fog rolling along the ground, the nearest lowest,
+   biggest and fastest. Each band is two sheets out of step, rising and
+   falling as they drift, so the fog rolls. */
+.scene-6::before, .scene-6::after, .scene-7::before, .scene-7::after, .scene-8::before, .scene-8::after {
+  content: ""; left: 0; width: 100%; background-repeat: repeat-x;
 }
-.scene-4::before, .scene-4::after {
-  content: ""; position: absolute; inset: 0;
-  mask-size: 100% 100%; -webkit-mask-size: 100% 100%;
+.scene-6::before, .scene-6::after {
+  top: 33.443cqw; height: 5.928cqw; opacity: 0.75;
+  background-image: url(/static/scenes/gothic-5-fog-a.svg); background-size: 37.126cqw 100%;
+  animation: gothic-fog-a 51.7s linear infinite, gothic-roll 5.1s ease-in-out infinite alternate;
 }
-.scene-4::before {
-  background: conic-gradient(var(--scene-light), var(--scene-violet), var(--scene-glow), var(--scene-violet), var(--scene-mist), var(--scene-light), var(--scene-glow), var(--scene-violet), var(--scene-light));
-  mask-image: url(/static/scenes/gothic-1-rose-panes.svg); -webkit-mask-image: url(/static/scenes/gothic-1-rose-panes.svg);
+.scene-7::before, .scene-7::after {
+  top: 36.168cqw; height: 9.341cqw; opacity: 0.8;
+  background-image: url(/static/scenes/gothic-5-fog-b.svg); background-size: 39.042cqw 100%;
+  animation: gothic-fog-b 32.6s linear infinite reverse, gothic-roll 5.1s ease-in-out infinite alternate;
 }
-.scene-4::after {
-  background: var(--scene-ink);
-  mask-image: url(/static/scenes/gothic-1-rose-lead.svg); -webkit-mask-image: url(/static/scenes/gothic-1-rose-lead.svg);
+.scene-8::before, .scene-8::after {
+  top: 42.485cqw; height: 12.754cqw; opacity: 0.78;
+  background-image: url(/static/scenes/gothic-5-fog-c.svg); background-size: 52.096cqw 100%;
+  animation: gothic-fog-c 27.2s linear infinite, gothic-roll 5.1s ease-in-out infinite alternate;
 }
-@media (min-width: 90em) { .scene > .scene-4 { display: block; } }
-/* The settings pages are wider: there the window waits for a wider screen. */
-@media (min-width: 90em) and (max-width: 99.99em) { body:has(.settings-layout) > .scene > .scene-4 { display: none; } }
-
-/* 6: a bare branch reaching in from the right, a crow on it. */
-.scene-6 {
-  right: 0; top: 11%; width: min(26.25rem, 60vw); aspect-ratio: 420 / 104;
-  background: var(--scene-ink);
-  mask: url(/static/scenes/gothic-1-branch.svg) 0 0 / 100% 100% no-repeat;
-  -webkit-mask: url(/static/scenes/gothic-1-branch.svg) 0 0 / 100% 100% no-repeat;
-  transform-origin: 100% 60%;
-  animation: gothic-sway 11s ease-in-out infinite alternate;
+.scene-6::after, .scene-7::after, .scene-8::after {
+  background-position-x: 17cqw; animation-delay: -13s, -5s; opacity: 0.5;
+}
+@keyframes gothic-fog-a { from { background-position-x: 0; } to { background-position-x: 37.126cqw; } }
+@keyframes gothic-fog-b { from { background-position-x: 0; } to { background-position-x: 39.042cqw; } }
+@keyframes gothic-fog-c { from { background-position-x: 0; } to { background-position-x: 52.096cqw; } }
+@keyframes gothic-roll {
+  from { translate: 0 1.08cqw; scale: 1 0.85; }
+  to { translate: 0 -1.08cqw; scale: 1 1.15; }
 }
 
-/* 7: a colony of bats streaming across the sky now and then, a bat crossing
-   the moon, and (9, 10) three bats roosting under the crow's branch.
-   The bats are drawn from a 3D model by themes/gothic/make_bats.py: every one
-   flies left and a little away from you, so its wings show as a V, then a hat
-   shape, as it beats. Each picture is a strip of frames; `gothic-beat` steps
-   through it (16 a wingbeat loop) while the bats glide smoothly.
-   .scene-7 carries the colony across: a wide, loose swarm of small bats
-   (thicker in the middle, a few nearer and bigger), with a smaller
-   swarm further off behind it (just as dark, so it shows on the sky). The two drift a little apart on the way
-   (`translate`), so the colony loosens and gathers as it goes. Every bat in
-   a swarm beats in its own time; the strip already holds that. */
-.scene-7 {
-  left: 100%; top: 22%; width: 0; height: 0;
-  animation: gothic-flight 42s linear infinite;
-  /* Entirely black, with no rim (2026-12-03: "they are bats. That's
-     kinda their whole thing"), so they all but vanish on the darkest sky. */
+/* The other colour sets turn the painting, the moon and the fog to their
+   own colour (the painting is violet: Nevermore's). */
+:root[data-set="blood-moon"] .scene > i:not(.scene-10) { filter: hue-rotate(75deg); }
+:root[data-set="poison"] .scene > i:not(.scene-10) { filter: hue-rotate(-140deg); }
+:root[data-set="raven"] .scene > i:not(.scene-10) { filter: hue-rotate(-90deg); }
+:root[data-set="candlelight"] .scene > i:not(.scene-10) { filter: hue-rotate(118deg); }
+:root[data-set="rosewood"] .scene > i:not(.scene-10) { filter: hue-rotate(52deg); }
+
+/* The bats (version 8): the old theme's bats, drawn from a 3D model by
+   scripts/gothic_bats.py. Each picture is a strip of frames; `gothic-beat`
+   steps through it (16 a wingbeat loop) while the bats glide smoothly. All
+   black, with no rim ("they are bats. That's kinda their whole thing"). */
+.scene-2::before, .scene-5::after, .scene-9::before, .scene-9::after, .scene-10 > b {
+  background: #000; will-change: translate;
 }
-/* With less motion the colony holds still in the sky. */
-html.a11y-calm .scene-7 { left: 22%; }
-@media (prefers-reduced-motion: reduce) { .scene-7 { left: 22%; } }
-.scene-7::before, .scene-7::after, .scene-1::before {
-  content: ""; position: absolute;
-  background: #000;
-  will-change: translate;
-}
-.scene-7::before, .scene-7::after { mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
-.scene-7::before {
-  left: 0; top: 0; width: min(50rem, 90vw); aspect-ratio: 640 / 170;
-  mask-image: url(/static/scenes/gothic-3-colony-a.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-a.svg);
-  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
-  animation: gothic-beat 0.7s steps(16, jump-none) infinite, gothic-stream-a 42s ease-in-out infinite;
-}
-.scene-7::after {
-  left: min(14rem, 25vw); top: -4.5rem; width: min(30rem, 54vw); aspect-ratio: 520 / 150;
-  mask-image: url(/static/scenes/gothic-3-colony-b.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-b.svg);
-  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
-  animation: gothic-beat 0.78s steps(16, jump-none) -0.3s infinite, gothic-stream-b 42s ease-in-out infinite;
-}
-/* The far bat crosses in front of the moon, small and slow. With less motion
-   it rests on the moon's face. */
-.scene-1::before {
+.scene-2::before {
   z-index: 1;
-  left: 50%; top: 34%; width: 2.5rem; aspect-ratio: 120 / 80;
+  left: 21.56cqw; top: 21.6cqh; width: 2.6cqw; aspect-ratio: 120 / 80;
   mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
   -webkit-mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
-  animation: gothic-beat 0.32s steps(16, jump-none) -0.1s infinite, gothic-moon-bat 37s linear -9s infinite;
+  animation: gothic-beat 0.32s steps(16, jump-none) infinite, gothic-moon-bat 31s linear -6s infinite;
+}
+/* A lone bat, nearer, crossing now and then (5's ::after). */
+.scene-5::after {
+  content: "";
+  left: 100cqw; top: 34cqh; width: 3.4cqw; aspect-ratio: 120 / 80;
+  mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
+  -webkit-mask: url(/static/scenes/gothic-2-bat.svg) 0 0 / 1600% 100% no-repeat;
+  animation: gothic-beat 0.29s steps(16, jump-none) infinite, gothic-lone 23s ease-in-out 12s infinite;
+}
+/* 9: a colony streaming across the sky now and then: a wide, loose swarm
+   (::before) with a smaller one further off (::after). With less motion it
+   holds still in the sky. */
+.scene-9::before, .scene-9::after {
+  content: ""; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat;
+  mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
+}
+.scene-9::before {
+  left: 100cqw; top: 9cqh; width: 38cqw; aspect-ratio: 640 / 170;
+  mask-image: url(/static/scenes/gothic-3-colony-a.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-a.svg);
+  animation: gothic-beat 0.7s steps(16, jump-none) infinite, gothic-flight 46s linear 3s infinite;
+}
+.scene-9::after {
+  left: 111cqw; top: 5cqh; width: 22cqw; aspect-ratio: 520 / 150;
+  mask-image: url(/static/scenes/gothic-3-colony-b.svg); -webkit-mask-image: url(/static/scenes/gothic-3-colony-b.svg);
+  animation: gothic-beat 0.78s steps(16, jump-none) -0.3s infinite, gothic-flight 46s linear 3s infinite;
+}
+html.a11y-calm .scene-9::before, html.a11y-calm .scene-9::after { translate: -70cqw 0; }
+@media (prefers-reduced-motion: reduce) {
+  .scene-9::before, .scene-9::after { translate: -70cqw 0; }
 }
 
-/* 9 and 10: bats roosting upside down under the branch, in the same box as
-   the branch (so they hang on it at every size) and swaying with it. One (9)
-   sleeps through everything. The other two (10's ::before and ::after) take
-   off when the pointer comes near: static/shell.js then puts .is-startled
-   on the scene for one flight, and they circle about and come back to hang.
-   With less motion the script does nothing, and they just hang there. */
-.scene-9, .scene-10 {
-  right: 0; top: 11%; width: min(26.25rem, 60vw); aspect-ratio: 420 / 104;
-  transform-origin: 100% 60%;
-  animation: gothic-sway 11s ease-in-out infinite alternate;
-}
-.scene-9 {
-  background: #000;
-  mask: url(/static/scenes/gothic-2-roost.svg) 0 0 / 100% 100% no-repeat;
-  -webkit-mask: url(/static/scenes/gothic-2-roost.svg) 0 0 / 100% 100% no-repeat;
-}
-/* Each hanging bat's box: its feet at the top middle, under the branch. */
-.scene-10::before, .scene-10::after {
-  content: ""; position: absolute; width: 11.43%; aspect-ratio: 120 / 80;
-  margin-left: -5.715%;
-  background: #000;
+/* 10: bats hanging in the branches, near and far: the further back the
+   branch, the smaller the bat (1 to 12 on the left). static/shell.js puts one <b> in for
+   each (the count is ::before's content) and, when the pointer comes near
+   one, gives it .flying: it drops, flies a loop (turning round at each end,
+   so it always faces the way it flies) and comes back to hang. With less
+   motion the script does nothing, and they just hang there. */
+.scene-10::before { content: "28"; display: none; }
+.scene-10 > b {
+  position: absolute; display: block;
+  width: var(--size); aspect-ratio: 120 / 80; margin-left: calc(var(--size) / -2);
   mask: url(/static/scenes/gothic-2-hanging.svg) 0 0 / 100% 100% no-repeat;
   -webkit-mask: url(/static/scenes/gothic-2-hanging.svg) 0 0 / 100% 100% no-repeat;
 }
-.scene-10::before { left: 26.19%; top: 80.38%; }
-.scene-10::after { left: 39.29%; top: 79.42%; }
-.scene.is-startled > .scene-10::before, .scene.is-startled > .scene-10::after {
+.scene-10 > b:nth-child(1) { left: 15.251cqw; top: 8.608cqh; --size: 4.2cqw; }
+.scene-10 > b:nth-child(2) { left: 25.718cqw; top: 6.695cqh; --size: 4.0cqw; }
+.scene-10 > b:nth-child(3) { left: 12.261cqw; top: 13.921cqh; --size: 3.2cqw; }
+.scene-10 > b:nth-child(4) { left: 12.859cqw; top: 32.837cqh; --size: 2.4cqw; }
+.scene-10 > b:nth-child(5) { left: 40.969cqw; top: 17.003cqh; --size: 3.0cqw; }
+.scene-10 > b:nth-child(6) { left: 44.557cqw; top: 14.665cqh; --size: 2.6cqw; }
+.scene-10 > b:nth-child(7) { left: 36.782cqw; top: 31.456cqh; --size: 2.7cqw; }
+.scene-10 > b:nth-child(8) { left: 35.885cqw; top: 39.639cqh; --size: 2.4cqw; }
+.scene-10 > b:nth-child(9) { left: 31.400cqw; top: 41.870cqh; --size: 2.5cqw; }
+.scene-10 > b:nth-child(10) { left: 41.268cqw; top: 47.821cqh; --size: 2.1cqw; }
+.scene-10 > b:nth-child(11) { left: 37.380cqw; top: 58.448cqh; --size: 1.7cqw; }
+.scene-10 > b:nth-child(12) { left: 27.033cqw; top: 58.342cqh; --size: 1.4cqw; }
+.scene-10 > b:nth-child(13) { left: 58.911cqw; top: 10.521cqh; --size: 3.7cqw; }
+.scene-10 > b:nth-child(14) { left: 66.089cqw; top: 8.289cqh; --size: 4.0cqw; }
+.scene-10 > b:nth-child(15) { left: 71.172cqw; top: 14.134cqh; --size: 3.3cqw; }
+.scene-10 > b:nth-child(16) { left: 79.844cqw; top: 12.752cqh; --size: 4.4cqw; }
+.scene-10 > b:nth-child(17) { left: 57.117cqw; top: 23.911cqh; --size: 2.6cqw; }
+.scene-10 > b:nth-child(18) { left: 68.182cqw; top: 23.698cqh; --size: 2.8cqw; }
+.scene-10 > b:nth-child(19) { left: 63.397cqw; top: 31.137cqh; --size: 2.5cqw; }
+.scene-10 > b:nth-child(20) { left: 75.060cqw; top: 39.214cqh; --size: 3.0cqw; }
+.scene-10 > b:nth-child(21) { left: 82.835cqw; top: 43.996cqh; --size: 3.2cqw; }
+.scene-10 > b:nth-child(22) { left: 83.433cqw; top: 30.606cqh; --size: 2.8cqw; }
+.scene-10 > b:nth-child(23) { left: 53.349cqw; top: 21.785cqh; --size: 2.4cqw; }
+.scene-10 > b:nth-child(24) { left: 58.911cqw; top: 47.290cqh; --size: 2.2cqw; }
+.scene-10 > b:nth-child(25) { left: 63.397cqw; top: 52.497cqh; --size: 2.0cqw; }
+.scene-10 > b:nth-child(26) { left: 58.911cqw; top: 53.135cqh; --size: 1.9cqw; }
+.scene-10 > b:nth-child(27) { left: 50.120cqw; top: 57.173cqh; --size: 1.4cqw; }
+.scene-10 > b:nth-child(28) { left: 82.835cqw; top: 57.279cqh; --size: 2.8cqw; }
+.scene-10 > b.flying {
   mask-image: url(/static/scenes/gothic-2-bat.svg); -webkit-mask-image: url(/static/scenes/gothic-2-bat.svg);
   mask-size: 1600% 100%; -webkit-mask-size: 1600% 100%;
-  will-change: translate, scale;
+  animation: gothic-beat 0.3s steps(16, jump-none) infinite, gothic-loop-left 8s ease-in-out 1;
 }
-.scene.is-startled > .scene-10::before {
-  animation: gothic-beat 0.3s steps(16, jump-none) infinite, gothic-circle-a 8s ease-in-out 1;
+.scene-10 > b.flying:nth-child(n + 13) {
+  animation: gothic-beat 0.27s steps(16, jump-none) -0.1s infinite, gothic-loop-right 9s ease-in-out 1;
 }
-.scene.is-startled > .scene-10::after {
-  animation: gothic-beat 0.27s steps(16, jump-none) -0.1s infinite, gothic-circle-b 9s ease-in-out 1;
-}
-
-/* 8: stars in the sky. They stay where they are and twinkle, two sheets out
-   of step (2026-11-26: they drifted upward before; "Stars don't do
-   that"). They fade out towards the fog at the foot. */
-.scene-8 {
-  inset: 0; z-index: 2;
-  mask-image: linear-gradient(0deg, transparent 10%, #000 45%);
-  -webkit-mask-image: linear-gradient(0deg, transparent 10%, #000 45%);
-}
-.scene-8::before, .scene-8::after {
-  content: ""; position: absolute; left: 0; right: 0; top: 0;
-  --dot: radial-gradient(circle, var(--scene-light) 0 1px, color-mix(in srgb, var(--scene-glow) 45%, transparent) 1.6px, transparent 4px);
-}
-.scene-8::before {
-  height: 100%;
-  background: var(--dot) 3% 12% / 23rem 37.5rem, var(--dot) 41% 64% / 23rem 37.5rem, var(--dot) 77% 30% / 23rem 37.5rem, var(--dot) 18% 88% / 23rem 37.5rem;
-  animation: gothic-twinkle 5.5s ease-in-out infinite;
-}
-.scene-8::after {
-  height: 100%;
-  opacity: 0.7;
-  background: var(--dot) 60% 8% / 17rem 31rem, var(--dot) 12% 47% / 17rem 31rem, var(--dot) 88% 72% / 17rem 31rem;
-  animation: gothic-twinkle 4s ease-in-out -2s infinite;
-}
-
-@keyframes gothic-drift { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
-@keyframes gothic-window { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
-@keyframes gothic-sway { from { transform: rotate(-0.8deg); } to { transform: rotate(0.8deg); } }
-/* Across the sky, rising and dipping gently, then out of sight till next
-   time (the colony is up to 50rem long, so it starts and ends off screen). */
-@keyframes gothic-flight {
-  from { transform: translate(1rem, 0); }
-  20% { transform: translate(calc(-35vw - 18rem), 2.5rem); }
-  42% { transform: translate(calc(-70vw - 36rem), -1rem); }
-  60%, to { transform: translate(calc(-100vw - 54rem), 1.5rem); }
-}
-/* Through a strip of frames: with steps(N, jump-none), 0% to 100% lands on
-   each of the N frames once. */
 @keyframes gothic-beat {
   from { mask-position: 0% 0; -webkit-mask-position: 0% 0; }
   to { mask-position: 100% 0; -webkit-mask-position: 100% 0; }
 }
-/* The colony's two streams drift apart and back as they go. */
-@keyframes gothic-stream-a {
-  0%, 100% { translate: 0 0; }
-  25% { translate: -1.5rem 1rem; }
-  45% { translate: 0.5rem -0.75rem; }
+@keyframes gothic-flight {
+  from { transform: translate(1cqw, 0); }
+  20% { transform: translate(-45cqw, 4cqh); }
+  42% { transform: translate(-90cqw, -1cqh); }
+  60%, to { transform: translate(-150cqw, 3cqh); }
 }
-@keyframes gothic-stream-b {
-  0%, 100% { translate: 0 0; }
-  20% { translate: 2rem -0.5rem; }
-  50% { translate: 3.5rem 1.25rem; }
-}
-/* The two roosting bats drop, circle about (turning round at each end of a
-   loop, so they always face the way they fly) and come back to hang. */
-@keyframes gothic-circle-a {
-  0% { translate: 0 0; scale: 1 1; }
-  6% { translate: -1rem 2.5rem; }
-  28% { translate: -12rem 5rem; }
-  42% { translate: -19rem 1rem; scale: 1 1; }
-  46% { translate: -19.5rem -0.5rem; scale: -1 1; }
-  70% { translate: -8rem -3rem; }
-  88% { translate: 0.5rem -0.5rem; scale: -1 1; }
-  93% { translate: 0.25rem 0.5rem; scale: 1 1; }
-  100% { translate: 0 0; scale: 1 1; }
-}
-@keyframes gothic-circle-b {
-  0% { translate: 0 0; scale: 1 1; }
-  5% { translate: -0.5rem 2rem; }
-  20% { translate: -8rem 6rem; scale: 1 1; }
-  24% { translate: -9rem 5rem; scale: -1 1; }
-  40% { translate: -2rem 1rem; scale: -1 1; }
-  44% { translate: -1.5rem -1rem; scale: 1 1; }
-  62% { translate: -14rem -1.5rem; scale: 1 1; }
-  66% { translate: -15rem 0; scale: -1 1; }
-  90% { translate: 0.5rem 1rem; scale: -1 1; }
-  94% { translate: 0.25rem 0.75rem; scale: 1 1; }
-  100% { translate: 0 0; scale: 1 1; }
-}
-/* Right of the moon, across its face with a little rise and fall, off left. */
 @keyframes gothic-moon-bat {
-  0% { translate: calc(var(--moon) * 2) -0.5rem; opacity: 0; }
-  2% { opacity: 1; }
-  10% { translate: calc(var(--moon) * 0.9) 0.6rem; }
-  17% { translate: calc(var(--moon) * 0.05) -0.4rem; }
-  25% { translate: calc(var(--moon) * -1.2) 0.3rem; opacity: 1; }
-  27%, 100% { translate: calc(var(--moon) * -1.4) 0; opacity: 0; }
+  0% { translate: 14cqw -1cqh; opacity: 0; }
+  3% { opacity: 1; }
+  12% { translate: 6cqw 0.8cqh; }
+  20% { translate: -1cqw -0.6cqh; }
+  29% { translate: -10cqw 0.4cqh; opacity: 1; }
+  31%, 100% { translate: -14cqw 0; opacity: 0; }
 }
-@keyframes gothic-twinkle { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.35; } }
+@keyframes gothic-lone {
+  0% { translate: 0 0; }
+  30% { translate: -35cqw -6cqh; }
+  55%, 100% { translate: -110cqw 2cqh; }
+}
+/* The bat picture flies to the left; scale -1 turns it to fly right. */
+@keyframes gothic-loop-left {
+  0% { translate: 0 0; scale: -1 1; }
+  6% { translate: 1cqw 3cqh; }
+  28% { translate: 13cqw 8cqh; }
+  42% { translate: 20cqw 3cqh; scale: -1 1; }
+  46% { translate: 20.5cqw 0; scale: 1 1; }
+  70% { translate: 8cqw -4cqh; }
+  88% { translate: -0.5cqw -1cqh; scale: 1 1; }
+  93% { translate: -0.25cqw 0.6cqh; scale: -1 1; }
+  100% { translate: 0 0; scale: -1 1; }
+}
+@keyframes gothic-loop-right {
+  0% { translate: 0 0; scale: 1 1; }
+  5% { translate: -0.5cqw 3cqh; }
+  20% { translate: -9cqw 10cqh; scale: 1 1; }
+  24% { translate: -10cqw 9cqh; scale: -1 1; }
+  40% { translate: -2cqw 2cqh; scale: -1 1; }
+  44% { translate: -1.5cqw -1cqh; scale: 1 1; }
+  62% { translate: -15cqw -1cqh; scale: 1 1; }
+  66% { translate: -16cqw 1cqh; scale: -1 1; }
+  90% { translate: 0.5cqw 1.5cqh; scale: -1 1; }
+  94% { translate: 0.25cqw 1cqh; scale: 1 1; }
+  100% { translate: 0 0; scale: 1 1; }
+}
+@keyframes gothic-eyes-1 { 0.000% { opacity: 0; } 0.857% { opacity: 0.84; } 3.714% { opacity: 0.84; } 3.718% { opacity: 0; } 4.250% { opacity: 0; } 4.254% { opacity: 0.84; } 8.000% { opacity: 0.84; } 8.004% { opacity: 0; } 8.357% { opacity: 0; } 8.361% { opacity: 0.84; } 9.821% { opacity: 0.84; } 12.143% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes gothic-eyes-2 { 0.000% { opacity: 0; } 0.750% { opacity: 0.84; } 3.250% { opacity: 0.84; } 3.253% { opacity: 0; } 3.719% { opacity: 0; } 3.722% { opacity: 0.84; } 7.000% { opacity: 0.84; } 7.003% { opacity: 0; } 7.312% { opacity: 0; } 7.316% { opacity: 0.84; } 8.594% { opacity: 0.84; } 10.625% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes gothic-eyes-3 { 0.000% { opacity: 0; } 0.774% { opacity: 0.84; } 3.355% { opacity: 0.84; } 3.358% { opacity: 0; } 3.839% { opacity: 0; } 3.842% { opacity: 0.84; } 7.226% { opacity: 0.84; } 7.229% { opacity: 0; } 7.548% { opacity: 0; } 7.552% { opacity: 0.84; } 8.871% { opacity: 0.84; } 10.968% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes gothic-eyes-4 { 0.000% { opacity: 0; } 0.615% { opacity: 0.84; } 2.667% { opacity: 0.84; } 2.669% { opacity: 0; } 3.051% { opacity: 0; } 3.054% { opacity: 0.84; } 5.744% { opacity: 0.84; } 5.746% { opacity: 0; } 6.000% { opacity: 0; } 6.003% { opacity: 0.84; } 7.051% { opacity: 0.84; } 8.718% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes gothic-eyes-5 { 0.000% { opacity: 0; } 0.558% { opacity: 0.84; } 2.419% { opacity: 0.84; } 2.421% { opacity: 0; } 2.767% { opacity: 0; } 2.770% { opacity: 0.84; } 5.209% { opacity: 0.84; } 5.212% { opacity: 0; } 5.442% { opacity: 0; } 5.444% { opacity: 0.84; } 6.395% { opacity: 0.84; } 7.907% { opacity: 0; } 100% { opacity: 0; } }
 
 /* --- The frame round the whole page: torn black cloth along every side of
    the window, violet where it frays (#260). It lies above the page but stays
@@ -578,8 +550,8 @@ html.a11y-contrast h1 { background: none; color: var(--text); -webkit-text-fill-
     background-origin: border-box; background-clip: border-box;
   }
   :root:not(.a11y-contrast) :is(.side-items, .side-bottom, .look-more, .look-actions, .colour-menu, .tile-tools) { --first: 0 0; --second: 0 1px; }
-  /* On a phone a table is a card a row: one thread a row, none a cell. */
-  @media (max-width: 48rem) {
+  /* In a narrow box a table is a card a row: one thread a row, none a cell. */
+  @container table-box (max-width: 36rem) {
     :root:not(.a11y-contrast) body table.stack :is(th, td) { background-image: none; }
     :root:not(.a11y-contrast) body table.stack tr {
       border-color: transparent;

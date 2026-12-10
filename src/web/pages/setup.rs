@@ -29,6 +29,16 @@ use crate::web::ui::{
 };
 use crate::web::{Context, Posted, now};
 
+/// The framed block that goes in the server's log (and that
+/// `bottleship setup-code` prints): the code, and the warning never to
+/// forward the port. This is the only place the code is shown (#497).
+pub fn setup_code_banner(code: &crate::auth::setup_code::SetupCode) -> String {
+    use crate::web::text::Language;
+    Text::SetupLogBlock
+        .say(Language::English)
+        .replacen("{}", &code.to_string(), 1)
+}
+
 /// `/setup`, when a visitor opens it.
 pub async fn show(context: Context) -> Response {
     match context.state.auth.needs_first_admin().await {
@@ -38,15 +48,76 @@ pub async fn show(context: Context) -> Response {
     }
 }
 
+/// Checks the typed setup code for a form (#497). `Ok(None)` if it is
+/// right, `Ok(Some(problem))` (on `field`) if wrong or missing, `Err` with
+/// the whole answer when set-up is over, or this address must wait.
+async fn check_code(
+    context: &Context,
+    typed: &str,
+    field: &'static str,
+) -> Result<Option<Problem>, Box<Response>> {
+    use crate::auth::setup_code::Checked;
+    match context.state.auth.needs_first_admin().await {
+        Err(error) => return Err(Box::new(server_error(error))),
+        Ok(false) => return Err(Box::new(redirect(SIGN_IN))),
+        Ok(true) => {}
+    }
+    match context
+        .state
+        .auth
+        .check_setup_code(typed, context.from, now())
+        .await
+    {
+        Err(error) => Err(Box::new(server_error(error))),
+        Ok(Checked::Right) => Ok(None),
+        Ok(Checked::Wait(wait_seconds)) => Err(Box::new(with_status(
+            StatusCode::TOO_MANY_REQUESTS,
+            form(
+                &Ui::current(),
+                "",
+                &[Problem {
+                    field,
+                    text: wait_text(wait_seconds),
+                }],
+            ),
+        ))),
+        Ok(Checked::Wrong) => {
+            // The other browser may have finished set-up (using the code up)
+            // just now: that is "already set up", not "wrong code".
+            match context.state.auth.needs_first_admin().await {
+                Ok(false) => Err(Box::new(redirect(SIGN_IN))),
+                _ => Ok(Some(Problem {
+                    field,
+                    text: Text::SetupCodeWrong,
+                })),
+            }
+        }
+    }
+}
+
 /// `/setup`, when the form is sent.
 pub async fn submit(posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let username = answer(&answers, "username").trim().to_string();
     let password = answer(&answers, "password");
 
-    // Every problem at once, before the slow password hashing and before
-    // the account exists.
-    let problems = form_problems(&username, password, answer(&answers, "password_again"));
+    // The setup code first, before the slow password hashing; then every
+    // problem at once, before the account exists.
+    // A restore is already waiting (it used the code up): nothing to make.
+    if crate::backup::restore::is_staged(context.state.db.data_dir()) {
+        return redirect(SIGN_IN);
+    }
+    let mut problems = Vec::new();
+    match check_code(&context, answer(&answers, "setup_code"), "setup_code").await {
+        Ok(None) => {}
+        Ok(Some(problem)) => problems.push(problem),
+        Err(response) => return *response,
+    }
+    problems.extend(form_problems(
+        &username,
+        password,
+        answer(&answers, "password_again"),
+    ));
     if !problems.is_empty() {
         return form(&Ui::current(), &username, &problems);
     }
@@ -54,7 +125,28 @@ pub async fn submit(posted: Posted) -> Response {
     // A restore and the first admin never happen at once: a restore that
     // finished meanwhile wins, and one under way is waited for (see
     // [`restore`]).
-    let _no_restore = RESTORING.lock().await;
+    // Never waited for (#497 review): a slow restore must not hold the owner's
+    // page up until it times out. The owner is told, and tries again.
+    // Two set-ups sent at once (two tabs, a double click) are lined up on
+    // their own lock instead, so the second finds the Admin made and goes to
+    // sign-in. Only someone who typed the right code gets this far, so a
+    // stranger can't hold it.
+    let _one_setup = folder_lock(&SETUP_LOCKS, context.state.db.data_dir())
+        .lock_owned()
+        .await;
+    let Ok(_no_restore) = restore_lock(context.state.db.data_dir()).try_lock_owned() else {
+        return with_status(
+            StatusCode::CONFLICT,
+            form(
+                &Ui::current(),
+                &username,
+                &[Problem {
+                    field: "setup_code",
+                    text: Text::RestoreUnderWay,
+                }],
+            ),
+        );
+    };
     if crate::backup::restore::is_staged(context.state.db.data_dir()) {
         return redirect(SIGN_IN);
     }
@@ -172,6 +264,7 @@ async fn sign_in_new_admin(context: &Context, answers: &FormAnswers) -> Response
             | LoginOutcome::PasskeyNeeded
             | LoginOutcome::WrongUsernameOrPassword
             | LoginOutcome::TooManyTries { .. }
+            | LoginOutcome::AccountBlocked { .. }
             | LoginOutcome::AccessEnded,
         ) => redirect(SIGN_IN),
         Err(error) => server_error(error),
@@ -182,12 +275,30 @@ fn form(ui: &Ui, username: &str, problems: &[Problem]) -> Response {
     let main = html! {
         (problem_list(ui, problems))
         h1 { (ui.t(Text::SetupTitle)) }
+        section.notice.notice-important #never-forward {
+            p {
+                strong { (ui.t(Text::SetupNeverForwardLead)) }
+                (' ')
+                (ui.t(Text::SetupNeverForward))
+            }
+        }
         p { (ui.t(Text::SetupIntro)) }
         (notice(ui, NoticeKind::Important, Text::SetupFirstComesFirst))
         p { (ui.t(Text::SetupSecondStepLater)) }
         p { (ui.t(Text::SetupPlainHttp)) }
 
+        p { (ui.t(Text::SetupFindCode)) }
+
         form method="post" action=(SETUP) novalidate {
+            (text_field(ui, &TextField {
+                name: "setup_code",
+                label: Text::SetupCodeLabel,
+                hint: Some(Text::SetupCodeHint),
+                value: "",
+                problem: problem_for(problems, "setup_code"),
+                autocomplete: "off",
+                input: InputKind::Code,
+            }))
             (text_field(ui, &TextField {
                 name: "username",
                 label: Text::UsernameLabel,
@@ -223,6 +334,16 @@ fn form(ui: &Ui, username: &str, problems: &[Problem]) -> Response {
         // The passphrase comes before the file, so Bottleship has it when the
         // file starts to arrive and can check the backup as it comes in.
         form method="post" action=(SETUP_RESTORE) enctype="multipart/form-data" novalidate {
+            // First, so Bottleship has it before any of the file arrives.
+            (text_field(ui, &TextField {
+                name: "restore_setup_code",
+                label: Text::SetupCodeLabel,
+                hint: None,
+                value: "",
+                problem: problem_for(problems, "restore_setup_code"),
+                autocomplete: "off",
+                input: InputKind::Code,
+            }))
             (text_field(ui, &TextField {
                 name: "passphrase",
                 label: Text::RestorePassphraseLabel,
@@ -245,8 +366,44 @@ fn form(ui: &Ui, username: &str, problems: &[Problem]) -> Response {
     page(ui, Text::SetupTitle, !problems.is_empty(), main)
 }
 
-/// One restore at a time (they share the staging folder).
-static RESTORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The longest setup code box read (a code is 14 characters).
+const MAX_CODE_BYTES: usize = 64;
+
+/// How long the first box (the setup code) of a restore may take to arrive.
+const CODE_READ_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// One restore at a time per data folder (they share the staging folder).
+/// Keyed by the folder, so Bottleships in one process (the tests) don't hold
+/// each other up.
+fn restore_lock(data_dir: &std::path::Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    folder_lock(&RESTORE_LOCKS, data_dir)
+}
+
+/// Locks kept per data folder.
+type FolderLocks =
+    std::sync::Mutex<Vec<(std::path::PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>)>>;
+
+/// One restore at a time per data folder.
+static RESTORE_LOCKS: FolderLocks = std::sync::Mutex::new(Vec::new());
+
+/// One first-admin set-up at a time per data folder.
+static SETUP_LOCKS: FolderLocks = std::sync::Mutex::new(Vec::new());
+
+/// `data_dir`'s lock in `table`, made on first use.
+fn folder_lock(
+    table: &FolderLocks,
+    data_dir: &std::path::Path,
+) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let Ok(mut locks) = table.lock() else {
+        return std::sync::Arc::default();
+    };
+    if let Some((_, lock)) = locks.iter().find(|(folder, _)| folder == data_dir) {
+        return lock.clone();
+    }
+    let lock = std::sync::Arc::<tokio::sync::Mutex<()>>::default();
+    locks.push((data_dir.to_path_buf(), lock.clone()));
+    lock
+}
 
 /// `POST /setup/restore`: a fresh Bottleship takes a backup instead of a first
 /// admin (step 14). Refused, before any of the file is read, once Bottleship has
@@ -278,7 +435,33 @@ pub async fn restore(context: Context, mut multipart: Multipart) -> Response {
         }
         Ok(None) => {}
     }
-    let _only_one = RESTORING.lock().await;
+    // The setup code is the first box. It is read under a short time limit
+    // and checked before anything else, and before the restore lock is
+    // taken, so a stranger without the code (or with a slow body) can never
+    // hold up the owner (#497).
+    let first = tokio::time::timeout(CODE_READ_TIME, async {
+        match multipart.next_field().await {
+            Ok(Some(field)) if field.name() == Some("restore_setup_code") => {
+                read_small(field, MAX_CODE_BYTES).await
+            }
+            _ => Some(String::new()),
+        }
+    })
+    .await;
+    let typed_code = match first {
+        Ok(Some(text)) => text,
+        // Too long, unreadable, or too slow: not the code.
+        Ok(None) | Err(_) => return restore_problem("restore_setup_code", Text::SetupCodeWrong),
+    };
+    match check_code(&context, &typed_code, "restore_setup_code").await {
+        Ok(None) => {}
+        Ok(Some(problem)) => return restore_problem(problem.field, problem.text),
+        Err(response) => return *response,
+    }
+    // Only now the lock; never waited for.
+    let Ok(_only_one) = restore_lock(context.state.db.data_dir()).try_lock_owned() else {
+        return restore_problem("restore_setup_code", Text::RestoreUnderWay);
+    };
     let mut passphrase = String::new();
     let staged = loop {
         let field = match multipart.next_field().await {
@@ -308,6 +491,11 @@ pub async fn restore(context: Context, mut multipart: Multipart) -> Response {
         // An admin was made while the backup arrived: it isn't replaced.
         Some(Ok(())) => match context.state.auth.needs_first_admin().await {
             Ok(true) => {
+                // Used up only now that a restore is staged: a wrong
+                // passphrase leaves the code for the next try.
+                if let Err(error) = context.state.auth.use_up_setup_code().await {
+                    return server_error(error);
+                }
                 context.state.backups.ask_for_restart();
                 restored()
             }

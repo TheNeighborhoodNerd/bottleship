@@ -46,9 +46,13 @@ description = """Made-up values in tests and examples, none of which protect any
 - "key exchange, chacha20-poly1305": a sentence about SSH ciphers in the
   Beszel dissection notes (2026-11-26), read as an API key.
 - d722ed44963a4b48acae7034e5e1beff: the made-up Sonarr key the tests use
-  (tests/sign_in.rs, tests/sites.rs, src/dashboards/tests.rs)."""
+  (tests/sign_in.rs, tests/sites.rs, src/dashboards/tests.rs).
+- tests/data/kuma/: Uptime Kuma's files made on dev-box for the import tests
+  (#486), with made-up secrets (kuma-test-key-123, hunter2,
+  kuma-secret-value-42) that the tests check never come through."""
 paths = [
   '''^tests/data/test-app(-other|-leaf)?\.key$''',
+  '''^tests/data/kuma/''',
 ]
 regexTarget = "match"
 regexes = [

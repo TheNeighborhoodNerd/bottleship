@@ -720,6 +720,30 @@ const MIGRATIONS: &[Migration] = &[
         name: "reports",
         sql: include_str!("../migrations/0122_reports.sql"),
     },
+    // Home-screen icons without sign-in, per app (#499).
+    Migration {
+        version: 123,
+        name: "home_screen_icons",
+        sql: include_str!("../migrations/0123_home_screen_icons.sql"),
+    },
+    // A made-up half-finished sign-in can be stored (#498).
+    Migration {
+        version: 124,
+        name: "decoy_pending_logins",
+        sql: include_str!("../migrations/0124_decoy_pending_logins.sql"),
+    },
+    // Ping checks: the port becomes optional (a ping has none).
+    Migration {
+        version: 125,
+        name: "ping_checks",
+        sql: include_str!("../migrations/0125_ping_checks.sql"),
+    },
+    // What's new after an update (#491): what each person has seen.
+    Migration {
+        version: 126,
+        name: "whats_new",
+        sql: include_str!("../migrations/0126_whats_new.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so

@@ -17,8 +17,8 @@ use crate::web::pages::common::{
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    InputKind, NoticeKind, Problem, TextField, Ui, labelled_value, notice, submit_button,
-    text_field,
+    Brand, InputKind, NoticeKind, Problem, TextField, Ui, brand_button, labelled_value, notice,
+    submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -115,7 +115,7 @@ pub(crate) async fn section(
             h3 { (ui.t(Text::JellyfinImportHeading)) }
             p { (ui.t(Text::JellyfinImportIntro)) }
             form method="post" action=(ADMIN_JELLYFIN_IMPORT) {
-                (submit_button(&ui, Text::JellyfinImportButton))
+                (brand_button(&ui, Brand::Jellyfin, Text::JellyfinImportButton))
             }
             h3 { (ui.t(Text::JellyfinForgetHeading)) }
             p { (ui.t(Text::JellyfinForgetIntro)) }

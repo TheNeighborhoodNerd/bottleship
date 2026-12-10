@@ -354,7 +354,9 @@ pub fn read_any(bytes: &[u8]) -> Result<(Source, Vec<Found>), Refused> {
     );
     if starts_like_json {
         // serde_json refuses nesting past 128 levels, so a deep file can't
-        // overflow the stack. Not JSON after all: YAML's flow style, below.
+        // overflow the stack. That holds from serde_json 1.0.157 on
+        // (RUSTSEC-2026-0650): keep Cargo.lock at or above it. Not JSON after
+        // all: YAML's flow style, below.
         // JSON shaped like neither: a services.yaml written in JSON,
         // which is YAML too.
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)

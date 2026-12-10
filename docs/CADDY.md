@@ -23,6 +23,10 @@ address (for example `https://example.com`).
 - When you put an app behind Bottleship's sign-in (the login gate), that app
   **will** depend on Bottleship: while Bottleship is stopped or broken, nobody can open
   that app. This is on purpose: locked is safer than open.
+- The login gate is one sign-in, with passkeys, for every app behind it. An app behind it should not
+  keep a second sign-in of its own that skips the gate: turn off that app's own login where it
+  allows that. An admin who signs in through Plex, Jellyfin or another login is still asked for
+  two-factor.
 
 ## Steps
 

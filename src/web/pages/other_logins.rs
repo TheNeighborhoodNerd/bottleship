@@ -228,9 +228,10 @@ pub async fn back(context: Context) -> Response {
         Ok(ProviderLogin::Login(LoginOutcome::WrongUsernameOrPassword)) => {
             (StatusCode::OK, Text::ProviderNotLinked)
         }
-        Ok(ProviderLogin::Login(LoginOutcome::TooManyTries { wait_seconds })) => {
-            (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds))
-        }
+        Ok(ProviderLogin::Login(
+            LoginOutcome::TooManyTries { wait_seconds }
+            | LoginOutcome::AccountBlocked { wait_seconds },
+        )) => (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds)),
         Ok(ProviderLogin::Login(LoginOutcome::AccessEnded)) => (StatusCode::OK, Text::AccessEnded),
         Ok(ProviderLogin::NotLinked) => (StatusCode::FORBIDDEN, Text::ProviderNotLinked),
         Ok(ProviderLogin::NotAllowed) => (StatusCode::FORBIDDEN, Text::ProviderNotAllowed),

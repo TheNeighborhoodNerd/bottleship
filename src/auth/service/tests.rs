@@ -167,3 +167,43 @@ fn store_session_refuses_a_proof_made_for_another_account() {
     let ok = store_session(&db, login_for(1), proof_for(1), from, 10).unwrap();
     assert!(matches!(ok.session, Session::Member(_)));
 }
+
+#[tokio::test]
+async fn first_admin_uses_up_the_code() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = crate::db::open(&Config::with_data_dir(folder.path()))
+        .await
+        .unwrap();
+    let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
+    let code = auth
+        .issue_setup_code(1, None)
+        .await
+        .unwrap()
+        .expect("a fresh install gets a code");
+    let from = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+    let typed = code.to_string();
+    assert_eq!(
+        auth.check_setup_code(&typed, from, 2).await.unwrap(),
+        crate::auth::setup_code::Checked::Right
+    );
+    auth.create_first_admin("owner", "correct horse battery staple", 3)
+        .await
+        .unwrap();
+    // Used up: nothing stored, nothing matches, and no new one is made.
+    assert_eq!(
+        auth.check_setup_code(&typed, from, 4).await.unwrap(),
+        crate::auth::setup_code::Checked::Wrong
+    );
+    assert!(auth.issue_setup_code(5, None).await.unwrap().is_none());
+    let left: i64 = db
+        .read(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM settings WHERE key LIKE 'setup_code%'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

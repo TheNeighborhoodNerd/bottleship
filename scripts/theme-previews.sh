@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap 'kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT INT TERM
 
 mkdir -p "$work/data" "$work/shots"
-BOTTLESHIP_DATA_DIR="$work/data" BOTTLESHIP_PORT="$port" "$binary" >"$work/server.log" 2>&1 &
+BOTTLESHIP_SETUP_CODE="PREVIEW-SETUP-CODE-0000" BOTTLESHIP_DATA_DIR="$work/data" BOTTLESHIP_PORT="$port" "$binary" >"$work/server.log" 2>&1 &
 server=$!
 tries=0
 until curl -fs -o /dev/null "http://127.0.0.1:$port/login"; do

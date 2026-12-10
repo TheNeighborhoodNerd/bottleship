@@ -522,6 +522,7 @@ pub fn top_bar(ui: &Ui) -> Markup {
                             li { a href=(ACCOUNT) aria-current=[current(ui, ACCOUNT)] { (ui.t(Text::NavAccount)) } }
                             // Report to Admin / Report to Dev (#468), with the page it came from.
                             li { a href=(crate::web::pages::common::report_from(&ui.here)) aria-current=[current(ui, crate::web::pages::common::REPORT)] { (ui.t(Text::NavReport)) } }
+                            li { a href=(crate::web::pages::common::WHATS_NEW) aria-current=[current(ui, crate::web::pages::common::WHATS_NEW)] { (ui.t(Text::NavWhatsNew)) } }
                             (colour_menu(ui))
                             li {
                                 form method="post" action=(SIGN_OUT) novalidate {
@@ -644,15 +645,53 @@ fn is_here(ui: &Ui, href: &str) -> bool {
 }
 
 /// One sidebar link. Folded, the words stay in the page (visually hidden) and
-/// show as a tooltip.
-fn side_link(href: &str, label: &str, picture: Markup, here: bool, external: bool) -> Markup {
+/// show as a tooltip. `cut` cuts the words into ransom-note letters
+/// ([`side_words`]).
+fn side_link(
+    href: &str,
+    label: &str,
+    picture: Markup,
+    here: bool,
+    external: bool,
+    cut: bool,
+) -> Markup {
     html! {
         li {
             a href=(href) title=(label) aria-current=[here.then_some("page")]
                 rel=[external.then_some(NEW_TAB_REL)] {
                 (picture)
-                span.label { (label) }
+                span.label { (side_words(label, cut)) }
             }
+        }
+    }
+}
+
+/// Whether the menu's words are cut into ransom-note letters: Punk with
+/// its scene on (#478), as its Home name is.
+fn cuts_menu(ui: &Ui) -> bool {
+    ui.scene_set().is_some() && crate::theme::scene::cuts_letters(&ui.theme)
+}
+
+/// A menu item's words. Cut (Punk, #478), each letter is drawn as a scrap
+/// of a different poster, and screen readers get the word whole: the
+/// letters are hidden from them. Larger text, OpenDyslexic and high
+/// contrast draw the letters plainly (themes/punk/scene.css,
+/// theme::look).
+fn side_words(words: &str, cut: bool) -> Markup {
+    html! {
+        @if cut {
+            span.visually-hidden { (words) }
+            span.ransom aria-hidden="true" {
+                @for letter in words.chars() {
+                    @if letter.is_whitespace() {
+                        span.ransom-gap { (' ') }
+                    } @else {
+                        span.ransom-letter { (letter) }
+                    }
+                }
+            }
+        } @else {
+            (words)
         }
     }
 }
@@ -668,7 +707,7 @@ fn waiting_link(ui: &Ui, entry: &MenuEntry) -> Markup {
             a.side-waits href=(entry.href) title=([label.as_ref(), ", ", why.as_ref()].concat())
                 aria-current=[menu_item_here(ui, entry).then_some("page")] {
                 (icon(menu_icon(entry.item)))
-                span.label { (label) span.visually-hidden { (", ") (why) } }
+                span.label { (side_words(&label, cuts_menu(ui))) span.visually-hidden { (", ") (why) } }
             }
         }
     }
@@ -690,6 +729,7 @@ pub fn sidebar(ui: &Ui) -> Markup {
         .any(|entry| entry.shown && menu_item_here(ui, entry));
     let on_settings =
         shell.who == Who::Admin && is_in(ui, ADMIN_HOME) && !on_menu_item && !own_admin_page(ui);
+    let cut = cuts_menu(ui);
     html! {
         nav #sidebar.sidebar aria-label=(ui.t(Text::NavLabel)) {
             a.icon-button.drawer-close href="#main" aria-label=(ui.t(Text::ShellCloseMenu)) {
@@ -702,7 +742,7 @@ pub fn sidebar(ui: &Ui) -> Markup {
                         @if entry.waits_for_ghostship {
                             (waiting_link(ui, entry))
                         } @else {
-                            (side_link(entry.href, &ui.t(menu_label(entry.item)), icon(menu_icon(entry.item)), menu_item_here(ui, entry), false))
+                            (side_link(entry.href, &ui.t(menu_label(entry.item)), icon(menu_icon(entry.item)), menu_item_here(ui, entry), false, cut))
                         }
                     }
                 }
@@ -713,7 +753,7 @@ pub fn sidebar(ui: &Ui) -> Markup {
                 }
                 ul.side-items aria-labelledby=[is_default(ui).then_some("side-services")] {
                     @for entry in shell.items.iter() {
-                        (side_link(&entry.href, &entry.label, named_icon(ui, entry.kind, &entry.label, &entry.icon), is_here(ui, &entry.href), entry.external))
+                        (side_link(&entry.href, &entry.label, named_icon(ui, entry.kind, &entry.label, &entry.icon), is_here(ui, &entry.href), entry.external, cut))
                     }
                 }
             }
@@ -723,7 +763,7 @@ pub fn sidebar(ui: &Ui) -> Markup {
                 li {
                     a href=(NOTIFICATIONS) title=(ui.t(Text::NotificationsLink)) aria-current=[is_in(ui, NOTIFICATIONS).then_some("page")] {
                         (icon("bell"))
-                        span.label { (ui.t(Text::NotificationsLink)) }
+                        span.label { (side_words(&ui.t(Text::NotificationsLink), cut)) }
                         @if shell.notifications_unread > 0 {
                             span.count aria-hidden="true" { (shell.notifications_unread) }
                             span.visually-hidden { ", " (ui.t(Text::NotificationsUnread { count: shell.notifications_unread })) }
@@ -731,7 +771,7 @@ pub fn sidebar(ui: &Ui) -> Markup {
                     }
                 }
                 @if shell.who == Who::Admin {
-                    (side_link(ADMIN_HOME, &ui.t(Text::NavSettings), icon("settings"), on_settings, false))
+                    (side_link(ADMIN_HOME, &ui.t(Text::NavSettings), icon("settings"), on_settings, false, cut))
                 }
             }
         }
@@ -1071,6 +1111,21 @@ mod tests {
             features: crate::features::Features::default(),
             machines: true,
         }
+    }
+
+    #[test]
+    fn cut_menu_words_read_whole() {
+        // #478: Punk's menu letters are drawn one by one; screen readers
+        // get the word whole and none of the letters.
+        let cut = side_words("My films", true).into_string();
+        assert!(cut.starts_with("<span class=\"visually-hidden\">My films</span>"));
+        assert!(cut.contains("<span class=\"ransom\" aria-hidden=\"true\">"));
+        assert_eq!(cut.matches("ransom-letter").count(), 7);
+        assert_eq!(cut.matches("ransom-gap").count(), 1);
+        let link = side_link("/x", "A&B", html! {}, false, false, true).into_string();
+        assert!(link.contains("title=\"A&amp;B\""));
+        assert!(link.contains("<span class=\"visually-hidden\">A&amp;B</span>"));
+        assert_eq!(side_words("Status", false).into_string(), "Status");
     }
 
     #[test]

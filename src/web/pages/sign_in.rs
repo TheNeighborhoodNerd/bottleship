@@ -25,11 +25,13 @@ use crate::web::pages::common::{
     with_cookie, with_status,
 };
 use crate::web::pages::site_pages::{draw_message, page_url};
-use crate::web::pages::two_factor::{SetUpView, recovery_page, set_up_page, wait_text};
+use crate::web::pages::two_factor::{
+    SetUpView, account_wait_text, recovery_page, set_up_page, wait_text,
+};
 use crate::web::text::Text;
 use crate::web::ui::{
-    InputKind, NoticeKind, Problem, TextField, Ui, hidden_field, notice, page, page_with_meta,
-    problem_list, submit_button, text_field,
+    Brand, InputKind, NoticeKind, Problem, TextField, Ui, brand_button, hidden_field, notice, page,
+    page_with_meta, problem_list, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -66,10 +68,28 @@ pub async fn submit(posted: Posted) -> Response {
     let ui = Ui::current();
     let next = next_page(answer(&answers, "next")).unwrap_or_default();
     let username = answer(&answers, "username").trim();
+    // Strict account limits (#498): read on each sign-in. If it can't be
+    // read, be strict.
+    let strict = context
+        .state
+        .caddy
+        .strict_account_limits()
+        .await
+        .unwrap_or(true);
     let outcome = context
         .state
         .auth
-        .start_login(username, answer(&answers, "password"), context.from, now())
+        .start_login_at(
+            username,
+            answer(&answers, "password"),
+            context.from,
+            crate::auth::home_gets_higher_account_limit(
+                context.at_home,
+                context.state.caddy.addresses_look_masked(),
+                strict,
+            ),
+            now(),
+        )
         .await;
 
     let problem = |text: Text| {
@@ -106,6 +126,18 @@ pub async fn submit(posted: Posted) -> Response {
                 username,
                 &next,
                 &problem(wait_text(wait_seconds)),
+            )
+            .await,
+        ),
+        Ok(LoginOutcome::AccountBlocked { wait_seconds }) => with_status(
+            StatusCode::TOO_MANY_REQUESTS,
+            form(
+                &context,
+                &ui,
+                None,
+                username,
+                &next,
+                &problem(account_wait_text(wait_seconds)),
             )
             .await,
         ),
@@ -164,9 +196,10 @@ pub async fn submit_jellyfin(posted: Posted) -> Response {
         Ok(JellyfinLogin::Login(LoginOutcome::WrongUsernameOrPassword)) => {
             (StatusCode::OK, Text::JellyfinWrongPassword)
         }
-        Ok(JellyfinLogin::Login(LoginOutcome::TooManyTries { wait_seconds })) => {
-            (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds))
-        }
+        Ok(JellyfinLogin::Login(
+            LoginOutcome::TooManyTries { wait_seconds }
+            | LoginOutcome::AccountBlocked { wait_seconds },
+        )) => (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds)),
         Ok(JellyfinLogin::Login(LoginOutcome::AccessEnded)) => (StatusCode::OK, Text::AccessEnded),
         Ok(JellyfinLogin::NameTaken) => (StatusCode::OK, Text::JellyfinNameTaken),
         Ok(JellyfinLogin::BadName) => (StatusCode::OK, Text::JellyfinBadName),
@@ -213,6 +246,14 @@ pub async fn submit_code(posted: Posted) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
             code_form(&ui, pending, &next, Some(wait_text(wait_seconds))),
         ),
+        // The limit is silent (#498): the page is the wrong-code page, the
+        // same as before and after. Only the owner is told, by email, once.
+        Ok(CodeOutcome::WrongCodeLimitReached { tell }) => {
+            if let Some(to) = tell {
+                send_code_limit_mail(&context, &to);
+            }
+            code_form(&ui, pending, &next, Some(Text::WrongCode))
+        }
         Ok(CodeOutcome::Expired) => start_again(),
         // The code was right: now it may be said (back at the first form).
         Ok(CodeOutcome::AccessEnded) => {
@@ -276,6 +317,21 @@ pub(super) async fn signed_in(context: &Context, done: &LoggedIn, next: &str) ->
     match start_session(&context.state, done, context.token.as_ref()).await {
         Ok(cookie) => with_cookie(redirect(to), &cookie),
         Err(error) => server_error(error),
+    }
+}
+
+/// Emails the account's owner that the wrong-code limit was reached.
+fn send_code_limit_mail(context: &Context, to: &str) {
+    let ui = Ui::current();
+    if let Ok(message) = crate::mail::Message::new(
+        to,
+        &ui.t(Text::CodeLimitMailSubject),
+        &ui.t(Text::CodeLimitMailBody),
+    ) {
+        crate::web::pages::email_links::send_in_background(
+            context.state.mail.clone(),
+            vec![message],
+        );
     }
 }
 
@@ -497,14 +553,14 @@ pub(super) async fn form_main(
                     autocomplete: "current-password",
                     input: InputKind::Password,
                 }))
-                (submit_button(ui, Text::JellyfinSignInButton))
+                (brand_button(ui, Brand::Jellyfin, Text::JellyfinSignInButton))
             }
         }
         @if plex {
             h2 #plex-heading { (ui.t(Text::PlexSignInHeading)) }
             p { (ui.t(Text::PlexSignInIntro)) }
             form method="post" action=(SIGN_IN_PLEX) novalidate {
-                (submit_button(ui, Text::PlexSignInButton))
+                (brand_button(ui, Brand::Plex, Text::PlexSignInButton))
             }
         }
         (super::other_logins::sign_in_buttons(ui, &providers))

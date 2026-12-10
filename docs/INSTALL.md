@@ -30,6 +30,9 @@ The images are public, so there is nothing to sign in to. Follow **A** (Podman) 
 
 ### A. With Podman (recommended)
 
+> [!WARNING]
+> **Never forward port 8585 on your router.** Until you finish "Go online" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts the setup page, and your Admin account, on the internet.
+
 Make the folder Podman reads services from, and put a file called `bottleship.container`
 in it:
 
@@ -54,6 +57,8 @@ DropCapability=ALL
 NoNewPrivileges=true
 # Bottleship's files on this computer (like backups on another disk) belong to you.
 UserNS=keep-id:uid=65532,gid=65532
+# Lets Status send pings (ping checks). Podman allows only root by default.
+Sysctl="net.ipv4.ping_group_range=65532 65532"
 
 [Service]
 Restart=always
@@ -71,6 +76,9 @@ sudo loginctl enable-linger $USER
 
 `systemctl --user status bottleship` says whether it's running, and
 `journalctl --user -u bottleship` shows its log.
+
+**On Ubuntu 24.04, for ping checks:** Ubuntu doesn't let your account send pings, so every ping check
+would show down. [The uptime guide](UPTIME.md) has a one-time fix.
 
 ### B. With Docker
 
@@ -106,6 +114,9 @@ docker compose up -d
 
 ### Then
 
+> [!WARNING]
+> **Never forward port 8585 on your router.** Until you finish "Go online" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts the setup page, and your Admin account, on the internet.
+
 Open `http://your-server:8585` in a browser. Use your server's name or
 address in place of `your-server` (for example `http://homeserver:8585` or
 `http://192.168.1.10:8585`).
@@ -119,12 +130,31 @@ network. Once Bottleship is online through Caddy, it uses `https://`.
 ## 2. Make the admin account
 
 The first time, Bottleship asks you to make the **admin** account. That's you.
-There is no default password. Do this as soon as Bottleship has started:
-until there is an admin, whoever opens the page first makes it.
+There is no default password. Do this as soon as Bottleship has started.
+
+To stop a stranger who can reach the port from doing it first, Bottleship asks for a
+**setup code**. It makes a new one every time it starts, and prints it in its log, in a framed
+block that starts with "SET UP BOTTLESHIP". Find it with:
+
+- Docker: `docker logs bottleship`
+- Podman: `podman logs bottleship`
+- a quadlet (Podman as a service): `journalctl --user -u bottleship`
+
+Type the code on the setup page (capitals, spaces and dashes don't matter). If you restart
+Bottleship before you finish, use the code in the newest lines of the log: the old one stops
+working. If you can't find it, run `bottleship setup-code` inside the container (for example
+`podman exec bottleship bottleship setup-code`) for a new one. The code is used up when the
+admin account is made, and Bottleship never shows it on a page.
 
 Then go to **Your account** and press **Set up two-factor**. This asks for a code
 from an app on your phone each time you sign in. You need it before Bottleship can
-go online, and for changing backups.
+go online, and for changing backups. Print the recovery codes it shows, or keep them in a
+password manager. Add a passkey as well, and keep a second one somewhere safe, so losing one
+way in doesn't lock you out.
+
+**Use a member account every day.** Make yourself a second account with the **User** rank
+(Settings → Users) and use it for everyday things. Sign in as the admin only to change settings.
+Bottleship doesn't force this.
 
 ## 3. Home network, or online
 
@@ -132,7 +162,8 @@ Bottleship starts in **home-network mode**: only devices at home can open it.
 
 To reach Bottleship from outside your home, connect it to Caddy (a free program
 that gives your server a web address and a secure connection). See
-[Connecting to Caddy](CADDY.md).
+[Connecting to Caddy](CADDY.md). Once it is online, turn on **Admin pages from home only**
+(Settings → Proxy) and reach the admin pages from away through WireGuard or Tailscale.
 
 ## 4. Set up backups
 
@@ -258,7 +289,8 @@ These commands run on the server too:
   many wrong invite codes or taken usernames stopped it from joining with an invite, or too many
   "Forgot your password?" tries stopped it from asking for a reset link.
 - `bottleship unblock <username>`: after many wrong tries at one account, from several addresses,
-  stopped it from signing in.
+  stopped it from signing in (a password from outside, or too many wrong two-factor codes).
+  Passkeys and sign-ins from home are never stopped by these, so try one first.
 - `bottleship offline`: back to home-network mode, if going online broke something.
 - `bottleship theme reset`: if a theme hides the way to fix it.
 
@@ -270,3 +302,24 @@ Put `podman exec bottleship` (Podman) or `docker compose exec bottleship` (Docke
   don't open a public issue for it.
 - For anything else, [open an issue on GitHub](https://github.com/TheNeighborhoodNerd/bottleship/issues/new/choose). See
   [Testing Bottleship](ALPHA.md) for how to report a problem.
+
+## Never forward the port
+
+> [!WARNING]
+> **Never forward port 8585 on your router.** Until you finish "Go online" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts the setup page, and your Admin account, on the internet.
+
+Bottleship's own port (8585) is for your home network. It has no HTTPS of its own, and until you
+go online through Caddy it relies on "home-network mode", which only answers visitors that look
+like they are at home. That is a safety net, not a firewall:
+
+- A forwarded port puts the setup page, the sign-in page and everything else on the internet,
+  where bots scan every address all day.
+- On some setups every visitor, from outside as well as from home, looks like it comes from the
+  container's gateway address (for example `10.0.2.100`). Then home-network mode can't tell your
+  home from the internet. Bottleship's overview page warns you when it sees this.
+- Podman 4 does this by default for rootless containers. Add `Network=pasta` to the quadlet's
+  `[Container]` section (with `podman run`, add `--network=pasta`), or move to Podman 5, which
+  uses pasta already. Then Bottleship sees each visitor's real address.
+
+To reach Bottleship from outside, follow the [Caddy guide](CADDY.md): Caddy faces the internet
+and Bottleship stays behind it.

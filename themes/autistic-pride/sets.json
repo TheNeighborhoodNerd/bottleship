@@ -26,18 +26,22 @@
         "four": "#e8c35c",
         "five": "#d4a83a",
         "six": "#b8892b",
-        "soft-one": "#3f3011",
-        "soft-two": "#4e3c19",
-        "soft-three": "#57461d",
-        "soft-four": "#5d4f28",
-        "soft-five": "#57461d",
-        "soft-six": "#4e3c19"
+        "floor": "#2a2216",
+        "skirting": "#3a2f1e",
+        "wood": "#6b5236",
+        "blanket": "#8a6a3a",
+        "cat": "#9a8a78",
+        "leaf": "#4f6a3a",
+        "thing": "#6e6a62",
+        "dim": "#9a8a70",
+        "shade": "#f0cd6b",
+        "lamp": "#ffcf70"
       },
-      "brightest": "#5d4f28"
+      "brightest": "#453921"
     },
     {
       "key": "rainbow-night",
-      "name": "Rainbow infinity, night",
+      "name": "Rainbow spectrum, night",
       "mode": "dark",
       "colours": {
         "text": "#f1eff4",
@@ -61,14 +65,18 @@
         "four": "#5fb56e",
         "five": "#5596d6",
         "six": "#9a6bc9",
-        "soft-one": "#502b2c",
-        "soft-two": "#543d2b",
-        "soft-three": "#544d2f",
-        "soft-four": "#2e4635",
-        "soft-five": "#2b3d52",
-        "soft-six": "#3f314f"
+        "floor": "#26252b",
+        "skirting": "#34333a",
+        "wood": "#5e5048",
+        "blanket": "#6a5a8a",
+        "cat": "#8e8a86",
+        "leaf": "#4c6e48",
+        "thing": "#6a6a70",
+        "dim": "#a09a94",
+        "shade": "#f3dd8a",
+        "lamp": "#ffd98a"
       },
-      "brightest": "#544d2f"
+      "brightest": "#443d32"
     },
     {
       "key": "red-night",
@@ -96,14 +104,18 @@
         "four": "#df6560",
         "five": "#cf3d40",
         "six": "#b3282d",
-        "soft-one": "#491718",
-        "soft-two": "#561b1c",
-        "soft-three": "#602223",
-        "soft-four": "#65312f",
-        "soft-five": "#602223",
-        "soft-six": "#561b1c"
+        "floor": "#2c1a1a",
+        "skirting": "#3c2424",
+        "wood": "#6b4038",
+        "blanket": "#8a3a3a",
+        "cat": "#8e7f78",
+        "leaf": "#4f6a3a",
+        "thing": "#6e5e5c",
+        "dim": "#a08880",
+        "shade": "#ef8a7a",
+        "lamp": "#ffb08a"
       },
-      "brightest": "#65312f"
+      "brightest": "#492f28"
     },
     {
       "key": "quiet-night",
@@ -131,14 +143,18 @@
         "four": "#97948c",
         "five": "#8d8a83",
         "six": "#85827b",
-        "soft-one": "#2f2e2b",
-        "soft-two": "#312f2c",
-        "soft-three": "#32312e",
-        "soft-four": "#312f2c",
-        "soft-five": "#2f2e2b",
-        "soft-six": "#2e2c2a"
+        "floor": "#262523",
+        "skirting": "#32312e",
+        "wood": "#55524c",
+        "blanket": "#6a6760",
+        "cat": "#858079",
+        "leaf": "#545a4c",
+        "thing": "#5e5c58",
+        "dim": "#6e6c66",
+        "shade": "#c9c4b8",
+        "lamp": "#e8dcc0"
       },
-      "brightest": "#32312e"
+      "brightest": "#423f38"
     },
     {
       "key": "gold-day",
@@ -166,18 +182,22 @@
         "four": "#e8c35c",
         "five": "#d4a83a",
         "six": "#b8892b",
-        "soft-one": "#d2c096",
-        "soft-two": "#dfcb9c",
-        "soft-three": "#e7d3a0",
-        "soft-four": "#ecdbaa",
-        "soft-five": "#e7d3a0",
-        "soft-six": "#dfcb9c"
+        "floor": "#dccfa8",
+        "skirting": "#c8b88c",
+        "wood": "#b8956a",
+        "blanket": "#d9b860",
+        "cat": "#b8aa98",
+        "leaf": "#7fa060",
+        "thing": "#a8a296",
+        "dim": "#f2ece0",
+        "shade": "#f5eeda",
+        "lamp": "#eee4c8"
       },
-      "brightest": "#d2c096"
+      "brightest": "#dccfa8"
     },
     {
       "key": "rainbow-day",
-      "name": "Rainbow infinity, day",
+      "name": "Rainbow spectrum, day",
       "mode": "light",
       "colours": {
         "text": "#17161c",
@@ -201,14 +221,18 @@
         "four": "#5fb56e",
         "five": "#5596d6",
         "six": "#9a6bc9",
-        "soft-one": "#dfb6b2",
-        "soft-two": "#e4cab0",
-        "soft-three": "#e3dbb4",
-        "soft-four": "#bbd3bb",
-        "soft-five": "#b8cada",
-        "soft-six": "#ccbdd6"
+        "floor": "#cfccc6",
+        "skirting": "#bcb9b2",
+        "wood": "#a89484",
+        "blanket": "#b8a8d8",
+        "cat": "#b0aca6",
+        "leaf": "#7ea07a",
+        "thing": "#a6a5a8",
+        "dim": "#f0eeea",
+        "shade": "#eeece9",
+        "lamp": "#e2e0dc"
       },
-      "brightest": "#dfb6b2"
+      "brightest": "#cfccc6"
     },
     {
       "key": "red-day",
@@ -236,14 +260,18 @@
         "four": "#df6560",
         "five": "#cf3d40",
         "six": "#b3282d",
-        "soft-one": "#d7afae",
-        "soft-two": "#e0b2b0",
-        "soft-three": "#e7b7b5",
-        "soft-four": "#eac0bd",
-        "soft-five": "#e7b7b5",
-        "soft-six": "#e0b2b0"
+        "floor": "#dcc6c2",
+        "skirting": "#c9aeaa",
+        "wood": "#b48a80",
+        "blanket": "#d98a86",
+        "cat": "#b8aaa4",
+        "leaf": "#7fa060",
+        "thing": "#aa9e9c",
+        "dim": "#f2e8e6",
+        "shade": "#f5eae8",
+        "lamp": "#eeddda"
       },
-      "brightest": "#d7afae"
+      "brightest": "#dcc6c2"
     },
     {
       "key": "quiet-day",
@@ -271,14 +299,18 @@
         "four": "#97948c",
         "five": "#8d8a83",
         "six": "#85827b",
-        "soft-one": "#cbc8c3",
-        "soft-two": "#cdcbc5",
-        "soft-three": "#cfcdc7",
-        "soft-four": "#cdcbc5",
-        "soft-five": "#cbc8c3",
-        "soft-six": "#c9c7c1"
+        "floor": "#cbc9c3",
+        "skirting": "#b9b6b0",
+        "wood": "#a8a49c",
+        "blanket": "#bdb9b0",
+        "cat": "#aaa69f",
+        "leaf": "#a0a898",
+        "thing": "#a6a39d",
+        "dim": "#d8d6d0",
+        "shade": "#e7e5e1",
+        "lamp": "#dcdad5"
       },
-      "brightest": "#c9c7c1"
+      "brightest": "#cbc9c3"
     }
   ]
 }

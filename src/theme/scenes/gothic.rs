@@ -7,8 +7,10 @@
 //! bold. A page asking for 400 gets the 500 face (the browser's own rule).
 //!
 //! Every edge is torn cloth (#260, #267): the `gothic-2` strips, drawn by
-//! `scripts/gothic_cloth.py`. The bats' wingbeat is `scripts/gothic_bats.py`,
-//! and the moon and its phases `scripts/gothic_moon.py`.
+//! `scripts/gothic_cloth.py`. The backdrop (0.0.3) is X's own painting of a
+//! moonlit woodland, with fog and eyes drawn by `scripts/gothic_woods.py`;
+//! the bats' wingbeat is `scripts/gothic_bats.py`, and the moon's phases
+//! `scripts/gothic_moon.py`.
 
 use crate::theme::scene::{Scene, SceneFont};
 
@@ -44,30 +46,6 @@ pub const SCENE: Scene = Scene {
     css: include_str!("../../../themes/gothic/scene.css"),
     art: &[
         (
-            "gothic-1-far.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-far.svg"),
-        ),
-        (
-            "gothic-1-windows.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-windows.svg"),
-        ),
-        (
-            "gothic-1-near.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-near.svg"),
-        ),
-        (
-            "gothic-1-branch.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-branch.svg"),
-        ),
-        (
-            "gothic-1-rose-panes.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-rose-panes.svg"),
-        ),
-        (
-            "gothic-1-rose-lead.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-1-rose-lead.svg"),
-        ),
-        (
             "gothic-1-crest.svg",
             include_bytes!("../../../themes/gothic/art/gothic-1-crest.svg"),
         ),
@@ -80,10 +58,6 @@ pub const SCENE: Scene = Scene {
             include_bytes!("../../../themes/gothic/art/gothic-2-hem.svg"),
         ),
         (
-            "gothic-2-top.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-top.svg"),
-        ),
-        (
             "gothic-2-left.svg",
             include_bytes!("../../../themes/gothic/art/gothic-2-left.svg"),
         ),
@@ -92,12 +66,12 @@ pub const SCENE: Scene = Scene {
             include_bytes!("../../../themes/gothic/art/gothic-2-right.svg"),
         ),
         (
-            "gothic-2-gap-hem.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-gap-hem.svg"),
+            "gothic-2-top.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-top.svg"),
         ),
         (
-            "gothic-2-gap-top.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-gap-top.svg"),
+            "gothic-2-gap-hem.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-gap-hem.svg"),
         ),
         (
             "gothic-2-gap-left.svg",
@@ -108,12 +82,12 @@ pub const SCENE: Scene = Scene {
             include_bytes!("../../../themes/gothic/art/gothic-2-gap-right.svg"),
         ),
         (
-            "gothic-2-nick-foot.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-nick-foot.svg"),
+            "gothic-2-gap-top.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-gap-top.svg"),
         ),
         (
-            "gothic-2-nick-top.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-nick-top.svg"),
+            "gothic-2-nick-foot.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-nick-foot.svg"),
         ),
         (
             "gothic-2-nick-left.svg",
@@ -124,8 +98,40 @@ pub const SCENE: Scene = Scene {
             include_bytes!("../../../themes/gothic/art/gothic-2-nick-right.svg"),
         ),
         (
+            "gothic-2-nick-top.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-nick-top.svg"),
+        ),
+        (
+            "gothic-4-phases.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-4-phases.svg"),
+        ),
+        (
+            "gothic-5-woods.webp",
+            include_bytes!("../../../themes/gothic/art/gothic-5-woods.webp"),
+        ),
+        (
+            "gothic-5-fog-a.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-5-fog-a.svg"),
+        ),
+        (
+            "gothic-5-fog-b.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-5-fog-b.svg"),
+        ),
+        (
+            "gothic-5-fog-c.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-5-fog-c.svg"),
+        ),
+        (
+            "gothic-5-eyes.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-5-eyes.svg"),
+        ),
+        (
             "gothic-2-bat.svg",
             include_bytes!("../../../themes/gothic/art/gothic-2-bat.svg"),
+        ),
+        (
+            "gothic-2-hanging.svg",
+            include_bytes!("../../../themes/gothic/art/gothic-2-hanging.svg"),
         ),
         (
             "gothic-3-colony-a.svg",
@@ -134,22 +140,6 @@ pub const SCENE: Scene = Scene {
         (
             "gothic-3-colony-b.svg",
             include_bytes!("../../../themes/gothic/art/gothic-3-colony-b.svg"),
-        ),
-        (
-            "gothic-2-hanging.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-hanging.svg"),
-        ),
-        (
-            "gothic-2-roost.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-2-roost.svg"),
-        ),
-        (
-            "gothic-4-moon.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-4-moon.svg"),
-        ),
-        (
-            "gothic-4-phases.svg",
-            include_bytes!("../../../themes/gothic/art/gothic-4-phases.svg"),
         ),
     ],
     fonts: FONTS,

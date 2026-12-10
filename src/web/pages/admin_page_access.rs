@@ -365,6 +365,7 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
                 home_only: app.home_only,
                 api_key: ApiKeyChange::Keep,
                 key_in_address: app.key_in_address,
+                home_screen_icons: app.home_screen_icons,
             };
             match state
                 .apps()

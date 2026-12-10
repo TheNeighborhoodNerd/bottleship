@@ -213,7 +213,7 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
   inset-inline: 0;
   inset-block-end: calc(56 * var(--pride-u));
   block-size: calc(170 * var(--pride-u));
-  background: url(/static/scenes/pride-1-town.svg) 0 100% / auto 100% repeat-x;
+  background: url(/static/scenes/pride-2-town.svg) 0 100% / auto 100% repeat-x;
 }
 /* The float's deck (in the set's colours) and the marchers, moving along
    together. */
@@ -234,11 +234,11 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
 .scene-8::before,
 .scene-8::after {
   inset: 0;
-  background: url(/static/scenes/pride-1-parade-a.svg) 0 0 / calc(1440 * var(--pride-u)) 100% repeat-x;
+  background: url(/static/scenes/pride-2-parade-a.svg) 0 0 / calc(1440 * var(--pride-u)) 100% repeat-x;
   animation: pride-pose-a 0.9s steps(2, jump-none) infinite;
 }
 .scene-8::after {
-  background-image: url(/static/scenes/pride-1-parade-b.svg);
+  background-image: url(/static/scenes/pride-2-parade-b.svg);
   opacity: 0;
   animation-name: pride-pose-b;
 }
@@ -399,12 +399,12 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
     inline-size: calc(220 * var(--pride-u));
     block-size: calc(170 * var(--pride-u));
     margin-block-end: calc(-62 * var(--pride-u));
-    background: url(/static/scenes/pride-1-dj-a.svg) 0 0 / 100% 100% no-repeat;
+    background: url(/static/scenes/pride-2-dj.svg) 0 0 / 100% 100% no-repeat;
     z-index: -1;
     animation: pride-pose-a 0.8s steps(2, jump-none) infinite;
   }
   & .scene-6::after {
-    background-image: url(/static/scenes/pride-1-dj-b.svg);
+    background-image: url(/static/scenes/pride-2-dj.svg);
     opacity: 0;
     animation-name: pride-pose-b;
   }
@@ -415,7 +415,7 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
     content: "";
     position: absolute;
     inset: 0;
-    background: url(/static/scenes/pride-1-crowd-a.svg) 0 0 / calc(1440 * var(--pride-u)) 100% repeat-x;
+    background: url(/static/scenes/pride-2-crowd-a.svg) 0 0 / calc(1440 * var(--pride-u)) 100% repeat-x;
     animation: pride-pose-a 0.95s steps(2, jump-none) infinite;
   }
   & .scene-7::before, & .scene-7::after {
@@ -425,17 +425,26 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
     animation-duration: 1.1s;
   }
   & .scene-7::after, & .scene-8::after {
-    background-image: url(/static/scenes/pride-1-crowd-b.svg);
+    background-image: url(/static/scenes/pride-2-crowd-b.svg);
     opacity: 0;
     animation-name: pride-pose-b;
   }
   & .scene-8 { inset-block-end: calc(-10 * var(--pride-u)); block-size: calc(200 * var(--pride-u)); }
+  /* The dancers and the DJ are silhouettes (Merlin2525's "Disco Dancer"
+     set, OpenClipart, public domain; scripts/pride_openclipart.py), the
+     front row and the DJ lit from behind by the set's colours. */
+  & .scene-8::before, & .scene-8::after, & .scene-6::before, & .scene-6::after {
+    filter: drop-shadow(0 0 2px var(--scene-five)) drop-shadow(0 -3px 8px color-mix(in srgb, var(--scene-two) 70%, transparent));
+  }
   & .scene-8::before, & .scene-8::after {
     filter: drop-shadow(0 0 5px color-mix(in srgb, var(--scene-five) 80%, transparent)) drop-shadow(0 0 2px var(--scene-one)) brightness(0.92);
   }
 }
 
 /* ------------------------------------------------------------ the page */
+/* Bungee is a third wider than the other themes' fonts: app names on cards
+   are set smaller, so a long one fits. */
+:root { --app-name-scale: 0.85; }
 @media not all and (prefers-contrast: more) {
   /* The top bar: a dark bar over a rainbow strip, the name in Bungee
      with rainbow shadows. */
@@ -492,7 +501,15 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
     padding-inline-start: 1.75rem;
     box-shadow: inset 0.5rem 0 0 var(--scene-one), inset 0.875rem 0 0 var(--scene-three), inset 1.25rem 0 0 var(--scene-five), 0 4px 0 var(--scene-edge);
   }
-  html:not(.a11y-contrast).is-folded .sidebar a[aria-current] { padding-inline-start: 0; }
+  /* Folded to icons (#478: the stripes covered the icon, and this rule
+     looked for the fold on <html>; it is on <body>, and Settings folds
+     too): the stripes run along the bottom instead. */
+  @media (min-width: 48.0001rem) {
+    html:not(.a11y-contrast) body:is(.is-folded, .in-settings) .sidebar a[aria-current] {
+      padding-inline-start: 0;
+      box-shadow: inset 0 -4px 0 var(--scene-one), inset 0 -8px 0 var(--scene-three), inset 0 -12px 0 var(--scene-five), 0 4px 0 var(--scene-edge);
+    }
+  }
 
   /* Home: the welcome card, glossy white with stacked rainbow shadows and
      a sticker. */

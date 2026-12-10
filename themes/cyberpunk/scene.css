@@ -116,6 +116,9 @@
 /* ---- Words: Michroma for the name and headings, mono for labels ---- */
 body { background: var(--background); }
 :root :is(h1, h2, .site-name) { font-weight: 400; letter-spacing: 0.02em; }
+/* Michroma is a third wider than the other themes' fonts: app names on cards
+   are set smaller, so a long one fits. */
+:root { --app-name-scale: 0.85; }
 :root h1 { line-height: 1.25; }
 :root .site-name { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.08em; }
 /* Bottleship's own name is the wordmark in Pirata One, which can't be read at

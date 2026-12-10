@@ -201,7 +201,8 @@ mod tests {
     #[test]
     fn dark_palettes_are_told_apart_and_buttons_get_readable_words() {
         assert!(!is_dark(&builtin::get("paper").unwrap().light));
-        assert!(is_dark(&builtin::standard().light));
+        assert!(is_dark(builtin::standard().dark.as_ref().unwrap()));
+        assert!(!is_dark(&builtin::standard().light));
         assert!(is_dark(&builtin::get("midnight").unwrap().light));
         assert_eq!(words_on("#ffff00"), "#000000");
         assert_eq!(words_on("#1a1a8c"), "#ffffff");

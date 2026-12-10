@@ -284,8 +284,7 @@ async fn draw(
     page(&ui, Text::UptimeTitle, false, main)
 }
 
-/// Settings → Uptime's TCP and DNS checks (step 49e): the list, and a form
-/// to add one.
+/// Status's TCP, DNS and ping checks (step 49e): the form to add one.
 /// A TCP check filled in from the network page's "Add an uptime check"
 /// (#74): an address, a port and a name, each checked; anything else is left
 /// empty. Saving checks everything again.
@@ -334,10 +333,12 @@ fn port_check_form(ui: &Ui, prefill: &CheckPrefill, kind: &str) -> Markup {
                         p.hint #check-host-hint { (ui.t(Text::PortCheckHostHint)) }
                         input.text-input type="text" #check-host name="host" required maxlength="253" aria-describedby="check-host-hint" value=(prefill.host);
                     }
+                    @if kind != "ping" {
                     div.field {
                         label.label for="check-port" { (ui.t(Text::PortCheckPortLabel)) }
                         p.hint #check-port-hint { (ui.t(Text::PortCheckPortHint)) }
                         input.text-input type="text" #check-port name="port" inputmode="numeric" pattern="[0-9]{0,5}" maxlength="5" aria-describedby="check-port-hint" value=(prefill.port);
+                    }
                     }
                     @if kind == "dns" {
                     div.field {
@@ -531,6 +532,7 @@ enum CheckKind {
     Web,
     Port,
     NameServer,
+    Ping,
 }
 
 impl CheckKind {
@@ -539,6 +541,7 @@ impl CheckKind {
             CheckKind::Web => Text::UptimeKindWeb,
             CheckKind::Port => Text::UptimeKindPort,
             CheckKind::NameServer => Text::UptimeKindDns,
+            CheckKind::Ping => Text::UptimeKindPing,
         }
     }
 }
@@ -548,6 +551,7 @@ fn kind_of(monitor: &Monitor) -> CheckKind {
         None => CheckKind::Web,
         Some(uptime::probes::Probe::Tcp { .. }) => CheckKind::Port,
         Some(uptime::probes::Probe::Dns { .. }) => CheckKind::NameServer,
+        Some(uptime::probes::Probe::Ping { .. }) => CheckKind::Ping,
     }
 }
 
@@ -558,12 +562,13 @@ struct Filter {
     show: &'static str,
 }
 
-const SHOWS: [(&str, Text); 5] = [
+const SHOWS: [(&str, Text); 6] = [
     ("all", Text::UptimeShowAll),
     ("down", Text::UptimeShowDown),
     ("web", Text::UptimeKindWeb),
     ("port", Text::UptimeKindPort),
     ("dns", Text::UptimeKindDns),
+    ("ping", Text::UptimeKindPing),
 ];
 
 impl Filter {
@@ -592,6 +597,7 @@ impl Filter {
             "web" => kind == CheckKind::Web,
             "port" => kind == CheckKind::Port,
             "dns" => kind == CheckKind::NameServer,
+            "ping" => kind == CheckKind::Ping,
             _ => true,
         };
         shown
@@ -728,6 +734,7 @@ pub async fn new_page(_who: AdminSession, context: Context) -> Response {
         ("web", Text::UptimeNewWeb, Text::UptimeNewWebHint),
         ("tcp", Text::UptimeNewPort, Text::UptimeNewPortHint),
         ("dns", Text::UptimeNewDns, Text::UptimeNewDnsHint),
+        ("ping", Text::UptimeNewPing, Text::UptimeNewPingHint),
         (
             "heartbeat",
             Text::UptimeNewHeartbeat,
@@ -753,6 +760,7 @@ pub async fn new_page(_who: AdminSession, context: Context) -> Response {
                 }
             }
         }
+        p { a href=(crate::web::pages::common::ADMIN_UPTIME_IMPORT) { (ui.t(Text::KumaImportLink)) } }
         @match kind {
             "web" => {
                 (crate::web::ui::section(&ui, "new-check", Text::UptimeNewWeb, None, html! {
@@ -766,6 +774,14 @@ pub async fn new_page(_who: AdminSession, context: Context) -> Response {
             "tcp" | "dns" => {
                 (crate::web::ui::section(&ui, "new-check", if kind == "tcp" { Text::UptimeNewPort } else { Text::UptimeNewDns }, None,
                     port_check_form(&ui, &CheckPrefill::from_query(&context.query), kind)))
+            }
+            "ping" => {
+                (crate::web::ui::section(&ui, "new-check", Text::UptimeNewPing, None, html! {
+                    @if !uptime::probes::ping_allowed() {
+                        (notice(&ui, NoticeKind::Important, Text::PingNotAllowed))
+                    }
+                    (port_check_form(&ui, &CheckPrefill::from_query(&context.query), kind))
+                }))
             }
             "heartbeat" => {
                 (crate::web::ui::section(&ui, "new-check", Text::UptimeNewHeartbeat, Some(html! { (ui.t(Text::HeartbeatsIntro)) }), heartbeat_form(&ui)))
@@ -1214,17 +1230,18 @@ pub async fn remove_heartbeat(who: TwoStepAdminSession, posted: Posted) -> Respo
     }
 }
 
-/// `POST /admin/uptime/checks/add` (two-step, logged): a TCP or DNS check.
+/// `POST /admin/uptime/checks/add` (two-step, logged): a TCP, DNS or ping
+/// check.
 pub async fn add_port_check(who: TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
-    // Refused: back to the form that was used (TCP or DNS).
+    let kind = uptime::probes::Kind::from_key(answer(&answers, "kind"))
+        .unwrap_or(uptime::probes::Kind::Tcp);
+    // Refused: back to the form that was used.
     let refused = [
         ADMIN_UPTIME_NEW,
-        if answer(&answers, "kind") == "dns" {
-            "?kind=dns&notice=check-refused"
-        } else {
-            "?kind=tcp&notice=check-refused"
-        },
+        "?kind=",
+        kind.key(),
+        "&notice=check-refused",
     ]
     .concat();
     let name = answer(&answers, "name").trim().to_string();
@@ -1237,9 +1254,17 @@ pub async fn add_port_check(who: TwoStepAdminSession, posted: Posted) -> Respons
         port_text.parse::<u16>().ok().map(Some)
     };
     let lookup =
-        (answer(&answers, "kind") == "dns").then(|| answer(&answers, "lookup").to_string());
+        (kind == uptime::probes::Kind::Dns).then(|| answer(&answers, "lookup").to_string());
     let Some(port) = port else {
         return redirect(&refused);
+    };
+    // A ping check that could never pass isn't added (the form says why).
+    if kind == uptime::probes::Kind::Ping && !uptime::probes::ping_allowed() {
+        return redirect(&refused);
+    }
+    let probe = match uptime::probes::probe_from(kind, &host, port, lookup.as_deref()) {
+        Ok(probe) => probe,
+        Err(_) => return redirect(&refused),
     };
     let admin = who.as_admin();
     let (from, at) = (context.from, now());
@@ -1248,8 +1273,7 @@ pub async fn add_port_check(who: TwoStepAdminSession, posted: Posted) -> Respons
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
-            let added =
-                uptime::probes::add(&transaction, &name, &host, port, lookup.as_deref(), at)?;
+            let added = uptime::probes::save(&transaction, &name, probe, at)?;
             if let Ok(probe) = &added {
                 let entry = uptime::probes::log_entry(&name, probe);
                 record_admin_change(

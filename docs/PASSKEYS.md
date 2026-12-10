@@ -64,7 +64,10 @@ Bottleship is online again: give it a password first.
 
 ## Safety notes
 
-- Wrong passkeys count against the same guessing limits as wrong passwords.
+- Wrong passkeys count against the address's guessing limit (5 in 15 minutes), like wrong passwords.
+  They never count against the account, and wrong passwords or codes for an account never stop its
+  passkeys: a stranger who knows a username can't lock its owner out of a passkey sign-in. See
+  [Advanced server settings](HARDENING.md).
 - Signing in with a passkey for a username that doesn't exist (or has no passkeys) looks the same
   as one that does, so the sign-in page doesn't reveal which accounts exist or have passkeys.
 - Adding, removing and refused passkeys are in Settings → Activity.

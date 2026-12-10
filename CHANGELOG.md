@@ -1,5 +1,72 @@
 # Changes
 
+## 0.0.3 (2026-12-09)
+
+### Security
+
+From a security review of 0.0.2 (2026-12-08). **Start 0.0.3 with a fresh data folder**: there is no
+upgrade from 0.0.2 data for this release. If you ever forwarded port 8585 on your router, close it
+first.
+
+- **A setup code for new installs.** A fresh Bottleship prints a one-time code in its log, and the
+  setup page and the first-run restore ask for it, so nobody who can reach the port can claim the
+  Admin account. Lost it? `bottleship setup-code`.
+- **Never forward port 8585.** A warning on the setup page, in the log and in the install, quadlet
+  and FAQ pages, and a notice on the overview when every visitor seems to come from the container's
+  gateway address (the Podman 4 default), with the fix (`Network=pasta`, or Podman 5).
+- **Nobody can lock an admin out of signing in** (#498). Admins with two-factor are no longer
+  stopped by someone else's wrong passwords; passkeys and sign-ins from home skip the account's
+  limit. Wrong two-factor codes have their own count: two free, then a wait that doubles with each
+  miss, up to an hour, and the third miss emails the owner that their password may be known. A new
+  **Strict account limits** switch (Settings → Proxy, Home network tab) makes home count like
+  anywhere else, for setups where "home" can't be trusted. On the server, `bottleship unblock` and
+  `reset-password` always get an admin back in.
+- **Home-screen icons are stricter** (#499): a file named like an icon (`icon-final.png`) no longer
+  opens without sign-in, and each app has a switch to turn the icon exception off.
+- **serde_json 1.0.157** for three known flaws (#490), in Bottleship and Ghostship.
+
+### What's new
+
+- **Ping checks** on Status, beside TCP and DNS: **Add a check → A machine (ping)**, for a switch, a
+  printer or a camera with nothing else to ask. It is up when the machine answers a ping. Bottleship
+  uses Linux's ping socket for programs that aren't root, so the container needs no extra rights.
+  Docker allows it as it is. **Podman needs one new line** in `bottleship.container`:
+  `Sysctl="net.ipv4.ping_group_range=65532 65532"` (in the install guide now). Ubuntu 24.04 also
+  needs a one-time setting on the computer itself (in the uptime guide). Where pings aren't
+  allowed, the form says so.
+- **The Uptime Kuma import brings ping checks over** as ping checks, instead of leaving them out.
+- **What's new after an update** (#491). The first time each person opens Bottleship after an
+  update, a short "What's new in version 0.0.3" window says what changed; **Got it** (or Esc) closes
+  it until the next version. Admins and Co-Admins also see a **For admins** part. Someone who
+  skipped versions sees up to three at once. **What's new** in the account menu shows every
+  version's notes. It can be switched off for everyone in Settings → General, and by each person on
+  their account page. Never shown on the sign-in, invite or setup pages, or on hosted sites. Without
+  scripts it is a box at the top of the page.
+
+### Themes
+
+- **Default has a light side again** (#478): light grey, never white, for anyone who picks light or
+  whose device is set to light. Dark stays as it was. App and menu colours are made darker on the
+  grey where they need it, and Default gets the light/dark button like other two-sided themes.
+- **Pirate, redone** (#478): a black-sailed ship under the moon, its flag and skulls, pages on an old
+  sea chart, and a Captain's cabin colour set with the cabin's plank wall instead of open sea.
+- **Gothic is a moonlit woodland**, painted for Bottleship: fog rolls along the ground, eyes
+  open in the dark now and then, bats hanging in the branches fly a loop and come back when the
+  pointer comes near, and a colony and a lone bat cross the sky. The moon shows tonight's real
+  phase on the painted moon, and a faint veil behind the page keeps words readable. Each colour set
+  turns the painting to its own colour. The castles, rose window and crow are gone.
+- **Rainbow Vomit** (#478): new butterflies, in clouds at different depths, a new mirror ball, and a
+  unicorn in the corner: poke it (or use the keyboard) and it turns queasy; poke it again and it throws
+  up a rainbow in the colour set's colours. It never covers the page.
+- **Punk** (#478): a flyer wall with circle-As sprayed, stencilled and stuck on, torn flyers, and page
+  headings cut out like ransom notes (screen readers still read plain words).
+- **Pride** (#478): dancers, a DJ, a march and a town.
+- **Autistic Pride, redrawn** (#478): a cosy, quiet room under a neon infinity sign. Only the lamp's
+  glow moves, slowly, and not at all with less motion.
+- **App names fit their cards** in every theme.
+- Gothic's woodland and Rainbow Vomit's unicorn were made by the project's owner. The other new
+  pictures are public domain art. All are credited in `THIRD-PARTY-NOTICES.md`.
+
 ## 0.0.2 (2026-12-06)
 
 The next alpha. Its theme is Ghostship at parity with Beszel and Scrutiny, together with the import

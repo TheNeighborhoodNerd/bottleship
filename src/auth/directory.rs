@@ -780,8 +780,27 @@ impl Auth {
         older_than: Option<i64>,
         limit: usize,
     ) -> Result<Vec<ActivityEntry>, AuthError> {
-        self.read(move |db, _| Ok(activity::read(db, older_than, limit)?))
+        self.read(move |db, _| Ok(activity::read(db, older_than, limit, None)?))
             .await
+    }
+
+    /// Only the failed second-step events (wrong codes, refused passkeys, a
+    /// reached code limit): what the activity page's filter shows (#498).
+    pub async fn activity_failed_second_step(
+        &self,
+        _who: &AdminSession,
+        older_than: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<ActivityEntry>, AuthError> {
+        self.read(move |db, _| {
+            Ok(activity::read(
+                db,
+                older_than,
+                limit,
+                Some(&activity::FAILED_SECOND_STEP),
+            )?)
+        })
+        .await
     }
 
     /// Writes an entry for a change an admin made outside the database's
@@ -928,6 +947,7 @@ pub(super) fn remove_account(db: &Connection, account: AccountId) -> rusqlite::R
     // Its wrong tries go too: the number can be given to the next new
     // account, which would otherwise start out locked.
     limits::clear(db, &limits::account_subject(account.get()))?;
+    limits::clear(db, &limits::code_subject(account.get()))?;
     Ok(())
 }
 

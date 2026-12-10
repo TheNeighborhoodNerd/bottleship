@@ -15,6 +15,7 @@
 
 pub mod health;
 pub mod heartbeats;
+pub mod kuma;
 pub mod probes;
 pub mod timing;
 

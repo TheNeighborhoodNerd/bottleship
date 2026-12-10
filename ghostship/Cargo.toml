@@ -1,13 +1,13 @@
 [package]
 name = "ghostship"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "Ghostship, the Bottleship agent: one per machine, no open port, signed requests only (step 44)."
 
 [dependencies]
-ghostship-proto = { version = "=0.0.2", path = "proto" }
+ghostship-proto = { version = "=0.0.3", path = "proto" }
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # The outgoing WebSocket to Bottleship (the same version axum uses there). TLS through rustls
 # with the system's certificate authorities, for a Bottleship behind Caddy's https.
@@ -25,8 +25,8 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 # The Docker (and Podman, through its Docker-compatible API) client: the mature one. Only the
 # Unix socket is used. Step 44a lists containers; later parts add the allowed actions.
 bollard = { version = "=0.21.1", default-features = false, features = ["pipe"] }
-serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 qrcodegen = { version = "=1.8.0", default-features = false }
 # Reading Docker's and Podman's log times (RFC 3339, any offset). Already in the tree
 # (Bottleship uses it); no time-zone data needed here (step 44c).

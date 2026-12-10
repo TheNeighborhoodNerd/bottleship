@@ -18,9 +18,9 @@ use rusqlite::{Connection, OptionalExtension};
 use super::activity::{self, Event, Record};
 use super::limits::{self, address_subject};
 use super::service::{
-    Auth, AuthError, LoginOutcome, account_by_id, address_wait, check_username, either_wait,
-    end_all_sessions, insert_account, name_subject, name_taken, read_exposure, store_pending,
-    store_session, username_key,
+    Auth, AuthError, LoginOutcome, account_by_id, address_wait, check_username, end_all_sessions,
+    insert_account, name_subject, name_taken, read_exposure, store_pending, store_session,
+    username_key,
 };
 use super::{AccountId, AfterPassword, PasswordChecked, Role, directory::Rank};
 use crate::jellyfin::{self, Jellyfin, JellyfinError};
@@ -327,7 +327,10 @@ pub(super) fn sign_in_account(
     from: IpAddr,
     now: i64,
 ) -> Result<LoginOutcome, AuthError> {
-    if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+    // Only the address's wait (#498): a service vouched for this person, so
+    // there is no password to guess, and wrong passwords typed at the
+    // account by strangers must not keep them out.
+    if let Some(wait_seconds) = address_wait(db, from, now)? {
         return Ok(LoginOutcome::TooManyTries { wait_seconds });
     }
     let Some(account) = account_by_id(db, id)? else {
@@ -719,4 +722,97 @@ impl Auth {
 fn plex_db(error: &PlexError) -> AuthError {
     plex::log_failure(error);
     AuthError::Interrupted
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use super::*;
+    use crate::auth::Session;
+
+    fn db(online: bool) -> Connection {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        if online {
+            db.execute_batch(
+                "INSERT OR REPLACE INTO settings (key, value)
+                 VALUES ('exposure', 'online'), ('caddy_domain', 'example.test');",
+            )
+            .unwrap();
+        }
+        db
+    }
+
+    /// An admin (id 1) with a code app and/or a passkey.
+    fn admin(db: &Connection, code_app: bool, passkey: bool) {
+        db.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at)
+             VALUES (1, 'Sam', 'sam', '!from-plex', 'admin', 1)",
+        )
+        .unwrap();
+        if code_app {
+            db.execute_batch(
+                "INSERT INTO second_steps
+                     (account_id, secret_sealed, confirmed_at, last_used_step, created_at)
+                 VALUES (1, x'00', 1, 0, 1)",
+            )
+            .unwrap();
+        }
+        if passkey {
+            db.execute_batch(
+                "INSERT INTO passkeys
+                     (account_id, name, credential_id, credential, domain, user_handle, added_at)
+                 VALUES (1, 'key', 'c1', '{}', 'example.test',
+                         '123e4567-e89b-12d3-a456-426614174000', 1)",
+            )
+            .unwrap();
+        }
+    }
+
+    fn sign_in(db: &Connection) -> LoginOutcome {
+        let from: IpAddr = "192.168.1.20".parse().unwrap();
+        sign_in_account(db, AccountId::new(1), from, 1_000).unwrap()
+    }
+
+    /// Plex, Jellyfin and other logins (OIDC) all end in `sign_in_account`
+    /// (#498, hardening row 3): an admin a service vouches for is asked for
+    /// the second step, never given a two-step session without it.
+    #[test]
+    fn an_admin_a_service_vouches_for_is_asked_for_the_second_step() {
+        // With a code app, at home or online: the code step.
+        for online in [false, true] {
+            let db = db(online);
+            admin(&db, true, false);
+            assert!(
+                matches!(sign_in(&db), LoginOutcome::CodeNeeded { .. }),
+                "online {online}"
+            );
+        }
+        // Online without any second step: must set one up first.
+        let online = db(true);
+        admin(&online, false, false);
+        assert!(matches!(sign_in(&online), LoginOutcome::SetUpNeeded { .. }));
+        // Online with only a passkey: the passkey.
+        let online = db(true);
+        admin(&online, false, true);
+        assert_eq!(sign_in(&online), LoginOutcome::PasskeyNeeded);
+        // At home without any: an ordinary admin session, never a two-step one.
+        let home = db(false);
+        admin(&home, false, false);
+        let LoginOutcome::LoggedIn(done) = sign_in(&home) else {
+            panic!("expected a sign-in");
+        };
+        assert!(!matches!(done.session, Session::TwoStepAdmin(_)));
+    }
+
+    /// The three kinds really do share that one door.
+    #[test]
+    fn plex_jellyfin_and_other_logins_share_the_one_second_step_door() {
+        let external = include_str!("external.rs");
+        let links = include_str!("links.rs");
+        // Plex and Jellyfin: `link_or_sign_in` ends in it. Other logins: links.rs.
+        assert!(external.contains("Linked::Login(sign_in_account(db, id, from, now)?)"));
+        assert!(links.contains("ProviderLogin::Login(sign_in_account(db, id, from, now)?)"));
+    }
 }

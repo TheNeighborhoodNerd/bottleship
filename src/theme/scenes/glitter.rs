@@ -39,17 +39,20 @@ macro_rules! art {
 }
 
 pub const ART: &[(&str, &[u8])] = &[
-    art!("glitter-1-ball.svg"),
     art!("glitter-1-flash-a.svg"),
     art!("glitter-1-flash-b.svg"),
     art!("glitter-1-flash-c.svg"),
-    art!("glitter-1-wing-1.svg"),
-    art!("glitter-1-wing-2.svg"),
-    art!("glitter-1-wing-3.svg"),
-    art!("glitter-1-body.svg"),
     art!("glitter-1-sparkle.svg"),
     art!("glitter-1-specks.svg"),
+    art!("glitter-3-ball.svg"),
+    art!("glitter-3-wing.svg"),
+    art!("glitter-3-swarm-a.svg"),
+    art!("glitter-3-swarm-b.svg"),
+    art!("glitter-3-swarm-c.svg"),
+    art!("glitter-3-swarm-d.svg"),
     art!("glitter-1-noise.svg"),
+    // The unicorn's frames, one WebP sheet (#478): see the scene's CSS.
+    art!("glitter-3-unicorn.webp"),
 ];
 
 pub const SCENE: Scene = Scene {
