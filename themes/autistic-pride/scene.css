@@ -1,11 +1,27 @@
-/* Autistic Pride scene (#257): one large infinity sign, still, behind the
-   page. The infinity sign, in gold (Au) or the rainbow, and red are symbols
+/* Autistic Pride scene (#257; redrawn for #478: "complete revamp, all
+   new stuff"): a cosy, quiet room at night. A cat asleep on a weighted
+   blanket, a monstera and a pothos, a desk with noise-cancelling
+   headphones and a lamp, shelves of special interests (books, rocks and
+   crystals, a model rocket, a dinosaur, a model train, marbles), a rug
+   woven as a colour wheel (the spectrum as a wheel, the way autistic
+   people describe it, not a line from "mild" to "severe"), and the
+   infinity sign as a neon sign on the wall.
+
+   The infinity sign, in gold (Au), the rainbow or red, is the symbol
    autistic people chose for themselves. Decided by Claude, 2026-11-25,
-   because the owner asked for it: only symbols that come from the autistic community
-   go in this theme, in its art, its colours and its words.
-   Calm on purpose: nothing moves for anyone, there is one shape and no
-   pattern, and the colours behind words are mixed into the page colour
-   (`--scene-soft-*`, checked for contrast). */
+   because the owner asked for it: only symbols that come from the autistic
+   community go in this theme. Never puzzle pieces; never blue on its own.
+
+   Calm on purpose: the only thing that moves is the lamp's glow, slowly
+   (seven seconds each way), and with less motion it stands still too.
+   By day the lamp is off. Boxes keep a solid ground, so words never sit
+   on the art.
+
+   The room is one strip along the foot of the window, 1600 x 500, in
+   layers that share it (themes/autistic-pride/art/autistic-2-*.svg, drawn
+   by scripts/autistic_room.py). Each layer is greys, multiplied by one of
+   the set's colours and cut to its own shape. On a phone the strip is
+   wider than the screen and shows its right end: the desk and shelves. */
 
 /* The art fills the part of the window beside the menu and under the bar. */
 body { --calm-side: 0px; }
@@ -18,16 +34,81 @@ body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: var(--rail-w); }
 .scene {
   position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
   background: var(--background);
+  --room-w: calc(100vw - var(--calm-side));
 }
+@media (max-width: 48rem) { .scene { --room-w: 250vw; } }
+.scene > i { position: absolute; display: block; pointer-events: none; }
+.scene > i::before, .scene > i::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+
+/* The strip and its layers. */
+.scene :is(.scene-1, .scene-2, .scene-3, .scene-4, .scene-6) {
+  right: 0; bottom: 0; inline-size: var(--room-w); aspect-ratio: 1600 / 500;
+}
+.scene :is(.scene-2, .scene-3, .scene-4, .scene-6)::before,
+.scene :is(.scene-2, .scene-3, .scene-4)::after {
+  background: var(--room-art) 0 0 / 100% 100% no-repeat, linear-gradient(var(--room-tint), var(--room-tint));
+  background-blend-mode: multiply;
+  -webkit-mask: var(--room-art) 0 0 / 100% 100% no-repeat;
+  mask: var(--room-art) 0 0 / 100% 100% no-repeat;
+}
+.scene .scene-2::before { --room-art: url(/static/scenes/autistic-2-wood.svg); --room-tint: var(--scene-wood); }
+.scene .scene-2::after { --room-art: url(/static/scenes/autistic-2-blanket.svg); --room-tint: var(--scene-blanket); }
+.scene .scene-3::before { --room-art: url(/static/scenes/autistic-2-cat.svg); --room-tint: var(--scene-cat); }
+.scene .scene-3::after { --room-art: url(/static/scenes/autistic-2-plants.svg); --room-tint: var(--scene-leaf); }
+.scene .scene-4::before { --room-art: url(/static/scenes/autistic-2-things.svg); --room-tint: var(--scene-thing); }
+.scene .scene-4::after { --room-art: url(/static/scenes/autistic-2-shelf.svg); --room-tint: var(--scene-dim); }
+.scene .scene-6::before { --room-art: url(/static/scenes/autistic-2-shade.svg); --room-tint: var(--scene-shade); }
+
+/* 1: the floor with its skirting board, and the rug: a colour wheel in
+   the set's six colours, seen from the side. */
 .scene .scene-1 {
-  position: absolute;
-  --w: min((100vw - var(--calm-side)) * 0.86, 150vh);
-  inset-block-end: 4vh; inset-inline-start: calc(var(--calm-side) + (100vw - var(--calm-side) - var(--w)) / 2);
-  inline-size: var(--w); block-size: calc(var(--w) / 2);
-  background: linear-gradient(90deg, var(--scene-soft-one), var(--scene-soft-two) 20%, var(--scene-soft-three) 40%, var(--scene-soft-four) 60%, var(--scene-soft-five) 80%, var(--scene-soft-six));
+  background: linear-gradient(to top, var(--scene-floor) 0 24%, var(--scene-skirting) 24% 25.4%, transparent 25.4%);
+}
+.scene .scene-1::before {
+  inset: 48% auto auto 47.8%; inline-size: 23.75%; aspect-ratio: 1; border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--scene-floor) 0 14%, transparent 14.5% 96%, var(--scene-skirting) 96.5%),
+    conic-gradient(var(--scene-one) 0 60deg, var(--scene-two) 0 120deg, var(--scene-three) 0 180deg,
+      var(--scene-four) 0 240deg, var(--scene-five) 0 300deg, var(--scene-six) 0);
+  opacity: 0.72; transform: scaleY(0.18);
+}
+
+/* 7: the lamp's light on the wall and desk, breathing slowly. The lamp
+   is 3.75 % of the strip from its right and 17.4 % of its width up. */
+.scene .scene-7 {
+  inline-size: 64vmax; aspect-ratio: 1;
+  right: calc(var(--room-w) * 0.0375 - 32vmax); bottom: calc(var(--room-w) * 0.174 - 32vmax);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--scene-lamp) 18%, transparent), color-mix(in srgb, var(--scene-lamp) 7%, transparent) 45%, transparent);
+  animation: autistic-lamp 7s ease-in-out infinite alternate;
+}
+.scene .scene-6 { animation: autistic-lamp 7s ease-in-out infinite alternate; }
+@keyframes autistic-lamp { from { opacity: 0.72; } to { opacity: 1; } }
+
+/* 5: the infinity sign in neon on the wall above the shelves. By day it
+   is switched off: no glow. */
+.scene .scene-5 {
+  --sign: clamp(6rem, 11vw, 11rem);
+  inline-size: var(--sign); aspect-ratio: 2;
+  right: calc(var(--room-w) * 0.106 - var(--sign) / 2);
+  bottom: min(calc(var(--room-w) * 0.2875 + 1.5rem), 100vh - var(--sign));
+  filter: drop-shadow(0 0 0.25rem var(--scene-four)) drop-shadow(0 0 1.25rem color-mix(in srgb, var(--scene-three) 70%, transparent));
+}
+.scene .scene-5::before {
+  background: linear-gradient(90deg, var(--scene-one), var(--scene-two) 20%, var(--scene-three) 40%, var(--scene-four) 60%, var(--scene-five) 80%, var(--scene-six));
   -webkit-mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
   mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
 }
+.scene .scene-5::after {
+  background: color-mix(in srgb, #ffffff 55%, var(--scene-four));
+  -webkit-mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+  mask: url(/static/scenes/autistic-1-infinity.svg) center / contain no-repeat;
+  opacity: 0.35;
+}
+:root[data-set$="-day"] .scene .scene-5 { filter: none; }
+:root[data-set$="-day"] .scene .scene-5::after { display: none; }
+/* The quiet sets go easy on colour: the books, crystals and rug fade. */
+:root[data-set^="quiet"] .scene .scene-4::after,
+:root[data-set^="quiet"] .scene .scene-1::before { filter: saturate(0.25); }
 
 /* ---- The page parts (kept plain for high contrast) ---- */
 body { background: var(--background); }
@@ -53,7 +134,7 @@ body { background: var(--background); }
     border-radius: var(--corner-radius);
     overflow: hidden;
   }
-  /* The sign at full strength, beside the welcome, and a line under the bar. */
+  /* The sign beside the welcome, and a line under the bar. */
   :root:not(.a11y-contrast) .home-intro { padding-inline-end: 12rem; }
   :root:not(.a11y-contrast) .home-intro::after {
     content: ""; position: absolute; inset-block: 0; inset-inline-end: 1.5rem; inline-size: 9rem; pointer-events: none;

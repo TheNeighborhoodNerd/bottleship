@@ -33,6 +33,9 @@ pub fn bundled(file: &str) -> Option<&'static [u8]> {
         "geist-mono-semibold.woff2" => {
             include_bytes!("../../static/fonts/geist-mono-semibold.woff2")
         }
+        // Jellyfin's and Plex's own fonts, for their buttons only (#479).
+        "notosans-semibold.woff2" => include_bytes!("../../static/fonts/notosans-semibold.woff2"),
+        "opensans-semibold.woff2" => include_bytes!("../../static/fonts/opensans-semibold.woff2"),
         // The fun themes' own fonts (step 26), named by their scenes.
         other => return super::scene::font(other),
     })

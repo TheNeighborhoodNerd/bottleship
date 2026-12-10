@@ -3,6 +3,8 @@
 2026-12-03: the moon brighter and more like the real moon, showing the
 real moon's phase tonight (a crescent when it is a crescent, full when full).
 
+  (0.0.3: the face is now the moon in the owner's painting, so only the phases are
+  written; face() is kept for a scene that wants a drawn moon again.)
   gothic-4-moon.svg    the moon's face, full: pale grey with the dark seas
                        (maria) and the bright craters where they really are on
                        the side we see, north up as seen from the north, and
@@ -153,7 +155,7 @@ def phases() -> str:
 
 
 def main() -> None:
-    for name, body in (("gothic-4-moon.svg", face()), ("gothic-4-phases.svg", phases())):
+    for name, body in (("gothic-4-phases.svg", phases()),):
         with open(os.path.join(ART, name), "w", encoding="utf-8") as out:
             out.write(body + "\n")
         print(name, len(body), "bytes")

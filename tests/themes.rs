@@ -778,6 +778,26 @@ async fn the_stylesheet_carries_the_look_and_the_page_allows_bundled_fonts() {
     );
 }
 
+/// Rainbow Vomit's unicorn (#478) is a WebP frame sheet: served as one, with
+/// the same no-script policy as the SVG pictures; other kinds aren't served.
+#[tokio::test]
+async fn the_unicorn_sheet_is_served_as_a_webp_image() {
+    let server = Server::new().await;
+    let mut stranger = Browser::default();
+    let sheet = server
+        .get(&mut stranger, "/static/scenes/glitter-3-unicorn.webp")
+        .await;
+    assert_eq!(sheet.status, StatusCode::OK);
+    assert_eq!(sheet.header("content-type"), "image/webp");
+    assert_eq!(sheet.header("x-content-type-options"), "nosniff");
+    assert!(sheet.header("content-security-policy").contains("sandbox"));
+    assert!(sheet.bytes.starts_with(b"RIFF"));
+    let other = server
+        .get(&mut stranger, "/static/scenes/glitter-3-unicorn.png")
+        .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+}
+
 /// Scene pictures are redrawn under the same name (Gothic's bats, 2026-11-26; now the colony pictures),
 /// so a browser asks again each time: a tag says whether it changed, and a
 /// year's "immutable" no longer keeps an old picture on screen.
@@ -1053,9 +1073,11 @@ async fn the_look_form_refuses_what_is_not_on_offer_and_suggests_a_readable_acce
             "{theme} {accent} {font} {corners}"
         );
     }
-    // Too faint on Default's near-black: refused, with a colour that works.
+    // Too faint on Midnight's near-black (one-sided, so it must read
+    // there): refused, with a colour that works. (Default takes it now: it
+    // reads on its light grey side, #478.)
     let faint = server
-        .look_form(&mut admin, "standard", "#102030", "theme", "theme")
+        .look_form(&mut admin, "midnight", "#102030", "theme", "theme")
         .await;
     assert_eq!(faint.status, StatusCode::OK);
     assert!(faint.body.contains("<code>#"), "{}", faint.body);
@@ -1247,7 +1269,9 @@ async fn the_look_page_loads_its_live_accent_help() {
     let page = server.get(&mut admin, "/admin/look").await;
     assert!(page.body.contains("<script src=\"/static/look.js\" defer>"));
     assert!(
-        page.body.contains("data-grounds=\"#09090c,#14141b\""),
+        // Default's light grey side, then its dark side (#478).
+        page.body
+            .contains("data-grounds=\"#b7bac2,#c5c8d0;#09090c,#14141b\""),
         "{}",
         page.body
     );
@@ -2166,8 +2190,9 @@ async fn an_unreadable_theme_is_served_as_standard_and_its_plugin_can_be_removed
     let page = server.get(&mut admin, "/admin/look").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains("id=\"theme-oldie\""));
-    // Served as Default: dark, with no light side to switch to.
-    assert!(!page.body.contains("mode-form"));
+    // Served as Default: dark, with its light grey side to switch to
+    // (#478).
+    assert!(page.body.contains("mode-form"));
     let sheet = server.get(&mut admin, "/static/theme.css?v=1").await;
     assert!(sheet.body.contains("--background: #09090c;"));
     // Listed on the Plugins page, and removable.

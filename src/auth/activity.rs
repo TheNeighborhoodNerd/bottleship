@@ -46,6 +46,9 @@ pub enum Event {
     PasskeyNeeded,
     /// Removed by the `bottleship reset-two-factor` command on the server.
     TwoFactorReset,
+    /// An account reached its limit of wrong two-factor codes in an hour
+    /// (#498): the password is known to someone else.
+    CodeLimitReached,
     PasswordChanged,
     AccountCreated,
     GroupCreated,
@@ -229,7 +232,7 @@ pub enum Event {
 }
 
 /// Every event, for reading stored words back.
-const ALL: [Event; 105] = [
+const ALL: [Event; 106] = [
     Event::SignedIn,
     Event::SignInFailed,
     Event::SignInFailedUnknownName,
@@ -244,6 +247,7 @@ const ALL: [Event; 105] = [
     Event::PasskeyRefused,
     Event::PasskeyNeeded,
     Event::TwoFactorReset,
+    Event::CodeLimitReached,
     Event::PasswordChanged,
     Event::AccountCreated,
     Event::GroupCreated,
@@ -357,6 +361,7 @@ impl Event {
             Self::PasskeyRefused => "passkey_refused",
             Self::PasskeyNeeded => "passkey_needed",
             Self::TwoFactorReset => "two_factor_reset",
+            Self::CodeLimitReached => "code_limit_reached",
             Self::PasswordChanged => "password_changed",
             Self::AccountCreated => "account_created",
             Self::GroupCreated => "group_created",
@@ -630,18 +635,41 @@ pub fn record_token_use(
     record(db, now, entry)
 }
 
+/// The events that mean a second step failed or was pushed too hard (#498,
+/// hardening row 7): a wrong code, a refused passkey, the right password
+/// for an admin who needs a passkey, and a code limit reached.
+pub const FAILED_SECOND_STEP: [Event; 4] = [
+    Event::WrongCode,
+    Event::PasskeyRefused,
+    Event::PasskeyNeeded,
+    Event::CodeLimitReached,
+];
+
 /// The newest entries first, `limit` at a time. `older_than` continues from
-/// the last entry of the previous page.
+/// the last entry of the previous page. `only` keeps just those events.
 pub(super) fn read(
     db: &Connection,
     older_than: Option<i64>,
     limit: usize,
+    only: Option<&[Event]>,
 ) -> rusqlite::Result<Vec<ActivityEntry>> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut statement = db.prepare(
+    let keep = match only {
+        // Words from `Event::key`: letters and underscores, never quotes.
+        Some(events) => format!(
+            "AND event IN ({})",
+            events
+                .iter()
+                .map(|event| format!("'{}'", event.key()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => String::new(),
+    };
+    let mut statement = db.prepare(&format!(
         "SELECT id, at, actor_name, event, subject, before, after, address FROM activity
-         WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
-    )?;
+         WHERE id < ?1 {keep} ORDER BY id DESC LIMIT ?2"
+    ))?;
     statement
         .query_map((older_than.unwrap_or(i64::MAX), limit), |row| {
             let event: String = row.get(3)?;

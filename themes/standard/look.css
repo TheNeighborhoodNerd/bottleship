@@ -1,5 +1,7 @@
 /* The Default theme's own layout: the dashboard on Bottleship's website. Only the Default
-   theme loads this file. Default is dark only (2026-11-29). Colours come
+   theme loads this file. Default is near-black, or light grey (never white)
+   for a person who picks light or whose device is light (#478;
+   2026-12-04: "light GREY not blinding white"). Colours come
    from the theme's own, so an owner's accent and high contrast reach it; --glint-* are only
    ever decoration. */
 @font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
@@ -19,6 +21,10 @@
   --radius: min(0.75rem, var(--corner-radius, 0.75rem));
   --edge-light: 0 0 #0000;
 }
+/* On light grey the magenta glint is a shade deeper (#478). The app and menu
+   squares' darker shades come from look.rs (app_colours::on_light). */
+@media (prefers-color-scheme: light) { :root:not([data-mode="dark"]) { --glint-b: #c42a8c; } }
+:root[data-mode="light"] { --glint-b: #c42a8c; }
 :root body { background: var(--ground); letter-spacing: -0.006em; }
 :root :is(h1, h2) { letter-spacing: -0.02em; font-weight: 650; }
 :root h1 { font-size: 1.5rem; }

@@ -109,6 +109,12 @@ pub struct Ui {
     /// The frame around the page: who is looking, the sidebar items, their
     /// light/dark and fold choices (see [`crate::web::shell`]).
     pub shell: crate::web::shell::Shell,
+    /// "What's new" notes this person hasn't seen yet (#491), newest
+    /// first; empty on pages where the window never shows.
+    pub whats_new: Arc<[&'static crate::whats_new::Notes]>,
+    /// The person reading them is an admin or Co-Admin, so the "For
+    /// admins" part is shown.
+    pub whats_new_admin: bool,
 }
 
 /// Where the logo is served, and the browser's tab icon.
@@ -218,6 +224,8 @@ impl Default for Ui {
             tagline: Arc::from(crate::auth::DEFAULT_TAGLINE),
             icon_version: None,
             shell: crate::web::shell::Shell::default(),
+            whats_new: Arc::from([]),
+            whats_new_admin: false,
         }
     }
 }
@@ -385,7 +393,7 @@ pub fn page_with_meta(
                 // through the header on every page.
                 // A fun theme's scene (step 26): empty layers its CSS draws on.
                 @if ui.scene_set().is_some() && crate::theme::scene::scene(&ui.theme).is_some() {
-                    (scene_layer())
+                    (scene_layer(ui))
                 }
                 a.skip-link href="#main" { (ui.t(Text::SkipToContent)) }
                 (crate::web::shell::top_bar(ui))
@@ -393,6 +401,9 @@ pub fn page_with_meta(
                 // The banners sit inside the page body, so the fixed sidebar
                 // never covers them.
                 div.page-body {
+                    // What's new after an update (#491): a box at the top
+                    // without scripts, a dialog with them (shell.js).
+                    (crate::web::pages::whats_new::window(ui))
                     @for banner in ui.banners.iter() {
                         div.banner.banner-warning[banner.warning] role="status" {
                             strong.banner-label {
@@ -1215,6 +1226,33 @@ pub fn submit_button(ui: &Ui, text: Text) -> Markup {
     }
 }
 
+/// A media server with its own button colours and font (#479).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brand {
+    Jellyfin,
+    Plex,
+}
+
+impl Brand {
+    /// Its class in `static/bottleship.css`, where its colours and font live.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Jellyfin => "btn-jellyfin",
+            Self::Plex => "btn-plex",
+        }
+    }
+}
+
+/// [`submit_button`] in a media server's own colour and font (#479;
+/// 2026-12-06: "one jellyfin purple, one plex yellow/orange with the fonts
+/// of the chosen apps"). The words always name the server, so the colour
+/// never carries the meaning; high contrast makes it a plain button.
+pub fn brand_button(ui: &Ui, brand: Brand, text: Text) -> Markup {
+    html! {
+        button class={ "button " (brand.class()) } type="submit" { (ui.t(text)) }
+    }
+}
+
 /// A button for something that undoes or leaves (sign out, turn off), so it
 /// doesn't look like the main thing to do on the page. It is still a full-size
 /// button with its words on it; only the colours differ.
@@ -1271,10 +1309,12 @@ pub fn row_box_name(ui: &Ui, what: Text, whose: &str) -> Markup {
 
 /// The empty layers a fun theme's scene draws on (step 26): hidden from
 /// screen readers, never focusable, and nothing in them but the scene's CSS.
-/// `data-moon` is tonight's phase, for a scene that draws the real moon.
-pub fn scene_layer() -> Markup {
+/// `data-moon` is tonight's phase, for a scene that draws the real moon;
+/// `data-unicorn` the words for the button shell.js puts over Rainbow
+/// Vomit's unicorn (#478).
+pub fn scene_layer(ui: &Ui) -> Markup {
     html! {
-        div.scene aria-hidden="true" data-moon=(crate::theme::moon::frame(crate::web::now())) {
+        div.scene aria-hidden="true" data-moon=(crate::theme::moon::frame(crate::web::now())) data-unicorn=(ui.t(Text::UnicornButton)) {
             @for layer in 1..=crate::theme::scene::LAYERS {
                 i class=(format!("scene-{layer}")) {}
             }
@@ -1396,6 +1436,64 @@ mod tests {
     use super::*;
 
     const ADDRESS: &str = "otpauth://totp/Bottleship:sam?secret=JBSWY3DPEHPK3PXP&issuer=Bottleship&algorithm=SHA1&digits=6&period=30";
+
+    /// `--<name>: #rrggbb` from the central stylesheet.
+    fn token(css: &str, name: &str) -> String {
+        let at = css.find(&format!("--{name}: ")).expect(name) + name.len() + 4;
+        css[at..at + 7].to_owned()
+    }
+
+    /// #479: Jellyfin's and Plex's buttons read in every state, keep the
+    /// theme's focus rings, and step aside for high contrast.
+    #[test]
+    fn brand_buttons_read_in_every_state() {
+        let css = include_str!("../../static/bottleship.css");
+        for brand in ["jellyfin", "plex"] {
+            let words = token(css, &format!("brand-{brand}-text"));
+            for state in ["", "-hover", "-pressed"] {
+                let fill = token(css, &format!("brand-{brand}{state}"));
+                let ratio = crate::theme::contrast::contrast(&fill, &words).unwrap();
+                assert!(
+                    ratio >= 4.5,
+                    "{brand}{state}: {fill} with {words} is {ratio:.2}"
+                );
+            }
+        }
+        assert_eq!(token(css, "brand-plex"), "#e5a00d");
+        // The focus rings are the theme's own two colours (one of them is
+        // always 3:1 on the page, see theme::contrast).
+        let focus = css.find("btn-plex):focus-visible").unwrap();
+        assert!(css[focus..focus + 300].contains("var(--focus-outline)"));
+        assert!(css[focus..focus + 300].contains("var(--focus)"));
+        // Only outside high contrast.
+        let start = css
+            .find("button.button:is(.btn-jellyfin, .btn-plex) {")
+            .unwrap();
+        let guard = css[..start]
+            .rfind("@media not ((prefers-contrast: more) or (forced-colors: active))")
+            .unwrap();
+        assert!(start - guard < 200);
+        assert!(css[start - 120..start].contains(":root:not(.a11y-contrast)"));
+        for file in ["notosans-semibold.woff2", "opensans-semibold.woff2"] {
+            let bytes = crate::theme::fonts::bundled(file).unwrap();
+            assert!(
+                bytes.starts_with(crate::theme::fonts::WOFF2_MAGIC) && bytes.len() < 64 * 1024,
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_brand_button_is_a_submit_button_with_the_brands_class() {
+        let ui = Ui::default();
+        let html = brand_button(&ui, Brand::Plex, Text::PlexSignInButton).into_string();
+        assert!(
+            html.starts_with("<button class=\"button btn-plex\" type=\"submit\">"),
+            "{html}"
+        );
+        let html = brand_button(&ui, Brand::Jellyfin, Text::JellyfinImportButton).into_string();
+        assert!(html.contains("button btn-jellyfin"));
+    }
 
     #[test]
     fn settings_and_sign_in_pages_get_no_custom_css() {

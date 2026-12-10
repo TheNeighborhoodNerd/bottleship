@@ -27,8 +27,16 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         .query
         .get("older_than")
         .and_then(|id| id.parse::<i64>().ok());
+    // `?show=second_step`: only failed second-step events (#498).
+    let only_second_step = context.query.get("show") == Some("second_step");
+    let read = if only_second_step {
+        auth.activity_failed_second_step(&who, older_than, PAGE_SIZE)
+            .await
+    } else {
+        auth.activity(&who, older_than, PAGE_SIZE).await
+    };
     let (entries, settings, blocked) = match (
-        auth.activity(&who, older_than, PAGE_SIZE).await,
+        read,
         auth.site_settings().await,
         auth.blocked_addresses(&who, now()).await,
     ) {
@@ -52,6 +60,14 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         }
 
         (crate::web::ui::section(&ui, "activity-log", Text::ActivityTitle, Some(html! { (ui.t(Text::ActivityIntro { days: settings.activity_days })) }), html! {
+            p #activity-filter {
+                @if only_second_step {
+                    (ui.t(Text::ActivityFilterOn)) (' ')
+                    a href="/admin/activity" { (ui.t(Text::ActivityFilterShowAll)) }
+                } @else {
+                    a href="/admin/activity?show=second_step" { (ui.t(Text::ActivityFilterSecondStep)) }
+                }
+            }
             @if entries.is_empty() {
                 p { (ui.t(Text::ActivityEmpty)) }
             } @else {
@@ -75,7 +91,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
                 }))
             }
             @if let Some(next) = next {
-                p { a href=(format!("/admin/activity?older_than={next}")) { (ui.t(Text::OlderEntriesLink)) } }
+                p { a href=(format!("/admin/activity?{}older_than={next}", if only_second_step { "show=second_step&" } else { "" })) { (ui.t(Text::OlderEntriesLink)) } }
             }
         }))
 
@@ -117,6 +133,7 @@ pub(crate) fn event_text(event: Option<Event>) -> Text {
         Some(Event::SignInFailed) => Text::EventSignInFailed,
         Some(Event::SignInFailedUnknownName) => Text::EventSignInFailedUnknownName,
         Some(Event::WrongCode) => Text::EventWrongCode,
+        Some(Event::CodeLimitReached) => Text::EventCodeLimitReached,
         Some(Event::SignedOut) => Text::EventSignedOut,
         Some(Event::SignedOutOtherBrowser) => Text::EventSignedOutOtherBrowser,
         Some(Event::SignedOutEverywhere) => Text::EventSignedOutEverywhere,
@@ -258,7 +275,7 @@ fn entry_row(ui: &Ui, entry: &ActivityEntry) -> Markup {
                 }
             }
             td data-label=(ui.t(Text::ColumnWhat)) { (ui.t(event_text(entry.event))) }
-            td data-label=(ui.t(Text::ColumnDetails)) {
+            td.cell-wrap data-label=(ui.t(Text::ColumnDetails)) {
                 @if let Some(subject) = subject_shown(ui, entry) {
                     span.change { (subject) }
                 }

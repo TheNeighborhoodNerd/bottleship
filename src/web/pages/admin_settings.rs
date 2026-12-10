@@ -32,6 +32,7 @@ struct View {
     sign_in_message: String,
     saved_sign_in_message: String,
     icon_downloads: bool,
+    whats_new: bool,
     updates: UpdatesPart,
 }
 
@@ -52,6 +53,7 @@ async fn view_of(
         sign_in_message,
         saved_sign_in_message,
         icon_downloads: auth.icon_downloads_on().await?,
+        whats_new: auth.whats_new_on().await?,
         updates: updates_part(context, None).await?,
     })
 }
@@ -166,6 +168,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         Some("saved") => Some(Text::SettingsSavedNotice),
         Some("message_saved") => Some(Text::SignInMessageSavedNotice),
         Some("icons_saved") => Some(Text::IconDownloadsSavedNotice),
+        Some("whats_new_saved") => Some(Text::WhatsNewSiteSavedNotice),
         Some("updates_saved") => Some(Text::UpdatesSavedNotice),
         Some("updates_checked") => Some(Text::UpdatesCheckedNotice),
         Some("updates_check_failed") => Some(Text::UpdatesCheckFailedNotice),
@@ -397,6 +400,8 @@ fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Resp
             }
             }))
         }))
+
+        (super::whats_new::site_section(ui, view.whats_new))
 
         (crate::web::ui::section(ui, "sign-in-message-heading", Text::SignInMessageHeading, Some(html! { (ui.t(Text::SignInMessageLead)) }), html! {
             (crate::web::ui::how(ui, html! { (ui.t(Text::SignInMessageIntro)) }))

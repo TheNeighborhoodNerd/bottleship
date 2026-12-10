@@ -23,7 +23,7 @@ use super::limits::{self, account_subject};
 use super::password;
 use super::password::PasswordRefused;
 use super::service::{
-    Auth, AuthError, account_by_key, account_row_by_id, charge_failures, either_wait,
+    Auth, AuthError, account_by_key, account_row_by_id, address_wait, charge_failures,
     end_all_sessions, refund_failures, username_key,
 };
 use super::{AccountId, AdminSession, UserSession, secrets};
@@ -182,7 +182,7 @@ impl Auth {
                 let Some(row) = account_row_by_id(db, id)? else {
                     return Ok(Err(Ok(EmailChange::Gone)));
                 };
-                if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+                if let Some(wait_seconds) = address_wait(db, from, now)? {
                     return Ok(Err(Err(OwnEmailRefused::TooManyTries { wait_seconds })));
                 }
                 Ok(Ok((row.password_hash, charge_failures(db, id, from, now)?)))
@@ -479,6 +479,7 @@ impl Auth {
             // account of their own guess at others, reset their own
             // password, and guess again.
             limits::clear(db, &account_subject(account))?;
+            limits::clear(db, &limits::code_subject(account))?;
             limits::clear_aimed_at(db, account)?;
             settle_alerts(db, AccountId::new(account), now)?;
             activity::record(

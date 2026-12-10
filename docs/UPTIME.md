@@ -33,9 +33,9 @@ that page instead of the front page. Under each address on Settings, Uptime:
 
 Nothing is sent with a health page: never a connection's key. Changes are in the activity log.
 
-## TCP and DNS checks
+## TCP, DNS and ping checks
 
-For things with no web page, add a check by hand under **TCP and DNS checks**:
+For things with no web page, add a check by hand: **Status → Add a check**, then the kind:
 
 - **TCP**: a machine and a port, such as `nas` and `22` for SSH, `1883` for MQTT or `5432` for a
   database. Up when the port accepts a connection. Nothing is sent, and the connection is closed
@@ -43,11 +43,75 @@ For things with no web page, add a check by hand under **TCP and DNS checks**:
 - **DNS**: a resolver (Pi-hole, AdGuard Home, your router; port 53 unless you give another) and a
   name it should know, such as `nas.home`. Up when it answers with at least one IPv4 address for
   that name. "No such name", a server failure or no answer counts as down.
+- **Ping**: just a machine, such as a switch, a printer or a camera. Up when it answers one ping
+  (an ICMP echo) within the time limit. A machine whose firewall drops pings always shows as down:
+  use a TCP check of one of its ports instead.
 
-Each check is listed with the rest (as `tcp://nas:22` or `dns://192.168.104.2:53/nas.home`), with the
+Bottleship pings with the ping socket Linux gives programs that aren't root, so its container needs
+no extra rights (no `NET_RAW`, no `privileged`). Linux allows it for the groups in
+`net.ipv4.ping_group_range`, which only covers the container itself:
+
+- **Docker** allows every group, so pings work as they are.
+- **Podman** allows only root's group. Add this line under `[Container]` in `bottleship.container`
+  (the [install guide](INSTALL.md) has it), then `systemctl --user daemon-reload` and
+  `systemctl --user restart bottleship`:
+
+  ```ini
+  Sysctl="net.ipv4.ping_group_range=65532 65532"
+  ```
+
+  65532 is the group Bottleship runs as. With `podman run`, it is
+  `--sysctl "net.ipv4.ping_group_range=65532 65532"`.
+
+  Rootless Podman sends the ping out through a helper running as your own account, so **the
+  computer itself must allow pings for your account too. Ubuntu 24.04 doesn't**, and then every
+  ping check shows down. Check with `sysctl net.ipv4.ping_group_range`: if it doesn't end in a large
+  number, run this once. It lets programs on that computer send pings, and stays after a restart:
+
+  ```sh
+  echo 'net.ipv4.ping_group_range=0 2147483647' | sudo tee /etc/sysctl.d/90-ping.conf
+  sudo sysctl --system
+  ```
+- With `--network host` (Docker or Podman), the computer's own setting applies instead.
+
+If the add form says this system doesn't let Bottleship send pings, the `Sysctl` line is missing.
+
+Each check is listed with the rest (as `tcp://nas:22`, `dns://192.168.104.2:53/nas.home` or
+`ping://printer`), with the
 same two-misses rule, history, status page and alerts. The same address rules as widgets apply:
 never a link-local address (where cloud machines keep their secrets), and never Bottleship's own
 port or Caddy's admin port on this machine. Removing a check removes its history too.
+
+## Moving from Uptime Kuma
+
+If your checks are in Uptime Kuma, Bottleship can bring them over: **Status → Add a check →
+Import checks from Uptime Kuma**.
+
+- **Uptime Kuma 2**: stop Kuma fully (`docker stop uptime-kuma`), then upload `kuma.db` from its
+  data folder. Copying it while Kuma runs can leave the checks behind in a `kuma.db-wal` file
+  beside it; Bottleship says so if it finds no checks. Kuma on MariaDB (its `db-config.json` says
+  so) can't be read this way.
+- **Uptime Kuma 1**: in Kuma, **Settings → Backup → Export**, and upload the file it saves.
+- Kuma keeps its history in the same file. If it is over 512 MB, in Kuma choose **Settings →
+  Monitor History → Clear all statistics**, then **Shrink database**, and copy it again.
+
+You then see what each check becomes, and nothing is saved until you press **Import these
+checks** (an admin signed in with two-factor; you are asked to confirm it's you):
+
+- **HTTP and keyword checks** become apps in the app list (**Dashboards → Apps**), checked at their
+  machine's front page, or at the address's own page as its health page, with the keyword as the
+  word to find. Bottleship looks for one whole word, in any case, in the first 16 KB, and doesn't
+  follow redirects, so a keyword of several words is left out. Several checks on one machine become
+  several apps sharing that machine's one check.
+- **TCP port checks**, **DNS checks** (A records) and **ping checks** become TCP, DNS and ping checks.
+- How often, retries, upside-down mode, the status codes, a time limit you chose, and "tell again
+  every" come with each check; one paused in Kuma (or in a paused group) comes in paused. Kuma
+  checks every so many seconds and Bottleship every so many minutes, so that is rounded, and said.
+- **Left out, each with the reason**: push checks (use a heartbeat), Docker containers (Ghostship watches those), checks that
+  sign in, send headers or a body, use a proxy or another method than GET, an address with a
+  password or a key in it (never kept, nor shown: only its machine is), anything Bottleship already
+  checks, and the other kinds of check Kuma has.
+- Icons are matched by name from the icon library, as with the Homarr import.
 
 ## Heartbeats, for jobs Bottleship can't watch
 

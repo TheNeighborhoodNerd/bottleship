@@ -233,9 +233,10 @@ pub async fn back(context: Context) -> Response {
         Ok(PlexLogin::Login(LoginOutcome::WrongUsernameOrPassword)) => {
             (StatusCode::OK, Text::PlexUnreachable)
         }
-        Ok(PlexLogin::Login(LoginOutcome::TooManyTries { wait_seconds })) => {
-            (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds))
-        }
+        Ok(PlexLogin::Login(
+            LoginOutcome::TooManyTries { wait_seconds }
+            | LoginOutcome::AccountBlocked { wait_seconds },
+        )) => (StatusCode::TOO_MANY_REQUESTS, wait_text(wait_seconds)),
         Ok(PlexLogin::Login(LoginOutcome::AccessEnded)) => (StatusCode::OK, Text::AccessEnded),
         Ok(PlexLogin::NotShared) => (StatusCode::FORBIDDEN, Text::PlexNotShared),
         Ok(PlexLogin::NameTaken) => (StatusCode::OK, Text::PlexNameTaken),

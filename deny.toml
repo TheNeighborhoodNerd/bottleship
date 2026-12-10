@@ -2,6 +2,10 @@
 
 [advisories]
 # Fail on any dependency with a known vulnerability or that is unmaintained.
+# `cargo audit` reads only Cargo.lock, so it also lists packages that are never built. It flags
+# chrono (RUSTSEC-2026-0543, unmaintained) that way: chrono is only an optional dependency of
+# serde_with (through webauthn-rs), which no crate turns on (`cargo tree -i chrono` is empty).
+# cargo deny checks what is really built, so it passes (#496).
 version = 2
 yanked = "deny"
 ignore = [

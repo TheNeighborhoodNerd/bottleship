@@ -558,3 +558,98 @@ async fn a_failed_self_test_shows_on_the_overview_and_the_caddy_page() {
     let overview = server.home("/admin", &[("cookie", &cookie)]).await;
     assert!(!overview.body.contains("self-test-notice"));
 }
+
+// ----- #497: visitors that all look like one container address -------------
+
+impl Server {
+    /// A direct request from `peer`, in home-network mode.
+    async fn from(&self, peer: &str, path: &str, headers: &[(&str, &str)]) -> Answer {
+        self.send("GET", path, "bottleship.lan:8585", peer, headers, "")
+            .await
+    }
+
+    async fn admin_cookie_from(&self, peer: &str) -> String {
+        let answer = self
+            .send(
+                "POST",
+                "/login",
+                "bottleship.lan:8585",
+                peer,
+                &[],
+                &format!("username=Sam&password={}", PASSWORD.replace(' ', "+")),
+            )
+            .await;
+        answer.cookie.expect("signed in")
+    }
+}
+
+#[tokio::test]
+async fn masked_addresses_raise_the_notice() {
+    let server = Server::new().await;
+    const MASKED: &str = "10.0.2.100:40000";
+    let cookie = server.admin_cookie_from(MASKED).await;
+    for _ in 0..4 {
+        server.from(MASKED, "/login", &[]).await;
+    }
+    let overview = server.from(MASKED, "/admin", &[("cookie", &cookie)]).await;
+    assert_eq!(overview.status, StatusCode::OK);
+    assert!(overview.body.contains("masked-notice"), "{}", overview.body);
+    assert!(
+        overview
+            .body
+            .contains("Bottleship can&#39;t see where visitors come from")
+            || overview
+                .body
+                .contains("Bottleship can't see where visitors come from")
+    );
+    assert!(overview.body.contains("Network=pasta"));
+    assert!(server.caddy.addresses_look_masked());
+}
+
+#[tokio::test]
+async fn varied_home_addresses_do_not() {
+    let server = Server::new().await;
+    let cookie = server.admin_cookie_from("192.168.1.20:50000").await;
+    for peer in [
+        "192.168.1.21:5000",
+        "192.168.1.22:5000",
+        "192.168.1.20:5000",
+        "192.168.1.21:5000",
+        "192.168.1.22:5000",
+    ] {
+        server.from(peer, "/login", &[]).await;
+    }
+    let overview = server
+        .from(HOME_PEER, "/admin", &[("cookie", &cookie)])
+        .await;
+    assert_eq!(overview.status, StatusCode::OK);
+    assert!(!overview.body.contains("masked-notice"));
+    assert!(!server.caddy.addresses_look_masked());
+}
+
+#[tokio::test]
+async fn few_visits_do_not_raise_the_notice() {
+    let server = Server::new().await;
+    server.from("10.0.2.100:40000", "/login", &[]).await;
+    server.from("10.0.2.100:40000", "/login", &[]).await;
+    assert!(!server.caddy.addresses_look_masked());
+}
+
+#[tokio::test]
+async fn notice_not_shown_online() {
+    let server = Server::new().await;
+    const MASKED: &str = "10.0.2.100:40000";
+    let cookie = server.admin_cookie_from(MASKED).await;
+    for _ in 0..6 {
+        server.from(MASKED, "/login", &[]).await;
+    }
+    assert!(server.caddy.addresses_look_masked());
+    // Online, visits arrive through Caddy: the notice is for home-network mode only.
+    let key = server.go_online().await;
+    let mut headers = through_caddy(&key, "203.0.113.9");
+    headers.push(("cookie", &cookie));
+    let overview = server
+        .send("GET", "/admin", ONLINE, CADDY_PEER, &headers, "")
+        .await;
+    assert!(!overview.body.contains("masked-notice"));
+}

@@ -1,9 +1,9 @@
 [package]
 name = "bottleship"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.99"
-description = "Bottleship: a self-hosted website and login gateway for homelabs"
+description = "Bottleship: a self-hosted website, dashboard, sign-in gate and system monitor for your home server"
 license = "AGPL-3.0-only"
 repository = "https://github.com/TheNeighborhoodNerd/bottleship"
 publish = false
@@ -55,8 +55,8 @@ url = { version = "=2.5.9", default-features = false, features = ["std"] }
 # JSON from the apps widgets read, and Bottleship's own stored widget lines,
 # instead of a hand-written reader (issue #9). serde was already in
 # Cargo.lock.
-serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # Already in Cargo.lock (through axum and lettre). Decoding form answers and
 # encoding text for web addresses (src/web/form.rs), instead of Bottleship's own.
 form_urlencoded = { version = "=1.2.3", default-features = false, features = ["std"] }
@@ -97,6 +97,10 @@ sha2 = { version = "=0.11.1", default-features = false }
 subtle = { version = "=2.6.1", default-features = false }
 tower-service = { version = "=0.3.3", default-features = false }
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+# Ping checks (Status): opens Linux's unprivileged ping socket (a datagram ICMP socket), which
+# the standard library can't, in safe Rust; tokio then sends and hears on it. Already in
+# Cargo.lock through tokio and lettre, at this version, so no new packages. MIT or Apache-2.0.
+socket2 = { version = "=0.6.5", default-features = false }
 lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "rustls", "ring", "rustls-native-certs"] }
 
 # Log in with Plex (step 18): Bottleship asks plex.tv over https, with the same
@@ -153,7 +157,7 @@ ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 quick-xml = { version = "=0.42.0", default-features = false }
 
 # Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
-ghostship-proto = { version = "=0.0.2", path = "ghostship/proto" }
+ghostship-proto = { version = "=0.0.3", path = "ghostship/proto" }
 
 [dev-dependencies]
 # A pretend Ghostship in tests/machines.rs (the same version Ghostship and axum use).

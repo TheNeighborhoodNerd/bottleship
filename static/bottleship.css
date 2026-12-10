@@ -457,6 +457,9 @@ form {
   overflow-x: auto;
   overflow-y: auto;
   margin: 0 0 1.5rem;
+  /* A `table.stack` inside folds by this box's width (below), so it folds
+     in a narrow window with the side menus too, not only on a phone. */
+  container: table-box / inline-size;
 }
 
 .table-wrap table { border: 0; }
@@ -826,6 +829,97 @@ main:has(.board) > p {
 /* The room beside a title is for the old editor's handle only. */
 .board-grid > .tile > .tile-title { padding-inline-end: 0; }
 
+html { --app-name-scale: 1; }
+/* An app's name fits its card in every theme: its size follows the card's
+   width (not the theme's heading size, which is for page headings; the
+   theme's font stays), up to two lines, then "…" (the full name is the
+   link's title). Before, a long name on a one-cell card was cut through
+   the middle of its second line, in nine themes (#478 v2). */
+.board-grid > :is(.kind-app, .kind-link) > .tile-title {
+  /* A theme whose letters are much wider than the others' (Michroma,
+     Bungee) sets --app-name-scale, so a long name still fits. */
+  font-size: calc(clamp(0.875rem, 9cqi, 1.25rem) * var(--app-name-scale));
+  line-height: 1.2;
+  letter-spacing: normal;
+  border: 0;
+  /* The tails of a script's g and y. */
+  padding-block-end: 0.1em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.board-grid > :is(.kind-app, .kind-link) > .status { margin-block-start: auto; }
+/* A card too short for name, address and light keeps the name and the
+   light: the address is the first to go (it is in the link's title). */
+@container (max-block-size: 6rem) {
+  .board-grid > :is(.kind-app, .kind-link) > .tile-host { display: none; }
+}
+/* Too short for the icon above two lines of name: the icon goes back
+   beside the name, the size of its letters. */
+@container (max-block-size: 4.5rem) {
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title:has(.item-icon) {
+    -webkit-line-clamp: 2;
+  }
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title:has(.item-icon) a { display: inline; }
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title .item-icon:not(.letter-icon) {
+    display: inline-block;
+    inline-size: 1.1em;
+    margin: 0 0.3em 0 0;
+    vertical-align: -0.2em;
+  }
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title .letter-icon {
+    display: inline-grid;
+    font-size: 0.7em;
+    inline-size: 1.6em;
+    block-size: 1.6em;
+    margin: 0 0.4em 0 0;
+    vertical-align: -0.2em;
+    border-radius: 0.3em;
+  }
+}
+/* A wide, short card has its light under the name, not in a corner: two
+   lines of name and the light where they fit (a long name in a wide font
+   needs both), or else one line. And a narrow card with room for one line
+   only (thick theme borders) has one. */
+@container (max-block-size: 4.5rem) {
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title { margin: 0; }
+}
+@container (max-block-size: 4.5rem) and (min-inline-size: 9.0001rem) {
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title {
+    flex: none;
+    font-size: calc(clamp(0.875rem, 9cqi, 1rem) * var(--app-name-scale));
+  }
+  .board .board-grid > :is(.kind-app, .kind-link) > .status { line-height: 1.5; white-space: nowrap; }
+}
+@container (max-block-size: 3.7499rem) and (min-inline-size: 9.0001rem) {
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title:is(*, :has(.item-icon)) { -webkit-line-clamp: 1; }
+}
+/* No room under the name: the light is its shape alone, in the corner. */
+@container (max-block-size: 2.75rem) and (min-inline-size: 9.0001rem) {
+  .board .board-grid > .kind-app > .status {
+    position: absolute;
+    inset-block-end: 0.1875rem;
+    inset-inline-end: 0.375rem;
+    inline-size: auto;
+    /* Paragraphs' width is in characters, which are none wide here. */
+    max-inline-size: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0;
+    line-height: 0;
+    gap: 0;
+  }
+  .board .board-grid > .kind-app > .status::before { flex: none; inline-size: 0.625rem; block-size: 0.625rem; }
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title { padding-inline-end: 0.75rem; }
+}
+@container (max-block-size: 2.125rem) {
+  .board .board-grid > :is(.kind-app, .kind-link) > .tile-title:is(*, :has(.item-icon)) { -webkit-line-clamp: 1; }
+}
+
 /* A board uses the whole window, as many columns need it (a Homarr board has
    up to 24). */
 main:has(.board-frame) { max-inline-size: none; }
@@ -834,7 +928,9 @@ main:has(.board-frame) { max-inline-size: none; }
    is: less room around it, then a smaller name on one line, no address, and
    the light as its shape alone (its word is still there to be read out). */
 .board-grid > .tile {
-  container-type: inline-size;
+  /* Its size is its cells' (rows are always fixed), so it can be a size
+     container: an icon above the name also fits a short card. */
+  container-type: size;
   padding: clamp(0.25rem, 6%, 0.75rem) clamp(0.25rem, 8%, 1rem);
 }
 
@@ -871,7 +967,9 @@ main:has(.board-frame) { max-inline-size: none; }
   .board-grid > .kind-app:has(.item-icon) > .status { inset-block: 0.1875rem auto; }
   .kind-app > .tile-title .item-icon, .kind-link > .tile-title .item-icon {
     display: block;
-    inline-size: min(60%, 3rem);
+    /* What the name's two lines leave of the card's height, so a long
+       name never pushes the icon off the bottom. */
+    inline-size: max(1rem, min(60%, 3rem, calc(100cqh - 2.5em - 0.625rem)));
     block-size: auto;
     aspect-ratio: 1;
     object-fit: contain;
@@ -1096,6 +1194,64 @@ main:has(.board-frame) { max-inline-size: none; }
 
 .search-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .search-dialog .text-input { inline-size: 100%; max-inline-size: none; }
+
+/* What's new after an update (#491). Without scripts: a box at the top of
+   the page. With them (shell.js): a modal dialog, a sheet on a phone. Only
+   theme colours; nothing moves, so Less motion has nothing to stop. */
+.whats-new {
+  color: var(--text);
+  background: var(--surface);
+  border: 0.125rem solid var(--border);
+  border-radius: var(--radius, 0.75rem);
+  padding: var(--s3);
+}
+.whats-new:not(:modal) {
+  position: static;
+  display: block;
+  inline-size: auto;
+  max-inline-size: 44rem;
+  margin: var(--s3) var(--s3) 0;
+}
+.whats-new:modal {
+  inline-size: min(36rem, calc(100vw - 2rem));
+  max-block-size: min(40rem, calc(100dvh - 2rem));
+  overflow: auto;
+}
+.whats-new::backdrop { background: rgb(0 0 0 / 0.5); }
+.whats-new h2 { margin-block-start: 0; }
+/* The title takes focus only so screen readers start there; it is not a
+   control, so it shows no focus box. */
+.whats-new #whats-new-title:focus,
+.whats-new #whats-new-title:focus-visible {
+  outline: none;
+  box-shadow: none;
+  background: none;
+  color: inherit;
+}
+.whats-new h3 { margin-block-start: var(--s3); }
+.whats-new-admins { margin-block: var(--s3) var(--s1); color: var(--muted); }
+.whats-new ul { padding-inline-start: 1.25rem; }
+.whats-new li + li { margin-block-start: var(--s1); }
+.whats-new-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin-block-start: var(--s3);
+}
+.whats-new-actions form { margin: 0; }
+@media (max-width: 37.5rem) {
+  .whats-new:modal {
+    inline-size: calc(100vw - 1rem);
+    max-inline-size: none;
+    max-block-size: 90dvh;
+    margin-block-end: 0.5rem;
+    padding: var(--s2);
+  }
+}
+@media (forced-colors: active) {
+  .whats-new { border-color: CanvasText; }
+}
 .search-group { margin-block-start: var(--s2); color: var(--muted); font-weight: 650; }
 
 .search-hit {
@@ -2857,9 +3013,10 @@ pre.snippet {
 }
 
 /* --- Design review 2026-11-21: shared fixes for every page --- */
-/* Phones: a `table.stack` becomes one card per row, each cell labelled with
-   its column (`data-label`), so nothing is hidden off to the side. */
-@media (max-width: 48rem) {
+/* A narrow table box (a phone, or a narrow window beside the side menus):
+   a `table.stack` becomes one card per row, each cell labelled with its
+   column (`data-label`), so nothing is hidden off to the side. */
+@container table-box (max-width: 36rem) {
   .table-wrap > table.stack { min-inline-size: 0; }
   table.stack, table.stack tbody, table.stack tr, table.stack th, table.stack td { display: block; }
   table.stack thead {
@@ -2868,11 +3025,16 @@ pre.snippet {
   table.stack tr { padding: var(--s3) var(--s4); border-block-end: 1px solid var(--hairline); }
   table.stack th[scope="row"] { padding: 0 0 var(--s2); border: 0; }
   table.stack td { padding: var(--s1) 0; border: 0; }
+  /* A card has the box's whole width, so its words wrap. */
+  .table-wrap table.stack :is(th, td) { white-space: normal; overflow-wrap: break-word; }
   table.stack td[data-label]::before {
     content: attr(data-label); display: block; color: var(--muted);
     font-size: 0.8125rem; font-weight: 600;
   }
   table.stack td p { margin: var(--s1) 0; }
+}
+@media (max-width: 48rem) {
+  .table-wrap > table.stack { min-inline-size: 0; }
   /* Columns a long list can do without on a phone. */
   .table-wrap > table:has(.wide-only) { min-inline-size: 0; }
   .wide-only { display: none; }
@@ -3430,6 +3592,58 @@ a.net-card-name:hover { text-decoration: underline; }
 .tint-indigo { --app-square: var(--app-indigo); --app-letter: var(--app-indigo-ink); }
 .tint-lime { --app-square: var(--app-lime); --app-letter: var(--app-lime-ink); }
 .tint-slate { --app-square: var(--app-slate); --app-letter: var(--app-slate-ink); }
+
+/* Jellyfin's and Plex's own buttons (#479; 2026-12-06: "one jellyfin
+   purple, one plex yellow/orange with the fonts of the chosen apps"): the
+   two sign-in buttons and the two "Import users" buttons. Their colours and
+   fonts are the same in every theme; shape and size follow the theme. A
+   test (src/web/ui.rs) checks every state's words read at 4.5:1.
+   - Jellyfin: its purple, deepened from #aa5cc3 (4.2:1 with white) so white
+     words read, with its blue along the bottom edge; Noto Sans, as
+     jellyfin-web uses.
+   - Plex: its yellow-orange with dark words (white fails on it); Open Sans,
+     the open font in app.plex.tv's own list (its first, PlexCircular, is not
+     openly licensed). Decided by Claude, 2026-12-06.
+   No logos (trademarks). High contrast: plain buttons. Larger text or an
+   OpenDyslexic look: the page's own font (look.rs for OpenDyslexic). */
+@font-face { font-family: "Bottleship Noto Sans"; src: url(/static/fonts/notosans-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Bottleship Open Sans"; src: url(/static/fonts/opensans-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  --brand-jellyfin: #8a3fa8; --brand-jellyfin-hover: #7b3599; --brand-jellyfin-pressed: #6a2c85;
+  --brand-jellyfin-text: #ffffff; --brand-jellyfin-edge: #00a4dc;
+  --brand-jellyfin-font: "Bottleship Noto Sans", var(--font-body);
+  --brand-plex: #e5a00d; --brand-plex-hover: #f0b02a; --brand-plex-pressed: #cc8c08;
+  --brand-plex-text: #1f1f1f;
+  --brand-plex-font: "Bottleship Open Sans", var(--font-body);
+}
+html.a11y-large { --brand-jellyfin-font: var(--font-body); --brand-plex-font: var(--font-body); }
+/* Heavier than any theme's own .button rules, which come later. */
+@media not ((prefers-contrast: more) or (forced-colors: active)) {
+  :root:not(.a11y-contrast) button.button:is(.btn-jellyfin, .btn-plex) {
+    background: var(--brand-bg); color: var(--brand-fg);
+    border-color: var(--brand-bg); box-shadow: var(--brand-edge, none);
+    font-family: var(--brand-font); font-weight: 600; letter-spacing: normal; text-transform: none;
+    text-shadow: none; filter: none;
+  }
+  :root:not(.a11y-contrast) button.button.btn-jellyfin {
+    --brand-bg: var(--brand-jellyfin); --brand-fg: var(--brand-jellyfin-text); --brand-font: var(--brand-jellyfin-font);
+    --brand-edge: inset 0 -3px 0 var(--brand-jellyfin-edge);
+  }
+  :root:not(.a11y-contrast) button.button.btn-plex {
+    --brand-bg: var(--brand-plex); --brand-fg: var(--brand-plex-text); --brand-font: var(--brand-plex-font);
+  }
+  :root:not(.a11y-contrast) button.button.btn-jellyfin:hover { --brand-bg: var(--brand-jellyfin-hover); }
+  :root:not(.a11y-contrast) button.button.btn-jellyfin:active { --brand-bg: var(--brand-jellyfin-pressed); }
+  :root:not(.a11y-contrast) button.button.btn-plex:hover { --brand-bg: var(--brand-plex-hover); }
+  :root:not(.a11y-contrast) button.button.btn-plex:active { --brand-bg: var(--brand-plex-pressed); }
+  /* Focus: the brand colour stays; two rings outside it in the theme's own
+     focus colours, one of which every theme keeps at 3:1 on its page. */
+  :root:not(.a11y-contrast) button.button:is(.btn-jellyfin, .btn-plex):focus-visible {
+    background: var(--brand-bg); color: var(--brand-fg);
+    outline: 3px solid var(--focus-outline); outline-offset: 2px;
+    box-shadow: var(--brand-edge, 0 0 #0000), 0 0 0 7px var(--focus);
+  }
+}
 .home-tile .letter-icon { inline-size: 2.5rem; block-size: 2.5rem; border-radius: 0.625rem; font-size: 1.125rem; font-weight: 800; }
 /* More contrast: no colour, a plain letter in a ring. */
 html.a11y-contrast .letter-icon { color: var(--text); background: none; border: 1px solid currentColor; }
@@ -3525,6 +3739,10 @@ th[aria-sort="descending"] > a::after { content: " \25BC"; }
 /* The machines table keeps each figure on one line; the table scrolls sideways instead. */
 .table-wrap td { white-space: nowrap; }
 .table-wrap th[scope="row"] { white-space: nowrap; }
+/* A cell holding a long name, web address or details wraps (a name in
+   the row heading between words, the rest anywhere), so the table fits its card. */
+.table-wrap tbody :is(td, th).cell-wrap { white-space: normal; overflow-wrap: break-word; }
+.table-wrap tbody td.cell-wrap { overflow-wrap: anywhere; min-inline-size: 12rem; }
 
 /* The time range choice above a machine's graphs: spaced and easy to touch. */
 nav.range-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 1rem; }

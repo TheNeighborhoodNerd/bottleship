@@ -39,9 +39,19 @@
 
   function grounds() {
     // The theme in use (#442: a hidden field; each theme has its own Apply).
+    // Its own side's background and surface, then (after ";") its other
+    // side's, when it has one (#478).
     var chosen = document.getElementById("look-theme");
     var list = chosen ? chosen.getAttribute("data-grounds") || "" : "";
-    return list.split(",").filter(function (colour) { return colour; });
+    return list.split(";").map(function (side) {
+      return side.split(",").filter(function (colour) { return colour; });
+    }).filter(function (side) { return side.length; });
+  }
+  function readsOn(colour, side) {
+    return side.every(function (ground) {
+      var ratio = contrast(colour, ground);
+      return ratio !== null && ratio >= 4.5;
+    });
   }
 
   function update() {
@@ -50,10 +60,9 @@
       live.textContent = "";
       return;
     }
-    var readable = grounds().every(function (ground) {
-      var ratio = contrast(accent, ground);
-      return ratio !== null && ratio >= 4.5;
-    });
+    // Readable on either side is enough: the other side gets a readable
+    // shade of it by itself.
+    var readable = grounds().some(function (side) { return readsOn(accent, side); });
     live.textContent = words.getAttribute(readable ? "data-good" : "data-bad");
   }
 
@@ -78,11 +87,14 @@
   var presets = document.getElementById("accent-presets");
   var buttons = presets ? Array.prototype.slice.call(presets.querySelectorAll("button")) : [];
   function shade(button) {
-    var list = grounds();
     var pale = button.getAttribute("data-pale");
     var deep = button.getAttribute("data-deep");
-    var reads = list.every(function (ground) { return contrast(pale, ground) >= 4.5; });
-    return list.length && reads ? pale : deep;
+    var sides = grounds();
+    for (var i = 0; i < sides.length; i++) {
+      if (readsOn(pale, sides[i])) { return pale; }
+      if (readsOn(deep, sides[i])) { return deep; }
+    }
+    return deep;
   }
   function showPresets() {
     var typed = field.value.trim().toLowerCase();

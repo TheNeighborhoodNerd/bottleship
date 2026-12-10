@@ -9103,7 +9103,7 @@ async fn status_checks_list_first_with_one_add_button_and_a_page_per_check() {
         .get(&mut admin, BOTTLESHIP, "/admin/uptime/new")
         .await;
     assert_eq!(new.status, StatusCode::OK);
-    for kind in ["web", "tcp", "dns", "heartbeat"] {
+    for kind in ["web", "tcp", "dns", "ping", "heartbeat"] {
         assert!(
             new.body.contains(&format!("/admin/uptime/new?kind={kind}")),
             "{kind}"
@@ -9251,6 +9251,78 @@ async fn status_checks_list_first_with_one_add_button_and_a_page_per_check() {
         assert_ne!(refused.status, StatusCode::OK, "{path}");
         assert!(!refused.body.contains("Broker"), "{path}");
     }
+}
+
+/// Ping checks (2026-12-06): a machine and a name, no port; listed and
+/// filtered as Ping. Where the system allows no pings, the form says so and
+/// nothing is added.
+#[tokio::test]
+async fn ping_checks_are_added_listed_and_filtered() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let form = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime/new?kind=ping")
+        .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(
+        form.body.contains("name=\"kind\" value=\"ping\""),
+        "{}",
+        form.body
+    );
+    assert!(!form.body.contains("name=\"port\""), "a ping has no port");
+    assert!(!form.body.contains("name=\"lookup\""));
+    let allowed = bottleship::uptime::probes::ping_allowed();
+    assert_eq!(
+        form.body.contains("doesn&#39;t let Bottleship send pings")
+            || form.body.contains("doesn't let Bottleship send pings"),
+        !allowed
+    );
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/uptime/checks/add",
+            "name=Printer&kind=ping&host=Printer.home",
+        )
+        .await;
+    if !allowed {
+        assert_eq!(
+            added.location(),
+            "/admin/uptime/new?kind=ping&notice=check-refused"
+        );
+        return;
+    }
+    assert_eq!(added.location(), "/admin/uptime?notice=check-added#checks");
+    for refused in [
+        "name=Again&kind=ping&host=printer.home",
+        "name=Bad&kind=ping&host=na+s",
+        "name=Printer&kind=ping&host=other.home",
+    ] {
+        let answer = server
+            .post(&mut admin, "/admin/uptime/checks/add", refused)
+            .await;
+        assert_eq!(
+            answer.location(),
+            "/admin/uptime/new?kind=ping&notice=check-refused",
+            "{refused}"
+        );
+    }
+    let list = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime?show=ping")
+        .await;
+    assert!(list.body.contains("ping://printer.home"), "{}", list.body);
+    let port = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime?show=port")
+        .await;
+    assert!(!port.body.contains("ping://printer.home"));
+    let one = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            "/admin/uptime/check?address=ping%3A//printer.home",
+        )
+        .await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.body);
+    assert!(one.body.contains("action=\"/admin/uptime/checks/remove\""));
 }
 
 #[tokio::test]
@@ -11592,4 +11664,294 @@ async fn a_laid_out_board_is_moved_and_resized_on_the_board() {
         "{}",
         page.body
     );
+}
+
+// ---------------------------------------------------- Uptime Kuma (#486)
+
+/// Waiting imports are kept per account, and every test server's admin is
+/// account 1: one Kuma test at a time.
+static KUMA_IMPORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn kuma_file(name: &str) -> Vec<u8> {
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/kuma/").to_string() + name)
+        .unwrap()
+}
+
+async fn upload_kuma(server: &Server, admin: &mut Browser, name: &str, bytes: &[u8]) -> Answer {
+    server
+        .upload(
+            admin,
+            "/admin/uptime/import",
+            &[Part::File("kuma", name, bytes)],
+        )
+        .await
+}
+
+async fn count_in(server: &Server, sql: &'static str) -> i64 {
+    server
+        .db
+        .call(move |db| db.query_row(sql, [], |row| row.get::<_, i64>(0)))
+        .await
+        .unwrap()
+}
+
+/// #486: Kuma 2's database becomes apps and TCP, DNS and ping checks with their
+/// settings. It needs two-factor to save, shows what is left out and why,
+/// never shows or keeps a secret from an address, and a second import finds
+/// everything already checked.
+#[tokio::test]
+async fn uptime_kuma_database_becomes_apps_and_checks() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::new().await;
+    let bytes = kuma_file("kuma2.db");
+
+    // A password alone sees what it would become, and can't save it.
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let form = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime/new")
+        .await;
+    assert!(form.body.contains("/admin/uptime/import"), "{}", form.body);
+    let page = upload_kuma(&server, &mut admin, "kuma.db", &bytes).await;
+    assert!(
+        page.body.contains("signed in with two-factor"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Import these checks"), "{}", page.body);
+
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = upload_kuma(&server, &mut admin, "kuma.db", &bytes).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for words in [
+        "Coming in (10)",
+        "Left out (5)",
+        "A ping check of",
+        "point its job at a Bottleship heartbeat",
+        "holds a password or a key",
+        "isn&#39;t one word",
+    ] {
+        assert!(
+            page.body.contains(words) || page.body.contains(&words.replace("&#39;", "'")),
+            "{words}: {}",
+            page.body
+        );
+    }
+    for secret in ["kuma-test-key-123", "hunter2", "apikey"] {
+        assert!(!page.body.contains(secret), "{secret}");
+    }
+    assert_eq!(
+        count_in(&server, "SELECT COUNT(*) FROM board_apps").await,
+        0
+    );
+
+    let form = format!("ticket={}", ticket(&page.body));
+    let done = server
+        .post(&mut admin, "/admin/uptime/import/confirm", &form)
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(
+        done.body
+            .contains("Added 7 apps and 3 TCP, DNS or ping checks"),
+        "{}",
+        done.body
+    );
+    assert_eq!(
+        count_in(&server, "SELECT COUNT(*) FROM board_apps").await,
+        7
+    );
+    assert_eq!(
+        count_in(&server, "SELECT COUNT(*) FROM port_checks").await,
+        3
+    );
+    // Each check's settings came with it.
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM monitors WHERE address = 'https://cloud.home:443'
+               AND path = '/status.php' AND timeout_seconds = 20 AND resend_every = 5"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM monitors WHERE skip = 1
+               AND address IN ('https://blog.example.org:443', 'http://wiki.home:80')"
+        )
+        .await,
+        2,
+        "paused, and paused by its group"
+    );
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM monitors WHERE every_minutes = 2 AND retries = 3"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM monitors WHERE upside_down = 1 AND path = '/down'"
+        )
+        .await,
+        1
+    );
+    // No secret anywhere it could be kept.
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT (SELECT COUNT(*) FROM board_apps WHERE address LIKE '%hunter2%' OR address LIKE '%apikey%')
+                  + (SELECT COUNT(*) FROM monitors WHERE address LIKE '%hunter2%' OR address LIKE '%apikey%')
+                  + (SELECT COUNT(*) FROM activity WHERE coalesce(after, '') LIKE '%apikey%')"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM activity WHERE after LIKE 'from Uptime Kuma: 7 apps, 3 checks (%Jellyfin%'"
+        )
+        .await,
+        1
+    );
+
+    // The ticket is used up; the same file again finds it all checked.
+    let again = server
+        .post(&mut admin, "/admin/uptime/import/confirm", &form)
+        .await;
+    assert!(
+        again.location().ends_with("notice=expired"),
+        "{}",
+        again.location()
+    );
+    let page = upload_kuma(&server, &mut admin, "kuma.db", &bytes).await;
+    assert!(page.body.contains("Coming in (0)"), "{}", page.body);
+    assert!(page.body.contains("already checks this"), "{}", page.body);
+
+    // A member can do none of it.
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    let refused = upload_kuma(&server, &mut robin, "kuma.db", &bytes).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+}
+
+/// #486: Kuma 1's JSON backup comes in the same way, and another admin can't
+/// use someone else's ticket.
+#[tokio::test]
+async fn uptime_kuma_backup_comes_in_too() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = upload_kuma(
+        &server,
+        &mut admin,
+        "backup.json",
+        &kuma_file("kuma1-backup.json"),
+    )
+    .await;
+    assert!(page.body.contains("Coming in (10)"), "{}", page.body);
+    let form = format!("ticket={}", ticket(&page.body));
+    let mut alex = server.member(&mut admin, "Alex", None).await;
+    let refused = server
+        .post(&mut alex, "/admin/uptime/import/confirm", &form)
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
+    let done = server
+        .post(&mut admin, "/admin/uptime/import/confirm", &form)
+        .await;
+    assert!(
+        done.body
+            .contains("Added 7 apps and 3 TCP, DNS or ping checks"),
+        "{} {}",
+        done.status,
+        done.location()
+    );
+}
+
+/// #486: files that aren't Kuma's say so and save nothing; a database copied
+/// while Kuma ran (its checks still in the -wal file) says how to copy it.
+#[tokio::test]
+async fn files_that_are_not_kumas_say_so() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = upload_kuma(&server, &mut admin, "notes.txt", b"hello there").await;
+    assert!(
+        page.body.contains("isn't Uptime Kuma") || page.body.contains("isn&#39;t Uptime Kuma"),
+        "{}",
+        page.body
+    );
+    let page = upload_kuma(&server, &mut admin, "x.json", b"{\"boards\": []}").await;
+    assert!(
+        page.body.contains("not a backup from Uptime Kuma 1"),
+        "{}",
+        page.body
+    );
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("kuma.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE monitor (id INTEGER PRIMARY KEY, name TEXT, type TEXT)")
+        .unwrap();
+    let page = upload_kuma(
+        &server,
+        &mut admin,
+        "kuma.db",
+        &std::fs::read(&path).unwrap(),
+    )
+    .await;
+    assert!(page.body.contains("kuma.db-wal"), "{}", page.body);
+    let page = upload_kuma(&server, &mut admin, "kuma.db", b"").await;
+    assert!(page.body.contains("database or backup"), "{}", page.body);
+    assert_eq!(
+        count_in(&server, "SELECT COUNT(*) FROM board_apps").await,
+        0
+    );
+}
+
+/// #486: another admin can't use someone's ticket, and a Co-Admin's import
+/// is told to the Admin.
+#[tokio::test]
+async fn a_co_admins_kuma_import_is_told_to_the_admin() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::new().await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let _pat = server.password_only_admin(&mut sam).await;
+    let mut pat = server.signed_in_two_step("Pat", "my own password").await;
+    let sams = upload_kuma(&server, &mut sam, "kuma.db", &kuma_file("kuma2.db")).await;
+    let sams = format!("ticket={}", ticket(&sams.body));
+    let refused = server
+        .post(&mut pat, "/admin/uptime/import/confirm", &sams)
+        .await;
+    assert!(
+        refused.location().ends_with("notice=expired"),
+        "{}",
+        refused.location()
+    );
+
+    let told = || async {
+        count_in(
+            &server,
+            "SELECT COUNT(*) FROM event_outbox WHERE kind = 'co_admin_action'",
+        )
+        .await
+    };
+    let before = told().await;
+    let page = upload_kuma(&server, &mut pat, "kuma.db", &kuma_file("kuma2.db")).await;
+    let form = format!("ticket={}", ticket(&page.body));
+    let done = server
+        .post(&mut pat, "/admin/uptime/import/confirm", &form)
+        .await;
+    assert!(done.body.contains("Added 7 apps"), "{}", done.body);
+    assert_eq!(told().await, before + 1);
+    // Sam's own ticket still works after Pat's refusal (Pat didn't use it
+    // up); everything is checked by now.
+    let done = server
+        .post(&mut sam, "/admin/uptime/import/confirm", &sams)
+        .await;
+    assert!(done.body.contains("Added 0 apps"), "{}", done.body);
 }

@@ -1202,7 +1202,11 @@ async fn the_admin_home_says_which_version_is_running() {
     let site = Site::new().await;
     let mut admin = site.signed_in("Sam", PASSWORD).await;
     let home = site.get(&mut admin, "/admin").await;
-    assert!(home.body.contains("0.0.2"), "{}", home.body);
+    assert!(
+        home.body.contains(env!("CARGO_PKG_VERSION")),
+        "{}",
+        home.body
+    );
 }
 
 /// Every browser's sign-in and password confirmation, an hour older.
@@ -2072,4 +2076,74 @@ async fn a_refused_rules_change_opens_that_services_form() {
     assert!(main[fold..].contains("value=\"not a domain\""), "{main}");
     // The Add form is still folded.
     assert!(!main.contains("<details class=\"add-form\" open"), "{main}");
+}
+
+// ----- the admin hardening list (#498) ---------------------------------------
+
+async fn add_fake_passkey(site: &Site, number: u32) {
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO passkeys
+                     (account_id, name, credential_id, credential, domain, user_handle, added_at)
+                 VALUES (1, ?1, ?2, '{}', 'example.test', '123e4567-e89b-12d3-a456-426614174000', 1)",
+                (format!("key {number}"), format!("credential-{number}")),
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_admin_with_one_way_through_the_second_step_is_told_to_add_another() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let says = |page: &Answer| page.body.contains("only one way through the second step");
+
+    // No second step at all: the other notice, not this one.
+    assert!(!says(&site.get(&mut admin, "/admin").await));
+
+    // One passkey and no codes: told, on both pages.
+    add_fake_passkey(&site, 1).await;
+    assert!(says(&site.get(&mut admin, "/admin").await));
+    assert!(says(&site.get(&mut admin, "/account").await));
+
+    // Two: nothing to say.
+    add_fake_passkey(&site, 2).await;
+    assert!(!says(&site.get(&mut admin, "/admin").await));
+    assert!(!says(&site.get(&mut admin, "/account").await));
+}
+
+#[tokio::test]
+async fn the_activity_page_can_show_only_failed_second_steps() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let sam = site.sam(&admin).await;
+    // A wrong code, and a passkey refused, written the way sign-in writes them.
+    site.db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO activity (at, event, actor_id, actor_name)
+                 VALUES (10, 'wrong_code', 1, 'Sam'), (11, 'passkey_refused', 1, 'Sam'),
+                        (12, 'code_limit_reached', 1, 'Sam');",
+            )
+        })
+        .await
+        .unwrap();
+    let all = site.get(&mut admin, "/admin/activity").await;
+    assert!(all.body.contains("Signed in"), "{}", all.body);
+    assert!(all.body.contains("show=second_step"));
+
+    let only = site
+        .get(&mut admin, "/admin/activity?show=second_step")
+        .await;
+    assert!(only.body.contains("Typed a wrong two-factor code"));
+    assert!(only.body.contains("Too many wrong codes"));
+    assert!(!only.body.contains(">Signed in<"), "{}", only.body);
+    let filtered = site
+        .auth
+        .activity_failed_second_step(&sam, None, 50)
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 3);
 }

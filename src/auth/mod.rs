@@ -205,8 +205,10 @@ mod plugins;
 mod secrets;
 mod service;
 mod settings;
+pub mod setup_code;
 mod shell;
 mod totp;
+mod whats_new;
 
 pub use access_ends::{ACCESS_DAYS_MAX, AccessAction, LockReason, access_ended, keep_watching};
 pub use activity::tidy as tidy_activity;
@@ -231,7 +233,9 @@ pub use invites::{
     NewInviteOutcome, UsedInviteInfo,
 };
 pub use limits::{
-    FORGOT_PER_ADDRESS, FORGOT_PER_ADDRESS_AND_ACCOUNT, Limit, Limits, counted_address,
+    CODE_MEMORY, CODES_BEFORE_EMAIL, FIRST_CODE_WAIT, FORGOT_PER_ADDRESS,
+    FORGOT_PER_ADDRESS_AND_ACCOUNT, FREE_WRONG_CODES, HOME_PER_ACCOUNT, LONGEST_CODE_WAIT, Limit,
+    Limits, STRICT_SETTING, code_wait_after, counted_address, home_gets_higher_account_limit,
     invite_name_limit, limits, read_counted_address, record_failure, wait_needed,
 };
 pub use links::{

@@ -110,6 +110,20 @@ pub mod said {
         }
     }
 
+    pub fn uptime_import(co_admin: &str, apps: usize, checks: usize) -> String {
+        let apps = if apps == 1 {
+            "1 app".to_string()
+        } else {
+            format!("{apps} apps")
+        };
+        let checks = if checks == 1 {
+            "1 TCP, DNS or ping check".to_string()
+        } else {
+            format!("{checks} TCP, DNS or ping checks")
+        };
+        format!("{co_admin} imported checks from Uptime Kuma: {apps} and {checks}")
+    }
+
     pub fn backup_schedule(co_admin: &str, when: &str) -> String {
         format!("{co_admin} set scheduled backups to {when}")
     }

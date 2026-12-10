@@ -1621,7 +1621,10 @@ async fn a_newer_version_is_told_to_admins_only_and_can_be_hidden_until_the_next
         "{}",
         home.body
     );
-    assert!(home.body.contains("You run 0.0.2."));
+    assert!(
+        home.body
+            .contains(&format!("You run {}.", bottleship::VERSION))
+    );
     assert!(
         home.body
             .contains(r#"href="https://example.com/releases/v9.0.0""#)

@@ -18,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension};
 use super::access_ends;
 use super::activity::{self, Event, Record};
 use super::directory::{GroupId, Rank, put_in_groups};
+use super::email::email_of;
 use super::limits::{self, account_subject, address_subject};
 use super::password::{self, HashError, PasswordRefused};
 use super::secrets::{self, CannotOpen, RandomUnavailable, SecretKey};
@@ -185,6 +186,12 @@ pub enum LoginOutcome {
     TooManyTries {
         wait_seconds: i64,
     },
+    /// The account (or the name typed) has had too many wrong passwords from
+    /// outside (#498). Said the same for a name nobody has. A passkey or a
+    /// sign-in from home still works, and the page says so.
+    AccountBlocked {
+        wait_seconds: i64,
+    },
     /// They proved who they are (password, then code if they have one, a
     /// passkey, or a service that vouched for them), but their access has
     /// ended (#315). Never given to someone who hasn't proved it.
@@ -199,6 +206,14 @@ pub enum CodeOutcome {
     WrongCode,
     TooManyTries {
         wait_seconds: i64,
+    },
+    /// This was the account's third wrong code in a row (#498): the password
+    /// is probably known to someone else. The visible answer is exactly the
+    /// wrong-code answer (the wait that follows is silent, so it can't be
+    /// used to tell a real pending sign-in from a made-up one); `tell` is the
+    /// address to email about it, given once a run, on this try.
+    WrongCodeLimitReached {
+        tell: Option<String>,
     },
     /// The half-finished login is unknown or too old. Start again.
     Expired,
@@ -262,9 +277,13 @@ pub enum PasswordChangeOutcome {
     SameAsCurrent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResetOutcome {
-    Reset,
+    /// Done. `tell` is the account's confirmed email address, if it has one:
+    /// the command emails it so the owner learns it happened (#498).
+    Reset {
+        tell: Option<String>,
+    },
     NoSuchAccount,
     NotSetUp,
 }
@@ -296,6 +315,10 @@ pub struct AccountSummary {
     /// They may turn two-factor off now. An admin may not while Bottleship
     /// is online, so the page doesn't offer a form the server would refuse.
     pub may_remove_second_step: bool,
+    /// How many separate ways they have through the second step: each
+    /// passkey, the code app, and its recovery codes while some are unused.
+    /// One is a single point of failure (#498, hardening row 1).
+    pub second_step_ways: usize,
 }
 
 /// What [`Auth::create`] needs to make an account.
@@ -769,6 +792,10 @@ impl Auth {
             }
             let id = insert_account(db, &username, &hash, role, member_rank, now)?;
             put_in_groups(db, id, &groups)?;
+            if first_admin_only {
+                // The setup code (#497) is used up with the Admin it let in.
+                super::setup_code::use_up(db)?;
+            }
             if made_by.is_some() {
                 // 2026-11-12: someone whose account an admin made must
                 // choose their own password the first time they sign in.
@@ -794,12 +821,38 @@ impl Auth {
 
     // ----- logging in -----------------------------------------------------
 
-    /// The password step. `from` is the address the request came from.
+    /// The password step, from an address that is not known to be at home.
+    /// `from` is the address the request came from. The web pages use
+    /// [`Auth::start_login_at`], which says whether the visitor is at home.
     pub async fn start_login(
         &self,
         username: &str,
         password: &str,
         from: IpAddr,
+        now: i64,
+    ) -> Result<LoginOutcome, AuthError> {
+        self.start_login_at(username, password, from, false, now)
+            .await
+    }
+
+    /// The password step. `from` is the address the request came from and
+    /// `at_home` whether the visitor's home sign-in may skip the account's
+    /// limit (a higher cap applies): the caller's answer from [`limits::home_gets_higher_account_limit`]
+    /// (at home by the gate's own test, and addresses not masked).
+    ///
+    /// The per-account wrong-password limit (#498) is higher from home
+    /// ([`limits::HOME_PER_ACCOUNT`], [`limits::home_gets_higher_account_limit`]), and an account with
+    /// two-factor is never stopped by it: over the limit, sign-in goes on to
+    /// the code step whether or not the password was right, so the block
+    /// never says which it was (it does show that the name is a real
+    /// two-factor account, which an unknown name never gets). The
+    /// per-address limit always applies.
+    pub async fn start_login_at(
+        &self,
+        username: &str,
+        password: &str,
+        from: IpAddr,
+        at_home: bool,
         now: i64,
     ) -> Result<LoginOutcome, AuthError> {
         enum Before {
@@ -812,16 +865,31 @@ impl Auth {
             Unknown,
             /// The try is already counted against the account and the
             /// address (these rows), and is taken back if the password is
-            /// right.
-            Found(AccountRow, [i64; 2]),
+            /// right (but not over the limit: see the last flag).
+            /// The last flag: the account is over its wrong-password limit,
+            /// has two-factor, and so goes on to the code step anyway.
+            Found(AccountRow, [i64; 2], bool),
         }
 
         let key = username_key(username.trim());
         // Guesses at names with no account are counted under the name too,
-        // and block it after the same number of tries as a real account.
-        // Otherwise "blocked after five tries" would show that the name is
-        // real.
+        // and block it after the same number of tries as a real account
+        // without two-factor, so "blocked" alone doesn't show that a name is
+        // real. A real account *with* two-factor is the known exception
+        // (#498): over the limit it goes on to the code step instead of
+        // being blocked, so someone who has made 50 or more tries an hour at
+        // a name can tell it is a real two-factor account. Accepted and
+        // written down in docs/HARDENING.md (remaining lockouts).
         let name = name_subject(&key);
+        // The caller already asked `limits::home_gets_higher_account_limit`
+        // (the web page knows whether addresses look masked). From home the
+        // cap is higher, for real and unknown names alike, so home can't be
+        // used to tell them apart.
+        let account_limit = if at_home {
+            limits::HOME_PER_ACCOUNT
+        } else {
+            limits::limits().per_account
+        };
 
         // A blocked address is turned away before it queues for a hashing
         // place, so a flood from one can't hold up everyone else's sign-ins.
@@ -851,24 +919,30 @@ impl Auth {
                 // after that work, a burst of tries sent at once would all
                 // pass the check first.
                 let Some(row) = account_by_key(db, &key)? else {
-                    if let Some(wait) =
-                        limits::wait_needed(db, &name, limits::limits().per_account, now)?
-                    {
+                    if let Some(wait) = limits::wait_needed(db, &name, account_limit, now)? {
                         return Ok(Before::NameWait(wait));
                     }
                     limits::record_failure(db, &name, now)?;
                     limits::record_failure(db, &address_subject(from), now)?;
                     return Ok(Before::Unknown);
                 };
-                if let Some(wait) = account_wait(db, row.account.id, now)? {
+                let over = limits::wait_needed(
+                    db,
+                    &account_subject(row.account.id.get()),
+                    account_limit,
+                    now,
+                )?;
+                let over_limit = over.is_some();
+                let carries_on = over_limit && row.account.second_step == SecondStep::SetUp;
+                if let (Some(wait), true) = (over, over_limit && !carries_on) {
                     return Ok(Before::NameWait(wait));
                 }
                 let charged = charge_failures(db, row.account.id, from, now)?;
-                Ok(Before::Found(row, charged))
+                Ok(Before::Found(row, charged, carries_on))
             })
             .await?;
 
-        let (row, charged) = match before {
+        let (row, charged, carries_on) = match before {
             Before::AddressWait(wait_seconds) => {
                 drop(place);
                 return Ok(LoginOutcome::TooManyTries { wait_seconds });
@@ -877,7 +951,7 @@ impl Auth {
                 // Spend the time a real check takes, so a blocked real
                 // account doesn't answer faster than a blocked unknown name.
                 Self::spend_decoy_time_in(place, password).await?;
-                return Ok(LoginOutcome::TooManyTries { wait_seconds });
+                return Ok(LoginOutcome::AccountBlocked { wait_seconds });
             }
             Before::Unknown => {
                 // Do the same slow work as for a real account, so the time
@@ -897,7 +971,7 @@ impl Auth {
                 .await?;
                 return Ok(LoginOutcome::WrongUsernameOrPassword);
             }
-            Before::Found(row, charged) => (row, charged),
+            Before::Found(row, charged, carries_on) => (row, charged, carries_on),
         };
 
         let stored = row.password_hash.clone();
@@ -923,6 +997,17 @@ impl Auth {
 
         let account = row.account;
         self.run(move |db, _| {
+            // A wrong password: normally the one answer. Over the limit, for
+            // an account with two-factor, a made-up half-finished sign-in
+            // that looks like the real one and fails at the end (#498).
+            let refused = |db: &Connection| -> Result<LoginOutcome, AuthError> {
+                if carries_on {
+                    return Ok(LoginOutcome::CodeNeeded {
+                        pending: store_pending(db, account.id, "code_decoy", now)?,
+                    });
+                }
+                Ok(LoginOutcome::WrongUsernameOrPassword)
+            };
             if !matches {
                 // Already counted, before the password was checked.
                 activity::record(
@@ -930,23 +1015,34 @@ impl Auth {
                     now,
                     Record::new(Event::SignInFailed, Some(account.id), Some(from)),
                 )?;
-                return Ok(LoginOutcome::WrongUsernameOrPassword);
+                return refused(db);
             }
-            // The password was right: take back the try counted for it.
-            refund_failures(db, charged)?;
+            // The password was right: take back the try counted for it. Not
+            // over the limit, though: there a right and a wrong password must
+            // leave the same trace, or the address's own limit would say
+            // which it was.
+            if !carries_on {
+                refund_failures(db, charged)?;
+            }
             // The account may have changed while the password was being
             // checked (two-factor just set up, say), so read it again. If
             // the password itself changed (an admin gave a new one), the one
             // typed no longer counts.
             let Some(now_stored) = account_row_by_id(db, account.id)? else {
-                return Ok(LoginOutcome::WrongUsernameOrPassword);
+                return refused(db);
             };
             if now_stored.password_hash != stored {
-                return Ok(LoginOutcome::WrongUsernameOrPassword);
+                return refused(db);
             }
             let account = now_stored.account;
             let checked = PasswordChecked::for_account(account);
-            match checked.next(read_exposure(db)?) {
+            let after = checked.next(read_exposure(db)?);
+            // Over the limit, only the code step may follow (the account
+            // lost its two-factor while the password was being checked).
+            if carries_on && !matches!(after, AfterPassword::CodeNeeded(_)) {
+                return refused(db);
+            }
+            match after {
                 AfterPassword::Complete(done) => {
                     limits::clear(db, &account_subject(account.id.get()))?;
                     // The proof is made here, from a fresh read, in the
@@ -998,6 +1094,15 @@ impl Auth {
     }
 
     /// The second step: a six-digit app code, or an unused recovery code.
+    ///
+    /// Wrong codes (recovery codes too) have their own count per account,
+    /// apart from wrong passwords, with a doubling wait after the first two
+    /// ([`limits::code_wait_after`], #498). The wait is silent, and the
+    /// third wrong code tells the owner: see
+    /// [`CodeOutcome::WrongCodeLimitReached`].
+    /// A half-finished sign-in that was made up for a wrong password (over
+    /// the password limit) answers exactly like a real one, never accepts
+    /// anything, and counts only against the address.
     pub async fn finish_login_with_code(
         &self,
         pending: &str,
@@ -1008,19 +1113,66 @@ impl Auth {
         let pending_hash = secrets::fingerprint(pending);
         let typed = typed.to_string();
         self.run(move |db, key| {
-            let Some(account) = pending_account(db, &pending_hash, "code", now)? else {
+            let Some((account, made_up)) = pending_code_account(db, &pending_hash, now)? else {
                 return Ok(CodeOutcome::Expired);
             };
-            if let Some(wait_seconds) = either_wait(db, account.id, from, now)? {
+            if let Some(wait_seconds) = address_wait(db, from, now)? {
                 return Ok(CodeOutcome::TooManyTries { wait_seconds });
             }
+            let code_subject = limits::code_subject(account.id.get());
+            // Silent wait (#498): while the account waits
+            // between codes, every code (a right one too) is answered exactly
+            // like a wrong one, and nothing new is counted for the account. A
+            // made-up sign-in answers the same, so the answer never depends
+            // on the account's count. Only the address is charged, as for any
+            // wrong code.
+            let paused = limits::code_wait(db, &code_subject, now)?.is_some();
+            if made_up || paused {
+                // The same reads a real wrong code makes (its set-up, its
+                // count), so the answer takes about as long either way.
+                let _same_work: i64 = db.query_row(
+                    "SELECT COUNT(*) FROM second_steps WHERE account_id = ?1",
+                    [account.id.get()],
+                    |row| row.get(0),
+                )?;
+                let _same_count = limits::code_misses(db, &code_subject, now)?;
+                limits::record_aimed_failure(
+                    db,
+                    &limits::address_subject(from),
+                    Some(account.id.get()),
+                    now,
+                )?;
+                return Ok(CodeOutcome::WrongCode);
+            }
             let Some(proof) = check_code(db, key, account.id, &typed, now, true)? else {
-                record_failures(db, account.id, from, now)?;
+                limits::record_aimed_failure(
+                    db,
+                    &limits::address_subject(from),
+                    Some(account.id.get()),
+                    now,
+                )?;
+                limits::record_aimed_failure(db, &code_subject, Some(account.id.get()), now)?;
                 activity::record(
                     db,
                     now,
                     Record::new(Event::WrongCode, Some(account.id), Some(from)),
                 )?;
+                // The third wrong code in a row: the password is probably
+                // known to someone else. Said in the log, and to the
+                // account's confirmed address if it has one (the caller
+                // emails it), once a run: the count only grows until a right
+                // code or a quiet day clears it.
+                if limits::code_misses(db, &code_subject, now)? == limits::CODES_BEFORE_EMAIL {
+                    activity::record(
+                        db,
+                        now,
+                        Record::new(Event::CodeLimitReached, Some(account.id), Some(from)),
+                    )?;
+                    let tell = email_of(db, account.id)?
+                        .filter(|on_file| on_file.confirmed)
+                        .map(|on_file| on_file.address);
+                    return Ok(CodeOutcome::WrongCodeLimitReached { tell });
+                }
                 return Ok(CodeOutcome::WrongCode);
             };
             let Ok(done) = AwaitingSecondStep::resume(account).finish(proof) else {
@@ -1029,6 +1181,7 @@ impl Auth {
             db.prepare("DELETE FROM pending_logins WHERE token_hash = ?1")?
                 .execute([&pending_hash])?;
             limits::clear(db, &account_subject(account.id.get()))?;
+            limits::clear(db, &code_subject)?;
             let Some(open) = access_ends::check(db, account.id, now)? else {
                 access_ends::log_refused(db, account.id, from, now)?;
                 return Ok(CodeOutcome::AccessEnded);
@@ -1159,6 +1312,7 @@ impl Auth {
                     Ok((found.get(0)?, found.get(1)?, found.get(2)?))
                 })?;
             let exposure = read_exposure(db)?;
+            let second_step_ways = second_step_ways(db, id)?;
             Ok(Some(AccountSummary {
                 username: row.username,
                 role: row.account.role,
@@ -1168,6 +1322,7 @@ impl Auth {
                 rank: super::Rank::from_columns(stored_owner, &stored_role, &stored_rank),
                 may_remove_second_step: super::may_remove_second_step(&row.account, exposure)
                     .is_ok(),
+                second_step_ways,
             }))
         })
         .await
@@ -1467,7 +1622,7 @@ impl Auth {
                 if let Err(refused) = may_remove_second_step(&row.account, read_exposure(db)?) {
                     return Ok(Before::Outcome(RemoveOutcome::Refused(refused)));
                 }
-                if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+                if let Some(wait_seconds) = address_wait(db, from, now)? {
                     return Ok(Before::Outcome(RemoveOutcome::TooManyTries {
                         wait_seconds,
                     }));
@@ -1542,7 +1697,7 @@ impl Auth {
                 if let Err(refused) = password::check_new_password(&row.username, &new_for_rules) {
                     return Ok(Before::Outcome(PasswordChangeOutcome::Refused(refused)));
                 }
-                if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+                if let Some(wait_seconds) = address_wait(db, from, now)? {
                     return Ok(Before::Outcome(PasswordChangeOutcome::TooManyTries {
                         wait_seconds,
                     }));
@@ -1599,6 +1754,9 @@ impl Auth {
             db.prepare("DELETE FROM sessions WHERE account_id = ?1 AND token_hash != ?2")?
                 .execute((id.get(), &keep))?;
             limits::clear(db, &account_subject(id.get()))?;
+            // The wrong-code count goes too (#498): a new password ends
+            // whatever a stranger knew.
+            limits::clear(db, &limits::code_subject(id.get()))?;
             activity::record(
                 db,
                 now,
@@ -1739,8 +1897,14 @@ impl Auth {
             let Some(row) = account_by_key(db, &key)? else {
                 return Ok(false);
             };
-            db.prepare("DELETE FROM login_failures WHERE subject = ?1 OR subject = ?2")?
-                .execute((account_subject(row.account.id.get()), name_subject(&key)))?;
+            db.prepare(
+                "DELETE FROM login_failures WHERE subject = ?1 OR subject = ?2 OR subject = ?3",
+            )?
+            .execute((
+                account_subject(row.account.id.get()),
+                name_subject(&key),
+                limits::code_subject(row.account.id.get()),
+            ))?;
             activity::record(
                 db,
                 now,
@@ -1795,7 +1959,11 @@ impl Auth {
             db.prepare("DELETE FROM pending_logins WHERE account_id = ?1")?
                 .execute([id])?;
             limits::clear(db, &account_subject(id))?;
-            Ok(ResetOutcome::Reset)
+            limits::clear(db, &limits::code_subject(id))?;
+            let tell = email_of(db, row.account.id)?
+                .filter(|on_file| on_file.confirmed)
+                .map(|on_file| on_file.address);
+            Ok(ResetOutcome::Reset { tell })
         })
         .await
     }

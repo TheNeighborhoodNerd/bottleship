@@ -55,9 +55,11 @@
         "red-shade": "#3b0d04",
         "brass": "#c9a24a",
         "hull": "#120a05",
-        "sail": "#1d140c",
+        "sail": "#16110d",
         "shade": "#06202b",
-        "ink-red": "#7a1f0f"
+        "ink-red": "#7a1f0f",
+        "bone": "#e6dcc0",
+        "star": "#f4ecd2"
       },
       "brightest": "#444b50"
     },
@@ -116,9 +118,11 @@
         "red-shade": "#043238",
         "brass": "#b8903a",
         "hull": "#5a3a1c",
-        "sail": "#f6ecd2",
+        "sail": "#2b231c",
         "shade": "#fbf3dc",
-        "ink-red": "#0b5158"
+        "ink-red": "#0b5158",
+        "bone": "#fbf3dc",
+        "star": "#a9dcef"
       },
       "brightest": "#6fcfc8"
     },
@@ -177,9 +181,11 @@
         "red-shade": "#3b0404",
         "brass": "#d4a54a",
         "hull": "#0a0203",
-        "sail": "#1a0809",
+        "sail": "#140607",
         "shade": "#0d0405",
-        "ink-red": "#8f1010"
+        "ink-red": "#8f1010",
+        "bone": "#f0d2bf",
+        "star": "#ffb38f"
       },
       "brightest": "#5a1f16"
     },
@@ -238,9 +244,11 @@
         "red-shade": "#082018",
         "brass": "#b8c9a0",
         "hull": "#06120f",
-        "sail": "#9fd8c0",
+        "sail": "#0d1f1b",
         "shade": "#040d0c",
-        "ink-red": "#1f5c4a"
+        "ink-red": "#1f5c4a",
+        "bone": "#d8ffe9",
+        "star": "#dfffee"
       },
       "brightest": "#2c5248"
     },
@@ -299,9 +307,11 @@
         "red-shade": "#0a1538",
         "brass": "#c9a24a",
         "hull": "#120a05",
-        "sail": "#1d140c",
+        "sail": "#100c0a",
         "shade": "#070f2b",
-        "ink-red": "#1f3a8a"
+        "ink-red": "#1f3a8a",
+        "bone": "#ece4cc",
+        "star": "#f4ecd2"
       },
       "brightest": "#2c3a6b"
     },
@@ -360,11 +370,76 @@
         "red-shade": "#45140a",
         "brass": "#b8903a",
         "hull": "#5a3a1c",
-        "sail": "#f6ecd2",
+        "sail": "#33241e",
         "shade": "#fcefe6",
-        "ink-red": "#8c2f1b"
+        "ink-red": "#8c2f1b",
+        "bone": "#fbf3dc",
+        "star": "#f8c4ad"
       },
       "brightest": "#e39a86"
+    },
+    {
+      "key": "captains-cabin",
+      "name": "Captain's cabin",
+      "mode": "dark",
+      "colours": {
+        "text": "#efe0bb",
+        "muted": "#d4bf8c",
+        "background": "#1a0f06",
+        "surface": "#2a1a0c",
+        "border": "#c9a24a",
+        "link": "#e8c36e",
+        "focus": "#ffbf47",
+        "focus-outline": "#efe0bb",
+        "problem": "#f19a8f",
+        "done": "#9fd3a0",
+        "important": "#e8c36e",
+        "button": "#7a1f0f",
+        "button-text": "#fbf3dc"
+      },
+      "scene": {
+        "paper": "#e4cb93",
+        "paper-light": "#eedbac",
+        "paper-edge": "#c9a868",
+        "ink": "#2a1a0c",
+        "ink-soft": "#4f3418",
+        "paper-border": "#7d643a",
+        "paper-problem": "#8f1a12",
+        "paper-done": "#2b5a2e",
+        "paper-important": "#5e4100",
+        "wood": "#2a1a0c",
+        "wood-deep": "#140b04",
+        "wood-text": "#efe0bb",
+        "wood-muted": "#d9c38f",
+        "rope-light": "#d3b679",
+        "rope-mid": "#b89a62",
+        "rope-dark": "#7d643a",
+        "sky-top": "#1b2f3f",
+        "sky-high": "#35485a",
+        "sky-haze": "#444b50",
+        "moon": "#f4ecd2",
+        "halo": "#e6dcb8",
+        "cloud": "#24384a",
+        "sea-top": "#1d5262",
+        "sea-deep": "#041820",
+        "wave-far": "#1a4a59",
+        "wave-mid": "#10394a",
+        "wave-near": "#0a2d3a",
+        "foam": "#dbe9e4",
+        "spray": "#eaf4f0",
+        "lamp": "#ffb84d",
+        "red": "#7a1f0f",
+        "red-hover": "#8f2814",
+        "red-shade": "#3b0d04",
+        "brass": "#c9a24a",
+        "hull": "#120a05",
+        "sail": "#16110d",
+        "shade": "#1a0f06",
+        "ink-red": "#7a1f0f",
+        "bone": "#e6dcc0",
+        "star": "#f4ecd2"
+      },
+      "brightest": "#634020"
     }
   ]
 }

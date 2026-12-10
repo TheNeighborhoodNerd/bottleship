@@ -60,24 +60,8 @@ const ART: &[(&str, &[u8])] = &[
         include_bytes!("../../../themes/pride/art/pride-1-confetti.svg"),
     ),
     (
-        "pride-1-crowd-a.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-crowd-a.svg"),
-    ),
-    (
-        "pride-1-crowd-b.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-crowd-b.svg"),
-    ),
-    (
         "pride-1-deck.svg",
         include_bytes!("../../../themes/pride/art/pride-1-deck.svg"),
-    ),
-    (
-        "pride-1-dj-a.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-dj-a.svg"),
-    ),
-    (
-        "pride-1-dj-b.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-dj-b.svg"),
     ),
     (
         "pride-1-heart.svg",
@@ -88,14 +72,6 @@ const ART: &[(&str, &[u8])] = &[
         include_bytes!("../../../themes/pride/art/pride-1-lasers.svg"),
     ),
     (
-        "pride-1-parade-a.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-parade-a.svg"),
-    ),
-    (
-        "pride-1-parade-b.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-parade-b.svg"),
-    ),
-    (
         "pride-1-sparkles.svg",
         include_bytes!("../../../themes/pride/art/pride-1-sparkles.svg"),
     ),
@@ -104,12 +80,32 @@ const ART: &[(&str, &[u8])] = &[
         include_bytes!("../../../themes/pride/art/pride-1-streamers.svg"),
     ),
     (
-        "pride-1-town.svg",
-        include_bytes!("../../../themes/pride/art/pride-1-town.svg"),
-    ),
-    (
         "pride-1-truss.svg",
         include_bytes!("../../../themes/pride/art/pride-1-truss.svg"),
+    ),
+    (
+        "pride-2-crowd-a.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-crowd-a.svg"),
+    ),
+    (
+        "pride-2-crowd-b.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-crowd-b.svg"),
+    ),
+    (
+        "pride-2-dj.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-dj.svg"),
+    ),
+    (
+        "pride-2-parade-a.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-parade-a.svg"),
+    ),
+    (
+        "pride-2-parade-b.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-parade-b.svg"),
+    ),
+    (
+        "pride-2-town.svg",
+        include_bytes!("../../../themes/pride/art/pride-2-town.svg"),
     ),
 ];
 

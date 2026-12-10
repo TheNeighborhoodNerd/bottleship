@@ -23,8 +23,8 @@ use crate::web::pages::common::{
     ADMIN_CADDY_FORGET_CHECK, ADMIN_CADDY_NEW_KEY, ADMIN_CADDY_OFFLINE, ADMIN_CADDY_ONLINE,
     ADMIN_CADDY_OTHER_PROXIES, ADMIN_CADDY_OUTSIDE_CHECK, ADMIN_CADDY_PIHOLE,
     ADMIN_CADDY_PIHOLE_REMOVE, ADMIN_CADDY_PIHOLE_SEND, ADMIN_CADDY_SAFETY_HEADERS,
-    ADMIN_CADDY_SEND, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY, answer, is_owner, owner_only,
-    redirect, server_error, tell_admin_after,
+    ADMIN_CADDY_SEND, ADMIN_CADDY_STRICT_LIMITS, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY,
+    answer, is_owner, owner_only, redirect, server_error, tell_admin_after,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -49,6 +49,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         Some("written") => Some(Text::CaddyWrittenRestart),
         Some("already_online") => Some(Text::CaddyAlreadyOnline),
         Some("admin_home_only") => Some(Text::CaddyAdminHomeOnlySaved),
+        Some("strict_limits") => Some(Text::CaddyStrictLimitsSaved),
         Some("check_forgotten") => Some(Text::HomeTrustForgotten),
         Some("new_key_sent") => Some(Text::CaddyNewKeySent),
         Some("new_key_written") => Some(Text::CaddyNewKeyWritten),
@@ -203,6 +204,29 @@ pub async fn save_admin_home_only(
         Err(error) => server_error(error),
         Ok(true) => redirect("/admin/caddy?notice=admin_home_only"),
         Ok(false) => redirect("/admin/caddy?notice=check_outside_first"),
+    }
+}
+
+/// `POST /admin/caddy/strict-limits` (#498, 2026-12-09): count
+/// sign-ins from home like any others. The Admin's, like the rest of the
+/// front door.
+pub async fn save_strict_limits(
+    who: crate::auth::TwoStepAdminSession,
+    Confirmed(posted): Confirmed,
+) -> Response {
+    if !is_owner(&posted.context, who.account_id()).await {
+        return owner_only(ADMIN_CADDY);
+    }
+    let Posted { context, answers } = posted;
+    let on = answer(&answers, "strict_account_limits") == "1";
+    match context
+        .state
+        .caddy
+        .set_strict_account_limits(&who, on, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => redirect("/admin/caddy?notice=strict_limits"),
     }
 }
 
@@ -1091,7 +1115,9 @@ fn proxy_tab(context: &Context, pihole_problem: bool) -> &'static str {
         _ => {}
     }
     match context.query.get("notice") {
-        Some("admin_home_only" | "check_outside_first" | "check_forgotten") => TAB_HOME,
+        Some("admin_home_only" | "strict_limits" | "check_outside_first" | "check_forgotten") => {
+            TAB_HOME
+        }
         Some(
             "pihole_saved" | "pihole_removed" | "new_key_sent" | "new_key_written" | "access_log",
         ) => TAB_MORE,
@@ -1132,6 +1158,10 @@ async fn render_with(
         (Err(error), _) | (_, Err(error)) => return server_error(error),
     };
     let look = state.caddy.look().await;
+    let strict_limits = match state.caddy.strict_account_limits().await {
+        Err(error) => return server_error(error),
+        Ok(on) => on,
+    };
     let (admin_home_only, home_trust, front_proxy_expected) =
         match state.caddy.gate_settings().await {
             Err(error) => return server_error(error),
@@ -1203,6 +1233,12 @@ async fn render_with(
             }
         }
         (notice(&ui, NoticeKind::Important, Text::CaddyLoginGateFailsClosed))
+        @if online && !admin_home_only {
+            p.hint #admin-home-only-suggestion {
+                (ui.t(Text::AdminHomeOnlySuggestion)) (' ')
+                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
+            }
+        }
         @if !two_step {
             (crate::web::ui::two_factor_gate(&ui, Text::CaddyNeedsTwoStep))
         } @else if !owner {
@@ -1374,6 +1410,18 @@ async fn render_with(
                     label for="admin_home_only" { (ui.t(Text::CaddyAdminHomeOnlyLabel)) }
                 }
                 (submit_button(&ui, Text::CaddyAdminHomeOnlySave))
+            }
+        }
+        }))
+
+        (crate::web::ui::section(&ui, "strict-limits-heading", Text::CaddyStrictLimitsHeading, Some(html! { (ui.t(Text::CaddyStrictLimitsIntro)) }), html! {
+        @if can_change {
+            form method="post" action=(ADMIN_CADDY_STRICT_LIMITS) {
+                div.choice {
+                    input type="checkbox" id="strict_account_limits" name="strict_account_limits" value="1" checked[strict_limits];
+                    label for="strict_account_limits" { (ui.t(Text::CaddyStrictLimitsLabel)) }
+                }
+                (submit_button(&ui, Text::CaddyStrictLimitsSave))
             }
         }
         }))

@@ -15,7 +15,7 @@
 //!   reach the disk anyway; refusing it is a second lock on the same door.)
 //!   Folders, shortcuts (symlinks) and computer clutter are left out.
 //! - The zip is read from a file, one entry at a time, in small pieces: never
-//!   held whole in memory (the size limits were dropped, 2026-11-13). Unpacking
+//!   held whole in memory (the owner dropped the size limits, 2026-11-13). Unpacking
 //!   a file stops at the size the zip claims for it, so a "zip bomb" (a tiny
 //!   file that unpacks to gigabytes it didn't admit to) is refused.
 //! - Each file's checksum must match (the `zip` package checks it at the

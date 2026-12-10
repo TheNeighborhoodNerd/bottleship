@@ -30,7 +30,7 @@
         "mist": "#2a1f4a",
         "haze": "#8b5cf6"
       },
-      "brightest": "#483770"
+      "brightest": "#53296d"
     },
     {
       "key": "blood-moon",
@@ -62,7 +62,7 @@
         "mist": "#3e1622",
         "haze": "#c8283f"
       },
-      "brightest": "#653043"
+      "brightest": "#70282e"
     },
     {
       "key": "poison",
@@ -94,7 +94,7 @@
         "mist": "#15301f",
         "haze": "#2c8a47"
       },
-      "brightest": "#2d443f"
+      "brightest": "#0d4727"
     },
     {
       "key": "raven",
@@ -126,7 +126,7 @@
         "mist": "#122a36",
         "haze": "#1f8496"
       },
-      "brightest": "#294356"
+      "brightest": "#0c4157"
     },
     {
       "key": "candlelight",
@@ -158,7 +158,7 @@
         "mist": "#33240f",
         "haze": "#a06a1c"
       },
-      "brightest": "#5a4526"
+      "brightest": "#563214"
     },
     {
       "key": "rosewood",
@@ -190,7 +190,7 @@
         "mist": "#371a2b",
         "haze": "#a03c6c"
       },
-      "brightest": "#5c3550"
+      "brightest": "#712545"
     }
   ]
 }

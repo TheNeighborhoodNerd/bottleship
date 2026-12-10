@@ -1667,6 +1667,63 @@ impl Dashboards {
         .await
     }
 
+    /// Saves a reviewed Uptime Kuma import (#486) in one transaction, into
+    /// this site's app list, planning it again against what exists now (see
+    /// [`crate::uptime::kuma::apply`]), and logs it.
+    pub async fn import_kuma(
+        &self,
+        who: &crate::auth::TwoStepAdminSession,
+        checks: Vec<crate::uptime::kuma::KumaCheck>,
+        reviewed: Vec<crate::uptime::kuma::Planned>,
+        forbidden: std::collections::HashSet<(String, u16)>,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<crate::uptime::kuma::Made, AuthError> {
+        let who = who.as_admin();
+        let site = self.site;
+        self.run(move |db| {
+            let made = crate::uptime::kuma::apply(db, &checks, &reviewed, &forbidden, site, now)?;
+            if !made.apps.is_empty() || !made.checks.is_empty() {
+                record_admin_change(
+                    db,
+                    now,
+                    &who,
+                    Event::SettingChanged,
+                    crate::uptime::probes::LOG_SUBJECT,
+                    Some(("", &made.log_entry())),
+                    from,
+                )?;
+            }
+            Ok(made)
+        })
+        .await
+    }
+
+    /// Gives an app of this site an icon that Bottleship has (#486: the
+    /// import's matched icons); `false` if the app or the icon isn't there.
+    pub async fn set_board_app_icon(
+        &self,
+        _who: &AdminSession,
+        id: i64,
+        icon: &str,
+    ) -> Result<bool, AuthError> {
+        let Some(icon) = crate::sidebar::Icon::parse(icon).map(|icon| icon.word()) else {
+            return Ok(false);
+        };
+        let site = self.site;
+        self.run(move |db| {
+            if !crate::sidebar::icon_exists(db, &icon)? {
+                return Ok(false);
+            }
+            let changed = db.execute(
+                "UPDATE board_apps SET icon = ?1 WHERE id = ?2 AND hub_site_id = ?3",
+                rusqlite::params![icon, id, site],
+            )?;
+            Ok(changed == 1)
+        })
+        .await
+    }
+
     /// Removes an app; `false` when it was already gone.
     pub async fn remove_board_app(
         &self,

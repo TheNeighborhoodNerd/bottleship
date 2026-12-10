@@ -381,49 +381,56 @@
   });
 })();
 
-// The Gothic scene's roosting bats get their own block: they have to work on
+// The Gothic scene's hanging bats get their own block: they have to work on
 // every page, not only where the unsaved-changes form above is present.
 (function () {
   var root = document.documentElement;
-  // The Gothic scene's roosting bats (themes/gothic/scene.css, layer 10) take
-  // off when the pointer comes near them. The scene sits behind the page and
-  // can't feel the pointer itself, so this only watches where the pointer is
-  // and puts .is-startled on the scene for one flight; the CSS does the rest.
+  // The Gothic scene (themes/gothic/scene.css, layer 10) hangs bats in the
+  // painting's branches; its ::before says how many. This puts one <b> in for
+  // each (the CSS places and draws them) and, since the scene sits behind the
+  // page and can't feel the pointer, watches where the pointer is: a bat it
+  // comes near gets .flying for one loop, and is back on its branch after.
   // Nothing happens with less motion (the person's switch or the device's).
-  var scene = document.querySelector(".scene");
-  var roost = scene && scene.querySelector(".scene-10");
-  if (roost) {
-    var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
-    var near = 48; // px around the branch that counts as "near"
-    var pending = false;
-    var startle = function (x, y) {
-      pending = false;
-      if (scene.classList.contains("is-startled")) return;
-      if (calm.matches || root.classList.contains("a11y-calm")) return;
-      // Only a scene that draws roosting bats (and is shown at all).
-      if (getComputedStyle(roost, "::before").content === "none") return;
-      var box = roost.getBoundingClientRect();
-      if (box.width === 0) return;
-      if (x < box.left - near || x > box.right + near || y < box.top - near || y > box.bottom + near) return;
-      scene.classList.add("is-startled");
-    };
-    document.addEventListener("pointermove", function (event) {
-      if (pending) return;
-      pending = true;
-      var x = event.clientX;
-      var y = event.clientY;
-      requestAnimationFrame(function () {
-        startle(x, y);
-      });
+  var layer = document.querySelector(".scene > .scene-10");
+  if (!layer) return;
+  var count = parseInt((getComputedStyle(layer, "::before").content || "").replace(/"/g, ""), 10);
+  if (!(count > 0 && count <= 40)) return;
+  var bats = [];
+  for (var n = 0; n < count; n++) {
+    var bat = document.createElement("b");
+    bat.addEventListener("animationend", function (event) {
+      if (event.animationName.indexOf("gothic-loop-") === 0) event.target.classList.remove("flying");
     });
-    document.addEventListener("pointerdown", function (event) {
-      startle(event.clientX, event.clientY);
-    });
-    // Back on the branch after the longer of the two flights.
-    scene.addEventListener("animationend", function (event) {
-      if (event.animationName === "gothic-circle-b") scene.classList.remove("is-startled");
-    });
+    layer.appendChild(bat);
+    bats.push(bat);
   }
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var near = 13; // px around a bat that counts as "near"
+  var pending = false;
+  var startle = function (x, y) {
+    pending = false;
+    if (calm.matches || root.classList.contains("a11y-calm")) return;
+    bats.forEach(function (bat) {
+      if (bat.classList.contains("flying")) return;
+      var box = bat.getBoundingClientRect();
+      if (box.width === 0) return;
+      if (x > box.left - near && x < box.right + near && y > box.top - near && y < box.bottom + near) {
+        bat.classList.add("flying");
+      }
+    });
+  };
+  document.addEventListener("pointermove", function (event) {
+    if (pending) return;
+    pending = true;
+    var x = event.clientX;
+    var y = event.clientY;
+    requestAnimationFrame(function () {
+      startle(x, y);
+    });
+  });
+  document.addEventListener("pointerdown", function (event) {
+    startle(event.clientX, event.clientY);
+  });
 })();
 
 
@@ -445,5 +452,315 @@
         }, 2000);
       });
     });
+  });
+})();
+
+// Rainbow Vomit's unicorn (#478; redrawn 2026-12-09). It stands in the
+// corner and blinks now and then; each poke (click, tap, or the keyboard: a
+// real button with words for screen readers) moves it on: queasy, then
+// throwing up a rainbow that falls, pools and splashes, then standing again.
+// Only a scene that says it has one (--unicorn: 1, themes/glitter/scene.css);
+// the frames are one WebP sheet, fetched only once the unicorn shows. The
+// rainbow and its pool take the colour set's colours. With less motion
+// nothing moves: a poke shows the next pose, still. Without JavaScript there
+// is no unicorn.
+(function () {
+  var root = document.documentElement;
+  var scene = document.querySelector(".scene");
+  if (!scene || getComputedStyle(scene).getPropertyValue("--unicorn").trim() !== "1") return;
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var still = function () { return calm.matches || root.classList.contains("a11y-calm"); };
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "unicorn-button";
+  button.setAttribute("aria-label", scene.getAttribute("data-unicorn") || "");
+  var c = document.createElement("canvas");
+  c.setAttribute("aria-hidden", "true");
+  button.appendChild(c);
+  document.body.appendChild(button);
+  var W = 620, H = 420, X = 230, Y = 23, BOX = 380, FRAME = 356, COLS = 6;
+  var res = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+  c.width = W * res; c.height = H * res;
+  var g = c.getContext("2d");
+  g.scale(res, res);
+  var fx = document.createElement("canvas");
+  fx.width = W * res; fx.height = H * res;
+  var fg = fx.getContext("2d");
+  fg.scale(res, res);
+  // The drawing's frame numbers, to their place on the sheet.
+  var at = { 0: 0, 1: 1, 49: 2, 6: 3, 34: 4, 16: 5, 35: 6, 17: 7, 36: 8, 7: 9, 37: 10, 18: 11, 38: 12, 19: 13, 39: 14, 8: 15, 10: 16 };
+  // Between two poses, the drawn in-between.
+  var mid = { "0,1": 49, "6,16": 34, "16,17": 35, "7,17": 36, "7,18": 37, "18,19": 38, "8,19": 39 };
+  var pose = function (seq, k) {
+    var i = Math.floor(k / 2) % seq.length, a = seq[i], b = seq[(i + 1) % seq.length];
+    return k % 2 ? (mid[Math.min(a, b) + "," + Math.max(a, b)] || a) : a;
+  };
+  // The colour set's colours, as canvas colours with see-through.
+  var paint = {};
+  var probe = document.createElement("canvas").getContext("2d");
+  var colour = function (name, fallback) {
+    probe.fillStyle = fallback;
+    probe.fillStyle = getComputedStyle(root).getPropertyValue("--scene-" + name).trim() || fallback;
+    return probe.fillStyle;
+  };
+  var see = function (hex, alpha) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+    if (!m) return hex;
+    return "rgba(" + parseInt(m[1], 16) + "," + parseInt(m[2], 16) + "," + parseInt(m[3], 16) + "," + alpha + ")";
+  };
+  var colours = function () {
+    paint.rainbow = ["a", "b", "c", "d", "e", "f"].map(function (k, i) {
+      return colour("rainbow-" + k, ["#ff2d95", "#ff8a1c", "#ffe14d", "#2ee6a6", "#2ec5ff", "#9b5cff"][i]);
+    });
+    paint.pink = colour("pink", "#ff1fa0");
+    paint.glow = colour("glow", "#ff9ad6");
+    paint.ball = colour("ball", "#ffd6ee");
+    paint.holo = colour("holo-a", "#ffb3e6");
+  };
+  colours();
+  // Where the rainbow lands: a pool, rings, drops and froth.
+  var pool = function (t) {
+    var ground = 382, bx = X - 5 * BOX / FRAME, my = Y + 142 * BOX / FRAME;
+    var progress = Math.min(1, t / 280);
+    fg.save();
+    fg.beginPath();
+    fg.rect(0, 0, W, my + 17 + (ground - my + 30) * progress);
+    fg.clip();
+    if (progress === 1) {
+      var grad = fg.createRadialGradient(bx, ground, 5, bx, ground, 85);
+      grad.addColorStop(0, paint.ball);
+      grad.addColorStop(0.6, see(paint.pink, 0.67));
+      grad.addColorStop(1, see(paint.pink, 0));
+      fg.save();
+      fg.translate(bx, ground); fg.scale(1, 0.26); fg.translate(-bx, -ground);
+      fg.fillStyle = grad;
+      fg.fillRect(bx - 90, ground - 90, 180, 180);
+      fg.restore();
+      for (var j = 0; j < 3; j++) {
+        var q = (t / 700 + j / 3) % 1;
+        fg.strokeStyle = see(paint.holo, 1 - q);
+        fg.lineWidth = 2;
+        fg.beginPath();
+        fg.ellipse(bx, ground + 3, 20 + q * 64, 4 + q * 12, 0, 0, Math.PI * 2);
+        fg.stroke();
+      }
+      for (j = 0; j < 15; j++) {
+        q = (t / 650 + j * 0.173) % 1;
+        var x = bx + Math.sin(j * 12.3) * q * 90, y = ground - 4 - Math.sin(q * Math.PI) * (20 + j % 5 * 12);
+        fg.fillStyle = j % 3 ? paint.glow : paint.rainbow[j % 6];
+        fg.beginPath();
+        fg.ellipse(x, y, 3 + 2 * (1 - q), 5 + 3 * (1 - q), Math.sin(j), 0, Math.PI * 2);
+        fg.fill();
+      }
+      for (j = 0; j < 12; j++) {
+        fg.fillStyle = paint.ball;
+        fg.beginPath();
+        fg.arc(bx - 49 + j * 9, ground - 4 + Math.sin(t * 0.009 + j) * 3, 7 + j % 3 * 2, 0, Math.PI * 2);
+        fg.fill();
+      }
+    }
+    fg.restore();
+  };
+  // The rainbow itself: six bands from the mouth, curving down to the pool.
+  var stream = function (t) {
+    var S = BOX / FRAME;
+    g.save();
+    g.translate(X, Y);
+    g.scale(S, S);
+    var ground = (382 - Y) / S, p = Math.min(1, t / 280);
+    g.beginPath();
+    g.rect(-230, 0, 600, 130 + (ground - 130) * p);
+    g.clip();
+    var edges = [[72, 129], [79, 131], [84, 135], [87, 140], [88, 146], [85, 151], [80, 155]], bottom = -5;
+    var edge = function (i, u) {
+      var a = edges[i], v = i / 6, w = Math.sin(u * 12 - t * 0.013) * 1.3 * Math.sin(Math.PI * u), z = 1 - u;
+      return [
+        z * z * z * a[0] + 3 * z * z * u * (a[0] - 50) + 3 * z * u * u * (bottom - 35 + v * 60) + u * u * u * (bottom - 32 + v * 64) + w,
+        z * z * z * a[1] + 3 * z * z * u * (a[1] + 20) + 3 * z * u * u * (ground - 95) + u * u * u * ground
+      ];
+    };
+    for (var i = 0; i < 6; i++) {
+      g.beginPath();
+      for (var side = 0; side < 2; side++) {
+        for (var k = 0; k <= 70; k++) {
+          var q = edge(i + side, (side ? 70 - k : k) / 70);
+          if (!side && !k) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]);
+        }
+      }
+      g.closePath();
+      g.fillStyle = paint.rainbow[i];
+      g.fill();
+      g.strokeStyle = paint.rainbow[i];
+      g.lineWidth = 0.3;
+      g.stroke();
+    }
+    g.restore();
+  };
+  var sheet = null, state = 0, start = 0, last = -1, running = false, shown = -1;
+  // Which drawn frame step k of the current pose shows.
+  var frame = function (k) {
+    if (state === 0) {
+      var q = k % 173;
+      return q >= 43 && q < 49 ? pose([0, 1, 0], q - 43) : 0;
+    }
+    if (state === 1) return k < 12 ? pose([6, 16, 17, 7, 18, 19, 8], k) : 8;
+    return 10;
+  };
+  var draw = function (k) {
+    var t = k * 1000 / 24, f = frame(k);
+    shown = f;
+    g.clearRect(0, 0, W, H);
+    if (state === 2) {
+      fg.clearRect(0, 0, W, H);
+      pool(t);
+      g.drawImage(fx, 0, 0, W, H);
+    }
+    var n = at[f];
+    g.drawImage(sheet, (n % COLS) * FRAME, Math.floor(n / COLS) * FRAME, FRAME, FRAME, X, Y, BOX, BOX);
+    if (state === 2) {
+      stream(t);
+      g.drawImage(fx, 0, 0, W, H);
+    }
+  };
+  var tick = function (now) {
+    if (button.hidden || !sheet || still()) { running = false; return; }
+    requestAnimationFrame(tick);
+    var k = Math.floor((now - start) * 24 / 1000);
+    if (k === last) return;
+    last = k;
+    // Standing or queasy, nothing changes between frames: draw only a new one.
+    if (state !== 2 && frame(k) === shown) return;
+    draw(k);
+  };
+  var go = function () {
+    if (!sheet || button.hidden) return;
+    // Still: the pose each poke leads to, the rainbow already landed.
+    if (still()) { draw(state === 1 ? 12 : 48); return; }
+    if (!running) { running = true; last = -1; requestAnimationFrame(tick); }
+  };
+  var load = function () {
+    if (sheet) return;
+    var picture = new Image();
+    picture.onload = function () { sheet = picture; go(); };
+    picture.src = "/static/scenes/glitter-3-unicorn.webp";
+  };
+  // Never over the page's own content (review, #478): where the page is
+  // too wide to leave the unicorn room beside it, it goes. The owner
+  // wants it 15% bigger than it was (scene.css --unicorn-h); where that
+  // doesn't fit it shrinks to the room there is, but never below its
+  // old size: smaller than that, it goes too.
+  var main = document.querySelector("main");
+  var room = function () {
+    button.hidden = false;
+    button.style.removeProperty("--unicorn-h");
+    if (getComputedStyle(button).display === "none") {
+      button.hidden = true;
+      return;
+    }
+    if (main) {
+      var a = button.getBoundingClientRect();
+      var b = main.getBoundingClientRect();
+      if (a.left < b.right && b.left < a.right) {
+        var fit = Math.floor(a.right - b.right - 8);
+        if (fit >= a.width / 1.15) button.style.setProperty("--unicorn-h", fit + "px");
+        else button.hidden = true;
+      }
+    }
+    if (!button.hidden) { load(); go(); }
+  };
+  room();
+  window.addEventListener("resize", room);
+  button.addEventListener("click", function () {
+    state = (state + 1) % 3;
+    shown = -1;
+    start = performance.now();
+    colours();
+    go();
+  });
+})();
+
+// Punk's page headings as ransom notes (#478: "more random ransom-note
+// lettering"). Only when the live look asks for it (--punk-ransom: 1,
+// themes/punk/scene.css), only headings that are plain words, and the
+// words stay whole for screen readers: the letters are hidden from them.
+// Without JavaScript the headings are simply plain.
+(function () {
+  var root = document.documentElement;
+  if (getComputedStyle(root).getPropertyValue("--punk-ransom").trim() !== "1") return;
+  document.querySelectorAll("main h1, main h2").forEach(function (heading) {
+    if (heading.closest(".home-intro") || heading.classList.contains("visually-hidden") || heading.children.length) return;
+    var words = heading.textContent.trim();
+    if (!words || words.length > 48) return;
+    var whole = document.createElement("span");
+    whole.className = "visually-hidden";
+    whole.textContent = words;
+    var cut = document.createElement("span");
+    cut.className = "ransom";
+    cut.setAttribute("aria-hidden", "true");
+    Array.from(words).forEach(function (letter) {
+      var scrap = document.createElement("span");
+      var gap = /\s/.test(letter);
+      scrap.className = gap ? "ransom-gap" : "ransom-letter";
+      scrap.textContent = gap ? " " : letter;
+      cut.appendChild(scrap);
+    });
+    heading.textContent = "";
+    heading.appendChild(whole);
+    heading.appendChild(cut);
+  });
+})();
+
+/*
+ * What's new after an update (#491). The page carries it as an open box at
+ * the top, which works with no script. This makes it a modal dialog: focus
+ * goes to its title, Got it or Esc close it and are saved in the background
+ * (a normal send of the form if that fails), and focus goes back after.
+ */
+(function () {
+  "use strict";
+  var box = document.getElementById("whats-new");
+  if (!box || typeof box.showModal !== "function") return;
+  var form = box.querySelector("form");
+  if (!form) return;
+  var before = document.activeElement;
+  var sent = false;
+
+  function seen() {
+    if (sent) return Promise.resolve();
+    sent = true;
+    var data = new URLSearchParams(new FormData(form));
+    data.delete("back");
+    return fetch(form.action, {
+      method: "POST",
+      body: data,
+      credentials: "same-origin",
+      redirect: "manual",
+      keepalive: true,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    }).then(function (response) {
+      // Saved: the server answers with a redirect. Anything else (refused,
+      // a server error) goes the ordinary way, so it isn't lost silently.
+      if (response.type === "opaqueredirect" || response.ok) return response;
+      sent = false;
+      throw new Error("not saved");
+    });
+  }
+
+  box.close();
+  box.showModal();
+  var title = document.getElementById("whats-new-title");
+  if (title) title.focus();
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    seen().then(
+      function () { box.close(); },
+      function () { form.submit(); }
+    );
+  });
+  // Esc counts as Got it, so the window doesn't come back on the next page.
+  box.addEventListener("cancel", function () { seen().catch(function () {}); });
+  box.addEventListener("close", function () {
+    if (before && typeof before.focus === "function") before.focus();
   });
 })();

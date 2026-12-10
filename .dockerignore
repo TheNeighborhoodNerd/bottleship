@@ -3,6 +3,7 @@
 !Cargo.lock
 !src/
 !migrations/
+!whats-new/
 !static/
 !themes/
 !integrations/

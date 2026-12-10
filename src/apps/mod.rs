@@ -61,6 +61,10 @@ pub struct App {
     /// The key also counts in the web address (`?apikey=`), not only in the
     /// `X-Api-Key` header (#197). Off unless the admin turns it on.
     pub key_in_address: bool,
+    /// The app's manifest and icons pass the gate signed out, for "Add to
+    /// home screen" (#499). On unless the admin turns it off, as for an app
+    /// that serves people's own files.
+    pub home_screen_icons: bool,
 }
 
 impl App {
@@ -81,6 +85,7 @@ pub struct AppForm {
     pub home_only: bool,
     pub api_key: ApiKeyChange,
     pub key_in_address: bool,
+    pub home_screen_icons: bool,
 }
 
 /// What the form says about the app's API key.
@@ -165,6 +170,7 @@ pub fn check(form: &AppForm, bottleship_domain: Option<&str>) -> Result<AppForm,
             home_only: form.home_only,
             api_key,
             key_in_address: form.key_in_address,
+            home_screen_icons: form.home_screen_icons,
         })
     } else {
         Err(problems)
@@ -376,8 +382,8 @@ impl Apps {
                 return Ok(None);
             }
             db.prepare(
-                "INSERT INTO apps (name, address, upstream, visibility, min_rank, home_only, api_key_hash, created_at, hub_site_id, key_in_address)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO apps (name, address, upstream, visibility, min_rank, home_only, api_key_hash, created_at, hub_site_id, key_in_address, home_screen_icons)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?
             .execute((
                 &form.name,
@@ -390,6 +396,7 @@ impl Apps {
                 now,
                 site,
                 form.key_in_address,
+                form.home_screen_icons,
             ))?;
             let id = AppId::new(db.last_insert_rowid());
             write_groups(db, id, &form.access)?;
@@ -425,7 +432,8 @@ impl Apps {
             }
             db.prepare(
                 "UPDATE apps SET name = ?1, address = ?2, upstream = ?3, visibility = ?4,
-                        min_rank = ?5, home_only = ?6, api_key_hash = ?7, key_in_address = ?9
+                        min_rank = ?5, home_only = ?6, api_key_hash = ?7, key_in_address = ?9,
+                        home_screen_icons = ?10
                  WHERE id = ?8",
             )?
             .execute((
@@ -438,15 +446,23 @@ impl Apps {
                 key_hash(&form.api_key, before.api_key_hash.clone()),
                 id.get(),
                 form.key_in_address,
+                form.home_screen_icons,
             ))?;
             write_groups(db, id, &form.access)?;
             let has_key = key_hash(&form.api_key, before.api_key_hash.clone()).is_some();
-            let after = describe(&form.access, form.home_only, has_key, form.key_in_address);
+            let after = describe(
+                &form.access,
+                form.home_only,
+                has_key,
+                form.key_in_address,
+                form.home_screen_icons,
+            );
             let old = describe(
                 &before.access,
                 before.home_only,
                 before.api_key_hash.is_some(),
                 before.key_in_address,
+                before.home_screen_icons,
             );
             let change = (old != after).then_some((old.as_str(), after.as_str()));
             record_admin_change(
@@ -506,7 +522,13 @@ fn key_hash(change: &ApiKeyChange, before: Option<Vec<u8>>) -> Option<Vec<u8>> {
     }
 }
 
-fn describe(access: &Access, home_only: bool, has_api_key: bool, key_in_address: bool) -> String {
+fn describe(
+    access: &Access,
+    home_only: bool,
+    has_api_key: bool,
+    key_in_address: bool,
+    home_screen_icons: bool,
+) -> String {
     let who = match access {
         Access::Groups(groups) => format!(
             "groups {}",
@@ -534,6 +556,9 @@ fn describe(access: &Access, home_only: bool, has_api_key: bool, key_in_address:
         if key_in_address {
             text.push_str(" (also in the web address)");
         }
+    }
+    if !home_screen_icons {
+        text.push_str(", no home-screen icons before sign-in");
     }
     text
 }
@@ -568,6 +593,7 @@ type Row = (
     bool,
     Option<Vec<u8>>,
     bool,
+    bool,
 );
 
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -581,15 +607,26 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
     ))
 }
 
-const COLUMNS: &str =
-    "id, name, address, upstream, visibility, min_rank, home_only, api_key_hash, key_in_address";
+const COLUMNS: &str = "id, name, address, upstream, visibility, min_rank, home_only, api_key_hash, key_in_address, home_screen_icons";
 
 fn build(
     db: &Connection,
-    (id, name, address, upstream, word, min_rank, home_only, api_key_hash, key_in_address): Row,
+    (
+        id,
+        name,
+        address,
+        upstream,
+        word,
+        min_rank,
+        home_only,
+        api_key_hash,
+        key_in_address,
+        home_screen_icons,
+    ): Row,
 ) -> rusqlite::Result<App> {
     let groups = db
         .prepare("SELECT group_id FROM app_groups WHERE app_id = ?1 ORDER BY group_id")?
@@ -609,6 +646,7 @@ fn build(
         home_only,
         api_key_hash,
         key_in_address,
+        home_screen_icons,
     })
 }
 
@@ -657,6 +695,7 @@ mod tests {
             home_only: false,
             api_key: ApiKeyChange::Keep,
             key_in_address: false,
+            home_screen_icons: true,
         }
     }
 

@@ -188,6 +188,87 @@ pub enum OutsideVerdict {
     LooksHome(IpAddr),
 }
 
+/// How many recent direct visitor addresses are kept (#497).
+pub const DIRECT_KEPT: usize = 20;
+/// How many direct visits must have been seen before the addresses can be
+/// called masked.
+pub const MASKED_AFTER: usize = 5;
+
+/// The last visitor addresses that came straight to Bottleship's port (not
+/// through Caddy), in home-network mode, newest first. Several visits from
+/// one address are kept as several: all of them from one gateway-looking
+/// address means the container network hides who is visiting (#497).
+#[derive(Debug, Default)]
+pub struct DirectVisits(VecDeque<IpAddr>);
+
+impl DirectVisits {
+    pub(super) fn note(&mut self, address: IpAddr) {
+        // The container's own health check comes from the machine itself.
+        if address.to_canonical().is_loopback() {
+            return;
+        }
+        self.0.push_front(address.to_canonical());
+        self.0.truncate(DIRECT_KEPT);
+    }
+
+    pub(super) fn all(&self) -> Vec<IpAddr> {
+        self.0.iter().copied().collect()
+    }
+}
+
+/// The address of the container's default route (its gateway), read from
+/// `/proc/net/route`. `None` where it can't be read.
+fn default_route_gateway() -> Option<IpAddr> {
+    let table = std::fs::read_to_string("/proc/net/route").ok()?;
+    table.lines().skip(1).find_map(|line| {
+        let mut columns = line.split_whitespace();
+        let (_interface, destination, gateway) =
+            (columns.next()?, columns.next()?, columns.next()?);
+        if destination != "00000000" {
+            return None;
+        }
+        let gateway = u32::from_str_radix(gateway, 16).ok()?;
+        // The table writes the address as a little-endian number.
+        Some(IpAddr::V4(std::net::Ipv4Addr::from(gateway.to_le_bytes())))
+    })
+}
+
+/// Does `address` look like the gateway of a container network (what every
+/// visitor looks like when the network hides their real address)? `x.x.x.1`
+/// on a private network, Podman's `10.0.2.2` and `10.0.2.100`, or the
+/// container's own default route.
+pub fn looks_like_container_gateway(address: IpAddr, default_route: Option<IpAddr>) -> bool {
+    let address = address.to_canonical();
+    if default_route.is_some_and(|route| route.to_canonical() == address) {
+        return true;
+    }
+    match address {
+        IpAddr::V4(v4) => {
+            let [a, b, c, d] = v4.octets();
+            v4.is_private() && (d == 1 || (a == 10 && b == 0 && c == 2 && (d == 2 || d == 100)))
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// True when the recent direct visitor addresses show that every visitor
+/// seems to come from one container gateway: at least [`MASKED_AFTER`]
+/// visits, all from the same gateway-looking address. Then home-network mode
+/// can't tell home from the internet, and anything that trusts "this came
+/// from home" (the sign-ins-from-home exemption, #498) must not.
+pub fn looks_masked(addresses: &[IpAddr]) -> bool {
+    looks_masked_with(addresses, default_route_gateway())
+}
+
+fn looks_masked_with(addresses: &[IpAddr], default_route: Option<IpAddr>) -> bool {
+    let Some(first) = addresses.first() else {
+        return false;
+    };
+    addresses.len() >= MASKED_AFTER
+        && addresses.iter().all(|address| address == first)
+        && looks_like_container_gateway(*first, default_route)
+}
+
 /// Recent visits, newest first, one per address.
 #[derive(Debug, Default)]
 pub struct RecentVisits(VecDeque<SeenVisit>);
@@ -249,6 +330,29 @@ impl Caddy {
             .lock()
             .map(|recent| recent.0.iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// Notes a visit that came straight to Bottleship's port in home-network
+    /// mode (#497).
+    pub fn note_direct_visit(&self, address: IpAddr) {
+        if let Ok(mut direct) = self.direct.lock() {
+            direct.note(address);
+        }
+    }
+
+    /// The last direct visitor addresses, newest first (at most
+    /// [`DIRECT_KEPT`]).
+    pub fn direct_visits(&self) -> Vec<IpAddr> {
+        self.direct
+            .lock()
+            .map(|direct| direct.all())
+            .unwrap_or_default()
+    }
+
+    /// Whether the last direct visits all seem to come from one container
+    /// gateway (see [`looks_masked`]).
+    pub fn addresses_look_masked(&self) -> bool {
+        looks_masked(&self.direct_visits())
     }
 
     /// What Bottleship believes about the proxy's home addresses.
@@ -434,5 +538,25 @@ mod tests {
             ip("192.168.104.1"),
             ip("192.168.1.50")
         ));
+    }
+
+    #[test]
+    fn masked_means_many_visits_all_from_one_gateway_looking_address() {
+        let same = |text: &str, times: usize| vec![ip(text); times];
+        assert!(looks_masked_with(&same("10.0.2.100", 5), None));
+        assert!(looks_masked_with(&same("10.0.2.2", 20), None));
+        assert!(looks_masked_with(&same("172.17.0.1", 5), None));
+        assert!(looks_masked_with(
+            &same("192.168.64.7", 5),
+            Some(ip("192.168.64.7"))
+        ));
+        // Too few, a visitor-looking address, or a mix.
+        assert!(!looks_masked_with(&same("10.0.2.100", 4), None));
+        assert!(!looks_masked_with(&same("192.168.1.20", 9), None));
+        assert!(!looks_masked_with(&same("203.0.113.1", 9), None));
+        assert!(!looks_masked_with(&[], None));
+        let mut mixed = same("10.0.2.100", 5);
+        mixed.push(ip("192.168.1.20"));
+        assert!(!looks_masked_with(&mixed, None));
     }
 }

@@ -360,14 +360,15 @@ fn webp(bytes: &'static [u8], headers: &axum::http::HeaderMap) -> Response {
 /// 26). Only names from the fixed list are served, checked again on each
 /// visit by their tag (see [`picture_tag`]), since a picture can be redrawn
 /// under its name. They are plain SVG pictures (the tests refuse scripts,
-/// event attributes and outside addresses), and in case one is opened on its
-/// own, the policy lets it run nothing.
+/// event attributes and outside addresses) or a WebP frame sheet (#478), and
+/// in case one is opened on its own, the policy lets it run nothing.
 pub async fn scene_art(
     axum::extract::Path(file): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    match crate::theme::scene::art(&file) {
-        Some(bytes) => {
+    let kind = crate::theme::scene::art_type(&file);
+    match crate::theme::scene::art(&file).zip(kind) {
+        Some((bytes, kind)) => {
             let tag = picture_tag(bytes);
             if already_held(&headers, &tag) {
                 return (
@@ -381,7 +382,7 @@ pub async fn scene_art(
             }
             let mut response = (
                 [
-                    (CONTENT_TYPE, "image/svg+xml".to_string()),
+                    (CONTENT_TYPE, kind.to_string()),
                     (CACHE_CONTROL, "no-cache".to_string()),
                     (axum::http::header::ETAG, tag),
                     (
@@ -483,14 +484,14 @@ mod tests {
     }
 
     #[test]
-    fn a_two_sided_stylesheet_follows_the_device_and_default_is_dark() {
+    fn a_two_sided_stylesheet_follows_the_device_and_default_has_both_sides() {
         let css = palette_css(builtin::get("paper").unwrap());
         assert!(css.contains("color-scheme: light dark"));
         assert!(css.contains("@media (prefers-color-scheme: dark)"));
-        // 2026-11-29: Default is always dark.
+        // #478: Default is dark or light grey, by the device or the switch.
         let standard = palette_css(builtin::standard());
-        assert!(standard.contains("color-scheme: dark;"));
-        assert!(!standard.contains("prefers-color-scheme"));
+        assert!(standard.contains("color-scheme: light dark"));
+        assert!(standard.contains("@media (prefers-color-scheme: dark)"));
         let midnight = palette_css(builtin::get("midnight").unwrap());
         assert!(midnight.contains("color-scheme: dark;"));
     }

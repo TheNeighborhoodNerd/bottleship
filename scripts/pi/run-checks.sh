@@ -31,6 +31,9 @@ mkdir -p "$results"
 name="bottleship-pi-load"
 volume="bottleship-pi-load"
 port=${BOTTLESHIP_PI_PORT:-8585}
+# A fresh Bottleship asks for a setup code (#497); the load test sends this one.
+setup_code=PI-CHECKS-SETUP-CODE-0000
+export BOTTLESHIP_SETUP_CODE="$setup_code"
 site_mb=${BOTTLESHIP_PI_SITE_MB:-2048}
 
 echo "== 1. The board"
@@ -88,7 +91,7 @@ remove_test
 started=$(date +%s)
 "$engine" run -d --pids-limit=2048 --name "$name" -p "127.0.0.1:$port:8585" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    -v "$volume:/data" "$image" >/dev/null
+    -e BOTTLESHIP_SETUP_CODE="$setup_code" -v "$volume:/data" "$image" >/dev/null
 until [ "$("$engine" exec "$name" bottleship healthcheck 2>/dev/null)" = "ok" ]; do
     if [ $(( $(date +%s) - started )) -ge 120 ]; then
         echo "Bottleship did not start within 2 minutes. Its log:" >&2

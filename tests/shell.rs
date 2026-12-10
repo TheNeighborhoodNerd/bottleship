@@ -1728,9 +1728,10 @@ async fn the_account_menu_has_a_name_and_pictures_skip_the_frame_lookups() {
         "{}",
         page.body
     );
-    // Default is always dark (2026-11-29), so it has no light/dark
-    // button; a two-sided theme has one (tests/themes.rs).
-    assert!(!page.body.contains("class=\"mode-form\""));
+    // Default has a light grey side as well as its dark one (#478:
+    // "light grey" for anyone who picks light), so it has the light/dark
+    // button, like every two-sided theme (tests/themes.rs).
+    assert!(page.body.contains("class=\"mode-form\""));
 }
 
 // ----- app tile icons -------------------------------------------------------

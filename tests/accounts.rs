@@ -6,11 +6,12 @@ use std::net::IpAddr;
 
 use bottleship::auth::Event;
 use bottleship::auth::{
-    AccountId, AdminSession, Auth, CodeOutcome, Exposure, FRESH_SIGN_IN_SECONDS, LoggedIn,
-    LoginOutcome, NewAccountOutcome, PENDING_LOGIN_SECONDS, PasswordChangeOutcome, PasswordRefused,
-    PasswordResetOutcome, RECOVERY_CODE_COUNT, RemovalRefused, RemoveOutcome, ResetOutcome, Role,
-    SESSION_IDLE_SECONDS, SESSION_MAX_SECONDS, SecretKey, ServerReset, Session, SetUpConfirm,
-    SetUpStart, TotpSecret, TwoStepAdminSession, UserSession, UsernameRefused, limits,
+    AccountId, AdminSession, Auth, CODES_BEFORE_EMAIL, CodeOutcome, EmailChange, Exposure,
+    FRESH_SIGN_IN_SECONDS, HOME_PER_ACCOUNT, LoggedIn, LoginOutcome, NewAccountOutcome,
+    PENDING_LOGIN_SECONDS, PasswordChangeOutcome, PasswordRefused, PasswordResetOutcome,
+    RECOVERY_CODE_COUNT, RemovalRefused, RemoveOutcome, ResetOutcome, Role, SESSION_IDLE_SECONDS,
+    SESSION_MAX_SECONDS, SecretKey, ServerReset, Session, SetUpConfirm, SetUpStart, TotpSecret,
+    TwoStepAdminSession, UserSession, UsernameRefused, home_gets_higher_account_limit, limits,
     temporary_password,
 };
 use bottleship::config::Config;
@@ -376,7 +377,7 @@ async fn guessing_one_account_from_many_addresses_hits_the_backstop() {
         .await
         .unwrap();
     assert!(
-        matches!(blocked, LoginOutcome::TooManyTries { .. }),
+        matches!(blocked, LoginOutcome::AccountBlocked { .. }),
         "{blocked:?}"
     );
 }
@@ -553,7 +554,7 @@ async fn a_new_account_does_not_inherit_a_deleted_accounts_wrong_tries() {
         auth.start_login("Robin", PASSWORD, home(), NOW + 2)
             .await
             .unwrap(),
-        LoginOutcome::TooManyTries { .. }
+        LoginOutcome::AccountBlocked { .. }
     ));
     auth.delete_account(&sam, robin, home(), NOW + 3)
         .await
@@ -877,12 +878,13 @@ async fn wrong_codes_are_counted_and_blocked_like_wrong_passwords() {
         panic!("expected to be asked for a code");
     };
     for _ in 0..limits().per_address.tries {
-        assert_eq!(
+        // (The third also tells the owner, #498: the answer is the same.)
+        assert!(matches!(
             auth.finish_login_with_code(&pending, "000000", home(), later)
                 .await
                 .unwrap(),
-            CodeOutcome::WrongCode
-        );
+            CodeOutcome::WrongCode | CodeOutcome::WrongCodeLimitReached { .. }
+        ));
     }
     // Now even the right code is refused until the wait is over.
     let code = secret.code_at(later).unwrap();
@@ -1183,7 +1185,7 @@ async fn the_server_reset_removes_two_factor_and_logs_the_person_out() {
         auth.reset_second_step_from_server_shell("sam", NOW)
             .await
             .unwrap(),
-        ResetOutcome::Reset
+        ResetOutcome::Reset { tell: None }
     );
     assert_eq!(
         auth.reset_second_step_from_server_shell("sam", NOW)
@@ -1413,7 +1415,7 @@ async fn a_made_up_name_is_blocked_after_the_same_tries_as_a_real_one() {
                 .unwrap();
             match outcome {
                 LoginOutcome::WrongUsernameOrPassword => wrong += 1,
-                LoginOutcome::TooManyTries { .. } => break,
+                LoginOutcome::AccountBlocked { .. } => break,
                 other => panic!("{name}: {other:?}"),
             }
             assert!(wrong <= limits().per_account.tries, "{name} never stopped");
@@ -2025,7 +2027,7 @@ async fn the_server_command_lifts_a_block_on_one_account() {
     let later = NOW + i64::from(per_account) + 1;
     assert!(matches!(
         log_in(auth, "Sam", later).await,
-        LoginOutcome::TooManyTries { .. }
+        LoginOutcome::AccountBlocked { .. }
     ));
     assert!(
         auth.unblock_name_from_server_shell(" sam ", later + 1)
@@ -2115,5 +2117,926 @@ async fn a_new_password_must_differ_from_the_current_one() {
         .await
         .unwrap(),
         PasswordChangeOutcome::Changed
+    );
+}
+
+// ----- the sign-in lockout (#498) -------------------------------------------
+
+/// Sam, an admin with two-factor set up. Returns the install and the secret.
+async fn install_with_two_factor() -> (Install, TotpSecret) {
+    let install = install_with_admin().await;
+    let done = logged_in(&install.auth, "Sam", NOW).await;
+    let (secret, _, _) = set_up_two_factor(&install.auth, &done, NOW).await;
+    (install, secret)
+}
+
+/// Sends the wrong passwords that put "Sam" at the per-account limit, each
+/// from its own address so no address is stopped first.
+async fn fill_the_password_limit(auth: &Auth, now: i64) {
+    for attempt in 0..limits().per_account.tries {
+        let outcome = auth
+            .start_login("Sam", "a wrong password", spread(attempt), now)
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                outcome,
+                LoginOutcome::WrongUsernameOrPassword | LoginOutcome::CodeNeeded { .. }
+            ),
+            "{outcome:?}"
+        );
+    }
+}
+
+async fn events_named(install: &Install, key: &'static str) -> i64 {
+    install
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM activity WHERE event = ?1",
+                [key],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+async fn go_online(install: &Install) {
+    install
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT OR REPLACE INTO settings (key, value)
+                 VALUES ('exposure', 'online'), ('caddy_domain', 'example.test')",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn admin_with_two_factor_signs_in_while_over_the_password_limit() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+
+    // From outside, with the right password: on to the code step.
+    let LoginOutcome::CodeNeeded { pending } = auth
+        .start_login("Sam", PASSWORD, spread(900), later + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("expected to be asked for a code");
+    };
+    let code = secret.code_at(later + 1).unwrap();
+    assert!(matches!(
+        auth.finish_login_with_code(&pending, &code, spread(900), later + 1)
+            .await
+            .unwrap(),
+        CodeOutcome::LoggedIn(_)
+    ));
+}
+
+#[tokio::test]
+async fn over_the_limit_a_wrong_password_still_reaches_the_code_step_and_fails_at_the_end() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+
+    let right = auth
+        .start_login("Sam", PASSWORD, spread(901), later + 1)
+        .await
+        .unwrap();
+    let wrong = auth
+        .start_login("Sam", "not the password", spread(902), later + 1)
+        .await
+        .unwrap();
+    let (LoginOutcome::CodeNeeded { pending: real }, LoginOutcome::CodeNeeded { pending: made_up }) =
+        (right, wrong)
+    else {
+        panic!("both must reach the code step");
+    };
+    // Nothing in the token tells them apart.
+    assert_eq!(real.len(), made_up.len());
+
+    // A made-up sign-in never accepts a code, not even a right one, and says
+    // what a wrong code says.
+    let code = secret.code_at(later + 1).unwrap();
+    assert_eq!(
+        auth.finish_login_with_code(&made_up, &code, spread(902), later + 1)
+            .await
+            .unwrap(),
+        CodeOutcome::WrongCode
+    );
+    assert_eq!(
+        auth.finish_login_with_code(&made_up, "000000", spread(902), later + 1)
+            .await
+            .unwrap(),
+        CodeOutcome::WrongCode
+    );
+    // The real one, with a wrong code, says the same.
+    assert_eq!(
+        auth.finish_login_with_code(&real, "000000", spread(901), later + 1)
+            .await
+            .unwrap(),
+        CodeOutcome::WrongCode
+    );
+}
+
+/// Over the limit, the address's own tries are used up the same way by right
+/// and wrong passwords. If right ones were handed back, whether the address
+/// was stopped would say which passwords were right (review of PR #500).
+#[tokio::test]
+async fn over_the_limit_a_right_password_uses_up_the_address_like_a_wrong_one() {
+    let (install, _) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+
+    for (address, password) in [(903, PASSWORD), (904, "not the password")] {
+        for _ in 0..limits().per_address.tries {
+            assert!(matches!(
+                auth.start_login("Sam", password, spread(address), later + 1)
+                    .await
+                    .unwrap(),
+                LoginOutcome::CodeNeeded { .. }
+            ));
+        }
+        let next = auth
+            .start_login("Sam", "another guess", spread(address), later + 1)
+            .await
+            .unwrap();
+        assert!(
+            matches!(next, LoginOutcome::TooManyTries { .. }),
+            "{password}: {next:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn made_up_sign_ins_never_use_up_the_real_code_limit() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+    // A stranger sends many wrong passwords and wrong codes.
+    for number in 0..30 {
+        let from = spread(1000 + number);
+        let LoginOutcome::CodeNeeded { pending } = auth
+            .start_login("Sam", "not the password", from, later + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("expected the code step");
+        };
+        auth.finish_login_with_code(&pending, "000000", from, later + 1)
+            .await
+            .unwrap();
+    }
+    // The owner still gets in.
+    let LoginOutcome::CodeNeeded { pending } = auth
+        .start_login("Sam", PASSWORD, spread(950), later + 2)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the code step");
+    };
+    let code = secret.code_at(later + 2).unwrap();
+    assert!(matches!(
+        auth.finish_login_with_code(&pending, &code, spread(950), later + 2)
+            .await
+            .unwrap(),
+        CodeOutcome::LoggedIn(_)
+    ));
+}
+
+/// One code try for Sam: the right password, then `typed`, from its own
+/// address and its own sign-in, so only the account's own count can stop it.
+async fn code_try(auth: &Auth, number: u32, typed: &str, at: i64) -> CodeOutcome {
+    let from = spread(2000 + number);
+    let LoginOutcome::CodeNeeded { pending } =
+        auth.start_login("Sam", PASSWORD, from, at).await.unwrap()
+    else {
+        panic!("expected the code step");
+    };
+    auth.finish_login_with_code(&pending, typed, from, at)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn wrong_codes_wait_twice_as_long_each_time_up_to_an_hour() {
+    use bottleship::auth::{FREE_WRONG_CODES, LONGEST_CODE_WAIT, code_wait_after};
+    // 2026-12-09: two free, then 30 s, 1 min, 2 min... up to an hour.
+    assert_eq!(FREE_WRONG_CODES, 2);
+    assert_eq!(code_wait_after(0), 0);
+    assert_eq!(code_wait_after(1), 0);
+    assert_eq!(code_wait_after(2), 0);
+    assert_eq!(code_wait_after(3), 30);
+    assert_eq!(code_wait_after(4), 60);
+    assert_eq!(code_wait_after(5), 120);
+    assert_eq!(code_wait_after(9), 1920);
+    assert_eq!(code_wait_after(10), LONGEST_CODE_WAIT);
+    assert_eq!(code_wait_after(1000), LONGEST_CODE_WAIT);
+    assert_eq!(code_wait_after(i64::MAX), LONGEST_CODE_WAIT);
+}
+
+#[tokio::test]
+async fn wrong_codes_wait_silently_and_the_third_tells_the_owner_once() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    install
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE accounts SET email = 'sam@example.test', email_confirmed = 1",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(CODES_BEFORE_EMAIL, 3);
+    // Two wrong codes cost nothing: the right one works at once.
+    for number in 0..2 {
+        assert_eq!(
+            code_try(auth, number, "000000", later).await,
+            CodeOutcome::WrongCode
+        );
+    }
+    // The third (a recovery-code shaped one counts too) tells the owner.
+    let CodeOutcome::WrongCodeLimitReached { tell } = code_try(auth, 2, "AAAAA-BBBBB", later).await
+    else {
+        panic!("the third wrong code tells the owner");
+    };
+    assert_eq!(tell.as_deref(), Some("sam@example.test"));
+    assert_eq!(events_named(&install, "code_limit_reached").await, 1);
+
+    // Now a 30-second wait, silent: even the right code gets the wrong-code
+    // answer, and nothing new is counted for the account.
+    let code = secret.code_at(later + 10).unwrap();
+    assert_eq!(
+        code_try(auth, 3, &code, later + 10).await,
+        CodeOutcome::WrongCode
+    );
+    // After it, a fourth wrong code: no second email, and a minute's wait.
+    assert_eq!(
+        code_try(auth, 4, "000000", later + 31).await,
+        CodeOutcome::WrongCode
+    );
+    assert_eq!(events_named(&install, "code_limit_reached").await, 1);
+    let code = secret.code_at(later + 31 + 59).unwrap();
+    assert_eq!(
+        code_try(auth, 5, &code, later + 31 + 59).await,
+        CodeOutcome::WrongCode
+    );
+    // Once the minute is up, the right code signs in and clears the count.
+    let code = secret.code_at(later + 31 + 61).unwrap();
+    assert!(matches!(
+        code_try(auth, 6, &code, later + 31 + 61).await,
+        CodeOutcome::LoggedIn(_)
+    ));
+    // A new run of misses is a new episode: told again on its third.
+    let at = later + 31 + 61 + 40;
+    for number in 0..2 {
+        code_try(auth, 10 + number, "000000", at).await;
+    }
+    assert!(matches!(
+        code_try(auth, 12, "000000", at).await,
+        CodeOutcome::WrongCodeLimitReached { .. }
+    ));
+    assert_eq!(events_named(&install, "code_limit_reached").await, 2);
+}
+
+#[tokio::test]
+async fn an_old_slip_is_forgotten_after_a_quiet_day() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    for number in 0..3 {
+        code_try(auth, number, "000000", later).await;
+    }
+    let after_a_day = later + bottleship::auth::CODE_MEMORY + 1;
+    let code = secret.code_at(after_a_day).unwrap();
+    assert!(matches!(
+        code_try(auth, 9, &code, after_a_day).await,
+        CodeOutcome::LoggedIn(_)
+    ));
+}
+
+#[tokio::test]
+async fn wrong_passwords_do_not_use_up_the_code_limit() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+    // The two free wrong codes leave no wait.
+    for number in 0..2 {
+        let from = spread(4000 + number);
+        let LoginOutcome::CodeNeeded { pending } = auth
+            .start_login("Sam", PASSWORD, from, later)
+            .await
+            .unwrap()
+        else {
+            panic!("expected the code step");
+        };
+        assert_eq!(
+            auth.finish_login_with_code(&pending, "000000", from, later)
+                .await
+                .unwrap(),
+            CodeOutcome::WrongCode
+        );
+    }
+    let LoginOutcome::CodeNeeded { pending } = auth
+        .start_login("Sam", PASSWORD, spread(4100), later)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the code step");
+    };
+    let code = secret.code_at(later).unwrap();
+    assert!(matches!(
+        auth.finish_login_with_code(&pending, &code, spread(4100), later)
+            .await
+            .unwrap(),
+        CodeOutcome::LoggedIn(_)
+    ));
+}
+
+#[tokio::test]
+async fn account_without_two_factor_is_still_blocked_from_outside() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    fill_the_password_limit(auth, NOW).await;
+    // The right password, from outside: refused, and the message is the
+    // account one (it says a passkey or home still works).
+    let blocked = auth
+        .start_login("Sam", PASSWORD, spread(5000), NOW + 1)
+        .await
+        .unwrap();
+    assert!(
+        matches!(blocked, LoginOutcome::AccountBlocked { wait_seconds } if wait_seconds > 0),
+        "{blocked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_password_from_home_works_while_the_account_is_at_its_limit() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    fill_the_password_limit(auth, NOW).await;
+    assert!(matches!(
+        auth.start_login_at("Sam", PASSWORD, home(), false, NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::AccountBlocked { .. }
+    ));
+    assert!(matches!(
+        auth.start_login_at("Sam", PASSWORD, home(), true, NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::LoggedIn(_)
+    ));
+}
+
+#[tokio::test]
+async fn from_home_the_address_limit_still_applies() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    for attempt in 0..limits().per_address.tries {
+        auth.start_login_at(
+            "Sam",
+            "a wrong password",
+            home(),
+            true,
+            NOW + i64::from(attempt),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(matches!(
+        auth.start_login_at("Sam", PASSWORD, home(), true, NOW + 10)
+            .await
+            .unwrap(),
+        LoginOutcome::TooManyTries { .. }
+    ));
+}
+
+#[test]
+fn the_home_exemption_has_one_switch() {
+    assert!(home_gets_higher_account_limit(true, false, false));
+    assert!(!home_gets_higher_account_limit(false, false, false));
+    // Masked addresses (#497's check): "home" can't be trusted, so no
+    // exemption, even for a visit that looks like home (2026-12-09).
+    assert!(!home_gets_higher_account_limit(true, true, false));
+    // Strict account limits (2026-12-09): home counts like anywhere.
+    assert!(!home_gets_higher_account_limit(true, false, true));
+}
+
+#[tokio::test]
+async fn a_passkey_works_while_the_account_is_at_its_limits() {
+    use bottleship::auth::PasskeyStarted;
+    let (install, _secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    go_online(&install).await;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+    // Put the codes into a wait too.
+    for number in 0..4 {
+        let from = spread(6000 + number);
+        let LoginOutcome::CodeNeeded { pending } = auth
+            .start_login("Sam", PASSWORD, from, later)
+            .await
+            .unwrap()
+        else {
+            panic!("expected the code step");
+        };
+        auth.finish_login_with_code(&pending, "000000", from, later)
+            .await
+            .unwrap();
+    }
+    // The passkey sign-in starts, and a wrong answer is the usual answer,
+    // not "too many tries".
+    let from = spread(7000);
+    let PasskeyStarted::Options { ceremony, .. } = auth
+        .passkey_sign_in_start("Sam", from, later + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("a passkey sign-in must start while the account is at its limits");
+    };
+    assert_eq!(
+        auth.passkey_sign_in_finish(&ceremony, "{}", from, later + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::WrongUsernameOrPassword
+    );
+}
+
+#[tokio::test]
+async fn a_failed_passkey_still_counts_against_the_address_and_a_blocked_address_is_refused() {
+    use bottleship::auth::PasskeyStarted;
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    go_online(&install).await;
+    let from = spread(8000);
+    for attempt in 0..limits().per_address.tries {
+        let now = NOW + i64::from(attempt);
+        let PasskeyStarted::Options { ceremony, .. } =
+            auth.passkey_sign_in_start("Sam", from, now).await.unwrap()
+        else {
+            panic!("expected options");
+        };
+        assert_eq!(
+            auth.passkey_sign_in_finish(&ceremony, "{}", from, now)
+                .await
+                .unwrap(),
+            LoginOutcome::WrongUsernameOrPassword
+        );
+    }
+    // That address is now over its own limit: refused, passkey or not.
+    assert!(matches!(
+        auth.passkey_sign_in_start("Sam", from, NOW + 10)
+            .await
+            .unwrap(),
+        PasskeyStarted::TooManyTries { .. }
+    ));
+    // Failed passkeys never counted against the account's passwords: the
+    // right password (online, Sam must set two-factor up) isn't refused.
+    assert!(matches!(
+        auth.start_login("Sam", PASSWORD, spread(8001), NOW + 11)
+            .await
+            .unwrap(),
+        LoginOutcome::SetUpNeeded { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_blocked_made_up_name_looks_like_a_blocked_real_one_and_a_passkey_start_does_not_tell() {
+    use bottleship::auth::PasskeyStarted;
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    go_online(&install).await;
+    // Spread over many addresses, a made-up name is blocked like a real one.
+    for attempt in 0..limits().per_account.tries {
+        auth.start_login("Ghost", "wrong password!", spread(5100 + attempt), NOW)
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        auth.start_login("Ghost", "wrong password!", spread(5300), NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::AccountBlocked { .. }
+    ));
+    // A passkey start gives options for it, as for any name.
+    assert!(matches!(
+        auth.passkey_sign_in_start("Ghost", spread(5301), NOW + 1)
+            .await
+            .unwrap(),
+        PasskeyStarted::Options { .. }
+    ));
+}
+
+#[tokio::test]
+#[expect(clippy::disallowed_methods, reason = "testing the server-only command")]
+async fn the_server_reset_of_two_factor_is_logged_and_gives_the_address_to_tell() {
+    let (install, _secret) = install_with_two_factor().await;
+    install
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE accounts SET email = 'sam@example.test', email_confirmed = 1",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let outcome = install
+        .auth
+        .reset_second_step_from_server_shell("Sam", NOW + 5)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        ResetOutcome::Reset {
+            tell: Some("sam@example.test".to_string())
+        }
+    );
+    assert_eq!(events_named(&install, "two_factor_reset").await, 1);
+
+    // An unconfirmed address is never told.
+    let (install, _secret) = install_with_two_factor().await;
+    install
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE accounts SET email = 'sam@example.test', email_confirmed = 0",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        install
+            .auth
+            .reset_second_step_from_server_shell("Sam", NOW + 5)
+            .await
+            .unwrap(),
+        ResetOutcome::Reset { tell: None }
+    );
+}
+
+// ----- the owner's own security actions (#498 review) ------------------------
+
+/// Many wrong passwords for `name` from many addresses (as a stranger does),
+/// until the account is over its limit.
+async fn fill_the_limit_for(auth: &Auth, name: &str, now: i64) {
+    for attempt in 0..limits().per_account.tries {
+        auth.start_login(name, "a wrong password", spread(attempt), now)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_signed_in_owner_over_the_limit_can_still_change_password_and_email() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    let (_sam, _robin) = with_account(&install, "Robin", Role::Member).await;
+    let done = logged_in(auth, "Robin", NOW).await;
+    let who = person_of(&done.session);
+    fill_the_limit_for(auth, "Robin", NOW + 1).await;
+    // The account really is over its limit for a password sign-in.
+    assert!(matches!(
+        auth.start_login("Robin", PASSWORD, spread(900), NOW + 2)
+            .await
+            .unwrap(),
+        LoginOutcome::AccountBlocked { .. }
+    ));
+
+    let email = auth
+        .set_own_email(
+            &who,
+            PASSWORD,
+            Some("robin@example.test"),
+            elsewhere(),
+            NOW + 3,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(email, Ok(EmailChange::Saved { .. })), "{email:?}");
+    assert_eq!(
+        auth.change_password(
+            &who,
+            &done.token,
+            PASSWORD,
+            "a brand new long password",
+            elsewhere(),
+            NOW + 4,
+        )
+        .await
+        .unwrap(),
+        PasswordChangeOutcome::Changed
+    );
+}
+
+#[tokio::test]
+async fn a_signed_in_owner_over_the_limit_can_still_add_and_remove_a_code_app() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    let (_sam, _robin) = with_account(&install, "Robin", Role::Member).await;
+    let done = logged_in(auth, "Robin", NOW).await;
+    fill_the_limit_for(auth, "Robin", NOW + 1).await;
+    // Add: the first code confirms the new app.
+    let SetUpStart::Started(details) = auth
+        .start_second_step(&person_of(&done.session), NOW + 2)
+        .await
+        .unwrap()
+    else {
+        panic!("expected set-up to start");
+    };
+    let code = details.secret.code_at(NOW + 2).unwrap();
+    let confirmed = auth
+        .confirm_second_step(&done.token, &code, elsewhere(), NOW + 2)
+        .await
+        .unwrap();
+    let SetUpConfirm::Done { result, .. } = confirmed else {
+        panic!("a code app must confirm while the account is over its limit: {confirmed:?}");
+    };
+    // Remove: the password again, and it is not stopped by the account count.
+    assert_eq!(
+        auth.remove_second_step(&person_of(&result.session), PASSWORD, elsewhere(), NOW + 3)
+            .await
+            .unwrap(),
+        RemoveOutcome::Removed
+    );
+}
+
+#[tokio::test]
+#[expect(clippy::disallowed_methods, reason = "testing the server-only command")]
+async fn the_server_reset_clears_the_wrong_code_count() {
+    let (install, _secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    for number in 0..3 {
+        let from = spread(8000 + number);
+        let LoginOutcome::CodeNeeded { pending } = auth
+            .start_login("Sam", PASSWORD, from, later)
+            .await
+            .unwrap()
+        else {
+            panic!("expected the code step");
+        };
+        auth.finish_login_with_code(&pending, "000000", from, later)
+            .await
+            .unwrap();
+    }
+    let code_rows = |install: &Install| {
+        let db = install.db.clone();
+        async move {
+            db.call(|db| {
+                db.query_row(
+                    "SELECT COUNT(*) FROM login_failures WHERE subject LIKE 'code:%'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(code_rows(&install).await, CODES_BEFORE_EMAIL);
+    // The server's own reset clears it.
+    auth.reset_password_from_server_shell("Sam", later + 1)
+        .await
+        .unwrap();
+    assert_eq!(code_rows(&install).await, 0);
+}
+
+#[tokio::test]
+async fn the_owner_changing_the_password_clears_the_wrong_code_count() {
+    let install = install_with_admin().await;
+    let auth = &install.auth;
+    let done = logged_in(auth, "Sam", NOW).await;
+    install
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO login_failures (subject, at, account_id) VALUES ('code:1', ?1, 1)",
+                [NOW],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        auth.change_password(
+            &person_of(&done.session),
+            &done.token,
+            PASSWORD,
+            "a brand new long password",
+            home(),
+            NOW + 1,
+        )
+        .await
+        .unwrap(),
+        PasswordChangeOutcome::Changed
+    );
+    let left: i64 = install
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM login_failures WHERE subject = 'code:1'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+// ----- the higher cap from home (#498 review) --------------------------------
+
+/// Puts `count` wrong passwords on record for Sam, from many addresses.
+async fn put_wrong_passwords(install: &Install, count: u32, now: i64) {
+    install
+        .db
+        .call(move |db| {
+            db.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                 INSERT INTO login_failures (subject, at, account_id)
+                 SELECT 'account:1', ?2, 1 FROM n",
+                (count, now),
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn from_home_the_account_cap_is_five_hundred_not_none() {
+    assert_eq!(HOME_PER_ACCOUNT.tries, 500);
+    // Over the usual 50 but under 500: home gets in, outside doesn't.
+    let install = install_with_admin().await;
+    put_wrong_passwords(&install, 100, NOW).await;
+    assert!(matches!(
+        install
+            .auth
+            .start_login_at("Sam", PASSWORD, spread(1), false, NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::AccountBlocked { .. }
+    ));
+    assert!(matches!(
+        install
+            .auth
+            .start_login_at("Sam", PASSWORD, home(), true, NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::LoggedIn(_)
+    ));
+    // At 500 even home is stopped.
+    let install = install_with_admin().await;
+    put_wrong_passwords(&install, 500, NOW).await;
+    assert!(matches!(
+        install
+            .auth
+            .start_login_at("Sam", PASSWORD, home(), true, NOW + 1)
+            .await
+            .unwrap(),
+        LoginOutcome::AccountBlocked { .. }
+    ));
+}
+
+/// 2026-12-09: the server's own commands are the last way back in, so
+/// no limit, wait or setting may stop them. Sam is locked out every way at
+/// once: the account's wrong-password limit, the longest code wait, the home
+/// address's own limit, and strict account limits on.
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "testing the server-only commands"
+)]
+async fn the_server_commands_work_with_every_limit_reached() {
+    use bottleship::auth::{ResetOutcome, ServerReset};
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    fill_the_password_limit(auth, later).await;
+    // Twenty wrong codes: the longest wait.
+    install
+        .db
+        .call(move |db| {
+            for at in 0..20 {
+                db.execute(
+                    "INSERT INTO login_failures (subject, at, account_id) VALUES ('code:1', ?1, 1)",
+                    [later + at],
+                )?;
+            }
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('strict_account_limits', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = '1'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    for attempt in 0..limits().per_address.tries {
+        auth.start_login_at(
+            "Sam",
+            "a wrong password",
+            home(),
+            false,
+            later + i64::from(attempt),
+        )
+        .await
+        .unwrap();
+    }
+    let now = later + 30;
+    // Stopped every way: the right password and code from home...
+    assert!(matches!(
+        auth.start_login_at("Sam", PASSWORD, home(), false, now)
+            .await
+            .unwrap(),
+        LoginOutcome::TooManyTries { .. }
+    ));
+    // ...and from anywhere else the right code is silently refused.
+    let from = spread(1500);
+    let LoginOutcome::CodeNeeded { pending } =
+        auth.start_login("Sam", PASSWORD, from, now).await.unwrap()
+    else {
+        panic!("expected the code step");
+    };
+    let code = secret.code_at(now).unwrap();
+    assert_eq!(
+        auth.finish_login_with_code(&pending, &code, from, now)
+            .await
+            .unwrap(),
+        CodeOutcome::WrongCode
+    );
+
+    // The server's commands all work.
+    assert!(matches!(
+        auth.reset_second_step_from_server_shell("Sam", now)
+            .await
+            .unwrap(),
+        ResetOutcome::Reset { .. }
+    ));
+    let ServerReset::Reset { temporary } = auth
+        .reset_password_from_server_shell("Sam", now)
+        .await
+        .unwrap()
+    else {
+        panic!("the password reset must work");
+    };
+    assert!(
+        auth.unblock_from_server_shell(Some(home()), now)
+            .await
+            .unwrap()
+            >= 1
+    );
+    assert!(
+        auth.unblock_name_from_server_shell("Sam", now)
+            .await
+            .unwrap()
+    );
+    // And Sam is back in from home with the new password (an admin is then
+    // asked to set up two-factor again).
+    let back = auth
+        .start_login_at("Sam", &temporary, home(), false, now + 1)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            back,
+            LoginOutcome::LoggedIn(_) | LoginOutcome::SetUpNeeded { .. }
+        ),
+        "{back:?}"
+    );
+}
+
+/// Review, 2026-12-09: the hourly tidy keeps wrong codes for their day.
+#[tokio::test]
+async fn the_tidy_keeps_wrong_codes_for_a_day() {
+    let (install, secret) = install_with_two_factor().await;
+    let auth = &install.auth;
+    let later = NOW + 300;
+    for number in 0..3 {
+        code_try(auth, number, "000000", later).await;
+    }
+    // Three hours on (every sign-in tidies old tries), the count still
+    // stands: the next wrong code waits a minute, so the right one just
+    // after is still refused.
+    let on = later + 3 * 60 * 60;
+    code_try(auth, 20, "000000", on).await;
+    let code = secret.code_at(on + 5).unwrap();
+    assert_eq!(
+        code_try(auth, 21, &code, on + 5).await,
+        CodeOutcome::WrongCode
     );
 }

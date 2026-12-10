@@ -34,14 +34,133 @@ pub fn limits() -> Limits {
             tries: 5,
             within_seconds: 15 * 60,
         },
-        // A high backstop against guessing one account from many addresses
-        // at once. Kept loose so it can't be used to lock someone out by
-        // accident; reaching it takes a deliberate, spread-out attack.
+        // A high backstop against guessing one *password* from many
+        // addresses at once. Kept loose, and (#498) it can't be used to
+        // lock the owner out of the ways that don't need guessing: it never
+        // applies to a passkey, or to an account with two-factor
+        // (a wrong password there carries on to the code step, which has its
+        // own count, [`code_wait_after`]). A sign-in from home has a higher
+        // cap ([`HOME_PER_ACCOUNT`], [`home_gets_higher_account_limit`]).
+        // What it still stops is a password sign-in to an account with no
+        // two-factor.
         per_account: Limit {
             tries: 50,
             within_seconds: 60 * 60,
         },
     }
+}
+
+/// Wrong two-factor codes (recovery codes too) for one account, from any
+/// address (#498; the growing wait, 2026-12-09). The first
+/// [`FREE_WRONG_CODES`] cost nothing, so a slip of the finger can be put right
+/// at once; after that each wrong code doubles the wait before the next is
+/// looked at: [`FIRST_CODE_WAIT`] seconds, then twice that and so on, up to
+/// [`LONGEST_CODE_WAIT`]. A right code clears the count. Only someone who
+/// already has the right password reaches the code step, so a stranger can't
+/// use this to lock the owner out. It never applies to a passkey sign-in.
+///
+/// The wait is silent: a code typed while it lasts (the right one too) gets
+/// the ordinary wrong-code answer, like a made-up sign-in's, so the page
+/// never shows whether the password was right.
+pub const FREE_WRONG_CODES: i64 = 2;
+/// The wait after the first wrong code past the free ones.
+pub const FIRST_CODE_WAIT: i64 = 30;
+/// The longest wait between codes.
+pub const LONGEST_CODE_WAIT: i64 = 60 * 60;
+/// Wrong codes are remembered this long after the latest one (a day), so an
+/// old slip doesn't count against someone for ever.
+pub const CODE_MEMORY: i64 = 24 * 60 * 60;
+/// The wrong code that emails the owner (three misses means the
+/// password is probably known to someone else). Once a run of misses: the
+/// count only grows until a right code or a quiet day clears it.
+pub const CODES_BEFORE_EMAIL: i64 = 3;
+
+/// The wait, in seconds, after `misses` wrong codes in a row.
+pub fn code_wait_after(misses: i64) -> i64 {
+    if misses <= FREE_WRONG_CODES {
+        return 0;
+    }
+    let doublings = u32::try_from(misses - FREE_WRONG_CODES - 1).unwrap_or(u32::MAX);
+    FIRST_CODE_WAIT
+        .checked_mul(2_i64.checked_pow(doublings.min(32)).unwrap_or(i64::MAX))
+        .unwrap_or(LONGEST_CODE_WAIT)
+        .min(LONGEST_CODE_WAIT)
+}
+
+/// The account's wrong codes still remembered ([`CODE_MEMORY`]).
+pub fn code_misses(connection: &Connection, subject: &str, now: i64) -> rusqlite::Result<i64> {
+    connection.query_row(
+        "SELECT COUNT(*) FROM login_failures WHERE subject = ?1 AND at > ?2",
+        (subject, now - CODE_MEMORY),
+        |row| row.get(0),
+    )
+}
+
+/// How many seconds are left of the account's wait between codes, if any.
+pub fn code_wait(
+    connection: &Connection,
+    subject: &str,
+    now: i64,
+) -> rusqlite::Result<Option<i64>> {
+    let misses = code_misses(connection, subject, now)?;
+    let wait = code_wait_after(misses);
+    if wait == 0 {
+        return Ok(None);
+    }
+    let latest: Option<i64> = connection.query_row(
+        "SELECT MAX(at) FROM login_failures WHERE subject = ?1",
+        [subject],
+        |row| row.get(0),
+    )?;
+    Ok(latest
+        .map(|latest| latest + wait - now)
+        .filter(|left| *left > 0))
+}
+
+/// Who the wrong-code count is kept under: the account, apart from its
+/// wrong passwords.
+pub fn code_subject(account_id: i64) -> String {
+    format!("code:{account_id}")
+}
+
+/// Wrong passwords for one account an hour that stop a password sign-in
+/// *from home* (#498): ten times the limit from outside, so a household
+/// never meets it by accident, yet a guesser who got "home" status somehow
+/// can't try without end.
+pub const HOME_PER_ACCOUNT: Limit = Limit {
+    tries: 500,
+    within_seconds: 60 * 60,
+};
+
+/// The site setting for strict account limits (Settings → Proxy, Home
+/// network tab): `"1"` when on. Off by default.
+pub const STRICT_SETTING: &str = "strict_account_limits";
+
+/// **The one switch for "home can't be trusted right now" (#498).**
+///
+/// A password sign-in from home gets the higher per-account cap,
+/// [`HOME_PER_ACCOUNT`], instead of the usual [`Limits::per_account`] (the
+/// per-address limit applies as always). That is only safe while "home"
+/// really means the home network. When addresses look masked (#497: every
+/// visitor seems to come from one container gateway address), a "home"
+/// visitor can be anyone on the internet, so the higher cap must be off.
+/// Whoever wires that check in changes this function (give it the extra
+/// input it needs) and nothing else: every password sign-in goes through it.
+pub fn home_gets_higher_account_limit(
+    at_home: bool,
+    addresses_look_masked: bool,
+    strict: bool,
+) -> bool {
+    // 2026-12-09: when every visit seems to come from one container
+    // address, "home" can't be told from the internet (#497's check), so
+    // it is treated as outside. Passkeys and the server's own commands
+    // (`reset-password`, `unblock`) still get an admin in.
+    // 2026-12-09: "home" is only as good as the home network check
+    // (#421: a tunnel can make every visitor look like the Caddy host), so
+    // the Admin may turn on strict account limits ([`STRICT_SETTING`]):
+    // then home counts like anywhere else, and only passkeys skip the
+    // account's limit.
+    at_home && !addresses_look_masked && !strict
 }
 
 /// "Forgot your password?" from one address, whatever it is asked for
@@ -273,6 +392,7 @@ pub fn blocked_wait(
         ),
         (format!("token-address:{counted}"), crate::tokens::GUESSES),
         (format!("forgot-address:{counted}"), FORGOT_PER_ADDRESS),
+        (format!("setup-code-address:{counted}"), per_address),
     ];
     let mut longest = None;
     for (subject, limit) in counts {
@@ -326,6 +446,7 @@ pub fn addresses_with_failures(connection: &Connection, now: i64) -> rusqlite::R
                     OR subject LIKE 'invite-name-address:%'
                     OR subject LIKE 'token-address:%'
                     OR subject LIKE 'forgot-address:%'
+                    OR subject LIKE 'setup-code-address:%'
                     OR subject LIKE 'forgot-for:%') AND at > ?1",
         )?
         .query_map([from], |row| row.get::<_, String>(0))?
@@ -350,6 +471,7 @@ pub fn clear_address(connection: &Connection, counted: &str) -> rusqlite::Result
     clear(connection, &format!("invite-name-address:{counted}"))?;
     clear(connection, &format!("token-address:{counted}"))?;
     clear(connection, &format!("forgot-address:{counted}"))?;
+    clear(connection, &format!("setup-code-address:{counted}"))?;
     connection
         .prepare(
             "DELETE FROM login_failures
@@ -438,6 +560,13 @@ pub fn record_forgot(
     Ok(())
 }
 
+/// Who wrong tries at a *chosen* setup code (`BOTTLESHIP_SETUP_CODE`, #497)
+/// are counted against: the address, apart from sign-ins, so a stranger's
+/// wrong passwords never make the owner wait for the setup page.
+pub fn setup_code_subject(address: std::net::IpAddr) -> String {
+    format!("setup-code-{}", address_subject(address))
+}
+
 /// Who the first-run "restore from a backup" limit counts wrong passphrases
 /// against: the address, counted apart from wrong passwords and "forgot".
 pub fn restore_subject(address: std::net::IpAddr) -> String {
@@ -456,9 +585,13 @@ pub fn forget_old(connection: &Connection, now: i64) -> rusqlite::Result<()> {
     // try, and deciding that counts back one more window from it
     // (`wait_needed`). Forgetting after one window let the oldest try age out
     // and lifted the ban early (2026-11-17 review).
+    // Wrong two-factor codes are remembered longer ([`CODE_MEMORY`], #498):
+    // the doubling wait counts them for a day.
     connection
-        .prepare("DELETE FROM login_failures WHERE at <= ?1")?
-        .execute([now - 2 * longest])?;
+        .prepare(
+            "DELETE FROM login_failures WHERE at <= ?1 AND (subject NOT LIKE 'code:%' OR at <= ?2)",
+        )?
+        .execute([now - 2 * longest, now - CODE_MEMORY])?;
     Ok(())
 }
 

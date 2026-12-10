@@ -23,6 +23,8 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+# Uptime Kuma's database as a test file (#486), scrubbed: see tests/data/kuma.
+!tests/data/kuma/*.db
 
 # The key that seals stored two-factor secrets. Never commit one.
 *.key

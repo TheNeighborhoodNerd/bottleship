@@ -17,8 +17,8 @@ use super::external::{
     Service, account_for, add_link, is_no_password, make_account, provider_key, sign_in_account,
 };
 use super::service::{
-    Auth, AuthError, LoginOutcome, account_row_by_id, charge_failures, check_username, either_wait,
-    name_taken, refund_failures,
+    Auth, AuthError, LoginOutcome, account_row_by_id, address_wait, charge_failures,
+    check_username, name_taken, refund_failures,
 };
 use super::{AccountId, UserSession, limits, password, secrets};
 use crate::jellyfin::{self, Jellyfin, JellyfinError};
@@ -400,7 +400,7 @@ impl Auth {
                         Proof::SignInAgain
                     }));
                 }
-                if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+                if let Some(wait_seconds) = address_wait(db, from, now)? {
                     return Ok(Before::Done(Proof::TooManyTries { wait_seconds }));
                 }
                 Ok(Before::Check(
@@ -554,7 +554,7 @@ impl Auth {
         let id = who.account_id();
         let charged = self
             .run(move |db, _| {
-                if let Some(wait_seconds) = either_wait(db, id, from, now)? {
+                if let Some(wait_seconds) = address_wait(db, from, now)? {
                     return Ok(Err(wait_seconds));
                 }
                 Ok(Ok(charge_failures(db, id, from, now)?))

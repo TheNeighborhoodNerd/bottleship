@@ -107,6 +107,7 @@ pub fn recovery_page(codes: &[String], next: &str) -> Response {
         (notice(&ui, NoticeKind::Done, Text::TwoFactorNowOn))
         h1 { (ui.t(Text::RecoveryTitle)) }
         (notice(&ui, NoticeKind::Important, Text::RecoveryWarning))
+        p { (ui.t(Text::RecoverySaveAdvice)) }
         p { (ui.t(Text::RecoveryExplain)) }
         ol.recovery-codes {
             @for code in codes {
@@ -139,6 +140,20 @@ pub fn wait_text(wait_seconds: i64) -> Text {
         }
     } else {
         Text::TooManyTriesMinutes {
+            minutes: (wait_seconds + 59) / 60,
+        }
+    }
+}
+
+/// The wait for a password sign-in stopped by the account's own count:
+/// says that a passkey or the home network still work (#498).
+pub fn account_wait_text(wait_seconds: i64) -> Text {
+    if wait_seconds < 90 {
+        Text::TooManyTriesAccountSeconds {
+            seconds: wait_seconds.max(1),
+        }
+    } else {
+        Text::TooManyTriesAccountMinutes {
             minutes: (wait_seconds + 59) / 60,
         }
     }

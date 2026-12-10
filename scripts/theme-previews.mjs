@@ -44,6 +44,7 @@ const browser = await chromium.launch({
 {
   const page = await browser.newPage();
   await page.goto(`${address}/setup`);
+  await page.fill('input[name="setup_code"]', "PREVIEW-SETUP-CODE-0000");
   await page.fill('input[name="username"]', "Sample");
   await page.fill('input[name="password"]', "a sample password for pictures");
   await page.fill('input[name="password_again"]', "a sample password for pictures");

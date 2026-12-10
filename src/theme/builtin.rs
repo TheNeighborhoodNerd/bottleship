@@ -242,16 +242,23 @@ mod tests {
     }
 
     #[test]
-    fn default_is_always_dark() {
-        // 2026-11-29, the fourth time asking: "the theme MUST BE DARK
-        // WITH MULTICOLORED ACCENTS", like the website's picture. One side
-        // only, so no device or switch makes it light.
-        assert!(standard().dark.is_none());
-        let only = &standard().light;
-        assert!(super::super::contrast::is_dark(only));
-        for ground in [&only.background, &only.surface] {
+    fn default_is_near_black_or_light_grey_never_white() {
+        // 2026-11-29: "the theme MUST BE DARK WITH MULTICOLORED ACCENTS";
+        // its dark side stays exactly that.
+        let dark = standard().dark.as_ref().unwrap();
+        assert!(super::super::contrast::is_dark(dark));
+        for ground in [&dark.background, &dark.surface] {
             let share = super::super::contrast::luminance(ground).unwrap();
             assert!(share < 0.02, "{ground} is {share:.3}");
+        }
+        // #478 ( 2026-12-04): a light side again, "light GREY not
+        // blinding white": nothing brighter than #ececf0.
+        let light = &standard().light;
+        assert!(!super::super::contrast::is_dark(light));
+        let brightest = super::super::contrast::luminance("#ececf0").unwrap();
+        for ground in [&light.background, &light.surface] {
+            let share = super::super::contrast::luminance(ground).unwrap();
+            assert!(share <= brightest, "{ground} is {share:.3}");
         }
     }
 

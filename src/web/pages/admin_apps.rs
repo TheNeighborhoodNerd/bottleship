@@ -57,6 +57,7 @@ pub async fn new_form(who: AdminSession, context: Context) -> Response {
         home_only: false,
         api_key: crate::apps::ApiKeyChange::Keep,
         key_in_address: false,
+        home_screen_icons: true,
     };
     render_new(&who, &context, &start, &[]).await
 }
@@ -125,6 +126,7 @@ pub async fn edit(who: AdminSession, context: Context) -> Response {
         home_only: app.home_only,
         api_key: crate::apps::ApiKeyChange::Keep,
         key_in_address: app.key_in_address,
+        home_screen_icons: app.home_screen_icons,
     };
     let added = context.query.get("notice") == Some("added");
     render_edit(&who, &context, id, &form, &[], added).await
@@ -372,6 +374,7 @@ fn form_from(answers: &FormAnswers) -> AppForm {
             crate::apps::ApiKeyChange::Set(answer(answers, "api_key").to_string())
         },
         key_in_address: answer(answers, "key_in_address") == "1",
+        home_screen_icons: answer(answers, "home_screen_icons") == "1",
     }
 }
 
@@ -508,6 +511,11 @@ fn fields(
             input type="checkbox" id="home_only" name="home_only" value="1" checked[form.home_only];
             label for="home_only" { (ui.t(Text::AppHomeOnlyLabel)) }
         }
+        div.choice {
+            input type="checkbox" id="home_screen_icons" name="home_screen_icons" value="1" aria-describedby="home_screen_icons-hint" checked[form.home_screen_icons];
+            label for="home_screen_icons" { (ui.t(Text::AppHomeScreenIconsLabel)) }
+        }
+        p.hint id="home_screen_icons-hint" { (ui.t(Text::AppHomeScreenIconsHint)) }
         // Never shown back: a key typed here is kept only as a fingerprint.
         (text_field(ui, &TextField {
             name: "api_key",

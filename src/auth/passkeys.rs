@@ -29,7 +29,7 @@ use webauthn_rs::prelude::{
 use super::activity::{self, Event, Record};
 use super::secrets::{self, SecretKey};
 use super::service::{
-    LoginOutcome, account_by_id, account_by_key, either_wait, read_exposure, store_session,
+    LoginOutcome, account_by_id, account_by_key, address_wait, read_exposure, store_session,
     username_key,
 };
 use super::{Account, AccountId, Auth, AuthError, Exposure, PasskeyAccepted, UserSession, limits};
@@ -669,7 +669,8 @@ impl Auth {
     /// (made-up ones for a name without passkeys) unless the name or the
     /// address has had too many wrong tries (counted exactly as wrong
     /// passwords for that name would be), the address has too many sign-ins
-    /// open, or Bottleship isn't online.
+    /// open, or Bottleship isn't online. Only the address's wrong tries
+    /// stop it: the name's and account's never do (#498).
     pub async fn passkey_sign_in_start(
         &self,
         username: &str,
@@ -698,11 +699,9 @@ impl Auth {
                 Some(account) => limits::account_subject(account.get()),
                 None => super::service::name_subject(&name_key),
             };
-            if let Some(wait_seconds) =
-                limits::wait_needed(db, &subject, limits::limits().per_account, now)?
-            {
-                return Ok(Started::TooManyTries { wait_seconds });
-            }
+            // No per-account or per-name wait here (#498): a passkey can't be
+            // guessed, so wrong passwords aimed at the account must never
+            // keep its owner out. The per-address limit above still applies.
             let passkeys: Vec<Passkey> = match account {
                 Some(account) => passkeys_for(db, account, &domain)?
                     .into_iter()
@@ -736,8 +735,8 @@ impl Auth {
     }
 
     /// Finishes a passkey sign-in: the same answer for every way it can go
-    /// wrong; wrong ones count against the address and the name or account,
-    /// exactly as wrong passwords do.
+    /// wrong; wrong ones count against the address (never against the
+    /// account: passkeys skip the per-account limit, #498).
     pub async fn passkey_sign_in_finish(
         &self,
         ceremony: &str,
@@ -759,16 +758,13 @@ impl Auth {
                 return Ok(LoginOutcome::WrongUsernameOrPassword);
             };
             let subject = ceremony.limit_subject.clone().unwrap_or_default();
-            if let Some(wait_seconds) =
-                limits::wait_needed(db, &subject, limits::limits().per_account, now)?
-            {
-                return Ok(LoginOutcome::TooManyTries { wait_seconds });
-            }
             let failed = |db: &Connection, account: Option<AccountId>, why: Option<&str>| {
                 // Aimed at the account when there is one, so its own reset
                 // clears them (as wrong passwords).
                 let aimed = account.map(AccountId::get);
-                limits::record_aimed_failure(db, &subject, aimed, now)?;
+                // Counted against the address only (#498): a wrong passkey
+                // answer is no password guess, so it never counts towards
+                // blocking the account's password sign-in.
                 limits::record_aimed_failure(db, &address, aimed, now)?;
                 let record = match (account, why) {
                     (Some(account), Some(why)) => {
@@ -852,7 +848,7 @@ impl Auth {
             answer.to_string(),
         );
         self.run(move |db, _| {
-            if either_wait(db, account, from, now)?.is_some() {
+            if address_wait(db, from, now)?.is_some() {
                 return Ok(false);
             }
             let Some(ceremony) = take_ceremony(db, &ceremony, "confirm", now)? else {

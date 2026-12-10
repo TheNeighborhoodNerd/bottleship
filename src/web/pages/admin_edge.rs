@@ -262,6 +262,19 @@ pub fn self_test_notice(ui: &Ui, report: Option<&Report>) -> Markup {
     }
 }
 
+/// The Settings overview's notice when every visitor seems to come from one
+/// container gateway (#497). Only shown in home-network mode.
+pub fn masked_addresses_notice(ui: &Ui, masked: bool) -> Markup {
+    html! {
+        @if masked {
+            section.notice.notice-important #masked-notice aria-labelledby="masked-notice-heading" {
+                h2 #masked-notice-heading { (ui.t(Text::MaskedAddressesHeading)) }
+                p { (ui.t(Text::MaskedAddressesBody)) }
+            }
+        }
+    }
+}
+
 /// `POST /admin/caddy/self-test`: "Check now".
 pub async fn run_self_test(
     _who: crate::auth::TwoStepAdminSession,

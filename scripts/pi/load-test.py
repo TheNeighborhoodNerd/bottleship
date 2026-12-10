@@ -37,6 +37,7 @@ ENGINE = os.environ.get("BOTTLESHIP_ENGINE") or ("podman" if shutil.which("podma
 
 HOST = "bottleship.lan:8585"  # As scripts/smoke-test.sh: a name Bottleship treats as its own.
 USERNAME = "Sam"
+SETUP_CODE = os.environ.get("BOTTLESHIP_SETUP_CODE", "PI-CHECKS-SETUP-CODE-0000")
 PASSWORD = "load test password, long enough"
 PASSPHRASE = "load test backup passphrase"
 SITE = "big.bottleship.lan"
@@ -114,7 +115,7 @@ def timed(times, name, work):
 
 def make_admin_with_two_factor(port):
     admin = Browser(port)
-    status, _, _ = admin.post("/setup", {"username": USERNAME, "password": PASSWORD,
+    status, _, _ = admin.post("/setup", {"setup_code": SETUP_CODE, "username": USERNAME, "password": PASSWORD,
                                          "password_again": PASSWORD})
     expect("making the admin", status, 303)
     # Starting two-factor asks for the password again (the account page's proof field).

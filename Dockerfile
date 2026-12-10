@@ -10,6 +10,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY migrations ./migrations
+COPY whats-new ./whats-new
 COPY static ./static
 # The built-in themes, read into the program when it is built (src/theme/builtin.rs).
 COPY themes ./themes

@@ -138,10 +138,9 @@ def noise():
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    ball()
-    for n in WINGS:
-        wing(n)
-    butterfly_body()
+    # The ball and the butterflies are human-made art now
+    # (scripts/glitter_openclipart.py, #478 v2); ball(), wing() and
+    # butterfly_body() are no longer written.
     sparkle()
     specks()
     noise()

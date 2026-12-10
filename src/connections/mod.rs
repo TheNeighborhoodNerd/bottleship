@@ -292,7 +292,7 @@ impl Connections {
         if !address.secure {
             return Ok(Err(ConnectionRefused::CertificateNeedsHttps));
         }
-        // The admin confirms the certificate before it is trusted.
+        // the admin confirms the certificate before it is trusted.
         let shown = match crate::fetch::certificate_of(&address).await {
             Ok(shown) => shown,
             Err(error) => {

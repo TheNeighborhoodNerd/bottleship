@@ -227,11 +227,38 @@ impl ThemeOffer {
         &self.manifest.light
     }
 
-    /// The background and surface of those colours (comma between), for the
+    /// The other side of those colours, when they have one: the theme's
+    /// dark side (Default, Paper, Harbour) or a Plain set's dark half.
+    fn other_side(&self, set: &str) -> Option<&Palette> {
+        if self.package.is_none()
+            && let Some(set) = crate::theme::scene::chosen(&self.manifest.key, None, Some(set))
+        {
+            return set.dark.as_ref();
+        }
+        self.manifest.dark.as_ref()
+    }
+
+    /// Whether `accent` may be applied with colour set `set`: it reads on
+    /// the theme's own side, or on its other side (#478). On the side it
+    /// doesn't read on, the stylesheet uses the nearest shade of it that
+    /// does ([`crate::theme::look::with_accent`]), as it always has for
+    /// the dark side.
+    fn accent_fits(&self, accent: &str, set: &str) -> bool {
+        accent_reads_on(accent, self.palette(set))
+            || self
+                .other_side(set)
+                .is_some_and(|other| accent_reads_on(accent, other))
+    }
+
+    /// The background and surface of those colours (comma between), then
+    /// of the other side if there is one (after a semicolon), for the
     /// accent check in the browser (`look.js`).
     fn grounds(&self, set: &str) -> String {
-        let palette = self.palette(set);
-        [palette.background.as_str(), palette.surface.as_str()].join(",")
+        std::iter::once(self.palette(set))
+            .chain(self.other_side(set))
+            .map(|palette| [palette.background.as_str(), palette.surface.as_str()].join(","))
+            .collect::<Vec<_>>()
+            .join(";")
     }
 }
 
@@ -815,7 +842,7 @@ pub(super) fn check(
         None
     } else {
         if let Some(offer) = offer
-            && !accent_reads_on(&form.accent, offer.palette(&form.colour_set))
+            && !offer.accent_fits(&form.accent, &form.colour_set)
         {
             problems.push(Problem {
                 field: "accent",
@@ -1134,27 +1161,51 @@ mod tests {
     }
 
     #[test]
-    fn every_ready_made_accent_reads_on_every_built_in_palette() {
+    fn every_ready_made_accent_fits_every_built_in_theme_and_set() {
+        // Each preset is offered in its deep or pale shade: one of them
+        // must be accepted with every theme and colour set. A theme with
+        // two sides takes it when it reads on either (#478: Default's
+        // light grey is too dark for some deep shades; there the
+        // stylesheet uses the nearest readable shade).
         for manifest in builtin::all() {
-            let palettes = std::iter::once(&manifest.light)
-                .chain(manifest.dark.as_ref())
-                .chain(scene::sets(&manifest.key).iter().map(|set| &set.colours))
-                .chain(
-                    scene::sets(&manifest.key)
-                        .iter()
-                        .filter_map(|set| set.dark.as_ref()),
-                );
-            for palette in palettes {
+            let offer = offer(&manifest.key);
+            let sets = scene::sets(&manifest.key);
+            let keys = std::iter::once(OWN).chain(sets.iter().map(|set| set.key.as_str()));
+            for set in keys {
                 for preset in ACCENT_PRESETS {
                     assert!(
-                        accent_reads_on(preset.deep, palette)
-                            || accent_reads_on(preset.pale, palette),
+                        offer.accent_fits(preset.deep, set) || offer.accent_fits(preset.pale, set),
                         "{:?}",
-                        (preset.deep, &manifest.key, &palette.background)
+                        (preset.deep, &manifest.key, set)
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_two_sided_theme_takes_an_accent_that_reads_on_either_side() {
+        // #478: Sky's deep shade can't be read on Default's light grey,
+        // but its pale shade reads on the dark side, so it is accepted;
+        // the light side gets a readable shade of it.
+        let offers = [offer("standard")];
+        let sky_pale = "#00c2f2";
+        assert!(!accent_reads_on(sky_pale, &offers[0].manifest.light));
+        let form = Form {
+            theme: "standard".to_string(),
+            accent: sky_pale.to_string(),
+            font: OWN.to_string(),
+            corners: OWN.to_string(),
+            icons: ICONS_MANY.to_string(),
+            ..Form::default()
+        };
+        assert!(check(&form, &offers).is_ok());
+        let light = crate::theme::look::with_accent(&offers[0].manifest.light, sky_pale);
+        assert!(accent_reads_on(&light.link, &offers[0].manifest.light));
+        // Both sides go to the browser's check.
+        assert_eq!(offers[0].grounds(OWN).matches(';').count(), 1);
+        // A one-sided theme still has to read on its only side.
+        assert!(!offer("midnight").grounds(OWN).contains(';'));
     }
 
     #[test]

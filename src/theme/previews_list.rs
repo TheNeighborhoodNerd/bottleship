@@ -192,6 +192,11 @@
     },
     Preview {
         theme: "pirate",
+        name: "captains-cabin",
+        bytes: include_bytes!("../../themes/pirate/previews/captains-cabin.webp"),
+    },
+    Preview {
+        theme: "pirate",
         name: "coral-reef",
         bytes: include_bytes!("../../themes/pirate/previews/coral-reef.webp"),
     },
@@ -419,6 +424,11 @@
         theme: "punk",
         name: "tomato",
         bytes: include_bytes!("../../themes/punk/previews/tomato.webp"),
+    },
+    Preview {
+        theme: "standard",
+        name: "dark",
+        bytes: include_bytes!("../../themes/standard/previews/dark.webp"),
     },
     Preview {
         theme: "standard",

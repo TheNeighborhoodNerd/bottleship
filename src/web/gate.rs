@@ -228,7 +228,9 @@ pub async fn gate_check_first(
                 // "Add to home screen": browsers fetch the app's name and
                 // icons without the visitor's sign-in (2026-11-13).
                 Decision::SignIn
-                    if method_reads && is_home_screen_file(&original_uri(&headers)) =>
+                    if method_reads
+                        && app.home_screen_icons
+                        && is_home_screen_file(&original_uri(&headers)) =>
                 {
                     counts_entry = false;
                     Decision::LetIn(None)
@@ -440,12 +442,6 @@ fn as_member(session: &Session) -> crate::auth::UserSession {
     }
 }
 
-/// Whether a path is one of the small files a browser fetches without the
-/// visitor's sign-in when someone adds an app to their home screen: the
-/// web-app manifest (the app's name and colours) and icons. Judged by the
-/// file name only, so nothing else of the app opens: `manifest.json`,
-/// `*.webmanifest`, and pictures with an icon name (`favicon-32x32.png`,
-/// `apple-touch-icon.png`, `touchicon.f5bb.png`).
 /// A username as `X-Bottleship-User` carries it (#17): visible ASCII as it is,
 /// everything else and `%` as %XX of its UTF-8 bytes.
 pub fn header_name_value(user: &str) -> String {
@@ -454,6 +450,16 @@ pub fn header_name_value(user: &str) -> String {
     percent_encoding::utf8_percent_encode(user, KEEP_AS_IS).to_string()
 }
 
+/// Whether a path is one of the small files a browser fetches without the
+/// visitor's sign-in when someone adds an app to their home screen: the
+/// web-app manifest (the app's name and colours) and icons. Judged by the
+/// file name only, so nothing else of the app opens: `manifest.json`,
+/// `*.webmanifest`, and pictures with an icon name (`favicon-32x32.png`,
+/// `apple-touch-icon.png`, `touchicon.f5bb.png`).
+///
+/// Folders may go deep (Sonarr's are under `/Content/Images/Icons/`), so the
+/// name is what is strict (#499): a picture named `icon-final.png` or
+/// `icons-of-the-80s.webp` in a file server is someone's file, not an icon.
 pub fn is_home_screen_file(uri: &str) -> bool {
     let (path, query) = match uri.split_once('?') {
         Some((path, query)) => (path, Some(query)),
@@ -496,11 +502,55 @@ pub fn is_home_screen_file(uri: &str) -> bool {
     }
     // Known icon names only: the name must start like an icon file, so
     // `lexicon.png` or `silicon.webp` do not count.
-    ["favicon", "touchicon", "android-chrome", "mstile", "icon"]
-        .iter()
-        .any(|start| stem.starts_with(start))
-        || stem.contains("touch-icon")
-        || stem.starts_with("icons")
+    [
+        "favicon",
+        "apple-touch-icon",
+        "touchicon",
+        "android-chrome",
+        "mstile",
+    ]
+    .iter()
+    .any(|start| stem.starts_with(start))
+        || is_plain_icon_name(stem)
+}
+
+/// `icon` or `icons` on its own, or followed only by sizes and hashes:
+/// `icon`, `icon-192`, `icon-192x192`, `icon_512`, `icon.f5bb`. Not
+/// `icon-final` or `icons-of-the-80s` (#499).
+fn is_plain_icon_name(stem: &str) -> bool {
+    let Some(rest) = stem
+        .strip_prefix("icons")
+        .or_else(|| stem.strip_prefix("icon"))
+    else {
+        return false;
+    };
+    rest.split(['-', '_', '.']).enumerate().all(|(at, part)| {
+        // Before the first separator there is nothing (the stem was exactly
+        // `icon`/`icons`, or a separator follows at once).
+        if at == 0 {
+            return part.is_empty();
+        }
+        is_icon_size(part) || is_short_hash(part)
+    })
+}
+
+/// `192` or `192x192`.
+fn is_icon_size(part: &str) -> bool {
+    let digits = |side: &str| {
+        !side.is_empty() && side.len() <= 4 && side.bytes().all(|b| b.is_ascii_digit())
+    };
+    match part.split_once('x') {
+        Some((wide, high)) => digits(wide) && digits(high),
+        None => digits(part),
+    }
+}
+
+/// A build hash like `f5bb` or `f5bbb798cb2c`: four or more hex digits, at
+/// least one of them a number, so words like `face` or `beef` don't count.
+fn is_short_hash(part: &str) -> bool {
+    part.len() >= 4
+        && part.bytes().all(|b| b.is_ascii_hexdigit())
+        && part.bytes().any(|b| b.is_ascii_digit())
 }
 
 /// A short version tag after `?`, as apps add to icon addresses
@@ -917,6 +967,7 @@ mod tests {
             home_only,
             api_key_hash: None,
             key_in_address: false,
+            home_screen_icons: true,
         }
     }
 
@@ -1043,6 +1094,11 @@ mod tests {
         // As the real apps name them (Sonarr, Radarr, Bazarr, Jellyseerr,
         // Jellyfin), 2026-11-13.
         for fine in [
+            // Allowed by design: the rule is a known icon name at the start
+            // plus a picture ending, so this passes (the `.png.jpg` one in
+            // the shut list below fails only on its ending, which is no proof
+            // that prefixes are checked strictly).
+            "/files/apple-touch-icon-of-my-cat.png",
             "/Content/manifest.json?h=ha7Qimh4kpwwtF1t/N273Q",
             "/Content/Images/Icons/apple-touch-icon.png?h=d+iS4xWxn2A2bjUwrERmSg",
             "/Content/Images/Icons/favicon-32x32.png",
@@ -1053,6 +1109,13 @@ mod tests {
             "/favicon.ico",
             "/icon-192.png?v=3",
             "/android-chrome-512x512.png",
+            // Bare icon names with sizes or hashes (#499).
+            "/icon.png",
+            "/icons.png",
+            "/icon-192x192.png",
+            "/static/icon_512.webp",
+            "/web/icon.f5bb.png",
+            "/assets/icons/icon-512.svg",
         ] {
             assert!(is_home_screen_file(fine), "{fine}");
         }
@@ -1077,6 +1140,13 @@ mod tests {
             "/identicon.svg?user=admin",
             "/favicon.ico?user=admin",
             "/icon.png?v=has space",
+            // Someone's files, named like icons (#499, 2026-12-08 review).
+            "/files/2025/icon-final.png",
+            "/photos/icons-of-the-80s.webp",
+            "/files/icon-face.png",
+            "/files/iconic.png",
+            "/files/icon-.png",
+            "/files/apple-touch-icon-of-my-cat.png.jpg",
         ] {
             assert!(!is_home_screen_file(shut), "{shut}");
         }

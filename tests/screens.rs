@@ -395,7 +395,9 @@ fn the_stylesheet_respects_the_visitors_settings() {
         assert!(!line.contains("px"), "fixed text size: {line}");
     }
     // Focus is never hidden, except on `main`, which only the skip link
-    // focuses and which would otherwise draw a ring round the whole page.
+    // focuses and which would otherwise draw a ring round the whole page,
+    // and the What's new window's title (#491), which only its script
+    // focuses, so a screen reader starts there.
     let hidden: Vec<&str> = css
         .split('}')
         .filter(|rule| rule.contains("outline: none") || rule.contains("outline: 0;"))
@@ -409,7 +411,13 @@ fn the_stylesheet_respects_the_visitors_settings() {
                 .trim()
         })
         .collect();
-    assert_eq!(hidden, vec!["main:focus,\nmain:focus-visible"]);
+    assert_eq!(
+        hidden,
+        vec![
+            "main:focus,\nmain:focus-visible",
+            ".whats-new #whats-new-title:focus,\n.whats-new #whats-new-title:focus-visible"
+        ]
+    );
 }
 
 /// Screens name their words with `Text`, so words typed straight into a

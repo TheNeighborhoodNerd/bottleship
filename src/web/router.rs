@@ -10,13 +10,13 @@ pub fn router(state: AppState) -> Router {
         ADMIN_BACKUPS_SCHEDULE, ADMIN_CADDY, ADMIN_CADDY_ACCESS_LOG, ADMIN_CADDY_ADMIN_HOME_ONLY,
         ADMIN_CADDY_DOMAIN, ADMIN_CADDY_FORGET_CHECK, ADMIN_CADDY_OFFLINE, ADMIN_CADDY_ONLINE,
         ADMIN_CADDY_OTHER_PROXIES, ADMIN_CADDY_OUTSIDE_CHECK, ADMIN_CADDY_SAFETY_HEADERS,
-        ADMIN_CADDY_SEND, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY, ADMIN_DASHBOARD,
-        ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_GROUP_DELETE, ADMIN_GROUPS, ADMIN_HOME,
-        ADMIN_INVITES, ADMIN_INVITES_CANCEL, ADMIN_JELLYFIN, ADMIN_JELLYFIN_CHECK,
-        ADMIN_JELLYFIN_FORGET, ADMIN_JELLYFIN_IMPORT, ADMIN_LANDING, ADMIN_LOOK, ADMIN_LOOK_CSS,
-        ADMIN_LOOK_CSS_REMOVE, ADMIN_MAIL, ADMIN_MAIL_FORGET, ADMIN_MAIL_TEST, ADMIN_PAGE,
-        ADMIN_PAGE_DELETE, ADMIN_PAGE_MOVE, ADMIN_PAGE_PICTURE_DELETE, ADMIN_PAGES,
-        ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT, ADMIN_PLEX_FORGET,
+        ADMIN_CADDY_SEND, ADMIN_CADDY_STRICT_LIMITS, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY,
+        ADMIN_DASHBOARD, ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_GROUP_DELETE,
+        ADMIN_GROUPS, ADMIN_HOME, ADMIN_INVITES, ADMIN_INVITES_CANCEL, ADMIN_JELLYFIN,
+        ADMIN_JELLYFIN_CHECK, ADMIN_JELLYFIN_FORGET, ADMIN_JELLYFIN_IMPORT, ADMIN_LANDING,
+        ADMIN_LOOK, ADMIN_LOOK_CSS, ADMIN_LOOK_CSS_REMOVE, ADMIN_MAIL, ADMIN_MAIL_FORGET,
+        ADMIN_MAIL_TEST, ADMIN_PAGE, ADMIN_PAGE_DELETE, ADMIN_PAGE_MOVE, ADMIN_PAGE_PICTURE_DELETE,
+        ADMIN_PAGES, ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT, ADMIN_PLEX_FORGET,
         ADMIN_PLEX_IMPORT, ADMIN_PLEX_SERVER, ADMIN_SETTINGS, ADMIN_SIGN_IN_MESSAGE, ADMIN_SITE,
         ADMIN_SITE_ACCESS, ADMIN_SITE_ADD, ADMIN_SITE_DELETE, ADMIN_SITE_HIDDEN, ADMIN_SITE_MOVE,
         ADMIN_SITE_UPLOAD, ADMIN_SITE_USE_VERSION, ADMIN_SUBDOMAIN_NEW, ADMIN_SUBDOMAINS,
@@ -121,6 +121,17 @@ pub fn router(state: AppState) -> Router {
         .member_post_with(pages::common::ACCOUNT_MENU, account::save_menu)
         .admin_get_with(pages::common::ADMIN_MENU, account::admin_menu)
         .member_post_with(ACCOUNT_EMAIL, account::save_email)
+        // What's new after an update (#491).
+        .member_get_with(pages::common::WHATS_NEW, pages::whats_new::show)
+        .member_post_with(pages::common::WHATS_NEW_SEEN, pages::whats_new::seen)
+        .member_post_with(
+            pages::common::ACCOUNT_WHATS_NEW,
+            pages::whats_new::save_wanted,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_SETTINGS_WHATS_NEW,
+            pages::whats_new::save_site,
+        )
         .member_post_with(pages::common::ACCOUNT_DATA, pages::own_data::download)
         .member_post_with(pages::common::ACCOUNT_DELETE, pages::own_data::delete)
         .member_post_with(
@@ -667,6 +678,7 @@ pub fn router(state: AppState) -> Router {
             ADMIN_CADDY_ADMIN_HOME_ONLY,
             admin_caddy::save_admin_home_only,
         )
+        .two_step_admin_post_with(ADMIN_CADDY_STRICT_LIMITS, admin_caddy::save_strict_limits)
         .two_step_admin_post_with(ADMIN_CADDY_ACCESS_LOG, admin_caddy::save_access_log)
         .two_step_admin_post_with(ADMIN_CADDY_SAFETY_HEADERS, admin_caddy::save_safety_headers)
         .two_step_admin_post_with(ADMIN_CADDY_TUNNEL, admin_caddy::save_tunnel)
@@ -837,6 +849,17 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_UPTIME_HEARTBEAT_REMOVE,
             pages::uptime_pages::remove_heartbeat,
+        )
+        // Import checks from Uptime Kuma (#486): its database can be big.
+        .admin_get_with(pages::common::ADMIN_UPTIME_IMPORT, pages::admin_kuma::show)
+        .admin_upload_with(
+            pages::common::ADMIN_UPTIME_IMPORT,
+            pages::admin_kuma::read,
+            pages::admin_kuma::MAX_UPLOAD,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_UPTIME_IMPORT_CONFIRM,
+            pages::admin_kuma::confirm,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_UPTIME_CHECK_ADD,

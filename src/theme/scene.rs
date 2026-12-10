@@ -36,6 +36,28 @@ pub const LAYERS: usize = 10;
 /// The biggest scene picture: 64 KB, like a bundled font.
 pub const MAX_ART_BYTES: usize = 64 * 1024;
 
+/// The biggest frame sheet (a WebP of a drawn animation's frames, such as
+/// Rainbow Vomit's unicorn, #478): 512 KB. Only shell.js asks for one, and
+/// only when the scene has room to show it.
+pub const MAX_SHEET_BYTES: usize = 512 * 1024;
+
+/// What a scene picture is served as, by its name: SVG, or a WebP frame
+/// sheet. `None` for any other kind.
+pub fn art_type(file: &str) -> Option<&'static str> {
+    if file.ends_with(".svg") {
+        Some("image/svg+xml")
+    } else if file.ends_with(".webp") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Whether `bytes` start as a WebP file does (RIFF, a size, WEBP).
+pub fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
 /// One of a scene's bundled fonts, served as `/static/fonts/<file>`.
 #[derive(Debug, Clone, Copy)]
 pub struct SceneFont {
@@ -291,8 +313,32 @@ mod tests {
     }
 
     #[test]
+    fn autistic_prides_only_movement_is_the_lamp_glowing_slowly() {
+        // #478: calm by default. The lamp's light fades up and down over
+        // seven seconds; nothing else moves, and only its opacity changes.
+        let css = scene("autistic-pride").unwrap().css;
+        assert_eq!(css.matches("@keyframes").count(), 1);
+        assert!(
+            css.contains("@keyframes autistic-lamp { from { opacity: 0.72; } to { opacity: 1; } }")
+        );
+        assert!(!css.contains("transition"));
+        for line in css.lines().filter(|line| line.contains("animation:")) {
+            assert!(
+                line.contains("autistic-lamp 7s ease-in-out infinite alternate"),
+                "{line}"
+            );
+        }
+        for (_, bytes) in scene("autistic-pride").unwrap().art {
+            let text = std::str::from_utf8(bytes).unwrap();
+            for moving in ["animat", "<style", "<set", "<script"] {
+                assert!(!text.contains(moving), "{moving}");
+            }
+        }
+    }
+
+    #[test]
     fn the_calm_themes_never_move() {
-        for key in ["disability-pride", "autistic-pride"] {
+        for key in ["disability-pride"] {
             let scene = scene(key).unwrap();
             let art = scene
                 .art
@@ -316,10 +362,40 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_served_by_its_kind() {
+        assert_eq!(art_type("glitter-3-ball.svg"), Some("image/svg+xml"));
+        assert_eq!(art_type("glitter-3-unicorn.webp"), Some("image/webp"));
+        assert_eq!(art_type("glitter-3-unicorn.png"), None);
+        assert_eq!(art_type("glitter-3-unicorn"), None);
+        assert!(is_webp(art("glitter-3-unicorn.webp").unwrap()));
+        assert!(!is_webp(b"RIFF\0\0\0\0WAVEfmt "));
+        assert!(!is_webp(b"RIFF"));
+    }
+
+    #[test]
     fn every_picture_is_a_small_plain_svg() {
         for scene in all() {
             for (name, bytes) in scene.art {
                 let at = format!("{} {name}", scene.theme);
+                if name.ends_with(".webp") {
+                    // A frame sheet: a real WebP, and small (no script can
+                    // be in one; the route serves it as an image only).
+                    assert!(is_webp(bytes), "{at}: not WebP");
+                    assert!(
+                        bytes.len() <= MAX_SHEET_BYTES,
+                        "{at}: {} bytes",
+                        bytes.len()
+                    );
+                    assert!(
+                        is_set_key(
+                            name.trim_end_matches(".webp")
+                                .replace(|c: char| c.is_ascii_digit(), "a")
+                                .as_str()
+                        ),
+                        "{at}: name"
+                    );
+                    continue;
+                }
                 assert!(
                     name.ends_with(".svg")
                         && is_set_key(
@@ -384,6 +460,43 @@ mod tests {
                     font.family
                 );
             }
+        }
+    }
+
+    /// Cyberpunk cut long app names off their cards ("Home…"): its letters
+    /// are a third wider than other themes'. A theme headed in a font that
+    /// wide sets app names smaller, and a card with room for two lines of
+    /// name shows both. (Checked in a browser in every theme, 2026-12-09.)
+    #[test]
+    fn a_wide_heading_font_sets_app_names_smaller() {
+        for scene in all() {
+            let wide = ["Michroma", "Bungee"]
+                .iter()
+                .any(|font| scene.display.starts_with(&format!("\"Bottleship {font}\"")));
+            assert_eq!(
+                wide,
+                scene.css.contains(":root { --app-name-scale: 0."),
+                "{}",
+                scene.theme
+            );
+        }
+        let site = include_str!("../../static/bottleship.css");
+        assert!(site.contains("var(--app-name-scale)"));
+        // Every rule that cuts a name to one line is for a card too short for two.
+        for before in site
+            .split("-webkit-line-clamp: 1;")
+            .collect::<Vec<_>>()
+            .split_last()
+            .unwrap()
+            .1
+        {
+            let card = before.rsplit("@container ").next().unwrap();
+            assert!(
+                card.starts_with("(max-block-size: 3.7499rem) and (min-inline-size: 9.0001rem)")
+                    || card.starts_with("(max-block-size: 2.125rem)"),
+                "{}",
+                card.lines().next().unwrap()
+            );
         }
     }
 

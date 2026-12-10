@@ -21,7 +21,9 @@ use crate::web::pages::common::{
 use crate::web::pages::plex_login::{go_to_plex, waiting_page};
 use crate::web::plex_cookie::clear_cookie;
 use crate::web::text::Text;
-use crate::web::ui::{NoticeKind, Ui, hidden_field, labelled_value, notice, submit_button};
+use crate::web::ui::{
+    Brand, NoticeKind, Ui, brand_button, hidden_field, labelled_value, notice, submit_button,
+};
 use crate::web::{Context, Posted, now};
 
 /// What the Plex section shows after one of its forms.
@@ -136,7 +138,7 @@ pub(crate) async fn section(
             h3 { (ui.t(Text::PlexImportHeading)) }
             p { (ui.t(Text::PlexImportIntro)) }
             form method="post" action=(ADMIN_PLEX_IMPORT) {
-                (submit_button(&ui, Text::PlexImportButton))
+                (brand_button(&ui, Brand::Plex, Text::PlexImportButton))
             }
         }
         @if status.has_token {

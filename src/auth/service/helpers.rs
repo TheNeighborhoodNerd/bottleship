@@ -240,29 +240,11 @@ pub(in crate::auth) fn address_wait(
     )
 }
 
-pub(super) fn account_wait(
-    db: &Connection,
-    id: AccountId,
-    now: i64,
-) -> rusqlite::Result<Option<i64>> {
-    limits::wait_needed(
-        db,
-        &account_subject(id.get()),
-        limits::limits().per_account,
-        now,
-    )
-}
-
-/// The longer of the account's and the address's waits, if either applies.
-pub(in crate::auth) fn either_wait(
-    db: &Connection,
-    id: AccountId,
-    from: IpAddr,
-    now: i64,
-) -> rusqlite::Result<Option<i64>> {
-    let waits = [account_wait(db, id, now)?, address_wait(db, from, now)?];
-    Ok(waits.into_iter().flatten().max())
-}
+// Where a person is already signed in as the account (changing the password
+// or email, removing two-factor, confirming with a passkey, linking an app),
+// only the address's limit applies, never the account's wrong-password count
+// (#498): a stranger can fill that count from anywhere, and it must not stop
+// the owner's own security actions.
 
 /// Counts a password try against the account and the address before the
 /// slow check runs (see [`limits::charge`]). Give the rows to
@@ -333,6 +315,46 @@ pub(super) fn pending_account(
         .optional()?;
     match id {
         Some(id) => account_by_id(db, AccountId::new(id)),
+        None => Ok(None),
+    }
+}
+
+/// How many separate ways an account has through the second step (#498): each
+/// passkey, the code app, and its recovery codes while any is unused.
+pub(in crate::auth) fn second_step_ways(db: &Connection, id: AccountId) -> rusqlite::Result<usize> {
+    let count = |sql: &str| -> rusqlite::Result<i64> {
+        db.prepare(sql)?.query_row([id.get()], |row| row.get(0))
+    };
+    let passkeys = count("SELECT COUNT(*) FROM passkeys WHERE account_id = ?1")?;
+    let app = count(
+        "SELECT COUNT(*) FROM second_steps WHERE account_id = ?1 AND confirmed_at IS NOT NULL",
+    )?;
+    let codes =
+        count("SELECT COUNT(*) FROM recovery_codes WHERE account_id = ?1 AND used_at IS NULL")?;
+    let ways = passkeys + app + i64::from(app > 0 && codes > 0);
+    Ok(usize::try_from(ways).unwrap_or(0))
+}
+
+/// The account behind a half-finished sign-in waiting for its code, and
+/// whether that sign-in was made up for a wrong password over the limit
+/// (#498: it never accepts any code).
+pub(super) fn pending_code_account(
+    db: &Connection,
+    pending_hash: &[u8],
+    now: i64,
+) -> rusqlite::Result<Option<(Account, bool)>> {
+    let found: Option<(i64, String)> = db
+        .prepare(
+            "SELECT account_id, needs FROM pending_logins
+             WHERE token_hash = ?1 AND needs IN ('code', 'code_decoy') AND expires_at > ?2",
+        )?
+        .query_row((pending_hash, now), |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    match found {
+        Some((id, needs)) => {
+            Ok(account_by_id(db, AccountId::new(id))?
+                .map(|account| (account, needs == "code_decoy")))
+        }
         None => Ok(None),
     }
 }
@@ -550,6 +572,7 @@ pub(super) fn put_temporary_password(
     db.prepare("DELETE FROM pending_logins WHERE account_id = ?1")?
         .execute([id])?;
     limits::clear(db, &account_subject(id))?;
+    limits::clear(db, &limits::code_subject(id))?;
     // They have a new password now: no admin needs to act on an alert.
     crate::auth::email::settle_alerts(db, account, now)?;
     activity::record(db, now, entry)
@@ -720,7 +743,7 @@ pub(super) fn confirm_set_up(
     if !waiting {
         return Ok(Confirmed::No(NotConfirmed::NothingToConfirm));
     }
-    if let Some(wait) = either_wait(db, account, from, now)? {
+    if let Some(wait) = address_wait(db, from, now)? {
         return Ok(Confirmed::No(NotConfirmed::TooManyTries(wait)));
     }
     // A recovery code can't confirm a set-up: none exist yet.

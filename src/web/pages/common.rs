@@ -193,6 +193,10 @@ pub const ADMIN_UPTIME_HEARTBEAT_MAKE: &str = "/admin/uptime/heartbeats/make";
 pub const ADMIN_UPTIME_HEARTBEAT_REMOVE: &str = "/admin/uptime/heartbeats/remove";
 pub const ADMIN_UPTIME_CHECK_ADD: &str = "/admin/uptime/checks/add";
 pub const ADMIN_UPTIME_CHECK_REMOVE: &str = "/admin/uptime/checks/remove";
+/// Import checks from Uptime Kuma (#486): the upload form and the review.
+pub const ADMIN_UPTIME_IMPORT: &str = "/admin/uptime/import";
+/// Saves a reviewed Kuma import (two-step, "Confirm it's you").
+pub const ADMIN_UPTIME_IMPORT_CONFIRM: &str = "/admin/uptime/import/confirm";
 pub const ADMIN_UPTIME_METRICS_MAKE: &str = "/admin/uptime/metrics/make";
 pub const ADMIN_UPTIME_METRICS_REMOVE: &str = "/admin/uptime/metrics/remove";
 pub const STATUS: &str = "/status";
@@ -367,6 +371,7 @@ pub const ACCOUNT_DELETE: &str = "/account/delete";
 pub const ADMIN_ACTIVITY: &str = "/admin/activity";
 pub const ADMIN_CADDY: &str = "/admin/caddy";
 pub const ADMIN_CADDY_ADMIN_HOME_ONLY: &str = "/admin/caddy/admin-home-only";
+pub const ADMIN_CADDY_STRICT_LIMITS: &str = "/admin/caddy/strict-limits";
 /// The access log for GeoMetrikks, on or off (GeoMetrikks part 2).
 pub const ADMIN_CADDY_ACCESS_LOG: &str = "/admin/caddy/access-log";
 pub const ADMIN_CADDY_SAFETY_HEADERS: &str = "/admin/caddy/safety-headers";
@@ -518,6 +523,14 @@ pub const ADMIN_BRANDING: &str = "/admin/branding";
 pub const ADMIN_BRANDING_ICON: &str = "/admin/branding/icon";
 pub const ADMIN_BRANDING_ICON_REMOVE: &str = "/admin/branding/icon/remove";
 pub const ADMIN_SETTINGS_ICONS: &str = "/admin/settings/icons";
+/// Settings → General: the "What's new" window on or off for everyone (#491).
+pub const ADMIN_SETTINGS_WHATS_NEW: &str = "/admin/settings/whats-new";
+/// Every version's "What's new" notes (#491).
+pub const WHATS_NEW: &str = "/whats-new";
+/// **Got it** in the "What's new" window.
+pub const WHATS_NEW_SEEN: &str = "/account/whats-new/seen";
+/// A person's own "What's new" switch.
+pub const ACCOUNT_WHATS_NEW: &str = "/account/whats-new";
 /// Pages' Menu tab: what is in the sidebar, and in what order.
 pub const ADMIN_SIDEBAR: &str = "/admin/pages/menu";
 pub const ADMIN_SIDEBAR_SAVE: &str = "/admin/pages/menu/save";
