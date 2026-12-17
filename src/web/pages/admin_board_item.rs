@@ -63,10 +63,10 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
 
 /// What an option can be chosen from.
 #[derive(Clone, Copy)]
-struct Choices<'a> {
-    apps: &'a [BoardApp],
+pub(crate) struct Choices<'a> {
+    pub apps: &'a [BoardApp],
     /// App connections this kind shows: number and name.
-    connections: &'a [(i64, String)],
+    pub connections: &'a [(i64, String)],
 }
 
 fn render(
@@ -124,7 +124,12 @@ fn render(
 }
 
 /// The form field for one option, showing its stored value (or its default).
-fn field(ui: &Ui, spec: &OptionSpec, stored: Option<&Value>, choices: Choices<'_>) -> Markup {
+pub(crate) fn field(
+    ui: &Ui,
+    spec: &OptionSpec,
+    stored: Option<&Value>,
+    choices: Choices<'_>,
+) -> Markup {
     let apps = choices.apps;
     let name = format!("o_{}", spec.key);
     match spec.kind {
@@ -300,7 +305,7 @@ fn field(ui: &Ui, spec: &OptionSpec, stored: Option<&Value>, choices: Choices<'_
 
 /// What the form sent, as the options object the registry checks. A
 /// number that isn't one is passed on as words, so the check refuses it.
-fn posted_options(definition: &Definition, answers: &FormAnswers) -> Value {
+pub(crate) fn posted_options(definition: &Definition, answers: &FormAnswers) -> Value {
     let mut given = Map::new();
     for spec in definition.options {
         let typed = answer(answers, &format!("o_{}", spec.key));
@@ -340,7 +345,7 @@ fn posted_options(definition: &Definition, answers: &FormAnswers) -> Value {
     Value::Object(given)
 }
 
-fn refused_words(problem: &OptionRefused) -> Text {
+pub(crate) fn refused_words(problem: &OptionRefused) -> Text {
     match *problem {
         OptionRefused::WrongType { label } => Text::BoardOptionWrongType { label },
         // A form always sends an object; only a hand-made request doesn't.

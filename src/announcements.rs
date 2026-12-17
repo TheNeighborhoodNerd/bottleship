@@ -422,6 +422,9 @@ pub async fn keep_tidy(db: Db) {
         {
             eprintln!("Bottleship could not tidy its activity log: {error}");
         }
+        if let Err(error) = tidy_reports(&db_for_contact, now).await {
+            eprintln!("Bottleship could not tidy its old reports: {error}");
+        }
         if let Err(error) = maintenance.tidy().await {
             eprintln!("Bottleship could not tidy its maintenance switches: {error}");
         }
@@ -478,6 +481,12 @@ fn read_all(
         });
     }
     Ok(found)
+}
+
+/// Deletes finished reports older than the time an admin chose (never, to start).
+async fn tidy_reports(db: &Db, now: i64) -> Result<usize, crate::db::DbError> {
+    db.call(move |db| crate::reports::inbox::tidy(db, now))
+        .await
 }
 
 #[cfg(test)]

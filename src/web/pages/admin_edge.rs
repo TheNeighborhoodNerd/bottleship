@@ -17,10 +17,6 @@ use crate::web::text::Text;
 use crate::web::ui::{Ui, labelled_value, secondary_button, submit_button};
 use crate::web::{Posted, now};
 
-/// How many warnings the Settings overview lists before pointing to the
-/// Caddy page.
-const ON_OVERVIEW: usize = 5;
-
 fn words(kind: EdgeKind) -> (Text, Text) {
     match kind {
         EdgeKind::NotThroughCaddy => (Text::EdgeNotThroughCaddy, Text::EdgeNotThroughCaddyAdvice),
@@ -68,21 +64,24 @@ fn mark_seen_form(ui: &Ui) -> Markup {
     }
 }
 
-/// The Settings overview's notice: only warnings not yet seen. Nothing when
-/// there are none.
+/// The Settings overview's notice: one line saying how many addresses have
+/// warnings not yet seen, and where to read them. Nothing when there are
+/// none.
 pub fn overview_notice(ui: &Ui, events: &[EdgeEvent], can_mark_seen: bool) -> Markup {
-    let unseen: Vec<&EdgeEvent> = events.iter().filter(|event| !event.seen).collect();
+    let addresses: std::collections::HashSet<&str> = events
+        .iter()
+        .filter(|event| !event.seen)
+        .map(|event| event.address.as_str())
+        .collect();
+    let count = i64::try_from(addresses.len()).unwrap_or(i64::MAX);
     html! {
-        @if !unseen.is_empty() {
-            section.notice.notice-important #edge-notice aria-labelledby="edge-notice-heading" {
-                h2 #edge-notice-heading { (ui.t(Text::EdgeNoticeHeading)) }
-                p { (ui.t(Text::EdgeNoticeIntro)) }
-                ul.edge-events {
-                    @for event in unseen.iter().take(ON_OVERVIEW) {
-                        (one(ui, event, true))
-                    }
+        @if !addresses.is_empty() {
+            section.notice.notice-important.notice-line #edge-notice aria-labelledby="edge-notice-heading" {
+                p {
+                    strong #edge-notice-heading { (ui.t(Text::EdgeNoticeHeading { count })) }
+                    (' ') (ui.t(Text::EdgeNoticeIntro)) (' ')
+                    a href=(ADMIN_CADDY_EDGE_PLACE) { (ui.t(Text::EdgeSeeAllLink)) }
                 }
-                p { a href=(ADMIN_CADDY_EDGE_PLACE) { (ui.t(Text::EdgeSeeAllLink)) } }
                 @if can_mark_seen {
                     (mark_seen_form(ui))
                 }

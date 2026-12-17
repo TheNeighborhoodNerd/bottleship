@@ -111,8 +111,6 @@ pub fn make(
     Ok(Ok(secret))
 }
 
-/// A ping: the job with this secret ran. `false` for a secret no heartbeat
-/// has. A late heartbeat comes back (one `heartbeat_back`).
 /// Whether `secret` has the shape of a heartbeat's: checked before any
 /// database work, so a flood of made-up addresses never takes a write lock
 /// (audit 2026-11-30, #390).
@@ -120,6 +118,23 @@ pub fn looks_like_secret(secret: &str) -> bool {
     secret.starts_with(PREFIX) && secret.len() <= 100
 }
 
+/// Whether a heartbeat has this secret. Only reads, so the address of a
+/// job that doesn't exist never takes the write connection (a flood of
+/// made-up secrets of the right shape would otherwise queue behind real
+/// writes). The handler asks this first and pings only on `true`.
+pub fn exists(db: &Connection, secret: &str) -> rusqlite::Result<bool> {
+    if !looks_like_secret(secret) {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM heartbeats WHERE secret_hash = ?1)",
+        [hash(secret)],
+        |row| row.get(0),
+    )
+}
+
+/// A ping: the job with this secret ran. `false` for a secret no heartbeat
+/// has. A late heartbeat comes back (one `heartbeat_back`).
 pub fn ping(db: &Connection, secret: &str, now: i64) -> rusqlite::Result<bool> {
     if !looks_like_secret(secret) {
         return Ok(false);
@@ -210,6 +225,22 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn a_made_up_secret_is_answered_by_a_read_and_never_needs_a_write() {
+        let db = db();
+        let secret = make(&db, "Nightly backup", 3600, 600, 1_000)
+            .unwrap()
+            .unwrap();
+        // A connection that refuses every write: `exists` still answers.
+        db.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(exists(&db, &secret).unwrap());
+        let made_up = format!("{PREFIX}{}", "A".repeat(43));
+        assert!(!exists(&db, &made_up).unwrap());
+        assert!(!exists(&db, "nonsense").unwrap());
+        // And the ping itself is a write, which the same connection refuses.
+        assert!(ping(&db, &secret, 2_000).is_err());
     }
 
     #[test]

@@ -332,6 +332,59 @@ pub(super) fn header_reserved(name: &str) -> bool {
         )
 }
 
+/// One sentence for the notice: ends in a full stop, short, no control
+/// characters.
+fn sentence_ok(text: &str) -> bool {
+    let text = text.trim();
+    text.ends_with('.')
+        && text.chars().count() <= 200
+        && text.chars().count() > 5
+        && !text.chars().any(char::is_control)
+}
+
+/// The rules for a privacy sheet.
+fn privacy_ok(sheet: &PrivacySheet) -> Result<(), Refused> {
+    let refuse = |why: &str| Err(Refused(format!("its privacy sheet ({why})")));
+    if sheet.records.is_empty() || sheet.records.len() > 6 {
+        return refuse("1 to 6 records");
+    }
+    if !sheet.records.iter().all(|record| sentence_ok(record))
+        || !sentence_ok(&sheet.why)
+        || !sentence_ok(&sheet.how_long)
+    {
+        return refuse("each sentence ends with a full stop, 200 characters at most");
+    }
+    if sheet.evidence.is_empty() || sheet.evidence.len() > 40 {
+        return refuse("evidence");
+    }
+    // `<note file id>#<evidence id>`: `^[a-z0-9-]+#[A-Za-z0-9._-]+$`.
+    let evidence_ok = |id: &str| {
+        id.split_once('#').is_some_and(|(note, item)| {
+            !note.is_empty()
+                && note.len() <= 80
+                && note
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !item.is_empty()
+                && item.len() <= 80
+                && item
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+    };
+    if !sheet.evidence.iter().all(|id| evidence_ok(id)) {
+        return refuse("an evidence id (note-file#evidence-id)");
+    }
+    if let Some(limit) = &sheet.limit_read
+        && (!plain_path_ok(&limit.path)
+            || limit.path.contains('{')
+            || !template::path_ok(&limit.field))
+    {
+        return refuse("where to read the limit");
+    }
+    Ok(())
+}
+
 pub(super) fn check(found: &Integration) -> Result<(), Refused> {
     let refuse = |why: &str| Err(Refused(why.to_string()));
     if found.format != FORMAT {
@@ -348,8 +401,41 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
     if found.version.is_empty() || found.version.len() > 32 {
         return refuse("its version");
     }
-    if found.reads.is_empty() || found.reads.len() > MAX_READS {
+    if let Some(find) = &found.find
+        && (find.images.len() > super::MAX_FIND_IMAGES
+            || find.key_hint.chars().count() > 200
+            || find.port == Some(0)
+            || find.images.iter().any(|image| {
+                image.is_empty()
+                    || image.chars().count() > super::MAX_FIND_IMAGE_CHARS
+                    || *image != super::image_name(image)
+                    || image.chars().any(char::is_control)
+            }))
+    {
+        return refuse("how to find the app (image names)");
+    }
+    if found.recognise_only() {
+        // Nothing to ask the app: only how to find it and its privacy sheet.
+        let finds = found
+            .find
+            .as_ref()
+            .is_some_and(|find| !find.images.is_empty());
+        if !finds
+            || found.privacy.is_none()
+            || !found.views.is_empty()
+            || !found.actions.is_empty()
+            || found.accounts.is_some()
+            || found.needs_key
+        {
+            return refuse(
+                "a file with no reads (it needs images to find and a privacy sheet, and nothing else)",
+            );
+        }
+    } else if found.reads.len() > MAX_READS {
         return refuse("how many reads it has");
+    }
+    if let Some(sheet) = &found.privacy {
+        privacy_ok(sheet)?;
     }
     if found.words.len() > MAX_WORDS || found.actions.len() > MAX_ACTIONS {
         return refuse("too many words or actions");
@@ -394,8 +480,13 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             valid,
             token,
             into,
+            basic,
         } => {
-            // `{key}`, or `{username}` and `{password}`: never both.
+            // `{key}`, or `{username}` and `{password}`: never both. With
+            // `basic` there is no body at all and the token goes in a header.
+            if *basic && (!body.is_empty() || *into != TokenInto::Header) {
+                return refuse("its sign-in");
+            }
             let key_style = body.contains("{key}");
             let pair_style = body.contains("{username}") && body.contains("{password}");
             let blanked = body
@@ -435,8 +526,8 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
                 // app on every read, under "ask for information").
                 || (*into != TokenInto::Cookie && sign_out.as_deref().is_some_and(|out| out != path))
                 || body.len() > 1024
-                || key_style == pair_style
-                || serde_json::from_str::<Value>(&blanked).is_err()
+                || (!*basic && key_style == pair_style)
+                || (!*basic && serde_json::from_str::<Value>(&blanked).is_err())
                 || !token_fits
                 || valid
                     .as_deref()
@@ -472,7 +563,7 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
                 return refuse("its sign-in");
             }
         }
-        SignIn::None | SignIn::Bearer | SignIn::Basic | SignIn::Place => {}
+        SignIn::None | SignIn::Bearer | SignIn::Basic | SignIn::Place | SignIn::Path => {}
         SignIn::PostField { name } => {
             // A plain field name, and no read that posts its own body or
             // resends with a session header (the key would go out twice).
@@ -560,7 +651,16 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             return refuse("soonest first and newest first at once");
         }
         // An empty path reads the connection's address itself (a news feed).
-        if !(read.path.is_empty() || path_ok(&read.path)) || fill_path(&read.path, 0).is_none() {
+        // With the `path` sign-in the key goes where `{key}` stands, once.
+        let path = if matches!(found.sign_in, SignIn::Path) {
+            if read.path.matches("{key}").count() != 1 {
+                return refuse("a read's path (it needs {key} once)");
+            }
+            read.path.replace("{key}", "x")
+        } else {
+            read.path.clone()
+        };
+        if !(path.is_empty() || path_ok(&path)) || fill_path(&path, 0).is_none() {
             return refuse("a read's path");
         }
         if read.post.as_deref().is_some_and(|post| {
@@ -714,6 +814,13 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             if let Some(code) = &line.code {
                 template::check(code).map_err(|bad| Refused(bad.0))?;
             }
+            // A link: a path on the app's own pages, nothing is asked there.
+            if let Some(link) = &line.link {
+                if !picture_template_ok(link) {
+                    return refuse("a line's link");
+                }
+                template::check(link).map_err(|bad| Refused(bad.0))?;
+            }
             // A picture (widget faces, part 4): a path on the app, asked in
             // one request with the key as a header, a query or a bearer.
             if let Some(picture) = &line.picture {
@@ -763,6 +870,7 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
         found.sign_in,
         SignIn::Query { .. }
             | SignIn::Place
+            | SignIn::Path
             | SignIn::PostField { .. }
             | SignIn::Login {
                 into: TokenInto::Body,
@@ -816,7 +924,7 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             || (action.on.is_some()
                 && matches!(
                     found.sign_in,
-                    SignIn::Query { .. } | SignIn::Place | SignIn::PostField { .. }
+                    SignIn::Query { .. } | SignIn::Place | SignIn::Path | SignIn::PostField { .. }
                 ))
             || !action.body.as_deref().is_none_or(|body| {
                 body.len() <= 1000

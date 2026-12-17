@@ -1,10 +1,12 @@
-//! TCP, DNS and ping checks (step 49e, `f138`; ping X 2026-12-06): what an
+//! TCP, DNS and ping checks (step 49e, `f138`; ping 2026-12-06): what an
 //! admin adds to uptime by hand, for things with no web page to ask.
 //!
 //! A TCP check is up when the port accepts a connection (SSH, MQTT, a
 //! database); nothing is sent and the connection is closed at once. A DNS
-//! check asks a resolver (Pi-hole, AdGuard Home, a router) for a name's IPv4
-//! address over UDP, and is up when it answers with at least one. A ping
+//! check asks a resolver (Pi-hole, AdGuard Home, a router) for one kind of
+//! record of a name ([`Record`]), over UDP and again over TCP when the answer
+//! was too long for that. It is up when it answers with at least one, or,
+//! when the admin said what the answer should contain, when one does. A ping
 //! check sends one ICMP echo and is up when the machine answers it. All go
 //! through the same address rules as widgets ([`fetch::vet`]): never a
 //! link-local address, never Bottleship's own or Caddy's admin port.
@@ -17,13 +19,17 @@
 //! [`ping_allowed`] says so and the add form explains.
 //!
 //! Each check is a monitor like any other, keyed by its address
-//! (`tcp://nas:22`, `dns://192.168.104.2:53/nas.home`, `ping://nas`), so the two-misses rule,
-//! history, the status page and the `app_down` / `app_up` alerts are the
+//! (`tcp://nas:22`, `dns://192.168.104.2:53/nas.home`,
+//! `dns://192.168.104.2:53/example.org?record=MX&has=mail.example.org`,
+//! `ping://nas`), so the two-misses rule, history, the status page and the `app_down` / `app_up` alerts are the
 //! uptime ones.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use hickory_proto::op::{Header, Message, MessageType, OpCode, Query, ResponseCode};
+use hickory_proto::rr::{DNSClass, Name, RData, RecordType};
+use hickory_proto::serialize::binary::BinDecodable;
 use rusqlite::Connection;
 
 use crate::fetch;
@@ -40,6 +46,8 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Longest host or name (RFC 1035), and longest label.
 const MOST_HOST: usize = 253;
 const MOST_LABEL: usize = 63;
+/// The longest text a DNS answer can be asked to contain.
+pub const MOST_WANTED_CHARS: usize = 255;
 
 /// One check, as kept and as asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +60,77 @@ pub enum Probe {
         host: String,
         port: u16,
         name: String,
+        record: Record,
+        /// What one of the answers has to contain (see [`wanted_ok`]).
+        wanted: Option<String>,
     },
     Ping {
         host: String,
     },
+}
+
+/// What a DNS check asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Record {
+    /// An IPv4 address.
+    #[default]
+    A,
+    /// An IPv6 address.
+    Aaaa,
+    /// Another name this one stands for.
+    Cname,
+    /// Where its mail goes.
+    Mx,
+    /// Text: proof of ownership, mail rules.
+    Txt,
+}
+
+impl Record {
+    pub const ALL: [Self; 5] = [Self::A, Self::Aaaa, Self::Cname, Self::Mx, Self::Txt];
+
+    /// Its name in DNS, as kept and as admins know it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::Aaaa => "AAAA",
+            Self::Cname => "CNAME",
+            Self::Mx => "MX",
+            Self::Txt => "TXT",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|record| record.key() == key)
+    }
+
+    fn asked(self) -> RecordType {
+        match self {
+            Self::A => RecordType::A,
+            Self::Aaaa => RecordType::AAAA,
+            Self::Cname => RecordType::CNAME,
+            Self::Mx => RecordType::MX,
+            Self::Txt => RecordType::TXT,
+        }
+    }
+
+    /// What an answer of this kind says, as text; `None` for another kind
+    /// (a resolver sends the CNAMEs it followed along with an address).
+    fn text(self, data: &RData) -> Option<String> {
+        let name = |name: &Name| name.to_ascii().trim_end_matches('.').to_string();
+        match (self, data) {
+            (Self::A, RData::A(ip)) => Some(ip.0.to_string()),
+            (Self::Aaaa, RData::AAAA(ip)) => Some(ip.0.to_string()),
+            (Self::Cname, RData::CNAME(other)) => Some(name(&other.0)),
+            (Self::Mx, RData::MX(mail)) => {
+                Some(format!("{} {}", mail.preference, name(&mail.exchange)))
+            }
+            // A long text comes in pieces.
+            (Self::Txt, RData::TXT(text)) => {
+                Some(String::from_utf8_lossy(&text.txt_data.concat()).into_owned())
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The kinds, as the add form and the table name them.
@@ -97,6 +172,9 @@ pub enum Refused {
     Host,
     Port,
     Lookup,
+    /// What the answer should contain: too long, or not an address where
+    /// the answer is one.
+    Wanted,
     NameTaken,
     Duplicate,
     TooMany,
@@ -112,11 +190,32 @@ fn bracketed(host: &str) -> String {
 
 impl Probe {
     /// The monitor's address: `tcp://host:port`, `dns://host:port/name` or
-    /// `ping://host`.
+    /// `ping://host`. A DNS check of another record than A, or one that wants
+    /// something in the answer, has that behind a `?`.
     pub fn address(&self) -> String {
         match self {
             Self::Tcp { host, port } => format!("tcp://{}:{port}", bracketed(host)),
-            Self::Dns { host, port, name } => format!("dns://{}:{port}/{name}", bracketed(host)),
+            Self::Dns {
+                host,
+                port,
+                name,
+                record,
+                wanted,
+            } => {
+                let mut address = format!("dns://{}:{port}/{name}", bracketed(host));
+                let mut mark = '?';
+                if *record != Record::A {
+                    address.push_str("?record=");
+                    address.push_str(record.key());
+                    mark = '&';
+                }
+                if let Some(wanted) = wanted {
+                    address.push(mark);
+                    address.push_str("has=");
+                    address.push_str(&crate::web::form::encode_value(wanted));
+                }
+                address
+            }
             Self::Ping { host } => format!("ping://{}", bracketed(host)),
         }
     }
@@ -179,11 +278,20 @@ impl Probe {
         let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
         Some(match name {
             None => Self::Tcp { host, port },
-            Some(name) => Self::Dns {
-                host,
-                port,
-                name: name_ok(name)?,
-            },
+            Some(name) => {
+                let (name, more) = name.split_once('?').unwrap_or((name, ""));
+                let more = crate::web::form::FormAnswers::parse(more);
+                let probe = dns_from(
+                    &host,
+                    Some(port),
+                    name,
+                    Record::from_key(more.get("record").unwrap_or("A"))?,
+                    more.get("has").unwrap_or_default(),
+                )
+                .ok()?;
+                // With a `?`, only what `address` writes.
+                return (!address.contains('?') || probe.address() == address).then_some(probe);
+            }
         })
     }
 }
@@ -246,9 +354,62 @@ pub fn add(
     }
 }
 
+/// What a DNS answer should contain, tidied: `None` when nothing was asked
+/// for. Where the answer is an address it has to be a whole one, or
+/// `10.0.0.1` would be found in `10.0.0.12`.
+fn wanted_ok(record: Record, wanted: &str) -> Result<Option<String>, Refused> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    if wanted.chars().count() > MOST_WANTED_CHARS || wanted.chars().any(char::is_control) {
+        return Err(Refused::Wanted);
+    }
+    Ok(Some(match record {
+        Record::A => wanted
+            .parse::<std::net::Ipv4Addr>()
+            .map_err(|_| Refused::Wanted)?
+            .to_string(),
+        Record::Aaaa => wanted
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Refused::Wanted)?
+            .to_string(),
+        // Names are shown without their final dot.
+        Record::Cname | Record::Mx => {
+            let name = wanted.trim_end_matches('.').to_ascii_lowercase();
+            if name.is_empty() {
+                return Err(Refused::Wanted);
+            }
+            name
+        }
+        Record::Txt => wanted.to_string(),
+    }))
+}
+
+/// A DNS check: the resolver (port 53 unless given), the name it is asked,
+/// which record, and what one of the answers should contain (empty: any
+/// answer will do).
+pub fn dns_from(
+    resolver: &str,
+    port: Option<u16>,
+    lookup: &str,
+    record: Record,
+    wanted: &str,
+) -> Result<Probe, Refused> {
+    Ok(Probe::Dns {
+        host: host_ok(resolver).ok_or(Refused::Host)?,
+        port: Some(port.unwrap_or(DNS_PORT))
+            .filter(|port| *port > 0)
+            .ok_or(Refused::Port)?,
+        name: name_ok(lookup).ok_or(Refused::Lookup)?,
+        record,
+        wanted: wanted_ok(record, wanted)?,
+    })
+}
+
 /// The check an add form describes: a TCP check needs a port, a DNS check a
-/// name to look up (port 53 unless given), and a ping only the machine (a
-/// port or name given with it is ignored).
+/// name to look up (its IPv4 address; [`dns_from`] asks for other records),
+/// and a ping only the machine (a port or name given with it is ignored).
 pub fn probe_from(
     kind: Kind,
     probe_host: &str,
@@ -261,13 +422,7 @@ pub fn probe_from(
             host,
             port: port.filter(|port| *port > 0).ok_or(Refused::Port)?,
         },
-        Kind::Dns => Probe::Dns {
-            host,
-            port: Some(port.unwrap_or(DNS_PORT))
-                .filter(|port| *port > 0)
-                .ok_or(Refused::Port)?,
-            name: lookup.and_then(name_ok).ok_or(Refused::Lookup)?,
-        },
+        Kind::Dns => dns_from(&host, port, lookup.unwrap_or_default(), Record::A, "")?,
         Kind::Ping => Probe::Ping { host },
     })
 }
@@ -302,13 +457,22 @@ pub fn save(
     if list(db)?.iter().any(|check| check.probe == probe) {
         return Ok(Err(Refused::Duplicate));
     }
-    let lookup = match &probe {
-        Probe::Dns { name, .. } => Some(name.as_str()),
-        Probe::Tcp { .. } | Probe::Ping { .. } => None,
+    let (lookup, record, wanted) = match &probe {
+        Probe::Dns {
+            name,
+            record,
+            wanted,
+            ..
+        } => (
+            Some(name.as_str()),
+            (*record != Record::A).then(|| record.key()),
+            wanted.as_deref(),
+        ),
+        Probe::Tcp { .. } | Probe::Ping { .. } => (None, None, None),
     };
     db.execute(
-        "INSERT INTO port_checks (name, kind, host, port, lookup, made_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO port_checks (name, kind, host, port, lookup, made_at, record, wanted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         (
             name,
             probe.kind().key(),
@@ -316,19 +480,30 @@ pub fn save(
             probe.port(),
             lookup,
             now,
+            record,
+            wanted,
         ),
     )?;
     Ok(Ok(probe))
 }
 
-/// A `port_checks` row: id, name, kind, host, port, lookup.
-type Row = (i64, String, String, String, Option<u16>, Option<String>);
+/// A `port_checks` row: id, name, kind, host, port, lookup, record, wanted.
+type Row = (
+    i64,
+    String,
+    String,
+    String,
+    Option<u16>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// Every check, by name.
 pub fn list(db: &Connection) -> rusqlite::Result<Vec<PortCheck>> {
     let rows: Vec<Row> = db
         .prepare(
-            "SELECT id, name, kind, host, port, lookup FROM port_checks
+            "SELECT id, name, kind, host, port, lookup, record, wanted FROM port_checks
              ORDER BY name COLLATE NOCASE",
         )?
         .query_map([], |row| {
@@ -339,19 +514,23 @@ pub fn list(db: &Connection) -> rusqlite::Result<Vec<PortCheck>> {
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     // The table's checks keep each kind's columns as it needs them.
     Ok(rows
         .into_iter()
-        .filter_map(|(id, name, kind, host, port, lookup)| {
+        .filter_map(|(id, name, kind, host, port, lookup, record, wanted)| {
             let probe = match (kind.as_str(), port, lookup) {
                 ("ping", _, _) => Probe::Ping { host },
                 ("dns", Some(port), Some(lookup)) => Probe::Dns {
                     host,
                     port,
                     name: lookup,
+                    record: Record::from_key(record.as_deref().unwrap_or("A"))?,
+                    wanted,
                 },
                 (_, Some(port), _) => Probe::Tcp { host, port },
                 _ => return None,
@@ -389,7 +568,13 @@ pub async fn check_within(probe: &Probe, wait: Duration) -> (bool, Option<i64>) 
     let started = Instant::now();
     let up = match probe {
         Probe::Tcp { host, port } => tcp_answers(host, *port, wait).await,
-        Probe::Dns { host, port, name } => dns_answers(host, *port, name, wait).await,
+        Probe::Dns {
+            host,
+            port,
+            name,
+            record,
+            wanted,
+        } => dns_answers(host, *port, (name, *record), wanted.as_deref(), wait).await,
         Probe::Ping { host } => ping_answers(host, wait).await,
     };
     let ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -397,7 +582,7 @@ pub async fn check_within(probe: &Probe, wait: Duration) -> (bool, Option<i64>) 
 }
 
 async fn tcp_answers(host: &str, port: u16, wait: Duration) -> bool {
-    let Ok(places) = fetch::vet(host, port).await else {
+    let Ok(Ok(places)) = tokio::time::timeout(wait, fetch::vet(host, port)).await else {
         return false;
     };
     matches!(
@@ -406,24 +591,55 @@ async fn tcp_answers(host: &str, port: u16, wait: Duration) -> bool {
     )
 }
 
-async fn dns_answers(host: &str, port: u16, name: &str, wait: Duration) -> bool {
-    let Ok(places) = fetch::vet(host, port).await else {
+async fn dns_answers(
+    host: &str,
+    port: u16,
+    (name, record): (&str, Record),
+    wanted: Option<&str>,
+    wait: Duration,
+) -> bool {
+    // The look-up of the resolver's own name counts in the time too.
+    let until = tokio::time::Instant::now() + wait;
+    let Ok(Ok(places)) = tokio::time::timeout_at(until, fetch::vet(host, port)).await else {
         return false;
     };
     let Some(place) = places.first().copied() else {
         return false;
     };
-    let Ok(id) = crate::auth::random_bytes::<2>().map(u16::from_be_bytes) else {
+    let Some(question) = Question::new(name, record) else {
         return false;
     };
-    let Some(query) = dns_query(id, name) else {
+    let Ok(Some(packet)) = tokio::time::timeout_at(until, ask(place, &question.bytes)).await else {
         return false;
     };
-    tokio::time::timeout(wait, ask(place, &query))
-        .await
-        .ok()
-        .flatten()
-        .is_some_and(|answer| dns_answered(&query, &answer))
+    let Some(mut answer) = question.read(&packet) else {
+        return false;
+    };
+    // Too long for one packet: asked again over TCP, as DNS has it. A
+    // resolver that doesn't do TCP, or never answers there, did answer, with
+    // what fitted.
+    if answer.cut
+        && let Ok(Some(whole)) =
+            tokio::time::timeout_at(until, ask_tcp(place, &question.bytes)).await
+        && let Some(whole) = question.read(&whole)
+        && !whole.cut
+    {
+        answer = whole;
+    }
+    answer.is_up(record, wanted)
+}
+
+/// [`ask`] over TCP, where each message has its length in front.
+async fn ask_tcp(place: SocketAddr, query: &[u8]) -> Option<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(place).await.ok()?;
+    let length = u16::try_from(query.len()).ok()?;
+    let message = [&length.to_be_bytes()[..], query].concat();
+    stream.write_all(&message).await.ok()?;
+    let length = stream.read_u16().await.ok()?;
+    let mut answer = vec![0u8; usize::from(length)];
+    stream.read_exact(&mut answer).await.ok()?;
+    Some(answer)
 }
 
 /// Sends one query and gives the first answer. A connected socket only
@@ -464,7 +680,7 @@ fn ping_socket(to: IpAddr) -> std::io::Result<std::net::UdpSocket> {
 
 async fn ping_answers(host: &str, wait: Duration) -> bool {
     // A ping has no port; 0 is never one of the protected ports.
-    let Ok(mut places) = fetch::vet(host, 0).await else {
+    let Ok(Ok(mut places)) = tokio::time::timeout(wait, fetch::vet(host, 0)).await else {
         return false;
     };
     // IPv4 first: a machine with both is often only reachable on one, and
@@ -565,42 +781,125 @@ pub fn echo_answered(request: &[u8], answer: &[u8]) -> bool {
         && answer.get(6..) == request.get(6..)
 }
 
-/// A query for `name`'s IPv4 address (type A), recursion wanted.
-pub fn dns_query(id: u16, name: &str) -> Option<Vec<u8>> {
-    let name = name_ok(name)?;
-    let mut query = Vec::with_capacity(18 + name.len());
-    query.extend_from_slice(&id.to_be_bytes());
-    // Flags: a standard query, recursion desired; one question.
-    query.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
-    for label in name.split('.') {
-        query.push(u8::try_from(label.len()).ok()?);
-        query.extend_from_slice(label.as_bytes());
-    }
-    // The root, then type A and class IN.
-    query.extend_from_slice(&[0, 0, 1, 0, 1]);
-    Some(query)
+/// What a DNS message starts with; the question follows.
+const HEADER_BYTES: usize = 12;
+
+/// One question to a resolver.
+struct Question {
+    id: u16,
+    name: Name,
+    record: Record,
+    bytes: Vec<u8>,
 }
 
-/// Whether `answer` is the reply to `query`: its id, the same question
-/// (name, type A, class IN) echoed back, no error and at least one record.
-/// A truncated reply counts: the resolver answered (review, 2026-11-20:
-/// the question is checked too, not only the 16-bit id).
-pub fn dns_answered(query: &[u8], answer: &[u8]) -> bool {
-    let [a, b, flags_high, flags_low, _, _, count_high, count_low, ..] = *answer else {
-        return false;
-    };
-    let Some(question) = query.get(12..) else {
-        return false;
-    };
-    let is_reply = flags_high & 0x80 != 0;
-    let truncated = flags_high & 0x02 != 0;
-    let no_error = flags_low & 0x0f == 0;
-    let records = u16::from_be_bytes([count_high, count_low]);
-    query.get(..2) == Some(&[a, b][..])
-        && answer.get(12..12 + question.len()) == Some(question)
-        && is_reply
-        && no_error
-        && (records > 0 || truncated)
+/// What a resolver answered.
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    /// The records of the kind asked for, as text.
+    records: Vec<String>,
+    /// It didn't fit in the packet (DNS's "truncated").
+    cut: bool,
+}
+
+impl Question {
+    /// Asks for `name`'s `record`, recursion wanted, with an id nobody can
+    /// guess.
+    fn new(name: &str, record: Record) -> Option<Self> {
+        let id = crate::auth::random_bytes::<2>()
+            .map(u16::from_be_bytes)
+            .ok()?;
+        let name = Name::from_ascii([&name_ok(name)?, "."].concat()).ok()?;
+        let mut message = Message::new(id, MessageType::Query, OpCode::Query);
+        message.metadata.recursion_desired = true;
+        message.add_query(Query::query(name.clone(), record.asked()));
+        let bytes = message.to_vec().ok()?;
+        Some(Self {
+            id,
+            name,
+            record,
+            bytes,
+        })
+    }
+
+    /// The answer in `packet`, when it is the reply to this question: its
+    /// id, the same one question echoed back (review, 2026-11-20: not only
+    /// the 16-bit id) and no error. `None` too for one that can't be read:
+    /// broken off, or with names that point in circles. One that says itself
+    /// it is cut may stop in the middle of a record: that is an answer with
+    /// nothing in it yet.
+    fn read(&self, packet: &[u8]) -> Option<Answer> {
+        let Ok(message) = Message::from_vec(packet) else {
+            return self.is_cut_reply(packet).then(|| Answer {
+                records: Vec::new(),
+                cut: true,
+            });
+        };
+        let [asked] = message.queries.as_slice() else {
+            return None;
+        };
+        let ours = message.metadata.id == self.id
+            && message.metadata.message_type == MessageType::Response
+            && message.metadata.op_code == OpCode::Query
+            && message.metadata.response_code == ResponseCode::NoError
+            && asked.query_type() == self.record.asked()
+            && asked.query_class() == DNSClass::IN
+            && *asked.name() == self.name;
+        ours.then(|| Answer {
+            records: message
+                .answers
+                .iter()
+                .filter_map(|answer| self.record.text(&answer.data))
+                .collect(),
+            cut: message.metadata.truncation,
+        })
+    }
+
+    /// Whether `packet`, which can't be read whole, is the reply to this
+    /// question and says it is cut: judged on its start, the header and the
+    /// question echoed back.
+    fn is_cut_reply(&self, packet: &[u8]) -> bool {
+        let Ok(header) = Header::from_bytes(packet) else {
+            return false;
+        };
+        let asked = self.bytes.get(HEADER_BYTES..).unwrap_or_default();
+        let echoed = packet.get(HEADER_BYTES..HEADER_BYTES + asked.len());
+        header.metadata.truncation
+            && header.metadata.id == self.id
+            && header.metadata.message_type == MessageType::Response
+            && header.metadata.op_code == OpCode::Query
+            && header.metadata.response_code == ResponseCode::NoError
+            && header.counts.queries == 1
+            && echoed.is_some_and(|echoed| echoed.eq_ignore_ascii_case(asked))
+    }
+}
+
+impl Answer {
+    /// Whether the check is up. An answer still cut counts when anything
+    /// will do: the resolver answered.
+    fn is_up(&self, record: Record, wanted: Option<&str>) -> bool {
+        let Some(wanted) = wanted else {
+            return !self.records.is_empty() || self.cut;
+        };
+        self.records.iter().any(|found| match record {
+            // A whole address (see `wanted_ok`).
+            Record::A | Record::Aaaa => found == wanted,
+            // A whole name, with or without the mail server's rank before
+            // it: `mail.example.org` is not `mail.example.org.evil.net`.
+            Record::Cname | Record::Mx => {
+                let found = found.to_lowercase();
+                let name = match record {
+                    Record::Mx => found
+                        .split_once(' ')
+                        .map_or(found.as_str(), |(_, name)| name),
+                    _ => found.as_str(),
+                };
+                found == wanted.to_lowercase() || name == wanted.to_lowercase()
+            }
+            Record::Txt => found
+                .to_lowercase()
+                .contains(wanted.to_lowercase().as_str()),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -629,7 +928,20 @@ mod tests {
                 host: "192.168.104.2".into(),
                 port: 53,
                 name: "nas.home".into(),
+                record: Record::A,
+                wanted: None,
             },
+            dns_from("fd00::2", Some(5353), "nas.home", Record::Aaaa, "FD00:0::9").unwrap(),
+            dns_from("nas", None, "example.org", Record::Mx, "").unwrap(),
+            dns_from("nas", None, "nas.home", Record::A, "192.168.104.9").unwrap(),
+            dns_from(
+                "nas",
+                None,
+                "example.org",
+                Record::Txt,
+                "v=spf1 a&b?c/d #é+%20",
+            )
+            .unwrap(),
             Probe::Ping { host: "nas".into() },
             Probe::Ping {
                 host: "fd00::5".into(),
@@ -660,6 +972,12 @@ mod tests {
             "tcp://na s:22",
             "dns://192.168.104.2:53",
             "dns://192.168.104.2:53/bad name",
+            "dns://nas:53/nas.home?record=A",
+            "dns://nas:53/nas.home?record=SOA",
+            "dns://nas:53/nas.home?has=nas",
+            "dns://nas:53/nas.home?record=MX&has=",
+            "dns://nas:53/nas.home?has=x&record=TXT",
+            "dns://nas:53/nas.home?",
             "ping://",
             "ping://na s",
             "ping://nas:22",
@@ -749,6 +1067,7 @@ mod tests {
             trusted: None,
             health: None,
             timing: Default::default(),
+            exact: false,
         };
         crate::uptime::record(&db, &[(target, true, Some(3))], 100).unwrap();
         assert_eq!(
@@ -767,56 +1086,206 @@ mod tests {
         assert_eq!(remove(&db, checks[0].id).unwrap(), None);
     }
 
+    /// The resolver's reply to `question`, with these answers.
+    fn reply(question: &[u8], answers: Vec<RData>) -> Message {
+        let mut message = Message::from_vec(question).unwrap();
+        let name = message.queries[0].name().clone();
+        message.metadata.message_type = MessageType::Response;
+        message.answers = answers
+            .into_iter()
+            .map(|data| hickory_proto::rr::Record::from_rdata(name.clone(), 60, data))
+            .collect();
+        message
+    }
+
+    fn name(text: &str) -> Name {
+        Name::from_ascii(text).unwrap()
+    }
+
+    fn address(text: &str) -> RData {
+        RData::A(hickory_proto::rr::rdata::A(text.parse().unwrap()))
+    }
+
     #[test]
-    fn a_dns_query_is_well_formed_and_only_its_reply_counts() {
-        let query = dns_query(0xbeef, "nas.home").unwrap();
+    fn a_dns_question_is_well_formed_and_only_its_reply_counts() {
+        let question = Question::new("nas.home", Record::A).unwrap();
+        let id = question.id.to_be_bytes();
         assert_eq!(
-            query,
+            question.bytes,
             [
-                0xbe, 0xef, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, b'n', b'a', b's', 4, b'h', b'o', b'm',
-                b'e', 0, 0, 1, 0, 1
+                id[0], id[1], 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, b'n', b'a', b's', 4, b'h', b'o',
+                b'm', b'e', 0, 0, 1, 0, 1
             ]
         );
-        let reply = |id: u16, flags: [u8; 2], answers: u16| {
-            let mut bytes = id.to_be_bytes().to_vec();
-            bytes.extend_from_slice(&flags);
-            bytes.extend_from_slice(&[0, 1]);
-            bytes.extend_from_slice(&answers.to_be_bytes());
-            bytes.extend_from_slice(&[0, 0, 0, 0]);
-            bytes.extend_from_slice(&query[12..]);
-            bytes
-        };
-        assert!(dns_answered(&query, &reply(0xbeef, [0x81, 0x80], 1)));
-        assert!(
-            dns_answered(&query, &reply(0xbeef, [0x83, 0x80], 0)),
-            "truncated"
+        let good = reply(&question.bytes, vec![address("192.168.104.9")]);
+        let read = |message: &Message| question.read(&message.to_vec().unwrap());
+        assert_eq!(
+            read(&good),
+            Some(Answer {
+                records: vec!["192.168.104.9".into()],
+                cut: false
+            })
         );
-        assert!(
-            !dns_answered(&query, &reply(0xbeee, [0x81, 0x80], 1)),
+        assert_eq!(question.read(&question.bytes), None, "a question");
+        let changed = |change: &dyn Fn(&mut Message)| {
+            let mut message = good.clone();
+            change(&mut message);
+            read(&message)
+        };
+        assert_eq!(
+            changed(&|message| message.metadata.id = question.id.wrapping_add(1)),
+            None,
             "other id"
         );
-        assert!(
-            !dns_answered(&query, &reply(0xbeef, [0x01, 0x80], 1)),
-            "a query"
+        for wrong in [ResponseCode::NXDomain, ResponseCode::ServFail] {
+            assert_eq!(
+                changed(&|message| message.metadata.response_code = wrong),
+                None
+            );
+        }
+        for other in [
+            Query::query(name("other.home."), RecordType::A),
+            Query::query(name("nas.home."), RecordType::AAAA),
+        ] {
+            assert_eq!(
+                changed(&|message| message.queries = vec![other.clone()]),
+                None,
+                "another question"
+            );
+        }
+        assert_eq!(changed(&|message| message.queries.clear()), None);
+    }
+
+    #[test]
+    fn a_cut_off_or_looping_answer_is_refused() {
+        let question = Question::new("nas.home", Record::Cname).unwrap();
+        let alias = hickory_proto::rr::rdata::CNAME(name("box.home."));
+        let whole = reply(&question.bytes, vec![RData::CNAME(alias)])
+            .to_vec()
+            .unwrap();
+        assert!(question.read(&whole).is_some());
+        for at in 0..whole.len() {
+            assert_eq!(question.read(&whole[..at]), None, "cut at {at}");
+        }
+        // An answer whose name points at itself.
+        let mut looped = question.bytes.clone();
+        looped[2] = 0x81;
+        looped[3] = 0x80;
+        looped[7] = 1;
+        let here = u8::try_from(looped.len()).unwrap();
+        looped.extend_from_slice(&[0xc0, here, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, here]);
+        assert_eq!(question.read(&looped), None);
+    }
+
+    #[test]
+    fn each_record_is_read_and_compared() {
+        use hickory_proto::rr::rdata::{AAAA, CNAME, MX, TXT};
+        let alias = || RData::CNAME(CNAME(name("Box.home.")));
+        let up = |record: Record, answers: Vec<RData>, wanted: &str| {
+            let question = Question::new("example.org", record).unwrap();
+            let bytes = reply(&question.bytes, answers).to_vec().unwrap();
+            let wanted = wanted_ok(record, wanted).unwrap();
+            question
+                .read(&bytes)
+                .unwrap()
+                .is_up(record, wanted.as_deref())
+        };
+        // The CNAME it followed isn't the address asked for.
+        let followed = || vec![alias(), address("10.0.0.12")];
+        assert!(up(Record::A, followed(), ""));
+        assert!(up(Record::A, followed(), "10.0.0.12"));
+        assert!(!up(Record::A, followed(), "10.0.0.1"), "a whole address");
+        assert!(!up(Record::A, vec![alias()], ""));
+        assert!(!up(Record::A, vec![], ""));
+        let six = || vec![RData::AAAA(AAAA("fd00::9".parse().unwrap()))];
+        assert!(up(Record::Aaaa, six(), "FD00:0:0::9"));
+        assert!(!up(Record::Aaaa, six(), "fd00::99"));
+        assert!(up(Record::Cname, vec![alias()], "box.HOME."));
+        assert!(!up(Record::Cname, vec![alias()], "other.home"));
+        let mail = || {
+            vec![
+                RData::MX(MX::new(10, name("mail.example.org."))),
+                RData::MX(MX::new(20, name("spare.example.net."))),
+            ]
+        };
+        assert!(up(Record::Mx, mail(), "spare.example.net"));
+        assert!(up(Record::Mx, mail(), "10 mail.example.org"));
+        // A whole name, not a piece of one.
+        assert!(!up(Record::Mx, mail(), "mail.example"));
+        assert!(!up(Record::Mx, mail(), "ail.example.org"));
+        let tricky = || {
+            vec![
+                RData::MX(MX::new(10, name("mail.example.org.evil.net."))),
+                RData::MX(MX::new(10, name("evilmail.example.org."))),
+            ]
+        };
+        assert!(!up(Record::Mx, tricky(), "mail.example.org"));
+        let alias_of = |text: &str| vec![RData::CNAME(CNAME(name(text)))];
+        assert!(!up(
+            Record::Cname,
+            alias_of("box.home.evil.net."),
+            "box.home"
+        ));
+        assert!(up(Record::Cname, alias_of("box.home."), "BOX.home"));
+        assert!(!up(Record::Mx, mail(), "mail.example.com"));
+        // One text in two pieces.
+        let text = || {
+            vec![RData::TXT(TXT::new(vec![
+                "v=spf1 include:_spf.exa".into(),
+                "mple.org -all".into(),
+            ]))]
+        };
+        assert!(up(Record::Txt, text(), "_spf.example.org"));
+        assert!(!up(Record::Txt, text(), "+all"));
+    }
+
+    #[test]
+    fn what_an_answer_should_contain_is_checked_when_typed() {
+        assert_eq!(wanted_ok(Record::Txt, "  "), Ok(None));
+        assert_eq!(
+            wanted_ok(Record::Mx, " Mail.Example.org. "),
+            Ok(Some("mail.example.org".into()))
         );
-        assert!(
-            !dns_answered(&query, &reply(0xbeef, [0x81, 0x83], 0)),
-            "NXDOMAIN"
+        for (record, bad) in [
+            (Record::A, "nas"),
+            (Record::A, "fd00::9"),
+            (Record::Aaaa, "10.0.0.1"),
+            (Record::Cname, "."),
+            (Record::Txt, "a\nb"),
+            (Record::Txt, "a".repeat(MOST_WANTED_CHARS + 1).as_str()),
+        ] {
+            assert_eq!(wanted_ok(record, bad), Err(Refused::Wanted), "{bad:?}");
+        }
+        for record in Record::ALL {
+            assert_eq!(Record::from_key(record.key()), Some(record));
+        }
+        assert_eq!(Record::from_key("SOA"), None);
+    }
+
+    #[test]
+    fn record_checks_are_kept_as_they_were_added() {
+        let db = db();
+        let made = [
+            dns_from("nas", None, "example.org", Record::Mx, "mail.example.org").unwrap(),
+            dns_from("nas", None, "example.org", Record::A, "").unwrap(),
+            dns_from("nas", None, "example.org", Record::Txt, "v=spf1").unwrap(),
+        ];
+        for (at, probe) in made.iter().enumerate() {
+            save(&db, &format!("check {at}"), probe.clone(), 1)
+                .unwrap()
+                .unwrap();
+        }
+        let kept: Vec<Probe> = list(&db).unwrap().into_iter().map(|c| c.probe).collect();
+        assert_eq!(kept, made);
+        assert_eq!(
+            save(&db, "again", made[0].clone(), 1).unwrap(),
+            Err(Refused::Duplicate)
         );
+        // Only a DNS check has a record.
         assert!(
-            !dns_answered(&query, &reply(0xbeef, [0x81, 0x82], 1)),
-            "SERVFAIL"
+            db.execute("UPDATE port_checks SET kind = 'tcp', lookup = NULL", [])
+                .is_err()
         );
-        assert!(
-            !dns_answered(&query, &reply(0xbeef, [0x81, 0x80], 0)),
-            "no address"
-        );
-        assert!(!dns_answered(&query, &[0xbe, 0xef, 0x81]), "too short");
-        let other = dns_query(0xbeef, "other.home").unwrap();
-        let mut wrong = reply(0xbeef, [0x81, 0x80], 1);
-        wrong.truncate(12);
-        wrong.extend_from_slice(&other[12..]);
-        assert!(!dns_answered(&query, &wrong), "another question");
     }
 
     #[tokio::test]
@@ -840,24 +1309,111 @@ mod tests {
         let port = resolver.local_addr().unwrap().port();
         tokio::spawn(async move {
             let mut buffer = [0u8; 512];
-            for answers in [1u8, 0] {
+            for answers in [vec![address("192.168.104.9")], vec![]] {
                 let (got, from) = resolver.recv_from(&mut buffer).await.unwrap();
-                let mut reply = buffer[..got].to_vec();
-                // A reply, no error, `answers` records (the record itself
-                // isn't read).
-                reply[2] = 0x81;
-                reply[3] = 0x80;
-                reply[7] = answers;
-                resolver.send_to(&reply, from).await.unwrap();
+                let answer = reply(&buffer[..got], answers).to_vec().unwrap();
+                resolver.send_to(&answer, from).await.unwrap();
             }
         });
-        let probe = Probe::Dns {
-            host: "127.0.0.1".into(),
-            port,
-            name: "nas.home".into(),
-        };
+        let probe = dns_from("127.0.0.1", Some(port), "nas.home", Record::A, "").unwrap();
         assert!(check(&probe).await.0);
         assert!(!check(&probe).await.0);
+    }
+
+    #[test]
+    fn an_answer_cut_inside_a_record_is_still_an_answer() {
+        let question = Question::new("nas.home", Record::A).unwrap();
+        let mut message = reply(&question.bytes, vec![address("192.168.104.9")]);
+        message.metadata.truncation = true;
+        let whole = message.to_vec().unwrap();
+        let cut = || {
+            Some(Answer {
+                records: Vec::new(),
+                cut: true,
+            })
+        };
+        for at in 0..whole.len() {
+            // Not before the question was echoed back whole.
+            let expected = if at < question.bytes.len() {
+                None
+            } else {
+                cut()
+            };
+            assert_eq!(question.read(&whole[..at]), expected, "cut at {at}");
+        }
+        let short = &whole[..whole.len() - 2];
+        let changed = |at: usize, to: u8| {
+            let mut bytes = short.to_vec();
+            bytes[at] = to;
+            question.read(&bytes)
+        };
+        assert_eq!(changed(0, !short[0]), None, "other id");
+        assert_eq!(changed(2, 0x03), None, "a question");
+        assert_eq!(changed(2, 0x81), None, "doesn't say it is cut");
+        assert_eq!(changed(3, 0x82), None, "SERVFAIL");
+        assert_eq!(changed(5, 2), None, "two questions");
+        assert_eq!(changed(13, b'x'), None, "another name");
+        assert_eq!(changed(13, b'N'), cut(), "the same name");
+    }
+
+    /// Over UDP only the start of an answer, stopping inside a record, and
+    /// over TCP all of it. With `silent`, TCP takes the question and says
+    /// nothing.
+    async fn cutting_resolver(silent: bool) -> u16 {
+        use hickory_proto::rr::rdata::TXT;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        let udp = tokio::net::UdpSocket::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let answers = || {
+            let mut texts = vec![RData::TXT(TXT::new(vec!["x".repeat(250)])); 4];
+            texts.push(RData::TXT(TXT::new(vec!["the last one".into()])));
+            texts
+        };
+        tokio::spawn(async move {
+            let mut buffer = [0u8; 512];
+            let (got, from) = udp.recv_from(&mut buffer).await.unwrap();
+            let mut short = reply(&buffer[..got], answers());
+            short.metadata.truncation = true;
+            let short = short.to_vec().unwrap();
+            udp.send_to(&short[..512], from).await.unwrap();
+            let (mut stream, _) = tcp.accept().await.unwrap();
+            let length = stream.read_u16().await.unwrap();
+            let mut question = vec![0u8; usize::from(length)];
+            stream.read_exact(&mut question).await.unwrap();
+            if silent {
+                std::future::pending::<()>().await;
+            }
+            let whole = reply(&question, answers()).to_vec().unwrap();
+            stream
+                .write_u16(u16::try_from(whole.len()).unwrap())
+                .await
+                .unwrap();
+            stream.write_all(&whole).await.unwrap();
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn an_answer_too_long_for_one_packet_is_asked_for_again() {
+        let port = cutting_resolver(false).await;
+        let wanted = Some("the last one");
+        let wait = Duration::from_secs(5);
+        let asked = ("example.org", Record::Txt);
+        assert!(dns_answers("127.0.0.1", port, asked, wanted, wait).await);
+    }
+
+    #[tokio::test]
+    async fn a_resolver_silent_over_tcp_did_answer() {
+        let wait = Duration::from_millis(300);
+        let asked = ("example.org", Record::Txt);
+        let port = cutting_resolver(true).await;
+        assert!(dns_answers("127.0.0.1", port, asked, None, wait).await);
+        // But what it should contain was never seen.
+        let port = cutting_resolver(true).await;
+        assert!(!dns_answers("127.0.0.1", port, asked, Some("the last one"), wait).await);
     }
 
     #[test]

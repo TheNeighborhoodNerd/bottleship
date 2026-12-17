@@ -5,7 +5,7 @@ only for history.
 Writes docs/ROADMAP.md from an export of the live feature list and roadmap.
 
 The live page ((private page, not published)) is the
-copy people edit, but only X's account can open it. docs/ROADMAP.md is the
+copy people edit, but only the owner's account can open it. docs/ROADMAP.md is the
 copy every agent and person can read, whatever account they use.
 
 To refresh it, an agent that can open the live page exports its database
@@ -67,7 +67,7 @@ def main():
     w("")
     w("A copy of the live feature list and roadmap, for every agent and person, whatever")
     w("account they use. **The live page is the one people edit:**")
-    w("(private page, not published) (only X's account can open it).")
+    w("(private page, not published) (only the owner's account can open it).")
     w("Whoever changes the live page refreshes this copy (see `scripts/roadmap.py`).")
     w("Don't edit this file by hand: the next refresh replaces it.")
     w("")

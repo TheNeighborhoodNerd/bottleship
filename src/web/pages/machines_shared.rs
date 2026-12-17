@@ -1,4 +1,4 @@
-//! What the two Machines pages share (#323): the Settings page for admins and
+//! What the two Hosts pages share (#323): the Settings page for admins and
 //! the health view anyone allowed may open draw a machine's readings and
 //! graphs, and say its state and times, with the same code.
 
@@ -9,7 +9,7 @@ use crate::machines::table::{self, Column, Row, State, View};
 use crate::machines::{self, Machine, Reading, words};
 use crate::web::clock::Moment;
 use crate::web::text::Text;
-use crate::web::ui::{Ui, secondary_button};
+use crate::web::ui::Ui;
 
 pub(crate) fn state_words(hub: &machines::Hub, machine: &Machine) -> &'static str {
     if !machine.paired {
@@ -189,14 +189,23 @@ pub(crate) fn speed_graph(title: &str, points: &[(i64, f64)]) -> Markup {
 
 /// The links that change how far back the graphs go. `path` is the page's
 /// own address and `id` the machine's.
-pub(crate) fn range_links(path: &str, id: &str, current: Range) -> Markup {
+pub(crate) fn range_links(path: &str, id: &str, current: Range, pick: machines::Pick) -> Markup {
     html! {
         nav.range-nav aria-label=(words::RANGE_NAV) {
             @for range in Range::ALL {
                 @if range == current {
                     strong aria-current="true" { (words::range_label(range)) }
                 } @else {
-                    a href=([path, "?id=", id, "&range=", range.key()].concat()) { (words::range_label(range)) }
+                    a href=([path, "?id=", id, "&range=", range.key(), "&stat=", pick.key()].concat()) { (words::range_label(range)) }
+                }
+            }
+        }
+        nav.range-nav aria-label=(words::PICK_NAV) {
+            @for (choice, label) in [(machines::Pick::Average, words::PICK_AVERAGE), (machines::Pick::Highest, words::PICK_HIGHEST)] {
+                @if choice == pick {
+                    strong aria-current="true" { (label) }
+                } @else {
+                    a href=([path, "?id=", id, "&range=", current.key(), "&stat=", choice.key()].concat()) { (label) }
                 }
             }
         }
@@ -210,6 +219,27 @@ const MOST_CONTAINER_GRAPHS: usize = 8;
 /// for what the machine reports, swap, each disk's use, network speed, disk
 /// speed and the busiest containers' processor use.
 pub(crate) fn recent_graphs(readings: &[Reading]) -> Markup {
+    graphs_of(readings, Group::All)
+}
+
+/// Which graphs of a machine to draw (the Usage page folds them into groups).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Group {
+    All,
+    Processor,
+    Disks,
+    Network,
+    Containers,
+}
+
+impl Group {
+    fn wants(self, part: Self) -> bool {
+        self == Self::All || self == part
+    }
+}
+
+/// The graphs of one group (or all of them) from a stretch of readings.
+pub(crate) fn graphs_of(readings: &[Reading], group: Group) -> Markup {
     let series = |value: &dyn Fn(&Reading) -> f64| -> Vec<(i64, f64)> {
         readings.iter().map(|r| (r.at, value(r))).collect()
     };
@@ -237,35 +267,41 @@ pub(crate) fn recent_graphs(readings: &[Reading]) -> Markup {
     busiest.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
     busiest.truncate(MOST_CONTAINER_GRAPHS);
     html! {
-        (graph(words::GRAPH_CPU, &series(&|r| r.cpu)))
-        (graph(words::GRAPH_MEMORY, &series(&|r| memory_share(r) * 100.0)))
-        (number_graph(words::GRAPH_LOAD, &series(&|r| r.load1), 1.0, ""))
-        @if any_hot {
-            (number_graph(words::GRAPH_TEMPERATURE, &readings.iter().filter_map(|r| table::hottest(r).map(|c| (r.at, f64::from(c)))).collect::<Vec<_>>(), 100.0, words::UNIT_CELSIUS))
+        @if group.wants(Group::Processor) {
+            (graph(words::GRAPH_CPU, &series(&|r| r.cpu)))
+            (graph(words::GRAPH_MEMORY, &series(&|r| memory_share(r) * 100.0)))
+            (number_graph(words::GRAPH_LOAD, &series(&|r| r.load1), 1.0, ""))
+            @if any_hot {
+                (number_graph(words::GRAPH_TEMPERATURE, &readings.iter().filter_map(|r| table::hottest(r).map(|c| (r.at, f64::from(c)))).collect::<Vec<_>>(), 100.0, words::UNIT_CELSIUS))
+            }
+            @if any_swap {
+                (graph(words::GRAPH_SWAP, &series(&|r| {
+                    if r.swap_total > 0 { total(r.swap_used.max(0).unsigned_abs()) / total(r.swap_total.unsigned_abs()) * 100.0 } else { 0.0 }
+                })))
+            }
         }
-        @if any_swap {
-            (graph(words::GRAPH_SWAP, &series(&|r| {
-                if r.swap_total > 0 { total(r.swap_used.max(0).unsigned_abs()) / total(r.swap_total.unsigned_abs()) * 100.0 } else { 0.0 }
-            })))
+        @if group.wants(Group::Disks) {
+            @for name in &disk_names {
+                (graph(&words::graph_disk(name), &readings.iter().filter_map(|r| {
+                    r.disks.iter().find(|d| d.name == *name && d.total > 0)
+                        .map(|d| (r.at, total(d.used) / total(d.total) * 100.0))
+                }).collect::<Vec<_>>()))
+            }
         }
-        @for name in &disk_names {
-            (graph(&words::graph_disk(name), &readings.iter().filter_map(|r| {
-                r.disks.iter().find(|d| d.name == *name && d.total > 0)
-                    .map(|d| (r.at, total(d.used) / total(d.total) * 100.0))
-            }).collect::<Vec<_>>()))
-        }
-        @if any_network {
+        @if group.wants(Group::Network) && any_network {
             (speed_graph(words::GRAPH_NETWORK_DOWN, &series(&|r| total(r.network.iter().map(|n| n.receive).sum()))))
             (speed_graph(words::GRAPH_NETWORK_UP, &series(&|r| total(r.network.iter().map(|n| n.send).sum()))))
         }
-        @if any_disk {
+        @if group.wants(Group::Disks) && any_disk {
             (speed_graph(words::GRAPH_DISK_READ, &series(&|r| total(r.disk_io.iter().map(|n| n.read).sum()))))
             (speed_graph(words::GRAPH_DISK_WRITE, &series(&|r| total(r.disk_io.iter().map(|n| n.write).sum()))))
         }
-        @for (name, _) in &busiest {
-            (number_graph(&words::graph_container(name), &readings.iter().filter_map(|r| {
-                r.container_usage.iter().find(|u| u.name == *name).map(|u| (r.at, f64::from(u.cpu_percent)))
-            }).collect::<Vec<_>>(), 100.0, words::UNIT_PERCENT))
+        @if group.wants(Group::Containers) {
+            @for (name, _) in &busiest {
+                (number_graph(&words::graph_container(name), &readings.iter().filter_map(|r| {
+                    r.container_usage.iter().find(|u| u.name == *name).map(|u| (r.at, f64::from(u.cpu_percent)))
+                }).collect::<Vec<_>>(), 100.0, words::UNIT_PERCENT))
+            }
         }
     }
 }
@@ -276,6 +312,9 @@ fn drawn(found: Option<(String, String)>) -> Markup {
         Some((points, summary)) => html! {
             figure.machine-graph-figure {
                 svg.machine-graph viewBox=(words::graph_box()) preserveAspectRatio="none" role="img" aria-label=(summary) {
+                    @for step in 1..4 {
+                        line.graph-grid x1="0" x2=(words::GRAPH_WIDTH) y1=(words::GRAPH_HEIGHT * f64::from(step) / 4.0) y2=(words::GRAPH_HEIGHT * f64::from(step) / 4.0) {}
+                    }
                     polyline points=(points) {}
                 }
                 figcaption { (summary) }
@@ -327,31 +366,33 @@ pub(crate) fn machines_table(
     with_version: bool,
 ) -> Markup {
     let rows = table::arranged(rows, view);
-    // The agent's version is for Settings → Machines; the health view leaves it out.
+    // The agent's version is for Settings → Hosts; the health view leaves it out.
     let columns: Vec<Column> = Column::ALL
         .into_iter()
         .filter(|column| with_version || *column != Column::Version)
+        // A measure no machine reports isn't a column of empty cells.
+        .filter(|column| {
+            rows.iter().any(|row| match column {
+                Column::Temperature => row.reading.and_then(table::hottest).is_some(),
+                Column::Gpu => row.reading.and_then(table::gpu_busy).is_some(),
+                _ => true,
+            })
+        })
         .collect();
     html! {
-        form method="get" role="search" {
-            p {
-                label for="machines-q" { (words::FILTER_SEARCH) }
-                (' ')
-                input.text-input id="machines-q" type="search" name="q" value=(view.search) maxlength="60" autocomplete="off";
-            }
-            p {
-                label for="machines-show" { (words::FILTER_SHOW) }
-                (' ')
-                select id="machines-show" name="show" {
-                    @for show in table::Show::ALL {
-                        option value=(show.key()) selected[show == view.show] { (words::show_label(show)) }
-                    }
-                }
-            }
-            input type="hidden" name="sort" value=(view.column.key());
-            @if view.descending { input type="hidden" name="dir" value="desc"; }
-            (secondary_button(ui, Text::MachinesFilterButton, None))
-        }
+        (table_bar(&TableBar {
+            action: None,
+            id: "machines",
+            search: &view.search,
+            choices: table::Show::ALL.iter().map(|show| (show.key(), words::show_label(*show))).collect(),
+            chosen: view.show.key(),
+            hidden: {
+                let mut hidden = vec![("sort", view.column.key())];
+                if view.descending { hidden.push(("dir", "desc")); }
+                hidden
+            },
+            button: ui.t(Text::MachinesFilterButton).into_owned(),
+        }))
         @if rows.is_empty() {
             p { (words::FILTER_NONE) }
         } @else {
@@ -378,11 +419,11 @@ pub(crate) fn machines_table(
                                     State::Connected => words::STATE_CONNECTED,
                                     State::Offline => words::STATE_OFFLINE,
                                 }) }
-                                (level_cell(row.reading.map(|r| words::percent(r.cpu)), found.cpu))
-                                (level_cell(row.reading.and_then(table::memory_percent).map(words::percent), found.memory))
-                                (level_cell(row.reading.and_then(table::disk_percent).map(words::percent), found.disk))
-                                (level_cell(row.reading.and_then(table::hottest).map(words::celsius), found.temperature))
-                                (level_cell(row.reading.and_then(table::gpu_busy).map(words::percent), None))
+                                (meter_cell(row.reading.map(|r| r.cpu), words::percent, found.cpu))
+                                (meter_cell(row.reading.and_then(table::memory_percent), words::percent, found.memory))
+                                (meter_cell(row.reading.and_then(table::disk_percent), words::percent, found.disk))
+                                @if columns.contains(&Column::Temperature) { (level_cell(row.reading.and_then(table::hottest).map(words::celsius), found.temperature)) }
+                                @if columns.contains(&Column::Gpu) { (level_cell(row.reading.and_then(table::gpu_busy).map(words::percent), None)) }
                                 (level_cell(row.reading.map(|r| words::load(r.load1)), None))
                                 @if with_version { td { (row.machine.version) } }
                                 td { (shown_time(row.machine.last_seen)) }
@@ -390,6 +431,64 @@ pub(crate) fn machines_table(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// What the shared bar above a table needs (machines, containers and, later,
+/// people): one search box, one "Show" choice, and what else the address keeps.
+pub(crate) struct TableBar<'a> {
+    /// Where the form goes; `None` is the page it is on.
+    pub action: Option<&'a str>,
+    /// Makes the field ids unique on the page.
+    pub id: &'a str,
+    pub search: &'a str,
+    /// `(key, words)` for each thing to show.
+    pub choices: Vec<(&'a str, &'a str)>,
+    pub chosen: &'a str,
+    /// Fields the address keeps (the tab, the sort).
+    pub hidden: Vec<(&'a str, &'a str)>,
+    pub button: String,
+}
+
+/// The one bar above a table: search, a choice and "Apply", in one row. An
+/// ordinary form sent by GET, so it works without a script.
+pub(crate) fn table_bar(bar: &TableBar<'_>) -> Markup {
+    html! {
+        form.table-bar method="get" action=[bar.action] role="search" {
+            @for (name, value) in &bar.hidden { input type="hidden" name=(name) value=(value); }
+            label for=(format!("{}-q", bar.id)) { (words::FILTER_SEARCH) }
+            input.text-input id=(format!("{}-q", bar.id)) type="search" name="q" value=(bar.search) maxlength="60" autocomplete="off";
+            label for=(format!("{}-show", bar.id)) { (words::FILTER_SHOW) }
+            select.text-input id=(format!("{}-show", bar.id)) name="show" {
+                @for (key, label) in &bar.choices {
+                    option value=(key) selected[*key == bar.chosen] { (label) }
+                }
+            }
+            button.button type="submit" { (bar.button) }
+        }
+    }
+}
+
+/// A share's cell: the value in words and a small bar beside it, so rows
+/// compare at a glance (the words keep the level; the bar is only a help).
+fn meter_cell(
+    value: Option<f64>,
+    say: fn(f64) -> String,
+    level: Option<ghostship_proto::conditions::Level>,
+) -> Markup {
+    use ghostship_proto::conditions::Level;
+    let class = match level {
+        Some(Level::Warning) => "cell-warning",
+        Some(Level::Critical) => "cell-critical",
+        None => "",
+    };
+    html! {
+        td class=(class) {
+            @if let Some(value) = value {
+                span.meter-text { (words::with_level(&say(value), level)) }
+                meter.table-meter value=(value.clamp(0.0, 100.0)) min="0" max="100" aria-hidden="true" {}
             }
         }
     }
@@ -407,4 +506,45 @@ fn level_cell(value: Option<String>, level: Option<ghostship_proto::conditions::
     html! {
         td class=(class) { @if let Some(value) = value { (words::with_level(&value, level)) } }
     }
+}
+
+/// The form that picks a stretch of time for the graphs on a page, with the
+/// ready-made ranges left as they are. Without a script it still works:
+/// it is an ordinary form sent by GET.
+pub(crate) fn window_form(
+    action: &str,
+    hidden: &[(&str, &str)],
+    custom: Option<crate::machines::range::Custom>,
+    zone: &jiff::tz::TimeZone,
+) -> Markup {
+    let box_value = |seconds: i64| words::box_stamp(seconds, zone);
+    html! {
+        details.window-form open[custom.is_some()] {
+            summary { (words::WINDOW_LEGEND) }
+            form method="get" action=(action) {
+                @for (name, value) in hidden { input type="hidden" name=(name) value=(value); }
+                label { (words::WINDOW_FROM) (' ') input type="datetime-local" name="from" value=(custom.map(|c| box_value(c.since)).unwrap_or_default()) required; }
+                (' ')
+                label { (words::WINDOW_TO) (' ') input type="datetime-local" name="to" value=(custom.map(|c| box_value(c.until)).unwrap_or_default()) required; }
+                (' ') button.button type="submit" { (words::WINDOW_SHOW) }
+                p.hint { (words::WINDOW_HINT) }
+            }
+        }
+    }
+}
+
+/// The attributes the zoom script reads: the stretch the graphs cover and
+/// the address to go to with a new `from` and `to` added.
+pub(crate) fn zoom_attributes(readings: &[Reading], base: &str) -> (String, String, String) {
+    (
+        readings
+            .first()
+            .map(|r| r.at.to_string())
+            .unwrap_or_default(),
+        readings
+            .last()
+            .map(|r| r.at.to_string())
+            .unwrap_or_default(),
+        base.to_string(),
+    )
 }

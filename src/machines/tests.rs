@@ -423,12 +423,15 @@ fn containers_and_hello_are_cleaned() {
         arch: "aarch64".into(),
         allowed: vec!["stats".into(), "contain,ers".into()],
         features: Vec::new(),
+        seat: None,
     };
     assert!(hello(&db, &id, &key, &hello_message, 9).unwrap());
     // The wrong key: nothing is kept.
     assert!(!hello(&db, &id, &[7; KEY_LEN], &hello_message, 9).unwrap());
     let many: Vec<Container> = (0..300)
         .map(|n| Container {
+            protected: false,
+            labels: Vec::new(),
             name: format!("c{n}"),
             image: "img".into(),
             state: "running".into(),
@@ -811,6 +814,8 @@ fn the_watchdog_warns_online_about_what_skips_the_gate() {
     )
     .unwrap();
     let c = |name: &str, image: &str, port: &str| Container {
+        protected: false,
+        labels: Vec::new(),
         name: name.into(),
         image: image.into(),
         state: "running".into(),
@@ -1033,11 +1038,55 @@ fn only_a_hello_listing_names_is_sent_names_wanted() {
         arch: "x".into(),
         allowed: vec!["devices".into(), "sweep".into()],
         features: features.iter().map(|word| (*word).to_string()).collect(),
+        seat: None,
     };
     assert!(names_understood(&hello(&["inventory", "names"])));
     assert!(!names_understood(&hello(&[])));
     assert!(!names_understood(&hello(&["inventory", "hostwatch"])));
     assert!(!names_understood(&FromGhostship::Forgotten));
+}
+
+#[test]
+fn kinds_from_a_sweep_are_checked_and_kept() {
+    let mut db = db();
+    let (machine, key) = paired_machine(&db, "Pi");
+    let printer = "3c:22:fb:00:00:09";
+    let seen = vec![ghostship_proto::Neighbour {
+        mac: printer.into(),
+        ip: "192.168.1.30".into(),
+        kinds: vec!["printer".into(), "<b>".into(), "ssh".into()],
+        ..Default::default()
+    }];
+    let get = |db: &Connection| {
+        crate::network::list(db, Some(printer))
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    };
+    // Without `sweep`, kinds are ignored.
+    db.execute(
+        "UPDATE machines SET allowed = 'devices' WHERE id = ?1",
+        [&machine],
+    )
+    .unwrap();
+    assert!(record_devices(&mut db, &machine, &key, &seen, 10).unwrap());
+    assert!(get(&db).announced.is_empty());
+    // With it, only known words, in their order.
+    db.execute(
+        "UPDATE machines SET allowed = 'devices,sweep' WHERE id = ?1",
+        [&machine],
+    )
+    .unwrap();
+    assert!(record_devices(&mut db, &machine, &key, &seen, 20).unwrap());
+    assert_eq!(get(&db).announced, vec!["printer", "ssh"]);
+    // A stored word that isn't known (an older or edited row) is dropped.
+    db.execute(
+        "UPDATE network_seen SET announced = 'printer,<i>' WHERE mac = ?1",
+        [printer],
+    )
+    .unwrap();
+    assert_eq!(get(&db).announced, vec!["printer"]);
 }
 
 #[test]
@@ -1051,6 +1100,7 @@ fn names_from_a_sweep_are_checked_and_ranked() {
             ip: ip.into(),
             ptr: ptr.map(str::to_string),
             mdns: mdns.map(str::to_string),
+            kinds: Vec::new(),
         };
     let pi = "b8:27:eb:00:00:01";
     let phone = "da:a1:19:00:00:02";
@@ -1121,6 +1171,7 @@ fn names_from_a_sweep_are_checked_and_ranked() {
         signal: None,
         maker: Some("Raspberry Pi Ltd".into()),
         name_from: None,
+        announced: Vec::new(),
         now: Default::default(),
     };
     crate::network::record(&mut db, &format!("connection:{connection}"), &[pihole], 5).unwrap();
@@ -1565,6 +1616,7 @@ fn a_hello_without_containers_forgets_the_inventory() {
         arch: "x".into(),
         allowed: allowed.iter().map(|w| (*w).to_string()).collect(),
         features: Vec::new(),
+        seat: None,
     };
     // Another key's Hello changes nothing.
     hello(&db, &id, &[9u8; KEY_LEN], &said(&["stats"]), 2).unwrap();
@@ -1584,6 +1636,7 @@ fn only_a_ghostship_that_knows_them_is_told_to_send_suricata_alerts() {
         arch: "aarch64".into(),
         allowed: vec!["stats".into(), "suricata".into()],
         features,
+        seat: None,
     };
     // An older Ghostship (no features, or not this one): nothing it
     // doesn't know.
@@ -1716,6 +1769,8 @@ mod host_watch {
         let db = db();
         let (id, key) = watched(&db);
         let containers = vec![Container {
+            protected: false,
+            labels: Vec::new(),
             name: "jellyfin".into(),
             image: "j".into(),
             state: "running".into(),
@@ -2204,6 +2259,7 @@ fn a_container_on_the_home_network_names_its_device() {
         ip: ip.into(),
         ptr: None,
         mdns: mdns.map(str::to_string),
+        kinds: Vec::new(),
     };
     let pihole = "02:42:c0:a8:01:1e";
     let bridged = "02:42:c0:a8:01:1f";
@@ -2282,6 +2338,7 @@ fn a_container_on_the_home_network_names_its_device() {
         signal: None,
         maker: None,
         name_from: None,
+        announced: Vec::new(),
         now: Default::default(),
     };
     crate::network::record(&mut db, &format!("connection:{connection}"), &[record], 5).unwrap();
@@ -2312,6 +2369,7 @@ fn a_known_device_that_changes_its_name_or_maker_alerts() {
             signal: None,
             maker: maker.map(str::to_string),
             name_from: None,
+            announced: Vec::new(),
             now: Default::default(),
         };
     let alerts = |db: &Connection| -> Vec<String> {
@@ -2392,6 +2450,7 @@ fn a_known_device_gone_for_the_chosen_days_alerts_once() {
         signal: None,
         maker: None,
         name_from: None,
+        announced: Vec::new(),
         now: Default::default(),
     };
     let day = 86_400;
@@ -2453,6 +2512,7 @@ fn a_machine_adds_ipv6_addresses_to_devices_it_sees() {
         ip: ip.into(),
         ptr: None,
         mdns: None,
+        kinds: Vec::new(),
     };
     let mut seen = vec![neighbour("2001:db8::1"), neighbour("192.168.1.20")];
     // Link-local, multicast and loopback are left out.
@@ -2521,6 +2581,7 @@ mod units {
             arch: "x".into(),
             allowed: vec!["units".into()],
             features: features.iter().map(|word| (*word).to_string()).collect(),
+            seat: None,
         };
         assert!(crate::machines::units::understood(&hello(&[
             "names", "units"
@@ -3039,6 +3100,35 @@ fn a_pool_that_is_not_healthy_alerts_and_is_kept_tamed() {
 }
 
 #[test]
+fn a_short_spike_shows_in_the_highest_and_is_smoothed_in_the_average() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    // A quiet hour with one busy minute in it.
+    for step in 0..60 {
+        let cpu = if step == 30 { 95.0 } else { 5.0 };
+        record_stats(
+            &db,
+            &id,
+            &key,
+            &stats(cpu, 200, 50, 40.0),
+            100_000 + step * 60,
+        )
+        .unwrap();
+    }
+    let top = |pick| {
+        readings_picked(&db, &id, 0, i64::MAX, 3600, pick)
+            .unwrap()
+            .iter()
+            .map(|r| r.cpu)
+            .fold(0.0_f64, f64::max)
+    };
+    assert!(top(Pick::Highest) > 90.0, "the spike shows");
+    assert!(top(Pick::Average) < 20.0, "the average smooths it");
+    assert_eq!(Pick::from_key("highest"), Pick::Highest);
+    assert_eq!(Pick::from_key("nonsense"), Pick::Average);
+}
+
+#[test]
 fn long_ranges_are_thinned_but_keep_the_newest_reading() {
     use range::Range;
     let db = db();
@@ -3128,5 +3218,171 @@ fn waiting_package_updates_are_kept_and_an_older_machine_says_nothing() {
             count: 7,
             security: 7
         })
+    );
+}
+
+#[test]
+fn a_container_problem_keeps_the_last_good_list_and_a_good_read_clears_it() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    let list = vec![Container {
+        protected: false,
+        labels: Vec::new(),
+        name: "jellyfin".into(),
+        image: "jellyfin/jellyfin".into(),
+        state: "running".into(),
+        status: "Up".into(),
+        health: None,
+        ports: Vec::new(),
+    }];
+    record_containers(&db, &id, &key, &list, 100).unwrap();
+    // It can't read them now: the list stays, the reason is kept (and cut).
+    let long = "x".repeat(900);
+    assert!(record_container_problem(&db, &id, &key, &long, 200).unwrap());
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert_eq!(machine.containers.len(), 1, "an error never wipes the list");
+    assert_eq!(machine.containers_at, Some(100), "so the list reads as old");
+    assert_eq!(
+        machine.containers_problem.as_deref().map(str::len),
+        Some(300)
+    );
+    // A wrong key changes nothing.
+    assert!(!record_container_problem(&db, &id, &[9; KEY_LEN], "no", 300).unwrap());
+    // A good read clears the reason.
+    record_containers(&db, &id, &key, &list, 400).unwrap();
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert_eq!(machine.containers_problem, None);
+    assert_eq!(machine.containers_at, Some(400));
+}
+
+#[test]
+fn an_address_for_a_machines_apps_is_a_name_or_number_only() {
+    for fine in ["192.168.1.20", "nas.lan", "Nas-1.local"] {
+        assert!(super::reach_ok(&fine.to_lowercase()), "{fine}");
+    }
+    for bad in [
+        "",
+        "http://nas",
+        "nas:8080",
+        "nas/x",
+        "-nas",
+        ".nas",
+        "na s",
+        "nas@evil.com",
+    ] {
+        assert!(!super::reach_ok(bad), "{bad}");
+    }
+}
+
+fn hello_with(features: Vec<String>) -> FromGhostship {
+    FromGhostship::Hello {
+        version: "0.0.4".into(),
+        hostname: "box".into(),
+        os: "Linux".into(),
+        arch: "x86_64".into(),
+        allowed: vec!["stats".into()],
+        features,
+        seat: None,
+    }
+}
+
+#[test]
+fn hello_stores_feature_words() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    let message = hello_with(vec!["hostwatch".into(), "units".into()]);
+    assert!(hello(&db, &id, &key, &message, 9).unwrap());
+    assert_eq!(
+        get(&db, &id).unwrap().unwrap().features,
+        ["hostwatch", "units"]
+    );
+}
+
+#[test]
+fn hello_without_features_stores_none() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    assert!(hello(&db, &id, &key, &hello_with(vec!["units".into()]), 9).unwrap());
+    // An older Ghostship says none: what the newer one said goes.
+    assert!(hello(&db, &id, &key, &hello_with(Vec::new()), 10).unwrap());
+    assert!(get(&db, &id).unwrap().unwrap().features.is_empty());
+}
+
+#[test]
+fn hello_feature_words_are_cleaned() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    let mut words: Vec<String> = (0..64).map(|n| format!("word{n}")).collect();
+    words.insert(0, "con,tainers".into());
+    assert_eq!(words.len(), 65);
+    assert!(hello(&db, &id, &key, &hello_with(words), 9).unwrap());
+    let kept = get(&db, &id).unwrap().unwrap().features;
+    assert_eq!(kept.len(), MAX_WORDS);
+    assert_eq!(kept[0], "containers");
+    assert!(kept.iter().all(|word| !word.contains(',')));
+}
+
+/// The allow set grew from 32 to 64 words (2026-12-13). Only words travel
+/// and are stored, so an older Ghostship's hello reads as before, and a
+/// list longer than the old 300 characters is kept whole.
+#[test]
+fn old_ghostship_hello_still_reads() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    // As Ghostship 0.0.2 sent it: no feature words, the first words only.
+    let old: FromGhostship = serde_json::from_str(
+        r#"{"kind":"hello","version":"0.0.2","hostname":"box","os":"Linux","arch":"x86_64","allowed":["stats","containers","logs"]}"#,
+    )
+    .unwrap();
+    assert!(hello(&db, &id, &key, &old, 9).unwrap());
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert_eq!(machine.allowed, ["stats", "containers", "logs"]);
+    let reach = crate::machines::reach::GhostshipReach::from_machines(&[machine]);
+    assert!(reach.allows("containers") && !reach.allows("pods"));
+}
+
+#[test]
+fn long_allow_list_is_kept_whole() {
+    let db = db();
+    let (id, key) = paired_machine(&db, "Box");
+    let mut allowed: Vec<String> = ghostship_proto::ALLOW_WORDS
+        .iter()
+        .map(|w| (*w).to_string())
+        .collect();
+    // Words a newer Ghostship may know, up to the most kept: past the old
+    // 300 characters.
+    let room = MAX_WORDS - allowed.len();
+    allowed.extend((0..room).map(|n| format!("later_word_{n:02}")));
+    assert!(allowed.join(",").len() > 300);
+    let message = FromGhostship::Hello {
+        version: "0.0.5".into(),
+        hostname: "box".into(),
+        os: "Linux".into(),
+        arch: "x86_64".into(),
+        allowed: allowed.clone(),
+        features: Vec::new(),
+        seat: None,
+    };
+    assert!(hello(&db, &id, &key, &message, 9).unwrap());
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert!(allowed.len() <= MAX_WORDS);
+    assert_eq!(machine.allowed, allowed);
+    let reach = crate::machines::reach::GhostshipReach::from_machines(&[machine]);
+    for word in ghostship_proto::ALLOW_WORDS {
+        assert!(reach.allows(word), "{word}");
+    }
+}
+
+#[test]
+fn stored_words_are_never_cut_in_two() {
+    let words: Vec<String> = ["stats", "containers", "logs"]
+        .iter()
+        .map(|w| (*w).to_string())
+        .collect();
+    assert_eq!(crate::machines::join_words(&words, 16), "stats,containers");
+    assert_eq!(crate::machines::join_words(&words, 15), "stats");
+    assert_eq!(
+        crate::machines::join_words(&words, 100),
+        "stats,containers,logs"
     );
 }

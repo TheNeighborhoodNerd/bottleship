@@ -278,6 +278,57 @@ pub fn bookmarks(options: &Map<String, Value>) -> Bookmarks {
     }
 }
 
+/// How one app or link item is drawn (Homarr's app options).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppFace {
+    /// Opens in a new tab or window. A page cannot size a window, so
+    /// "new window" is a new tab too.
+    pub new_tab: bool,
+    /// Its name is shown; when off it stays for screen readers.
+    pub show_title: bool,
+    /// Its up or down light is shown.
+    pub show_status: bool,
+    /// How its one-line description is drawn (#528).
+    pub description: DescriptionMode,
+}
+
+/// Homarr's `descriptionDisplayMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptionMode {
+    /// Under the name, where the card has room.
+    Normal,
+    /// Only in the link's title, when pointed at.
+    Tooltip,
+    Hidden,
+}
+
+/// What the link's title says when pointed at: its name, and its description
+/// after it when the item shows the description as a tooltip.
+pub fn hover_title(title: &str, description: &str, mode: DescriptionMode) -> String {
+    if mode == DescriptionMode::Tooltip && !description.is_empty() {
+        [title, ": ", description].concat()
+    } else {
+        title.to_string()
+    }
+}
+
+/// Reads an app or link item's options. Items made before these options
+/// existed have none, and keep their old look: a new tab, name and light.
+pub fn app_face(options: &Map<String, Value>) -> AppFace {
+    AppFace {
+        new_tab: word(options, "openIn") != "currentTab",
+        show_title: flag(options, "showTitle", true),
+        show_status: flag(options, "pingEnabled", true),
+        // No choice made (an import or an older item): a description that
+        // is there is shown.
+        description: match word(options, "descriptionDisplayMode") {
+            "hidden" => DescriptionMode::Hidden,
+            "tooltip" => DescriptionMode::Tooltip,
+            _ => DescriptionMode::Normal,
+        },
+    }
+}
+
 /// Whether a notebook's boxes can be ticked outside edit mode.
 pub fn note_ticking(options: &Map<String, Value>) -> bool {
     flag(options, "allowReadOnlyCheck", true)
@@ -347,6 +398,32 @@ pub fn frame_origin(address: &str) -> Option<String> {
     (plain && matches!(scheme.as_str(), "http" | "https")).then(|| format!("{scheme}://{host}"))
 }
 
+/// How one video item is drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Video {
+    pub address: String,
+    /// The one place its board's content policy lets it load from.
+    pub origin: String,
+    pub autoplay: bool,
+    pub muted: bool,
+    pub controls: bool,
+}
+
+/// Reads a video item's options; `None` while it has no address it can
+/// play. Homarr's defaults: no autoplay, muted, no controls. A browser
+/// only autoplays a muted video, so autoplay with sound is not offered.
+pub fn video(options: &Map<String, Value>) -> Option<Video> {
+    let address = word(options, "feedUrl");
+    let origin = frame_origin(address)?;
+    Some(Video {
+        address: address.to_string(),
+        origin,
+        autoplay: flag(options, "hasAutoPlay", false),
+        muted: flag(options, "isMuted", true),
+        controls: flag(options, "hasControls", false),
+    })
+}
+
 /// The most places one board's frames may load from.
 pub const MAX_FRAME_ORIGINS: usize = 50;
 
@@ -354,6 +431,28 @@ pub const MAX_FRAME_ORIGINS: usize = 50;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_video_needs_a_plain_web_address_and_defaults_to_quiet() -> Result<(), &'static str> {
+        assert_eq!(video(&map(json!({}))), None);
+        assert_eq!(video(&map(json!({"feedUrl": "javascript:1"}))), None);
+        let plain = video(&map(json!({"feedUrl": "https://Cam.lan:8080/a.mp4"})));
+        let plain = plain.ok_or("a plain address plays")?;
+        assert_eq!(plain.origin, "https://cam.lan:8080");
+        assert!(!plain.autoplay && plain.muted && !plain.controls);
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_item_keeps_its_old_look_until_told_otherwise() {
+        let old = app_face(&map(json!({})));
+        assert!(old.new_tab && old.show_title && old.show_status);
+        let changed = app_face(&map(
+            json!({"openIn": "currentTab", "showTitle": false, "pingEnabled": false}),
+        ));
+        assert!(!changed.new_tab && !changed.show_title && !changed.show_status);
+        assert!(app_face(&map(json!({"openIn": "newWindow"}))).new_tab);
+    }
 
     fn map(value: Value) -> Map<String, Value> {
         match value {

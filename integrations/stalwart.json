@@ -3,6 +3,12 @@
   "key": "stalwart",
   "name": "Stalwart (mail)",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "stalwartlabs/stalwart",
+      "ghcr.io/stalwartlabs/stalwart"
+    ]
+  },
   "needs_key": true,
   "every": 600,
   "sign_in": {

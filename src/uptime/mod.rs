@@ -9,15 +9,21 @@
 //! with a wanted word if one is set. Down only after two misses in a
 //! row, so one lost packet isn't an alert. Going down and coming back are
 //! the `app_down` / `app_up` events (Settings → Notifications sends them).
-//! Each check is kept two days, a daily summary 90 days. Tile lights come
+//! Each check is kept a week, a daily summary 90 days. Tile lights come
 //! from the same checks. An admin can add TCP and DNS checks too
 //! ([`probes`], step 49e).
 
+pub mod groups;
 pub mod health;
 pub mod heartbeats;
 pub mod kuma;
+pub mod maintenance;
 pub mod probes;
+pub mod pulse;
+pub mod pulse_shape;
 pub mod timing;
+pub mod web;
+pub mod words;
 
 use std::time::{Duration, Instant};
 
@@ -54,6 +60,9 @@ pub struct Target {
     pub health: Option<health::Health>,
     /// Its own timing and rules (U2), the defaults until an admin sets them.
     pub timing: timing::Timing,
+    /// A web page check (#521): the address is asked exactly as typed, its
+    /// query included, not as a front page.
+    pub exact: bool,
 }
 
 /// A tile's machine: its scheme, host and port, without the path (a tile's
@@ -88,6 +97,7 @@ pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
                 trusted,
                 health: None,
                 timing: timing::Timing::default(),
+                exact: false,
             });
         }
     };
@@ -138,6 +148,20 @@ pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
                 trusted: None,
                 health: None,
                 timing: timing::Timing::default(),
+                exact: false,
+            });
+        }
+    }
+    // Web page checks an admin typed in (#521).
+    for check in web::list(db)? {
+        if !found.iter().any(|target| target.address == check.address) {
+            found.push(Target {
+                address: check.address,
+                name: check.name,
+                trusted: None,
+                health: None,
+                timing: timing::Timing::default(),
+                exact: true,
             });
         }
     }
@@ -166,7 +190,13 @@ pub async fn check(target: &Target) -> (bool, Option<i64>) {
     if let Some(probe) = probes::Probe::parse(&target.address) {
         return probes::check_within(&probe, target.timing.timeout()).await;
     }
-    let Some(address) = AppAddress::parse_connection(&target.address) else {
+    // A web page check asks its address exactly: what follows a `?` is the
+    // request's query, which an address itself can't hold.
+    let (asked, query) = match target.address.split_once('?') {
+        Some((head, rest)) if target.exact => (head, format!("?{rest}")),
+        _ => (target.address.as_str(), String::new()),
+    };
+    let Some(address) = AppAddress::parse_connection(asked) else {
         return (false, None);
     };
     let started = Instant::now();
@@ -175,6 +205,7 @@ pub async fn check(target: &Target) -> (bool, Option<i64>) {
     let (path, max) = match &target.health {
         Some(page) if page.expect.is_some() => (page.path.as_str(), health::MOST_BODY_BYTES),
         Some(page) => (page.path.as_str(), 1),
+        None if target.exact => (query.as_str(), 1),
         None => ("/", 1),
     };
     let wait = target.timing.timeout();
@@ -382,10 +413,18 @@ pub fn tile_lights(db: &Connection, now: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Removes old history (checks after two days: only the last day is read),
-/// and monitors not found for 30 days, with the places they chose.
+/// How long each check is kept: the public status page's past incidents and
+/// a monitor's ups and downs read this far back (an index on the address and
+/// time keeps that fast).
+pub const KEEP_CHECKS_DAYS: i64 = 7;
+
+/// Removes old history (checks after a week), and monitors not found for 30
+/// days, with the places they chose.
 pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
-    db.execute("DELETE FROM uptime_checks WHERE at < ?1", [now - 2 * DAY])?;
+    db.execute(
+        "DELETE FROM uptime_checks WHERE at < ?1",
+        [now - KEEP_CHECKS_DAYS * DAY],
+    )?;
     db.execute(
         "DELETE FROM uptime_days WHERE day < ?1",
         [now.div_euclid(DAY) - 90],
@@ -426,13 +465,16 @@ pub struct Monitor {
     pub since: Option<i64>,
     pub last_ms: Option<i64>,
     pub skip: bool,
+    /// In a maintenance time now: not asked, no alerts, not counted.
+    pub maintenance: bool,
     pub on_status: bool,
     /// Missed at least once since it was last up, not yet down (U2: still
     /// up, never an alert, shown as pending).
     pub pending: bool,
-    /// Uptime over the last day and 30 days: ups and checks.
+    /// Uptime over the last day, 30 days and 90 days: ups and checks.
     pub day_counts: (i64, i64),
     pub month_counts: (i64, i64),
+    pub quarter_counts: (i64, i64),
     pub average_ms: Option<i64>,
     /// The last 90 days, oldest first: each day's share, `None` with no checks.
     pub days: Vec<Option<f64>>,
@@ -500,6 +542,7 @@ enum Scope<'a> {
 
 fn read_monitors(db: &Connection, now: i64, scope: Scope) -> rusqlite::Result<Vec<Monitor>> {
     let listed_only = !matches!(scope, Scope::All);
+    let in_maintenance = maintenance::active_addresses(db, now)?;
     let rows: Vec<MonitorRow> = db
         .prepare(
             "SELECT address, name, up, since, last_ms, skip, on_status, misses FROM monitors
@@ -561,6 +604,7 @@ fn read_monitors(db: &Connection, now: i64, scope: Scope) -> rusqlite::Result<Ve
                     .map(|(_, checks, ups, _)| *ups as f64 / *checks as f64)
             })
             .collect();
+        let maintenance = in_maintenance.contains(&address);
         found.push(Monitor {
             address,
             name,
@@ -568,10 +612,12 @@ fn read_monitors(db: &Connection, now: i64, scope: Scope) -> rusqlite::Result<Ve
             since,
             last_ms,
             skip,
+            maintenance,
             on_status,
             pending: !skip && up == Some(true) && misses > 0,
             day_counts,
             month_counts: counts(today - 30),
+            quarter_counts: counts(today - 90),
             average_ms: (ups > 0).then(|| total_ms / ups),
             days: strip,
         });
@@ -581,9 +627,30 @@ fn read_monitors(db: &Connection, now: i64, scope: Scope) -> rusqlite::Result<Ve
 
 /// When each address was last asked, from the check history.
 pub fn last_checks(db: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
-    db.prepare("SELECT address, MAX(at) FROM uptime_checks GROUP BY address")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect()
+    let mut newest = db.prepare("SELECT MAX(at) FROM uptime_checks WHERE address = ?1")?;
+    let mut found = Vec::new();
+    for address in checked_addresses(db)? {
+        let at: Option<i64> = newest.query_row([&address], |row| row.get(0))?;
+        found.extend(at.map(|at| (address, at)));
+    }
+    Ok(found)
+}
+
+/// Every address with results kept, in order. It steps through the index from
+/// one address to the next: with 200 checks a week of results is two million
+/// rows, and reading them all to find 200 addresses took seconds.
+pub(crate) fn checked_addresses(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    db.prepare(
+        "WITH RECURSIVE each(address) AS (
+             SELECT MIN(address) FROM uptime_checks
+             UNION ALL
+             SELECT (SELECT MIN(next.address) FROM uptime_checks next
+                      WHERE next.address > each.address)
+               FROM each WHERE each.address IS NOT NULL)
+         SELECT address FROM each WHERE address IS NOT NULL",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
 }
 
 /// How many recent checks a monitor's heartbeat bar shows (Uptime Kuma's
@@ -591,6 +658,60 @@ pub fn last_checks(db: &Connection) -> rusqlite::Result<Vec<(String, i64)>> {
 pub const BEATS_SHOWN: i64 = 48;
 /// The response-time line: one point per this many seconds, over a day.
 pub const SLOT_SECONDS: i64 = 900;
+
+/// A time a listed check was down, found in the week of results kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incident {
+    pub name: String,
+    pub since: i64,
+    /// How long it was down, or `None` while it still is.
+    pub seconds: Option<i64>,
+}
+
+/// The most incidents the status page lists.
+pub const MOST_INCIDENTS: usize = 20;
+
+/// Stretches the checks listed on the status page were down over the last
+/// week, newest first. A stretch starts at a failed check and ends at the
+/// next one that passed; checks in a maintenance time or paused are not
+/// asked, so they leave no results to count.
+pub fn past_incidents(db: &Connection, now: i64) -> rusqlite::Result<Vec<Incident>> {
+    let since = now - 7 * 86_400;
+    let mut found = Vec::new();
+    let mut statement =
+        db.prepare("SELECT at, up FROM uptime_checks WHERE address = ?1 AND at >= ?2 ORDER BY at")?;
+    for monitor in listed(db, now)? {
+        let mut down_since: Option<i64> = None;
+        let rows = statement.query_map((&monitor.address, since), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? == 1))
+        })?;
+        for row in rows {
+            let (at, up) = row?;
+            match (down_since, up) {
+                (None, false) => down_since = Some(at),
+                (Some(start), true) => {
+                    found.push(Incident {
+                        name: monitor.name.clone(),
+                        since: start,
+                        seconds: Some(at - start),
+                    });
+                    down_since = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = down_since {
+            found.push(Incident {
+                name: monitor.name.clone(),
+                since: start,
+                seconds: None,
+            });
+        }
+    }
+    found.sort_by_key(|incident| std::cmp::Reverse(incident.since));
+    found.truncate(MOST_INCIDENTS);
+    Ok(found)
+}
 
 /// One check, as the heartbeat bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -602,32 +723,39 @@ pub struct Beat {
 
 /// The last [`BEATS_SHOWN`] checks of every address, oldest first.
 pub fn recent_beats(db: &Connection) -> rusqlite::Result<Vec<(String, Vec<Beat>)>> {
-    let rows: Vec<(String, i64, bool, Option<i64>)> = db
-        .prepare(
-            "SELECT address, at, up, ms FROM (
-                 SELECT address, at, up, ms,
-                        ROW_NUMBER() OVER (PARTITION BY address ORDER BY at DESC) AS n
-                 FROM uptime_checks)
-             WHERE n <= ?1 ORDER BY address, at",
-        )?
-        .query_map([BEATS_SHOWN], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get::<_, i64>(2)? == 1,
-                row.get(3)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut found: Vec<(String, Vec<Beat>)> = Vec::new();
-    for (address, at, up, ms) in rows {
-        let beat = Beat { at, up, ms };
-        match found.last_mut() {
-            Some((last, beats)) if *last == address => beats.push(beat),
-            _ => found.push((address, vec![beat])),
-        }
+    // Address by address, newest first: only the rows shown are read.
+    let mut newest = db.prepare(
+        "SELECT at, up, ms FROM uptime_checks WHERE address = ?1 ORDER BY at DESC LIMIT ?2",
+    )?;
+    let mut found = Vec::new();
+    for address in checked_addresses(db)? {
+        let mut beats: Vec<Beat> = newest
+            .query_map((&address, BEATS_SHOWN), |row| {
+                Ok(Beat {
+                    at: row.get(0)?,
+                    up: row.get::<_, i64>(1)? == 1,
+                    ms: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        beats.reverse();
+        found.push((address, beats));
     }
     Ok(found)
+}
+
+/// One address's checks of the last day, oldest first, with the few before it
+/// that say how the day began.
+pub fn day_beats(db: &Connection, address: &str, now: i64) -> rusqlite::Result<Vec<Beat>> {
+    db.prepare("SELECT at, up, ms FROM uptime_checks WHERE address = ?1 AND at > ?2 ORDER BY at")?
+        .query_map((address, now - DAY - 3_600), |row| {
+            Ok(Beat {
+                at: row.get(0)?,
+                up: row.get::<_, i64>(1)? == 1,
+                ms: row.get(2)?,
+            })
+        })?
+        .collect()
 }
 
 /// One point of the response-time line: a [`SLOT_SECONDS`] slot's average
@@ -718,7 +846,7 @@ pub fn day_average(slots: &[Slot]) -> Option<i64> {
     (!answered.is_empty()).then(|| answered.iter().sum::<i64>() / answered.len() as i64)
 }
 
-/// When an address went up or down over the checks kept (two days), newest
+/// When an address went up or down over the checks kept (a week), newest
 /// first: each check whose state differs from the one before it.
 pub fn changes(db: &Connection, address: &str) -> rusqlite::Result<Vec<Beat>> {
     let all: Vec<Beat> = db
@@ -751,6 +879,17 @@ pub fn monitors(db: &Connection, now: i64) -> rusqlite::Result<Vec<Monitor>> {
 /// The monitors listed on the status page only.
 pub fn listed(db: &Connection, now: i64) -> rusqlite::Result<Vec<Monitor>> {
     read_monitors(db, now, Scope::Listed)
+}
+
+/// How many monitors are down, as the Status page counts them (paused ones
+/// are neither up nor down): the menu turns Status red with this number.
+pub fn down_count(db: &Connection) -> rusqlite::Result<usize> {
+    let count: i64 = db.query_row(
+        "SELECT COUNT(*) FROM monitors WHERE up = 0 AND skip = 0",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or(0))
 }
 
 /// A monitor not found by the round for this long no longer has a source.
@@ -812,6 +951,37 @@ pub fn set_choices(
     Ok(changed)
 }
 
+/// Pauses or resumes one check and nothing else about it (#521, task 4).
+/// A paused check shows no light and counts no misses; a resumed one is
+/// asked at the next round. The check's name when its state changed.
+pub fn set_paused(
+    db: &Connection,
+    address: &str,
+    paused: bool,
+) -> rusqlite::Result<Option<String>> {
+    let name: Option<String> = db
+        .query_row(
+            "SELECT name FROM monitors WHERE address = ?1 AND skip != ?2",
+            (address, i64::from(paused)),
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    db.execute(
+        "UPDATE monitors SET skip = ?2,
+             up = CASE WHEN ?2 = 1 THEN NULL ELSE up END,
+             misses = CASE WHEN ?2 = 1 THEN 0 ELSE misses END
+         WHERE address = ?1",
+        (address, i64::from(paused)),
+    )?;
+    let now = jiff::Timestamp::now().as_second();
+    tile_lights(db, now)?;
+    crate::boards::apps::lights(db, now)?;
+    Ok(Some(name))
+}
+
 /// Taken for the length of a round, so rounds never overlap.
 static ROUND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -835,11 +1005,15 @@ pub async fn check_round(db: &Db, online: bool, now: i64, only_due: bool) {
             return;
         }
     };
+    // Paused ones, and the ones in a maintenance time now.
     let skipped: Vec<String> = db
-        .read(|db| {
-            db.prepare("SELECT address FROM monitors WHERE skip = 1")?
+        .read(move |db| {
+            let mut paused: Vec<String> = db
+                .prepare("SELECT address FROM monitors WHERE skip = 1")?
                 .query_map([], |row| row.get(0))?
-                .collect()
+                .collect::<Result<_, _>>()?;
+            paused.extend(maintenance::active_addresses(db, now)?);
+            Ok(paused)
         })
         .await
         .unwrap_or_default();
@@ -990,6 +1164,76 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn each_address_has_its_own_newest_results() -> Result<(), Box<dyn std::error::Error>> {
+        let mut db = Connection::open_in_memory()?;
+        crate::db::migrate(&mut db)?;
+        assert!(recent_beats(&db)?.is_empty() && last_checks(&db)?.is_empty());
+        for (address, results) in [("http://a", 3), ("http://b", 60), ("http://c/x", 1)] {
+            for n in 0..results {
+                db.execute(
+                    "INSERT INTO uptime_checks (address, at, up, ms) VALUES (?1, ?2, 1, ?3)",
+                    (address, 1_000 + n * 60, n),
+                )?;
+            }
+        }
+        let beats = recent_beats(&db)?;
+        let counts: Vec<(&str, usize)> = beats
+            .iter()
+            .map(|(address, beats)| (address.as_str(), beats.len()))
+            .collect();
+        let shown = usize::try_from(BEATS_SHOWN)?;
+        assert_eq!(
+            counts,
+            [("http://a", 3), ("http://b", shown), ("http://c/x", 1)]
+        );
+        assert_eq!(beats[1].1.last().map(|beat| beat.at), Some(1_000 + 59 * 60));
+        let last = last_checks(&db)?;
+        assert_eq!(last[0], ("http://a".to_string(), 1_120));
+        assert_eq!(last[1], ("http://b".to_string(), 1_000 + 59 * 60));
+        assert_eq!(last.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn past_incidents_are_the_stretches_a_listed_check_was_down()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut db = Connection::open_in_memory()?;
+        crate::db::migrate(&mut db)?;
+        let now = 1_000_000_000;
+        db.execute(
+            "INSERT INTO monitors (address, name, up, on_status, seen_at) VALUES
+             ('http://a', 'Shop', 0, 1, ?1), ('http://b', 'Secret', 1, 0, ?1)",
+            [now],
+        )?;
+        let results = [
+            ("http://a", 100, 1),
+            ("http://a", 160, 0),
+            ("http://a", 220, 0),
+            ("http://a", 280, 1),
+            ("http://a", 600, 0),
+            ("http://b", 160, 0),
+            ("http://b", 220, 1),
+        ];
+        for (address, at, up) in results {
+            db.execute(
+                "INSERT INTO uptime_checks (address, at, up) VALUES (?1, ?2, ?3)",
+                (address, now - 1000 + at, up),
+            )?;
+        }
+        db.execute(
+            "INSERT INTO uptime_checks (address, at, up) VALUES ('http://a', ?1, 0)",
+            [now - 8 * 86_400],
+        )?;
+        let found = past_incidents(&db, now)?;
+        // Newest first: the one still going, then the one that ended. The
+        // unlisted check and the stretch older than a week are not there.
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].name.as_str(), found[0].seconds), ("Shop", None));
+        assert_eq!(found[1].seconds, Some(120));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn check_soon_wakes_the_rounds_at_most_every_ten_seconds() {
         // Asked for before the loop waits: the wait ends at once (#289).
@@ -1094,6 +1338,7 @@ mod tests {
             trusted: None,
             health: None,
             timing: timing::Timing::default(),
+            exact: false,
         }
     }
 
@@ -1210,6 +1455,60 @@ mod tests {
         assert!(told(&db).is_empty(), "pending again");
         round(&db, false, 340);
         assert_eq!(told(&db), ["app_down"]);
+    }
+
+    #[test]
+    fn a_check_still_down_when_maintenance_ends_tells_it_then() {
+        let db = db();
+        round(&db, true, 100);
+        let draft = maintenance::Draft {
+            name: "Move".into(),
+            weekly: false,
+            starts_at: Some(150),
+            ends_at: Some(300),
+            weekdays: 0,
+            start_minute: 0,
+            length_minutes: 0,
+        };
+        maintenance::add(&db, &draft, &["http://app:80".to_string()], &[])
+            .unwrap()
+            .unwrap();
+        // During it the round skips the check, so nothing is recorded or told.
+        assert!(
+            maintenance::active_addresses(&db, 200)
+                .unwrap()
+                .contains("http://app:80")
+        );
+        assert!(told(&db).is_empty());
+        // When it ends the check is asked again; still down, it is told at
+        // the second miss, as any check is.
+        assert!(maintenance::active_addresses(&db, 301).unwrap().is_empty());
+        round(&db, false, 360);
+        assert!(told(&db).is_empty(), "the first miss is a retry");
+        round(&db, false, 420);
+        assert_eq!(told(&db), ["app_down"]);
+    }
+
+    #[test]
+    fn tidy_keeps_a_week_of_checks() {
+        let db = db();
+        let now = 100 * DAY;
+        for (days_ago, up) in [(1, 1), (6, 1), (8, 0)] {
+            db.execute(
+                "INSERT INTO uptime_checks (address, at, up) VALUES ('http://a', ?1, ?2)",
+                (now - days_ago * DAY, up),
+            )
+            .unwrap();
+        }
+        tidy(&db, now).unwrap();
+        let left: Vec<i64> = db
+            .prepare("SELECT at FROM uptime_checks ORDER BY at")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(left, [now - 6 * DAY, now - DAY]);
     }
 
     #[test]

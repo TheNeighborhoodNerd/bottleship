@@ -39,8 +39,9 @@ use grid::Rect;
 pub const MAX_TABS: usize = 5;
 /// Columns of the Mobile layout every board has.
 pub const MOBILE_COLUMNS: u16 = 3;
-/// Columns of a new board's Base layout.
-pub const BASE_COLUMNS: u16 = 10;
+/// Columns of a new board's Base layout. Twice the ten a kind's usual size is
+/// given in, so a card can be sized in halves of what it was.
+pub const BASE_COLUMNS: u16 = 20;
 /// Where Base starts, in CSS pixels: below this the Mobile layout is used.
 pub const BASE_BREAKPOINT: u16 = 768;
 /// Longest board address (`/dashboards/<slug>`), in characters.

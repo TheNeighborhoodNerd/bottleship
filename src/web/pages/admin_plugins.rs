@@ -16,7 +16,7 @@ use maud::{Markup, html};
 
 use crate::auth::{AdminSession, InstallRefused, Installed, PluginInfo, TwoStepAdminSession};
 use crate::plugins::{self, MAX_PLUGIN_BYTES, MAX_PLUGIN_FILES, Plugin, PluginRefused};
-use crate::web::confirm::Confirmed;
+use crate::web::confirm::{Confirmed, HighRisk};
 use crate::web::pages::common::{
     ADMIN_PLUGINS, ADMIN_PLUGINS_CANCEL, ADMIN_PLUGINS_CONFIRM, ADMIN_PLUGINS_INSTALL,
     ADMIN_PLUGINS_LIBRARY, ADMIN_PLUGINS_LIBRARY_GET, ADMIN_PLUGINS_OFF, ADMIN_PLUGINS_ON,
@@ -103,7 +103,7 @@ async fn render(
                 }
             }
         }
-        h2 #add { (ui.t(Text::PluginAddHeading)) }
+        (crate::web::ui::section(&ui, "add", Text::PluginAddHeading, None, html! {
         @if !owner {
             p.hint { (ui.t(Text::OwnerOnlyPluginsHint)) }
         } @else if confirmed {
@@ -123,14 +123,16 @@ async fn render(
                 (secondary_button(&ui, Text::PackagesConfirmButton, None))
             }
         }
-        h2 #library { (ui.t(Text::LibraryHeading)) }
+        }))
+        (crate::web::ui::section(&ui, "library", Text::LibraryHeading, None, html! {
         p { (ui.t(Text::LibraryIntro)) }
         @if owner && confirmed {
             form method="post" action=(ADMIN_PLUGINS_LIBRARY) {
                 (secondary_button(&ui, Text::LibraryCheckButton, None))
             }
         }
-        h2 #unsigned { (ui.t(Text::PluginUnsignedHeading)) }
+        }))
+        (crate::web::ui::section(&ui, "unsigned", Text::PluginUnsignedHeading, None, html! {
         (notice(&ui, NoticeKind::Important, Text::PluginUnsignedWarning))
         p { (ui.t(if unsigned { Text::PluginUnsignedIsOn } else { Text::PluginUnsignedIsOff })) }
         @if owner {
@@ -139,13 +141,15 @@ async fn render(
                 (secondary_button(&ui, if unsigned { Text::PluginUnsignedTurnOff } else { Text::PluginUnsignedTurnOn }, None))
             }
         }
-        h2 { (ui.t(Text::PluginWayOutHeading)) }
+        }))
+        (crate::web::ui::section(&ui, "way-out", Text::PluginWayOutHeading, None, html! {
         p {
             (ui.t(Text::PluginWayOutBody))
             (' ')
             a href=(PLUGINS_OFF_PATH) { (PLUGINS_OFF_PATH) }
         }
         p { code { (plugins::OFF_ALL_COMMAND) } }
+        }))
     };
     page(&ui, Text::PluginsTitle, !problems.is_empty(), main)
 }
@@ -563,11 +567,11 @@ pub(crate) async fn wants_page(
 /// `POST /admin/plugins/install`: installs the upload the code names.
 pub async fn install(who: TwoStepAdminSession, posted: Posted) -> Response {
     let who = who.as_admin();
-    let Posted { context, answers } = posted;
-    if !is_owner(&context, who.account_id()).await {
+    if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_PLUGINS);
     }
-    if !confirmed_lately(&context).await {
+    if !confirmed_lately(&posted.context).await {
+        let Posted { context, answers } = posted;
         // "Confirm it's you" ran out while the page was open: the upload
         // is dropped, and the page says to confirm and upload again.
         if let Err(error) = context
@@ -580,6 +584,16 @@ pub async fn install(who: TwoStepAdminSession, posted: Posted) -> Response {
         }
         return redirect(&format!("{}?notice=confirm#add", ADMIN_PLUGINS));
     }
+    let posted = match crate::web::confirm::high_risk(
+        posted,
+        crate::web::pages::common::ADMIN_PLUGINS_INSTALL,
+    )
+    .await
+    {
+        Err(ask) => return ask,
+        Ok(posted) => posted,
+    };
+    let Posted { context, answers } = posted;
     let code = answer(&answers, "code").to_string();
     let auth = &context.state.auth;
     let (bytes, signed) = match auth.staged_plugin(&who, &code, now()).await {
@@ -630,7 +644,7 @@ pub async fn install(who: TwoStepAdminSession, posted: Posted) -> Response {
 /// `POST /admin/plugins/unsigned` (two-step, confirm it's you): turns
 /// "Allow unsigned code plugins" on or off. Off stops unsigned code at once
 /// (it is checked before every call).
-pub async fn unsigned(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn unsigned(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     if !is_owner(&context, who.account_id()).await {
@@ -709,7 +723,7 @@ pub async fn confirm(_who: TwoStepAdminSession, Confirmed(_posted): Confirmed) -
 }
 
 /// `POST /admin/plugins/on`.
-pub async fn switch_on(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn switch_on(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Response {
     let who = who.as_admin();
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_PLUGINS);

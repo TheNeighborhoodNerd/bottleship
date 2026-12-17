@@ -14,7 +14,7 @@ use crate::web::pages::common::{
 use crate::web::text::Text;
 use crate::web::ui::{
     InputKind, NoticeKind, PageHead, Problem, TextField, Ui, empty_state, notice, page, page_head,
-    problem_list, section, submit_button, text_field,
+    problem_list, screen_reader_context, section, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -61,6 +61,48 @@ async fn render(
     } else {
         Text::SearchEngineAddHeading
     };
+    let form = html! {
+        form method="post" action=(ADMIN_SEARCH) novalidate {
+            @if let Some(engine) = edited {
+                input type="hidden" name="id" value=(engine.id);
+            }
+            (text_field(&ui, &TextField {
+                name: "name",
+                label: Text::ColumnName,
+                hint: None,
+                value: &shown.name,
+                problem: problem_for(problems, "name"),
+                autocomplete: "off",
+                input: InputKind::Text,
+            }))
+            (text_field(&ui, &TextField {
+                name: "keyword",
+                label: Text::ColumnSearchKeyword,
+                hint: Some(Text::SearchKeywordHint),
+                value: &shown.keyword,
+                problem: problem_for(problems, "keyword"),
+                autocomplete: "off",
+                input: InputKind::Code,
+            }))
+            (text_field(&ui, &TextField {
+                name: "template",
+                label: Text::ColumnSearchTemplate,
+                hint: Some(Text::SearchTemplateHint),
+                value: &shown.template,
+                problem: problem_for(problems, "template"),
+                autocomplete: "off",
+                input: InputKind::Code,
+            }))
+            div.field.choice {
+                input #is_default type="checkbox" name="is_default" value="1" checked[shown.is_default];
+                label for="is_default" { (ui.t(Text::SearchDefaultLabel)) }
+            }
+            (submit_button(&ui, Text::SearchEngineSaveButton))
+        }
+        @if edited.is_some() {
+            p { a href=(ADMIN_SEARCH) { (ui.t(Text::CancelLink)) } }
+        }
+    };
     let main = html! {
         (problem_list(&ui, problems))
         (page_head(&ui, &ui.t(Text::SearchEnginesTitle), PageHead::lead(ui.t(Text::SearchEnginesIntro))))
@@ -72,7 +114,7 @@ async fn render(
                 (empty_state(&ui, Text::SearchEnginesNone, Text::SearchEnginesNoneHow, Some("#engine-form")))
             } @else {
                 (table_box("engines-heading", html! {
-                    table.stack {
+                    table.slim.stack {
                         thead {
                             tr {
                                 th scope="col" { (ui.t(Text::ColumnName)) }
@@ -86,18 +128,28 @@ async fn render(
                                 tr {
                                     th.cell-wrap scope="row" {
                                         (engine.name)
-                                        @if engine.is_default { br; small { (ui.t(Text::SearchEngineIsDefault)) } }
+                                        @if engine.is_default { (' ') small { (ui.t(Text::SearchEngineIsDefault)) } }
                                     }
                                     td data-label=(ui.t(Text::ColumnSearchKeyword)) { code { (format!("!{}", engine.keyword)) } }
                                     td.cell-wrap data-label=(ui.t(Text::ColumnSearchTemplate)) { code { (engine.template) } }
-                                    td {
-                                        a href=(format!("{}?edit={}#engine-form", ADMIN_SEARCH, engine.id)) {
+                                    td.users-actions {
+                                        a.button.button-secondary href=(format!("{}?edit={}#engine-form", ADMIN_SEARCH, engine.id)) {
                                             (ui.t(Text::BoardAppEditLink))
+                                            (screen_reader_context(&ui, Text::ForName, &engine.name))
                                         }
                                         (' ')
                                         (button_with_value(&ui, ADMIN_SEARCH_DELETE, "id",
                                             &engine.id.to_string(), Text::BoardAppDeleteButton,
                                             Some((Text::ForName, &engine.name))))
+                                    }
+                                }
+                                // The form opens under the row it changes.
+                                @if edited.is_some_and(|edited| edited.id == engine.id) {
+                                    tr.form-row {
+                                        td colspan="4" {
+                                            h2 #engine-form { (ui.t(heading)) }
+                                            (form)
+                                        }
                                     }
                                 }
                             }
@@ -106,45 +158,9 @@ async fn render(
                 }))
             }
         }))
-        (section(&ui, "engine-form", heading, None, html! {
-            form method="post" action=(ADMIN_SEARCH) novalidate {
-                @if let Some(engine) = edited {
-                    input type="hidden" name="id" value=(engine.id);
-                }
-                (text_field(&ui, &TextField {
-                    name: "name",
-                    label: Text::ColumnName,
-                    hint: None,
-                    value: &shown.name,
-                    problem: problem_for(problems, "name"),
-                    autocomplete: "off",
-                    input: InputKind::Text,
-                }))
-                (text_field(&ui, &TextField {
-                    name: "keyword",
-                    label: Text::ColumnSearchKeyword,
-                    hint: Some(Text::SearchKeywordHint),
-                    value: &shown.keyword,
-                    problem: problem_for(problems, "keyword"),
-                    autocomplete: "off",
-                    input: InputKind::Code,
-                }))
-                (text_field(&ui, &TextField {
-                    name: "template",
-                    label: Text::ColumnSearchTemplate,
-                    hint: Some(Text::SearchTemplateHint),
-                    value: &shown.template,
-                    problem: problem_for(problems, "template"),
-                    autocomplete: "off",
-                    input: InputKind::Code,
-                }))
-                div.field.choice {
-                    input #is_default type="checkbox" name="is_default" value="1" checked[shown.is_default];
-                    label for="is_default" { (ui.t(Text::SearchDefaultLabel)) }
-                }
-                (submit_button(&ui, Text::SearchEngineSaveButton))
-            }
-        }))
+        @if edited.is_none() {
+            (section(&ui, "engine-form", heading, None, form))
+        }
     };
     page(&ui, Text::SearchEnginesTitle, !problems.is_empty(), main)
 }

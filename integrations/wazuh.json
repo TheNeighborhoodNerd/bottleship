@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "key": "wazuh",
+  "name": "Wazuh",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "login",
+    "path": "/security/user/authenticate",
+    "body": "",
+    "basic": true,
+    "token": "data.token",
+    "header": "Authorization",
+    "value": "Bearer {token}",
+    "sign_out": "/security/user/authenticate"
+  },
+  "find": {
+    "images": [
+      "wazuh/wazuh-manager"
+    ],
+    "port": 55000,
+    "key_hint": "A Wazuh API user and its password, typed as username:password"
+  },
+  "reads": [
+    {
+      "path": "/agents/summary/status",
+      "lines": [
+        {
+          "require": [
+            "{data.connection.active|count}"
+          ],
+          "main": [
+            "active"
+          ],
+          "detail": [
+            "active_label",
+            "of_total"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{data.connection.disconnected|not:0}"
+          ],
+          "main": [
+            "disconnected"
+          ],
+          "detail": [
+            "disconnected_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{data.connection.never_connected|not:0}"
+          ],
+          "main": [
+            "never"
+          ],
+          "detail": [
+            "never_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "active": "{data.connection.active|count}",
+    "active_label": "Agents connected",
+    "of_total": "of {data.connection.total|count}",
+    "disconnected": "{data.connection.disconnected|count}",
+    "disconnected_label": "Agents disconnected",
+    "never": "{data.connection.never_connected|count}",
+    "never_label": "Never connected"
+  },
+  "actions": []
+}

@@ -1,0 +1,89 @@
+{
+  "format": 1,
+  "key": "peanut",
+  "name": "PeaNUT (UPS)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "find": {
+    "images": [
+      "brandawg93/peanut"
+    ],
+    "port": 8080,
+    "key_hint": "In PeaNUT: the user and password you sign in with, written name:password"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/metrics",
+      "reader": "metrics",
+      "rows": "ups_battery_charge",
+      "limit": 3,
+      "lines": [
+        {
+          "require": [
+            "{labels.ups}"
+          ],
+          "main": [
+            "charge"
+          ],
+          "detail": [
+            "charge_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/metrics",
+      "reader": "metrics",
+      "rows": "ups_ups_load",
+      "limit": 3,
+      "lines": [
+        {
+          "require": [
+            "{labels.ups}"
+          ],
+          "main": [
+            "load"
+          ],
+          "detail": [
+            "load_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/metrics",
+      "reader": "metrics",
+      "rows": "ups_battery_runtime",
+      "limit": 3,
+      "lines": [
+        {
+          "require": [
+            "{labels.ups}"
+          ],
+          "main": [
+            "runtime"
+          ],
+          "detail": [
+            "runtime_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "charge": "{value|count}%",
+    "charge_label": "Battery {labels.ups}",
+    "load": "{value|count}%",
+    "load_label": "Load {labels.ups}",
+    "runtime": "{value|duration}",
+    "runtime_label": "Runtime {labels.ups}"
+  },
+  "actions": []
+}

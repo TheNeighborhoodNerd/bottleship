@@ -1,8 +1,10 @@
-//! Settings → Dashboards → Import from Homepage, Homarr or Organizr (step
-//! 42, `f72`; step 45f, `f141`): upload Homepage's `services.yaml`, Homarr's
-//! apps or board, or Organizr's tabs, review the apps found, tick the ones to
-//! add (all are, to start with), and add them as app tiles under a heading per
-//! group. Nothing is saved before Confirm; the file itself is never kept.
+//! Settings → Server → Import (#481; steps 42, `f72`, and 45f, `f141`):
+//! upload Homepage's `services.yaml`, Homarr's apps or board, or Organizr's
+//! tabs, review the apps found, tick the ones to add (all are, to start
+//! with), and add them to the menu as links (Organizr's default: its tabs are
+//! a menu, not a dashboard) or to a dashboard as app tiles under a heading
+//! per group. The same page says what isn't brought over. Nothing is saved before Confirm; the file
+//! itself is never kept.
 //! What was read waits in memory (never on disk) under a one-time ticket, for
 //! its admin only, for 30 minutes. No script is needed: Tick all and Untick
 //! all are ordinary form buttons, after "Add ticked apps", so pressing Enter
@@ -28,14 +30,17 @@ use crate::dashboards::{
     TileRefused, places_to_look_up, vetted,
 };
 use crate::homepage::{self, Found, Refused, Skipped, Source, homarr_db};
+use crate::icons::mdi::Symbol;
+use crate::sidebar::{NewLink, Sidebar};
 use crate::web::pages::admin_homepage_done as done;
 use crate::web::pages::common::{
-    ADMIN_DASHBOARDS, ADMIN_HOMEPAGE_IMPORT, ADMIN_HOMEPAGE_IMPORT_CONFIRM,
-    ADMIN_HOMEPAGE_IMPORT_TICK, answer, redirect, server_error,
+    ADMIN_HOMEPAGE_IMPORT, ADMIN_HOMEPAGE_IMPORT_CONFIRM, ADMIN_HOMEPAGE_IMPORT_TICK, ADMIN_IMPORT,
+    answer, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    FileField, NoticeKind, Ui, file_field, hidden_field, notice, page, submit_button,
+    FileField, NoticeKind, PageHead, Ui, file_field, hidden_field, notice, page, page_head,
+    section, submit_button,
 };
 use crate::web::{Context, PostedList, Uploaded, now};
 
@@ -44,10 +49,30 @@ struct Listing {
     source: Source,
     found: Vec<Found>,
     looked: LookUps,
-    /// For each app, the library icon matched to it and already kept.
-    icons: Vec<Option<String>>,
+    /// For each app, the icon matched to it and already kept.
+    icons: Vec<Option<Matched>>,
     /// Icons were not looked for: downloading them is switched off in General.
     icons_off: bool,
+}
+
+/// An icon matched to an app and already kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Matched {
+    /// From the icon library, by its name.
+    Library(String),
+    /// The app's own favicon (#512), kept as an upload with this number.
+    Favicon(i64),
+    /// The built-in symbol the file names (`mdi-…`, #512), kept the same way.
+    Symbol(i64),
+}
+
+impl Matched {
+    fn icon(&self) -> crate::sidebar::Icon {
+        match self {
+            Self::Library(slug) => crate::sidebar::Icon::Selfhst(slug.clone()),
+            Self::Favicon(id) | Self::Symbol(id) => crate::sidebar::Icon::Upload(*id),
+        }
+    }
 }
 
 /// A read file waiting for Confirm.
@@ -129,37 +154,72 @@ fn source_texts(source: Source) -> (Text, Text, Text) {
     }
 }
 
-fn upload_page(ui: &Ui, problem: Option<Text>, message: Option<Text>) -> Response {
+/// The "Add them to" choice that adds the apps to the menu as links.
+const INTO_MENU: &str = "menu";
+
+/// Where the review starts: Organizr's tabs are a menu, the others' apps a
+/// dashboard.
+fn first_choice(source: Source) -> &'static str {
+    match source {
+        Source::Organizr => INTO_MENU,
+        Source::Homepage | Source::Homarr => "new",
+    }
+}
+
+/// Settings → Server → Import: the apps' upload and what isn't brought over.
+/// Users are here and where they always were (Users, and Sign-in options),
+/// on purpose: 2026-12-14.
+async fn upload_page(
+    ui: &Ui,
+    who: &AdminSession,
+    context: &Context,
+    problem: Option<Text>,
+    message: Option<Text>,
+) -> Response {
+    let users = super::admin_users::import_buttons(ui, who, context).await;
     let main = html! {
-        p { a href=(ADMIN_DASHBOARDS) { (ui.t(Text::DashboardsTitle)) } }
-        h1 { (ui.t(Text::HomepageImportTitle)) }
+        (page_head(ui, &ui.t(Text::ImportPageTitle), PageHead::lead(ui.t(Text::ImportPageLead))))
         @if let Some(message) = message {
             (notice(ui, NoticeKind::Important, message))
         }
-        p { (ui.t(Text::HomepageImportLead)) }
-        (crate::web::ui::how(ui, html! { (ui.t(Text::HomepageImportIntro)) }))
-        form method="post" action=(ADMIN_HOMEPAGE_IMPORT) enctype="multipart/form-data" novalidate {
-            (file_field(ui, &FileField {
-                name: "services",
-                label: Text::HomepageFileLabel,
-                hint: Some(Text::HomepageFileHint),
-                problem,
-                accept: ".yaml,.yml,.json,.sqlite,text/yaml,application/json",
-            }))
-            (submit_button(ui, Text::HomepageReadButton))
-        }
+        (section(ui, "import-apps", Text::ImportAppsHeading, None, html! {
+            p { (ui.t(Text::HomepageImportLead)) }
+            (crate::web::ui::how(ui, html! { (ui.t(Text::HomepageImportIntro)) }))
+            form method="post" action=(ADMIN_HOMEPAGE_IMPORT) enctype="multipart/form-data" novalidate {
+                (file_field(ui, &FileField {
+                    name: "services",
+                    label: Text::HomepageFileLabel,
+                    hint: Some(Text::HomepageFileHint),
+                    problem,
+                    accept: ".yaml,.yml,.json,.sqlite,text/yaml,application/json",
+                }))
+                (submit_button(ui, Text::HomepageReadButton))
+            }
+        }))
+        (section(ui, "import-users", Text::ImportUsersHeading, None, html! {
+            p { (ui.t(Text::ImportUsersLead)) }
+            (users)
+        }))
+        (section(ui, "import-checks", Text::ImportChecksHeading, None, html! {
+            p { (ui.t(Text::ImportChecksLead)) }
+            a.button.button-secondary href=(crate::web::pages::common::ADMIN_UPTIME_IMPORT) { (ui.t(Text::KumaImportLink)) }
+        }))
+        (super::admin_imports::parts(ui))
+        (section(ui, "import-not-brought", Text::ImportNotBroughtHeading, None, html! {
+            p { (ui.t(Text::ImportNotBrought)) }
+        }))
     };
-    page(ui, Text::HomepageImportTitle, problem.is_some(), main)
+    page(ui, Text::ImportPageTitle, problem.is_some(), main)
 }
 
-/// `GET /admin/dashboards/import`.
-pub async fn show(_who: AdminSession, context: Context) -> Response {
+/// `GET /admin/import`, and the old `GET /admin/dashboards/import`.
+pub async fn show(who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("expired") => Some(Text::HomepageExpired),
         Some("none_kept") => Some(Text::HomepageNoneKept),
         _ => None,
     };
-    upload_page(&Ui::current(), None, message)
+    upload_page(&Ui::current(), &who, &context, None, message).await
 }
 
 pub(super) fn skipped_text(skipped: Skipped) -> Text {
@@ -190,7 +250,8 @@ fn tile_form(item: &Found) -> TileForm {
         kind: TileKind::App,
         title: item.name.clone(),
         address: item.href.clone(),
-        body: String::new(),
+        // Its one-line description (#528): shown under the name.
+        body: item.description.clone(),
         width: 1,
         height: 1,
         // Organizr's limit on who sees a tab, kept.
@@ -200,10 +261,11 @@ fn tile_form(item: &Found) -> TileForm {
     }
 }
 
-/// The note a group becomes, above its apps.
+/// The heading a group becomes, above its apps: the whole row, no card
+/// (#527; its size is the board's, so the width here is not used).
 fn heading_form(group: &str) -> TileForm {
     TileForm {
-        kind: TileKind::Note,
+        kind: TileKind::Heading,
         title: group.to_string(),
         address: String::new(),
         body: String::new(),
@@ -283,6 +345,8 @@ pub(super) struct Sorted<'a> {
     pub headings: Vec<(&'a str, Vec<TileRefused>)>,
     /// Apps going in whose name wasn't looked up in time.
     pub unchecked: Vec<&'a str>,
+    /// Apps the menu can't take as links (their name or address).
+    pub not_menu: Vec<String>,
 }
 
 fn sort_rows<'a>(
@@ -320,7 +384,7 @@ fn sort_rows<'a>(
                     let icon = listing.icons[index]
                         .as_ref()
                         .filter(|_| icons_ticked.contains(&index))
-                        .map(|slug| crate::sidebar::Icon::Selfhst(slug.clone()).word());
+                        .map(|matched| matched.icon().word());
                     sorted.tiles.push(ImportTile {
                         heading,
                         tile,
@@ -338,25 +402,32 @@ fn sort_rows<'a>(
 /// How long matching icons may take, all together. One that isn't in time is
 /// left without, like one that isn't found.
 const ICON_MATCHING: Duration = Duration::from_secs(45);
+/// How many apps' favicons are asked for at the same time.
+const FAVICONS_AT_ONCE: usize = 8;
 
 /// Finds each importable app's icon in the library, by the name its file gave
 /// (or the app's own name), and keeps it the way an admin's pick does, so it
-/// can be shown. Nothing from the file's own addresses is fetched. Returns the
-/// matches and whether downloading is switched off (then nothing is looked for).
+/// can be shown. An app the library has no icon for gets the built-in symbol
+/// its file names (`mdi-…`), or else its own favicon
+/// (#512), asked for on that app's own address only, through the vetted fetch;
+/// the file's other addresses are never fetched. Returns the matches and
+/// whether downloading is switched off (then only built-in symbols are used).
 async fn match_icons(
     who: &AdminSession,
     context: &Context,
     found: &[Found],
-) -> (Vec<Option<String>>, bool) {
-    let mut matched: Vec<Option<String>> = vec![None; found.len()];
+) -> (Vec<Option<Matched>>, bool) {
+    let mut matched: Vec<Option<Matched>> = vec![None; found.len()];
     let Ok(on) = context.state.auth.icon_downloads_on().await else {
         return (matched, false);
     };
     if !on {
+        symbols(who, context, found, &mut matched).await;
         return (matched, true);
     }
     let until = tokio::time::Instant::now() + ICON_MATCHING;
     let mut by_names: HashMap<Vec<String>, Option<String>> = HashMap::new();
+    let mut library: Vec<Option<String>> = vec![None; found.len()];
     for (index, item) in found.iter().enumerate() {
         if item.skipped.is_some() {
             continue;
@@ -366,7 +437,7 @@ async fn match_icons(
             continue;
         }
         if let Some(kept) = by_names.get(&names) {
-            matched[index].clone_from(kept);
+            library[index].clone_from(kept);
             continue;
         }
         let mut kept = None;
@@ -378,13 +449,90 @@ async fn match_icons(
                     break;
                 }
                 Ok(_) => {}
-                Err(_) => return (matched, false),
+                Err(_) => {
+                    symbols(who, context, found, &mut matched).await;
+                    return (matched, false);
+                }
             }
         }
-        matched[index].clone_from(&kept);
+        library[index].clone_from(&kept);
         by_names.insert(names, kept);
     }
+    for (index, slug) in library.into_iter().enumerate() {
+        matched[index] = slug.map(Matched::Library);
+    }
+    symbols(who, context, found, &mut matched).await;
+    favicons(who, context, found, &mut matched, until).await;
     (matched, false)
+}
+
+/// Gives each app still without an icon the built-in symbol its file names,
+/// if it names one. Nothing is downloaded. Each symbol is drawn once.
+async fn symbols(
+    who: &AdminSession,
+    context: &Context,
+    found: &[Found],
+    matched: &mut [Option<Matched>],
+) {
+    let mut kept: HashMap<Symbol, Option<i64>> = HashMap::new();
+    for (index, item) in found.iter().enumerate() {
+        if matched[index].is_some() || item.skipped.is_some() {
+            continue;
+        }
+        let Some(symbol) = Symbol::parse(&item.icon) else {
+            continue;
+        };
+        let id = if let Some(had) = kept.get(&symbol) {
+            *had
+        } else {
+            let icons = &context.state.icons;
+            let drawn = icons.from_symbol(who, symbol.clone(), now()).await;
+            let id = drawn.ok().flatten();
+            kept.insert(symbol, id);
+            id
+        };
+        matched[index] = id.map(Matched::Symbol);
+    }
+}
+
+/// Gives each app still without an icon its own favicon, if it has one.
+/// Several are asked at once; what isn't done by `until` is left without.
+async fn favicons(
+    who: &AdminSession,
+    context: &Context,
+    found: &[Found],
+    matched: &mut [Option<Matched>],
+    until: tokio::time::Instant,
+) {
+    let mut hrefs: Vec<String> = found
+        .iter()
+        .enumerate()
+        .filter(|(index, item)| {
+            matched[*index].is_none() && item.skipped.is_none() && item.href.starts_with("http")
+        })
+        .map(|(_, item)| item.href.clone())
+        .collect();
+    hrefs.sort();
+    hrefs.dedup();
+    let mut kept: HashMap<String, i64> = HashMap::new();
+    for chunk in hrefs.chunks(FAVICONS_AT_ONCE) {
+        let asking = chunk.iter().map(|href| async move {
+            let got = context.state.icons.from_service(who, href, now()).await;
+            (href.clone(), got.ok().and_then(Result::ok))
+        });
+        let Ok(done) = tokio::time::timeout_at(until, futures_util::future::join_all(asking)).await
+        else {
+            break;
+        };
+        kept.extend(done.into_iter().filter_map(|(href, id)| Some((href, id?))));
+    }
+    for (index, item) in found.iter().enumerate() {
+        if matched[index].is_none()
+            && let Some(id) = kept.get(&item.href)
+        {
+            matched[index] = Some(Matched::Favicon(*id));
+        }
+    }
 }
 
 /// `POST /admin/dashboards/import`: reads the file, looks its addresses up
@@ -399,11 +547,13 @@ pub async fn read(who: AdminSession, uploaded: Uploaded) -> Response {
     } = uploaded;
     let found = match (file, too_big) {
         (_, true) => Err(Refused::TooBig),
-        (None, false) => return upload_page(&ui, Some(Text::HomepageNoFile), None),
+        (None, false) => {
+            return upload_page(&ui, &who, &context, Some(Text::HomepageNoFile), None).await;
+        }
         (Some(file), false) if homarr_db::looks_like_sqlite(&file.bytes) => {
             return match super::admin_homarr::read(&who, &context, file.bytes).await {
                 Ok(response) => response,
-                Err(problem) => upload_page(&ui, Some(problem), None),
+                Err(problem) => upload_page(&ui, &who, &context, Some(problem), None).await,
             };
         }
         (Some(file), false) => {
@@ -424,7 +574,7 @@ pub async fn read(who: AdminSession, uploaded: Uploaded) -> Response {
                 Refused::Aliases => Text::HomepageAliases,
                 Refused::TooDeep => Text::HomepageTooDeep,
             };
-            return upload_page(&ui, Some(text), None);
+            return upload_page(&ui, &who, &context, Some(text), None).await;
         }
     };
     let places = found
@@ -455,7 +605,7 @@ pub async fn read(who: AdminSession, uploaded: Uploaded) -> Response {
         dashboards: &dashboards,
         ticked: &offered(&listing),
         icons_ticked: &matched_icons(&listing),
-        chosen: "new",
+        chosen: first_choice(listing.source),
         notice: None,
     };
     review_page(&ui, &review)
@@ -504,7 +654,7 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
         .any(|(_, row)| matches!(row, Row::Offered { .. }));
     let forbidden = rows.iter().any(|(_, row)| *row == Row::Forbidden);
     let main = html! {
-        p { a href=(ADMIN_HOMEPAGE_IMPORT) { (ui.t(Text::HomepageImportTitle)) } }
+        p { a href=(ADMIN_IMPORT) { (ui.t(Text::ImportPageTitle)) } }
         h1 #found-heading { (ui.t(title)) }
         @if let Some((kind, words)) = said {
             (notice(ui, kind, words))
@@ -516,7 +666,8 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
                 div.field {
                     label.label for="dashboard" { (ui.t(Text::HomepageDashboardLabel)) }
                     select.text-input #dashboard name="dashboard" {
-                        option value="new" { (ui.t(new_dashboard)) }
+                        option value=(INTO_MENU) selected[chosen == INTO_MENU] { (ui.t(Text::ImportMenuChoice)) }
+                        option value="new" selected[chosen == "new"] { (ui.t(new_dashboard)) }
                         @for dashboard in dashboards {
                             @let id = dashboard.id.get().to_string();
                             option value=(id) selected[id == chosen] { (dashboard.name) }
@@ -575,13 +726,20 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
                                 td { code { (item.href) } }
                                 td {
                                     @match (&listing.icons[index], row) {
-                                        (Some(slug), Row::Offered { .. }) => {
+                                        (Some(matched), Row::Offered { .. }) => {
                                             @let id = ["icon-", &index.to_string()].concat();
-                                            img.item-icon src=(format!("/icon/selfhst/{slug}")) alt="" width="32" height="32";
+                                            (crate::web::shell::item_icon(&matched.icon()))
                                             input type="checkbox" id=(id) name="icon" value=(index)
                                                 checked[icons_ticked.contains(&index)];
                                             label.visually-hidden for=(id) { (ui.t(Text::HomepageUseIconLabel)) (' ') (item.name) }
-                                            (' ') span.hint { (slug) }
+                                            (' ')
+                                            span.hint {
+                                                @match matched {
+                                                    Matched::Library(slug) => (slug),
+                                                    Matched::Favicon(_) => (ui.t(Text::HomepageFaviconHint)),
+                                                    Matched::Symbol(_) => (item.icon),
+                                                }
+                                            }
                                         }
                                         _ => (item.icon),
                                     }
@@ -610,7 +768,7 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
 }
 
 fn expired() -> Response {
-    redirect(&[ADMIN_HOMEPAGE_IMPORT, "?notice=expired"].concat())
+    redirect(&[ADMIN_IMPORT, "?notice=expired"].concat())
 }
 
 /// The waiting list again, with these ticked and this dashboard chosen.
@@ -709,13 +867,14 @@ pub async fn confirm(who: AdminSession, posted: PostedList) -> Response {
         .collect();
     let chosen = answer(&answers, "dashboard");
     let into = match chosen {
-        "new" => Some(ImportInto::New(
+        INTO_MENU => Some(Target::Menu),
+        "new" => Some(Target::Dashboard(ImportInto::New(
             ui.t(source_texts(listing.source).2).into_owned(),
-        )),
+        ))),
         id => id
             .parse::<i64>()
             .ok()
-            .map(|id| ImportInto::Existing(DashboardId::new(id))),
+            .map(|id| Target::Dashboard(ImportInto::Existing(DashboardId::new(id)))),
     };
     let into = match into {
         Some(into) if !ticked.is_empty() => into,
@@ -746,6 +905,10 @@ pub async fn confirm(who: AdminSession, posted: PostedList) -> Response {
         return expired();
     };
     let mut sorted = sort_rows(&listing, &ticked, &icons_ticked);
+    let into = match into {
+        Target::Menu => return into_menu(&who, &context, &ui, sorted).await,
+        Target::Dashboard(into) => into,
+    };
     let tiles = std::mem::take(&mut sorted.tiles);
     match context
         .dashboards()
@@ -767,6 +930,81 @@ pub async fn confirm(who: AdminSession, posted: PostedList) -> Response {
     }
 }
 
+/// Where Confirm adds the ticked apps.
+enum Target {
+    Menu,
+    Dashboard(ImportInto),
+}
+
+/// A label the menu takes for an app's name: no invisible or control
+/// characters, at most [`crate::sidebar::LABEL_MAX`] long. `None` if nothing
+/// is left.
+fn menu_label(name: &str) -> Option<String> {
+    let clean: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !crate::announcements::is_invisible(*c))
+        .collect();
+    let label = crate::sidebar::shortened(&clean);
+    crate::sidebar::label_ok(&label).then_some(label)
+}
+
+/// The menu's links for the sorted apps, in order. An app the menu can't
+/// take (no usable name, or not an `http` or `https` address) moves to the
+/// not-added list. Headings are a dashboard's; the menu keeps the order only.
+fn menu_links(sorted: &mut Sorted<'_>) -> Vec<NewLink> {
+    let tiles = std::mem::take(&mut sorted.tiles);
+    sorted.headings.clear();
+    let mut links = Vec::with_capacity(tiles.len());
+    for ImportTile { tile, icon, .. } in tiles {
+        let form = tile.form();
+        let label = menu_label(&form.title);
+        match label.filter(|_| crate::sidebar::link_ok(form.address.trim())) {
+            Some(label) => links.push(NewLink {
+                label,
+                url: form.address.clone(),
+                // "Whoever sees the dashboard" means anyone signed in here:
+                // a visitor sees no menu.
+                access: match &form.access {
+                    TileAccess::Same => Access::SignedIn,
+                    TileAccess::Narrower(access) => access.clone(),
+                },
+                icon,
+            }),
+            None => sorted.not_menu.push(form.title.clone()),
+        }
+    }
+    links
+}
+
+/// Confirm's save into the menu: every link or none.
+async fn into_menu(
+    who: &AdminSession,
+    context: &Context,
+    ui: &Ui,
+    mut sorted: Sorted<'_>,
+) -> Response {
+    let links = menu_links(&mut sorted);
+    if links.is_empty() {
+        return done::menu_result(ui, 0, &sorted);
+    }
+    match Sidebar::new(context.state.db.clone())
+        .in_site(Ui::chosen_site())
+        .add_links(who, links)
+        .await
+    {
+        Ok(Ok(made)) => done::menu_result(ui, made.len(), &sorted),
+        Ok(Err(crate::sidebar::Refused::TooManyLinks)) => done::menu_full(ui),
+        Ok(Err(refused)) => {
+            crate::web::log_problem(&format!("{refused:?}"));
+            done::failed(ui)
+        }
+        Err(error) => {
+            crate::web::log_problem(&error);
+            done::failed(ui)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -781,6 +1019,7 @@ mod tests {
             icon: String::new(),
             skipped: None,
             access: TileAccess::Same,
+            description: String::new(),
         }
     }
 
@@ -842,6 +1081,74 @@ mod tests {
         assert_eq!(sorted.unchecked, ["nas"]);
         assert_eq!(sorted.not_added, [("cloud", NotAdded::Forbidden)]);
     }
+    #[test]
+    fn a_menu_label_drops_hidden_characters_and_is_shortened() {
+        assert_eq!(menu_label("jelly\u{200b}fin"), Some("jellyfin".to_string()));
+        let long = menu_label("averyveryverylongorganizrtabname").unwrap();
+        assert_eq!(long.chars().count(), crate::sidebar::LABEL_MAX);
+        assert!(long.ends_with('\u{2026}'));
+        assert_eq!(menu_label("\u{200b}\u{7}"), None);
+    }
+
+    #[test]
+    fn organizr_starts_on_the_menu_and_the_others_on_a_dashboard() {
+        assert_eq!(first_choice(Source::Organizr), INTO_MENU);
+        assert_eq!(first_choice(Source::Homepage), "new");
+        assert_eq!(first_choice(Source::Homarr), "new");
+    }
+
+    #[tokio::test]
+    async fn menu_links_keep_order_and_access_and_drop_headings() {
+        let mut admins = found("media", "plex", "http://plex.lan:32400");
+        admins.access = TileAccess::Narrower(Access::Admins);
+        let found = vec![
+            found("media", "jellyfin", "http://jellyfin.lan:8096"),
+            admins,
+            found("tools", "\u{200b}", "http://wiki.lan"),
+        ];
+        let places = found
+            .iter()
+            .flat_map(|item| places_to_look_up(&tile_form(item)))
+            .collect();
+        let listing = Listing {
+            source: Source::Organizr,
+            looked: look_up_all_unanswered(places).await,
+            icons: vec![Some(Matched::Library("jellyfin".into())), None, None],
+            icons_off: false,
+            found,
+        };
+        let mut sorted = sort_rows(&listing, &BTreeSet::from([0, 1, 2]), &BTreeSet::from([0]));
+        let links = menu_links(&mut sorted);
+        let got: Vec<(&str, &str, &Access, Option<&str>)> = links
+            .iter()
+            .map(|link| {
+                (
+                    link.label.as_str(),
+                    link.url.as_str(),
+                    &link.access,
+                    link.icon.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "jellyfin",
+                    "http://jellyfin.lan:8096",
+                    &Access::SignedIn,
+                    Some("selfhst:jellyfin")
+                ),
+                ("plex", "http://plex.lan:32400", &Access::Admins, None),
+            ]
+        );
+        // A name of only hidden characters: refused by the tile checks or by
+        // the menu, either way listed as not added.
+        assert_eq!(sorted.not_menu.len() + sorted.not_added.len(), 1);
+        assert!(sorted.headings.is_empty());
+        assert!(sorted.tiles.is_empty());
+    }
+
     #[tokio::test]
     async fn a_matched_icon_goes_with_its_app_only_while_its_box_is_ticked() {
         let found = vec![
@@ -856,7 +1163,11 @@ mod tests {
         let listing = Listing {
             source: Source::Homepage,
             looked: look_up_all_unanswered(places).await,
-            icons: vec![Some("sonarr".into()), Some("radarr".into()), None],
+            icons: vec![
+                Some(Matched::Library("sonarr".into())),
+                Some(Matched::Library("radarr".into())),
+                None,
+            ],
             icons_off: false,
             found,
         };
@@ -866,5 +1177,29 @@ mod tests {
         let icons: Vec<Option<String>> =
             sorted.tiles.iter().map(|tile| tile.icon.clone()).collect();
         assert_eq!(icons, [Some("selfhst:sonarr".to_string()), None, None]);
+    }
+
+    #[tokio::test]
+    async fn an_apps_own_favicon_goes_in_as_an_upload_when_ticked() {
+        let found = vec![found("media", "sonarr", "http://nas.lan")];
+        let places = found
+            .iter()
+            .flat_map(|item| places_to_look_up(&tile_form(item)))
+            .collect();
+        let listing = Listing {
+            source: Source::Homepage,
+            looked: look_up_all_unanswered(places).await,
+            icons: vec![Some(Matched::Favicon(7))],
+            icons_off: false,
+            found,
+        };
+        let all = BTreeSet::from([0]);
+        assert_eq!(matched_icons(&listing), all);
+        let ticked = sort_rows(&listing, &all, &all);
+        assert_eq!(ticked.tiles[0].icon.as_deref(), Some("upload:7"));
+        let unticked = sort_rows(&listing, &all, &BTreeSet::new());
+        assert_eq!(unticked.tiles[0].icon, None);
+        assert_eq!(Matched::Favicon(7).icon().word(), "upload:7");
+        assert_eq!(Matched::Symbol(8).icon().word(), "upload:8");
     }
 }

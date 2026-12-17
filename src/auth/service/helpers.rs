@@ -21,25 +21,43 @@ pub(super) fn decoy_hash() -> Option<&'static str> {
 pub fn new_account_problems(
     username: &str,
     password: &str,
+    spaces: SpacesAllowed,
 ) -> (Option<UsernameRefused>, Option<PasswordRefused>) {
     let username = username.trim();
     (
-        check_username(username).err(),
+        check_username(username, spaces).err(),
         password::check_new_password(username, password).err(),
     )
 }
 
-pub(in crate::auth) fn check_username(username: &str) -> Result<(), UsernameRefused> {
+pub(in crate::auth) fn check_username(
+    username: &str,
+    spaces: SpacesAllowed,
+) -> Result<(), UsernameRefused> {
     if username.is_empty() {
         return Err(UsernameRefused::Empty);
     }
     if username.chars().count() > MAX_USERNAME_CHARS {
         return Err(UsernameRefused::TooLong);
     }
+    // Only the ordinary space (U+0020) can ever be allowed: a no-break or
+    // ideographic space, or a tab, would make a second "John Smith".
     if username.chars().any(|character| {
-        character.is_whitespace() || character.is_control() || is_invisible(character)
+        (character != ' ' && character.is_whitespace())
+            || character.is_control()
+            || is_invisible(character)
     }) {
         return Err(UsernameRefused::BadCharacters);
+    }
+    if username.contains(' ') {
+        if spaces == SpacesAllowed::No {
+            return Err(UsernameRefused::SpacesNotAllowed);
+        }
+        // Pages show a run of spaces as one, so "John  Smith" and
+        // "John Smith " would pass for "John Smith".
+        if username.starts_with(' ') || username.ends_with(' ') || username.contains("  ") {
+            return Err(UsernameRefused::BadCharacters);
+        }
     }
     // Letters from one writing system (#17): "Sаm" with a Cyrillic "а"
     // would pass for "Sam". Japanese mixing its own scripts is one system.
@@ -92,7 +110,11 @@ pub(in crate::auth) fn look_alike_key(username: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     // Invisible characters are left out first, so a name stored before they
     // were refused still counts as taken by its look-alike (#390).
-    let visible: String = username.chars().filter(|c| !is_invisible(*c)).collect();
+    // Spaces go too, so "John Smith" and "JohnSmith" count as the same name.
+    let visible: String = username
+        .chars()
+        .filter(|c| !is_invisible(*c) && *c != ' ')
+        .collect();
     let folded: String = visible.nfkc().collect::<String>().to_lowercase();
     unicode_security::skeleton(&folded).collect()
 }
@@ -104,8 +126,34 @@ pub(in crate::auth) fn name_subject(key: &str) -> String {
     format!("name:{short}")
 }
 
+/// The form a typed name is looked up by. Ends are trimmed and any run of
+/// whitespace becomes one space, so "John Smith " and "john  smith" find
+/// "John Smith" (no stored name has doubled or end spaces).
 pub(in crate::auth) fn username_key(username: &str) -> String {
-    username.to_lowercase()
+    tidy_spaces_any(username).to_lowercase()
+}
+
+/// `name` with its ends trimmed and every run of whitespace made one
+/// ordinary space.
+fn tidy_spaces_any(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A username's space-free form, for places a space would break: a made-up
+/// email address and logins in apps that don't take spaces ("John Smith"
+/// becomes "John_Smith").
+pub fn login_form(username: &str) -> String {
+    username.replace(' ', "_")
+}
+
+/// A service's name with ordinary spaces tidied: ends trimmed and runs of
+/// U+0020 made one. Other space characters are left for
+/// [`check_username`] to refuse.
+pub(in crate::auth) fn tidy_spaces(name: &str) -> String {
+    name.split(' ')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(in crate::auth) fn role_text(role: Role) -> &'static str {
@@ -780,7 +828,7 @@ pub(super) fn confirm_set_up(
 /// `confirmed` says which kind of set-up to check against: a finished one
 /// (logging in; recovery codes count too) or one waiting for its first code.
 /// A used code is marked used before the proof is handed back.
-pub(super) fn check_code(
+pub(in crate::auth) fn check_code(
     db: &Connection,
     key: &SecretKey,
     account: AccountId,
@@ -845,5 +893,69 @@ mod tests {
         assert_eq!(look_alike_key("S\u{2060}a\u{FE0F}m"), look_alike_key("sam"));
         assert!(is_invisible('\u{202E}') && is_invisible('\u{00AD}'));
         assert!(!is_invisible('a') && !is_invisible('\u{0308}') && !is_invisible('日'));
+    }
+
+    #[test]
+    fn spaces_only_with_jellyfin_one_at_a_time_between_words() {
+        use SpacesAllowed::{No, SingleBetweenWords as Yes};
+        assert_eq!(check_username("John Smith", Yes), Ok(()));
+        assert_eq!(
+            check_username("John Smith", No),
+            Err(UsernameRefused::SpacesNotAllowed)
+        );
+        for bad in [" John Smith", "John Smith ", "John  Smith"] {
+            assert_eq!(
+                check_username(bad, Yes),
+                Err(UsernameRefused::BadCharacters),
+                "{bad:?}"
+            );
+        }
+        // Other space characters would make a second "John Smith".
+        for bad in ["John\u{00A0}Smith", "John\u{3000}Smith", "John\tSmith"] {
+            for spaces in [Yes, No] {
+                assert_eq!(
+                    check_username(bad, spaces),
+                    Err(UsernameRefused::BadCharacters),
+                    "{bad:?}"
+                );
+            }
+        }
+        assert_eq!(check_username("Jos\u{e9} Garc\u{ed}a", Yes), Ok(()));
+        assert_eq!(
+            check_username("\u{5c71}\u{7530} \u{592a}\u{90ce}", Yes),
+            Ok(())
+        );
+        let long = format!("{} {}", "a".repeat(31), "b".repeat(32));
+        assert_eq!(long.chars().count(), 64);
+        assert_eq!(check_username(&long, Yes), Ok(()));
+        assert_eq!(
+            check_username(&format!("{long}c"), Yes),
+            Err(UsernameRefused::TooLong)
+        );
+        assert_eq!(check_username("Robin", No), Ok(()));
+    }
+
+    #[test]
+    fn a_space_never_makes_a_new_name() {
+        assert_eq!(look_alike_key("John Smith"), look_alike_key("JohnSmith"));
+        assert_eq!(look_alike_key("john smith"), look_alike_key("JOHNSMITH"));
+    }
+
+    #[test]
+    fn typed_spacing_finds_the_name() {
+        let stored = username_key("John Smith");
+        for typed in ["John Smith ", " john  smith", "JOHN SMITH", "John\tSmith"] {
+            assert_eq!(username_key(typed), stored, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn service_names_are_tidied_and_logins_lose_spaces() {
+        assert_eq!(tidy_spaces("  John   Smith "), "John Smith");
+        assert_eq!(tidy_spaces("John Smith"), "John Smith");
+        // Other space characters stay, for the check to refuse.
+        assert_eq!(tidy_spaces("John\u{00A0}Smith"), "John\u{00A0}Smith");
+        assert_eq!(login_form("John Smith"), "John_Smith");
+        assert_eq!(login_form("Robin"), "Robin");
     }
 }

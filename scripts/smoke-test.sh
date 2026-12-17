@@ -105,6 +105,11 @@ if [ -n "$expected" ] && [ "$version" != "bottleship $expected" ]; then
 fi
 echo "   $version"
 
+# Step 1 too: the setup script it prints is the one here (#513).
+"$engine" run --rm $pids "$image" setup-script \
+    | cmp -s - "$(dirname "$0")/bottleship-setup.sh" \
+    || fail "setup-script doesn't print scripts/bottleship-setup.sh"
+
 step=2
 echo "2. It starts read-only and answers"
 start

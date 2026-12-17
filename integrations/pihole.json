@@ -3,6 +3,12 @@
   "key": "pihole",
   "name": "Pi-hole",
   "version": "1.1.0",
+  "find": {
+    "images": [
+      "pihole/pihole",
+      "ghcr.io/pi-hole/pihole"
+    ]
+  },
   "needs_key": false,
   "sign_in": {
     "style": "login",

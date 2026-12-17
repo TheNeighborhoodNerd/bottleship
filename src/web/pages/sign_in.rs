@@ -18,6 +18,7 @@ use maud::{Markup, html};
 
 use crate::access::Viewer;
 use crate::auth::{CodeOutcome, JellyfinLogin, LoggedIn, LoginOutcome, SetUpConfirm, SetUpStart};
+use crate::privacy::places::Way;
 use crate::web::log_problem;
 use crate::web::pages::common::{
     FORGOT, HOME, JOIN, SETUP, SIGN_IN, SIGN_IN_CODE, SIGN_IN_JELLYFIN, SIGN_IN_PLEX,
@@ -53,6 +54,7 @@ pub async fn show(context: Context) -> Response {
         Some("signed_out_everywhere") => Some((NoticeKind::Done, Text::SignedOutEverywhereNotice)),
         Some("expired") => Some((NoticeKind::Important, Text::SignInExpired)),
         Some("use_passkey") => Some((NoticeKind::Important, Text::UsePasskeyNotice)),
+        Some("jellyfin_off") => Some((NoticeKind::Important, Text::JellyfinOffNotice)),
         Some("plex_expired") => Some((NoticeKind::Important, Text::PlexExpiredNotice)),
         Some("provider_expired") => Some((NoticeKind::Important, Text::ProviderExpiredNotice)),
         Some("password_reset") => Some((NoticeKind::Done, Text::PasswordResetDoneNotice)),
@@ -100,7 +102,7 @@ pub async fn submit(posted: Posted) -> Response {
     };
     match outcome {
         Err(error) => server_error(error),
-        Ok(LoginOutcome::LoggedIn(done)) => signed_in(&context, &done, &next).await,
+        Ok(LoginOutcome::LoggedIn(done)) => signed_in(&context, &done, &next, Way::Password).await,
         Ok(LoginOutcome::CodeNeeded { pending }) => code_form(&ui, &pending, &next, None),
         Ok(LoginOutcome::SetUpNeeded { pending }) => {
             set_up_at_login(&context, &pending, None, &next).await
@@ -180,9 +182,9 @@ pub async fn submit_jellyfin(posted: Posted) -> Response {
     };
     let text = match outcome {
         Err(error) => return server_error(error),
-        Ok(JellyfinLogin::NotConnected) => return redirect(SIGN_IN),
+        Ok(JellyfinLogin::NotConnected) => return redirect("/login?notice=jellyfin_off"),
         Ok(JellyfinLogin::Login(LoginOutcome::LoggedIn(done))) => {
-            return signed_in(&context, &done, &next).await;
+            return signed_in(&context, &done, &next, Way::Jellyfin).await;
         }
         Ok(JellyfinLogin::Login(LoginOutcome::CodeNeeded { pending })) => {
             return code_form(&ui, &pending, &next, None);
@@ -240,7 +242,7 @@ pub async fn submit_code(posted: Posted) -> Response {
         .await;
     match outcome {
         Err(error) => server_error(error),
-        Ok(CodeOutcome::LoggedIn(done)) => signed_in(&context, &done, &next).await,
+        Ok(CodeOutcome::LoggedIn(done)) => signed_in(&context, &done, &next, Way::Password).await,
         Ok(CodeOutcome::WrongCode) => code_form(&ui, pending, &next, Some(Text::WrongCode)),
         Ok(CodeOutcome::TooManyTries { wait_seconds }) => with_status(
             StatusCode::TOO_MANY_REQUESTS,
@@ -293,9 +295,16 @@ pub async fn submit_set_up(posted: Posted) -> Response {
         Ok(SetUpConfirm::Done {
             result,
             recovery_codes,
-        }) => match start_session(&context.state, &result, context.token.as_ref()).await {
+        }) => match start_session(&context, &result, context.token.as_ref(), Way::Password).await {
             // Signed in, and shown the recovery codes before anything else.
-            Ok(cookie) => with_cookie(recovery_page(&recovery_codes, &next), &cookie),
+            Ok(cookie) => {
+                let onward = if next.is_empty() {
+                    super::start_page::landing(&context, &result.session).await
+                } else {
+                    next.clone()
+                };
+                with_cookie(recovery_page(&recovery_codes, &onward), &cookie)
+            }
             Err(error) => server_error(error),
         },
         Ok(SetUpConfirm::WrongCode) => {
@@ -312,10 +321,21 @@ pub async fn submit_set_up(posted: Posted) -> Response {
 /// The sign-in is complete: set the cookie and go on, back to the page the
 /// visitor was trying to open if there was one (`next`, already checked to
 /// be a page on Bottleship itself).
-pub(super) async fn signed_in(context: &Context, done: &LoggedIn, next: &str) -> Response {
-    let to = if next.is_empty() { HOME } else { next };
-    match start_session(&context.state, done, context.token.as_ref()).await {
-        Ok(cookie) => with_cookie(redirect(to), &cookie),
+pub(super) async fn signed_in(
+    context: &Context,
+    done: &LoggedIn,
+    next: &str,
+    way: crate::privacy::places::Way,
+) -> Response {
+    // No `next` address: the person's start page, else Home. A `next`
+    // address (checked to be a page here) always wins.
+    let to = if next.is_empty() {
+        super::start_page::landing(context, &done.session).await
+    } else {
+        next.to_string()
+    };
+    match start_session(context, done, context.token.as_ref(), way).await {
+        Ok(cookie) => with_cookie(redirect(&to), &cookie),
         Err(error) => server_error(error),
     }
 }
@@ -509,7 +529,9 @@ pub(super) async fn form_main(
                 hint: None,
                 value: username,
                 problem: problem_for(problems, "username"),
-                autocomplete: "username",
+                // "webauthn" lets the browser offer its passkeys here
+                // (passkey autofill) once the script has started that.
+                autocomplete: if passkeys_here { crate::web::passkeys::USERNAME_OR_PASSKEY } else { "username" },
                 input: InputKind::Username,
             }))
             (text_field(ui, &TextField {

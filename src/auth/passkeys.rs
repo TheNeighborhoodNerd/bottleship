@@ -22,8 +22,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use webauthn_rs::prelude::{
-    Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, RequestChallengeResponse, Url, Uuid, Webauthn, WebauthnBuilder,
+    AuthenticationResult, DiscoverableAuthentication, Passkey, PasskeyAuthentication,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
+    RequestChallengeResponse, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
 use super::activity::{self, Event, Record};
@@ -32,7 +33,9 @@ use super::service::{
     LoginOutcome, account_by_id, account_by_key, address_wait, read_exposure, store_session,
     username_key,
 };
-use super::{Account, AccountId, Auth, AuthError, Exposure, PasskeyAccepted, UserSession, limits};
+use super::{
+    Account, AccountId, Auth, AuthError, CodeProof, Exposure, PasskeyAccepted, UserSession, limits,
+};
 
 /// The most passkeys one account may have.
 pub const MAX_PASSKEYS: usize = 10;
@@ -65,6 +68,8 @@ pub enum Started {
     NotOnline,
     /// Adding: the password was wrong, or the account must sign in again.
     NotProved(super::Proof),
+    /// Adding: the account has two-factor codes, and this wasn't one (#514).
+    WrongCode,
     /// Adding: no name, or already the most passkeys.
     NameMissing,
     Full,
@@ -123,6 +128,10 @@ fn webauthn(domain: &str) -> Option<Webauthn> {
         .build()
         .ok()
 }
+
+/// The most passkey-autofill ceremonies open at once from one address (the
+/// pages open in one household), kept apart from the typed-name ones.
+const AUTOFILL_PER_ADDRESS: i64 = 10;
 
 /// The most sign-in ceremonies open at once from one address, and in all.
 const OPEN_PER_ADDRESS: i64 = 20;
@@ -332,6 +341,24 @@ fn decoy_options(
     serde_json::from_value(options).map_err(|_| AuthError::Random)
 }
 
+/// Registration options as sent: asking the passkey to be stored on the
+/// device or account it lives on ("discoverable"), so the browser can offer
+/// it on the username field (passkey autofill) without a name typed first.
+/// Phones and computers do this anyway; a hardware key may keep it on the key
+/// itself. Passkeys made without this still sign in with a typed name.
+fn discoverable_preferred(
+    options: &webauthn_rs::prelude::CreationChallengeResponse,
+) -> Result<String, AuthError> {
+    let mut value = serde_json::to_value(options).map_err(|_| AuthError::Random)?;
+    if let Some(selection) = value
+        .pointer_mut("/publicKey/authenticatorSelection")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        selection.insert("residentKey".to_string(), "preferred".into());
+    }
+    Ok(value.to_string())
+}
+
 /// Sign-in options as sent: without the transport hints (made-up options
 /// can't have real ones, so real ones go without too).
 fn without_transports(options: &RequestChallengeResponse) -> Result<String, AuthError> {
@@ -424,7 +451,7 @@ impl Auth {
         who: &UserSession,
         session_token: &str,
         name: &str,
-        typed_password: &str,
+        (typed_password, typed_code): (&str, &str),
         from: IpAddr,
         now: i64,
     ) -> Result<Started, AuthError> {
@@ -439,6 +466,31 @@ impl Auth {
             return Ok(Started::NotProved(proof));
         }
         let account = who.account_id();
+        // A new passkey passes every later check, so an account with a
+        // second step proves that too (#514): a code, or with passkeys only,
+        // a sign-in with one in the last 10 minutes.
+        if self.has_codes(account).await? {
+            match self
+                .confirm_with_code(account, typed_code, from, now)
+                .await?
+            {
+                CodeProof::Proved => {}
+                CodeProof::WrongCode => return Ok(Started::WrongCode),
+                CodeProof::TooManyTries { wait_seconds } => {
+                    return Ok(Started::TooManyTries { wait_seconds });
+                }
+            }
+        } else if self
+            .passkeys_of(account)
+            .await?
+            .iter()
+            .any(|passkey| passkey.here)
+            && !self
+                .passkey_sign_in_lately(account, session_token, now)
+                .await?
+        {
+            return Ok(Started::NotProved(super::Proof::SignInAgain));
+        }
         self.run(move |db, _| {
             let Some(domain) = online_domain(db)? else {
                 return Ok(Started::NotOnline);
@@ -493,7 +545,7 @@ impl Auth {
                 (None, ""),
                 now,
             )?;
-            let options = serde_json::to_string(&options).map_err(|_| AuthError::Random)?;
+            let options = discoverable_preferred(&options)?;
             Ok(Started::Options { ceremony, options })
         })
         .await
@@ -790,6 +842,36 @@ impl Auth {
         .await
     }
 
+    /// Starts passkey autofill: the browser offers the passkeys it holds for
+    /// this site on the username field, and one choice signs in. The options
+    /// name nobody, so nothing here says whether a name exists. An address
+    /// keeps its newest few such ceremonies open (people sharing it each have
+    /// a page), older ones go, so reloading never uses up its room.
+    pub async fn passkey_sign_in_any_start(
+        &self,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<Started, AuthError> {
+        self.run(move |db, _| start_any(db, from, now)).await
+    }
+
+    /// Finishes passkey autofill: the passkey the browser chose says whose
+    /// it is (the WebAuthn user handle made when it was added), and is then
+    /// checked as one of that account's, exactly as for a typed name. Every
+    /// way it can go wrong has the one answer; wrong ones count against the
+    /// address.
+    pub async fn passkey_sign_in_any_finish(
+        &self,
+        ceremony: &str,
+        answer: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<LoginOutcome, AuthError> {
+        let (ceremony, answer) = (ceremony.to_string(), answer.to_string());
+        self.run(move |db, _| finish_any(db, &ceremony, &answer, from, now))
+            .await
+    }
+
     /// Starts confirming it's you with a passkey (before a major admin
     /// change).
     pub async fn passkey_confirm_start(
@@ -897,6 +979,185 @@ fn finish_after_passkey(
     Ok(LoginOutcome::LoggedIn(store_session(
         db, done, open, from, now,
     )?))
+}
+
+/// [`Auth::passkey_sign_in_any_start`], on a connection.
+fn start_any(db: &Connection, from: IpAddr, now: i64) -> Result<Started, AuthError> {
+    if let Some(wait_seconds) = super::service::address_wait(db, from, now)? {
+        return Ok(Started::TooManyTries { wait_seconds });
+    }
+    let Some(domain) = online_domain(db)? else {
+        return Ok(Started::NotOnline);
+    };
+    let address = limits::counted_address(from);
+    // Several people can share one address (a house, one NAT), each with the
+    // page open: the newest few stay, only older ones go. Never more than
+    // this many, so reloading can't use up the address's room for typed-name
+    // sign-ins. (The made-up ones for unknown names have no state; these have.)
+    db.execute(
+        "DELETE FROM passkey_ceremonies WHERE rowid IN (
+            SELECT rowid FROM passkey_ceremonies
+             WHERE kind = 'sign_in' AND account_id IS NULL AND state != ''
+               AND from_address = ?1 AND expires_at > ?2
+             ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET ?3)",
+        (&address, now, AUTOFILL_PER_ADDRESS - 1),
+    )?;
+    if !room_for_ceremony(db, &address, now)? {
+        return Ok(Started::TooManyTries { wait_seconds: 60 });
+    }
+    let Some(webauthn) = webauthn(&domain) else {
+        return Ok(Started::NotOnline);
+    };
+    let Ok((options, state)) = webauthn.start_discoverable_authentication() else {
+        return Ok(Started::NotOnline);
+    };
+    let state = serde_json::to_string(&state).map_err(|_| AuthError::Random)?;
+    let ceremony = store_ceremony(
+        db,
+        "sign_in",
+        None,
+        None,
+        &state,
+        &domain,
+        (None, &address),
+        now,
+    )?;
+    let options = without_transports(&options)?;
+    Ok(Started::Options { ceremony, options })
+}
+
+/// [`Auth::passkey_sign_in_any_finish`], on a connection.
+fn finish_any(
+    db: &Connection,
+    ceremony: &str,
+    answer: &str,
+    from: IpAddr,
+    now: i64,
+) -> Result<LoginOutcome, AuthError> {
+    if let Some(wait_seconds) = super::service::address_wait(db, from, now)? {
+        return Ok(LoginOutcome::TooManyTries { wait_seconds });
+    }
+    let address = limits::address_subject(from);
+    // As in `passkey_sign_in_finish`: a ceremony that is gone is
+    // nobody's wrong try.
+    let Some(ceremony) = take_ceremony(db, ceremony, "sign_in", now)? else {
+        return Ok(LoginOutcome::WrongUsernameOrPassword);
+    };
+    // Only one started for autofill: it names nobody, and holds a
+    // state of its own kind.
+    let proved = if ceremony.account.is_some() {
+        Err((None, None))
+    } else {
+        check_discoverable(db, &ceremony, answer, now)?
+    };
+    let account = match proved {
+        Ok(account) => account,
+        Err((account, why)) => {
+            return sign_in_refused(db, &address, account, why.as_deref(), from, now);
+        }
+    };
+    let Some(found) = account_by_id(db, account)? else {
+        return Ok(LoginOutcome::WrongUsernameOrPassword);
+    };
+    finish_after_passkey(db, found, from, now)
+}
+
+/// One wrong sign-in with a passkey: counted against the address (never the
+/// account: passkeys skip the per-account limit, #498) and written to the
+/// activity log. The answer is always the same.
+fn sign_in_refused(
+    db: &Connection,
+    address: &str,
+    account: Option<AccountId>,
+    why: Option<&str>,
+    from: IpAddr,
+    now: i64,
+) -> Result<LoginOutcome, AuthError> {
+    limits::record_aimed_failure(db, address, account.map(AccountId::get), now)?;
+    let record = match (account, why) {
+        (Some(account), Some(why)) => {
+            Record::new(Event::PasskeyRefused, Some(account), Some(from)).subject(why)
+        }
+        _ => Record::new(Event::SignInFailedUnknownName, None, Some(from)),
+    };
+    activity::record(db, now, record)?;
+    Ok(LoginOutcome::WrongUsernameOrPassword)
+}
+
+/// What a passkey's use changed: the counter and flags, and when.
+fn save_used(
+    db: &Connection,
+    id: i64,
+    mut passkey: Passkey,
+    result: &AuthenticationResult,
+    now: i64,
+) -> Result<(), AuthError> {
+    passkey.update_credential(result);
+    let credential = serde_json::to_string(&passkey).map_err(|_| AuthError::Random)?;
+    db.execute(
+        "UPDATE passkeys SET credential = ?1, last_used_at = ?2 WHERE id = ?3",
+        (&credential, now, id),
+    )?;
+    Ok(())
+}
+
+/// A wrong try: the account it was aimed at, when known, and the words for
+/// the activity log.
+type Refused = (Option<AccountId>, Option<String>);
+
+/// Checks the answer of a passkey autofill ceremony: the domain is still
+/// Bottleship's, the passkey names its account by the user handle, it is one
+/// of that account's, and the signature and challenge check out (user
+/// verification required). Its counter is saved. `Err` has the account, when
+/// known, and the words for the activity log.
+fn check_discoverable(
+    db: &Connection,
+    ceremony: &Ceremony,
+    answer: &str,
+    now: i64,
+) -> Result<Result<AccountId, Refused>, AuthError> {
+    let nobody = |why: &str| Ok(Err((None, Some(why.to_string()))));
+    if online_domain(db)?.as_deref() != Some(ceremony.domain.as_str()) {
+        return nobody("Bottleship's address changed");
+    }
+    let Ok(state) = serde_json::from_str::<DiscoverableAuthentication>(&ceremony.state) else {
+        return nobody("the sign-in had expired");
+    };
+    let Ok(answer) = serde_json::from_str::<PublicKeyCredential>(answer) else {
+        return nobody("the browser's answer couldn't be read");
+    };
+    let Some(webauthn) = webauthn(&ceremony.domain) else {
+        return nobody("Bottleship's address isn't usable");
+    };
+    let Ok((handle, credential_id)) = webauthn.identify_discoverable_authentication(&answer) else {
+        return nobody("the passkey names nobody");
+    };
+    let key = secrets::hex(credential_id);
+    let account: Option<i64> = db
+        .query_row(
+            "SELECT account_id FROM passkeys WHERE user_handle = ?1 AND domain = ?2 LIMIT 1",
+            (handle.to_string(), &ceremony.domain),
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(account) = account.map(AccountId::new) else {
+        return nobody("that passkey isn't any account's");
+    };
+    let stored = passkeys_for(db, account, &ceremony.domain)?
+        .into_iter()
+        .find(|(_, passkey)| credential_key(passkey) == key);
+    let Some((id, passkey)) = stored else {
+        return Ok(Err((
+            Some(account),
+            Some("that passkey isn't this account's".to_string()),
+        )));
+    };
+    let result = match webauthn.finish_discoverable_authentication_v2(&answer, state, &passkey) {
+        Ok(result) => result,
+        Err(error) => return Ok(Err((Some(account), Some(why_refused(&error))))),
+    };
+    save_used(db, id, passkey, &result, now)?;
+    Ok(Ok(account))
 }
 
 fn check_passkey(
@@ -1341,5 +1602,198 @@ mod tests {
             creation["publicKey"]["authenticatorSelection"]["userVerification"],
             "required"
         );
+    }
+
+    #[test]
+    fn new_passkeys_are_asked_to_be_discoverable() {
+        let webauthn = webauthn("example.test").unwrap();
+        let (creation, _) = webauthn
+            .start_passkey_registration(Uuid::nil(), "alice", "alice", None)
+            .unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_str(&discoverable_preferred(&creation).unwrap()).unwrap();
+        let selection = &sent["publicKey"]["authenticatorSelection"];
+        assert_eq!(selection["residentKey"], "preferred");
+        // The rest is as the library made it.
+        assert_eq!(selection["userVerification"], "required");
+        assert_eq!(sent["publicKey"]["rp"]["id"], "example.test");
+    }
+
+    /// The ceremony token and options of a start, if it gave options.
+    fn options_of(started: Started) -> Option<(String, String)> {
+        match started {
+            Started::Options { ceremony, options } => Some((ceremony, options)),
+            _ => None,
+        }
+    }
+
+    fn ceremonies_for_autofill(db: &Connection, address: &str) -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM passkey_ceremonies
+              WHERE kind = 'sign_in' AND account_id IS NULL AND state != '' AND from_address = ?1",
+            [address],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn autofill_options_name_nobody_and_old_pages_make_room_for_new_ones() {
+        let db = db();
+        let from: IpAddr = "203.0.113.9".parse().unwrap();
+        // Not online: no passkeys, and nothing is kept.
+        assert_eq!(start_any(&db, from, 100).unwrap(), Started::NotOnline);
+        go_online(&db, "example.test");
+        let (first, options) = options_of(start_any(&db, from, 100).unwrap()).unwrap();
+        let options: serde_json::Value = serde_json::from_str(&options).unwrap();
+        // Nobody is named: no list of passkeys to choose from.
+        let allowed = &options["publicKey"]["allowCredentials"];
+        assert!(
+            allowed.is_null() || allowed.as_array().is_some_and(Vec::is_empty),
+            "{allowed}"
+        );
+        assert_eq!(options["publicKey"]["rpId"], "example.test");
+        assert_eq!(options["publicKey"]["userVerification"], "required");
+        assert!(options["publicKey"]["challenge"].is_string());
+        // A second person at the same address opens the page: the first
+        // page's ceremony is still there, and still its own.
+        let (second, _) = options_of(start_any(&db, from, 101).unwrap()).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(ceremonies_for_autofill(&db, "203.0.113.9"), 2);
+        assert!(
+            take_ceremony(&db, &first, "sign_in", 102)
+                .unwrap()
+                .is_some()
+        );
+        // Reloading many times keeps only the newest few, so the address's
+        // room for typed-name sign-ins is never used up.
+        for _ in 0..(OPEN_PER_ADDRESS * 5) {
+            assert!(matches!(
+                start_any(&db, from, 103).unwrap(),
+                Started::Options { .. }
+            ));
+        }
+        assert_eq!(
+            ceremonies_for_autofill(&db, "203.0.113.9"),
+            AUTOFILL_PER_ADDRESS
+        );
+        assert!(room_for_ceremony(&db, "203.0.113.9", 103).unwrap());
+        for _ in 0..(OPEN_PER_ADDRESS - AUTOFILL_PER_ADDRESS - 1) {
+            store_ceremony(
+                &db,
+                "sign_in",
+                None,
+                None,
+                "",
+                "example.test",
+                (Some("name:x"), "203.0.113.9"),
+                103,
+            )
+            .unwrap();
+        }
+        assert!(
+            room_for_ceremony(&db, "203.0.113.9", 103).unwrap(),
+            "typed-name sign-ins still have their share"
+        );
+        // The oldest page is the one that went.
+        assert_eq!(
+            finish_any(&db, &second, "{}", from, 104).unwrap(),
+            LoginOutcome::WrongUsernameOrPassword
+        );
+        // Another address has its own.
+        let elsewhere: IpAddr = "198.51.100.4".parse().unwrap();
+        assert!(matches!(
+            start_any(&db, elsewhere, 100).unwrap(),
+            Started::Options { .. }
+        ));
+        assert_eq!(ceremonies_for_autofill(&db, "198.51.100.4"), 1);
+        assert_eq!(
+            ceremonies_for_autofill(&db, "203.0.113.9"),
+            AUTOFILL_PER_ADDRESS
+        );
+    }
+
+    #[test]
+    fn an_autofill_answer_that_does_not_check_out_has_the_one_answer() {
+        let db = db();
+        go_online(&db, "example.test");
+        db.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at)
+               VALUES (2, 'Robin', 'robin', 'x', 'member', 1);",
+        )
+        .unwrap();
+        let from: IpAddr = "203.0.113.9".parse().unwrap();
+        let refused = LoginOutcome::WrongUsernameOrPassword;
+        // Not a passkey's answer at all, and then the same ceremony again
+        // (a ceremony is used once).
+        let (ceremony, _) = options_of(start_any(&db, from, 100).unwrap()).unwrap();
+        assert_eq!(
+            finish_any(&db, &ceremony, "not json", from, 101).unwrap(),
+            refused
+        );
+        assert_eq!(ceremonies_for_autofill(&db, "203.0.113.9"), 0);
+        assert_eq!(
+            finish_any(&db, &ceremony, "{}", from, 102).unwrap(),
+            refused
+        );
+        // A token nobody has.
+        assert_eq!(
+            finish_any(&db, "no such ceremony", "{}", from, 103).unwrap(),
+            refused
+        );
+        // The made-up ceremony of a name without passkeys (no state) can't be
+        // finished this way, and neither can one made for a named account.
+        let decoy = store_ceremony(
+            &db,
+            "sign_in",
+            None,
+            None,
+            "",
+            "example.test",
+            (None, "x"),
+            100,
+        )
+        .unwrap();
+        assert_eq!(finish_any(&db, &decoy, "{}", from, 104).unwrap(), refused);
+        let named = store_ceremony(
+            &db,
+            "sign_in",
+            Some(AccountId::new(2)),
+            None,
+            "{}",
+            "example.test",
+            (Some("name:robin"), "x"),
+            100,
+        )
+        .unwrap();
+        assert_eq!(finish_any(&db, &named, "{}", from, 105).unwrap(), refused);
+        // No session came of any of it, and a wrong try counted against the address.
+        let sessions: i64 = db
+            .query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sessions, 0);
+        let lines: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM activity WHERE event = 'sign_in_failed_unknown_name'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(lines >= 3, "{lines}");
+    }
+
+    #[test]
+    fn an_autofill_ceremony_names_no_account_and_holds_a_state() {
+        // No account: the typed-name finish refuses such a ceremony (it
+        // has nobody to check), so its token is no way in there.
+        let db = db();
+        go_online(&db, "example.test");
+        let from: IpAddr = "203.0.113.9".parse().unwrap();
+        let (ceremony, _) = options_of(start_any(&db, from, 100).unwrap()).unwrap();
+        let taken = take_ceremony(&db, &ceremony, "sign_in", 101)
+            .unwrap()
+            .unwrap();
+        assert!(taken.account.is_none());
+        assert!(!taken.state.is_empty());
     }
 }

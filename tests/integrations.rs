@@ -32,7 +32,39 @@ fn engine(key: &str, answer: &Value, now: i64) -> Vec<bottleship::widgets::Line>
     for read in &integration.reads {
         lines.extend(lines_from(&integration, read, answer, now).unwrap());
     }
+    // The Rust it is compared with had no links (added after); they are
+    // tested on their own below.
+    for line in &mut lines {
+        line.link = None;
+    }
     lines
+}
+
+fn engine_with_links(key: &str, answer: &Value, now: i64) -> Vec<bottleship::widgets::Line> {
+    let integration = integration(key);
+    let mut lines = Vec::new();
+    for read in &integration.reads {
+        lines.extend(lines_from(&integration, read, answer, now).unwrap());
+    }
+    lines
+}
+
+#[test]
+fn radarr_and_sonarr_lines_lead_to_their_own_pages() {
+    let films: Value = serde_json::from_str(
+        r#"[{"title":"Alien","titleSlug":"alien-1979","inCinemas":"2026-12-02T00:00:00Z"},
+            {"title":"No slug","inCinemas":"2026-12-03T00:00:00Z"}]"#,
+    )
+    .unwrap();
+    let lines = engine_with_links("radarr", &films, RECORDED_AT);
+    assert_eq!(lines[0].link.as_deref(), Some("/movie/alien-1979"));
+    assert_eq!(lines[1].link, None);
+    // A slug that tries to climb out is not a link.
+    let odd: Value = serde_json::from_str(
+        r#"[{"title":"Bad","titleSlug":"../admin","inCinemas":"2026-12-02T00:00:00Z"}]"#,
+    )
+    .unwrap();
+    assert_eq!(engine_with_links("radarr", &odd, RECORDED_AT)[0].link, None);
 }
 
 /// 2026-11-18 07:00 UTC, when the answers were recorded.
@@ -875,7 +907,7 @@ async fn cookies_and_the_password_never_show_on_a_tile() {
 
 #[test]
 fn unifi_os_says_how_clients_and_gear_are_doing_now() {
-    // Network plan, part 2. From X's UniFi OS console (2026-11-29), with
+    // Network plan, part 2. From a real UniFi OS console (2026-11-29), with
     // every name, address and network name replaced.
     use bottleship::integrations::devices_from;
     let integration = built_in("unifi-os").unwrap();
@@ -921,6 +953,28 @@ fn unifi_os_says_how_clients_and_gear_are_doing_now() {
         .unwrap();
     assert_eq!(wireless.now.wifi.as_deref(), Some("HomeNet"));
     assert!(wireless.now.down.is_some() && wireless.now.up.is_some());
+    // The network and VLAN a client is on (UniFi's own fields), checked too.
+    let on_vlan = serde_json::json!({"data": [
+        {"mac": "02:00:00:00:00:0a", "is_wired": true, "network": "IoT", "vlan": 20},
+        {"mac": "02:00:00:00:00:0b", "is_wired": true, "network": "\u{202e}", "vlan": 4095},
+        {"mac": "02:00:00:00:00:0c", "is_wired": true, "vlan": 0}]});
+    let found = devices_from(read("stat/sta"), &on_vlan).unwrap();
+    let mac = |mac: &str| found.iter().find(|device| device.mac == mac).unwrap();
+    assert_eq!(
+        (
+            mac("02:00:00:00:00:0a").now.network.as_deref(),
+            mac("02:00:00:00:00:0a").now.vlan
+        ),
+        (Some("IoT"), Some(20))
+    );
+    assert_eq!(
+        (
+            mac("02:00:00:00:00:0b").now.network.as_deref(),
+            mac("02:00:00:00:00:0b").now.vlan
+        ),
+        (None, None)
+    );
+    assert_eq!(mac("02:00:00:00:00:0c").now.vlan, None);
     // Odd values are left out, never kept as they came.
     let odd = serde_json::json!({"data": [{"mac": "02:00:00:00:00:09", "is_wired": true,
         "sw_port": 0, "uptime": -5, "satisfaction": 900, "tx_bytes-r": "fast",
@@ -2290,7 +2344,8 @@ fn a_news_feed_shows_its_newest_five_titles_with_their_times() {
     assert_eq!(lines.len(), 5);
     assert!(lines.windows(2).all(|two| two[0].at >= two[1].at));
     assert!(lines.iter().all(|line| line.look == Look::Past));
-    assert!(lines.iter().all(|line| line.sub.is_empty()));
+    // Hacker News's summary is one link, "Comments": its words, not its HTML.
+    assert!(lines.iter().all(|line| line.sub == "Comments"));
     let newest = rss
         .as_array()
         .unwrap()
@@ -2312,12 +2367,15 @@ fn a_news_feed_shows_its_newest_five_titles_with_their_times() {
     // without a title or a date makes no line.
     let odd: Value = serde_json::json!([
         {"title": "<b>Bold</b> & co", "link": "javascript:alert(1)", "published": "2026-11-19T10:00:00Z", "summary": ""},
+        {"title": "Two", "link": "https://a/", "published": "2026-11-18T10:00:00Z", "summary": "The ferry runs again."},
         {"title": "", "link": "https://a/", "published": "2026-11-19T11:00:00Z", "summary": ""},
         {"title": "No date", "link": "https://a/", "published": "", "summary": ""}
     ]);
     let lines = lines_from(&integration, read, &odd, RECORDED_45E).unwrap();
-    assert_eq!(lines.len(), 1);
+    assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].main, "<b>Bold</b> & co");
+    assert_eq!(lines[0].sub, "");
+    assert_eq!(lines[1].sub, "The ferry runs again.");
 }
 
 #[test]
@@ -2333,35 +2391,35 @@ fn the_weather_shows_now_today_and_the_chance_of_rain() {
     let lines = lines_from(&integration, read, &berlin, RECORDED_45E).unwrap();
     assert_eq!(
         (lines[0].main.as_str(), lines[0].sub.as_str()),
-        ("5 °C", "Overcast · feels like 2 °C")
+        ("☁️ 5.1 °C", "☁️ Overcast · feels like 1.9 °C")
     );
     assert_eq!(
         (lines[1].main.as_str(), lines[1].sub.as_str()),
-        ("High 6 °C, low 1 °C", "95% chance of rain")
+        ("High 5.5 °C, low 1.4 °C", "95% chance of rain")
     );
     // New York in Fahrenheit, asked for less: what's missing drops out.
     let new_york = recorded("weather-fahrenheit.json");
     let lines = lines_from(&integration, read, &new_york, RECORDED_45E).unwrap();
     assert_eq!(
         (lines[0].main.as_str(), lines[0].sub.as_str()),
-        ("42 °F", "Clear sky")
+        ("☀️ 42.2 °F", "☀️ Clear sky")
     );
     assert_eq!(lines.len(), 1, "no low, so no 'today' line");
     // Below zero, a code not on the list, and hostile answers.
     let cold = serde_json::json!({"current": {"temperature_2m": -0.4, "weather_code": 99, "apparent_temperature": -7.6},
         "current_units": {"temperature_2m": "°C", "apparent_temperature": "°C"}});
     let lines = lines_from(&integration, read, &cold, RECORDED_45E).unwrap();
-    assert_eq!(lines[0].main, "0 °C");
+    assert_eq!(lines[0].main, "⛈️ -0.4 °C");
     assert_eq!(
         lines[0].sub,
-        "Thunderstorm with heavy hail · feels like -8 °C"
+        "⛈️ Thunderstorm with heavy hail · feels like -7.6 °C"
     );
     let odd = serde_json::json!({"current": {"temperature_2m": 3.0, "weather_code": 42},
         "current_units": {"temperature_2m": "°C"}});
     let lines = lines_from(&integration, read, &odd, RECORDED_45E).unwrap();
     assert_eq!(
         (lines[0].main.as_str(), lines[0].sub.as_str()),
-        ("3 °C", "")
+        ("3.0 °C", "")
     );
     for hostile in [
         serde_json::json!({"current": {"temperature_2m": "warm"}, "current_units": {"temperature_2m": "°C"}}),
@@ -2926,6 +2984,40 @@ fn proxmox_shows_nodes_guests_not_templates_and_storage() {
 }
 
 #[test]
+fn proxmox_lists_its_guests_for_workloads_with_node_type_and_status() {
+    let guests = recorded("proxmox-cluster-resources-type-vm.json");
+    let integration = built_in("proxmox").unwrap();
+    let read = &integration.views["workloads"][0];
+    let lines = lines_from(&integration, read, &guests, RECORDED_AT).unwrap();
+    let found: Vec<(String, Vec<(String, String)>)> = lines
+        .iter()
+        .map(|line| {
+            let cells = line
+                .cells
+                .iter()
+                .map(|cell| (cell.label.clone(), cell.text.clone()))
+                .collect();
+            (line.main.clone(), cells)
+        })
+        .collect();
+    let cells = |status: &str| {
+        vec![
+            ("node".to_string(), "pve1".to_string()),
+            ("type".to_string(), "qemu".to_string()),
+            ("status".to_string(), status.to_string()),
+        ]
+    };
+    // Both guests, the template left out.
+    assert_eq!(
+        found,
+        vec![
+            ("demo-vm".to_string(), cells("running")),
+            ("web".to_string(), cells("stopped")),
+        ]
+    );
+}
+
+#[test]
 fn home_assistant_reads_its_export_without_a_key() {
     let text = recorded_text("homeassistant-metrics.txt");
     let answer = metrics_answer(&text);
@@ -3469,8 +3561,8 @@ fn nextcloud_calendar_shows_the_next_two_weeks_with_repeats_expanded() {
 async fn jellyfin_posters_are_fetched_while_reading_and_only_pictures_are_kept() {
     use bottleship::boards::line_pictures;
     use bottleship::integrations::run_view;
-    // A WebP, 96 by 128, written in plain ASCII.
-    let webp = "RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0_\0\0\x7f\0\0".to_string();
+    // A lossless WebP's header, 96 by 125, written in plain ASCII.
+    let webp = "RIFF\x11\0\0\0WEBPVP8L\x05\0\0\0/_\0\x1f\0".to_string();
     let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string();
     let (address, seen) = pretend_app(move |(_, path, _, _)| {
         if path.starts_with("/Sessions") {
@@ -3818,4 +3910,494 @@ fn who_is_watching_is_only_for_admins() {
             assert!(shared.iter().all(|line| !line.main.is_empty()), "{key}");
         }
     }
+}
+
+/// Step 64 (Homarr parity). The answers in tests/data are written by hand
+/// from each app's documented shape (not recorded from a running app).
+#[test]
+fn the_homarr_extras_read_their_apps_answers() {
+    assert_eq!(
+        shown_read("speedtest-tracker", 0, &recorded("speedtest-latest.json")),
+        [
+            pair("780.00 Mbps", "Download · ping 12 ms"),
+            pair("96.00 Mbps", "Upload")
+        ]
+    );
+    assert_eq!(
+        shown_read("paperless-ngx", 0, &recorded("paperless-statistics.json")),
+        [pair("1284", "Documents"), pair("7", "In the inbox")]
+    );
+    assert_eq!(
+        shown_read("traefik", 0, &recorded("traefik-overview.json")),
+        [
+            pair("14", "Routers · 12 services"),
+            pair("2", "Routers with errors"),
+            pair("1", "Routers with warnings")
+        ]
+    );
+    assert_eq!(
+        shown_read("wud", 0, &recorded("wud-containers.json")),
+        [pair("2", "Containers watched")]
+    );
+    for key in ["speedtest-tracker", "paperless-ngx", "traefik", "wud"] {
+        assert!(bottleship::integrations::private_by_default(key), "{key}");
+    }
+}
+
+#[test]
+fn the_vpn_the_deploy_tool_and_the_usenet_client_read_their_answers() {
+    // Hand-written from each app's documented shape, not recorded.
+    assert_eq!(
+        shown_read("gluetun", 0, &recorded("gluetun-status.json")),
+        [pair("Connected", "VPN")]
+    );
+    assert_eq!(
+        shown_read("gluetun", 1, &recorded("gluetun-ip.json")),
+        [pair("203.0.113.9", "Munich, Germany")]
+    );
+    assert_eq!(
+        shown_read("coolify", 0, &recorded("coolify-servers.json")),
+        [pair("2", "Servers")]
+    );
+    assert_eq!(
+        shown_read("coolify", 1, &recorded("coolify-applications.json")),
+        [pair("1", "Applications")]
+    );
+    assert_eq!(
+        shown_read("sabnzbd", 0, &recorded("sabnzbd-queue.json")),
+        [
+            pair("Downloading", "2.0 MB/s · 1.5 GB left"),
+            pair("3", "In the queue")
+        ]
+    );
+}
+
+// Mastodon (#525) ---------------------------------------------------------------
+
+/// A made-up Mastodon: the server's page is open, the admin pages answer
+/// only a token that may read them.
+fn pretend_mastodon_answers(admin: bool) -> impl Fn(&Seen) -> (String, String) + Send + Sync {
+    move |request| {
+        let token = header(request, "authorization").unwrap_or("");
+        if token != "Bearer good" {
+            return (
+                "401 Unauthorized".into(),
+                r#"{"error":"The access token is invalid"}"#.into(),
+            );
+        }
+        match request.1.split('?').next().unwrap_or("") {
+            "/api/v2/instance" => (
+                "200 OK".into(),
+                r#"{"version":"4.4.3","usage":{"users":{"active_month":1234}}}"#.into(),
+            ),
+            "/api/v1/admin/reports" if admin => {
+                ("200 OK".into(), r#"[{"id":"1"},{"id":"2"}]"#.into())
+            }
+            "/api/v1/admin/accounts" if admin => ("200 OK".into(), r#"[{"id":"9"}]"#.into()),
+            _ => (
+                "403 Forbidden".into(),
+                r#"{"error":"This action is not allowed"}"#.into(),
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn mastodon_shows_its_version_and_what_waits_for_an_admin() {
+    let integration = built_in("mastodon-admin").unwrap();
+    let (address, seen) = pretend_app(pretend_mastodon_answers(true)).await;
+    let lines = bottleship::integrations::run(&integration, &target(&address), Some("good"), 0)
+        .await
+        .unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("4.4.3", "Mastodon \u{b7} 1,234 active this month"),
+            ("2", "Reports waiting"),
+            ("1", "Sign-ups waiting"),
+        ]
+    );
+    // Only reading: never anything but GET.
+    assert!(seen.lock().unwrap().iter().all(|got| got.0 == "GET"));
+}
+
+#[tokio::test]
+async fn mastodon_without_admin_rights_shows_the_server_and_the_admin_choice_is_refused() {
+    use bottleship::widgets::Problem;
+    let (address, _) = pretend_app(pretend_mastodon_answers(false)).await;
+    let plain = built_in("mastodon").unwrap();
+    let lines = bottleship::integrations::run(&plain, &target(&address), Some("good"), 0)
+        .await
+        .unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].main, "4.4.3");
+    // The admin choice with a token that can't read reports says so.
+    let admin = built_in("mastodon-admin").unwrap();
+    let refused = bottleship::integrations::run(&admin, &target(&address), Some("good"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+}
+
+#[tokio::test]
+async fn mastodon_says_a_wrong_token_and_a_server_that_is_off() {
+    use bottleship::widgets::Problem;
+    let integration = built_in("mastodon").unwrap();
+    let (address, _) = pretend_app(pretend_mastodon_answers(true)).await;
+    let wrong =
+        bottleship::integrations::run(&integration, &target(&address), Some("bad"), 0).await;
+    assert_eq!(wrong, Err(Problem::Refused));
+    let gone = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
+    };
+    let off = bottleship::integrations::run(&integration, &target(&gone), Some("good"), 0).await;
+    assert!(off.is_err());
+    assert_ne!(off, Err(Problem::Refused));
+}
+
+#[test]
+fn the_ups_firewalls_transcoder_and_other_new_apps_read_their_answers() {
+    // Hand-written from each app's documented shape, not recorded.
+    let ups = metrics_answer(
+        "# TYPE ups_battery_charge gauge\nups_battery_charge{ups=\"rack\",server=\"nut:3493\"} 97\n\
+         ups_ups_load{ups=\"rack\",server=\"nut:3493\"} 23\nups_battery_runtime{ups=\"rack\",server=\"nut:3493\"} 4200\n",
+    );
+    assert_eq!(shown_read("peanut", 0, &ups), [pair("97%", "Battery rack")]);
+    assert_eq!(shown_read("peanut", 1, &ups), [pair("23%", "Load rack")]);
+    assert_eq!(
+        shown_read("peanut", 2, &ups),
+        [pair("1 h 10 min", "Runtime rack")]
+    );
+    assert_eq!(
+        shown_read(
+            "llamacpp",
+            0,
+            &serde_json::json!({"data": [{"id": "qwen-7b.gguf"}]})
+        ),
+        [pair("qwen-7b.gguf", "Model loaded")]
+    );
+    let slots =
+        serde_json::json!([{"id": 0, "is_processing": true}, {"id": 1, "is_processing": false}]);
+    assert_eq!(shown_read("llamacpp", 1, &slots), [pair("2", "Slots")]);
+    assert_eq!(
+        shown_read("llamacpp", 2, &slots),
+        [pair("1", "Slots working")]
+    );
+    assert_eq!(
+        shown_read(
+            "opnsense",
+            0,
+            &serde_json::json!({"name": "fw.example.lan", "versions": ["OPNsense 25.1"]})
+        ),
+        [pair("OPNsense 25.1", "fw.example.lan")]
+    );
+    assert_eq!(
+        shown_read(
+            "pfsense",
+            1,
+            &serde_json::json!({"data": {"cpu_usage": 12.4, "mem_usage": 41}})
+        ),
+        [pair("12%", "Processor"), pair("41%", "Memory")]
+    );
+    assert_eq!(
+        shown_read(
+            "tdarr",
+            0,
+            &serde_json::json!({"pieStats": {"totalFiles": 1520, "totalTranscodeCount": 310,
+                "totalHealthCheckCount": 0, "sizeDiff": 84.26}})
+        ),
+        [
+            pair("1,520", "Files in libraries"),
+            pair("310", "Transcoded"),
+            pair("84.3 GB", "Space saved")
+        ]
+    );
+    assert_eq!(
+        shown_read(
+            "patchmon",
+            0,
+            &serde_json::json!({"total_hosts": 9, "hosts_needing_updates": 3, "security_updates": 0,
+                "total_outdated_packages": 41})
+        ),
+        [
+            pair("3", "Hosts needing updates · of 9"),
+            pair("41", "Outdated packages")
+        ]
+    );
+    assert_eq!(
+        shown_read(
+            "thingport",
+            0,
+            &serde_json::json!({"model_count": 4200, "collection_count": 12,
+                "category_count": 30, "author_count": 77})
+        ),
+        [
+            pair("4,200", "Models"),
+            pair("12", "Collections"),
+            pair("30", "Categories"),
+            pair("77", "Authors")
+        ]
+    );
+    assert_eq!(
+        shown_read(
+            "umami",
+            1,
+            &serde_json::json!({"data": [{"name": "Blog", "domain": "blog.example.com"}, {"name": "Shop"}]})
+        ),
+        [pair("2", "Websites")]
+    );
+    for key in [
+        "peanut",
+        "llamacpp",
+        "opnsense",
+        "pfsense",
+        "tdarr",
+        "patchmon",
+        "thingport",
+        "umami",
+    ] {
+        assert!(bottleship::integrations::private_by_default(key), "{key}");
+    }
+}
+
+#[test]
+fn a_key_that_goes_into_the_address_is_plain_and_only_built_in_files_may_use_it() {
+    use bottleship::integrations::path_key_ok;
+    for fine in [
+        "AAPL",
+        "BRK-B",
+        "play.example.org",
+        "play.example.org:25565",
+        "homarr-labs/homarr",
+    ] {
+        assert!(path_key_ok(fine), "{fine}");
+    }
+    for bad in [
+        "",
+        "/etc",
+        "a/",
+        "a//b",
+        "a/../b",
+        "a b",
+        "a?b=c",
+        "a#b",
+        "%2e%2e",
+        "host\r\nx",
+        "a@b",
+    ] {
+        assert!(!path_key_ok(bad), "{bad:?}");
+    }
+    for key in ["stock", "minecraft", "releases", "timetable"] {
+        let file = built_in(key).unwrap();
+        assert!(file.key_is_path(), "{key}");
+        assert!(
+            file.reads
+                .iter()
+                .all(|read| read.path.matches("{key}").count() == 1)
+        );
+    }
+    // A plugin's file with the sign-in is refused.
+    let text = std::fs::read_to_string("integrations/stock.json").unwrap();
+    assert!(bottleship::integrations::read(text.as_bytes()).is_err());
+}
+
+#[tokio::test]
+async fn the_stock_game_server_and_release_services_ask_for_their_key_in_the_address() {
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    // A pretend quote service.
+    let (address, seen) = pretend_app(|(_, path, _, _)| {
+        if path.starts_with("/v8/finance/chart/AAPL?") {
+            (
+                "200 OK".into(),
+                r#"{"chart": {"result": [{"meta": {"symbol": "AAPL", "currency": "USD",
+                    "regularMarketPrice": 259.37, "chartPreviousClose": 257.1}}]}}"#
+                    .into(),
+            )
+        } else {
+            ("404 Not Found".into(), "{}".into())
+        }
+    })
+    .await;
+    let found = run_all(
+        &built_in("stock").unwrap(),
+        &target(&address),
+        Some("AAPL"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.lines[0].main, "$259.37");
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|(_, path, _, _)| path.starts_with("/v8/finance/chart/AAPL?"))
+    );
+    // A key that could name another path is never sent.
+    for bad in ["../x", "a//b", "/etc/passwd", "AAPL?x=1"] {
+        let refused = run_all(
+            &built_in("stock").unwrap(),
+            &target(&address),
+            Some(bad),
+            RECORDED_AT,
+            None,
+        )
+        .await;
+        assert_eq!(refused.map(|_| ()), Err(Problem::NoKey), "{bad}");
+    }
+    // The game server and the release services, from their documented answers.
+    let server = serde_json::json!({"online": true, "hostname": "play.example.org",
+        "players": {"online": 3, "max": 20}, "version": "1.21.4"});
+    let mains: Vec<String> = shown_read("minecraft", 0, &server)
+        .into_iter()
+        .map(|(main, _)| main)
+        .collect();
+    assert_eq!(mains, ["Online", "3 of 20", "1.21.4"]);
+    let off: Vec<String> = shown_read("minecraft", 0, &serde_json::json!({"online": false}))
+        .into_iter()
+        .map(|(main, _)| main)
+        .collect();
+    assert_eq!(off, ["Offline"]);
+    let board = serde_json::json!({"stop": {"id": "8503000", "name": "Einsiedeln"},
+        "connections": [{"time": "2026-12-13 13:46:00", "line": "S40",
+            "terminal": {"id": "8503000", "name": "Zuerich HB"}}]});
+    assert_eq!(shown_read("timetable", 0, &board)[0].0, "Zuerich HB");
+    let release = serde_json::json!({"tag_name": "v1.2.3", "name": "Homarr 1.2.3",
+        "published_at": "2026-12-01T10:00:00Z"});
+    assert_eq!(shown_read("releases", 0, &release)[0].0, "v1.2.3");
+}
+
+#[tokio::test]
+async fn wazuh_signs_in_with_basic_auth_and_no_body_then_sends_the_token() {
+    use base64::Engine;
+    use bottleship::integrations::run_all;
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("wazuh-wui:Secret1")
+    );
+    let expected = basic.clone();
+    let (address, seen) = pretend_app(move |(method, path, headers, body)| {
+        let header = |name: &str| {
+            headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        match (method.as_str(), path.as_str()) {
+            ("POST", "/security/user/authenticate")
+                if header("authorization") == Some(expected.as_str()) && body.is_empty() =>
+            {
+                (
+                    "200 OK".into(),
+                    r#"{"data": {"token": "abc.def.ghi"}, "error": 0}"#.into(),
+                )
+            }
+            ("GET", "/agents/summary/status")
+                if header("authorization") == Some("Bearer abc.def.ghi") =>
+            {
+                (
+                    "200 OK".into(),
+                    r#"{"data": {"connection": {"active": 12, "disconnected": 1,
+                    "never_connected": 0, "pending": 0, "total": 13}}, "error": 0}"#
+                        .into(),
+                )
+            }
+            ("DELETE", "/security/user/authenticate") => ("200 OK".into(), "{}".into()),
+            _ => ("401 Unauthorized".into(), "{}".into()),
+        }
+    })
+    .await;
+    let found = run_all(
+        &built_in("wazuh").unwrap(),
+        &target(&address),
+        Some("wazuh-wui:Secret1"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    let mains: Vec<&str> = found.lines.iter().map(|line| line.main.as_str()).collect();
+    assert_eq!(mains, ["12", "1"]);
+    let methods: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(method, path, _, _)| format!("{method} {path}"))
+        .collect();
+    assert_eq!(
+        methods.first().map(String::as_str),
+        Some("POST /security/user/authenticate")
+    );
+    assert_eq!(
+        methods.last().map(String::as_str),
+        Some("DELETE /security/user/authenticate")
+    );
+    // The password never lands on a line.
+    assert!(
+        found
+            .lines
+            .iter()
+            .all(|line| !line.main.contains("Secret1") && !line.sub.contains("Secret1"))
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::result_large_err)]
+async fn archive_team_warrior_is_listened_to_for_a_moment_and_never_trusted() {
+    use bottleship::integrations::run_all;
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let seen_path = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = seen_path.clone();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_hdr_async(
+            tcp,
+            |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+             response: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                *kept.lock().unwrap() = request.uri().path().to_string();
+                Ok(response)
+            },
+        )
+        .await
+        .unwrap();
+        socket.send(Message::text("o")).await.unwrap();
+        let frames = serde_json::to_string(&[
+            r#"{"event_name":"warrior.status","message":{"status":"Running"}}"#,
+            r#"{"event_name":"pipeline.start_item","message":{"item":{"id":"a","name":"x"}}}"#,
+        ])
+        .unwrap();
+        socket
+            .send(Message::text(format!("a{frames}")))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let _ = socket.close(None).await;
+    });
+    let found = run_all(
+        &built_in("archiveteam-warrior").unwrap(),
+        &target(&address),
+        None,
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.lines[0].main, "Running");
+    assert_eq!(found.lines[1].main, "1");
+    let path = seen_path.lock().unwrap().clone();
+    assert!(
+        path.starts_with('/') && path.ends_with("/websocket"),
+        "{path}"
+    );
+    // A plugin's file may not use the reader.
+    let text = std::fs::read_to_string("integrations/archiveteam-warrior.json").unwrap();
+    assert!(bottleship::integrations::read(text.as_bytes()).is_err());
 }

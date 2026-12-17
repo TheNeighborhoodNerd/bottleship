@@ -173,10 +173,7 @@ pub fn looks_like_a_gateway(visitor: IpAddr, peer: IpAddr) -> bool {
 }
 
 fn fingerprint(code: &str) -> String {
-    Sha256::digest(code.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::auth::hex(&Sha256::digest(code.as_bytes()))
 }
 
 /// What the outside check found, for the phone's screen.

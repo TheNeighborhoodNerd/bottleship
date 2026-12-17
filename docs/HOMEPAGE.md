@@ -26,18 +26,16 @@ your theme.
 
 The welcome message is plain text, up to 2000 characters. A blank line starts a new paragraph.
 
-## Your own Home
+## Build your own
 
-A page you designed, shown full screen with no Bottleship menu around it. Since 0.0.2 (#464)
-it is an ordinary page: every page can show your own HTML.
+A page you designed, shown full screen with no Bottleship menu around it. It is on **Settings → Homepage**, under **Build your own**:
 
-1. In **Pages**, make a page (or open one) and set who may see it: **Everyone** if visitors
-   should get it at the main address.
-2. Under **Your own HTML**, choose **Full screen**, then paste the HTML, or upload one HTML
-   file or a zip with `index.html` at the top and its pictures, CSS and scripts in it.
-   Relative links (`css/home.css`, `pictures/logo.png`) work the same as anywhere on the web.
-3. In **Settings → Homepage**, choose that page for the people who should see it, and press
-   **Save**.
+1. Pick who it is for, choose an HTML file (or a zip with `index.html` at the top and its pictures, CSS and scripts in it), and press **Upload and use**.
+2. Bottleship makes a page called Home, open to everyone and shown full screen, and chooses it for that audience. The other audiences stay as they were.
+
+Relative links (`css/home.css`, `pictures/logo.png`) work the same as anywhere on the web. **AI instructions** on the same page holds the rules to give an AI that writes the page, with a **Download as AGENTS.md** button.
+
+The page is an ordinary page: change it, or paste HTML into it, under **Pages**.
 
 Every upload is kept as a version (the last five). To go back, press **Use this version** next
 to an older one in the page's editor. An AI can make the page for you: see

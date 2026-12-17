@@ -93,6 +93,46 @@
       ]
     }
   ],
+  "views": {
+    "workloads": [
+      {
+        "path": "/api2/json/cluster/resources?type=vm",
+        "rows": "data",
+        "only": [
+          "{template|is:0}"
+        ],
+        "limit": 200,
+        "lines": [
+          {
+            "require": [
+              "{name}",
+              "{node}"
+            ],
+            "main": [
+              "wl_name"
+            ],
+            "detail": [
+              "wl_status"
+            ],
+            "cells": [
+              {
+                "label": "wl_node_label",
+                "value": "wl_node"
+              },
+              {
+                "label": "wl_type_label",
+                "value": "wl_type"
+              },
+              {
+                "label": "wl_status_label",
+                "value": "wl_status"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "words": {
     "node": "{node}",
     "node_status": "{status}",
@@ -100,7 +140,14 @@
     "running_label": "Guests running",
     "guests_label": "Guests in all",
     "storage": "{storage}",
-    "usage": "{disk|size} used of {maxdisk|size}"
+    "usage": "{disk|size} used of {maxdisk|size}",
+    "wl_name": "{name}",
+    "wl_node": "{node}",
+    "wl_type": "{type}",
+    "wl_status": "{status}",
+    "wl_node_label": "node",
+    "wl_type_label": "type",
+    "wl_status_label": "status"
   },
   "actions": []
 }

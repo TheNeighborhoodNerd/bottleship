@@ -285,11 +285,7 @@ pub(super) fn write_custom_css(
     let version: String = if css.is_empty() {
         String::new()
     } else {
-        Sha256::digest(css.as_bytes())
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        super::hex(&Sha256::digest(css.as_bytes())[..8])
     };
     write_site_value(db, site, CUSTOM_CSS_KEY, css)?;
     write_site_value(db, site, CUSTOM_CSS_VERSION_KEY, &version)

@@ -1,4 +1,5 @@
-//! `POST /account/view`: the light/dark switch and the fold button (step 24).
+//! `POST /account/view`: the light/dark switch, the fold button (step 24) and
+//! the top-bar switch (pages and subdomains in the top bar, 0.0.4).
 //!
 //! Anyone may send it. Someone signed in has the choice saved on their
 //! account; everyone (signed in or not) gets a small cookie holding only
@@ -42,14 +43,20 @@ pub async fn save(posted: Posted) -> Response {
         Some("0") => Some(false),
         Some(_) => return refused(&Ui::current()),
     };
-    if mode.is_none() && folded.is_none() {
+    let top_tabs = match answers.get("top") {
+        None => None,
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        Some(_) => return refused(&Ui::current()),
+    };
+    if mode.is_none() && folded.is_none() && top_tabs.is_none() {
         return refused(&Ui::current());
     }
     if let Some(session) = &context.session
         && let Err(error) = context
             .state
             .auth
-            .set_view_prefs(session.account_id(), mode, folded)
+            .set_view_prefs(session.account_id(), mode, folded, top_tabs)
             .await
     {
         return server_error(error);

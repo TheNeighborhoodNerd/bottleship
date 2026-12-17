@@ -49,6 +49,7 @@ struct Browser {
 
 struct Server {
     app: Router,
+    state: AppState,
     auth: Auth,
     db: bottleship::db::Db,
     caddy: bottleship::caddy::Caddy,
@@ -94,7 +95,7 @@ impl Server {
             auth.git_sealer(),
             mail.clone(),
         ));
-        let app = router(AppState {
+        let state = AppState {
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -106,15 +107,18 @@ impl Server {
             caddy: caddy.clone(),
             events: events.clone(),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
-        });
+        };
+        let app = router(state.clone());
         auth.create_first_admin("Sam", PASSWORD, now())
             .await
             .unwrap();
         Self {
             app,
+            state,
             auth,
             db,
             caddy,
@@ -810,10 +814,20 @@ async fn older_never_skips_or_repeats_a_row_when_times_go_backwards() {
     let second = server
         .get(&mut browser, &format!("/alerts?before={before}"))
         .await;
+    // The page's own list: the bell in the top bar shows the newest few on
+    // every page, this one included.
+    let main_of = |body: &str| {
+        let start = body.find("<main").expect("a main");
+        let end = body[start..]
+            .find("</main>")
+            .map_or(body.len(), |at| start + at);
+        body[start..end].to_string()
+    };
+    let (first_main, second_main) = (main_of(&first.body), main_of(&second.body));
     for i in 0..60 {
         let row = format!("Row number {i:02} end");
         let shown =
-            usize::from(first.body.contains(&row)) + usize::from(second.body.contains(&row));
+            usize::from(first_main.contains(&row)) + usize::from(second_main.contains(&row));
         assert_eq!(shown, 1, "{row} on exactly one page");
     }
     assert_eq!(
@@ -1129,4 +1143,594 @@ async fn a_report_reaches_the_admins_and_their_reply_reaches_the_reporter() {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+/// #518 (parts 1 and 2): a member follows their own report on its own page,
+/// answers back, and never sees the team's notes or anyone else's report.
+#[tokio::test]
+async fn a_member_follows_and_answers_their_report_and_never_sees_team_notes() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let mut casey = server.member(&mut sam, "Casey").await;
+    server
+        .post(
+            &mut robin,
+            "/report",
+            "kind=question&title=Can+I+use+Plex&body=on+my+TV&page=%2Fapps",
+        )
+        .await;
+    let id: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT id FROM reports", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    // The form says Report a problem and offers all three kinds.
+    let form = server.get(&mut robin, "/report").await;
+    for text in [
+        "Report a problem",
+        "A question",
+        "My reports",
+        "Can I use Plex",
+    ] {
+        assert!(form.body.contains(text), "{text}: {}", form.body);
+    }
+    assert!(form.body.contains(&format!("/reports/one?id={id}")));
+
+    // Sam asks for an answer and leaves a note.
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/reply",
+            &format!("id={id}&reply=Which+TV%3F&needs_answer=1"),
+        )
+        .await;
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/note",
+            &format!("id={id}&note=probably+the+old+Roku"),
+        )
+        .await;
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/urgent",
+            &format!("id={id}&urgent=1"),
+        )
+        .await;
+    let sam_id = server.id_of("Sam").await;
+    let assigned = server
+        .post(
+            &mut sam,
+            "/admin/reports/assign",
+            &format!("id={id}&to={sam_id}"),
+        )
+        .await;
+    assert!(assigned.status.is_redirection());
+    // A member can't be handed a report.
+    let robin_id = server.id_of("Robin").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/assign",
+            &format!("id={id}&to={robin_id}"),
+        )
+        .await;
+    let admin_view = server.get(&mut sam, "/admin/reports").await;
+    for text in [
+        "probably the old Roku",
+        "Needs an answer",
+        "Urgent",
+        "Team note",
+    ] {
+        assert!(
+            admin_view.body.contains(text),
+            "{text}: {}",
+            admin_view.body
+        );
+    }
+
+    let mine = server
+        .get(&mut robin, &format!("/reports/one?id={id}"))
+        .await;
+    assert_eq!(mine.status, StatusCode::OK, "{}", mine.body);
+    assert!(mine.body.contains("Which TV?"));
+    assert!(mine.body.contains("Needs an answer"));
+    assert!(
+        !mine.body.contains("Roku"),
+        "a team note reached the member: {}",
+        mine.body
+    );
+    assert!(!mine.body.contains("Urgent"));
+    // Casey gets the same 404 as for a number that doesn't exist.
+    let other = server
+        .get(&mut casey, &format!("/reports/one?id={id}"))
+        .await;
+    let none = server.get(&mut casey, "/reports/one?id=999").await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    let blocked = server
+        .post(&mut casey, "/reports/reply", &format!("id={id}&answer=hi"))
+        .await;
+    assert_eq!(blocked.status, StatusCode::NOT_FOUND);
+
+    // Robin answers: Sam sees it, the report is open again.
+    let answered = server
+        .post(
+            &mut robin,
+            "/reports/reply",
+            &format!("id={id}&answer=The+Samsung"),
+        )
+        .await;
+    assert_eq!(
+        answered.location(),
+        format!("/reports/one?id={id}&notice=sent")
+    );
+    let after = server.get(&mut sam, "/admin/reports").await;
+    assert!(after.body.contains("The Samsung"), "{}", after.body);
+    let status: String = server
+        .db
+        .read(move |db| {
+            db.query_row("SELECT status FROM reports WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(status, "open");
+    // The alert about Sam's reply links to the report.
+    let link: String = server
+        .db
+        .read(move |db| {
+            db.query_row(
+                "SELECT link FROM notifications WHERE account_id = ?1 AND kind = 'report'",
+                [robin_id],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(link, format!("/reports/one?id={id}"));
+    // Empty answers are refused kindly.
+    let empty = server
+        .post(&mut robin, "/reports/reply", &format!("id={id}&answer=+"))
+        .await;
+    assert!(empty.location().ends_with("notice=empty"));
+}
+
+#[tokio::test]
+async fn reports_go_by_email_with_a_link_and_only_when_asked() {
+    use bottleship::mail::{MailSettings, Security};
+    let server = Server::new().await;
+    let sam_id = server.id_of("Sam").await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let robin_id = server.id_of("Robin").await;
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "UPDATE accounts SET email = 'sam@example.com', email_key = 'sam@example.com', email_confirmed = 1 WHERE id = ?1",
+                [sam_id],
+            )?;
+            db.execute(
+                "UPDATE accounts SET email = 'robin@example.com', email_key = 'robin@example.com', email_confirmed = 1 WHERE id = ?1",
+                [robin_id],
+            )
+        })
+        .await
+        .unwrap();
+    // No mail service yet: the report still saves, and waits.
+    let sent = server
+        .post(
+            &mut robin,
+            "/report",
+            "kind=problem&title=Plex+won%27t+play&body=It+spins&page=%2Fapps",
+        )
+        .await;
+    assert_eq!(sent.location(), "/report?notice=sent");
+    assert_eq!(
+        bottleship::web::pages::reports::send_waiting(&server.state)
+            .await
+            .unwrap(),
+        0
+    );
+    server
+        .mail
+        .save(
+            MailSettings {
+                preset: "fastmail".into(),
+                host: "smtp.fastmail.com".into(),
+                port: 465,
+                security: Security::Tls,
+                username: "sam@example.com".into(),
+                from_address: "bottleship@example.com".into(),
+                from_name: "Bottleship".into(),
+                link_address: "bottleship.lan:8585".into(),
+                trusted_certificate: None,
+                last_problem: None,
+                last_sent_at: None,
+            },
+            Some("secret".into()),
+        )
+        .await
+        .unwrap();
+    // The failed round moved it a minute on; a minute later it goes.
+    server
+        .db
+        .call(|db| db.execute("UPDATE report_outbox SET next_at = 0", []))
+        .await
+        .unwrap();
+    assert_eq!(
+        bottleship::web::pages::reports::send_waiting(&server.state)
+            .await
+            .unwrap(),
+        1
+    );
+    let mails = server.mailbox.sent();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    let text = format!("{:?}", mails[0]);
+    assert!(
+        text.contains("sam@example.com") && text.contains("Plex won't play"),
+        "{text}"
+    );
+    assert!(
+        text.contains("http://bottleship.lan:8585/admin/reports"),
+        "{text}"
+    );
+    // Robin gets nothing until they tick it; then an answer reaches them.
+    let page = server.get(&mut robin, "/report").await;
+    assert!(page.body.contains("name=\"email_mine\""), "{}", page.body);
+    server
+        .post(
+            &mut robin,
+            "/report/email",
+            "shown=email_mine&email_mine=on",
+        )
+        .await;
+    server
+        .post(&mut sam, "/admin/reports/reply", "id=1&reply=Which+show%3F")
+        .await;
+    assert_eq!(
+        bottleship::web::pages::reports::send_waiting(&server.state)
+            .await
+            .unwrap(),
+        1
+    );
+    let mails = server.mailbox.sent();
+    let last = format!("{:?}", mails[mails.len() - 1]);
+    assert!(
+        last.contains("robin@example.com") && last.contains("Which show?"),
+        "{last}"
+    );
+    assert!(last.contains("/reports/one?id=1"), "{last}");
+    // The admin can switch admin email off; a member can't use that form.
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/email",
+            "shown=email_admins&shown=email_members&email_members=on",
+        )
+        .await;
+    server
+        .post(
+            &mut robin,
+            "/report",
+            "kind=problem&title=Second&body=x&page=%2Fapps",
+        )
+        .await;
+    assert_eq!(
+        bottleship::web::pages::reports::send_waiting(&server.state)
+            .await
+            .unwrap(),
+        0
+    );
+    let refused = server
+        .post(
+            &mut robin,
+            "/admin/reports/email",
+            "shown=email_admins&email_admins=on",
+        )
+        .await;
+    assert_ne!(refused.status, StatusCode::SEE_OTHER, "{}", refused.body);
+}
+
+/// A form with one small file, as a browser sends it.
+async fn send_picture(
+    server: &Server,
+    browser: &mut Browser,
+    path: &str,
+    report: i64,
+    file: &[u8],
+) -> Answer {
+    const EDGE: &str = "----picture-test";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!("--{EDGE}\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\n{report}\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!("--{EDGE}\r\nContent-Disposition: form-data; name=\"picture\"; filename=\"shot.png\"\r\nContent-Type: image/png\r\n\r\n").as_bytes(),
+    );
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{EDGE}--\r\n").as_bytes());
+    let kind = format!("multipart/form-data; boundary={EDGE}");
+    let host = server.home_or_online();
+    server
+        .send(
+            browser,
+            Method::POST,
+            host,
+            path,
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("content-type", kind.as_str()),
+            ],
+            body,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_picture_on_a_report_is_seen_by_the_sender_and_admins_only() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let mut kit = server.member(&mut sam, "Kit").await;
+    server
+        .post(
+            &mut robin,
+            "/report",
+            "kind=problem&title=Looks+odd&body=See+the+picture&page=%2F",
+        )
+        .await;
+    let report: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT id FROM reports", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    // The sender adds one; the page shows it.
+    let added = send_picture(&server, &mut robin, "/report/image", report, &png).await;
+    assert_eq!(
+        added.location(),
+        format!("/reports/one?id={report}&notice=pic_added")
+    );
+    let page = server
+        .get(&mut robin, &format!("/reports/one?id={report}"))
+        .await;
+    assert!(page.body.contains("report-picture"), "{}", page.body);
+    let picture_id: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT id FROM report_images", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    let mine = server
+        .get(&mut robin, &format!("/report/image?id={picture_id}"))
+        .await;
+    assert_eq!(mine.status, StatusCode::OK);
+    assert_eq!(mine.header("content-type"), "image/png");
+    assert_eq!(mine.header("x-content-type-options"), "nosniff");
+    // A renamed web page is refused.
+    let bad = send_picture(
+        &server,
+        &mut robin,
+        "/report/image",
+        report,
+        b"<html>hi</html>",
+    )
+    .await;
+    assert!(
+        bad.location().ends_with("notice=pic_bad"),
+        "{}",
+        bad.location()
+    );
+    // Another member can neither see it nor add to the report: the same 404 as a missing one.
+    let stranger = server
+        .get(&mut kit, &format!("/report/image?id={picture_id}"))
+        .await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    let meddle = send_picture(&server, &mut kit, "/report/image", report, &png).await;
+    assert_eq!(meddle.status, StatusCode::NOT_FOUND);
+    // An admin sees it, in the inbox and by itself.
+    let inbox = server.get(&mut sam, "/admin/reports").await;
+    assert!(
+        inbox.body.contains("/admin/reports/image?id="),
+        "{}",
+        inbox.body
+    );
+    let admin = server
+        .get(&mut sam, &format!("/admin/reports/image?id={picture_id}"))
+        .await;
+    assert_eq!(admin.status, StatusCode::OK);
+    // A member can't use the admin address.
+    let refused = server
+        .get(&mut robin, &format!("/admin/reports/image?id={picture_id}"))
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn too_many_pictures_at_once_are_refused_kindly_and_nothing_is_kept() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    server
+        .post(
+            &mut robin,
+            "/report",
+            "kind=problem&title=Looks+odd&body=See+the+picture&page=%2F",
+        )
+        .await;
+    let report: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT id FROM reports", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    let gate = server.state.pictures.clone();
+    let mut held = Vec::new();
+    while let Some(permit) = gate.try_hold() {
+        held.push(permit);
+    }
+    assert!(!held.is_empty());
+    let busy = send_picture(&server, &mut robin, "/report/image", report, &png).await;
+    assert_eq!(
+        busy.location(),
+        format!("/reports/one?id={report}&notice=pic_busy")
+    );
+    let page = server
+        .get(
+            &mut robin,
+            &format!("/reports/one?id={report}&notice=pic_busy"),
+        )
+        .await;
+    assert!(
+        page.body
+            .contains("Too many pictures are being processed right now. Try again in a moment."),
+        "{}",
+        page.body
+    );
+    let stored: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM report_images", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+    drop(held);
+    let added = send_picture(&server, &mut robin, "/report/image", report, &png).await;
+    assert_eq!(
+        added.location(),
+        format!("/reports/one?id={report}&notice=pic_added")
+    );
+}
+
+#[tokio::test]
+async fn the_reports_inbox_lists_searches_asks_before_deleting_and_keeps_to_admins() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let sam_id = server.id_of("Sam").await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    for title in ["Plex+stutters", "100%25+full", "Login+broken"] {
+        server
+            .post(
+                &mut robin,
+                "/report",
+                &format!("kind=problem&title={title}&body=text&page=%2F"),
+            )
+            .await;
+    }
+    let ids: Vec<i64> = server
+        .db
+        .read(|db| {
+            db.prepare("SELECT id FROM reports ORDER BY id")?
+                .query_map([], |r| r.get(0))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    // Assign the Login one to Sam, finish the Plex one.
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/assign",
+            &format!("id={}&to={sam_id}", ids[2]),
+        )
+        .await;
+    server
+        .post(
+            &mut sam,
+            "/admin/reports/status",
+            &format!("id={}&status=done", ids[0]),
+        )
+        .await;
+    let open = server.get(&mut sam, "/admin/reports").await;
+    assert!(
+        open.body.contains("100% full") && open.body.contains("Login broken"),
+        "{}",
+        open.body
+    );
+    assert!(!open.body.contains("Plex stutters"), "{}", open.body);
+    let done = server.get(&mut sam, "/admin/reports?show=done").await;
+    assert!(done.body.contains("Plex stutters") && !done.body.contains("Login broken"));
+    let mine = server.get(&mut sam, "/admin/reports?show=mine").await;
+    assert!(mine.body.contains("Login broken") && !mine.body.contains("100% full"));
+    // The menu says how many are assigned to this admin.
+    assert!(open.body.contains("1 assigned to you"), "{}", open.body);
+    // Search by text, with a percent sign as plain text, and by number.
+    let found = server.get(&mut sam, "/admin/reports?show=all&q=%25").await;
+    assert!(
+        found.body.contains("100% full") && !found.body.contains("Login broken"),
+        "{}",
+        found.body
+    );
+    let found = server
+        .get(
+            &mut sam,
+            &format!("/admin/reports?show=all&q=%23{}", ids[2]),
+        )
+        .await;
+    assert!(found.body.contains("Login broken") && !found.body.contains("100% full"));
+    let none = server.get(&mut sam, "/admin/reports?show=all&q=zzzz").await;
+    assert!(none.body.contains("No reports match"), "{}", none.body);
+    // Delete asks first: the button leads to a page, and nothing is gone until it is confirmed.
+    assert!(
+        open.body
+            .contains(&format!("/admin/reports/delete-ask?id={}", ids[1]))
+    );
+    let ask = server
+        .get(
+            &mut sam,
+            &format!("/admin/reports/delete-ask?id={}", ids[1]),
+        )
+        .await;
+    assert!(
+        ask.body.contains("Delete this report?") && ask.body.contains("100% full"),
+        "{}",
+        ask.body
+    );
+    let kept: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM reports", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(kept, 3);
+    // How long finished reports are kept: saved, and refused to a member.
+    // It deletes for good, so an admin without the second step is refused
+    // (the kept-time test with two-factor is in tests/sites.rs).
+    let saved = server
+        .post(&mut sam, "/admin/reports/keep", "keep=90")
+        .await;
+    assert_ne!(saved.status, StatusCode::SEE_OTHER);
+    let page = server.get(&mut sam, "/admin/reports").await;
+    assert!(
+        page.body.contains("Delete finished reports after"),
+        "{}",
+        page.body
+    );
+    // A member is refused every admin route.
+    for path in [
+        "/admin/reports",
+        "/admin/reports?show=all&q=x",
+        &format!("/admin/reports/delete-ask?id={}", ids[0]),
+    ] {
+        assert_ne!(
+            server.get(&mut robin, path).await.status,
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    let refused = server
+        .post(&mut robin, "/admin/reports/keep", "keep=365")
+        .await;
+    assert_ne!(refused.status, StatusCode::SEE_OTHER);
 }

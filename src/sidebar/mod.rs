@@ -312,6 +312,16 @@ pub fn link_ok(url: &str) -> bool {
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+/// A link to add with [`Sidebar::add_links`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLink {
+    pub label: String,
+    pub url: String,
+    pub access: Access,
+    /// An icon word (`selfhst:sonarr`), used if Bottleship keeps that icon.
+    pub icon: Option<String>,
+}
+
 /// Why an arrangement was not saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -504,12 +514,12 @@ impl Sidebar {
             .map_err(AuthError::Db)
     }
 
-    /// Moves a row one place up or down among the rows.
+    /// Moves a row up, down or to a place among the rows.
     pub async fn move_row(
         &self,
         _who: &AdminSession,
         id: i64,
-        up: bool,
+        step: crate::order::Step,
     ) -> Result<bool, AuthError> {
         let site = self.site;
         self.db
@@ -519,17 +529,11 @@ impl Sidebar {
                 let Some(at) = rows.iter().position(|row| row.id == id) else {
                     return Ok(false);
                 };
-                let other = if up {
-                    at.checked_sub(1)
-                } else {
-                    Some(at + 1).filter(|next| *next < rows.len())
-                };
-                let Some(other) = other else {
-                    return Ok(true);
-                };
                 // Positions are rewritten 1..n so equal ones can't stick.
                 let mut order: Vec<i64> = rows.iter().map(|row| row.id).collect();
-                order.swap(at, other);
+                if !step.apply(&mut order, at) {
+                    return Ok(true);
+                }
                 for (place, row_id) in order.iter().enumerate() {
                     transaction.execute(
                         "UPDATE sidebar_items SET position = ?1 WHERE id = ?2 AND hub_site_id = ?3",
@@ -588,6 +592,77 @@ impl Sidebar {
                 let id = db.last_insert_rowid();
                 write_groups(db, id, &access)?;
                 Ok(Ok(id))
+            })
+            .await
+            .map_err(AuthError::Db)
+    }
+
+    /// Adds several links at the end, in order, all or none (#481: an
+    /// import's apps). Each is checked as [`Self::add_link`] checks one; an
+    /// icon that isn't kept is left off rather than refusing the lot.
+    pub async fn add_links(
+        &self,
+        _who: &AdminSession,
+        links: Vec<NewLink>,
+    ) -> Result<Result<Vec<i64>, Refused>, AuthError> {
+        let mut checked = Vec::with_capacity(links.len());
+        for link in links {
+            let label = link.label.trim().to_string();
+            if !label_ok(&label) {
+                return Ok(Err(Refused::Label));
+            }
+            let url = link.url.trim().to_string();
+            if !link_ok(&url) {
+                return Ok(Err(Refused::Url));
+            }
+            let icon = link
+                .icon
+                .as_deref()
+                .and_then(Icon::parse)
+                .map(|icon| icon.word());
+            checked.push((label, url, link_access(&link.access), icon));
+        }
+        let site = self.site;
+        self.db
+            .call(move |db| {
+                let transaction = db.transaction()?;
+                let links: i64 = transaction
+                    .prepare(
+                        "SELECT COUNT(*) FROM sidebar_items
+                         WHERE kind = 'link' AND hub_site_id = ?1",
+                    )?
+                    .query_row([site], |row| row.get(0))?;
+                let had = usize::try_from(links).unwrap_or(usize::MAX);
+                if had.saturating_add(checked.len()) > MAX_LINKS {
+                    return Ok(Err(Refused::TooManyLinks));
+                }
+                let mut made = Vec::with_capacity(checked.len());
+                for (label, url, access, icon) in &checked {
+                    let icon = match icon {
+                        Some(word) if icon_exists(&transaction, word)? => Some(word),
+                        _ => None,
+                    };
+                    let next = next_position(&transaction, site)?;
+                    transaction.execute(
+                        "INSERT INTO sidebar_items
+                         (kind, url, label, icon, position, visibility, min_rank, hub_site_id)
+                         VALUES ('link', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        (
+                            url,
+                            label,
+                            icon,
+                            next,
+                            access.word(),
+                            access.min_rank_word(),
+                            site,
+                        ),
+                    )?;
+                    let id = transaction.last_insert_rowid();
+                    write_groups(&transaction, id, access)?;
+                    made.push(id);
+                }
+                transaction.commit()?;
+                Ok(Ok(made))
             })
             .await
             .map_err(AuthError::Db)

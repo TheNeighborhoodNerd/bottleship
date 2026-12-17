@@ -47,7 +47,8 @@ pub fn target(address: &str) -> Option<(String, u16)> {
         Some((host, port)) => (host, port.parse().ok()?),
         None => (authority, default_port),
     };
-    (!host.is_empty()).then(|| (host.to_string(), port))
+    // An IPv6 address needs its brackets: `fd00::5:8080` could mean two things.
+    (!host.is_empty() && !host.contains(':')).then(|| (host.to_string(), port))
 }
 
 /// How long looking up one name may take, waiting for a thread included.
@@ -595,6 +596,8 @@ mod tests {
             "http://:80",
             "http://[]",
             "http://[]:80",
+            "http://fd00::5:8080",
+            "http://::1",
         ] {
             assert_eq!(target(bad), None, "{bad}");
         }

@@ -24,6 +24,7 @@ use semver::Version;
 /// Every version's notes, as written. Add a line here with each release
 /// (the `the_running_version_has_notes` test fails without one).
 const FILES: &[(&str, &str)] = &[
+    ("0.0.4", include_str!("../whats-new/0.0.4.md")),
     ("0.0.3", include_str!("../whats-new/0.0.3.md")),
     ("0.0.2", include_str!("../whats-new/0.0.2.md")),
 ];
@@ -352,5 +353,15 @@ mod tests {
             ["0.0.3", "0.0.2"]
         );
         assert!(moves_up(Some("garbage"), "0.0.3"));
+    }
+
+    /// A closed window must be hidden: a rule for `.whats-new:not(:modal)`
+    /// that sets `display` also fits the closed one, and "Got it" left it on
+    /// the page (found in 0.0.3).
+    #[test]
+    fn the_closed_window_is_not_shown_by_the_stylesheet() {
+        let css = include_str!("../static/bottleship.css");
+        assert!(css.contains(".whats-new[open]:not(:modal) {"));
+        assert!(!css.contains(".whats-new:not(:modal)"));
     }
 }

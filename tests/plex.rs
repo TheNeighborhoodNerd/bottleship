@@ -257,6 +257,7 @@ async fn site() -> Site {
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db: db.clone(),
         auth: auth.clone(),
         home_networks: Vec::new().into(),
@@ -943,6 +944,7 @@ async fn the_plex_page_needs_two_factor_to_change_anything() {
         "/admin/plex/server",
         "/admin/plex/check",
         "/admin/plex/import",
+        "/admin/logins/import",
         "/admin/plex/forget",
     ] {
         let reply = browser.post(&site, path, "server=srv-home").await;
@@ -1203,20 +1205,66 @@ async fn importing_signs_out_people_no_longer_shared_with_and_keeps_their_accoun
     );
 }
 
+/// The import page once it has finished.
+async fn finished_import(site: &Site, browser: &Browser) -> String {
+    for _ in 0..100 {
+        let page = browser.get(site, "/admin/logins/import").await;
+        if !page.text.contains("<progress") {
+            return page.text;
+        }
+        assert!(page.text.contains("Adding people"), "{}", page.text);
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the import never finished");
+}
+
 #[tokio::test]
-async fn the_import_button_shows_the_report() {
+async fn importing_says_how_many_first_and_does_nothing_until_the_yes() {
     let site = site().await;
     connect(&site).await;
     let sam = sam_with_two_factor(&site).await;
     let browser = Browser::with_cookie(&sam.cookie);
-    let page = browser.post(&site, "/admin/plex/import", "").await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
-    assert!(page.text.contains("What the import did"));
+    let before = browser.get(&site, "/admin/logins/import").await;
+    assert!(before.text.contains("there is no import to show"));
+    let people = site.plex.shared_people().await.unwrap().len();
+    assert!(people > 0);
+
+    let asked = browser.post(&site, "/admin/plex/import", "").await;
+    assert_eq!(asked.status, StatusCode::SEE_OTHER, "{}", asked.text);
+    let page = browser.get(&site, "/admin/logins/import").await;
+    assert!(page.text.contains("from Plex?"), "{}", page.text);
     assert!(page.text.contains("robin.c62"));
+    let is_here = async || {
+        accounts(&site, &sam)
+            .await
+            .iter()
+            .any(|a| a.username == "robin.c62")
+    };
+    assert!(!is_here().await, "added before the yes");
+
+    // A yes to some other list does nothing.
+    browser
+        .post(&site, "/admin/logins/import", "list=another")
+        .await;
+    let page = browser.get(&site, "/admin/logins/import").await;
+    assert!(page.text.contains("from Plex?"), "{}", page.text);
+    assert!(!is_here().await);
+
+    let token = page.text.split("name=\"list\" value=\"").nth(1).unwrap();
+    let token = token.split('"').next().unwrap().to_string();
+    let yes = format!("list={token}");
+    let started = browser.post(&site, "/admin/logins/import", &yes).await;
+    assert_eq!(started.status, StatusCode::SEE_OTHER, "{}", started.text);
+    let page = finished_import(&site, &browser).await;
+    assert!(page.contains("What the import did"), "{page}");
+    assert!(is_here().await);
     // The friends' emails are never read into Bottleship's pages.
     assert!(!site.fake.requests().is_empty());
-    let again = browser.post(&site, "/admin/plex/import", "").await;
-    assert!(again.text.contains("Already in Bottleship"));
+
+    browser.post(&site, "/admin/plex/import", "").await;
+    let again = browser.get(&site, "/admin/logins/import").await;
+    assert!(again.text.contains("nobody new to add"), "{}", again.text);
+    assert!(!again.text.contains("name=\"list\""), "{}", again.text);
 }
 
 #[tokio::test]

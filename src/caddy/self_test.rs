@@ -259,10 +259,11 @@ impl Caddy {
     }
 }
 
-/// Apps behind the gate that aren't open to everyone.
+/// Apps behind the gate that aren't open to everyone. One that was only
+/// found in Caddy (#515) isn't behind it until an admin says so.
 fn shut_apps(db: &Connection) -> rusqlite::Result<Vec<String>> {
     let rows = db
-        .prepare("SELECT address FROM apps WHERE visibility != 'everyone' ORDER BY address")?
+        .prepare("SELECT address FROM apps WHERE visibility != 'everyone' AND found_in_caddy = 0 ORDER BY address")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)

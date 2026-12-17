@@ -6,7 +6,13 @@
 !whats-new/
 !static/
 !themes/
+!templates/
 !integrations/
 !library/
 !vendor/
 !ghostship/
+!scripts/bottleship-setup.sh
+# Licences and credits travel inside the image.
+!LICENSE
+!THIRD-PARTY-NOTICES.md
+!licenses/

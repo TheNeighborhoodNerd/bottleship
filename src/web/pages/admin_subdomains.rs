@@ -178,6 +178,16 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
         links.push(site_url(&context, &site.address).await);
     }
     let reading = state.caddy.look().await.caddyfile.ok();
+    // Each thing wrong with an app's block in Caddy is a word or two in its
+    // row, and explained once under the table.
+    let mut wrong: Vec<(Text, Text)> = Vec::new();
+    for app in &apps {
+        if let Some(problem) = super::admin_apps::caddy_problem(app, reading.as_ref())
+            && !wrong.contains(&problem)
+        {
+            wrong.push(problem);
+        }
+    }
     let ui = Ui::current();
     let main = html! {
         h1 { (ui.t(Text::SubdomainsTitle)) }
@@ -191,9 +201,10 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
             p { (ui.t(Text::NoSitesYet)) }
         } @else {
             (table_box("subdomains-heading", html! {
-                table {
+                table.users.ordered.subdomain-rows {
                     thead {
                         tr {
+                            (super::row_order::heading(&ui))
                             th scope="col" { (ui.t(Text::ColumnAddress)) }
                             th scope="col" { (ui.t(Text::ColumnShowing)) }
                             th scope="col" { (ui.t(Text::ColumnWhoCanOpen)) }
@@ -204,14 +215,20 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                     tbody {
                         @for app in &apps {
                             tr {
+                                // Apps have no order of their own here; the
+                                // Menu tab has it.
+                                td.order-cell {}
                                 th scope="row" {
-                                    (app.name) br;
+                                    (app.name) (' ')
                                     small { code { (app.address) } }
                                 }
-                                td {
+                                td.cell-wrap {
                                     (ui.t(Text::SubdomainShowsApp))
                                     br;
-                                    small { (super::admin_apps::caddy_status(&ui, app, reading.as_ref())) }
+                                    @match super::admin_apps::caddy_problem(app, reading.as_ref()) {
+                                        Some((short, _)) => strong.address-clash { (ui.t(short)) },
+                                        None => small { (super::admin_apps::caddy_status(&ui, app, reading.as_ref())) },
+                                    }
                                 }
                                 td {
                                     (ui.t(access_short(&app.access)))
@@ -222,8 +239,8 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                                     @if app.api_key_hash.is_some() { br; (ui.t(Text::ApiKeyShort)) }
                                 }
                                 td { a href=(ADMIN_SIDEBAR) { (ui.t(Text::SubdomainMenuTabLink)) } }
-                                td {
-                                    a href=(format!("{}?id={}", ADMIN_APP, app.id.get())) {
+                                td.users-actions {
+                                    a.button.button-secondary href=(format!("{}?id={}", ADMIN_APP, app.id.get())) {
                                         (ui.t(Text::ManageSiteLink))
                                         (screen_reader_context(&ui, Text::ForName, &app.name))
                                     }
@@ -232,6 +249,14 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                         }
                         @for (index, (site, link)) in sites.iter().zip(&links).enumerate() {
                             tr {
+                                (super::row_order::cell(&ui, &super::row_order::Place {
+                                    action: ADMIN_SITE_MOVE,
+                                    id: &site.id.get().to_string(),
+                                    also: None,
+                                    name: &site.address,
+                                    first: index == 0,
+                                    last: index + 1 == sites.len(),
+                                }))
                                 th scope="row" {
                                     a href=(link) { (site.address) }
                                     @if site.bottleships_own {
@@ -246,27 +271,20 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                                 }
                                 td { (ui.t(access_short(&site.access))) }
                                 td {
-                                    p {
-                                        @if site.hidden {
-                                            (ui.t(Text::HiddenFromMenuShort))
-                                        } @else {
-                                            (ui.t(Text::InMenuShort))
-                                        }
+                                    @if site.hidden {
+                                        (ui.t(Text::HiddenFromMenuShort))
+                                    } @else {
+                                        (ui.t(Text::InMenuShort))
                                     }
-                                    @if index > 0 {
-                                        (site_button(&ui, ADMIN_SITE_MOVE, site, ("direction", "up"), Text::MoveUpButton))
-                                    }
-                                    @if index + 1 < sites.len() {
-                                        (site_button(&ui, ADMIN_SITE_MOVE, site, ("direction", "down"), Text::MoveDownButton))
-                                    }
+                                }
+                                td.users-actions {
                                     @if site.hidden {
                                         (site_button(&ui, ADMIN_SITE_HIDDEN, site, ("hidden", "0"), Text::ShowInMenuButton))
                                     } @else {
                                         (site_button(&ui, ADMIN_SITE_HIDDEN, site, ("hidden", "1"), Text::HideFromMenuButton))
                                     }
-                                }
-                                td {
-                                    a href=(format!("{}?id={}", ADMIN_SITE, site.id.get())) {
+                                    (' ')
+                                    a.button.button-secondary href=(format!("{}?id={}", ADMIN_SITE, site.id.get())) {
                                         (ui.t(Text::ManageSiteLink))
                                         (screen_reader_context(&ui, Text::ManageSiteContext, &site.address))
                                     }
@@ -276,6 +294,15 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                     }
                 }
             }))
+            (super::row_order::script(&ui))
+        }
+        @if !wrong.is_empty() {
+            dl.row-problems {
+                @for (short, full) in &wrong {
+                    dt { strong.address-clash { (ui.t(*short)) } }
+                    dd { (ui.t(*full)) }
+                }
+            }
         }
         @if !apps.is_empty() {
             p { (ui.t(Text::AppGateLineIntro)) }

@@ -6,9 +6,15 @@
 //! Device names and addresses are household members' data: only admins see
 //! them, and only the newest sighting from each source is kept.
 
+pub mod diagram;
+pub mod history;
+pub mod live;
+pub mod lldp;
 pub mod map;
 pub mod oui;
 pub mod ports;
+pub mod racks;
+pub mod recog;
 
 use std::time::Duration;
 
@@ -175,12 +181,13 @@ pub fn record(
         }
         let ips: Vec<String> = device.ips.iter().map(ToString::to_string).collect();
         tx.execute(
-            "INSERT INTO network_seen (mac, source, name, ips, kind, uplink, signal, seen, maker, name_from, now)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO network_seen (mac, source, name, ips, kind, uplink, signal, seen, maker, name_from, now, announced)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (mac, source) DO UPDATE SET
                 name = excluded.name, ips = excluded.ips, kind = excluded.kind,
                 uplink = excluded.uplink, signal = excluded.signal, seen = excluded.seen,
-                maker = excluded.maker, name_from = excluded.name_from, now = excluded.now",
+                maker = excluded.maker, name_from = excluded.name_from, now = excluded.now,
+                announced = excluded.announced",
             (
                 &device.mac,
                 source,
@@ -193,6 +200,7 @@ pub fn record(
                 &device.maker,
                 device.name_from.map(NameFrom::key),
                 device.now.to_stored(),
+                (!device.announced.is_empty()).then(|| device.announced.join(",")),
             ),
         )?;
     }
@@ -329,6 +337,9 @@ pub struct Listed {
     pub maker: Option<String>,
     /// Where `maker` came from: a source's name, or `None` for the list.
     pub maker_by: Option<String>,
+    /// What it says it is over multicast DNS (kinds words), from the
+    /// newest source that says.
+    pub announced: Vec<String>,
     /// The app connections that see it, by name.
     pub sources: Vec<String>,
     /// How it is doing now, from the newest report of each source that
@@ -405,6 +416,7 @@ type SeenRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 /// Every device, newest first; `only` limits it to one hardware address.
@@ -431,6 +443,7 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
                 signal: None,
                 maker: None,
                 maker_by: None,
+                announced: Vec::new(),
                 sources: Vec::new(),
                 now: Default::default(),
             })
@@ -438,7 +451,7 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
         .collect::<Result<_, _>>()?;
     let seen: Vec<SeenRow> = db
         .prepare(
-            "SELECT s.mac, s.name, s.ips, s.kind, s.uplink, s.signal, c.name, s.maker, s.name_from, s.now
+            "SELECT s.mac, s.name, s.ips, s.kind, s.uplink, s.signal, c.name, s.maker, s.name_from, s.now, s.announced
                FROM network_seen s
                JOIN (SELECT 'connection:' || id AS source, name FROM app_connections
                      UNION ALL SELECT 'machine:' || id, name FROM machines) c
@@ -458,6 +471,7 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
+                row.get(10)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -466,7 +480,7 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
         .enumerate()
         .map(|(index, device)| (device.mac.clone(), index))
         .collect();
-    for (mac, name, ips, kind, uplink, signal, source, maker, name_from, now) in seen {
+    for (mac, name, ips, kind, uplink, signal, source, maker, name_from, now, announced) in seen {
         let Some(device) = at.get(&mac).and_then(|index| found.get_mut(*index)) else {
             continue;
         };
@@ -506,6 +520,14 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
             device.maker = Some(maker);
             device.maker_by = Some(source.clone());
         }
+        // Newest first: the newest source that says what it is gives it,
+        // and only known words count.
+        if device.announced.is_empty()
+            && let Some(announced) = announced
+        {
+            let words: Vec<&str> = announced.split(',').collect();
+            device.announced = ghostship_proto::kinds::clean_kinds(&words);
+        }
         if !device.sources.contains(&source) {
             device.sources.push(source);
         }
@@ -520,7 +542,44 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
             device.maker = oui::maker(&device.mac).map(str::to_string);
         }
     }
+    lift_gear_seen(&mut found);
     Ok(found)
+}
+
+/// A router, switch or access point that a source never lists itself is
+/// still plainly up when a device behind it was seen: the traffic had to go
+/// through it. So gear is seen as recently as the newest device that connects
+/// through it, however many hops down. Without this the Network page said
+/// "0 of 5 gear online" beside twelve devices online.
+fn lift_gear_seen(found: &mut [Listed]) {
+    use crate::integrations::devices::Kind;
+    let seen: Vec<(usize, i64)> = found
+        .iter()
+        .enumerate()
+        .map(|(index, device)| (index, device.last_seen))
+        .collect();
+    for (index, last_seen) in seen {
+        let mut at = index;
+        // Eight hops is deeper than any home network; it also ends a loop.
+        for _ in 0..8 {
+            let Some(uplink) = found[at].uplink.clone() else {
+                break;
+            };
+            let Some(parent) = found.iter().position(|other| other.mac == uplink) else {
+                break;
+            };
+            if !matches!(
+                found[parent].kind,
+                Some(Kind::Router | Kind::Switch | Kind::AccessPoint)
+            ) {
+                break;
+            }
+            if found[parent].last_seen < last_seen {
+                found[parent].last_seen = last_seen;
+            }
+            at = parent;
+        }
+    }
 }
 
 /// The network drivers that give a container its own address on the home
@@ -738,6 +797,7 @@ pub fn save(
 
 /// Forgets a device: its rows go, and it shows as new if it comes back.
 pub fn forget(db: &Connection, mac: &str) -> rusqlite::Result<bool> {
+    history::forget_device(db, mac)?;
     Ok(db.execute("DELETE FROM network_devices WHERE mac = ?1", [mac])? == 1)
 }
 
@@ -828,6 +888,10 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
             return;
         }
     };
+    // Whether any source answered, for the history: when none did, nobody
+    // is said to have gone away.
+    let mut answered = false;
+    let mut failed = false;
     for connection in list {
         let kind = connection.kind.clone();
         let integration = match db
@@ -860,10 +924,12 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
         let source = connection_source(id);
         let saved = match found {
             Ok(found) => {
+                answered = true;
                 db.call(move |db| record(db, &source, &found.devices, now).map(|_| ()))
                     .await
             }
             Err(problem) => {
+                failed = true;
                 db.call(move |db| record_problem(db, &source, &problem, now))
                     .await
             }
@@ -875,6 +941,12 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
     // Ghostship machines record what they see as they report; this looks at
     // every source's result together.
     if let Err(error) = db.call(move |db| alert_gone(db, now).map(|_| ())).await {
+        crate::web::log_problem(&error);
+    }
+    // Only when every source answered: with one down, what only it reports
+    // would age out and read as a crowd going away.
+    let looked = answered && !failed;
+    if let Err(error) = db.call(move |db| history::record(db, now, looked)).await {
         crate::web::log_problem(&error);
     }
 }
@@ -916,6 +988,7 @@ mod tests {
             signal: None,
             maker: None,
             name_from: None,
+            announced: Vec::new(),
             now: Default::default(),
         }
     }
@@ -960,6 +1033,38 @@ mod tests {
             )
             .unwrap();
         assert_eq!(last, 700);
+    }
+
+    #[test]
+    fn gear_is_seen_as_recently_as_the_newest_device_behind_it() {
+        use crate::integrations::devices::Kind as DeviceKind;
+        let mut db = db();
+        let mut switch = device("02:00:00:00:00:10", "main-switch");
+        switch.kind = Some(DeviceKind::Switch);
+        let mut ap = device("02:00:00:00:00:11", "lounge-ap");
+        ap.kind = Some(DeviceKind::AccessPoint);
+        ap.uplink = Some(switch.mac.clone());
+        record(&mut db, "connection:1", &[switch.clone(), ap.clone()], 100).unwrap();
+        // Later only a phone is listed, on the access point: the gear itself
+        // is not, but the phone could not be seen without it.
+        let mut phone = device("02:00:00:00:00:12", "phone");
+        phone.uplink = Some(ap.mac.clone());
+        record(&mut db, "connection:1", &[phone], 5_000).unwrap();
+        let listed = list(&db, None).unwrap();
+        let seen = |mac: &str| listed.iter().find(|d| d.mac == mac).unwrap().last_seen;
+        assert_eq!(seen("02:00:00:00:00:12"), 5_000);
+        assert_eq!(seen("02:00:00:00:00:11"), 5_000, "the access point");
+        assert_eq!(seen("02:00:00:00:00:10"), 5_000, "the switch above it");
+        // A device that is not gear is never lifted by what hangs under it.
+        let mut printer = device("02:00:00:00:00:13", "printer");
+        printer.uplink = Some("02:00:00:00:00:12".to_string());
+        record(&mut db, "connection:1", &[printer], 9_000).unwrap();
+        let listed = list(&db, None).unwrap();
+        let phone = listed
+            .iter()
+            .find(|d| d.mac == "02:00:00:00:00:12")
+            .unwrap();
+        assert_eq!(phone.last_seen, 5_000);
     }
 
     #[test]

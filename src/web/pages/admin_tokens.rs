@@ -3,7 +3,7 @@
 //! chosen capabilities, the same ones plugins ask for, and may be sent
 //! events). Shown once; stored only as a hash.
 
-use crate::web::confirm::Confirmed;
+use crate::web::confirm::HighRisk;
 use axum::response::Response;
 use maud::{Markup, html};
 
@@ -138,6 +138,10 @@ pub fn kind_words(kind: EventKind) -> Text {
         EventKind::DevicePortNew => Text::EventDevicePortNew,
         EventKind::DeviceGone => Text::EventDeviceGone,
         EventKind::NumberAlert => Text::EventNumberAlert,
+        EventKind::ContainerAlert => Text::EventContainerAlert,
+        EventKind::StackPutBack => Text::EventStackPutBack,
+        EventKind::StackWaiting => Text::EventStackWaiting,
+        EventKind::ContainerJobFailed => Text::EventContainerJobFailed,
         EventKind::NumberCleared => Text::EventNumberCleared,
         EventKind::HeartbeatLate => Text::EventHeartbeatLate,
         EventKind::HeartbeatBack => Text::EventHeartbeatBack,
@@ -375,7 +379,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
 }
 
 /// `POST /admin/tokens`: makes one (two-step), shown once on the answer.
-pub async fn make(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn make(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Response {
     let Posted { context, answers } = posted;
     let program = answer(&answers, "kind") == "program";
     let pick = |site: &str, other: &str| {

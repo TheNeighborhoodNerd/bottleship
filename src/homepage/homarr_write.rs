@@ -88,7 +88,9 @@ pub fn write(
                     connections,
                 } => {
                     let mut options = options.clone();
-                    let mut private = false;
+                    // Bottleship's own data (checks, machines, containers) starts
+                    // for admins only, as when added on the board.
+                    let mut private = crate::boards::reads::local_starts_private(kind);
                     if !wanted.is_empty() {
                         let mut ids = Vec::new();
                         for app in wanted {
@@ -451,6 +453,8 @@ fn connection_id(
         params![name, connection.kind, connection.address, saving.now],
     )?;
     let id = db.last_insert_rowid();
+    // Its first reading at once, not at the next beat.
+    crate::widgets::read_soon();
     if let Some(place) = &connection.place {
         crate::connections::seal_into(db, saving.sealer, id, place, &connection.address)?;
     }

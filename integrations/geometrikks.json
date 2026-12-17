@@ -3,6 +3,11 @@
   "key": "geometrikks",
   "name": "GeoMetrikks",
   "version": "1.1.0",
+  "find": {
+    "images": [
+      "ghcr.io/gilbn/geometrikks"
+    ]
+  },
   "needs_key": true,
   "private": true,
   "health": {

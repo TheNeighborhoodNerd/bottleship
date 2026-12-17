@@ -221,6 +221,10 @@ mod tests {
             }
         }
         // post_to_app: 2026-11-22 (#59, "yes to option 2").
-        assert_eq!(Capability::ALL.len(), 8, "a new capability needs X's say");
+        assert_eq!(
+            Capability::ALL.len(),
+            8,
+            "a new capability needs the owner's say"
+        );
     }
 }

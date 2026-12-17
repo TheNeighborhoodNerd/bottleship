@@ -26,10 +26,10 @@ pub fn check_address(address: &str, ping_address: &str) -> Option<String> {
 /// tile, or sets its icon. Other kinds are left alone.
 pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
     // Kind, title, address, icon and app of the tile.
-    type TileRow = (String, String, String, Option<String>, Option<i64>);
+    type TileRow = (String, String, String, Option<String>, Option<i64>, String);
     let row: Option<TileRow> = db
         .query_row(
-            "SELECT kind, title, address, icon, board_app_id FROM tiles WHERE id = ?1",
+            "SELECT kind, title, address, icon, board_app_id, body FROM tiles WHERE id = ?1",
             [tile],
             |row| {
                 Ok((
@@ -38,11 +38,12 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((kind, title, address, icon, app)) = row else {
+    let Some((kind, title, address, icon, app, description)) = row else {
         return Ok(());
     };
     if kind != "app" {
@@ -51,9 +52,13 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
     let name = app_name(&title, &address);
     match app {
         Some(app) => {
+            // The tile's one-line description (#528) is kept only when it
+            // has one: an empty body never wipes what the Apps page wrote.
             db.execute(
-                "UPDATE board_apps SET name = ?1, address = ?2, icon = ?3 WHERE id = ?4",
-                params![name, address, icon, app],
+                "UPDATE board_apps SET name = ?1, address = ?2, icon = ?3,
+                     description = CASE WHEN ?5 = '' THEN description ELSE ?5 END
+                 WHERE id = ?4",
+                params![name, address, icon, app, description],
             )?;
             // The other items showing it keep their copies the same (#380).
             db.execute(
@@ -64,10 +69,10 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
         None => {
             // On the site of the tile's board (step 48b).
             let added = db.execute(
-                "INSERT INTO board_apps (name, address, icon, created_at, hub_site_id)
-                 SELECT ?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER), d.hub_site_id
+                "INSERT INTO board_apps (name, address, icon, description, created_at, hub_site_id)
+                 SELECT ?1, ?2, ?3, ?5, CAST(strftime('%s', 'now') AS INTEGER), d.hub_site_id
                    FROM tiles t JOIN dashboards d ON d.id = t.dashboard_id WHERE t.id = ?4",
-                params![name, address, icon, tile],
+                params![name, address, icon, tile, description],
             )?;
             if added != 1 {
                 // The tile (or its board) is gone: there's no app to link.
@@ -174,6 +179,67 @@ pub fn lights(db: &Connection, now: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// What asking an app's address once showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tried {
+    /// Answered, and the page does not forbid a frame.
+    Answers,
+    /// Answered, but its headers forbid being shown in a frame.
+    NoFrame,
+    /// No answer (or not an address that may be asked).
+    Down,
+}
+
+impl Tried {
+    /// The worse of two results (down, then no frame, then answers).
+    pub fn worse(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Down, _) | (_, Self::Down) => Self::Down,
+            (Self::NoFrame, _) | (_, Self::NoFrame) => Self::NoFrame,
+            _ => Self::Answers,
+        }
+    }
+
+    /// The code the Apps page reads a result from.
+    pub fn notice(self) -> &'static str {
+        match self {
+            Self::Answers => "test_ok",
+            Self::NoFrame => "test_noframe",
+            Self::Down => "test_down",
+        }
+    }
+}
+
+/// Whether an answer's headers forbid being shown in a frame: an
+/// `X-Frame-Options` of any kind, or a content policy with `frame-ancestors`.
+pub fn forbids_frames(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("x-frame-options")
+            || (name.eq_ignore_ascii_case("content-security-policy")
+                && value.to_ascii_lowercase().contains("frame-ancestors"))
+    })
+}
+
+/// Asks `address` once (the same vetting and limits as every outside
+/// request) and says what came back. Nothing is kept.
+pub async fn try_address(address: &str) -> Tried {
+    let Some(parsed) = crate::fetch::AppAddress::parse_connection(address) else {
+        return Tried::Down;
+    };
+    let request = crate::fetch::Request {
+        method: "GET",
+        path: "",
+        headers: &[],
+        json: None,
+        form: None,
+    };
+    match crate::fetch::send(&parsed, &request).await {
+        Ok(answer) if forbids_frames(&answer.headers) => Tried::NoFrame,
+        Ok(_) => Tried::Answers,
+        Err(_) => Tried::Down,
+    }
+}
+
 /// One app, as the Apps page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardApp {
@@ -182,6 +248,8 @@ pub struct BoardApp {
     pub description: String,
     pub address: String,
     pub ping_address: String,
+    /// What people on the home network open instead of `address` (empty: none).
+    pub home_address: String,
     /// The last check: up, down, or not checked yet.
     pub up: Option<bool>,
     pub ms: Option<i64>,
@@ -196,6 +264,8 @@ pub struct AppForm {
     pub description: String,
     pub address: String,
     pub ping_address: String,
+    /// For people on the home network, when it differs (empty: none).
+    pub home_address: String,
 }
 
 /// Why an app wasn't saved, with the field it is about.
@@ -207,6 +277,7 @@ pub enum AppRefused {
     /// Not an `http://` or `https://` address.
     AddressBad,
     PingAddressBad,
+    HomeAddressBad,
 }
 
 impl AppRefused {
@@ -216,6 +287,7 @@ impl AppRefused {
             Self::DescriptionTooLong => "description",
             Self::AddressBad => "address",
             Self::PingAddressBad => "ping_address",
+            Self::HomeAddressBad => "home_address",
         }
     }
 }
@@ -252,12 +324,20 @@ pub fn check_form(form: &AppForm) -> Result<AppForm, Vec<AppRefused>> {
             String::new()
         }),
     };
+    let home_address = match form.home_address.trim() {
+        "" => String::new(),
+        typed => crate::dashboards::check_address(typed).unwrap_or_else(|_| {
+            refused.push(AppRefused::HomeAddressBad);
+            String::new()
+        }),
+    };
     if refused.is_empty() {
         Ok(AppForm {
             name,
             description,
             address,
             ping_address,
+            home_address,
         })
     } else {
         Err(refused)
@@ -267,21 +347,22 @@ pub fn check_form(form: &AppForm) -> Result<AppForm, Vec<AppRefused>> {
 /// Every app on `site`, by name.
 pub fn list(db: &Connection, site: HubSiteId) -> rusqlite::Result<Vec<BoardApp>> {
     db.prepare(
-        "SELECT a.id, a.name, a.description, a.address, a.ping_address, a.up, a.ms,
+        "SELECT a.id, a.name, a.description, a.address, a.ping_address, a.home_address, a.up, a.ms,
                 (SELECT COUNT(*) FROM tiles t WHERE t.board_app_id = a.id)
          FROM board_apps a WHERE a.hub_site_id = ?1 ORDER BY a.name COLLATE NOCASE, a.id",
     )?
     .query_map([site], |row| {
-        let up: Option<i64> = row.get(5)?;
+        let up: Option<i64> = row.get(6)?;
         Ok(BoardApp {
             id: row.get(0)?,
             name: row.get(1)?,
             description: row.get(2)?,
             address: row.get(3)?,
             ping_address: row.get(4)?,
+            home_address: row.get(5)?,
             up: up.map(|up| up == 1),
-            ms: row.get(6)?,
-            items: row.get(7)?,
+            ms: row.get(7)?,
+            items: row.get(8)?,
         })
     })?
     .collect()
@@ -300,14 +381,15 @@ pub fn save(
         None => {
             db.execute(
                 "INSERT INTO board_apps
-                     (name, description, address, ping_address, created_at, hub_site_id)
-                 VALUES (?1, ?2, ?3, ?4, CAST(strftime('%s', 'now') AS INTEGER), ?5)",
+                     (name, description, address, ping_address, home_address, created_at, hub_site_id)
+                 VALUES (?1, ?2, ?3, ?4, ?6, CAST(strftime('%s', 'now') AS INTEGER), ?5)",
                 params![
                     form.name,
                     form.description,
                     form.address,
                     form.ping_address,
-                    site
+                    site,
+                    form.home_address
                 ],
             )?;
             crate::uptime::check_soon();
@@ -317,7 +399,7 @@ pub fn save(
             let changed = db.execute(
                 "UPDATE board_apps SET name = ?1, description = ?2,
                      up = CASE WHEN address = ?3 AND ping_address = ?4 THEN up ELSE NULL END,
-                     address = ?3, ping_address = ?4
+                     address = ?3, ping_address = ?4, home_address = ?7
                  WHERE id = ?5 AND hub_site_id = ?6",
                 params![
                     form.name,
@@ -325,7 +407,8 @@ pub fn save(
                     form.address,
                     form.ping_address,
                     id,
-                    site
+                    site,
+                    form.home_address
                 ],
             )?;
             if changed == 1 {
@@ -363,12 +446,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_frame_is_forbidden_by_either_header() {
+        let header = |name: &str, value: &str| vec![(name.to_string(), value.to_string())];
+        assert!(forbids_frames(&header("X-Frame-Options", "SAMEORIGIN")));
+        assert!(forbids_frames(&header(
+            "content-security-policy",
+            "default-src 'self'; frame-ancestors 'none'"
+        )));
+        assert!(!forbids_frames(&header(
+            "content-security-policy",
+            "default-src 'self'"
+        )));
+        assert!(!forbids_frames(&[]));
+        assert_eq!(Tried::Answers.worse(Tried::NoFrame), Tried::NoFrame);
+        assert_eq!(Tried::NoFrame.worse(Tried::Down), Tried::Down);
+    }
+
+    #[test]
     fn the_app_form_is_checked() {
         let good = AppForm {
             name: " Jellyfin ".into(),
             description: String::new(),
             address: "http://media.lan:8096".into(),
             ping_address: String::new(),
+            home_address: String::new(),
         };
         assert_eq!(
             check_form(&good).map(|form| form.name),
@@ -379,6 +480,7 @@ mod tests {
             description: "x".repeat(513),
             address: "javascript:alert(1)".into(),
             ping_address: "ftp://x".into(),
+            home_address: String::new(),
         };
         assert_eq!(
             check_form(&bad),
@@ -469,6 +571,7 @@ mod tests {
             description: String::new(),
             address: "http://films.lan:8096".to_string(),
             ping_address: String::new(),
+            home_address: String::new(),
         };
         save(&connection, HubSiteId::MAIN, Some(app), &form)?;
         for tile in [10, 11] {

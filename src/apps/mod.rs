@@ -433,7 +433,7 @@ impl Apps {
             db.prepare(
                 "UPDATE apps SET name = ?1, address = ?2, upstream = ?3, visibility = ?4,
                         min_rank = ?5, home_only = ?6, api_key_hash = ?7, key_in_address = ?9,
-                        home_screen_icons = ?10
+                        home_screen_icons = ?10, found_in_caddy = 0
                  WHERE id = ?8",
             )?
             .execute((

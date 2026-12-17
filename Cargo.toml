@@ -1,6 +1,6 @@
 [package]
 name = "bottleship"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.99"
 description = "Bottleship: a self-hosted website, dashboard, sign-in gate and system monitor for your home server"
@@ -20,8 +20,19 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "p
 # 0.6 is pure Rust (p256, rsa from RustCrypto; no OpenSSL). The registration and sign-in
 # challenges are kept server-side between two requests, which needs the state-serialisation
 # feature (the "danger" is storing it client-side, which Bottleship never does). The owner approved,
-# 2026-11-19 (issue #30). MPL-2.0: see deny.toml.
-webauthn-rs = { version = "=0.6.2", default-features = false, features = ["danger-allow-state-serialisation"] }
+# 2026-11-19 (issue #30). MPL-2.0: see deny.toml. `conditional-ui` adds no package: it is the
+# part of the library for passkey autofill (the browser offers a passkey on the username field,
+# no name typed first), 2026-12-15.
+webauthn-rs = { version = "=0.6.2", default-features = false, features = ["danger-allow-state-serialisation", "conditional-ui"] }
+# Pictures sent with a report (#518 task 6): the only way to be sure a photo's hidden
+# details (where it was taken) are gone is to decode it and draw it again, so this decodes
+# PNG, JPEG and WebP and writes a fresh PNG. Mature, widely used; no other formats, no threads.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+# Draws an app's SVG icon once as a PNG, so an SVG is never kept or served (#512). Pure Rust, the
+# usual library for this (linebender). Default features off: no text, no fonts read from the
+# system, no pictures inside pictures. src/icons/svg.rs also switches off its file reading and
+# refuses files made to be slow. 0.50.0 rather than 0.51.0, which was a week old.
+resvg = { version = "=0.50.0", default-features = false }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "multipart", "ws"] }
 # Already used by axum. Named here to stream website files from disk in
 # pieces (src/web/ranges.rs).
@@ -41,6 +52,11 @@ ipnet = { version = "=2.12.2", default-features = false, features = ["std"] }
 # Used by tower-http and many others; depends only on mime and unicase.
 mime_guess = { version = "=2.0.5", default-features = false }
 hmac = { version = "=0.13.0", default-features = false }
+# Unique visitors (job 7 part C): a HyperLogLog-style estimate of how many different
+# visitors came each day, from keyed codes that are never kept. Cloudflare's crate,
+# maintained (1.0.3, 2026-02), small for small counts and at most 4 KB a day, about
+# 1.6% error at its default precision. Writing our own estimator would need its own review.
+cardinality-estimator = { version = "=1.0.3", default-features = false }
 # Already used by axum. Named here so Bottleship can run its own connection loop
 # with time limits (axum::serve sets none; see src/web/server.rs), and, with
 # "client", so app widgets ask apps over a real HTTP/1.1 client instead of
@@ -57,9 +73,26 @@ url = { version = "=2.5.9", default-features = false, features = ["std"] }
 # Cargo.lock.
 serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+# Read the pages and styles of uploaded websites for what they load from other sites
+# (src/sites/outside.rs). lol_html is Cloudflare's HTML rewriter (BSD-3-Clause); cssparser is
+# Firefox's CSS reader (MPL-2.0, see deny.toml), in the version lol_html uses, so it is built once.
+cssparser = { version = "=0.36.0", default-features = false }
+lol_html = { version = "=3.0.3", default-features = false }
+# Writes the question and reads the answer of a DNS check (src/uptime/probes.rs). Answers are
+# untrusted packets: lengths, compression and pointer loops are checked by it. The mature Rust DNS
+# library, already in the tree for Ghostship. Only the protocol part: no resolver, no DNSSEC.
+hickory-proto = { version = "=0.26.3", default-features = false, features = ["std"] }
+# Reads the `Range` header, for part of a hosted file (src/web/ranges.rs). Needs no other package.
+http-range-header = { version = "=1.1.0", default-features = false }
+# What changed between two Caddyfiles (src/caddy/edit.rs), instead of a
+# hand-written comparison that gave up on a large file.
+similar = { version = "=3.2.1", default-features = false, features = ["std"] }
 # Already in Cargo.lock (through axum and lettre). Decoding form answers and
 # encoding text for web addresses (src/web/form.rs), instead of Bottleship's own.
 form_urlencoded = { version = "=1.2.3", default-features = false, features = ["std"] }
+# Reading spreadsheets into tables (src/collections/csv.rs), instead of a
+# hand-written reader.
+csv = { version = "=1.4.0", default-features = false }
 percent-encoding = { version = "=2.3.2", default-features = false, features = ["std"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "server", "service"] }
 maud = { version = "=0.27.0", default-features = false }
@@ -101,7 +134,7 @@ tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-u
 # the standard library can't, in safe Rust; tokio then sends and hears on it. Already in
 # Cargo.lock through tokio and lettre, at this version, so no new packages. MIT or Apache-2.0.
 socket2 = { version = "=0.6.5", default-features = false }
-lettre = { version = "=0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "rustls", "ring", "rustls-native-certs"] }
+lettre = { version = "=0.11.26", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "rustls", "ring", "rustls-native-certs"] }
 
 # Log in with Plex (step 18): Bottleship asks plex.tv over https, with the same
 # TLS packages lettre already brings in (named here at the versions in
@@ -144,6 +177,10 @@ jsonwebtoken = { version = "=9.3.1", default-features = false }
 # client's Authorization header (src/oidc/).
 base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
 maxminddb = { version = "=0.33.0", default-features = false }
+# Matching Rapid7 Recog fingerprints (src/network/recog.rs, the Scanopy port):
+# Recog's patterns are regular expressions. The Rust project's own regex crate
+# (MIT or Apache-2.0); its automata and syntax crates were already in the tree.
+regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std", "termios"] }
@@ -156,19 +193,22 @@ ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 # reader.
 quick-xml = { version = "=0.42.0", default-features = false }
 
+# Archive Team Warrior's websocket (step 66), also the pretend Ghostship in
+# tests/machines.rs. Plain `ws://` only (no TLS feature), so no new package:
+# already in Cargo.lock, at this version, through the dev-dependency.
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
+
 # Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
-ghostship-proto = { version = "=0.0.3", path = "ghostship/proto" }
+ghostship-proto = { version = "=0.0.4", path = "ghostship/proto" }
 
 [dev-dependencies]
-# A pretend Ghostship in tests/machines.rs (the same version Ghostship and axum use).
-tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 # Checksums for the hand-made test zips (already in Cargo.lock through zip).
 crc32fast = "=1.5.5"
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 
 [workspace]
-members = [".", "ghostship", "ghostship/proto"]
+members = [".", "ghostship", "ghostship/engine", "ghostship/proto"]
 # `cargo test` at the top tests Bottleship only; CI uses --workspace.
 default-members = ["."]
 

@@ -188,8 +188,14 @@ async fn draw_with(
         Err(error) => return server_error(error),
         Ok(viewer) => viewer,
     };
-    let mut collections =
-        super::collection_blocks::draw_for_page(&context.state, &ui, &found.body, &viewer).await;
+    let mut collections = super::collection_blocks::draw_for_page(
+        &context.state,
+        &ui,
+        &found.body,
+        &viewer,
+        &context.query,
+    )
+    .await;
     let is_admin = matches!(
         context.session,
         Some(Session::Admin(_) | Session::TwoStepAdmin(_))
@@ -384,6 +390,17 @@ pub fn draw_message(text: &str) -> Markup {
 
 /// Draws blocks. Every character is escaped by maud. The page's own title
 /// is the `h1`, so its headings start at `h2`.
+/// The most the tables drawn into one page may add to it, all together.
+pub(crate) const MOST_TABLE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Whether one more table drawing still fits on the page, adding it to what
+/// is `spent`.
+pub(crate) fn room_for(spent: &std::cell::Cell<usize>, drawn: &Markup) -> bool {
+    let total = spent.get().saturating_add(drawn.0.len());
+    spent.set(total);
+    total <= MOST_TABLE_BYTES
+}
+
 fn draw_blocks(
     page: PageId,
     blocks: &[Block],
@@ -391,6 +408,9 @@ fn draw_blocks(
     collections: &super::collection_blocks::Drawn,
     contact: &Markup,
 ) -> Markup {
+    // Tables drawn beforehand are written wherever a page names them: a page
+    // that names one thousands of times must not grow without end.
+    let spent = std::cell::Cell::new(0usize);
     html! {
         @for block in blocks {
             @match block {
@@ -408,7 +428,12 @@ fn draw_blocks(
                     @if let Some(drawn) = collections.get(OUTSIDE_SERVICES_KEY) { (drawn) }
                 }
                 Block::Collection(slug) => {
-                    @if let Some(drawn) = collections.get(slug) { (drawn) }
+                    @if let Some(drawn) = collections.get(slug).filter(|drawn| room_for(&spent, drawn)) { (drawn) }
+                }
+                Block::TableView { slug, words } => {
+                    @if let Some(drawn) = collections
+                        .get(&super::collection_blocks::table_view_key(slug, words))
+                        .filter(|drawn| room_for(&spent, drawn)) { (drawn) }
                 }
                 // Drawn beforehand by the code plugin (step 36), as page
                 // text; nothing when it is off, refused or failed.
@@ -725,5 +750,21 @@ pub async fn contact(posted: crate::web::Posted) -> Response {
             }
             redirect(&back)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_drawn_into_one_page_stop_at_the_limit() {
+        let spent = std::cell::Cell::new(0);
+        let big = maud::PreEscaped("x".repeat(MOST_TABLE_BYTES / 2 + 1));
+        assert!(room_for(&spent, &big));
+        // The same table named again goes over: it is left out, as is every
+        // later one.
+        assert!(!room_for(&spent, &big));
+        assert!(!room_for(&spent, &maud::PreEscaped("y".to_string())));
     }
 }

@@ -22,43 +22,38 @@ use crate::db::Db;
 
 /// A quick-access page the menu can hold. Settings is not one: it is pinned
 /// at the bottom for admins and can't be hidden, so nobody locks themselves
-/// out. New views (Containers, Security…) join this list as they come, and
-/// the migration's CHECK with them.
+/// out. Home (the logo leads there) and Containers (under Hosts and Settings)
+/// were items until 0.0.4 (2026-12-16): the table's CHECK still takes their
+/// words, and saved rows with them are passed over when read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuItem {
-    Home,
     Dashboards,
     /// Uptime: the monitor for admins, the status page for members.
     Status,
     Network,
     Machines,
-    /// What each machine runs (#323): the containers view.
-    Containers,
     /// Intrusion alerts (#323); only while the Security feature is on.
     Security,
 }
 
 impl MenuItem {
-    /// Every item, in the default order.
-    pub const ALL: [Self; 7] = [
-        Self::Home,
+    /// Every item, in the default order: Dashboards, Servers, Network,
+    /// Status (UI overhaul G1, 2026-12-14), with Settings below them all.
+    pub const ALL: [Self; 5] = [
         Self::Dashboards,
-        Self::Status,
-        Self::Network,
         Self::Machines,
-        Self::Containers,
+        Self::Network,
+        Self::Status,
         Self::Security,
     ];
 
     /// The word stored and sent in forms.
     pub fn word(self) -> &'static str {
         match self {
-            Self::Home => "home",
             Self::Dashboards => "dashboards",
             Self::Status => "status",
             Self::Network => "network",
             Self::Machines => "machines",
-            Self::Containers => "containers",
             Self::Security => "security",
         }
     }
@@ -68,19 +63,17 @@ impl MenuItem {
         Self::ALL.into_iter().find(|item| item.word() == word)
     }
 
-    /// Whether the item is in a new menu. Admins start with every item;
-    /// members with Home (Status is kept in the list but leads nowhere for a
-    /// member, 2026-11-28, so it is never drawn for them). Dashboards are for admins (2026-11-26 02:35: "I
+    /// Whether the item is in a new menu. Status is kept in a member's list
+    /// but leads nowhere for them (2026-11-28), so it is never drawn. Dashboards are for admins (2026-11-26 02:35: "I
     /// generally don't think dashboards should be for users. Just admins."):
     /// a member can still add the item, and it only leads somewhere once an
-    /// admin shares a board with them. Containers and Security are not in
-    /// anyone's new menu (the admin defaults were set on 2026-11-26): an admin
-    /// adds them with the page's pin or under Your menu.
+    /// admin shares a board with them. Security is not in anyone's new menu:
+    /// an admin adds it under Menubar.
     pub fn shown_by_default(self, admin: bool) -> bool {
         match self {
-            Self::Home | Self::Status => true,
+            Self::Status => true,
             Self::Dashboards | Self::Network | Self::Machines => admin,
-            Self::Containers | Self::Security => false,
+            Self::Security => false,
         }
     }
 }
@@ -118,13 +111,16 @@ pub fn arrange(rows: &[(MenuItem, bool, i64)], admin: bool) -> Vec<MenuChoice> {
     menu
 }
 
-/// A change asked for on Account → Your menu.
+/// A change asked for on the Menubar settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuChange {
     Show(MenuItem),
     Hide(MenuItem),
     Up(MenuItem),
     Down(MenuItem),
+    /// To this place among the items the person is offered, the first
+    /// being 0 (dragging).
+    To(MenuItem, usize),
     /// Back to the defaults for the role.
     Reset,
 }
@@ -147,6 +143,18 @@ impl MenuChange {
         }
     }
 
+    /// A move of one item, from a list that is put in order by arrows or by
+    /// dragging. Only real items can be named.
+    pub fn from_step(name: &str, step: crate::order::Step) -> Option<Self> {
+        use crate::order::Step;
+        let item = MenuItem::from_word(name)?;
+        Some(match step {
+            Step::Up => Self::Up(item),
+            Step::Down => Self::Down(item),
+            Step::To(place) => Self::To(item, place),
+        })
+    }
+
     /// The word for a form button.
     pub fn word(self) -> String {
         match self {
@@ -155,6 +163,7 @@ impl MenuChange {
             Self::Hide(item) => format!("hide:{}", item.word()),
             Self::Up(item) => format!("up:{}", item.word()),
             Self::Down(item) => format!("down:{}", item.word()),
+            Self::To(item, place) => format!("to:{}:{place}", item.word()),
         }
     }
 }
@@ -196,6 +205,18 @@ pub fn apply(
                 && let Some(other) = (index + 1..next.len()).find(|other| peer(index, other))
             {
                 next.swap(index, other);
+            }
+        }
+        MenuChange::To(item, place) => {
+            // Only the places of the items this person is offered change
+            // hands; the rest stay where they are.
+            let places: Vec<usize> = (0..next.len()).filter(open).collect();
+            let mut order: Vec<MenuChoice> = places.iter().map(|at| next[*at]).collect();
+            if let Some(from) = order.iter().position(|choice| choice.item == item) {
+                crate::order::Step::To(place).apply(&mut order, from);
+                for (at, choice) in places.into_iter().zip(order) {
+                    next[at] = choice;
+                }
             }
         }
     }
@@ -313,7 +334,14 @@ mod tests {
             assert_eq!(MenuItem::from_word(item.word()), Some(item));
         }
         for odd in [
-            "", "people", "users", "settings", "Home", "home ", "../admin",
+            "",
+            "people",
+            "users",
+            "settings",
+            "home",
+            "containers",
+            "status ",
+            "../admin",
         ] {
             assert_eq!(MenuItem::from_word(odd), None, "{odd:?}");
         }
@@ -330,25 +358,17 @@ mod tests {
     }
 
     #[test]
-    fn admins_start_with_five_items_and_members_with_home_and_status() {
-        // Containers and Security are offered, not shown (#323).
+    fn admins_start_with_four_items_and_members_with_status() {
+        // Security is offered, not shown (#323).
         assert_eq!(
             shown(&arrange(&[], true)),
-            ["home", "dashboards", "status", "network", "machines"]
+            ["dashboards", "machines", "network", "status"]
         );
         assert_eq!(
             order(&arrange(&[], true)),
-            [
-                "home",
-                "dashboards",
-                "status",
-                "network",
-                "machines",
-                "containers",
-                "security"
-            ]
+            ["dashboards", "machines", "network", "status", "security"]
         );
-        assert_eq!(shown(&arrange(&[], false)), ["home", "status"]);
+        assert_eq!(shown(&arrange(&[], false)), ["status"]);
         // Every item is in the list either way, so it can be switched on.
         assert_eq!(arrange(&[], false).len(), MenuItem::ALL.len());
     }
@@ -357,26 +377,15 @@ mod tests {
     fn saved_rows_set_the_order_and_new_items_go_last() {
         let rows = [
             (MenuItem::Network, true, 0),
-            (MenuItem::Home, false, 1),
-            (MenuItem::Home, true, 9), // a second row for one item is ignored
+            (MenuItem::Status, false, 1),
+            (MenuItem::Status, true, 9), // a second row for one item is ignored
         ];
         let menu = arrange(&rows, true);
         assert_eq!(
             order(&menu),
-            [
-                "network",
-                "home",
-                "dashboards",
-                "status",
-                "machines",
-                "containers",
-                "security"
-            ]
+            ["network", "status", "dashboards", "machines", "security"]
         );
-        assert_eq!(
-            shown(&menu),
-            ["network", "dashboards", "status", "machines"]
-        );
+        assert_eq!(shown(&menu), ["network", "dashboards", "machines"]);
     }
 
     #[test]
@@ -388,19 +397,21 @@ mod tests {
         assert_eq!(MenuChange::from_word("reset"), Some(MenuChange::Reset));
         for odd in [
             "hide:people",
-            "move:home",
+            "show:home",
+            "show:containers",
+            "move:status",
             "up",
             "up:",
-            ":home",
+            ":status",
             "show:settings",
-            "hide:home:x",
+            "hide:status:x",
         ] {
             assert_eq!(MenuChange::from_word(odd), None, "{odd:?}");
         }
         for change in [
             MenuChange::Show(MenuItem::Machines),
             MenuChange::Up(MenuItem::Status),
-            MenuChange::Down(MenuItem::Home),
+            MenuChange::Down(MenuItem::Dashboards),
             MenuChange::Reset,
         ] {
             assert_eq!(MenuChange::from_word(&change.word()), Some(change));
@@ -418,28 +429,25 @@ mod tests {
         );
         assert_eq!(
             order(&moved),
-            [
-                "home",
-                "status",
-                "dashboards",
-                "network",
-                "machines",
-                "containers",
-                "security"
-            ]
+            ["dashboards", "machines", "status", "network", "security"]
         );
         // The list it came from is untouched.
-        assert_eq!(order(&menu)[1], "dashboards");
+        assert_eq!(order(&menu)[2], "network");
         let hidden = apply(
             &moved,
             MenuChange::Hide(MenuItem::Network),
             true,
             &MenuItem::ALL,
         );
-        assert_eq!(shown(&hidden), ["home", "status", "dashboards", "machines"]);
+        assert_eq!(shown(&hidden), ["dashboards", "machines", "status"]);
         // The ends don't move further.
         assert_eq!(
-            apply(&menu, MenuChange::Up(MenuItem::Home), true, &MenuItem::ALL),
+            apply(
+                &menu,
+                MenuChange::Up(MenuItem::Dashboards),
+                true,
+                &MenuItem::ALL
+            ),
             menu
         );
         assert_eq!(
@@ -458,28 +466,48 @@ mod tests {
     }
 
     #[test]
-    fn a_move_skips_items_the_person_cant_open() {
-        // A member's list holds Network and Machines, which lead nowhere for
-        // them, and Dashboards, hidden (no board shared): Status moving up
-        // passes over all three to swap with Home, so the menu they see
-        // changes; the last item they can open doesn't move further down.
-        let mut menu = arrange(&[], false);
-        menu.swap(2, 4); // home, dashboards, machines, network, status
-        let offered = [MenuItem::Home, MenuItem::Dashboards, MenuItem::Status];
-        let moved = apply(&menu, MenuChange::Up(MenuItem::Status), false, &offered);
+    fn dragging_puts_an_item_at_a_place_among_those_offered() {
+        let menu = arrange(&[], true);
+        let offered = [
+            MenuItem::Dashboards,
+            MenuItem::Network,
+            MenuItem::Status,
+            MenuItem::Security,
+        ];
+        let moved = apply(&menu, MenuChange::To(MenuItem::Status, 0), true, &offered);
         assert_eq!(
             order(&moved),
-            [
-                "status",
-                "dashboards",
-                "machines",
-                "network",
-                "home",
-                "containers",
-                "security"
-            ]
+            ["status", "machines", "dashboards", "network", "security"]
         );
-        let unmoved = apply(&moved, MenuChange::Down(MenuItem::Home), false, &offered);
+        let unknown = apply(&menu, MenuChange::To(MenuItem::Machines, 2), true, &offered);
+        assert_eq!(unknown, menu);
+    }
+
+    #[test]
+    fn a_move_skips_items_the_person_cant_open() {
+        // A member's list holds Network and Machines, which lead nowhere for
+        // them: Dashboards, which they chose to show, moving down passes over
+        // both to swap with Status, so the menu they see changes; the last
+        // item they can open doesn't move further down.
+        // The default order: dashboards, machines, network, status.
+        let menu = arrange(&[(MenuItem::Dashboards, true, 0)], false);
+        let offered = [MenuItem::Dashboards, MenuItem::Status];
+        let moved = apply(
+            &menu,
+            MenuChange::Down(MenuItem::Dashboards),
+            false,
+            &offered,
+        );
+        assert_eq!(
+            order(&moved),
+            ["status", "machines", "network", "dashboards", "security"]
+        );
+        let unmoved = apply(
+            &moved,
+            MenuChange::Down(MenuItem::Dashboards),
+            false,
+            &offered,
+        );
         assert_eq!(unmoved, moved);
     }
 
@@ -505,7 +533,7 @@ mod tests {
         let menu = apply(
             &apply(
                 &arrange(&[], true),
-                MenuChange::Down(MenuItem::Home),
+                MenuChange::Down(MenuItem::Dashboards),
                 true,
                 &MenuItem::ALL,
             ),
@@ -518,6 +546,27 @@ mod tests {
         // Someone else's menu is still the defaults.
         add_account(&db, 2, "admin");
         assert!(read_rows(&db, 2).unwrap().is_empty());
+    }
+
+    /// Home and Containers left the menu in 0.0.4: a menu saved with them
+    /// loses only them, and keeps its order and choices.
+    #[test]
+    fn a_menu_saved_with_home_and_containers_loses_only_those() {
+        let db = migrated();
+        add_account(&db, 1, "admin");
+        db.execute(
+            "INSERT INTO account_menu (account_id, item, shown, position) VALUES
+             (1, 'home', 1, 0), (1, 'status', 1, 1), (1, 'containers', 1, 2),
+             (1, 'dashboards', 1, 3), (1, 'network', 0, 4), (1, 'machines', 1, 5)",
+            [],
+        )
+        .unwrap();
+        let menu = arrange(&read_rows(&db, 1).unwrap(), true);
+        assert_eq!(shown(&menu), ["status", "dashboards", "machines"]);
+        assert_eq!(
+            order(&menu),
+            ["status", "dashboards", "network", "machines", "security"]
+        );
     }
 
     #[test]
@@ -558,11 +607,18 @@ mod tests {
         .unwrap();
         crate::db::migrate(&mut db).unwrap();
         let hid = arrange(&read_rows(&db, 1).unwrap(), true);
-        assert_eq!(shown(&hid), ["home", "dashboards", "status", "machines"]);
-        assert_eq!(order(&hid), order(&arrange(&[], true)));
+        assert_eq!(shown(&hid), ["dashboards", "status", "machines"]);
+        // Their rows keep the order that was the default when 0097 saved
+        // them; items added since (Security) come after, and Home is
+        // passed over (no longer an item). The
+        // default order has changed since (UI overhaul), saved menus don't.
+        assert_eq!(
+            order(&hid),
+            ["dashboards", "status", "network", "machines", "security"]
+        );
         // A member who had ticked it keeps a member's defaults otherwise.
         let member = arrange(&read_rows(&db, 3).unwrap(), false);
-        assert_eq!(shown(&member), ["home", "status"]);
+        assert_eq!(shown(&member), ["status"]);
         // Everyone else has no rows: the defaults.
         assert!(read_rows(&db, 2).unwrap().is_empty());
     }

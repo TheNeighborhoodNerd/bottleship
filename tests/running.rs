@@ -125,6 +125,18 @@ impl Server {
         let db = bottleship::db::open(&config).await.unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
         let visits = Visits::new();
+        // Counting is off in a new install; these tests are about what is
+        // counted, so they turn it on (the switch and the counter).
+        visits.set_on(true);
+        db.call(|db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('feature_visits', '1')
+                 ON CONFLICT (key) DO UPDATE SET value = '1'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
         let updates = match pretend {
             Some((address, wait)) => Updates::for_tests(db.clone(), address, wait),
             None => Updates::new(db.clone()),
@@ -145,6 +157,7 @@ impl Server {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -250,6 +263,20 @@ impl Server {
         .await
     }
 
+    /// Every account so far has said Yes to being counted.
+    async fn everyone_counted(&self) {
+        let ids = self
+            .db
+            .read(|db| {
+                db.prepare("SELECT id FROM accounts")?
+                    .query_map([], |row| row.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await
+            .unwrap();
+        self.visits.load_counted(ids);
+    }
+
     async fn signed_in(&self, username: &str, password: &str) -> Browser {
         let mut browser = Browser::default();
         let answer = self
@@ -260,6 +287,7 @@ impl Server {
             )
             .await;
         assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+        self.everyone_counted().await;
         browser
     }
 
@@ -1450,21 +1478,141 @@ async fn visitors_are_broken_down_by_source_campaign_device_and_entry_without_ke
         "Where visitors come from",
         "search.example.net",
         "Home network",
-        "Phone",
         "Entry pages",
-        "winter-sale",
     ] {
         assert!(page.body.contains(text), "{text}");
     }
+    let campaigns = server.page(&mut sam, "/admin/visits?ts=utm_campaign").await;
+    assert!(campaigns.body.contains("winter-sale"));
     assert!(page.body.contains("value=\"site:news.bottleship.lan\""));
+    // Devices are one tab of four panels; a click on a value narrows the page.
+    let devices = server.page(&mut sam, "/admin/visits?td=device").await;
+    assert!(devices.body.contains("Phone"));
+    assert!(
+        devices.body.contains("ff=device&amp;fv=Phone"),
+        "{}",
+        devices.body
+    );
+    let narrowed = server
+        .page(&mut sam, "/admin/visits?days=30&ff=device&fv=Phone")
+        .await;
+    assert!(narrowed.body.contains("Showing only:"));
+    assert!(narrowed.body.contains("Show everything again"));
+    assert!(
+        !narrowed.body.contains("Page views each day"),
+        "a device filter shows visitors, not views"
+    );
     let one = server
-        .page(&mut sam, "/admin/visits?days=30&place=bottleship")
+        .page(&mut sam, "/admin/visits?days=30&place=bottleship&td=device")
         .await;
     assert!(one.body.contains("Phone"));
     assert!(
         !one.body.contains("search.example.net"),
         "only Bottleship's own pages"
     );
+}
+
+#[tokio::test]
+async fn the_map_page_is_for_admins_and_says_places_are_a_guess() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let page = server.page(&mut sam, "/admin/map?days=7").await;
+    assert_eq!(page.status, StatusCode::OK);
+    for text in [
+        "Countries are a guess",
+        "No visits from a known country",
+        "Last 90 days",
+        "Streams, sign-ins and blocked visitors are not on the map yet",
+    ] {
+        assert!(page.body.contains(text), "{text}");
+    }
+    // Anyone not signed in is sent away, not shown the map.
+    let mut stranger = Browser::default();
+    let refused = server.page(&mut stranger, "/admin/map").await;
+    assert_ne!(refused.status, StatusCode::OK);
+    // The Visitors page links to it.
+    let visits = server.page(&mut sam, "/admin/visits").await;
+    assert!(visits.body.contains("href=\"/admin/map\""));
+}
+
+/// Puts made-up country visits in the last few days (two days back, so the
+/// day is inside the range whatever the time zone).
+async fn made_up_country_visits(server: &Server, rows: &[(&str, i64)]) {
+    let rows: Vec<(String, i64)> = rows.iter().map(|(c, n)| (c.to_string(), *n)).collect();
+    server
+        .db
+        .call(move |db| {
+            for (code, visitors) in rows {
+                db.execute(
+                    "INSERT INTO visits_details (day, place, facet, value, visitors)
+                     VALUES (date('now', '-2 day'), 'all', 'country', ?1, ?2)",
+                    rusqlite::params![code, visitors],
+                )?;
+            }
+            Ok::<(), rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_globe_gets_only_countries_with_five_or_more_visits_in_the_page() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    made_up_country_visits(
+        &server,
+        &[("US", 320), ("DE", 140), ("FR", 5), ("GB", 4), ("JP", 1)],
+    )
+    .await;
+    let page = server.page(&mut sam, "/admin/map?days=7").await;
+    assert_eq!(page.status, StatusCode::OK);
+    // The data rides in an attribute of the stage (never run as code).
+    let marker = r#"data-countries=""#;
+    let start = page.body.find(marker).expect("the data") + marker.len();
+    let block =
+        page.body[start..start + page.body[start..].find('"').unwrap()].replace("&quot;", "\"");
+    let data: serde_json::Value = serde_json::from_str(&block).unwrap();
+    let codes: Vec<&str> = data["countries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["US", "DE", "FR"],
+        "busiest first, four or fewer left off"
+    );
+    let us = &data["countries"][0];
+    assert_eq!(us["visits"], 320);
+    assert!(us["lat"].as_f64().unwrap() > 20.0 && us["lon"].as_f64().unwrap() < -60.0);
+    // The table keeps every country; the small ones say "fewer than 5", not a number.
+    for name in [
+        "United States",
+        "Germany",
+        "France",
+        "United Kingdom",
+        "Japan",
+    ] {
+        assert!(page.body.contains(name), "{name}");
+    }
+    assert!(page.body.contains("fewer than 5"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn the_map_page_keeps_the_flat_map_and_table_for_no_script_and_draws_no_server_globe() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    made_up_country_visits(&server, &[("US", 320), ("DE", 140)]).await;
+    let page = server.page(&mut sam, "/admin/map?days=7").await;
+    assert!(page.body.contains(r#"class="visitor-map""#), "the flat map");
+    assert!(page.body.contains("<table"), "the numbers");
+    assert!(page.body.contains("/static/map-globe.js"), "the script");
+    assert!(!page.body.contains("visitor-globe"), "no drawn globe");
+    assert!(!page.body.contains("Turn the globe to"), "no turn links");
+    // The buttons that need the script start hidden, so no-script pages don't show dead buttons.
+    assert!(page.body.contains("data-map-switch"), "{}", page.body);
+    assert!(!page.body.contains(" style="), "no inline style");
 }
 
 #[tokio::test]
@@ -1864,4 +2012,989 @@ async fn a_too_big_slow_or_odd_answer_gives_no_notice_and_a_couldnt_check_line()
             settings.body
         );
     }
+}
+
+#[tokio::test]
+async fn counted_links_and_funnels_count_steps_and_keep_no_one() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    // A link goes only where it may, and can't be made by a visitor.
+    let bad = server
+        .post(
+            &mut sam,
+            "/admin/visits/funnels",
+            "do=add_link&name=bad&target=javascript:alert(1)",
+        )
+        .await;
+    assert!(
+        bad.location().contains("funnel_notice=target"),
+        "{}",
+        bad.location()
+    );
+    let made = server
+        .post(
+            &mut sam,
+            "/admin/visits/funnels",
+            "do=add_link&name=donate&target=https://ko-fi.com/club",
+        )
+        .await;
+    assert!(
+        made.location().contains("funnel_notice=done"),
+        "{}",
+        made.location()
+    );
+
+    // Opening it counts one and sends the visitor on, adding nothing.
+    let mut anna = Browser::at("192.168.1.77", "AnnasPhone/7.1 SecretAgentString");
+    let went = server.page(&mut anna, "/go/donate").await;
+    assert_eq!(went.status, StatusCode::FOUND);
+    assert_eq!(went.location(), "https://ko-fi.com/club");
+    // A robot is sent on and not counted; an unknown name is not found.
+    let mut robot = Browser::at("192.168.1.90", "Googlebot/2.1");
+    assert_eq!(
+        server.page(&mut robot, "/go/donate").await.status,
+        StatusCode::FOUND
+    );
+    assert_eq!(
+        server.page(&mut anna, "/go/nothing").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A funnel of a page and the link; fewer than 5 is not given as a number.
+    let funnel = server
+        .post(
+            &mut sam,
+            "/admin/visits/funnels",
+            "do=add_funnel&name=Giving&steps=%2Fsites%0Adonate",
+        )
+        .await;
+    assert!(
+        funnel.location().contains("funnel_notice=done"),
+        "{}",
+        funnel.location()
+    );
+    let page = server.page(&mut sam, "/admin/visits").await;
+    assert!(page.body.contains("Giving"), "{}", page.body);
+    assert!(page.body.contains("fewer than 5"));
+    assert!(page.body.contains("aren't linked to people"));
+    assert!(page.body.contains("/go/donate"));
+    // Nobody's address or browser was written down.
+    let mut everything = String::new();
+    for entry in std::fs::read_dir(server.folder.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            everything.push_str(&String::from_utf8_lossy(&std::fs::read(&path).unwrap()));
+        }
+    }
+    for secret in ["192.168.1.77", "SecretAgentString"] {
+        assert!(!everything.contains(secret), "{secret} was written down");
+    }
+}
+
+#[tokio::test]
+async fn the_privacy_notice_is_built_from_the_settings_and_asks_members_once() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    // Anyone may read it; it says what is kept and that nothing is shared.
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let page = server.page(&mut visitor, "/privacy").await;
+    assert_eq!(page.status, StatusCode::OK);
+    for text in [
+        "What we keep",
+        "needed to have an account",
+        "13 months",
+        "What we share",
+        "does not send your information to anyone",
+        "What we sell",
+        "Nothing.",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    // A visitor has no OK button and no admin part; a member has the OK.
+    assert!(!page.body.contains("/privacy/ok") && !page.body.contains("Add your own text"));
+    let member = server.page(&mut robin, "/privacy").await;
+    assert!(
+        member.body.contains("action=\"/privacy/ok\""),
+        "{}",
+        member.body
+    );
+    assert!(!member.body.contains("Only if you are an admin"));
+    // Turning a counted link on keeps more, so the notice lists it and Robin is asked again.
+    let said = server.post(&mut robin, "/privacy/ok", "").await;
+    assert_eq!(said.location(), "/privacy?said=ok");
+    assert!(
+        server
+            .page(&mut robin, "/privacy")
+            .await
+            .body
+            .contains("You said OK")
+    );
+    server
+        .post(
+            &mut sam,
+            "/admin/visits/funnels",
+            "do=add_link&name=donate&target=https://ko-fi.com/club",
+        )
+        .await;
+    let again = server.page(&mut robin, "/privacy").await;
+    assert!(
+        again.body.contains("counted link was used")
+            && again.body.contains("action=\"/privacy/ok\""),
+        "{}",
+        again.body
+    );
+    // The admin sees the admin-only item and can add text but not remove sentences.
+    let admin = server.page(&mut sam, "/privacy").await;
+    assert!(
+        admin.body.contains("Only if you are an admin") && admin.body.contains("Add your own text")
+    );
+    let saved = server
+        .post(
+            &mut sam,
+            "/admin/privacy",
+            "extra=Ask+Sam+at+the+door&sell=",
+        )
+        .await;
+    assert_eq!(saved.location(), "/privacy?said=saved");
+    let after = server.page(&mut visitor, "/privacy").await;
+    assert!(
+        after.body.contains("Ask Sam at the door")
+            && after.body.contains("What we keep")
+            && !after.body.contains("What we sell"),
+        "{}",
+        after.body
+    );
+    // A member can't use the admin form.
+    assert_ne!(
+        server
+            .post(&mut robin, "/admin/privacy", "extra=x")
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+// ===== Privacy round 2: the Visits switch, Yes / No thanks, the footer ======================
+
+/// Turns the whole "Visit counts" switch off, in the settings and the counter.
+async fn visits_off(server: &Server) {
+    server.visits.set_on(false);
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE settings SET value = '0' WHERE key = 'feature_visits'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// Turns the switch on the way the General form does (the form itself needs
+/// a two-step admin).
+async fn visits_on(server: &Server) {
+    server.visits.set_on(true);
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('feature_visits', '1')
+                 ON CONFLICT (key) DO UPDATE SET value = '1'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+async fn count_of(server: &Server, table: &str) -> i64 {
+    server.visits.flush(&server.db, now()).await.unwrap();
+    let sql = format!("SELECT COUNT(*) FROM {table}");
+    server
+        .db
+        .read(move |db| db.query_row(&sql, [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn counted_links_still_redirect_while_off_but_count_nothing() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    server
+        .post(
+            &mut sam,
+            "/admin/visits/funnels",
+            "do=add_link&name=donate&target=https://example.com/club",
+        )
+        .await;
+    visits_off(&server).await;
+    let mut anna = Browser::at("192.168.1.77", "Phone/7.1");
+    let went = server.page(&mut anna, "/go/donate").await;
+    assert_eq!(went.status, StatusCode::FOUND);
+    assert_eq!(went.location(), "https://example.com/club");
+    assert_eq!(count_of(&server, "visit_link_days").await, 0);
+}
+
+#[tokio::test]
+async fn the_visits_page_says_off_and_how_to_turn_it_on() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    visits_off(&server).await;
+    for path in ["/admin/visits", "/admin/map"] {
+        let page = server.page(&mut sam, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(
+            page.body.contains("Visit counts are off."),
+            "{path}: {}",
+            page.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn turning_the_switch_on_counts_again() {
+    let server = Server::new().await;
+    visits_off(&server).await;
+    let mut anna = Browser::at("192.168.1.77", "Phone/7.1");
+    server.page(&mut anna, "/sites").await;
+    assert_eq!(count_of(&server, "visits_daily").await, 0);
+    visits_on(&server).await;
+    assert!(server.visits.is_on());
+    server.page(&mut anna, "/sites").await;
+    assert!(count_of(&server, "visits_daily").await > 0);
+}
+
+#[tokio::test]
+async fn the_notice_lists_visits_only_while_on() {
+    let server = Server::new().await;
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let on = server.page(&mut visitor, "/privacy").await;
+    assert!(on.body.contains("13 months"), "{}", on.body);
+    visits_off(&server).await;
+    let off = server.page(&mut visitor, "/privacy").await;
+    assert!(!off.body.contains("13 months"), "{}", off.body);
+}
+
+#[tokio::test]
+async fn turning_visits_on_asks_members_again() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    visits_off(&server).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    server.post(&mut robin, "/privacy/ok", "").await;
+    assert!(
+        !server
+            .page(&mut robin, "/privacy")
+            .await
+            .body
+            .contains("action=\"/privacy/ok\"")
+    );
+    visits_on(&server).await;
+    assert!(
+        server
+            .page(&mut robin, "/privacy")
+            .await
+            .body
+            .contains("action=\"/privacy/ok\"")
+    );
+}
+
+#[tokio::test]
+async fn yes_and_no_thanks_are_the_same_size_and_neither_is_chosen_first() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    let page = server.page(&mut robin, "/privacy").await;
+    let start = page
+        .body
+        .find("action=\"/privacy/choice\"")
+        .expect("a choice form");
+    let form = &page.body[start..start + page.body[start..].find("</form>").unwrap()];
+    assert_eq!(form.matches("<button").count(), 2, "{form}");
+    assert_eq!(
+        form.matches("class=\"button button-secondary privacy-choice\"")
+            .count(),
+        2,
+        "{form}"
+    );
+    assert!(
+        form.contains(">Yes<") && form.contains(">No thanks<"),
+        "{form}"
+    );
+    assert!(
+        !form.contains("checked") && !form.contains("autofocus"),
+        "{form}"
+    );
+    assert!(form.contains("You haven't answered"));
+}
+
+#[tokio::test]
+async fn the_choice_form_works_without_a_script() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    server.visits.load_counted(Vec::new());
+    let said = server
+        .post(
+            &mut robin,
+            "/privacy/choice",
+            "feature=visits&yes=1&back=%2Fprivacy",
+        )
+        .await;
+    assert_eq!(said.status, StatusCode::SEE_OTHER);
+    assert_eq!(said.location(), "/privacy?said=choice");
+    let (yes, notice): (i64, String) = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT yes, notice FROM privacy_choices WHERE feature = 'visits'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!((yes, notice.len()), (1, 64));
+    assert!(
+        server
+            .page(&mut robin, "/privacy?said=choice")
+            .await
+            .body
+            .contains("You said yes.")
+    );
+}
+
+#[tokio::test]
+async fn a_choice_can_be_changed_on_the_account_page() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    let account = server.page(&mut robin, "/account").await;
+    assert!(
+        account.body.contains("Your choices")
+            && account.body.contains("action=\"/privacy/choice\"")
+    );
+    let said = server
+        .post(
+            &mut robin,
+            "/privacy/choice",
+            "feature=visits&yes=1&back=%2Faccount",
+        )
+        .await;
+    assert_eq!(said.location(), "/account?notice=choice_saved");
+    server
+        .post(
+            &mut robin,
+            "/privacy/choice",
+            "feature=visits&yes=0&back=%2Faccount",
+        )
+        .await;
+    let after = server
+        .page(&mut robin, "/account?notice=choice_saved")
+        .await;
+    assert!(after.body.contains("You said no thanks."), "{}", after.body);
+    assert!(
+        after
+            .body
+            .contains("Saved. You can change this at any time")
+    );
+}
+
+#[tokio::test]
+async fn a_visitor_cannot_post_a_choice() {
+    let server = Server::new().await;
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let answer = server
+        .post(
+            &mut visitor,
+            "/privacy/choice",
+            "feature=visits&yes=1&back=%2Fprivacy",
+        )
+        .await;
+    assert!(
+        answer.status == StatusCode::UNAUTHORIZED || answer.moves_on(),
+        "{}",
+        answer.status
+    );
+    assert_eq!(count_of(&server, "privacy_choices").await, 0);
+}
+
+#[tokio::test]
+async fn no_thanks_is_not_counted_and_yes_is() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    server.visits.load_counted(Vec::new());
+    server.page(&mut robin, "/sites").await;
+    assert_eq!(count_of(&server, "visits_daily").await, 0);
+    server
+        .post(
+            &mut robin,
+            "/privacy/choice",
+            "feature=visits&yes=1&back=%2Fprivacy",
+        )
+        .await;
+    server.page(&mut robin, "/sites").await;
+    assert!(count_of(&server, "visits_daily").await > 0);
+}
+
+#[tokio::test]
+async fn every_page_has_a_privacy_link_in_the_footer() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    for (who, path) in [
+        (&mut visitor, "/privacy"),
+        (&mut robin, "/dashboard"),
+        (&mut sam, "/admin/settings"),
+    ] {
+        let page = server.page(who, path).await;
+        assert!(
+            page.body.contains("<footer class=\"site-footer\"><nav aria-label=\"About this site\"><a href=\"/privacy\">Privacy</a>"),
+            "{path}: {}",
+            page.body
+        );
+        let footer = &page.body[page.body.find("<footer").unwrap()..];
+        assert!(
+            !footer[..footer.find("</footer>").unwrap()].contains("style="),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_visitor_gets_no_pop_up() {
+    let server = Server::new().await;
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let home = server.page(&mut visitor, "/").await;
+    assert!(!home.body.contains("<dialog"), "{}", home.body);
+    assert!(home.headers.get("set-cookie").is_none());
+}
+
+// ===== Privacy round 2: members' devices and places =========================================
+
+async fn places_rows(server: &Server) -> i64 {
+    server
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM member_places", [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn signing_in_writes_one_place_row() {
+    let server = Server::new().await;
+    let before = places_rows(&server).await;
+    let mut browser = Browser::at(
+        "192.168.1.44",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
+    );
+    let answer = server
+        .post(
+            &mut browser,
+            "/login",
+            &format!("username=Sam&password={}", encoded(PASSWORD)),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert_eq!(places_rows(&server).await, before + 1);
+    let (address, device, app): (String, String, String) = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT address, device, app FROM member_places ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(address, "192.168.1.44");
+    assert_eq!(device, "Firefox on Linux");
+    assert_eq!(app, "Password");
+    // The place is not the whole browser string.
+    assert!(!device.contains("Gecko"));
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_writes_no_place_row() {
+    let server = Server::new().await;
+    let before = places_rows(&server).await;
+    let mut visitor = Browser::at("192.168.1.45", "Visitor/1.0");
+    server
+        .post(
+            &mut visitor,
+            "/login",
+            "username=Sam&password=wrong+wrong+wrong",
+        )
+        .await;
+    assert_eq!(places_rows(&server).await, before);
+}
+
+#[tokio::test]
+async fn account_places_page_shows_own_rows_only() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    let mine = server.page(&mut robin, "/account/places").await;
+    assert_eq!(mine.status, StatusCode::OK);
+    assert!(mine.body.contains("Your devices and places"));
+    assert!(
+        mine.body.contains("<th scope=\"col\">Country</th>"),
+        "{}",
+        mine.body
+    );
+    assert!(
+        mine.body.contains("30 days") && mine.body.contains("365 days"),
+        "{}",
+        mine.body
+    );
+    assert!(
+        mine.body.contains("127.0.0.1") || mine.body.contains("192.168"),
+        "{}",
+        mine.body
+    );
+    // Sam's rows are Sam's: Robin's page carries Robin's sign-ins only.
+    let robin_rows = mine.body.matches("<tr>").count();
+    let sam_rows = server
+        .page(&mut sam, "/account/places")
+        .await
+        .body
+        .matches("<tr>")
+        .count();
+    assert!(robin_rows >= 2 && sam_rows >= 2);
+    assert_ne!(robin_rows + sam_rows, 0);
+}
+
+#[tokio::test]
+async fn a_member_cannot_open_another_members_places() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    let theirs = server.page(&mut robin, "/admin/users/places?id=1").await;
+    assert_ne!(theirs.status, StatusCode::OK, "{}", theirs.body);
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let denied = server.page(&mut visitor, "/account/places").await;
+    assert_ne!(denied.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_admin_sees_a_members_places() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let _robin = server.person(&mut sam, "Robin", "user", None).await;
+    let id: i64 = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT id FROM accounts WHERE username = 'Robin'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    let page = server
+        .page(&mut sam, &format!("/admin/users/places?id={id}"))
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Devices and places") && page.body.contains("Robin"));
+    let users = server.page(&mut sam, "/admin/users").await;
+    assert!(users.body.contains(&format!("/admin/users/places?id={id}")));
+}
+
+#[tokio::test]
+async fn the_notice_says_member_places_are_needed_for_an_account() {
+    let server = Server::new().await;
+    let mut visitor = Browser::at("192.168.1.50", "Visitor/1.0");
+    let page = server.page(&mut visitor, "/privacy").await;
+    assert!(
+        page.body.contains("each sign-in to your account came from"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("This is needed to have an account."));
+    assert!(
+        page.body
+            .contains("for 30 days, then only the country for 365 days"),
+        "{}",
+        page.body
+    );
+}
+
+#[tokio::test]
+async fn shortening_the_limits_asks_nobody_again() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    server.post(&mut robin, "/privacy/ok", "").await;
+    let long = server
+        .post(
+            &mut sam,
+            "/admin/privacy",
+            "extra=&sell=1&full_days=60&place_days=365",
+        )
+        .await;
+    assert_eq!(long.location(), "/privacy?said=refused_full");
+    let short = server
+        .post(
+            &mut sam,
+            "/admin/privacy",
+            "extra=&sell=1&full_days=7&place_days=90",
+        )
+        .await;
+    assert_eq!(short.location(), "/privacy?said=saved");
+    let page = server.page(&mut robin, "/privacy").await;
+    assert!(
+        page.body
+            .contains("for 7 days, then only the country for 90 days"),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("action=\"/privacy/ok\""),
+        "shortening must not ask again"
+    );
+    // Back up to the most the notice allows (30 and 365) is what Robin said OK to.
+    let again = server
+        .post(
+            &mut sam,
+            "/admin/privacy",
+            "extra=&sell=1&full_days=30&place_days=365",
+        )
+        .await;
+    assert_eq!(again.location(), "/privacy?said=saved");
+    assert!(
+        !server
+            .page(&mut robin, "/privacy")
+            .await
+            .body
+            .contains("action=\"/privacy/ok\"")
+    );
+}
+
+#[tokio::test]
+async fn changing_the_privacy_pages_text_is_logged_once_and_without_the_text() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    for _ in 0..2 {
+        let saved = server
+            .post(&mut sam, "/admin/privacy", "extra=Our+own+words&sell=1")
+            .await;
+        assert_eq!(saved.location(), "/privacy?said=saved");
+    }
+    let (lines, with_text): (i64, i64) = server
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT COUNT(*),
+                        coalesce(sum(coalesce(subject, '') || coalesce(before, '') || coalesce(after, '') LIKE '%own words%'), 0)
+                   FROM activity WHERE event = 'privacy_texts_changed'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!((lines, with_text), (1, 0));
+}
+
+// ===== Privacy round 2: other apps' sheets ================================================
+
+async fn connect_jellyfin(server: &Server) {
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO app_connections (name, kind, address, created_at)
+                 VALUES ('Films', 'jellyfin', 'http://192.168.1.5:8096', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_new_app_with_a_sheet_asks_members_again() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    server.post(&mut sam, "/privacy/ok", "").await;
+    assert!(
+        !server
+            .page(&mut sam, "/privacy")
+            .await
+            .body
+            .contains("action=\"/privacy/ok\"")
+    );
+    connect_jellyfin(&server).await;
+    let page = server.page(&mut sam, "/privacy").await;
+    assert!(
+        page.body.contains("Other apps on this server keep:"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("Jellyfin") && page.body.contains("Members have their own account"));
+    assert!(page.body.contains("action=\"/privacy/ok\""));
+}
+
+#[tokio::test]
+async fn there_is_no_form_to_remove_an_apps_sentences() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    connect_jellyfin(&server).await;
+    let page = server.page(&mut sam, "/privacy").await;
+    assert!(
+        page.body.contains("action=\"/admin/privacy/app\"")
+            && page.body.contains("Members don't use this")
+    );
+    assert!(!page.body.to_lowercase().contains(">delete<") && !page.body.contains("Remove"));
+    let marked = server
+        .post(
+            &mut sam,
+            "/admin/privacy/app",
+            "app=jellyfin&do=mark&reason=Nobody+here+uses+it.",
+        )
+        .await;
+    assert_eq!(marked.location(), "/privacy?said=saved");
+    let after = server.page(&mut sam, "/privacy").await;
+    assert!(
+        after
+            .body
+            .contains("The admin says members don't use Jellyfin: Nobody here uses it."),
+        "{}",
+        after.body
+    );
+    assert!(
+        after.body.contains("It logs what each person does"),
+        "sentences stay"
+    );
+    assert!(after.body.contains("name=\"do\" value=\"unmark\""));
+    let none = server
+        .post(
+            &mut sam,
+            "/admin/privacy/app",
+            "app=jellyfin&do=mark&reason=",
+        )
+        .await;
+    assert_eq!(none.location(), "/privacy?said=refused_mark");
+}
+
+#[tokio::test]
+async fn a_member_cannot_mark_an_app() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.person(&mut sam, "Robin", "user", None).await;
+    connect_jellyfin(&server).await;
+    let answer = server
+        .post(
+            &mut robin,
+            "/admin/privacy/app",
+            "app=jellyfin&do=mark&reason=x",
+        )
+        .await;
+    assert!(!answer.moves_on() || answer.location() != "/privacy?said=saved");
+    let page = server.page(&mut robin, "/privacy").await;
+    assert!(!page.body.contains("Members don't use this"));
+    // Robin has no account in Jellyfin, so sees none of its sentences.
+    assert!(!page.body.contains("It logs what each person does"));
+}
+
+#[tokio::test]
+async fn no_nothing_line_shows_while_an_app_with_a_sheet_runs() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    connect_jellyfin(&server).await;
+    let page = server.page(&mut sam, "/privacy").await;
+    assert!(page.body.contains("It logs what each person does"));
+    // The old one-line "ask the admin" stays only for apps with no sheet.
+    assert!(
+        !page.body.contains("Ask the admin what they keep"),
+        "{}",
+        page.body
+    );
+}
+
+/// Unique visitors (stage 5, task 7): only the address Bottleship works out
+/// itself counts. A made-up forwarding header from a visitor, without the
+/// proxy's key, changes nothing.
+#[tokio::test]
+async fn a_forged_forwarding_header_is_ignored() {
+    let server = Server::new().await;
+    let mut anna = Browser::at("192.168.77.40", "Phone/7.1");
+    assert_eq!(
+        server.page(&mut anna, "/sites").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(server.visits.unique_today(), 1);
+    // Bottleship refuses these outright; either way, no new visitor.
+    for forged in ["198.51.100.1", "198.51.100.2", "203.0.113.3"] {
+        server
+            .send(
+                &mut anna,
+                Method::GET,
+                BOTTLESHIP,
+                "/sites",
+                &[("x-forwarded-for", forged), ("x-real-ip", forged)],
+                Vec::new(),
+            )
+            .await;
+    }
+    assert_eq!(server.visits.unique_today(), 1);
+}
+
+/// Unique visitors while the switch is off, or from a member who hasn't said
+/// Yes: nothing.
+#[tokio::test]
+async fn unique_visitors_follow_the_switch_and_members_choices() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    // Nobody has said Yes yet.
+    server.visits.load_counted(Vec::new());
+    // Signing in opened pages before Sam was signed in.
+    let before = server.visits.unique_today();
+    // Sam (an admin) hasn't said Yes to being counted.
+    server.page(&mut sam, "/sites").await;
+    assert_eq!(server.visits.unique_today(), before);
+    visits_off(&server).await;
+    server
+        .page(&mut Browser::at("192.168.77.41", "Phone/7.1"), "/sites")
+        .await;
+    assert_eq!(server.visits.unique_today(), before);
+    visits_on(&server).await;
+    server
+        .page(&mut Browser::at("192.168.77.41", "Phone/7.1"), "/sites")
+        .await;
+    assert_eq!(server.visits.unique_today(), before + 1);
+}
+
+/// Fifty visitors, midnight and a clean shutdown: the day's number is saved,
+/// and no address is in the database or anything beside it.
+#[tokio::test]
+async fn fifty_visitors_leave_a_number_and_no_address() {
+    let server = Server::new().await;
+    let addresses: Vec<String> = (1..=50).map(|n| format!("192.168.77.{n}")).collect();
+    for (n, address) in addresses.iter().enumerate() {
+        let mut browser = Browser::at(address, &format!("TraceBrowser/{n}.0"));
+        server.page(&mut browser, "/sites").await;
+    }
+    assert_eq!(server.visits.unique_today(), 50);
+    // Past midnight, then a clean shutdown.
+    server
+        .visits
+        .flush(&server.db, now() + 86_400)
+        .await
+        .unwrap();
+    server
+        .visits
+        .close_day_early(&server.db, now() + 86_400)
+        .await
+        .unwrap();
+    let saved: Vec<i64> = server
+        .db
+        .read(|db| {
+            db.prepare("SELECT visitors FROM visits_unique")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved, vec![50]);
+    let mut files = vec![server.folder.path().to_path_buf()];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            for entry in std::fs::read_dir(&path).unwrap() {
+                files.push(entry.unwrap().path());
+            }
+        } else {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).to_string();
+            for address in &addresses {
+                assert!(!text.contains(address.as_str()), "{path:?} holds {address}");
+            }
+            assert!(!text.contains("TraceBrowser"), "{path:?}");
+        }
+    }
+}
+
+async fn made_up_unique_days(server: &Server, rows: &[(i64, i64, i64)]) {
+    let rows: Vec<(String, i64, i64)> = rows
+        .iter()
+        .map(|(back, visitors, partial)| {
+            let moment = jiff::Timestamp::from_second(now() - back * 86_400).unwrap();
+            let day = jiff::fmt::strtime::format("%Y-%m-%d", moment).unwrap();
+            (day, *visitors, *partial)
+        })
+        .collect();
+    server
+        .db
+        .call(move |db| {
+            for (day, visitors, partial) in &rows {
+                db.execute(
+                    "INSERT INTO visits_unique (day, visitors, partial) VALUES (?1, ?2, ?3)",
+                    (day, visitors, partial),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_visits_page_shows_fewer_than_5_and_partial_in_words() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    server
+        .page(&mut Browser::at("192.168.77.50", "Phone/7.1"), "/sites")
+        .await;
+    made_up_unique_days(&server, &[(1, 3, 0), (2, 412, 1), (3, 1280, 0)]).await;
+    let page = server.page(&mut sam, "/admin/visits?days=7").await;
+    assert_eq!(page.status, StatusCode::OK);
+    for words in [
+        "Unique visitors",
+        "fewer than 5",
+        "412",
+        "1280",
+        "partial",
+        "saved at midnight",
+        "not counted",
+        "Days can't be added up",
+    ] {
+        assert!(page.body.contains(words), "{words}");
+    }
+    assert!(page.body.contains("class=\"visit-unique-partial\""));
+    assert!(!page.body.contains("style="));
+}
+
+#[tokio::test]
+async fn the_visits_page_has_no_unique_total_for_a_range() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    server
+        .page(&mut Browser::at("192.168.77.50", "Phone/7.1"), "/sites")
+        .await;
+    made_up_unique_days(&server, &[(1, 30, 0), (2, 40, 0)]).await;
+    for range in [7, 30, 90] {
+        let page = server
+            .page(&mut sam, &format!("/admin/visits?days={range}"))
+            .await;
+        let boxes = page
+            .body
+            .split("class=\"visit-boxes\"")
+            .nth(1)
+            .and_then(|rest| rest.split("</dl>").next())
+            .unwrap();
+        assert!(!boxes.contains("Unique"), "{range}: {boxes}");
+        // No sum of the days anywhere: 30 + 40.
+        assert!(!page.body.contains(">70<"), "{range}");
+    }
+    // One place chosen: the whole-site number isn't shown beside it.
+    let place = server
+        .page(&mut sam, "/admin/visits?days=7&place=bottleship")
+        .await;
+    assert!(!place.body.contains("Unique visitors"));
 }

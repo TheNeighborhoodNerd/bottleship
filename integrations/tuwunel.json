@@ -3,6 +3,11 @@
   "key": "tuwunel",
   "name": "Matrix (Tuwunel)",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "ghcr.io/matrix-construct/tuwunel"
+    ]
+  },
   "needs_key": true,
   "sign_in": {
     "style": "bearer"

@@ -41,13 +41,16 @@ async fn render(
     let message = match context.query.get("notice") {
         Some("created") => Some((NoticeKind::Done, Text::GroupCreatedNotice)),
         Some("deleted") => Some((NoticeKind::Done, Text::GroupDeletedNotice)),
+        Some("start_saved") => Some((NoticeKind::Done, Text::StartPageGroupSavedNotice)),
         Some("gone") => Some((NoticeKind::Important, Text::GroupGoneNotice)),
         _ => None,
     };
+    let starts = super::start_page::group_section(context, &groups).await;
     let ui = Ui::current();
     let main = html! {
         (problem_list(&ui, problems))
         (section(&ui, &groups, typed_name, problems, message))
+        (starts)
     };
     page(&ui, Text::GroupsTitle, !problems.is_empty(), main)
 }

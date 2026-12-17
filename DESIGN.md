@@ -8,7 +8,8 @@ together.
 
 **Direction:** a calm, sturdy homelab front door, modelled on how Organizr v3 is *laid out*
 (not how it looks). Content comes first, then quiet tools around it. The primary user is a
-homelabber who isn't a web developer. The look should feel solid and friendly, not like an
+competent homelabber: happy to try things and look things up, not always a web developer. Show
+options where they're used; don't hide them. The look should feel solid and friendly, not like an
 enterprise console or a marketing site. It isn't based on a survey of other sites (no UXKIN
 account). The references are Organizr v3's layout and Bottleship's own Default theme.
 
@@ -17,6 +18,7 @@ account). The references are Organizr v3's layout and Bottleship's own Default t
 | Part | Rule |
 |---|---|
 | Top bar | `--bar-h` (3.5rem). Menu button, brand (icon + name, tagline on wide screens), then the light/dark switch and the account menu at the end. Sticky. |
+| Top bar strip | `--strip-h` (2.75rem). Pages and subdomains as pill tabs under the top bar (Default theme only, on by default, each person can turn it off on Account). The first 6 show, the rest are under More, and the current one is always a tab (ring and heavier label, never colour alone). A tab is at most 12rem wide (it shrinks, with an ellipsis, only when the row is crowded) with the full name in `title`. Hidden under 48rem: the drawer holds the same items. |
 | Sidebar | `--side-w` (15.5rem) open, `--rail-w` (4rem) folded. First the person's own menu (Home, Dashboards, Status, Network, Machines: each person shows, hides and orders them on Account → Your menu, #324), a divider, then the apps, sites and pages, then Settings pinned at the bottom (admins). **A theme decides how the menu looks, never what is in it**: group labels are a look, the items are the same in every theme. Users is in Settings only. Folded, the labels stay in the page, visually hidden, plus a `title` tooltip. |
 | Phone (< 48rem) | The sidebar becomes a drawer over the page, opened by the menu button. The settings menu becomes a scrolling row of chips. |
 | Content | `main` up to 60rem wide, text lines at most ~70 characters. |
@@ -57,7 +59,7 @@ The per-person mode: `:root[data-mode="light"|"dark"]` overrides the device's
 
 Avoid: purple-to-blue gradients, glass effects, gradient text, and more than one accent. The Default
 theme's own layout (`themes/standard/look.css`, 2026-11-25) is the exception: its meters and account
-button run cobalt to violet to magenta, as on the website.
+button run violet to blue (2026-12-12: the Better Stack-based look, `themes/STYLE-GUIDE-default.html`).
 
 ## Type
 
@@ -115,8 +117,9 @@ selector silently wins, which is how most of the #201 P1s happened.
 ## Words
 
 Short menu labels (one word where possible: Users, Sign-in, Proxy, Notices). Buttons start with
-a verb. Errors say what went wrong and how to fix it. Plain language: the owner isn't a
-developer.
+a verb. Errors say what went wrong and how to fix it. Plain language: clear, not
+dumbed down. Name things by what they do (`Mode: Prebuilt / Build your own`); no branded or cute
+feature names.
 
 **Buttons** (decided by Claude, 2026-11-23, #201): verb + object, no "the" or "a": "Save
 connection", "Add redirect", "Post notice". **Add** is for a new item in a list (a token, a

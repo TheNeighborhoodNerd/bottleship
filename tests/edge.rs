@@ -60,6 +60,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -436,10 +437,13 @@ async fn the_overview_shows_warnings_until_marked_seen_and_again_if_it_happens_a
     server.caddy.write_edge_notes().await.unwrap();
     let overview = server.home("/admin", &[("cookie", &cookie)]).await;
     assert!(overview.body.contains("edge-notice"));
+    // One line on the overview; the Proxy page has the details.
     assert!(
         overview
             .body
-            .contains("Requests came through a proxy while Bottleship is in home-network mode.")
+            .contains("1 address tried to get around your Caddy."),
+        "{}",
+        overview.body
     );
 
     // Marking them seen needs two-factor (review, 2026-11-18): a password

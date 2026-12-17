@@ -83,12 +83,43 @@ impl fmt::Display for AdminAddress {
     }
 }
 
+/// Why Caddy couldn't be reached, as far as Bottleship can tell: each has its
+/// own fix (#513).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// No socket file there.
+    NoSocket,
+    /// Something there, but Bottleship may not use it.
+    NotAllowed,
+    /// Nothing listens there.
+    NothingThere,
+    /// No answer in time.
+    Slow,
+    Other,
+}
+
+impl AdminError {
+    fn unreachable(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        Self::Unreachable {
+            why: match error.kind() {
+                ErrorKind::NotFound => Why::NoSocket,
+                ErrorKind::PermissionDenied => Why::NotAllowed,
+                ErrorKind::ConnectionRefused => Why::NothingThere,
+                ErrorKind::TimedOut => Why::Slow,
+                _ => Why::Other,
+            },
+            detail: error.to_string(),
+        }
+    }
+}
+
 /// Why talking to Caddy didn't work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdminError {
     /// Nothing answered at that address (Caddy stopped, wrong address, or
     /// Bottleship's container can't see the socket).
-    Unreachable(String),
+    Unreachable { why: Why, detail: String },
     /// Caddy answered, and said no. Holds Caddy's own words.
     Refused(String),
 }
@@ -96,7 +127,7 @@ pub enum AdminError {
 impl fmt::Display for AdminError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreachable(detail) => write!(f, "Caddy could not be reached: {detail}"),
+            Self::Unreachable { detail, .. } => write!(f, "Caddy could not be reached: {detail}"),
             Self::Refused(detail) => write!(f, "Caddy said no: {detail}"),
         }
     }
@@ -149,6 +180,27 @@ fn caddy_words(body: &str) -> String {
     words.chars().take(1000).collect()
 }
 
+/// What Caddy makes of this Caddyfile, as JSON, without loading it.
+pub async fn adapt(
+    address: &AdminAddress,
+    caddyfile: &str,
+) -> Result<serde_json::Value, AdminError> {
+    let (status, body) = send_with_limit(
+        address,
+        "POST",
+        "/adapt",
+        Some(caddyfile),
+        WAIT,
+        MAX_CONFIG_BYTES,
+    )
+    .await?;
+    let answer = serde_json::from_str::<serde_json::Value>(&body).ok();
+    match answer.and_then(|mut answer| answer.get_mut("result").map(serde_json::Value::take)) {
+        Some(result) if status == 200 => Ok(result),
+        _ => Err(AdminError::Refused(caddy_words(&body))),
+    }
+}
+
 /// The setup Caddy is running, as JSON (step 28's self-test checks Bottleship's
 /// parts are still in it). Up to 8 MB: each app's block carries its own copy
 /// of the "Back soon" page.
@@ -184,11 +236,14 @@ async fn send_with_limit(
 ) -> Result<(u16, String), AdminError> {
     let host = match address {
         AdminAddress::Tcp { host, port } => format!("{host}:{port}"),
-        // Caddy accepts any name over its socket; this is the usual one.
-        AdminAddress::Unix(_) => "localhost".to_string(),
+        // Older Caddy (2.8) refuses any other name over its socket; newer ones
+        // take any (both tried 2026-12-11).
+        AdminAddress::Unix(_) => "127.0.0.1".to_string(),
     };
-    let not_caddy =
-        || AdminError::Unreachable("the answer was not one Caddy would give".to_string());
+    let not_caddy = |detail: String| AdminError::Unreachable {
+        why: Why::Other,
+        detail,
+    };
     let mut request = hyper::Request::builder()
         .method(method)
         .uri(path)
@@ -200,7 +255,7 @@ async fn send_with_limit(
     let body = Bytes::copy_from_slice(caddyfile.unwrap_or("").as_bytes());
     let request = request
         .body(Full::new(body))
-        .map_err(|error| AdminError::Unreachable(error.to_string()))?;
+        .map_err(|error| not_caddy(error.to_string()))?;
 
     let asked = async {
         let answer = match address {
@@ -208,30 +263,60 @@ async fn send_with_limit(
                 let host = host.trim_start_matches('[').trim_end_matches(']');
                 let stream = TcpStream::connect((host, *port))
                     .await
-                    .map_err(|error| AdminError::Unreachable(error.to_string()))?;
+                    .map_err(|error| AdminError::unreachable(&error))?;
                 exchange(stream, request, max).await
             }
             AdminAddress::Unix(path) => {
                 let stream = UnixStream::connect(path)
                     .await
-                    .map_err(|error| AdminError::Unreachable(error.to_string()))?;
+                    .map_err(|error| AdminError::unreachable(&error))?;
                 exchange(stream, request, max).await
             }
         };
-        let (status, body) = answer.map_err(|_| not_caddy())?;
+        let (status, body) =
+            answer.map_err(|_| not_caddy("the answer was not one Caddy would give".to_string()))?;
         let body = body.map(|body| String::from_utf8_lossy(&body).into_owned());
         Ok((status, body.unwrap_or_default()))
     };
-    tokio::time::timeout(wait, asked).await.map_err(|_| {
-        AdminError::Unreachable(format!("no answer within {} seconds", wait.as_secs()))
-    })?
+    tokio::time::timeout(wait, asked)
+        .await
+        .map_err(|_| AdminError::Unreachable {
+            why: Why::Slow,
+            detail: format!("no answer within {} seconds", wait.as_secs()),
+        })?
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
+
+    /// Each way of not reaching Caddy is told apart (#513).
+    #[tokio::test]
+    async fn not_reaching_caddy_says_why() {
+        async fn why(address: AdminAddress, wait: u64) -> Why {
+            match send(&address, "GET", "/config/", None, Duration::from_secs(wait)).await {
+                Err(AdminError::Unreachable { why, .. }) => why,
+                other => panic!("{other:?}"),
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("admin.sock");
+        let unix = || AdminAddress::Unix(socket.clone());
+        assert_eq!(why(unix(), 1).await, Why::NoSocket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        assert_eq!(why(unix(), 1).await, Why::Slow);
+        drop(listener);
+        assert_eq!(why(unix(), 1).await, Why::NothingThere);
+        assert_eq!(
+            AdminError::unreachable(&std::io::ErrorKind::PermissionDenied.into()),
+            AdminError::Unreachable {
+                why: Why::NotAllowed,
+                detail: "permission denied".to_string()
+            }
+        );
+    }
 
     #[test]
     fn admin_addresses_are_read() {

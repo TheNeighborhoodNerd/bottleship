@@ -211,7 +211,7 @@ pub async fn back(context: Context) -> Response {
         Ok(PlexLogin::NotConnected) => return redirect(SIGN_IN),
         Ok(PlexLogin::Login(LoginOutcome::LoggedIn(done))) => {
             return with_cookie(
-                sign_in::signed_in(&context, &done, "").await,
+                sign_in::signed_in(&context, &done, "", crate::privacy::places::Way::Plex).await,
                 &clear_cookie(scheme),
             );
         }

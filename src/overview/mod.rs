@@ -144,13 +144,6 @@ pub fn first_machine(
     Ok(None)
 }
 
-/// Whether any machine is paired at all, read or not.
-pub fn any_machine(db: &rusqlite::Connection) -> rusqlite::Result<bool> {
-    db.query_row("SELECT EXISTS (SELECT 1 FROM machines)", [], |row| {
-        row.get(0)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -164,10 +157,12 @@ mod tests {
             since: None,
             last_ms: None,
             skip: false,
+            maintenance: false,
             on_status: false,
             pending: false,
             day_counts: (0, 0),
             month_counts: (0, 0),
+            quarter_counts: (0, 0),
             average_ms: None,
             days,
         }

@@ -71,7 +71,9 @@ pub struct Connection {
     pub name: String,
     pub kind: &'static str,
     pub address: String,
-    /// The weather's place; no other secret ever comes from Homarr.
+    /// The weather's place, a stock symbol, a game server's name or a
+    /// GitHub `owner/repo`: the connection's "key", which Homarr keeps in the
+    /// item and which is no secret. No other key ever comes from Homarr.
     pub place: Option<String>,
 }
 
@@ -156,6 +158,25 @@ pub fn service_for(kind: &str) -> Option<&'static str> {
         "proxmox" => "proxmox",
         "glances" => "glances",
         "nextcloud" => "nextcloud",
+        "speedtestTracker" => "speedtest-tracker",
+        "paperlessNgx" => "paperless-ngx",
+        "traefik" => "traefik",
+        "wud" => "wud",
+        "gluetun" => "gluetun",
+        "coolify" => "coolify",
+        "sabNzbd" => "sabnzbd",
+        "homeAssistant" => "homeassistant",
+        "netdata" => "netdata",
+        "peanut" => "peanut",
+        "llamaCpp" | "llamacpp" => "llamacpp",
+        "opnsense" => "opnsense",
+        "pfsense" => "pfsense",
+        "tdarr" => "tdarr",
+        "patchmon" => "patchmon",
+        "thingport" => "thingport",
+        "umami" => "umami",
+        "wazuh" => "wazuh",
+        "archiveTeamWarrior" => "archiveteam-warrior",
         _ => return None,
     })
 }
@@ -165,7 +186,11 @@ pub fn service_for(kind: &str) -> Option<&'static str> {
 fn shows_news(kind: &str) -> bool {
     matches!(
         kind,
-        "tracearr"
+        // Homarr's two general items show one reading of any of ~100 apps;
+        // here each connected app shows its own news.
+        "stats"
+            | "metricGraph"
+            | "tracearr"
             | "bazarr"
             | "immich-serverStats"
             | "audioStats"
@@ -173,6 +198,31 @@ fn shows_news(kind: &str) -> bool {
             | "networkControllerStatus"
             | "healthMonitoring"
             | "systemResources"
+            | "speedtestTracker"
+            | "paperlessNgx"
+            | "traefik"
+            | "wud"
+            | "vpn"
+            | "coolify"
+            // Home Assistant's three items and Immich's picture carousel:
+            // each connected app shows its own news (Home Assistant's
+            // controls are on the app's own page, not on the board).
+            | "ups"
+            | "firewall"
+            | "mediaTranscoding"
+            | "llamacpp"
+            | "patchmon"
+            | "umami"
+            | "wazuh"
+            | "archiveTeamWarrior"
+            | "thingport-libraryStats"
+            | "thingport-models"
+            | "thingport-featuredModel"
+            | "thingport-activityHeatmap"
+            | "smartHome-controls"
+            | "smartHome-entityState"
+            | "smartHome-executeAutomation"
+            | "immich-albumCarousel"
     )
 }
 
@@ -183,7 +233,7 @@ fn connected_item(kind: &str) -> Option<&'static str> {
         "downloads" => "downloads",
         "mediaMissing" => "mediamissing",
         "mediaReleases" => "latest",
-        "dnsHoleSummary" => "dnshole",
+        "dnsHoleSummary" | "dnsHoleControls" => "dnshole",
         "mediaRequests-requestList" | "mediaRequests-requestStats" => "requests",
         "indexerManager" => "indexers",
         _ => return None,
@@ -214,10 +264,24 @@ fn word<'a>(options: &'a Map<String, Value>, key: &str) -> &'a str {
     options.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The address in an `<a …>` tag as it was written, when a note's link can
+/// hold it: nothing in it ends the link early.
+fn href(tag: &str) -> Option<String> {
+    let at = tag.to_ascii_lowercase().find("href=\"")? + "href=\"".len();
+    let value = tag.get(at..)?.split('"').next()?;
+    let address = super::unescaped(value);
+    let ends_it = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\');
+    (!address.contains(ends_it)).then_some(address)
+}
+
 /// The words of Homarr's notebook, which keeps HTML: its tags are dropped,
 /// and the ends of paragraphs, lines and list entries become line ends.
 fn html_words(html: &str) -> String {
     let mut out = String::new();
+    // Where each open link goes (`None`: not one a note may have), and the
+    // next number of each open list (`None`: one with dots).
+    let mut links: Vec<Option<String>> = Vec::new();
+    let mut lists: Vec<Option<usize>> = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
@@ -226,7 +290,8 @@ fn html_words(html: &str) -> String {
             rest = "";
             break;
         };
-        let tag = after[..end].to_ascii_lowercase();
+        let written = &after[..end];
+        let tag = written.to_ascii_lowercase();
         let name = tag
             .split(|c: char| c.is_whitespace() || c == '/')
             .find(|part| !part.is_empty())
@@ -234,22 +299,46 @@ fn html_words(html: &str) -> String {
         let closes = tag.starts_with('/');
         match (name, closes) {
             ("br", _) => out.push('\n'),
-            ("p" | "ul" | "ol" | "blockquote" | "pre" | "tr", true) => out.push_str("\n\n"),
+            ("ul" | "ol", true) => {
+                lists.pop();
+                out.push_str("\n\n");
+            }
+            ("ul", false) => lists.push(None),
+            ("ol", false) => lists.push(Some(1)),
+            ("p" | "blockquote" | "pre" | "tr", true) => out.push_str("\n\n"),
             ("h1", false) => out.push_str("# "),
             ("h2", false) => out.push_str("## "),
             ("h3" | "h4" | "h5" | "h6", false) => out.push_str("### "),
             ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => out.push_str("\n\n"),
             ("li", false) => {
-                out.push_str(if tag.contains("data-checked=\"true\"") {
-                    "- [x] "
+                if tag.contains("data-checked=\"true\"") {
+                    out.push_str("- [x] ");
                 } else if tag.contains("data-checked") {
-                    "- [ ] "
+                    out.push_str("- [ ] ");
+                } else if let Some(Some(number)) = lists.last_mut() {
+                    out.push_str(&format!("{number}. "));
+                    *number += 1;
                 } else {
-                    "- "
-                });
+                    out.push_str("- ");
+                }
             }
             ("li", true) => out.push('\n'),
             ("strong" | "b", _) => out.push_str("**"),
+            ("em" | "i", _) => out.push('*'),
+            ("s" | "del" | "strike", _) => out.push_str("~~"),
+            ("a", false) => {
+                let goes_to = href(written).filter(|to| super::link(to).1.is_none());
+                if goes_to.is_some() {
+                    out.push('[');
+                }
+                links.push(goes_to);
+            }
+            ("a", true) => {
+                if let Some(Some(to)) = links.pop() {
+                    // Its codes are read once more below, with the rest.
+                    out.push_str(&["](", &to.replace('&', "&amp;"), ")"].concat());
+                }
+            }
             ("td" | "th", true) => out.push(' '),
             _ => {}
         }
@@ -277,7 +366,8 @@ fn countdown_lines(options: &Map<String, Value>, zone: &jiff::tz::TimeZone) -> V
         .filter_map(Value::as_object)
         .filter_map(|event| {
             let name = word(event, "label").replace('|', "/");
-            let at: jiff::Timestamp = ["target", "targetDate", "date"]
+            // Homarr 2.16 stores `targetUtc`.
+            let at: jiff::Timestamp = ["targetUtc", "target", "targetDate", "date"]
                 .iter()
                 .find_map(|key| word(event, key).parse().ok())?;
             let when = at.to_zoned(zone.clone()).strftime("%Y-%m-%d %H:%M");
@@ -397,6 +487,55 @@ impl Planner<'_> {
                     Vec::new(),
                 )
             }
+            "video" => {
+                // Homarr's `feedUrl` is the address; ours checks it the same.
+                if super::link(word(given, "feedUrl")).1.is_some() {
+                    return Err(Why::Address);
+                }
+                one("video", options_for("video", given), Vec::new(), Vec::new())
+            }
+            // Homarr's Beszel items and system disks read Bottleship's machines.
+            "beszelSystemTable" => one(
+                "machines",
+                options_for("machines", given),
+                Vec::new(),
+                Vec::new(),
+            ),
+            "beszelSystemGrid" | "beszelSystemStats" | "systemDisks" => {
+                let mut options = options_for("machines", given);
+                options.insert(
+                    "face".into(),
+                    Value::String(
+                        if item.kind == "systemDisks" {
+                            "drives"
+                        } else {
+                            "list"
+                        }
+                        .into(),
+                    ),
+                );
+                one("machines", options, Vec::new(), Vec::new())
+            }
+            "dockerContainers" => one(
+                "containers",
+                options_for("containers", given),
+                Vec::new(),
+                Vec::new(),
+            ),
+            // Homarr's notifications and Beszel alerts show what is wrong here.
+            "notifications" | "beszelAlerts" => one(
+                "alerts",
+                options_for("alerts", given),
+                Vec::new(),
+                Vec::new(),
+            ),
+            // Homarr's Uptime Kuma item shows Bottleship's own status checks.
+            "uptimeKuma" => one(
+                "checks",
+                options_for("checks", given),
+                Vec::new(),
+                Vec::new(),
+            ),
             "calendar" => {
                 let accepted = widgets::definition("calendar").map_or(&[][..], |d| d.integrations);
                 let connections = self.connections(item, |kind| accepted.contains(&kind));
@@ -432,7 +571,12 @@ impl Planner<'_> {
                 one("rss", options_for("rss", given), Vec::new(), feeds)
             }
             "weather" => {
-                let location = given.get("location").and_then(Value::as_object);
+                // Homarr's own default when the item stored no place: Paris.
+                let paris = json!({"name": "Paris", "latitude": 48.85341, "longitude": 2.3488});
+                let location = given
+                    .get("location")
+                    .and_then(Value::as_object)
+                    .or_else(|| paris.as_object());
                 let number = |key: &str| location.and_then(|l| l.get(key)).and_then(Value::as_f64);
                 let (Some(latitude), Some(longitude)) = (number("latitude"), number("longitude"))
                 else {
@@ -464,7 +608,12 @@ impl Planner<'_> {
             // s65: the same place, Open-Meteo's air quality host, and the
             // item's own choices (their names are Homarr's).
             "airQuality" => {
-                let location = given.get("location").and_then(Value::as_object);
+                // Homarr's own default when the item stored no place: Paris.
+                let paris = json!({"name": "Paris", "latitude": 48.85341, "longitude": 2.3488});
+                let location = given
+                    .get("location")
+                    .and_then(Value::as_object)
+                    .or_else(|| paris.as_object());
                 let number = |key: &str| location.and_then(|l| l.get(key)).and_then(Value::as_f64);
                 let (Some(latitude), Some(longitude)) = (number("latitude"), number("longitude"))
                 else {
@@ -492,6 +641,125 @@ impl Planner<'_> {
                     Vec::new(),
                     vec![connection],
                 )
+            }
+            // Items that ask a service on the internet for one thing: the
+            // thing (a symbol, a server, repositories) becomes the "key" of a
+            // connection to that service, shown by an App news item.
+            "stockPrice" => {
+                let typed = word(given, "stock").trim().to_ascii_uppercase();
+                let symbol = if typed.is_empty() {
+                    "AAPL".to_string()
+                } else {
+                    typed
+                };
+                if !crate::integrations::path_key_ok(&symbol) {
+                    return Err(Why::Empty);
+                }
+                let connection = Connection {
+                    name: format!("Stock {symbol}"),
+                    kind: "stock",
+                    address: "https://query1.finance.yahoo.com".to_string(),
+                    place: Some(symbol),
+                };
+                one("appnews", Map::new(), Vec::new(), vec![connection])
+            }
+            "timetable" => {
+                // search.ch's stop board (or the same on a source of the
+                // person's own); the stop's id or name is the key.
+                let stop = word(given, "station").trim().to_string();
+                if !crate::integrations::path_key_ok(&stop) {
+                    return Err(Why::Empty);
+                }
+                let base = word(given, "baseUrl").trim();
+                let address = if base.is_empty() {
+                    Some("https://search.ch".to_string())
+                } else {
+                    crate::fetch::AppAddress::parse_connection(base)
+                        .map(|address| address.to_string())
+                        .filter(|address| address.len() <= crate::connections::MAX_ADDRESS_CHARS)
+                };
+                let Some(address) = address else {
+                    return Err(Why::Address);
+                };
+                let connection = Connection {
+                    name: format!("Timetable {stop}"),
+                    kind: "timetable",
+                    address,
+                    place: Some(stop),
+                };
+                one("appnews", Map::new(), Vec::new(), vec![connection])
+            }
+            "minecraftServerStatus" => {
+                // The status service reads Java servers by name; Bedrock
+                // servers have another address on it, not carried over.
+                if given.get("isBedrockServer").and_then(Value::as_bool) == Some(true) {
+                    return Err(Why::NoSuchItem);
+                }
+                let domain = word(given, "domain").trim().to_ascii_lowercase();
+                let domain = if domain.is_empty() {
+                    "hypixel.net".to_string()
+                } else {
+                    domain
+                };
+                if !crate::integrations::path_key_ok(&domain) {
+                    return Err(Why::Empty);
+                }
+                let title = word(given, "title").trim().to_string();
+                let connection = Connection {
+                    name: if title.is_empty() {
+                        domain.clone()
+                    } else {
+                        title
+                    },
+                    kind: "minecraft",
+                    address: "https://api.mcsrvstat.us".to_string(),
+                    place: Some(domain),
+                };
+                one("appnews", Map::new(), Vec::new(), vec![connection])
+            }
+            "releases" => {
+                // GitHub's repositories, up to six to an item; other
+                // providers (Docker Hub, GitLab and so on) aren't read.
+                let repositories = given
+                    .get("repositories")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let connections: Vec<Connection> = repositories
+                    .iter()
+                    .filter(|repository| {
+                        repository.get("provider").and_then(Value::as_str) == Some("github")
+                    })
+                    .filter_map(|repository| {
+                        let identifier =
+                            repository.get("identifier").and_then(Value::as_str)?.trim();
+                        (identifier.matches('/').count() == 1
+                            && crate::integrations::path_key_ok(identifier))
+                        .then(|| Connection {
+                            name: repository
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .filter(|name| !name.trim().is_empty())
+                                .unwrap_or(identifier)
+                                .to_string(),
+                            kind: "releases",
+                            address: "https://api.github.com".to_string(),
+                            place: Some(identifier.to_string()),
+                        })
+                    })
+                    .collect();
+                if connections.is_empty() {
+                    return Err(Why::NothingToShow);
+                }
+                Ok(connections
+                    .chunks(6)
+                    .map(|apps| What::Item {
+                        kind: "appnews",
+                        options: Map::new(),
+                        apps: Vec::new(),
+                        connections: apps.to_vec(),
+                    })
+                    .collect())
             }
             kind if connected_item(kind).is_some() => {
                 let here = connected_item(kind).unwrap_or("widget");
@@ -537,14 +805,19 @@ impl Planner<'_> {
                 if connections.is_empty() {
                     return Err(Why::NothingToShow);
                 }
+                // The board's App news item, up to six apps to an item.
                 Ok(connections
-                    .into_iter()
-                    .map(|connection| What::Widget {
-                        title: connection.name.clone(),
-                        connection,
+                    .chunks(6)
+                    .map(|apps| What::Item {
+                        kind: "appnews",
+                        options: Map::new(),
+                        apps: Vec::new(),
+                        connections: apps.to_vec(),
                     })
                     .collect())
             }
+            // No match yet: left off the board and named in the import's
+            // list of what wasn't carried over (no card that does nothing).
             _ => Err(Why::NoSuchItem),
         }
     }
@@ -1140,6 +1413,7 @@ pub fn plan(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::super::homarr_db::{App, Integration, Section};
     use super::*;
 
@@ -1511,29 +1785,21 @@ mod tests {
     }
 
     #[test]
-    fn news_is_one_widget_per_app_sharing_the_place() {
-        let mut downloads = item(
+    fn news_is_one_app_news_item_holding_the_apps_it_reads() {
+        let mut health = item(
             "healthMonitoring",
             json!({}),
             &[(1, 1, 0, 0, 7, 5), (0, 1, 0, 0, 3, 1)],
         );
-        downloads.integrations = vec![1, 2, 3];
-        let plan = planned(vec![downloads]);
-        assert_eq!(
-            plan.items.len(),
-            2,
-            "Home Assistant isn't one Bottleship reads"
-        );
-        assert_eq!(plan.items[0].places[1], Rect::new(1, 0, 7, 2));
-        assert_eq!(plan.items[1].places[1], Rect::new(1, 2, 7, 3));
-        assert_eq!(
-            plan.items[1].places[0],
-            Rect::new(1, 0, 2, 1),
-            "side by side"
-        );
+        health.integrations = vec![1, 2, 3];
+        let plan = planned(vec![health]);
+        // Home Assistant isn't one Bottleship reads for this item, so two of
+        // the three apps are held by one App news item in the place given.
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].places[1], Rect::new(1, 0, 7, 5));
         assert!(
-            matches!(&plan.items[0].what, What::Widget { connection, .. }
-            if connection.kind == "qbittorrent" && connection.place.is_none())
+            matches!(&plan.items[0].what, What::Item { kind: "appnews", connections, .. }
+            if connections.len() == 2 && connections[0].kind == "qbittorrent")
         );
     }
 
@@ -1590,13 +1856,77 @@ mod tests {
     }
 
     #[test]
+    fn stock_game_server_and_release_items_become_news_that_keeps_their_key() {
+        let plan = planned(vec![
+            item("stockPrice", json!({"stock": "msft"}), &[]),
+            item(
+                "minecraftServerStatus",
+                json!({"domain": "Play.Example.org", "title": "Home server"}),
+                &[],
+            ),
+            item(
+                "minecraftServerStatus",
+                json!({"domain": "bedrock.example.org", "isBedrockServer": true}),
+                &[],
+            ),
+            item(
+                "releases",
+                json!({"repositories": [
+                    {"provider": "github", "identifier": "homarr-labs/homarr", "name": "Homarr"},
+                    {"provider": "dockerHub", "identifier": "library/nginx"},
+                    {"provider": "github", "identifier": "../evil"}
+                ]}),
+                &[],
+            ),
+        ]);
+        assert_eq!(
+            plan.left_out,
+            [("minecraftServerStatus".to_string(), Why::NoSuchItem)]
+        );
+        assert_eq!(plan.items.len(), 3);
+        let keys: Vec<(&str, Option<&str>, &str)> = plan
+            .items
+            .iter()
+            .map(|made| match &made.what {
+                What::Item {
+                    kind: "appnews",
+                    connections,
+                    ..
+                } if connections.len() == 1 => (
+                    connections[0].kind,
+                    connections[0].place.as_deref(),
+                    connections[0].name.as_str(),
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                ("stock", Some("MSFT"), "Stock MSFT"),
+                ("minecraft", Some("play.example.org"), "Home server"),
+                ("releases", Some("homarr-labs/homarr"), "Homarr"),
+            ]
+        );
+        let stop = planned(vec![item(
+            "timetable",
+            json!({"station": "8503000", "baseUrl": "https://search.ch"}),
+            &[],
+        )]);
+        assert!(matches!(&stop.items[0].what, What::Item { connections, .. }
+            if connections[0].kind == "timetable"
+                && connections[0].place.as_deref() == Some("8503000")));
+        assert_eq!(service_for("wazuh"), Some("wazuh"));
+    }
+
+    #[test]
     fn what_cant_come_is_named() {
         let mut calendar = item("calendar", json!({}), &[]);
         calendar.integrations = vec![0, 3];
         let mut empty = item("calendar", json!({}), &[]);
         empty.integrations = vec![3];
         let plan = planned(vec![
-            item("stockPrice", json!({}), &[]),
+            item("aWidgetFromAFutureHomarr", json!({}), &[]),
             app(1, &[]),
             app(9, &[]),
             item("app", json!({}), &[]),
@@ -1604,17 +1934,19 @@ mod tests {
             empty,
             item("iframe", json!({"embedUrl": "javascript:1"}), &[]),
             item("notebook", json!({"content": "<p></p>"}), &[]),
+            item("video", json!({"feedUrl": "javascript:1"}), &[]),
         ]);
         assert_eq!(
             plan.left_out,
             [
-                ("stockPrice".to_string(), Why::NoSuchItem),
+                ("aWidgetFromAFutureHomarr".to_string(), Why::NoSuchItem),
                 ("app".to_string(), Why::Address),
                 ("app".to_string(), Why::NothingToShow),
                 ("app".to_string(), Why::NothingToShow),
                 ("calendar".to_string(), Why::NothingToShow),
                 ("iframe".to_string(), Why::Address),
                 ("notebook".to_string(), Why::Empty),
+                ("video".to_string(), Why::Address),
             ]
         );
         assert!(
@@ -1625,10 +1957,15 @@ mod tests {
 
     #[test]
     fn notes_weather_and_countdowns_come_across() {
+        // An address is read once, not twice.
+        assert_eq!(
+            html_words("<a href=\"https://example.org/?a=1&amp;amp;b=2\">x</a>"),
+            "[x](https://example.org/?a=1&amp;b=2)"
+        );
         let plan = planned(vec![
             item(
                 "notebook",
-                json!({"content": "<h1>Top</h1><p>One<br>two &amp; <strong>three</strong></p><ul data-type=\"taskList\"><li data-checked=\"true\"><p>Milk</p></li><li data-checked=\"false\"><p>Eggs</p></li></ul><script>x</script>"}),
+                json!({"content": "<h1>Top</h1><p>One<br>two &amp; <strong>three</strong></p><p><em>four</em> <s>five</s> <a target=\"_blank\" href=\"https://example.org/Six?a=1&amp;b=2\">six</a> <a href=\"javascript:1\">seven</a></p><ol><li><p>First</p></li><li><p>Second</p></li></ol><ul data-type=\"taskList\"><li data-checked=\"true\"><p>Milk</p></li><li data-checked=\"false\"><p>Eggs</p></li></ul><script>x</script>"}),
                 &[],
             ),
             item(
@@ -1638,7 +1975,7 @@ mod tests {
             ),
             item(
                 "countdown",
-                json!({"events": [{"label": "Party|x", "target": "2027-01-31T18:00:00Z", "recurrence": "yearly"}, {"label": "", "target": "soon"}]}),
+                json!({"events": [{"id": "a", "label": "Party|x", "targetUtc": "2027-01-31T18:00:00.000Z", "timeZone": "Europe/Berlin", "recurrence": "yearly"}, {"label": "", "target": "soon"}]}),
                 &[],
             ),
         ]);
@@ -1649,7 +1986,13 @@ mod tests {
         let note = options(0).and_then(|o| o["content"].as_str().map(str::to_string));
         let note = note.unwrap_or_default();
         assert!(
-            note.starts_with("# Top\n\nOne\ntwo & **three**\n\n- [x] Milk"),
+            note.starts_with(
+                "# Top\n\nOne\ntwo & **three**\n\n*four* ~~five~~ [six](https://example.org/Six?a=1&b=2) seven\n\n1. First"
+            ),
+            "{note}"
+        );
+        assert!(
+            note.contains("2. Second") && note.contains("- [x] Milk"),
             "{note}"
         );
         assert!(note.contains("- [ ] Eggs") && !note.contains('<'), "{note}");
@@ -1681,6 +2024,205 @@ mod tests {
                 && connections[0].kind == "airquality"
                 && connections[0].address == "https://air-quality-api.open-meteo.com"
                 && connections[0].place.as_deref() == Some("48.9,2.4"))
+        );
+    }
+
+    /// Every one of Homarr 2.16's 68 widget kinds, with no options and no
+    /// connections: each comes across or is named in the left-out list (one
+    /// with no match yet is "no such item"), and none is lost unseen.
+    #[test]
+    fn every_homarr_kind_comes_across_or_says_why() {
+        let kinds: [&str; 68] = [
+            "airQuality",
+            "anchorNote",
+            "app",
+            "archiveTeamWarrior",
+            "assistant",
+            "audioStats",
+            "bazarr",
+            "beszelAlerts",
+            "beszelSystemGrid",
+            "beszelSystemStats",
+            "beszelSystemTable",
+            "bookmarks",
+            "calendar",
+            "clock",
+            "coolify",
+            "countdown",
+            "customApi",
+            "dnsHoleControls",
+            "dnsHoleSummary",
+            "dockerContainers",
+            "downloads",
+            "firewall",
+            "healthMonitoring",
+            "iframe",
+            "immich-albumCarousel",
+            "immich-serverStats",
+            "indexerManager",
+            "llamacpp",
+            "mediaMissing",
+            "mediaReleases",
+            "mediaRequests-requestList",
+            "mediaRequests-requestStats",
+            "mediaServer",
+            "mediaTranscoding",
+            "metricGraph",
+            "minecraftServerStatus",
+            "networkControllerStatus",
+            "networkControllerSummary",
+            "notebook",
+            "notifications",
+            "paperlessNgx",
+            "patchmon",
+            "releases",
+            "rssFeed",
+            "smartHome-controls",
+            "smartHome-entityState",
+            "smartHome-executeAutomation",
+            "speedtestTracker",
+            "stats",
+            "stockPrice",
+            "systemDisks",
+            "systemResources",
+            "thingport-activityHeatmap",
+            "thingport-featuredModel",
+            "thingport-libraryStats",
+            "thingport-models",
+            "timer",
+            "timetable",
+            "tracearr",
+            "traefik",
+            "umami",
+            "ups",
+            "uptimeKuma",
+            "video",
+            "vpn",
+            "wazuh",
+            "weather",
+            "wud",
+        ];
+        let plan = planned(
+            kinds
+                .iter()
+                .map(|kind| item(kind, json!({}), &[]))
+                .collect(),
+        );
+        // Only kinds Bottleship has no widget for are "no such item", and
+        // a kind that has a widget is never among them.
+        for (kind, why) in &plan.left_out {
+            if *why == Why::NoSuchItem {
+                assert!(
+                    !matches!(kind.as_str(), "clock" | "weather" | "app" | "notebook"),
+                    "{kind}"
+                );
+            }
+        }
+        let shown = plan.items.len() + plan.left_out.len();
+        assert!(shown >= kinds.len(), "{shown} of {}", kinds.len());
+    }
+
+    #[test]
+    fn a_weather_item_with_no_stored_place_uses_homarrs_default_paris() {
+        let plan = planned(vec![item("weather", json!({}), &[])]);
+        assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+        assert!(matches!(&plan.items[0].what,
+            What::Item { kind: "weather", connections, .. }
+            if connections.len() == 1 && connections[0].name == "Paris"));
+    }
+
+    #[test]
+    fn homarrs_general_stats_items_become_each_apps_own_news() {
+        for kind in ["stats", "metricGraph"] {
+            let mut many = item(kind, json!({}), &[]);
+            many.integrations = vec![0, 1];
+            let plan = planned(vec![many]);
+            assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+            // One App news item holds both apps.
+            assert_eq!(plan.items.len(), 1, "{kind}");
+            assert!(matches!(&plan.items[0].what,
+                What::Item { kind: "appnews", connections, .. } if connections.len() == 2));
+        }
+    }
+
+    #[test]
+    fn the_newer_apps_and_their_items_are_recognised() {
+        for (homarr, ours) in [
+            ("peanut", "peanut"),
+            ("llamaCpp", "llamacpp"),
+            ("opnsense", "opnsense"),
+            ("pfsense", "pfsense"),
+            ("tdarr", "tdarr"),
+            ("patchmon", "patchmon"),
+            ("thingport", "thingport"),
+            ("umami", "umami"),
+        ] {
+            assert_eq!(service_for(homarr), Some(ours), "{homarr}");
+            assert!(crate::integrations::built_in(ours).is_some(), "{ours}");
+        }
+        for kind in [
+            "ups",
+            "firewall",
+            "mediaTranscoding",
+            "llamacpp",
+            "patchmon",
+            "umami",
+            "thingport-models",
+            "smartHome-entityState",
+            "immich-albumCarousel",
+        ] {
+            assert!(shows_news(kind), "{kind}");
+        }
+        assert_eq!(connected_item("dnsHoleControls"), Some("dnshole"));
+    }
+
+    #[test]
+    fn an_uptime_kuma_item_becomes_the_status_checks_item() {
+        let plan = planned(vec![item(
+            "uptimeKuma",
+            json!({"sortBy": "name", "showUptime": false}),
+            &[],
+        )]);
+        assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+        assert!(
+            matches!(&plan.items[0].what, What::Item { kind: "checks", options, .. }
+            if options.get("sortBy").and_then(Value::as_str) == Some("name")
+                && options.get("showUptime").and_then(Value::as_bool) == Some(false))
+        );
+    }
+
+    #[test]
+    fn homarrs_machine_and_container_items_become_ours() {
+        let plan = planned(vec![
+            item("beszelSystemTable", json!({}), &[]),
+            item("systemDisks", json!({}), &[]),
+            item("dockerContainers", json!({"showOnlyRunning": true}), &[]),
+        ]);
+        assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+        let kinds: Vec<&str> = plan
+            .items
+            .iter()
+            .filter_map(|item| match &item.what {
+                What::Item { kind, .. } => Some(*kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, ["machines", "machines", "containers"]);
+        assert!(matches!(&plan.items[1].what, What::Item { options, .. }
+            if options.get("face").and_then(Value::as_str) == Some("drives")));
+    }
+
+    #[test]
+    fn homarrs_notifications_and_beszel_alerts_become_the_alerts_item() {
+        let plan = planned(vec![
+            item("notifications", json!({}), &[]),
+            item("beszelAlerts", json!({}), &[]),
+        ]);
+        assert_eq!(plan.items.len(), 2, "{:?}", plan.items.len());
+        assert!(
+            plan.items
+                .iter()
+                .all(|i| matches!(&i.what, What::Item { kind, .. } if *kind == "alerts"))
         );
     }
 }

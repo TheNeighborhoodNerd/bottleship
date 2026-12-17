@@ -50,6 +50,7 @@ fn features_in_use_are_kept_on() {
             metrics: true,
             git: false,
             contact: true,
+            visits: false,
         }
     );
 }
@@ -86,7 +87,29 @@ fn writing_and_reading_agree() {
         metrics: true,
         git: true,
         contact: false,
+        visits: true,
     };
     chosen.write(&db).unwrap();
     assert_eq!(Features::read(&db).unwrap(), chosen);
+}
+
+#[test]
+fn a_new_install_has_visit_counts_off() {
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate(&mut db).unwrap();
+    assert!(!Features::read(&db).unwrap().visits);
+}
+
+#[test]
+fn an_install_that_counted_visits_keeps_them_on() {
+    let mut db = Connection::open_in_memory().unwrap();
+    migrate_to(&mut db, 153).unwrap();
+    db.execute(
+        "INSERT INTO visits_daily (day, place, path, views, signed_in, others)
+         VALUES ('2026-12-01', '*', '*', 3, 0, 3)",
+        [],
+    )
+    .unwrap();
+    migrate(&mut db).unwrap();
+    assert!(Features::read(&db).unwrap().visits);
 }

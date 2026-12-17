@@ -33,6 +33,7 @@ fn app(db: Db) -> Router {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db,
         auth,
         home_networks: Vec::new().into(),

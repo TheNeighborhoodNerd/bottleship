@@ -18,9 +18,13 @@ use maud::{Markup, html};
 
 use crate::access::{Access, Viewer};
 use crate::auth::{AdminSession, GroupId, GroupInfo, Rank, UserSession};
+use crate::collections::csv;
+use crate::collections::ready::Ready;
+use crate::collections::view::{self, RowQuery};
+use crate::collections::views::Mode;
 use crate::collections::{
-    Changer, Collection, CollectionId, CollectionRefused, FieldKind, Row, RowId, ValueRefused,
-    value_words,
+    Changer, Collection, CollectionId, CollectionRefused, Field, FieldKind, Row, RowId,
+    ValueRefused, value_words,
 };
 use crate::web::confirm::Confirmed;
 use crate::web::form::FormAnswers;
@@ -30,16 +34,18 @@ use crate::web::pages::admin_dashboards::{
 };
 use crate::web::pages::common::{
     ADMIN_COLLECTION, ADMIN_COLLECTION_DELETE, ADMIN_COLLECTION_FIELD_ADD,
-    ADMIN_COLLECTION_FIELD_REMOVE, ADMIN_COLLECTION_SAVE, ADMIN_COLLECTIONS, COLLECTION,
-    COLLECTION_ROW, COLLECTION_ROW_ADD, COLLECTION_ROW_DELETE, COLLECTION_ROW_MOVE,
-    COLLECTION_ROW_RESTORE, COLLECTION_ROW_SAVE, answer, redirect, server_error,
+    ADMIN_COLLECTION_FIELD_REMOVE, ADMIN_COLLECTION_IMPORT, ADMIN_COLLECTION_SAVE,
+    ADMIN_COLLECTIONS, ADMIN_COLLECTIONS_READY, COLLECTION, COLLECTION_EXPORT, COLLECTION_ROW,
+    COLLECTION_ROW_ADD, COLLECTION_ROW_DELETE, COLLECTION_ROW_MOVE, COLLECTION_ROW_RESTORE,
+    COLLECTION_ROW_SAVE, answer, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    InputKind, NoticeKind, Problem, TextField, Ui, danger_button, hidden_field, notice, page,
-    page_titled, problem_list, secondary_button, submit_button, text_field,
+    FileField, InputKind, NoticeKind, Problem, TextField, Ui, danger_button, file_field,
+    hidden_field, notice, page, page_titled, problem_list, secondary_button, submit_button,
+    text_field,
 };
-use crate::web::{Context, Posted, now};
+use crate::web::{Context, Posted, Uploaded, now};
 
 /// The choices for who may change rows: never everyone.
 const EDITOR_ACCESS: [(&str, Text); 5] = [
@@ -58,6 +64,8 @@ fn kind_name(kind: FieldKind) -> Text {
         FieldKind::Date => Text::FieldKindDate,
         FieldKind::Link => Text::FieldKindLink,
         FieldKind::YesNo => Text::FieldKindYesNo,
+        FieldKind::Choice => Text::FieldKindChoice,
+        FieldKind::LongText => Text::FieldKindLongText,
     }
 }
 
@@ -81,6 +89,9 @@ fn refusal(refused: &CollectionRefused) -> Text {
             max: crate::collections::MAX_ROWS,
         },
         CollectionRefused::EditorsTooWide => Text::CollectionEditorsTooWide,
+        CollectionRefused::OptionsBad => Text::CollectionOptionsBad {
+            max: crate::collections::MAX_OPTIONS,
+        },
         CollectionRefused::Value(_, refused) => match refused {
             ValueRefused::TextTooLong => Text::CollectionValueTooLong {
                 max: crate::collections::MAX_TEXT_CHARS,
@@ -89,6 +100,8 @@ fn refusal(refused: &CollectionRefused) -> Text {
             ValueRefused::NotMoney => Text::CollectionValueNotMoney,
             ValueRefused::NotADate => Text::CollectionValueNotADate,
             ValueRefused::NotALink => Text::CollectionValueNotALink,
+            ValueRefused::NotAChoice => Text::CollectionValueNotAChoice,
+            ValueRefused::Required => Text::CollectionValueRequired,
         },
     }
 }
@@ -170,6 +183,20 @@ async fn render_list(
                 }
             }))
         }
+        (crate::web::ui::section(&ui, "table-ready", Text::CollectionReadyHeading, None, html! {
+            p { (ui.t(Text::CollectionReadyIntro)) }
+            @for (ready, words) in [
+                (Ready::Events, Text::CollectionReadyEvents),
+                (Ready::Goals, Text::CollectionReadyGoals),
+                (Ready::OpeningHours, Text::CollectionReadyHours),
+            ] {
+                form method="post" action=(ADMIN_COLLECTIONS_READY) {
+                    (hidden_field("ready", ready.key()))
+                    p { (ui.t(words)) }
+                    (secondary_button(&ui, Text::CollectionReadyButton, None))
+                }
+            }
+        }))
         (crate::web::ui::section(&ui, "table-new", Text::CollectionNewHeading, None, html! {
             form method="post" action=(ADMIN_COLLECTIONS) novalidate {
                 (text_field(&ui, &TextField {
@@ -219,6 +246,30 @@ async fn render_list(
         }))
     };
     page(&ui, Text::CollectionsTitle, !problems.is_empty(), main)
+}
+
+/// `POST /admin/collections/ready`: a ready-made table (#523 task 7).
+pub async fn create_ready(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Some(ready) = Ready::from_key(answer(&answers, "ready")) else {
+        return redirect(ADMIN_COLLECTIONS);
+    };
+    match context
+        .state
+        .collections()
+        .make_ready(&who, ready, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(Ok(id)) => redirect(&admin_url(id, "made")),
+        Ok(Err(refused)) => {
+            let problems = [Problem {
+                field: "name",
+                text: refusal(&refused),
+            }];
+            render_list(&context, None, &problems).await
+        }
+    }
 }
 
 /// `POST /admin/collections`: makes one, open to admins only to start.
@@ -293,9 +344,72 @@ pub async fn settings(who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("made") => Some((NoticeKind::Done, Text::CollectionMadeNotice)),
         Some("saved") => Some((NoticeKind::Done, Text::CollectionSavedNotice)),
+        Some("import_big") => Some((NoticeKind::Important, Text::CollectionImportBig)),
+        Some("import_nofile") => Some((NoticeKind::Important, Text::CollectionImportNoFile)),
+        Some("import_room") => Some((
+            NoticeKind::Important,
+            Text::CollectionImportRoom {
+                max: crate::collections::MAX_ROWS,
+            },
+        )),
+        Some(other) => csv_notice(other),
         _ => None,
     };
     render_settings(&who, &context, &collection, message, &[]).await
+}
+
+/// What a refused file says, by the word the address carries.
+fn csv_notice(word: &str) -> Option<(NoticeKind, Text)> {
+    let text = match word {
+        "import_not_text" => Text::CollectionImportNotText,
+        "import_bad_quote" => Text::CollectionImportBadQuote,
+        "import_cell_long" => Text::CollectionImportCellLong,
+        "import_too_many" => Text::CollectionImportTooMany {
+            max: crate::collections::MAX_ROWS,
+        },
+        "import_empty" => Text::CollectionImportEmpty,
+        "import_no_column" => Text::CollectionImportNoColumn,
+        _ => return None,
+    };
+    Some((NoticeKind::Important, text))
+}
+
+/// The row a file was refused at, from the address: its line, the field
+/// (only if it is a field of this table) and why.
+fn import_row_notice(ui: &Ui, collection: &Collection, context: &Context) -> Option<Markup> {
+    if context.query.get("notice") != Some("import_row") {
+        return None;
+    }
+    let line = context.query.get("line")?.parse::<usize>().ok()?;
+    let field = collection.field(context.query.get("field")?)?;
+    let why = csv::why_from_code(context.query.get("why")?)?;
+    let reason = refusal(&CollectionRefused::Value(field.key.clone(), why));
+    Some(html! {
+        p.notice.notice-important role="status" {
+            strong.notice-label { (ui.t(Text::NoticeImportant)) }
+            (' ')
+            (ui.t(Text::CollectionImportRowRefused { line }))
+            (' ')
+            strong { (field.label) }
+            (':') (' ')
+            (ui.t(reason))
+            (' ')
+            (ui.t(Text::CollectionImportNothingAdded))
+        }
+    })
+}
+
+/// How many rows an import added, from the address.
+fn imported_notice(ui: &Ui, context: &Context) -> Option<Markup> {
+    if context.query.get("notice") != Some("imported") {
+        return None;
+    }
+    let added = context.query.get("n")?.parse::<usize>().ok()?;
+    Some(notice(
+        ui,
+        NoticeKind::Done,
+        Text::CollectionImported { added },
+    ))
 }
 
 async fn render_settings(
@@ -310,6 +424,18 @@ async fn render_settings(
         Ok(groups) => groups,
     };
     let needed = needed_fields(context, collection).await;
+    let on_notice = {
+        let collection_id = collection.id.get();
+        match context
+            .state
+            .db
+            .read(move |db| crate::collections::notices::mapping_of(db, collection_id))
+            .await
+        {
+            Ok(found) => found,
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        }
+    };
     let ui = Ui::current();
     let id = collection.id.get().to_string();
     let first_field = collection.fields.first().map(|field| field.key.clone());
@@ -317,6 +443,8 @@ async fn render_settings(
         (problem_list(&ui, problems))
         h1 { (collection.name) }
         @if let Some((kind, text)) = message { (notice(&ui, kind, text)) }
+        @if let Some(shown) = import_row_notice(&ui, collection, context) { (shown) }
+        @if let Some(shown) = imported_notice(&ui, context) { (shown) }
         p { a href=(format!("{}?c={}", COLLECTION, collection.slug)) { (ui.t(Text::CollectionRowsLink)) } }
 
         (crate::web::ui::section(&ui, "show-heading", Text::CollectionShowHeading, None, html! {
@@ -411,9 +539,35 @@ async fn render_settings(
                         }
                     }
                 }
+                div.field {
+                    label.label for="options" { (ui.t(Text::CollectionOptionsLabel)) }
+                    p.hint #options-hint { (ui.t(Text::CollectionOptionsHint)) }
+                    textarea.text-input #options name="options" rows="4" aria-describedby="options-hint" {}
+                }
+                div.choice {
+                    input type="checkbox" #required name="required" value="1";
+                    label for="required" { (ui.t(Text::CollectionRequiredLabel)) }
+                }
                 (submit_button(&ui, Text::CollectionFieldAddButton))
             }
         }))
+
+        (crate::web::ui::section(&ui, "sheet-heading", Text::CollectionSheetHeading, Some(html! { (ui.t(Text::CollectionSheetHint)) }), html! {
+            p { a href=(csv::address(COLLECTION_EXPORT, &collection.slug)) { (ui.t(Text::CollectionExportLink)) } }
+            form method="post" action=(ADMIN_COLLECTION_IMPORT) enctype="multipart/form-data" novalidate {
+                (hidden_field("id", &id))
+                (file_field(&ui, &FileField {
+                    name: "file",
+                    label: Text::CollectionImportFileLabel,
+                    hint: None,
+                    problem: None,
+                    accept: ".csv,text/csv",
+                }))
+                (submit_button(&ui, Text::CollectionImportButton))
+            }
+        }))
+
+        (crate::web::ui::section(&ui, "notice-heading", Text::NoticeHeading, None, super::collection_notice::section(&ui, &id, on_notice.as_deref())))
 
         (crate::web::ui::section(&ui, "delete-heading", Text::CollectionDeleteHeading, Some(html! { (ui.t(Text::CollectionDeleteWarning)) }), html! {
             form method="post" action=(ADMIN_COLLECTION_DELETE) {
@@ -518,11 +672,13 @@ pub async fn add_field(who: AdminSession, Confirmed(posted): Confirmed) -> Respo
     match context
         .state
         .collections()
-        .add_field(
+        .add_field_full(
             &who,
             collection.id,
             answer(&answers, "label"),
             kind,
+            answer(&answers, "options"),
+            answer(&answers, "required") == "1",
             context.from,
             now(),
         )
@@ -538,6 +694,94 @@ pub async fn add_field(who: AdminSession, Confirmed(posted): Confirmed) -> Respo
             render_settings(&who, &context, &collection, None, &problems).await
         }
     }
+}
+
+/// `POST /admin/collection/import`: rows from a spreadsheet file, all or none.
+pub async fn import(who: AdminSession, uploaded: Uploaded) -> Response {
+    let Uploaded {
+        context,
+        answers,
+        file,
+        too_big,
+    } = uploaded;
+    let found = match collection_by_id(&context, answer(&answers, "id")).await {
+        Err(response) => return *response,
+        Ok(found) => found,
+    };
+    let Some(collection) = found else {
+        return redirect(ADMIN_COLLECTIONS);
+    };
+    let back = |query: &str| {
+        redirect(&csv::settings_address(
+            ADMIN_COLLECTION,
+            collection.id.get(),
+            query,
+        ))
+    };
+    if too_big {
+        return back("import_big");
+    }
+    let Some(file) = file else {
+        return back("import_nofile");
+    };
+    if file.bytes.len() > csv::MAX_BYTES {
+        return back("import_big");
+    }
+    let typed = match csv::read(&collection, &file.bytes) {
+        Ok(typed) => typed,
+        Err(refused) => return back(&format!("import_{}", refused.code())),
+    };
+    let changer = Changer {
+        account: who.account_id(),
+        from: context.from,
+        via: None,
+    };
+    match context
+        .state
+        .collections()
+        .import_rows(changer, &collection, typed, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(Ok(added)) => back(&format!("imported&n={added}")),
+        Ok(Err(None)) => back("import_room"),
+        Ok(Err(Some(row))) => {
+            let field = collection
+                .fields
+                .iter()
+                .find(|field| field.label == row.label)
+                .map(|field| field.key.as_str())
+                .unwrap_or_default();
+            back(&format!(
+                "import_row&line={}&field={field}&why={}",
+                row.line,
+                csv::why_code(row.refused)
+            ))
+        }
+    }
+}
+
+/// `GET /collection/export?c=<slug>`: the table as a CSV file, for the people
+/// who may change its rows.
+pub async fn export(who: UserSession, context: Context) -> Response {
+    let _ = who;
+    let slug = context.query.get("c").unwrap_or("").to_string();
+    let (collection, rows, _viewer) = match editable(&context, &slug).await {
+        Err(response) => return *response,
+        Ok(found) => found,
+    };
+    (
+        [
+            (CONTENT_TYPE, csv::CONTENT_TYPE_CSV.to_string()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                csv::disposition(&collection.slug),
+            ),
+            (CACHE_CONTROL, "no-store".to_string()),
+        ],
+        csv::write(&collection, &rows),
+    )
+        .into_response()
 }
 
 /// `POST /admin/collection/field/remove`.
@@ -699,13 +943,30 @@ fn row_fields(ui: &Ui, collection: &Collection, row: Option<&Row>, prefix: &str)
                         label.label for=(id) { (field.label) }
                         textarea.text-input id=(id) name=(name) rows="2" { (value) }
                     },
+                    FieldKind::LongText => {
+                        label.label for=(id) { (field.label) }
+                        textarea.text-input id=(id) name=(name) rows="8" { (value) }
+                    },
+                    FieldKind::Choice => {
+                        label.label for=(id) { (field.label) }
+                        select.text-input id=(id) name=(name) {
+                            option value="" selected[value.is_empty()] { (ui.t(Text::CollectionChoosePrompt)) }
+                            @for option in &field.options {
+                                option value=(option) selected[&value == option] { (option) }
+                            }
+                            // A choice taken off the list since stays on the row that has it.
+                            @if !value.is_empty() && !field.options.contains(&value) {
+                                option value=(value) selected { (value) }
+                            }
+                        }
+                    },
                 }
             }
         }
     }
 }
 
-fn cell(ui: &Ui, collection: &Collection, row: &Row, key: &str) -> String {
+pub(super) fn cell(ui: &Ui, collection: &Collection, row: &Row, key: &str) -> String {
     let Some(field) = collection.field(key) else {
         return String::new();
     };
@@ -748,9 +1009,19 @@ async fn render_rows(
     message: Option<(NoticeKind, Text)>,
     problems: &[Problem],
 ) -> Response {
-    let _ = context;
     let ui = Ui::current();
     let slug = collection.slug.as_str();
+    // Search, sort and filter (#523): the table keeps its own order and its
+    // Move buttons until one of them is used.
+    let query = RowQuery::parse(
+        collection,
+        context.query.get("q"),
+        context.query.get("sort"),
+        context.query.get("dir"),
+        context.query.get("only"),
+    );
+    let shown = view::apply(collection, rows, &query);
+    let mode = Mode::parse(context.query.get("view"));
     let main = html! {
         (problem_list(&ui, problems))
         h1 #rows-heading { (collection.name) }
@@ -765,26 +1036,51 @@ async fn render_rows(
             @if rows.is_empty() {
                 p { (ui.t(Text::CollectionNothingYet)) }
             } @else {
+                p { a href=(csv::address(COLLECTION_EXPORT, slug)) { (ui.t(Text::CollectionExportLink)) } }
+                (row_search(&ui, collection, &query))
+                (super::collection_views::switch(&ui, collection, &query, mode))
+                @if shown.is_empty() {
+                    p { (ui.t(Text::CollectionNoMatch)) }
+                }
+                @if !shown.is_empty() && mode == Mode::Cards {
+                    (super::collection_views::cards(&ui, collection, &shown))
+                }
+                @if !shown.is_empty() && mode == Mode::Calendar {
+                    (super::collection_views::calendar(&ui, collection, &shown, &query, context))
+                }
+                @if !shown.is_empty() && mode == Mode::Chart {
+                    (super::collection_views::chart(&ui, collection, &shown, &query, context))
+                }
+                @if !shown.is_empty() && mode == Mode::Table {
                 (table_box("rows-heading", html! {
                     table {
                         thead { tr {
-                            @for field in &collection.fields { th scope="col" { (field.label) } }
+                            @for field in &collection.fields { (row_heading(&ui, collection, &query, field)) }
                             th scope="col" { (ui.t(Text::ColumnActions)) }
                         } }
                         tbody {
-                            @for (index, row) in rows.iter().enumerate() {
+                            @for (index, row) in shown.iter().copied().enumerate() {
                                 @let id = row.id.get().to_string();
                                 tr {
-                                    @for field in &collection.fields { td { (cell(&ui, collection, row, &field.key)) } }
-                                    td {
-                                        p { a href=(format!("{}?c={slug}&row={id}", COLLECTION_ROW)) { (ui.t(Text::CollectionRowEditLink)) } }
+                                    @for field in &collection.fields {
+                                        @let said = cell(&ui, collection, row, &field.key);
+                                        td class=[field.kind.is_amount().then_some("number")] {
+                                            @if field.kind == FieldKind::Choice && !said.is_empty() {
+                                                span.choice-pill { (said) }
+                                            } @else {
+                                                (said)
+                                            }
+                                        }
+                                    }
+                                    td.row-actions {
+                                        a href=(format!("{}?c={slug}&row={id}", COLLECTION_ROW)) { (ui.t(Text::CollectionRowEditLink)) }
                                         form method="post" action=(COLLECTION_ROW_MOVE) {
                                             (hidden_field("c", slug))
                                             (hidden_field("row", &id))
-                                            @if index > 0 {
+                                            @if !query.is_active() && index > 0 {
                                                 button.button.button-secondary type="submit" name="direction" value="up" { (ui.t(Text::MoveUpButton)) }
                                             }
-                                            @if index + 1 < rows.len() {
+                                            @if !query.is_active() && index + 1 < rows.len() {
                                                 button.button.button-secondary type="submit" name="direction" value="down" { (ui.t(Text::MoveDownButton)) }
                                             }
                                         }
@@ -799,6 +1095,11 @@ async fn render_rows(
                         }
                     }
                 }))
+                p.users-count { (ui.t(Text::CollectionShowing { shown: shown.len(), total: rows.len() })) }
+                }
+            }
+            @if matches!(viewer, Viewer::Admin) {
+                (show_on_a_page(&ui, collection))
             }
             (crate::web::ui::section(&ui, "row-add", Text::CollectionRowAddHeading, None, html! {
                 form method="post" action=(COLLECTION_ROW_ADD) novalidate {
@@ -814,6 +1115,97 @@ async fn render_rows(
         }
     };
     page_titled(&ui, &collection.name, !problems.is_empty(), main)
+}
+
+/// The lines to paste to show this table on a page (#523 task 6), one pair
+/// for each view, each with a Copy button where scripts run.
+fn show_on_a_page(ui: &Ui, collection: &Collection) -> Markup {
+    html! {
+        details.ai-prompt #show-on-a-page {
+            summary { (ui.t(Text::CollectionPasteHeading)) }
+            p.hint { (ui.t(Text::CollectionShowIntro)) }
+            @for (view, line, tag) in crate::collections::embed::copy_lines(collection) {
+                @for (kind, label, text) in [("line", Text::CollectionShowLineLabel, line), ("tag", Text::CollectionShowTagLabel, tag)] {
+                    @let id = ["show-", view.key(), "-", kind].concat();
+                    p.hint { (ui.t(label)) }
+                    pre.config-text.ai-prompt-text #(id) tabindex="0" { (text) }
+                    button.button-secondary type="button" data-copy=(id)
+                        data-copied=(ui.t(Text::CopiedNotice)) hidden { (ui.t(Text::CopyButton)) }
+                }
+            }
+        }
+    }
+}
+
+/// A column heading that sorts by it: up, then down, then the table's order.
+fn row_heading(ui: &Ui, collection: &Collection, query: &RowQuery, field: &Field) -> Markup {
+    let state = match &query.sort {
+        Some((key, true)) if *key == field.key => Some("ascending"),
+        Some((key, false)) if *key == field.key => Some("descending"),
+        _ => None,
+    };
+    let _ = ui;
+    html! {
+        th scope="col" aria-sort=[state] {
+            a.sort-link href=(query.link(COLLECTION, &collection.slug, query.next_sort(&field.key).as_ref())) { (field.label) }
+        }
+    }
+}
+
+/// Search, and a list to show only one choice or yes/no answer. A plain
+/// form that goes by address.
+fn row_search(ui: &Ui, collection: &Collection, query: &RowQuery) -> Markup {
+    let only = query
+        .filter
+        .as_ref()
+        .map(|(key, wanted)| format!("{key}={wanted}"))
+        .unwrap_or_default();
+    let filters: Vec<&Field> = collection
+        .fields
+        .iter()
+        .filter(|field| view::can_filter(field.kind))
+        .collect();
+    html! {
+        form.users-search method="get" action=(COLLECTION) role="search" {
+            (hidden_field("c", &collection.slug))
+            @if let Some((key, up)) = &query.sort {
+                (hidden_field("sort", key))
+                (hidden_field("dir", if *up { "up" } else { "down" }))
+            }
+            label for="rows-q" { (ui.t(Text::CollectionSearchLabel)) }
+            (' ')
+            input id="rows-q" type="search" name="q" value=(query.search) maxlength="60" autocomplete="off";
+            @if !filters.is_empty() {
+                (' ')
+                label for="rows-only" { (ui.t(Text::CollectionFilterLabel)) }
+                (' ')
+                select id="rows-only" name="only" {
+                    option value="" { (ui.t(Text::CollectionFilterAny)) }
+                    @for field in filters {
+                        optgroup label=(field.label) {
+                            @if field.kind == FieldKind::YesNo {
+                                @for (word, text) in [("yes", Text::CollectionYes), ("no", Text::CollectionNo)] {
+                                    @let value = format!("{}={word}", field.key);
+                                    option value=(value) selected[value == only] { (ui.t(text)) }
+                                }
+                            } @else {
+                                @for option in &field.options {
+                                    @let value = format!("{}={option}", field.key);
+                                    option value=(value) selected[value == only] { (option) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            (' ')
+            (secondary_button(ui, Text::CollectionSearchButton, None))
+            @if query.is_active() {
+                (' ')
+                a href=(csv::address(COLLECTION, &collection.slug)) { (ui.t(Text::CollectionClearView)) }
+            }
+        }
+    }
 }
 
 fn row_id(answers: &FormAnswers, name: &str) -> Option<RowId> {
@@ -1046,6 +1438,14 @@ pub async fn data(
     let Some((collection, rows)) = found.filter(|(c, _)| c.access == Access::Everyone) else {
         return not_found();
     };
+    // A table made from a plugin is given out only while that plugin is on,
+    // as on pages.
+    if super::collection_blocks::block_of(&context.state, &collection)
+        .await
+        .is_none()
+    {
+        return not_found();
+    }
     let tag = format!(
         "\"c{}-{}-{}\"",
         collection.id.get(),

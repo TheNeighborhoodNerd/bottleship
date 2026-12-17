@@ -5,7 +5,56 @@ UniFi controller, Pi-hole, and Ghostship on your machines can see. It draws them
 your router, then switches and access points, then everything else) and lists them in a table.
 On the map, solid lines are cables and dashed lines are Wi-Fi: the devices on an access point, and an
 access point that reaches the rest of the network over Wi-Fi (UniFi says which). Offline gear is
-greyed.
+greyed and says "offline" beside a dot. Drag the map to move it, scroll or pinch to zoom, and press
+the minus on a switch to fold the devices under it. The plain list of the same devices is under the map,
+and is what you get with JavaScript off.
+
+## Group by network, kind or place
+
+Above the map, **Group by** chooses how it is drawn. **Uplink** is the map of what plugs into what.
+**Network** puts each network side by side across the page, by the name and VLAN UniFi gives
+("IoT, VLAN 20"), or, without UniFi, by address range ("192.168.1.x"). **Kind** and **Place** group
+the same way by a device's kind or the place you gave it. Inside each group, devices sit in roles:
+gateway and gear, servers and storage, computers, TVs and media, printers, phones and tablets, and
+other devices, each folding on its own. A device's role is the type you chose for it on My
+diagram, or else what the network says it is. Click a device to open its card across its group:
+its hardware address, network, what it says it is, which ports answer (and which app was
+recognised), with **Open device** and, for a recognised app, **Add it as an app**. It needs no
+script. (This follows Scanopy's logical view; see THIRD-PARTY-NOTICES.md.)
+
+## Workloads
+
+The **Workloads** tab shows what runs on each paired machine, one card per machine across the
+page: its processor, memory and fullest disk now, then its containers (running first, with the
+port each publishes), each opening its own page. A machine shows its containers only if it allows
+`containers`. With a Proxmox connection, its VMs and LXC containers show too, inside the card of
+the machine that is their Proxmox node (matched by host name); a node that isn't a paired machine
+gets a card of its own. They are asked from Proxmox each time you open the tab. (This follows Scanopy's workloads view; see THIRD-PARTY-NOTICES.md.)
+
+## Show internet traffic
+
+Turn on **Show internet traffic** to see **how much** each device uses, not only which one. Every link
+becomes two lanes, download (blue) and upload (violet); the busier the link, the thicker the lanes and
+the faster the dots on it move. Under each device is its rate in words ("↓ 1.5 MB/s, ↑ 508 KB/s"), so
+colour is never the only sign. A card on the map shows the internet's own rate and a little trail, and
+**Who is using the internet** ranks the devices by share; point at one and the whole path from the
+internet to it lights up.
+
+The numbers come from the router or controller itself: each device's own uplink counters, which add up
+to the line to the world. They update every five seconds while the switch is on and the page is open.
+A UniFi OS console connected with an API key is asked this often; a classic UniFi controller that has to
+sign in on every read keeps its five-minute numbers. A source that doesn't report rates draws the map
+without them and says so.
+
+## History
+
+**Settings → Network → Network history** keeps a record on your own server so you can find a
+disconnect afterwards: how many days to keep (0, the start, records nothing), and a button that forgets
+it all. Every five minutes it notes which devices went away or came back and how much the internet line
+carried. The bar under the map shows the last 24 hours: blue where it has a reading, orange where
+something went away, light blue where it came back. Press a place on the bar (or use the arrow keys
+on it) to see the map as it was then, with "Back to live" to return. History is never sent anywhere,
+and forgetting a device forgets its history.
 Click a device on the map, or in the Clients or Gear list, and its page opens in a panel beside the
 map: name it, place it, mark it as known, wake or forget it there. Escape or Close shuts the panel;
 "Open the full page" (or a Ctrl or Cmd click) opens the device's own page, as does any click when
@@ -20,9 +69,31 @@ model, firmware, clients and uptime. These are the newest report only, never a h
 
 Only admins see this page. Device names and addresses belong to the people in your home.
 
+## My diagram
+
+The **My diagram** tab is a canvas you arrange yourself, beside the Map (which draws itself as a
+tree). Add devices from the list under it, drag each where you want it (or tab to it and use the
+arrow keys; Shift moves further), and choose how it is drawn: box, oval, pill or small. Each shows
+whether it is online, in words and a shape, never colour alone. A dashed line is a wireless link,
+a solid one a cable. Without a pointer or script, every position and style can be set with the
+numbers under the diagram. It uses the same device list as the rest of the page: nothing is
+scanned for it, and forgetting a device takes it off the diagram. Admins only.
+
+Each device is drawn with an icon for its type (router, switch, access point, server, computer,
+phone, storage, TV, printer or other), its address in the monospace face, and a colour from the
+theme. The type comes from what your network says, or you choose it under **Devices on the
+diagram**; the type is also written in words in the node's title, so colour is never the only sign.
+A short label (up to 16 characters, such as 1G or VLAN 20) can be put on the line from a device to
+the device it connects to. **Zoom in**, **Zoom out** and **Fit** are links, so they work without a
+script; with the script the wheel or a two-finger pinch zooms in steps and a dropped device lands
+where you let go at any zoom. **Download as SVG** gives a whole picture of the diagram in the
+colours of the theme the site uses now: no scripts, no links, nothing fetched from elsewhere.
+
+Not built yet: a rack view (gear in a rack with cables from port to port).
+
 ## Where the list comes from
 
-Bottleship asks each source every 5 minutes. Add a source on **Settings → App connections**:
+Bottleship asks each source every 5 minutes. Add a source on **Settings → Apps**:
 
 - **OpenWrt** (a router running OpenWrt, with its web page, LuCI).
 - **UniFi Network** (the UniFi Network Server you run yourself, such as the linuxserver container).
@@ -51,6 +122,22 @@ A device's name on the page is, in this order:
 5. its **reverse name** from your home DNS server (like `nas.home`), found by the same Ghostship.
 
 The device's page says where its name came from, and the table says so under the name.
+
+**Says it is** shows what the device announces over multicast DNS, found by the same Ghostship
+that sweeps: printer, scanner, Chromecast or Google Cast, AirPlay, speaker, HomeKit, Philips Hue,
+Home Assistant, Matter, ESPHome, computer, Apple device, file sharing, screen sharing or SSH. After
+each sweep Ghostship asks once (and again half a second later, as devices miss questions) which of
+a fixed list of services the devices on its subnet offer; a device can only answer for itself, and
+only the fixed words are kept, never text of its own. On **My diagram** a device nobody gave a type
+to is drawn as a printer, TV, storage or computer from it. (The list follows Scanopy's; see
+THIRD-PARTY-NOTICES.md.)
+
+**SSH says it runs** shows what a device's SSH server says about itself. The service check
+connects to port 22 anyway; it now also reads the one line an SSH server sends first (like
+`SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.1`), still sending nothing, and keeps only that line,
+checked as plain text. Bottleship names the software and system from Rapid7 Recog's fingerprints
+(`OpenSSH 8.2p1 on Ubuntu Linux 20.04`); a line Recog doesn't know is shown as it is. It is the
+device's own claim, not checked further. (This follows Scanopy; see THIRD-PARTY-NOTICES.md.)
 
 **Made by** comes from the source if it says (Pi-hole does), otherwise from the IEEE's public list
 of hardware address makers, which is kept inside Bottleship (so looking one up sends nothing
@@ -138,8 +225,11 @@ Bottleship reads the **default** site: your gateways, switches and access points
 connects through), and the clients connected to them (wired or wireless, with the access point or
 switch they're on, and the signal).
 
-UniFi OS consoles (Dream Machine, Cloud Gateway) and UniFi OS Server sign in differently and
-aren't supported yet.
+On a UniFi OS console (Dream Machine, Cloud Gateway), use the app **UniFi OS console** instead,
+with an API key made on the console's **Integrations** page; Bottleship reads the same lists from
+its Network app. For each wired client, the Clients tab shows the switch port it's plugged into,
+and for every client the network (VLAN) UniFi says it is on, like "IoT, VLAN 20"; the device's
+page shows it too. OpenWrt's lists don't say which network a client is on, so only UniFi does. UniFi OS Server (self-hosted UniFi OS) isn't supported yet.
 
 ## Phones that show up again and again
 
@@ -154,11 +244,36 @@ like `sweep`), along with `devices` and `GHOSTSHIP_SUBNET`, that machine's Ghost
 day which devices on its home subnet answer on a short, fixed list of ports: SSH (22), the web (80,
 443, 8080, 8443), file sharing (445), remote desktop (3389), VNC (5900), and the usual ports of
 Jellyfin, Plex, Seerr, Sonarr, Radarr, Lidarr, Prowlarr and Immich. It only opens a connection and
-closes it again, sends nothing, tries at most 20 a second, and never tries other ports or other
+closes it again (on port 22 after reading the one line an SSH server sends first; see **SSH says it
+runs** above), sends nothing, tries at most 20 a second, and never tries other ports or other
 networks. Each device's page shows what it answered on. A port not seen for a week is forgotten.
+Only SSH's first line is read: of the ports on the list, only SSH and VNC speak first, and VNC
+says nothing but its protocol version.
+
+**Which app answers.** With `identify` in the machine's own `GHOSTSHIP_ALLOW` too (set there only,
+off unless you add it), the daily check also asks each app port it found open one plain web
+question, once: Jellyfin's `/System/Info/Public`, the `/Content/manifest.json` of Sonarr, Radarr,
+Lidarr and Prowlarr, Plex's `/web/index.html`, Seerr's `/` and Immich's `/photos`, on their
+usual ports only. Ghostship reads at most 32 KB of the answer for three seconds, checks there
+whether it names that app, and sends Bottleship only "this port answered as its app"; nothing
+of the answer is kept or sent. The device's page then marks that port **Recognised**, so
+"Add it as an app" is offered with more certainty. Plain HTTP only: an app behind HTTPS isn't
+asked. Taking `identify` away forgets it. (The questions follow Scanopy; see
+THIRD-PARTY-NOTICES.md.)
+
+**Plugged into.** With `lldp` in a machine's own `GHOSTSHIP_ALLOW` (set there only), its Ghostship
+asks the machine's own lldpd which switch and port each of its network ports is plugged into, and
+the machine's Overview shows it ("eno1 to core-switch, port 7"). Ghostship sends no LLDP and opens
+no raw socket: it runs `lldpcli -f json show neighbors` with fixed arguments, for at most five
+seconds, and keeps only short plain names (the switch's name and address, its port and the port's
+description). It needs lldpd installed and running on the machine (`apt install lldpd`, on by
+default after that) and a switch that speaks LLDP; most managed switches do, home routers often
+don't. In a container, mount the host's `/run/lldpd.socket` and install `lldpcli` in the image;
+outside one, Ghostship's user needs the socket's group (`_lldpd`, or `adm` on Debian and Ubuntu).
+(This follows Scanopy; see THIRD-PARTY-NOTICES.md.)
 
 **Waking a device.** A device with Wake-on-LAN turned on can be woken from its page, by an admin
-signed in with their second step, through a machine that allows `wake` (Settings, Machines, What
+signed in with their second step, through a machine that allows `wake` (Settings, Hosts, What
 this machine allows) and has seen the device on its own network. Ghostship sends the wake packet
 to its home subnet's broadcast address (it needs `GHOSTSHIP_SUBNET`, and its container must be on
 the host's network, `network_mode: host`: on a Docker bridge network the packet goes nowhere, though
@@ -200,5 +315,5 @@ Bottleship takes at most 1,000 devices from one connection, as it does for a rou
 
 ## Seeing attacks, not only devices
 
-The map only learns which devices exist; it never looks at traffic. To be told when something
+The map shows how much each device uses, not what it sends. To be told when something
 attacks your network, run Suricata beside Ghostship: see [SURICATA.md](SURICATA.md).

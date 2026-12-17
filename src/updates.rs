@@ -138,6 +138,17 @@ impl Target {
     }
 }
 
+/// Whether `text` is an address new-version checks may ask (`https://` only).
+pub fn check_address(text: &str) -> Result<(), AddressRefused> {
+    let text = text.trim();
+    let text = if text.is_empty() {
+        DEFAULT_ADDRESS
+    } else {
+        text
+    };
+    parse_address(text).map(|_| ())
+}
+
 fn parse_address(text: &str) -> Result<Target, AddressRefused> {
     let text = text.trim();
     if text.len() > MAX_ADDRESS_CHARS {
@@ -163,27 +174,7 @@ fn parse_address(text: &str) -> Result<Target, AddressRefused> {
     } else {
         path.to_string()
     };
-    let (host, port) = if let Some(inside) = authority.strip_prefix('[') {
-        let (host, after) = inside.split_once(']').ok_or(AddressRefused::Odd)?;
-        let port = match after.strip_prefix(':') {
-            Some(port) => port.parse().map_err(|_| AddressRefused::Odd)?,
-            None if after.is_empty() => 443,
-            None => return Err(AddressRefused::Odd),
-        };
-        (host.to_string(), port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((host, port)) => (
-                host.to_string(),
-                port.parse().map_err(|_| AddressRefused::Odd)?,
-            ),
-            None => (authority.to_string(), 443),
-        }
-    };
-    let host_ok = !host.is_empty()
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'));
+    let (host, port) = crate::fetch::name_and_port(authority, true).ok_or(AddressRefused::Odd)?;
     let path_ok = path.bytes().all(|byte| {
         byte.is_ascii_alphanumeric()
             || matches!(
@@ -191,14 +182,10 @@ fn parse_address(text: &str) -> Result<Target, AddressRefused> {
                 b'/' | b'-' | b'_' | b'.' | b'~' | b'%' | b'?' | b'=' | b'&' | b'+' | b','
             )
     });
-    if !host_ok || port == 0 || !path_ok {
+    if !path_ok {
         return Err(AddressRefused::Odd);
     }
-    Ok(Target {
-        host: host.to_ascii_lowercase(),
-        port,
-        path,
-    })
+    Ok(Target { host, port, path })
 }
 
 /// Whether an address leads somewhere Bottleship won't ask: this machine, the
@@ -698,6 +685,15 @@ mod tests {
         ] {
             assert_eq!(parse_address(odd), Err(AddressRefused::Odd), "{odd}");
         }
+        let bracketed = parse_address("https://[2001:db8::5]:8443/x").unwrap();
+        assert_eq!(
+            (bracketed.host.as_str(), bracketed.port),
+            ("2001:db8::5", 8443)
+        );
+        assert_eq!(
+            parse_address("https://2001:db8::5:8443/x"),
+            Err(AddressRefused::Odd)
+        );
         assert_eq!(parse_address("ftp://x.com"), Err(AddressRefused::NotHttps));
         let long = format!("https://example.com/{}", "a".repeat(400));
         assert_eq!(parse_address(&long), Err(AddressRefused::Odd));

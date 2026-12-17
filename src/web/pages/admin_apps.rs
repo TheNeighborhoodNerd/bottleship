@@ -432,7 +432,7 @@ fn id_from(text: &str) -> Option<AppId> {
     text.parse::<i64>().ok().map(AppId::new)
 }
 
-/// X's rule (2026-11-13): pages may be public, apps should be behind the
+/// The rule (2026-11-13): pages may be public, apps should be behind the
 /// gate. An app open to everyone is allowed, after a warning (like a public
 /// dashboard): only the app's own login protects it then.
 fn needs_open_confirm(form: &AppForm, answers: &FormAnswers) -> bool {
@@ -524,7 +524,7 @@ fn fields(
             value: "",
             problem: problem_for(problems, "api_key"),
             autocomplete: "off",
-            input: InputKind::Password,
+            input: InputKind::secret(saved_key),
         }))
         div.choice {
             input type="checkbox" id="key_in_address" name="key_in_address" value="1" aria-describedby="key_in_address-hint" checked[form.key_in_address];
@@ -542,15 +542,28 @@ fn fields(
 
 /// What Caddy needs for this app, in words, from the owner's Caddyfile.
 pub(crate) fn caddy_status(ui: &Ui, app: &App, reading: Option<&crate::caddy::Reading>) -> Markup {
-    let owners = reading.and_then(|reading| reading.site_at(&app.address));
     html! {
-        @match (app.caddy_block_by_bottleship(), owners) {
-            (true, None) => { (ui.t(Text::AppCaddyByBottleship)) }
-            (true, Some(_)) => { strong { (ui.t(Text::AppCaddyClash)) } }
-            (false, Some(site)) if site.gated => { (ui.t(Text::AppCaddyOwnerGated)) }
-            (false, Some(_)) => { strong { (ui.t(Text::AppCaddyOwnerNeedsLine)) } }
-            (false, None) => { strong { (ui.t(Text::AppCaddyNowhere)) } }
+        @match caddy_problem(app, reading) {
+            Some((_, full)) => strong { (ui.t(full)) },
+            None if app.caddy_block_by_bottleship() => (ui.t(Text::AppCaddyByBottleship)),
+            None => (ui.t(Text::AppCaddyOwnerGated)),
         }
+    }
+}
+
+/// What is wrong with the app's block in Caddy, if anything: in a word or
+/// two for a table row, and in full.
+pub(crate) fn caddy_problem(
+    app: &App,
+    reading: Option<&crate::caddy::Reading>,
+) -> Option<(Text, Text)> {
+    let owners = reading.and_then(|reading| reading.site_at(&app.address));
+    match (app.caddy_block_by_bottleship(), owners) {
+        (true, None) => None,
+        (true, Some(_)) => Some((Text::AppCaddyClashShort, Text::AppCaddyClash)),
+        (false, Some(site)) if site.gated => None,
+        (false, Some(_)) => Some((Text::AppNotProtectedShort, Text::AppCaddyOwnerNeedsLine)),
+        (false, None) => Some((Text::AppCaddyNowhereShort, Text::AppCaddyNowhere)),
     }
 }
 

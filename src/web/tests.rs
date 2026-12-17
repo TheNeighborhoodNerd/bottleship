@@ -39,6 +39,7 @@ async fn test_state() -> (AppState, tempfile::TempDir) {
         caddy: crate::caddy::Caddy::new(db.clone(), Default::default()),
         events: crate::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db,
         auth,
         home_networks: Vec::new().into(),
@@ -314,6 +315,7 @@ async fn rate_limited_api_token_requests_do_not_wait_for_the_writer() {
         fetch_site: None,
         referrer: None,
         here: "/".to_string(),
+        agent: String::new(),
     };
     let bad_headers = {
         let mut h = HeaderMap::new();

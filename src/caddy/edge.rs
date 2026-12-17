@@ -193,20 +193,27 @@ impl Caddy {
         from: IpAddr,
         now: i64,
     ) -> Result<(), AuthError> {
-        let who = who.as_admin();
+        self.save_front_proxy_expected(super::Asker::admin(who, from), on, now)
+            .await
+    }
+
+    pub(super) async fn save_front_proxy_expected(
+        &self,
+        who: super::Asker,
+        on: bool,
+        now: i64,
+    ) -> Result<(), AuthError> {
         self.run(move |db| {
             let before = super::read(db, super::FRONT_PROXY_SETTING)?.as_deref() == Some("1");
             if before != on {
                 super::write(db, super::FRONT_PROXY_SETTING, if on { "1" } else { "0" })?;
                 let words = |on: bool| if on { "expected" } else { "warned about" };
-                crate::auth::record_admin_change(
+                who.record(
                     db,
                     now,
-                    &who,
                     crate::auth::Event::SettingChanged,
                     super::FRONT_PROXY_SETTING,
                     Some((words(before), words(on))),
-                    from,
                 )?;
             }
             Ok(())

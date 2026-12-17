@@ -1,4 +1,4 @@
-//! Settings, Branding (step 24): the name, the tagline, the square icon and
+//! Settings, Appearance, Branding tab (step 24; a tab since 2026-12-14): the name, the tagline, the square icon and
 //! the optional wide logo. The name and the logo used to live in General.
 
 use axum::response::Response;
@@ -241,8 +241,8 @@ async fn refused_view(context: &Context, field: &'static str, problem: Option<Te
 fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Response {
     let main = html! {
         (problem_list(ui, problems))
-        // Branding and Look overlap; each points to the other (2026-11-20).
-        (crate::web::ui::page_head(ui, &ui.t(Text::BrandingTitle), crate::web::ui::PageHead::lead(ui.t(Text::BrandingIntro)).see_also(Text::BrandingSeeAlso, crate::web::pages::common::ADMIN_LOOK)))
+        (crate::web::ui::page_head(ui, &ui.t(Text::LookTitle), crate::web::ui::PageHead::lead(ui.t(Text::BrandingIntro))))
+        (super::admin_look::look_tabs(ui, ADMIN_BRANDING))
         @if let Some(saved) = saved {
             (notice(ui, NoticeKind::Done, saved))
         }

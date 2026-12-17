@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "key": "tdarr",
+  "name": "Tdarr",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "find": {
+    "images": [
+      "ghcr.io/haveagitgat/tdarr",
+      "haveagitgat/tdarr"
+    ],
+    "port": 8265
+  },
+  "reads": [
+    {
+      "path": "/api/v2/stats/get-pies",
+      "post": "{\"data\": {\"libraryId\": \"\"}}",
+      "lines": [
+        {
+          "require": [
+            "{pieStats.totalFiles}"
+          ],
+          "main": [
+            "files"
+          ],
+          "detail": [
+            "files_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{pieStats.totalTranscodeCount|not:0}"
+          ],
+          "main": [
+            "transcodes"
+          ],
+          "detail": [
+            "transcodes_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{pieStats.totalHealthCheckCount|not:0}"
+          ],
+          "main": [
+            "checks"
+          ],
+          "detail": [
+            "checks_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{pieStats.sizeDiff|not:0}"
+          ],
+          "main": [
+            "saved"
+          ],
+          "detail": [
+            "saved_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "files": "{pieStats.totalFiles|grouped}",
+    "files_label": "Files in libraries",
+    "transcodes": "{pieStats.totalTranscodeCount|grouped}",
+    "transcodes_label": "Transcoded",
+    "checks": "{pieStats.totalHealthCheckCount|grouped}",
+    "checks_label": "Health checks",
+    "saved": "{pieStats.sizeDiff|decimal} GB",
+    "saved_label": "Space saved"
+  },
+  "actions": []
+}

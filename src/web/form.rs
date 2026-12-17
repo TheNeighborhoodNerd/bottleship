@@ -7,10 +7,12 @@
 
 /// More answers than this in one form are ignored. Bottleship's forms are short.
 pub const MAX_FIELDS: usize = 64;
-/// The most answers kept from the one kind of long form: the import's list,
-/// which sends one per ticked box. Every box of the longest list, and the
-/// form's few other answers (see [`FormAnswers::parse_list`]).
-pub const MAX_LIST_FIELDS: usize = crate::homepage::MAX_SERVICES + 8;
+/// The most answers kept from a long form: the import's list, which sends one
+/// per ticked box, and Page access, which sends a few per row (see
+/// [`FormAnswers::parse_list`]). More than fits in the bytes a form may have,
+/// so a list that is too long is refused in words, never cut off unseen.
+pub const MAX_LIST_FIELDS: usize = 2_000;
+const _: () = assert!(MAX_LIST_FIELDS > crate::homepage::MAX_SERVICES + 8);
 
 /// The answers from one form, in the order the browser sent them.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -94,6 +96,14 @@ pub fn percent_encode(text: &str) -> String {
     percent_encoding::utf8_percent_encode(text, ENCODED).to_string()
 }
 
+/// [`percent_encode`], with `/` encoded too: for a value that stands between
+/// slashes, or that another program reads. Only letters, digits and `-_.~`
+/// are kept.
+pub fn encode_value(text: &str) -> String {
+    const ALL_ENCODED: &percent_encoding::AsciiSet = &ENCODED.add(b'/');
+    percent_encoding::utf8_percent_encode(text, ALL_ENCODED).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +115,12 @@ mod tests {
         assert_eq!(answers.get("empty"), Some(""));
         assert_eq!(answers.get("flag"), Some(""));
         assert_eq!(answers.get("missing"), None);
+    }
+
+    #[test]
+    fn encodes_a_slash_only_where_asked() {
+        assert_eq!(percent_encode("a/b c-_.~é"), "a/b%20c-_.~%C3%A9");
+        assert_eq!(encode_value("a/b c-_.~é"), "a%2Fb%20c-_.~%C3%A9");
     }
 
     #[test]

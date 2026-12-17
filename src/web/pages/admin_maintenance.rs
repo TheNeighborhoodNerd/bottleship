@@ -18,8 +18,8 @@ use crate::web::pages::common::{
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    InputKind, NoticeKind, Problem, TextField, Ui, field_problem, labelled_value, notice, page,
-    problem_list, submit_button, text_field,
+    InputKind, NoticeKind, Problem, TextField, Ui, danger_button, field_problem, labelled_value,
+    notice, page, problem_list, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -167,7 +167,7 @@ async fn render(
             @if site_on.is_none() {
                 form method="post" action=(ADMIN_MAINTENANCE_SITE) novalidate {
                     (fields(&ui, form, problems, SITE))
-                    (submit_button(&ui, Text::MaintenanceSiteOnButton))
+                    (danger_button(&ui, Text::MaintenanceSiteOnButton))
                 }
             }
         }))

@@ -6,7 +6,7 @@ can't sign in, open an admin page, or make tokens.
 
 ## A token for a program
 
-**Settings → Tolkiens → Make a token for a program** (admins with two-factor): a name, what it may
+**Settings → Access tokens → Make a token for a program** (admins with two-factor): a name, what it may
 do, and (if it hears events) the address it listens on. The token (`bst_…`) and the events secret
 are shown once.
 
@@ -69,5 +69,5 @@ address), so usernames never cross the internet unencrypted.
 Kinds: `member_joined`, `member_left`, `app_down`, `app_up`, `app_still_down`, `backup_finished`,
 `backup_failed`, `edge_warning`. `app_still_down` is an app that stays down, sent again every few
 missed checks if its check is set to (Settings, Status checks); it can't be ticked on its own: a
-program granted `app_down` hears it. Three tries (waiting 5 and 30 seconds), then dropped; Settings → Tolkiens shows how
+program granted `app_down` hears it. Three tries (waiting 5 and 30 seconds), then dropped; Settings → Access tokens shows how
 the last one went. Answer with any `2xx`.

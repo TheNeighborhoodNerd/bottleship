@@ -43,7 +43,7 @@ and apps:
    tunnel's token.
 4. Do steps 5 and 6 below (visitors' real addresses, and the tick on the Proxy page).
 
-**More than one site.** When you add another site (Settings → Sites) whose domain is in Cloudflare
+**More than one site.** When you add another site (Settings → Add site) whose domain is in Cloudflare
 too, give the token **Zone · DNS · Edit** for that domain's zone as well. Bottleship finds the zone
 by itself, waits for you to agree to the new name on the Cloudflare page as for any name, then
 makes its record there. A tunnel only reaches zones in its own Cloudflare account; a domain in

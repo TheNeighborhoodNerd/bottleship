@@ -13,14 +13,11 @@ use crate::auth::{
 use crate::updates::{AddressRefused, Settings as UpdateSettings, Status as UpdateStatus};
 use crate::web::clock::Moment;
 use crate::web::pages::common::{
-    ADMIN_SETTINGS, ADMIN_SETTINGS_ICONS, ADMIN_SETTINGS_UPDATES, ADMIN_SETTINGS_UPDATES_CHECK,
-    ADMIN_SIGN_IN_MESSAGE, answer, problem_for, redirect, server_error,
+    ADMIN_SETTINGS, ADMIN_SETTINGS_UPDATES_CHECK, ADMIN_VISITS, answer, problem_for, redirect,
+    server_error,
 };
 use crate::web::text::Text;
-use crate::web::ui::{
-    GroupedSelect, InputKind, NoticeKind, Problem, TextField, Ui, field_problem, grouped_select,
-    labelled_value, notice, page, problem_list, secondary_button, submit_button, text_field,
-};
+use crate::web::ui::{NoticeKind, Problem, Ui, notice, page, problem_list, secondary_button};
 use crate::web::{Context, Posted, now};
 
 /// Everything the Settings page shows besides the problems.
@@ -34,6 +31,10 @@ struct View {
     icon_downloads: bool,
     whats_new: bool,
     updates: UpdatesPart,
+    /// The optional extras, and whether this login may change them (they
+    /// need a second step, as before).
+    features: crate::features::Features,
+    two_step: bool,
 }
 
 async fn view_of(
@@ -55,6 +56,10 @@ async fn view_of(
         icon_downloads: auth.icon_downloads_on().await?,
         whats_new: auth.whats_new_on().await?,
         updates: updates_part(context, None).await?,
+        features: crate::features::Features::load(&context.state.db)
+            .await
+            .map_err(crate::auth::AuthError::Db)?,
+        two_step: matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_))),
     })
 }
 
@@ -225,265 +230,309 @@ pub async fn save_sign_in_message(who: AdminSession, posted: Posted) -> Response
     }
 }
 
-/// `POST /admin/settings`.
+/// `POST /admin/settings`: every setting on the page at once (#524). All of
+/// it is checked first; if anything is wrong nothing is saved and everything
+/// typed stays. Then only what changed is written (and logged), and a
+/// switch that wasn't on the form is left alone.
 pub async fn save(who: AdminSession, posted: Posted) -> Response {
+    use crate::web::settings_rows::switch_value;
     let Posted { context, answers } = posted;
-    // The name moved to Branding. A form that still sends one is honoured;
-    // one that doesn't keeps the name already saved.
-    let site_name = match answers.get("site_name") {
-        Some(name) => name.to_string(),
-        None => match context.state.auth.site_settings().await {
-            Err(error) => return server_error(error),
-            Ok(current) => current.site_name,
-        },
+    let current = match view_of(&who, &context, None, None).await {
+        Err(error) => return server_error(error),
+        Ok(view) => view,
     };
-    // A missing or odd number becomes 0, which the back end refuses with a
-    // proper problem rather than a broken page.
-    let activity_days = answer(&answers, "activity_days")
-        .parse::<i64>()
-        .unwrap_or(0);
+    let extras = crate::features::Features {
+        security: switch_value(&answers, "security").unwrap_or(current.features.security),
+        metrics: switch_value(&answers, "metrics").unwrap_or(current.features.metrics),
+        git: switch_value(&answers, "git").unwrap_or(current.features.git),
+        contact: switch_value(&answers, "contact").unwrap_or(current.features.contact),
+        visits: switch_value(&answers, "visits").unwrap_or(current.features.visits),
+    };
+    let text_or = |name: &str, kept: &str| -> String {
+        answers
+            .get(name)
+            .map_or_else(|| kept.to_string(), str::to_string)
+    };
     let wanted = SiteSettings {
-        site_name,
-        // A form without a description box (made by hand, or from an
-        // older page) keeps the one already written.
-        description: answers
-            .get("site_description")
-            .map_or_else(String::new, str::to_string),
-        activity_days,
-        time_zone: answer(&answers, "time_zone").to_string(),
+        // The name lives on Branding; a form that still sends one is honoured.
+        site_name: text_or("site_name", &current.saved.site_name),
+        description: text_or("site_description", &current.saved.description),
+        activity_days: answers
+            .get("activity_days")
+            .map_or(current.saved.activity_days, |days| {
+                days.parse().unwrap_or(0)
+            }),
+        time_zone: text_or("time_zone", &current.saved.time_zone),
     };
-    // A form without a time zone (made by hand, or from an older page)
-    // keeps the one already chosen.
-    let wanted = if wanted.time_zone.is_empty() || answers.get("site_description").is_none() {
-        match context.state.auth.site_settings().await {
-            Err(error) => return server_error(error),
-            Ok(current) => SiteSettings {
-                time_zone: if wanted.time_zone.is_empty() {
-                    current.time_zone
-                } else {
-                    wanted.time_zone
-                },
-                description: if answers.get("site_description").is_none() {
-                    current.description
-                } else {
-                    wanted.description
-                },
-                ..wanted
+    let message = answers.get("sign_in_message").map_or_else(
+        || current.saved_sign_in_message.clone(),
+        |text| text.replace("\r\n", "\n").trim().to_string(),
+    );
+    let icons = switch_value(&answers, "icon_downloads").unwrap_or(current.icon_downloads);
+    let whats_new = switch_value(&answers, "whats_new").unwrap_or(current.whats_new);
+    let check_on =
+        switch_value(&answers, "update_check").unwrap_or(current.updates.settings.enabled);
+    let address = text_or("update_address", &current.updates.settings.address);
+
+    let mut problems: Vec<Problem> = Vec::new();
+    if wanted.site_name.trim().is_empty() {
+        problems.push(refusal_problem(SettingsRefused::SiteNameMissing));
+    } else if wanted.site_name.trim().chars().count() > SITE_NAME_MAX {
+        problems.push(refusal_problem(SettingsRefused::SiteNameTooLong));
+    }
+    if wanted.description.chars().count() > SITE_DESCRIPTION_MAX {
+        problems.push(Problem {
+            field: "site_description",
+            text: Text::SiteDescriptionTooLong {
+                max: SITE_DESCRIPTION_MAX,
             },
+        });
+    }
+    if message.chars().count() > MAX_SIGN_IN_MESSAGE_CHARS {
+        problems.push(Problem {
+            field: "sign_in_message",
+            text: Text::SignInMessageTooLong {
+                max: MAX_SIGN_IN_MESSAGE_CHARS,
+            },
+        });
+    }
+    if crate::auth::time_zone(&wanted.time_zone).is_none() {
+        problems.push(Problem {
+            field: "time_zone",
+            text: Text::TimeZoneNotKnown,
+        });
+    }
+    if !ACTIVITY_DAY_CHOICES.contains(&wanted.activity_days) {
+        problems.push(Problem {
+            field: "activity_days",
+            text: Text::ActivityDaysNotAChoice,
+        });
+    }
+    let typed_address = (address != current.updates.settings.address).then(|| address.clone());
+    if let Err(refused) = crate::updates::check_address(&address) {
+        problems.push(Problem {
+            field: "update_address",
+            text: match refused {
+                AddressRefused::NotHttps => Text::UpdatesAddressNotHttps,
+                AddressRefused::Odd => Text::UpdatesAddressOdd,
+            },
+        });
+    }
+    if !problems.is_empty() {
+        let mut view = current;
+        view.settings = wanted;
+        view.sign_in_message = message;
+        view.icon_downloads = icons;
+        view.whats_new = whats_new;
+        view.features = extras;
+        view.updates.settings.enabled = check_on;
+        view.updates.typed = typed_address.or(Some(address));
+        return form(&Ui::current(), &view, None, &problems);
+    }
+
+    let (auth, from, at) = (&context.state.auth, context.from, now());
+    // Only what changed is written, so "save" with nothing changed logs nothing.
+    let done: Result<Result<(), Vec<SettingsRefused>>, crate::auth::AuthError> = async {
+        if wanted != current.saved
+            && let Err(refused) = auth.change_settings(&who, wanted.clone(), from, at).await?
+        {
+            // First to be written, so a refusal leaves everything else unsaved.
+            return Ok(Err(refused));
         }
-    } else {
-        wanted
-    };
-    let outcome = context
-        .state
-        .auth
-        .change_settings(&who, wanted.clone(), context.from, now())
-        .await;
-    match outcome {
+        if message != current.saved_sign_in_message {
+            auth.set_sign_in_message(&who, message.clone(), from, at)
+                .await?;
+        }
+        if icons != current.icon_downloads {
+            auth.set_icon_downloads(&who, icons, from, at).await?;
+        }
+        if whats_new != current.whats_new {
+            auth.set_whats_new_on(&who, whats_new, from, at).await?;
+        }
+        if (check_on != current.updates.settings.enabled
+            || address != current.updates.settings.address)
+            && let Ok(saved) = context
+                .state
+                .updates
+                .save_settings(&who, check_on, &address)
+                .await?
+        {
+            {
+                let after = if saved.enabled {
+                    saved.address
+                } else {
+                    "off".to_string()
+                };
+                if let Err(error) = auth
+                    .log_admin_change(
+                        &who,
+                        crate::auth::Event::UpdateSettingsChanged,
+                        Some(after),
+                        from,
+                        at,
+                    )
+                    .await
+                {
+                    crate::mail::log_not_logged(&error);
+                }
+            }
+        }
+        // The extras need a second step; without one their switches are
+        // locked and not on the form.
+        if extras != current.features
+            && let Some(crate::auth::Session::TwoStepAdmin(two_step)) = &context.session
+        {
+            super::admin_features::store(&context, two_step, extras).await?;
+        }
+        Ok(Ok(()))
+    }
+    .await;
+    match done {
         Err(error) => server_error(error),
+        Ok(Ok(())) if answers.get("back") == Some("visits") => redirect(ADMIN_VISITS),
         Ok(Ok(())) => redirect("/admin/settings?notice=saved"),
         Ok(Err(refused)) => {
-            let problems: Vec<Problem> = refused
-                .into_iter()
-                .map(|refused| match refused {
-                    SettingsRefused::SiteNameMissing => Problem {
-                        field: "site_name",
-                        text: Text::SiteNameMissing,
-                    },
-                    SettingsRefused::SiteNameTooLong => Problem {
-                        field: "site_name",
-                        text: Text::SiteNameTooLong { max: SITE_NAME_MAX },
-                    },
-                    SettingsRefused::SiteNameTaken => Problem {
-                        field: "site_name",
-                        text: Text::SiteNameTaken,
-                    },
-                    SettingsRefused::DescriptionTooLong => Problem {
-                        field: "site_description",
-                        text: Text::SiteDescriptionTooLong {
-                            max: SITE_DESCRIPTION_MAX,
-                        },
-                    },
-                    SettingsRefused::ActivityDaysNotAChoice => Problem {
-                        field: "activity_days",
-                        text: Text::ActivityDaysNotAChoice,
-                    },
-                    SettingsRefused::TimeZoneNotKnown => Problem {
-                        field: "time_zone",
-                        text: Text::TimeZoneNotKnown,
-                    },
-                })
-                .collect();
-            let view = match view_of(&who, &context, Some(wanted), None).await {
-                Err(error) => return server_error(error),
-                Ok(view) => view,
-            };
+            let problems: Vec<Problem> = refused.into_iter().map(refusal_problem).collect();
+            let mut view = current;
+            view.settings = wanted;
+            view.sign_in_message = message;
+            view.icon_downloads = icons;
+            view.whats_new = whats_new;
+            view.features = extras;
+            view.updates.settings.enabled = check_on;
             form(&Ui::current(), &view, None, &problems)
         }
     }
 }
 
 fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Response {
+    use crate::web::settings_rows::{Row, group, pick, row, save_bar, switch};
     let settings = &view.settings;
-    let sign_in_message = view.sign_in_message.as_str();
-    let activity_days = settings.activity_days;
-    let days_problem = problem_for(problems, "activity_days");
-    let zone_problem = problem_for(problems, "time_zone");
+    let part = &view.updates;
+    let address = part.typed.as_deref().unwrap_or(&part.settings.address);
+    let when = part
+        .status
+        .last_checked
+        .map(|at| Moment::in_zone(at, &ui.time_zone).shown);
+    let problem = |field: &str| problem_for(problems, field);
+    let days: Vec<(String, maud::Markup)> = ACTIVITY_DAY_CHOICES
+        .iter()
+        .map(|days| {
+            (
+                days.to_string(),
+                html! { (ui.t(Text::ActivityDaysChoice { days: *days })) },
+            )
+        })
+        .collect();
     let main = html! {
         (problem_list(ui, problems))
         (crate::web::ui::page_head(ui, &ui.t(Text::SettingsTitle), crate::web::ui::PageHead::lead(ui.t(Text::SettingsIntro))))
         @if let Some(saved) = saved {
             (notice(ui, NoticeKind::Done, saved))
         }
-        (crate::web::ui::section(ui, "basics-heading", Text::SettingsBasicsHeading, None, html! {
-        (crate::web::ui::change_fold(ui, html! {
-            (ui.t_with(Text::SettingsNowTimeZone, &view.saved.time_zone))
-            br;
-            (ui.t(Text::ActivityDaysLegend)) (' ') (ui.t(Text::ActivityDaysChoice { days: view.saved.activity_days }))
-        }, problem_for(problems, "site_description").is_some() || days_problem.is_some() || zone_problem.is_some(), html! {
-        form method="post" action=(ADMIN_SETTINGS) novalidate {
-            (text_field(ui, &TextField {
-                name: "site_description",
-                label: Text::SiteDescriptionLabel,
-                hint: Some(Text::SiteDescriptionHint { max: SITE_DESCRIPTION_MAX }),
-                value: &settings.description,
-                problem: problem_for(problems, "site_description"),
-                autocomplete: "off",
-                input: InputKind::Text,
-            }))
-            // The choices are numbers, so they are drawn here rather than
-            // with `choices` (whose values are fixed words). The fieldset's
-            // id lets the problem list link to it.
-            fieldset.field.field-has-problem[days_problem.is_some()] id="activity_days" {
-                legend.label { (ui.t(Text::ActivityDaysLegend)) }
-                @if let Some(problem) = days_problem {
-                    (field_problem(ui, None, problem))
-                }
-                div.choices {
-                    @for days in ACTIVITY_DAY_CHOICES {
-                        @let id = format!("activity_days-{days}");
-                        div.choice {
-                            input type="radio" id=(id) name="activity_days" value=(days)
-                                checked[days == activity_days];
-                            label for=(id) { (ui.t(Text::ActivityDaysChoice { days })) }
-                        }
+        // Where this Bottleship stands. "Check now" is its own form, so it
+        // sits outside the page's one form.
+        div.setting-status {
+            p {
+                strong { (ui.t(Text::GeneralVersionNow)) (' ') (crate::VERSION) }
+                @if part.settings.enabled {
+                    @match &when {
+                        Some(when) => { (' ') ("·") (' ') (ui.t(Text::UpdatesLastChecked)) (' ') (when) }
+                        None => { (' ') ("·") (' ') (ui.t(Text::UpdatesNeverChecked)) }
+                    }
+                    @if let Some(latest) = &part.status.latest {
+                        (' ') ("·") (' ') (ui.t(Text::UpdatesNewestKnown)) (' ') (latest.tag)
                     }
                 }
             }
-            (grouped_select(ui, &GroupedSelect {
-                name: "time_zone",
-                label: Text::TimeZoneLabel,
-                hint: Text::TimeZoneHint,
-                options: &time_zones(),
-                chosen: &settings.time_zone,
-                problem: zone_problem,
-            }))
-            (submit_button(ui, Text::SaveSettingsButton))
-        }
-        }))
-        }))
-
-        (crate::web::ui::section(ui, "icons-heading", Text::IconDownloadsHeading, Some(html! { (ui.t(Text::IconDownloadsIntro)) }), html! {
-            (crate::web::ui::change_fold(ui, html! { (ui.t(if view.icon_downloads { Text::SettingsNowOn } else { Text::SettingsNowOff })) }, false, html! {
-            form method="post" action=(ADMIN_SETTINGS_ICONS) novalidate {
-                fieldset.field {
-                    legend.label { (ui.t(Text::IconDownloadsHeading)) }
-                    div.choices {
-                        div.choice {
-                            input type="checkbox" id="icon_downloads" name="icon_downloads" value="on"
-                                checked[view.icon_downloads];
-                            label for="icon_downloads" { (ui.t(Text::IconDownloadsLabel)) }
-                        }
-                    }
-                }
-                (submit_button(ui, Text::IconDownloadsSaveButton))
+            @if part.settings.enabled && when.is_some() && !part.status.last_ok {
+                (notice(ui, NoticeKind::Important, Text::UpdatesLastFailed))
             }
-            }))
-        }))
-
-        (super::whats_new::site_section(ui, view.whats_new))
-
-        (crate::web::ui::section(ui, "sign-in-message-heading", Text::SignInMessageHeading, Some(html! { (ui.t(Text::SignInMessageLead)) }), html! {
-            (crate::web::ui::how(ui, html! { (ui.t(Text::SignInMessageIntro)) }))
-            (crate::web::ui::change_fold(ui, html! { (ui.t(if view.saved_sign_in_message.trim().is_empty() { Text::SettingsNowMessageNone } else { Text::SettingsNowMessageSet })) }, problem_for(problems, "sign_in_message").is_some(), html! {
-            form method="post" action=(ADMIN_SIGN_IN_MESSAGE) novalidate {
-                div.field.field-has-problem[problem_for(problems, "sign_in_message").is_some()] {
-                    label.label for="sign_in_message" { (ui.t(Text::SignInMessageLabel)) }
-                    p.hint #sign_in_message-hint { (ui.t(Text::SignInMessageHint { max: MAX_SIGN_IN_MESSAGE_CHARS })) }
-                    @if let Some(problem) = problem_for(problems, "sign_in_message") {
-                        (field_problem(ui, Some("sign_in_message"), problem))
-                    }
-                    textarea.text-input #sign_in_message name="sign_in_message" rows="8"
-                        aria-describedby="sign_in_message-hint" { (sign_in_message) }
-                }
-                (submit_button(ui, Text::SaveSignInMessageButton))
-            }
-            }))
-        }))
-
-        (updates_section(ui, &view.updates, problems))
-    };
-    page(ui, Text::SettingsTitle, !problems.is_empty(), main)
-}
-
-/// "Check for new versions": on by default, with the address it asks, and
-/// how the last check went.
-fn updates_section(ui: &Ui, part: &UpdatesPart, problems: &[Problem]) -> maud::Markup {
-    let address = part.typed.as_deref().unwrap_or(&part.settings.address);
-    let when = part
-        .status
-        .last_checked
-        .map(|at| Moment::in_zone(at, &ui.time_zone).shown);
-    crate::web::ui::section(
-        ui,
-        "updates-heading",
-        Text::UpdatesHeading,
-        Some(html! { (ui.t(Text::UpdatesIntro)) }),
-        html! {
-            (crate::web::ui::change_fold(ui, html! { (ui.t(if part.settings.enabled { Text::SettingsNowOn } else { Text::SettingsNowOff })) }, problem_for(problems, "update_address").is_some(), html! {
-            form method="post" action=(ADMIN_SETTINGS_UPDATES) novalidate {
-                fieldset.field {
-                    legend.label { (ui.t(Text::UpdatesLegend)) }
-                    div.choices {
-                        div.choice {
-                            input type="checkbox" id="update_check" name="update_check" value="on"
-                                checked[part.settings.enabled];
-                            label for="update_check" { (ui.t(Text::UpdatesSwitchLabel)) }
-                        }
-                    }
-                }
-                (text_field(ui, &TextField {
-                    name: "update_address",
-                    label: Text::UpdatesAddressLabel,
-                    hint: Some(Text::UpdatesAddressHint),
-                    value: address,
-                    problem: problem_for(problems, "update_address"),
-                    autocomplete: "off",
-                    input: InputKind::Username,
-                }))
-                (submit_button(ui, Text::SaveUpdatesButton))
-            }
-            }))
             @if part.settings.enabled {
-                @match &when {
-                    Some(when) => {
-                        (labelled_value(ui, Text::UpdatesLastChecked, when))
-                        @if !part.status.last_ok {
-                            // A failure is a notice with its word, not plain text (#234).
-                            (notice(ui, NoticeKind::Important, Text::UpdatesLastFailed))
-                        }
-                    }
-                    None => { p { (ui.t(Text::UpdatesNeverChecked)) } }
-                }
-                @if let Some(latest) = &part.status.latest {
-                    (labelled_value(ui, Text::UpdatesNewestKnown, &latest.tag))
-                }
                 form method="post" action=(ADMIN_SETTINGS_UPDATES_CHECK) {
                     (secondary_button(ui, Text::UpdatesCheckNowButton, None))
                 }
             } @else {
-                p { (ui.t(Text::UpdatesOffNote)) }
+                p.hint { (ui.t(Text::UpdatesOffNote)) }
             }
+        }
+        form method="post" action=(ADMIN_SETTINGS) novalidate {
+            (group(ui, "site-group", Text::GeneralGroupSite, html! {
+                (row(ui, &Row { id: "time_zone", label: Text::TimeZoneLabel, hint: Some(Text::TimeZoneHint), problem: problem("time_zone") },
+                    &crate::web::ui::grouped_select_bare("time_zone", &time_zones(), &settings.time_zone)))
+                (row(ui, &Row { id: "site_description", label: Text::SiteDescriptionLabel, hint: Some(Text::GeneralDescriptionHint), problem: problem("site_description") },
+                    &html! { input.text-input type="text" id="site_description" name="site_description" value=(settings.description) autocomplete="off" aria-describedby="site_description-hint"; }))
+                (row(ui, &Row { id: "sign_in_message", label: Text::SignInMessageLabel, hint: Some(Text::GeneralMessageHint), problem: problem("sign_in_message") },
+                    &html! { textarea.text-input #sign_in_message name="sign_in_message" rows="4" aria-describedby="sign_in_message-hint" { (view.sign_in_message) } }))
+            }))
+            (group(ui, "updates-group", Text::GeneralGroupUpdates, html! {
+                (row(ui, &Row { id: "update_check", label: Text::GeneralUpdateSwitch, hint: Some(Text::GeneralUpdateSwitchHint), problem: None },
+                    &switch(ui, "update_check", part.settings.enabled, false)))
+                (row(ui, &Row { id: "whats_new", label: Text::GeneralWhatsNewSwitch, hint: None, problem: None },
+                    &switch(ui, "whats_new", view.whats_new, false)))
+                details.setting-more open[problem("update_address").is_some()] {
+                    summary { (ui.t(Text::SettingsMore)) }
+                    (row(ui, &Row { id: "update_address", label: Text::UpdatesAddressLabel, hint: Some(Text::UpdatesAddressHint), problem: problem("update_address") },
+                        &html! { input.text-input type="text" id="update_address" name="update_address" value=(address) autocomplete="off" aria-describedby="update_address-hint"; }))
+                }
+            }))
+            (group(ui, "history-group", Text::GeneralGroupHistory, html! {
+                (row(ui, &Row { id: "activity_days", label: Text::GeneralActivityLabel, hint: Some(Text::GeneralActivityHint), problem: problem("activity_days") },
+                    &pick("activity_days", &days, &settings.activity_days.to_string())))
+                (row(ui, &Row { id: "icon_downloads", label: Text::GeneralIconsSwitch, hint: Some(Text::GeneralIconsHint), problem: None },
+                    &switch(ui, "icon_downloads", view.icon_downloads, false)))
+            }))
+            // Optional extras (#524 task 3). Changing them needs a second step.
+            div #extras {
+            (group(ui, "extras-group", Text::GeneralGroupExtras, html! {
+                @if !view.two_step {
+                    p.hint { (ui.t(Text::GeneralExtrasLocked)) }
+                }
+                @for (name, label, hint, on) in [
+                    ("security", Text::FeaturesSecurityLabel, Text::FeaturesSecurityHint, view.features.security),
+                    ("metrics", Text::FeaturesMetricsLabel, Text::FeaturesMetricsHint, view.features.metrics),
+                    ("git", Text::FeaturesGitLabel, Text::FeaturesGitHint, view.features.git),
+                    ("contact", Text::FeaturesContactLabel, Text::FeaturesContactHint, view.features.contact),
+                    ("visits", Text::FeaturesVisitsLabel, Text::FeaturesVisitsHint, view.features.visits),
+                ] {
+                    (row(ui, &Row { id: name, label, hint: Some(hint), problem: None },
+                        &switch(ui, name, on, !view.two_step)))
+                }
+            }))
+            }
+            (save_bar(ui, Text::SaveSettingsButton))
+        }
+    };
+    page(ui, Text::SettingsTitle, !problems.is_empty(), main)
+}
+
+fn refusal_problem(refused: SettingsRefused) -> Problem {
+    match refused {
+        SettingsRefused::SiteNameMissing => Problem {
+            field: "site_name",
+            text: Text::SiteNameMissing,
         },
-    )
+        SettingsRefused::SiteNameTooLong => Problem {
+            field: "site_name",
+            text: Text::SiteNameTooLong { max: SITE_NAME_MAX },
+        },
+        SettingsRefused::SiteNameTaken => Problem {
+            field: "site_name",
+            text: Text::SiteNameTaken,
+        },
+        SettingsRefused::DescriptionTooLong => Problem {
+            field: "site_description",
+            text: Text::SiteDescriptionTooLong {
+                max: SITE_DESCRIPTION_MAX,
+            },
+        },
+        SettingsRefused::ActivityDaysNotAChoice => Problem {
+            field: "activity_days",
+            text: Text::ActivityDaysNotAChoice,
+        },
+        SettingsRefused::TimeZoneNotKnown => Problem {
+            field: "time_zone",
+            text: Text::TimeZoneNotKnown,
+        },
+    }
 }

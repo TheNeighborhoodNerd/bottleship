@@ -3,6 +3,13 @@
   "key": "immich",
   "name": "Immich",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "ghcr.io/immich-app/immich-server"
+    ],
+    "port": 2283,
+    "key_hint": "In Immich: Account Settings, API Keys"
+  },
   "needs_key": true,
   "sign_in": {
     "style": "header",

@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "key": "sabnzbd",
+  "name": "SABnzbd",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": false,
+  "sign_in": {
+    "style": "query",
+    "name": "apikey"
+  },
+  "reads": [
+    {
+      "path": "/api?mode=queue&output=json",
+      "lines": [
+        {
+          "main": [
+            "state"
+          ],
+          "detail": [
+            "speed",
+            "left"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "slots"
+          ],
+          "detail": [
+            "slots_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "state": "{queue.status}",
+    "speed": "{queue.kbpersec|size:kb}/s",
+    "left": "{queue.mbleft|size:mb} left",
+    "slots": "{queue.noofslots|count}",
+    "slots_label": "In the queue"
+  },
+  "actions": []
+}

@@ -6,7 +6,8 @@ domain, naturalearthdata.com; github.com/nvkelso/natural-earth-vector).
 Each line: two-letter code, a tab, the country's outline as an SVG path in an
 Equal Earth projection, 1000 wide. The first line: the view box. Antarctica is
 left out; Kosovo is XK (Natural Earth's code is -99); other -99 shapes
-(Northern Cyprus, Somaliland) are left out.
+(Northern Cyprus, Somaliland) are left out. After the shapes, one `centre` line per country: its code and
+Natural Earth's label point (longitude and latitude) for the globe.
 
 Usage: python3 -I scripts/world-map.py ne_110m_admin_0_countries.geojson [step] > src/boards/world-map.tsv
 (step: the smallest move kept between points, in map units; 2 by default)
@@ -30,6 +31,7 @@ def main(path, step):
     _, ymax = equal_earth(0, 90)
     scale = 500 / xmax
     out = []
+    centres = {}
     lo_y, hi_y = 1e9, -1e9
     for f in features:
         p = f['properties']
@@ -62,11 +64,20 @@ def main(path, step):
             d.append(''.join(rel) + 'z')
         if d:
             out.append((code, ''.join(d)))
+            # Natural Earth's own label point: where the country's name would
+            # sit on a map. The globe turns to it and puts its marker there.
+            centres[code] = (p.get('LABEL_X'), p.get('LABEL_Y'))
     print(f'viewbox\t0 {lo_y - 2} 1000 {hi_y - lo_y + 4}')
     # Largest first, so an enclave (Lesotho in South Africa) is drawn on top
     # of the country around it; ties by code, so the file is the same each run.
     for code, d in sorted(out, key=lambda item: (-len(item[1]), item[0])):
         print(f'{code}\t{d}')
+    # One line per country with a label point: `centre`, a tab, the code,
+    # longitude and latitude in degrees (spaces between), by code.
+    for code in sorted(centres):
+        lon, lat = centres[code]
+        if lon is not None and lat is not None:
+            print(f'centre\t{code} {lon:.2f} {lat:.2f}')
 
 if __name__ == '__main__':
     main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 2)

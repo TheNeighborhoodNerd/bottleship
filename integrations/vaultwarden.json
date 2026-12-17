@@ -3,6 +3,12 @@
   "key": "vaultwarden",
   "name": "Vaultwarden",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "vaultwarden/server",
+      "ghcr.io/dani-garcia/vaultwarden"
+    ]
+  },
   "needs_key": true,
   "private": true,
   "every": 600,

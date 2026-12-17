@@ -15,11 +15,38 @@
 //!   was asked about and names that same address, so a device can only name
 //!   itself.
 //!
+//! - **What it is (kinds):** one more multicast DNS question per sweep, the
+//!   same way, asking which of a fixed list of DNS-SD service types
+//!   ([`ghostship_proto::kinds::SERVICE_TYPES`]: printers, Chromecasts,
+//!   AirPlay, HomeKit...) are offered, sent again after [`KINDS_REPEAT`] as
+//!   devices drop questions. A service counts only for the address the
+//!   answer came from, and only as one of the fixed words, so a device can
+//!   only describe itself and never with words of its own. (After Scanopy's
+//!   DNS-SD browse, which instead trusts the addresses inside answers; see
+//!   Source below.)
+//!
 //! Every answer is an untrusted packet: at most [`MAX_PACKET`] bytes, read by
 //! hickory-proto (a mature DNS library: lengths, compression and pointer
 //! loops are its job), and every name must pass
 //! [`ghostship_proto::device_name`]. The names live only in memory until the
 //! next sweep and go to Bottleship with the device list.
+//!
+//! # Source
+//!
+//! The multicast DNS question for device kinds, and the list of service types
+//! it asks about, follow Scanopy's DNS-SD browse, sent again after half a
+//! second as Scanopy found that devices drop questions.
+//! Scanopy: <https://github.com/scanopy/scanopy>, 0.20.5, read at commit
+//! `0b6e79d`; copyright (C) 2025 mayanayza (as its LICENSE.md names it); GNU
+//! Affero General Public License v3, AGPL-3.0-only (its `backend/Cargo.toml`
+//! says "AGPL-3.0-only OR LicenseRef-Scanopy-Commercial"; the commercial
+//! licence is a separate one we do not use). The licence text is
+//! `licenses/AGPL-3.0-scanopy.txt`; the credit is in THIRD-PARTY-NOTICES.md.
+//! Changes from Scanopy: a service counts only for the address that answered
+//! (Scanopy trusts addresses inside the answer); one service type per question
+//! so answers fit 512 bytes; the question is never sent from port 5353; fixed
+//! words in place of the device's own text; and it is off unless the machine
+//! allows `sweep`.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -50,12 +77,15 @@ pub const MDNS_QUESTION_BYTES: usize = 1400;
 const MAX_MDNS_PACKETS: usize = 256;
 /// Where multicast DNS questions go.
 const MDNS_GROUP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(224, 0, 0, 251)), 5353);
+/// When the kinds question goes out a second time.
+pub const KINDS_REPEAT: Duration = Duration::from_millis(500);
 
 /// What the last sweep found for one address.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Found {
     pub ptr: Option<String>,
     pub mdns: Option<String>,
+    pub kinds: Vec<String>,
 }
 
 /// The last sweep's names, replaced by each sweep.
@@ -70,14 +100,20 @@ fn keep(found: HashMap<Ipv4Addr, Found>) {
 /// Adds the last sweep's names only when this session's Bottleship asked
 /// for them ([`ghostship_proto::ToGhostship::NamesWanted`]): an older one
 /// refuses a device list with names and drops the connection.
-pub fn attach_if(devices: &mut [Neighbour], wanted: bool) {
-    if wanted {
-        attach(devices);
+/// The same for kinds, after [`ghostship_proto::ToGhostship::KindsWanted`].
+pub fn attach_if(devices: &mut [Neighbour], names_wanted: bool, kinds_wanted: bool) {
+    if names_wanted || kinds_wanted {
+        attach_parts(devices, names_wanted, kinds_wanted);
     }
 }
 
-/// Adds the last sweep's names to the device list sent to Bottleship.
+/// Adds the last sweep's names and kinds to the device list (tests).
+#[cfg(test)]
 pub fn attach(devices: &mut [Neighbour]) {
+    attach_parts(devices, true, true);
+}
+
+fn attach_parts(devices: &mut [Neighbour], names_wanted: bool, kinds_wanted: bool) {
     let found = FOUND
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -93,8 +129,13 @@ pub fn attach(devices: &mut [Neighbour]) {
         else {
             continue;
         };
-        device.ptr = names.ptr.clone();
-        device.mdns = names.mdns.clone();
+        if names_wanted {
+            device.ptr = names.ptr.clone();
+            device.mdns = names.mdns.clone();
+        }
+        if kinds_wanted {
+            device.kinds = names.kinds.clone();
+        }
     }
 }
 
@@ -220,6 +261,130 @@ pub fn mdns_answer(id: u16, asked: &[Ipv4Addr], from: SocketAddr, answer: &[u8])
     name_for(&message, &Name::from(source))
 }
 
+/// The multicast DNS questions asking which of the known service types are
+/// offered, one type a packet, all with one id. One packet each because an
+/// answer to a question from a port other than 5353 must fit 512 bytes
+/// (RFC 6762, 6.7): asked everything at once, a device with several
+/// services leaves out the ones that don't fit (Avahi did, in the lab).
+pub fn kinds_questions() -> Option<(u16, Vec<Vec<u8>>)> {
+    let id = Message::query().metadata.id;
+    let mut packets = Vec::new();
+    for (service_type, _) in ghostship_proto::kinds::SERVICE_TYPES {
+        let name = Name::from_ascii(format!("{service_type}.local.")).ok()?;
+        let mut message = Message::query();
+        message.metadata.id = id;
+        message.add_query(Query::query(name, RecordType::PTR));
+        packets.push(message.to_vec().ok()?);
+    }
+    Some((id, packets))
+}
+
+/// The kinds a multicast DNS answer from `from` gives for `from` itself, if
+/// it answers question `id` and `from` is one of `asked`. Every record
+/// counts (answers and the extra ones), but only by its owner's service
+/// type: `_ipp._tcp.local` (a PTR) or `Office._ipp._tcp.local` (its SRV and
+/// TXT). Instance names and TXT text are never kept.
+pub fn kinds_answer(
+    id: u16,
+    asked: &[Ipv4Addr],
+    from: SocketAddr,
+    answer: &[u8],
+) -> Vec<&'static str> {
+    let IpAddr::V4(source) = from.ip() else {
+        return Vec::new();
+    };
+    if from.port() != 5353 || !asked.contains(&source) || answer.len() > MAX_PACKET {
+        return Vec::new();
+    }
+    let Ok(message) = Message::from_vec(answer) else {
+        return Vec::new();
+    };
+    let ours = message.metadata.id == id
+        && message.metadata.message_type == MessageType::Response
+        && message.metadata.op_code == OpCode::Query
+        && message.metadata.response_code == ResponseCode::NoError;
+    if !ours {
+        return Vec::new();
+    }
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for record in message.answers.iter().chain(message.additionals.iter()) {
+        let owner = record.name.to_ascii().to_ascii_lowercase();
+        let labels: Vec<&str> = owner.trim_end_matches('.').split('.').collect();
+        // The service type is the last three labels: _ipp, _tcp, local.
+        let Some(start) = labels.len().checked_sub(3) else {
+            continue;
+        };
+        let service_type = labels.get(start..).map(|tail| tail.join("."));
+        if let Some(kind) = service_type
+            .as_deref()
+            .and_then(ghostship_proto::kinds::kind_for_service)
+            && !kinds.contains(&kind)
+        {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+/// The kinds question (sent twice), and what came back in time.
+async fn multicast_kinds(addresses: &[Ipv4Addr]) -> HashMap<Ipv4Addr, Vec<String>> {
+    let mut kinds: HashMap<Ipv4Addr, Vec<&'static str>> = HashMap::new();
+    let Some((id, questions)) = kinds_questions() else {
+        return HashMap::new();
+    };
+    if addresses.is_empty() {
+        return HashMap::new();
+    }
+    // Port 0: the system picks a free one, never 5353's owner's.
+    let Ok(socket) = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await else {
+        return HashMap::new();
+    };
+    for question in &questions {
+        if socket.send_to(question, MDNS_GROUP).await.is_err() {
+            return HashMap::new();
+        }
+    }
+    let started = tokio::time::Instant::now();
+    let mut repeated = false;
+    let mut buffer = vec![0u8; MAX_PACKET + 1];
+    for _ in 0..MAX_MDNS_PACKETS {
+        let elapsed = started.elapsed();
+        if elapsed >= MDNS_LISTEN {
+            break;
+        }
+        let until = if repeated {
+            MDNS_LISTEN - elapsed
+        } else {
+            KINDS_REPEAT.saturating_sub(elapsed)
+        };
+        match tokio::time::timeout(until, socket.recv_from(&mut buffer)).await {
+            Ok(Ok((got, from))) => {
+                let (Some(packet), IpAddr::V4(source)) = (buffer.get(..got), from.ip()) else {
+                    continue;
+                };
+                for kind in kinds_answer(id, addresses, from, packet) {
+                    let found = kinds.entry(source).or_default();
+                    if !found.contains(&kind) {
+                        found.push(kind);
+                    }
+                }
+            }
+            Ok(Err(_)) => break,
+            Err(_) if !repeated => {
+                repeated = true;
+                for question in &questions {
+                    let _ = socket.send_to(question, MDNS_GROUP).await;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    kinds
+        .into_iter()
+        .map(|(ip, words)| (ip, ghostship_proto::kinds::clean_kinds(&words)))
+        .collect()
+}
+
 /// The reverse names for `addresses`, one lookup at a time.
 async fn reverse_names(
     servers: &[SocketAddr],
@@ -338,11 +503,13 @@ pub async fn find(devices: &[Neighbour], subnets: &[(Ipv4Addr, u8)], resolv_conf
     let mut by_need = addresses.clone();
     by_need.sort_by_key(|ip| reverse.contains_key(ip));
     let multicast = multicast_names(&by_need).await;
+    let kinds = multicast_kinds(&addresses).await;
     let mut found: HashMap<Ipv4Addr, Found> = HashMap::new();
     for ip in addresses {
         let names = Found {
             ptr: reverse.get(&ip).cloned(),
             mdns: multicast.get(&ip).cloned(),
+            kinds: kinds.get(&ip).cloned().unwrap_or_default(),
         };
         if names != Found::default() {
             found.insert(ip, names);
@@ -545,6 +712,70 @@ nameserver nonsense
         assert_eq!(mdns_answer(id, &asked, from, &huge), None);
     }
 
+    fn service_reply(id: u16, owner: &str, ptr_to: &str) -> Vec<u8> {
+        let mut message = Message::response(id, OpCode::Query);
+        message.answers.push(Record::from_rdata(
+            Name::from_ascii(owner).unwrap(),
+            120,
+            RData::PTR(PTR(Name::from_ascii(ptr_to).unwrap())),
+        ));
+        message.to_vec().unwrap()
+    }
+
+    #[test]
+    fn one_kinds_question_per_type_with_one_id() {
+        let (id, packets) = kinds_questions().unwrap();
+        assert_eq!(packets.len(), ghostship_proto::kinds::SERVICE_TYPES.len());
+        for packet in packets {
+            assert!(packet.len() <= MDNS_QUESTION_BYTES);
+            let message = Message::from_vec(&packet).unwrap();
+            assert_eq!(message.metadata.id, id);
+            assert_eq!(message.queries.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_device_can_only_say_what_it_is_itself() {
+        let other = Ipv4Addr::new(192, 168, 1, 21);
+        let asked = [NAS, other];
+        let from = SocketAddr::new(NAS.into(), 5353);
+        let id = 0x5151;
+        let printer = service_reply(id, "_ipp._tcp.local.", "Office._ipp._tcp.local.");
+        assert_eq!(kinds_answer(id, &asked, from, &printer), vec!["printer"]);
+        // An instance record (SRV/TXT owner) counts by its service type.
+        let cast = service_reply(id, "LivingRoom._googlecast._tcp.local.", "x.local.");
+        assert_eq!(kinds_answer(id, &asked, from, &cast), vec!["cast"]);
+        // A service type nobody asked about says nothing.
+        let other_type = service_reply(id, "_weird._tcp.local.", "a._weird._tcp.local.");
+        assert!(kinds_answer(id, &asked, from, &other_type).is_empty());
+        // From a stranger, from the wrong port, for another question, too big.
+        let stranger: SocketAddr = "192.168.1.99:5353".parse().unwrap();
+        assert!(kinds_answer(id, &asked, stranger, &printer).is_empty());
+        let wrong_port = SocketAddr::new(NAS.into(), 40000);
+        assert!(kinds_answer(id, &asked, wrong_port, &printer).is_empty());
+        assert!(kinds_answer(id + 1, &asked, from, &printer).is_empty());
+        let mut huge = printer.clone();
+        huge.resize(MAX_PACKET + 1, 0);
+        assert!(kinds_answer(id, &asked, from, &huge).is_empty());
+        assert!(kinds_answer(id, &asked, from, b"junk").is_empty());
+    }
+
+    /// Kinds on a real network: `GHOSTSHIP_LIVE_TARGETS=10.89.77.16,10.89.77.10
+    /// cargo test -p ghostship live_kinds -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_kinds() {
+        let targets: Vec<Ipv4Addr> = std::env::var("GHOSTSHIP_LIVE_TARGETS")
+            .unwrap()
+            .split(',')
+            .map(|ip| ip.trim().parse().unwrap())
+            .collect();
+        let kinds = multicast_kinds(&targets).await;
+        for ip in &targets {
+            println!("{ip} kinds={:?}", kinds.get(ip));
+        }
+    }
+
     /// On a real network: `GHOSTSHIP_LIVE_SUBNET=192.168.104.0/24 cargo test -p
     /// ghostship live_names -- --ignored --nocapture`. Uses this machine's
     /// neighbour table and resolv.conf.
@@ -565,8 +796,8 @@ nameserver nonsense
         attach(&mut named);
         for device in named {
             println!(
-                "{} {} ptr={:?} mdns={:?}",
-                device.ip, device.mac, device.ptr, device.mdns
+                "{} {} ptr={:?} mdns={:?} kinds={:?}",
+                device.ip, device.mac, device.ptr, device.mdns, device.kinds
             );
         }
     }
@@ -579,6 +810,7 @@ nameserver nonsense
             Found {
                 ptr: Some("nas.home".into()),
                 mdns: Some("nas.local".into()),
+                kinds: vec!["files".into()],
             },
         );
         keep(found);
@@ -597,18 +829,22 @@ nameserver nonsense
         // A Bottleship that never sent NamesWanted (an older one) gets the
         // list exactly as before: no names, nothing it would refuse.
         let mut plain = devices.clone();
-        attach_if(&mut plain, false);
-        assert!(
-            plain
-                .iter()
-                .all(|device| device.ptr.is_none() && device.mdns.is_none())
-        );
+        attach_if(&mut plain, false, false);
+        assert!(plain.iter().all(|device| device.ptr.is_none()
+            && device.mdns.is_none()
+            && device.kinds.is_empty()));
         assert_eq!(
             serde_json::to_string(&plain[0]).unwrap(),
             r#"{"mac":"aa:bb:cc:00:11:22","ip":"192.168.1.20"}"#
         );
+        // Kinds only after KindsWanted, names only after NamesWanted.
+        let mut only_kinds = devices.clone();
+        attach_if(&mut only_kinds, false, true);
+        assert_eq!(only_kinds[0].kinds, vec!["files".to_string()]);
+        assert_eq!(only_kinds[0].ptr, None);
         // After NamesWanted, they travel.
-        attach_if(&mut devices, true);
+        attach_if(&mut devices, true, false);
+        assert!(devices[0].kinds.is_empty());
         assert_eq!(devices[0].ptr.as_deref(), Some("nas.home"));
         assert_eq!(devices[0].mdns.as_deref(), Some("nas.local"));
         assert_eq!(devices[1].ptr, None);

@@ -10,13 +10,35 @@
 //!   handshake proves who each is; everything after is encrypted, and Noise's
 //!   counters refuse anything replayed, reordered or changed.
 
+pub mod alerts;
 pub mod conditions;
+pub mod create;
+pub mod custom_templates;
+pub mod engine_info;
+pub mod events;
 pub mod hostwatch;
+pub mod images;
+pub mod inspect;
 pub mod inventory;
+pub mod kinds;
+pub mod labels;
+pub mod lldp;
+pub mod logs;
 pub mod net;
+pub mod podman;
+pub mod processes;
+pub mod protected;
+pub mod raw_inspect;
+pub mod registries;
+pub mod reveal;
 pub mod services;
+pub mod stacks;
+pub mod storage;
+pub mod storage_create;
+pub mod terminal;
 pub mod totp;
 pub mod units;
+pub mod updates;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,6 +56,98 @@ pub const MAX_MESSAGE: usize = 60 * 1024;
 pub const MAX_CLOCK_SKEW_SECONDS: i64 = 120;
 /// A long-term X25519 key's length.
 pub const KEY_LEN: usize = 32;
+
+/// What a host may let Ghostship do (`GHOSTSHIP_ALLOW`), shared so
+/// Bottleship can tell which words a machine gives (its menus follow them).
+/// New words are only ever appended: Bottleship keeps a word's place as a bit,
+/// and there is room for 64 (32 until 2026-12-13). Only the words travel and
+/// are stored, never the bits, so the width can grow without either side
+/// changing what it sends.
+pub const ALLOW_WORDS: &[&str] = &[
+    "stats",
+    "temperatures",
+    "disks",
+    "containers",
+    "start",
+    "stop",
+    "restart",
+    "logs",
+    "update",
+    "watch",
+    "devices",
+    "sweep",
+    "suricata",
+    "hostwatch",
+    "services",
+    "wake",
+    "gpus",
+    "units",
+    "unit_control",
+    "drives",
+    // C1 and C5 (2026-12-13): container details; removing unused images and
+    // networks; removing unused volumes (host only); pods; removing a pod.
+    "inspect",
+    "prune",
+    "prune_volumes",
+    "pods",
+    "remove",
+    // C2 (2026-12-13): registry logins kept on the machine.
+    "registries",
+    // Reading the machine's own lldpd (Scanopy port, P5).
+    "lldp",
+    // Asking app ports one question each in the service check (Scanopy port, P3b).
+    "identify",
+    // C3 (2026-12-13): the full text of stack files; writing and deploying
+    // stacks in Ghostship's own folders. Both host only.
+    "stack_read",
+    "stack_write",
+    // Security review (2026-12-13): stacks may have powers over the host
+    // (privileged, devices, the host's network, any folder). Host only.
+    "stack_powers",
+    // C5 Task 2 (2026-12-14): kill a container, pause and resume it, run
+    // its health check now, rename it ("remove" is above).
+    "kill",
+    "pause",
+    "healthcheck",
+    "rename",
+    // C5 Task 3: a running container's restart policy, and joining or
+    // leaving networks.
+    "reconfigure",
+    // C5 Task 6: a container's processes.
+    "processes",
+    // C5 Tasks 2b and 4: making pods and containers.
+    "create",
+    // C5 Task 10: making volumes and networks.
+    "storage_create",
+    // C5 Task 11: the engine's events.
+    "events",
+    // C5 Task 9: pulling, naming, saving and moving images.
+    "images",
+    // C5 decision 1 and Task 7: a shell in a container, and showing a
+    // hidden value (whoever can open a shell can read it anyway). Machine
+    // only.
+    "console",
+];
+
+/// Allow words only the host's own `GHOSTSHIP_ALLOW` can give: Bottleship
+/// can neither add nor remove them, not even with the authenticator code (a
+/// sweep of the network, Suricata's alerts, host watch, the service check,
+/// controlling system services, removing unused volumes, reading lldpd,
+/// asking app ports what they are, and reading and writing stacks).
+pub const HOST_ONLY_WORDS: [&str; 12] = [
+    "sweep",
+    "suricata",
+    "hostwatch",
+    "services",
+    "unit_control",
+    "prune_volumes",
+    "lldp",
+    "identify",
+    "stack_read",
+    "stack_write",
+    "stack_powers",
+    "console",
+];
 
 /// Why something on the channel was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,11 +610,21 @@ pub enum FromGhostship {
         /// Missing from an older Ghostship, which gets none of them.
         #[serde(default)]
         features: Vec<String>,
+        /// Which machine and account it runs as (C3), so Bottleship can
+        /// group several rootless Ghostships on one machine. Missing from an
+        /// older Ghostship.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<stacks::Seat>,
     },
     Stats(Stats),
     Containers {
         at: i64,
         containers: Vec<Container>,
+        /// Why the list couldn't be read this time (#520). Then `containers`
+        /// is the last list that was read, not a new one: Bottleship keeps
+        /// its own and shows the reason. Missing from an older Ghostship.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
     },
     /// It forgot its keys, as Bottleship asked.
     Forgotten,
@@ -516,6 +640,19 @@ pub enum FromGhostship {
     Allowed {
         allowed: Vec<String>,
         unlocked_until: Option<i64>,
+    },
+    /// Log alert rules matched (C6): at most [`alerts::MAX_MATCHES_PER_MESSAGE`], after
+    /// [`ToGhostship::WatchRules`].
+    LogMatches {
+        matches: Vec<alerts::LogMatch>,
+    },
+    /// Event alert rules matched (C6).
+    EventMatches {
+        matches: Vec<alerts::EventMatch>,
+    },
+    /// Usage alert rules matched (C6).
+    MetricMatches {
+        matches: Vec<alerts::MetricMatch>,
     },
     /// A container's log lines, answering [`ToGhostship::Logs`] (step 44c).
     LogLines {
@@ -548,6 +685,9 @@ pub enum FromGhostship {
     HostWatch(hostwatch::HostWatchReport),
     /// The answer to [`ToGhostship::ServicesAsk`] (step 52, f152).
     Services(services::ServicesReport),
+    /// The answer to [`ToGhostship::LldpAsk`] (Scanopy port, P5): at most
+    /// [`lldp::MAX_NEIGHBOURS`].
+    Lldp(lldp::LldpReport),
     /// The state of the units the host named (step 49d-2), with `units`
     /// allowed and only after [`ToGhostship::UnitsWanted`]: at most
     /// [`units::MAX_UNITS`].
@@ -555,6 +695,100 @@ pub enum FromGhostship {
         at: i64,
         units: Vec<units::Unit>,
     },
+    /// One container's details, secrets hidden by rule, answering
+    /// [`ToGhostship::Inspect`] (C1).
+    Inspected {
+        id: u64,
+        details: Box<inspect::ContainerDetails>,
+    },
+    /// The engine's own inspect answer as JSON text, secrets hidden at
+    /// every depth, answering [`ToGhostship::RawInspect`] (C5 Task 5).
+    /// `cut`: long strings or lists were shortened to fit.
+    RawInspected {
+        id: u64,
+        json: String,
+        cut: bool,
+    },
+    /// An image answer other than plain words (search hits, a download's
+    /// size or page), answering [`ToGhostship::Images`].
+    Images {
+        id: u64,
+        done: images::ImagesDone,
+    },
+    /// The machine's own templates listed, or one's text, answering
+    /// [`ToGhostship::Templates`].
+    Templates {
+        id: u64,
+        done: custom_templates::TemplatesDone,
+    },
+    /// The engine's events, answering [`ToGhostship::Events`]: oldest
+    /// first; `cut` when older ones were left out.
+    Events {
+        id: u64,
+        events: Vec<events::EngineEvent>,
+        cut: bool,
+    },
+    /// The machine's engine, answering [`ToGhostship::EngineInfo`].
+    EngineInfo {
+        id: u64,
+        info: Box<engine_info::EngineInfo>,
+    },
+    /// A page of an open console's output (C5 Task 8); never logged.
+    TerminalOutput(terminal::TerminalOutput),
+    /// A console ended, and why.
+    TerminalClosed(terminal::TerminalClosed),
+    /// One hidden value, answering [`ToGhostship::Reveal`] (C5 Task 7).
+    /// Never kept or logged by either side.
+    Revealed {
+        id: u64,
+        value: String,
+    },
+    /// A container's processes, answering [`ToGhostship::Processes`]
+    /// (C5 Task 6).
+    Processes {
+        id: u64,
+        list: processes::ProcessList,
+    },
+    /// One container's use now, answering [`ToGhostship::ContainerStats`].
+    ContainerStats {
+        id: u64,
+        live: inspect::ContainerLive,
+    },
+    /// One page of images, volumes and networks, answering
+    /// [`ToGhostship::Storage`].
+    Storage(storage::StoragePage),
+    /// What a removal did, answering [`ToGhostship::Prune`] (at most
+    /// [`storage::MAX_PRUNE_NAMES`] names in each list).
+    Pruned {
+        id: u64,
+        removed: Vec<String>,
+        kept: Vec<(String, String)>,
+        freed: u64,
+    },
+    /// One page of a log search, answering [`ToGhostship::LogsRange`].
+    LogsPage(logs::LogsPage),
+    /// The machine's pods (Podman), answering [`ToGhostship::Pods`]: at
+    /// most [`podman::MAX_PODS`].
+    Pods {
+        id: u64,
+        pods: Vec<podman::Pod>,
+    },
+    /// Which containers have a newer image (C2), only after
+    /// [`ToGhostship::UpdatesWanted`] and with `update` allowed: after each
+    /// check, and once when wanted.
+    UpdateReport(updates::UpdateReport),
+    /// The machine's registry logins, never their passwords (C2): after
+    /// [`ToGhostship::RegistriesWanted`] and after each change.
+    Registries {
+        at: i64,
+        logins: Vec<registries::RegistryLogin>,
+    },
+    /// One page of the stacks list (C3), answering [`ToGhostship::StacksAsk`].
+    Stacks(stacks::StacksPage),
+    /// One page of a stack's files, answering [`ToGhostship::StackRead`].
+    StackFiles(stacks::StackFilesPage),
+    /// What a write or a stack action did.
+    StackDone(stacks::StackDone),
 }
 
 /// The feature word for Suricata's messages in a Ghostship's Hello (step
@@ -724,6 +958,10 @@ pub struct Neighbour {
     /// The name it gave for itself when asked by multicast DNS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mdns: Option<String>,
+    /// What it says it is over multicast DNS ([`kinds::KINDS`] words), sent
+    /// only after this session's [`ToGhostship::KindsWanted`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
 }
 
 /// The most devices one message carries.
@@ -932,9 +1170,25 @@ pub enum ToGhostship {
     /// to a Ghostship whose Hello lists [`FEATURE_NAMES`]. Until it comes in
     /// a session, Ghostship sends no `ptr` or `mdns` on its devices.
     NamesWanted(Ping),
+    /// Bottleship reads device kinds: sent once per session, only to a
+    /// Ghostship whose Hello lists [`kinds::FEATURE_KINDS`]. Until then
+    /// Ghostship sends no `kinds` on its devices.
+    KindsWanted(Ping),
+    /// Bottleship reads SSH greetings: sent once per session, only to a
+    /// Ghostship whose Hello lists [`services::FEATURE_GREETINGS`]. Until
+    /// then Ghostship sends no `ssh` on its service check results.
+    GreetingsWanted(Ping),
+    /// Bottleship reads which app ports answered as their app (Scanopy
+    /// port, P3b): sent once per session, only to a Ghostship whose Hello
+    /// lists [`services::FEATURE_IDENTIFY`]. Until then Ghostship sends no
+    /// `identified` on its service check results.
+    IdentifyWanted(Ping),
     /// The last service check (step 52), only to a Ghostship whose Hello lists
     /// [`services::FEATURE_SERVICES`].
     ServicesAsk(services::ServicesAsk),
+    /// The switch ports lldpd heard, only to a Ghostship whose Hello lists
+    /// [`lldp::FEATURE_LLDP`].
+    LldpAsk(lldp::LldpAsk),
     /// Wake a device (step 52), only to a Ghostship whose Hello lists
     /// [`services::FEATURE_WAKE`].
     Wake(services::WakeRequest),
@@ -945,6 +1199,107 @@ pub enum ToGhostship {
     /// Start, stop or restart a unit the host named (step 49d-2), only to a
     /// Ghostship whose Hello lists [`units::FEATURE_UNITS`].
     UnitAction(units::UnitActionRequest),
+    /// One container's details (C1), only to a Ghostship whose Hello lists
+    /// [`inspect::FEATURE_INSPECT`]; needs `inspect`.
+    Inspect(inspect::InspectRequest),
+    /// The engine's own inspect answer (C5 Task 5), only to a Ghostship
+    /// whose Hello lists [`raw_inspect::FEATURE_RAW_INSPECT`]; needs `inspect`.
+    RawInspect(raw_inspect::RawInspectRequest),
+    /// Make a container, or make one again with new settings (C5 Task 4),
+    /// only to a Ghostship whose Hello lists [`create::FEATURE_CREATE`];
+    /// needs `create`. Answered once it starts; the outcome follows as
+    /// [`FromGhostship::Updated`].
+    ContainerCreate(Box<create::CreateRequest>),
+    /// Make a container again from its own settings (C5 Task 4), like
+    /// [`ToGhostship::ContainerCreate`].
+    Recreate(create::RecreateRequest),
+    /// Open a container's console (C5 Task 8), only to a Ghostship whose
+    /// Hello lists [`terminal::FEATURE_CONSOLE`]; needs the machine-only
+    /// `console`. Answered once open; output follows as
+    /// [`FromGhostship::TerminalOutput`].
+    TerminalOpen(terminal::TerminalOpen),
+    /// The machine's engine (C5 Task 12), only to a Ghostship whose Hello
+    /// lists [`engine_info::FEATURE_ENGINE_INFO`]; needs `containers`.
+    EngineInfo(engine_info::EngineInfoRequest),
+    /// Make a volume or a network (C5 Task 10), only to a Ghostship whose
+    /// Hello lists [`storage_create::FEATURE_STORAGE_CREATE`]; needs
+    /// `storage_create`.
+    StorageCreate(storage_create::StorageCreateRequest),
+    /// The engine's events (C5 Task 11), only to a Ghostship whose Hello
+    /// lists [`events::FEATURE_EVENTS`]; needs `events`.
+    Events(events::EventsRequest),
+    /// Pull, name, search, save or move an image (C5 Task 9), only to a
+    /// Ghostship whose Hello lists [`images::FEATURE_IMAGES`]; needs
+    /// `images`.
+    Images(images::ImagesRequest),
+    /// An admin's own app templates on the machine (C5 Task 14), only to a
+    /// Ghostship whose Hello lists
+    /// [`custom_templates::FEATURE_CUSTOM_TEMPLATES`]; needs `stack_write`.
+    Templates(custom_templates::TemplatesRequest),
+    /// Typing for an open console; never logged.
+    TerminalInput(terminal::TerminalInput),
+    TerminalResize(terminal::TerminalResize),
+    TerminalClose(terminal::TerminalClose),
+    /// Make an empty pod through the engine (C5 Task 2b), only to a
+    /// Ghostship whose Hello lists [`podman::FEATURE_POD_CREATE`]; needs
+    /// `pods` and `create`.
+    PodCreate(podman::PodCreateRequest),
+    /// One hidden environment or label value (C5 Task 7), only to a
+    /// Ghostship whose Hello lists [`reveal::FEATURE_REVEAL`]; needs
+    /// `inspect` and the machine-only `console`.
+    Reveal(reveal::RevealRequest),
+    /// A container's processes (C5 Task 6), only to a Ghostship whose
+    /// Hello lists [`processes::FEATURE_PROCESSES`]; needs `processes`.
+    Processes(processes::ProcessesRequest),
+    /// One container's use now, only with
+    /// [`inspect::FEATURE_CONTAINER_STATS`]; needs `containers`.
+    ContainerStats(inspect::ContainerStatsRequest),
+    /// Images, volumes and networks with disk use, only with
+    /// [`storage::FEATURE_STORAGE`]; needs `containers`.
+    Storage(storage::StorageRequest),
+    /// Remove unused images, networks or volumes, only with
+    /// [`storage::FEATURE_PRUNE`]; needs `prune` (volumes: `prune_volumes`).
+    Prune(storage::PruneRequest),
+    /// Search a container's log over a time window, only with
+    /// [`logs::FEATURE_LOG_SEARCH`]; needs `logs`.
+    LogsRange(logs::LogsRangeRequest),
+    /// The machine's pods, only with [`podman::FEATURE_PODS`]; needs `pods`.
+    Pods(podman::PodsRequest),
+    /// Start, stop, restart or remove a pod, only with
+    /// [`podman::FEATURE_PODS`]; needs `pods` and the action's word.
+    PodAction(podman::PodActionRequest),
+    /// The log and event alert rules to apply (C6), only to a Ghostship whose Hello lists
+    /// [`alerts::FEATURE_ALERT_RULES`].
+    WatchRules(alerts::WatchRules),
+    /// Bottleship keeps update reports (C2): sent once per session, only to
+    /// a Ghostship whose Hello lists [`updates::FEATURE_UPDATE_CHECK`].
+    /// Until it comes, Ghostship sends no [`FromGhostship::UpdateReport`].
+    UpdatesWanted(Ping),
+    /// "Check now": check for newer images, at most every
+    /// [`updates::CHECK_GAP_SECONDS`]; answered with a `Result`, then a
+    /// report. Needs `update`.
+    CheckUpdates(updates::UpdateCheckRequest),
+    /// The registry logins, once a session, only to a Ghostship whose Hello
+    /// lists [`registries::FEATURE_REGISTRIES`]; needs `registries`.
+    RegistriesWanted(Ping),
+    /// Add or replace a registry login, checked against the registry
+    /// before it is kept; needs `registries`.
+    RegistryLogin(registries::RegistryLoginRequest),
+    /// Forget a login Bottleship added; needs `registries`.
+    RegistryForget(registries::RegistryForgetRequest),
+    /// List the stacks (C3), only to a Ghostship whose Hello lists
+    /// [`stacks::FEATURE_STACKS`].
+    StacksAsk(stacks::StacksAsk),
+    /// A stack's files in full; needs `stack_read`.
+    StackRead(stacks::StackReadRequest),
+    /// Write a stack; needs `stack_write`, only to a Ghostship whose Hello
+    /// lists [`stacks::FEATURE_STACK_FILES`].
+    StackWrite(stacks::StackWriteRequest),
+    /// Act on a stack; needs `stack_write`.
+    StackAct(stacks::StackActRequest),
+    /// Rename or remove one container (C5 Task 2), only with
+    /// [`FEATURE_MORE_ACTIONS`]; needs `rename` or `remove`.
+    ContainerChange(ChangeRequest),
 }
 
 /// The watcher's alerts: the words, in Bottleship's language, and where they
@@ -1121,7 +1476,12 @@ pub struct Ping {
     pub at: i64,
 }
 
-/// What can be done to a container (step 44b).
+/// A Ghostship that knows Kill, Pause, Resume and HealthCheck, and the
+/// rename and remove change (C5 Task 2). An older one can't read them, so
+/// they are only ever sent to one that lists this.
+pub const FEATURE_MORE_ACTIONS: &str = "more_actions";
+
+/// What can be done to a container (step 44b; C5 Task 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerAction {
@@ -1130,23 +1490,75 @@ pub enum ContainerAction {
     Restart,
     /// The newest image for the same tag, put back if it fails (step 44d).
     Update,
+    /// Stopped at once (SIGKILL), without waiting for it to finish up.
+    Kill,
+    Pause,
+    Resume,
+    /// Its health check, run now (Podman only).
+    HealthCheck,
 }
 
 impl ContainerAction {
-    pub const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Restart, Self::Update];
+    pub const ALL: [Self; 8] = [
+        Self::Start,
+        Self::Stop,
+        Self::Restart,
+        Self::Update,
+        Self::Kill,
+        Self::Pause,
+        Self::Resume,
+        Self::HealthCheck,
+    ];
 
-    /// Its word in allow lists and labels.
+    /// Its own word, in forms and labels.
     pub fn word(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
             Self::Update => "update",
+            Self::Kill => "kill",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::HealthCheck => "healthcheck",
+        }
+    }
+
+    /// The allow-list word that permits it: resuming is allowed with
+    /// "pause" (one can't be had without the other).
+    pub fn allow_word(self) -> &'static str {
+        match self {
+            Self::Resume => "pause",
+            other => other.word(),
         }
     }
 
     pub fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
+    }
+
+    /// Whether an older Ghostship (without [`FEATURE_MORE_ACTIONS`]) can't
+    /// read it.
+    pub fn is_new(self) -> bool {
+        matches!(
+            self,
+            Self::Kill | Self::Pause | Self::Resume | Self::HealthCheck
+        )
+    }
+
+    /// Whether it makes sense for a container in this state (the engine's
+    /// `running`, `paused`, `exited`, ...), Portainer's rule: Stop needs a
+    /// running one, Resume a paused one.
+    pub fn fits(self, state: &str) -> bool {
+        let running = state == "running";
+        let paused = state == "paused";
+        match self {
+            Self::Start => !running && !paused,
+            Self::Stop | Self::Kill => running || paused,
+            Self::Restart | Self::Pause | Self::HealthCheck => running,
+            Self::Resume => paused,
+            Self::Update => true,
+        }
     }
 }
 
@@ -1158,6 +1570,62 @@ pub struct ActionRequest {
     pub action: ContainerAction,
     /// The container's name.
     pub container: String,
+}
+
+/// A change to one container that needs more than its name (C5 Task 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContainerChange {
+    /// A new name, by the engine's own rule (checked again on the machine).
+    Rename { to: String },
+    /// A stopped container; with `unnamed_volumes`, the volumes only it
+    /// used and that have no name go too. Named volumes never do.
+    Remove { unnamed_volumes: bool },
+    /// One of [`RESTART_POLICIES`] (C5 Task 3).
+    RestartPolicy { policy: String },
+    /// Join a network, by its name.
+    JoinNetwork { network: String },
+    /// Leave a network, by its name.
+    LeaveNetwork { network: String },
+}
+
+/// The restart policies a container can be given, as the engine names them.
+pub const RESTART_POLICIES: [&str; 4] = ["no", "always", "unless-stopped", "on-failure"];
+
+impl ContainerChange {
+    /// The allow-list word that permits it.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Rename { .. } => "rename",
+            Self::Remove { .. } => "remove",
+            Self::RestartPolicy { .. } | Self::JoinNetwork { .. } | Self::LeaveNetwork { .. } => {
+                "reconfigure"
+            }
+        }
+    }
+}
+
+/// A network name as the engine allows them: a letter or digit first,
+/// then letters, digits and `_ . -`, at most 128.
+pub fn network_name_ok(name: &str) -> bool {
+    name.len() <= 128
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRequest {
+    pub id: u64,
+    pub at: i64,
+    /// The container's name now.
+    pub container: String,
+    pub change: ContainerChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1196,7 +1664,12 @@ impl ToGhostship {
             Self::Ping(ping)
             | Self::Forget(ping)
             | Self::NamesWanted(ping)
-            | Self::UnitsWanted(ping) => ping.at,
+            | Self::KindsWanted(ping)
+            | Self::GreetingsWanted(ping)
+            | Self::IdentifyWanted(ping)
+            | Self::UnitsWanted(ping)
+            | Self::UpdatesWanted(ping)
+            | Self::RegistriesWanted(ping) => ping.at,
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
             Self::SetAllowed(request) => request.at,
@@ -1207,8 +1680,40 @@ impl ToGhostship {
             Self::SecurityWanted(ping) => ping.at,
             Self::HostWatch(request) => request.at,
             Self::ServicesAsk(request) => request.at,
+            Self::LldpAsk(request) => request.at,
             Self::Wake(request) => request.at,
             Self::UnitAction(request) => request.at,
+            Self::Inspect(request) => request.at,
+            Self::RawInspect(request) => request.at,
+            Self::Processes(request) => request.at,
+            Self::Reveal(request) => request.at,
+            Self::PodCreate(request) => request.at,
+            Self::ContainerCreate(request) => request.at,
+            Self::Recreate(request) => request.at,
+            Self::ContainerStats(request) => request.at,
+            Self::Storage(request) => request.at,
+            Self::Prune(request) => request.at,
+            Self::LogsRange(request) => request.at,
+            Self::Pods(request) => request.at,
+            Self::PodAction(request) => request.at,
+            Self::WatchRules(rules) => rules.at,
+            Self::CheckUpdates(request) => request.at,
+            Self::RegistryLogin(request) => request.at,
+            Self::RegistryForget(request) => request.at,
+            Self::StacksAsk(request) => request.at,
+            Self::StackRead(request) => request.at,
+            Self::StackWrite(request) => request.at,
+            Self::StackAct(request) => request.at,
+            Self::ContainerChange(request) => request.at,
+            Self::TerminalOpen(request) => request.at,
+            Self::EngineInfo(request) => request.at,
+            Self::StorageCreate(request) => request.at,
+            Self::Events(request) => request.at,
+            Self::Images(request) => request.at,
+            Self::Templates(request) => request.at,
+            Self::TerminalInput(input) => input.at,
+            Self::TerminalResize(resize) => resize.at,
+            Self::TerminalClose(close) => close.at,
         }
     }
 
@@ -1221,7 +1726,22 @@ impl ToGhostship {
             | Self::Watch(_)
             | Self::SecurityWanted(_)
             | Self::NamesWanted(_)
-            | Self::UnitsWanted(_) => None,
+            | Self::KindsWanted(_)
+            | Self::GreetingsWanted(_)
+            | Self::IdentifyWanted(_)
+            | Self::UnitsWanted(_)
+            | Self::WatchRules(_)
+            | Self::UpdatesWanted(_)
+            | Self::RegistriesWanted(_)
+            | Self::TerminalInput(_)
+            | Self::TerminalResize(_)
+            | Self::TerminalClose(_) => None,
+            Self::TerminalOpen(request) => Some(request.id),
+            Self::EngineInfo(request) => Some(request.id),
+            Self::StorageCreate(request) => Some(request.id),
+            Self::Events(request) => Some(request.id),
+            Self::Images(request) => Some(request.id),
+            Self::Templates(request) => Some(request.id),
             Self::Action(request) => Some(request.id),
             Self::Unlock(request) => Some(request.id),
             Self::SetAllowed(request) => Some(request.id),
@@ -1229,8 +1749,30 @@ impl ToGhostship {
             Self::Inventory(request) => Some(request.id),
             Self::HostWatch(request) => Some(request.id),
             Self::ServicesAsk(request) => Some(request.id),
+            Self::LldpAsk(request) => Some(request.id),
             Self::Wake(request) => Some(request.id),
             Self::UnitAction(request) => Some(request.id),
+            Self::Inspect(request) => Some(request.id),
+            Self::RawInspect(request) => Some(request.id),
+            Self::Processes(request) => Some(request.id),
+            Self::Reveal(request) => Some(request.id),
+            Self::PodCreate(request) => Some(request.id),
+            Self::ContainerCreate(request) => Some(request.id),
+            Self::Recreate(request) => Some(request.id),
+            Self::ContainerStats(request) => Some(request.id),
+            Self::Storage(request) => Some(request.id),
+            Self::Prune(request) => Some(request.id),
+            Self::LogsRange(request) => Some(request.id),
+            Self::Pods(request) => Some(request.id),
+            Self::PodAction(request) => Some(request.id),
+            Self::CheckUpdates(request) => Some(request.id),
+            Self::RegistryLogin(request) => Some(request.id),
+            Self::RegistryForget(request) => Some(request.id),
+            Self::StacksAsk(request) => Some(request.id),
+            Self::StackRead(request) => Some(request.id),
+            Self::StackWrite(request) => Some(request.id),
+            Self::StackAct(request) => Some(request.id),
+            Self::ContainerChange(request) => Some(request.id),
         }
     }
 }
@@ -1518,6 +2060,22 @@ pub struct Container {
     pub health: Option<String>,
     /// "0.0.0.0:8096->8096/tcp" and the like.
     pub ports: Vec<String>,
+    /// Ghostship, Bottleship, Caddy or labelled `ghostship.protected` (C2):
+    /// never stopped, updated or removed from Bottleship. Left out when
+    /// false, so an older Bottleship reads the list as before.
+    #[serde(default, skip_serializing_if = "updates::is_false")]
+    pub protected: bool,
+    /// Its Dozzle-style labels (C6 Task 9): only [`labels::KEYS`], as (key, value). Left out
+    /// when there are none; an older Bottleship ignores the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<(String, String)>,
+}
+
+impl Container {
+    /// One of its passed-on labels ([`labels::KEYS`]).
+    pub fn label(&self, key: &str) -> Option<&str> {
+        labels::get(&self.labels, key)
+    }
 }
 
 /// Bytes as base64 in JSON (keys are short; no extra crate for it).
@@ -1572,6 +2130,33 @@ mod bytes {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_list_can_carry_why_it_failed_and_older_ones_still_read() {
+        // Without a problem nothing extra is sent, so an older Bottleship
+        // reads it as before.
+        let plain = FromGhostship::Containers {
+            at: 1,
+            containers: Vec::new(),
+            problem: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"kind":"containers","at":1,"containers":[]}"#
+        );
+        // An older Ghostship's message has no field.
+        let old: FromGhostship =
+            serde_json::from_str(r#"{"kind":"containers","at":1,"containers":[]}"#).unwrap();
+        assert_eq!(old, plain);
+        let sad = FromGhostship::Containers {
+            at: 2,
+            containers: Vec::new(),
+            problem: Some("no socket".into()),
+        };
+        let back: FromGhostship =
+            serde_json::from_str(&serde_json::to_string(&sad).unwrap()).unwrap();
+        assert_eq!(back, sad);
+    }
 
     #[test]
     fn device_names_are_plain_host_names() {
@@ -1661,9 +2246,19 @@ mod tests {
             ip: "192.168.104.5".into(),
             ptr: Some("nas.home".into()),
             mdns: None,
+            kinds: Vec::new(),
         })
         .unwrap();
         assert!(serde_json::from_str::<OldNeighbour>(&named).is_err());
+        // Kinds too: hence KindsWanted.
+        let kinded = serde_json::to_string(&Neighbour {
+            mac: "aa:bb:cc:00:11:22".into(),
+            ip: "192.168.104.5".into(),
+            kinds: vec!["printer".into()],
+            ..Neighbour::default()
+        })
+        .unwrap();
+        assert!(serde_json::from_str::<OldNeighbour>(&kinded).is_err());
     }
 
     fn intro(keys: &Keypair) -> GhostshipIntro {
@@ -1889,6 +2484,30 @@ mod tests {
     }
 
     #[test]
+    fn new_actions_have_words_and_follow_the_state() {
+        for action in ContainerAction::ALL {
+            assert_eq!(ContainerAction::from_word(action.word()), Some(action));
+            assert!(ALLOW_WORDS.contains(&action.allow_word()), "{action:?}");
+        }
+        // Resuming comes with pausing.
+        assert_eq!(ContainerAction::Resume.allow_word(), "pause");
+        // Stop needs a running one, Resume a paused one.
+        assert!(!ContainerAction::Stop.fits("exited"));
+        assert!(ContainerAction::Kill.fits("paused"));
+        assert!(ContainerAction::Resume.fits("paused"));
+        assert!(!ContainerAction::Resume.fits("running"));
+        assert!(!ContainerAction::Pause.fits("paused"));
+        assert!(!ContainerAction::Start.fits("paused"));
+        assert!(ContainerAction::Update.fits("exited"));
+        // Only the four old ones go to an older Ghostship.
+        let old: Vec<_> = ContainerAction::ALL
+            .into_iter()
+            .filter(|action| !action.is_new())
+            .collect();
+        assert_eq!(old.len(), 4);
+    }
+
+    #[test]
     fn requests_refuse_unknown_fields_and_actions_read_back() {
         let action = ToGhostship::Action(ActionRequest {
             id: 7,
@@ -1948,6 +2567,14 @@ mod tests {
             serde_json::from_str::<AwayKind>(&kind).unwrap(),
             AwayKind::SuricataStopped
         );
+    }
+
+    #[test]
+    fn allow_words_fit_in_a_bit_set_and_are_not_repeated() {
+        assert!(ALLOW_WORDS.len() <= 64);
+        for (n, word) in ALLOW_WORDS.iter().enumerate() {
+            assert!(!ALLOW_WORDS[n + 1..].contains(word), "{word} twice");
+        }
     }
 
     #[test]

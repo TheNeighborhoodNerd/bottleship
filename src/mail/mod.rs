@@ -177,7 +177,7 @@ pub fn log_failure(error: &MailError) {
 
 /// Line breaks and other control characters out of a header's text, so
 /// nothing typed (a username, a site name) can add a header of its own.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()

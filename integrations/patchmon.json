@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "key": "patchmon",
+  "name": "PatchMon",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/gethomepage/stats",
+      "lines": [
+        {
+          "require": [
+            "{hosts_needing_updates}"
+          ],
+          "main": [
+            "hosts_updates"
+          ],
+          "detail": [
+            "hosts_updates_label",
+            "total"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{security_updates|not:0}"
+          ],
+          "main": [
+            "security"
+          ],
+          "detail": [
+            "security_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{total_outdated_packages|not:0}"
+          ],
+          "main": [
+            "outdated"
+          ],
+          "detail": [
+            "outdated_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "hosts_updates": "{hosts_needing_updates|count}",
+    "hosts_updates_label": "Hosts needing updates",
+    "total": "of {total_hosts|count}",
+    "security": "{security_updates|count}",
+    "security_label": "Security updates",
+    "outdated": "{total_outdated_packages|count}",
+    "outdated_label": "Outdated packages"
+  },
+  "actions": []
+}

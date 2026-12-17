@@ -3,20 +3,53 @@
   "key": "prowlarr",
   "name": "Prowlarr",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "linuxserver/prowlarr",
+      "lscr.io/linuxserver/prowlarr",
+      "ghcr.io/linuxserver/prowlarr",
+      "ghcr.io/hotio/prowlarr"
+    ],
+    "port": 9696,
+    "key_hint": "In Prowlarr: Settings, General"
+  },
   "needs_key": true,
-  "sign_in": { "style": "header", "name": "X-Api-Key" },
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
   "reads": [
     {
       "path": "/api/v1/indexer",
       "rows": "",
       "summary": true,
-      "lines": [ { "main": ["count"], "detail": ["indexers"], "look": "number" } ]
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "indexers"
+          ],
+          "look": "number"
+        }
+      ]
     },
     {
       "path": "/api/v1/indexerstatus",
       "rows": "",
       "summary": true,
-      "lines": [ { "main": ["count"], "detail": ["failing"], "look": "number" } ]
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "failing"
+          ],
+          "look": "number"
+        }
+      ]
     }
   ],
   "words": {

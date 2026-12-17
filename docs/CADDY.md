@@ -18,8 +18,11 @@ address (for example `https://example.com`).
 - Caddy doesn't need Bottleship to run. If Bottleship is stopped, Caddy and your other
   apps keep working; only Bottleship's own address shows an error. (One exception:
   see "If Bottleship's file goes missing" under Things to know.)
-- Bottleship only ever *reads* your Caddyfile. It lists the apps already in it on the
-  Proxy page, and leaves them alone.
+- Bottleship only changes your Caddyfile when you ask it to, and only if it may write to it: see
+  [Editing your Caddyfile](#editing-your-caddyfile).
+- The sites it finds in your Caddy are added to Bottleship's subdomains by themselves, for admins
+  only until you choose who may open each one. This changes nothing in Caddy. One you remove isn't
+  added again. Switch it off on the Proxy page, under Other apps and proxies.
 - When you put an app behind Bottleship's sign-in (the login gate), that app
   **will** depend on Bottleship: while Bottleship is stopped or broken, nobody can open
   that app. This is on purpose: locked is safer than open.
@@ -28,7 +31,30 @@ address (for example `https://example.com`).
   allows that. An admin who signs in through Plex, Jellyfin or another login is still asked for
   two-factor.
 
-## Steps
+## The quick way: one command
+
+On the server, as your own account (not root):
+
+```sh
+podman exec bottleship bottleship setup-script > setup.sh    # rootful: sudo podman, Docker: docker
+sh setup.sh
+```
+
+It connects Bottleship to your Caddy (or installs Caddy first), and offers to set up
+[Ghostship](GHOSTSHIP.md). It shows every change and asks before it makes any. If something goes
+wrong, or you press Ctrl-C, it puts everything back. Your other sites stay up: Caddy isn't
+restarted, and it tests the new Caddyfile before it uses it. `sh setup.sh plan` only shows what it
+would do, and `sh setup.sh undo` takes it all out later.
+
+What is left for you: your account with two-factor, your router (ports 80 and 443 to this server,
+never 8585), and **Go online** on Settings → Proxy.
+
+It needs Debian 12 or Ubuntu 24.04 (or newer), and Caddy 2.8 or newer as a normal service. Anything
+else, such as Caddy in a container, it says so, changes nothing, and shows the lines to add
+yourself. To let Bottleship and Caddy talk, it makes one folder, `/opt/bottleship/caddy`: Bottleship
+writes its file there, and Caddy's control file is in `admin/`, which only those two can open.
+
+## Steps, by hand
 
 All of this is on **Settings → Proxy**. You must be signed in with
 two-factor to change anything there.
@@ -44,6 +70,38 @@ two-factor to change anything there.
    check the file, so Bottleship must be able to reach it.)
 4. Press **Go online**. From then on Bottleship answers only through Caddy, over
    https, at its web address. Sign in there again with your two-factor code.
+
+## Editing your Caddyfile
+
+Bottleship can change your Caddyfile for you: add, change and remove sites, put one behind its
+sign-in, edit the file as text, reformat it, and organize it. It is on, but Bottleship also needs to be allowed to write to the file. To switch it off, set
+`BOTTLESHIP_CADDYFILE_EDIT=off` where Bottleship is started. No page can switch it back on.
+
+The [setup command](#the-quick-way-one-command) lets it, by making Bottleship the owner of the
+Caddyfile (if root owned it). The risk: someone who broke into Bottleship's container could change
+the Caddyfile without your password or code. By hand:
+
+1. Let Bottleship write to the file.
+   - Docker: take `:ro` off the end of the Caddyfile's line in your compose file, then
+     `sudo chown 65532 Caddyfile`.
+   - Rootless Podman: take `:ro` off the end of the Caddyfile's line in the quadlet, then
+     `podman unshare chown 65532 Caddyfile`.
+   - No container: make the user Bottleship runs as the file's owner.
+2. Restart Bottleship. Then open **Settings → Proxy → Other apps and proxies → Edit your Caddyfile**.
+
+What keeps it safe:
+
+- Only the Admin can do it, with their password to see the file, and a two-factor code (or passkey) for every save.
+- You see every change before it is saved, and Caddy has to accept the file first.
+- Reformat and Organize are refused unless Caddy works exactly the same afterwards. Comments stay.
+- The old file is kept, the last 20 times. If Caddy can't use the new one, the old one goes back by
+  itself.
+- If the file changed since you looked, nothing is saved.
+- A change to how Bottleship reaches Caddy (the `admin` setting) is refused, since Bottleship
+  couldn't undo it.
+
+Files your Caddyfile imports are left alone. Earlier versions are in Bottleship's database and its
+backups, along with any passwords your Caddyfile holds.
 
 ## The way back
 
@@ -276,7 +334,8 @@ browser, so a web page can never choose which files Bottleship writes.
 | Setting | What it is | Default |
 |---|---|---|
 | `BOTTLESHIP_CADDY_DIR` | Bottleship's folder. Mount it at the same path for Caddy. | `/etc/caddy/bottleship` |
-| `BOTTLESHIP_CADDYFILE` | Your Caddyfile, which Bottleship only reads. | `/etc/caddy/Caddyfile` |
+| `BOTTLESHIP_CADDYFILE` | Your Caddyfile. | `/etc/caddy/Caddyfile` |
+| `BOTTLESHIP_CADDYFILE_EDIT` | Whether the Admin may [edit your Caddyfile](#editing-your-caddyfile) from Bottleship: `on` or `off`. | `on` |
 | `BOTTLESHIP_CADDY_ADMIN` | Caddy's admin address. | `http://localhost:2019` |
 | `BOTTLESHIP_CADDY_UPSTREAM` | Where Caddy reaches Bottleship. | `localhost:<BOTTLESHIP_PORT>` |
 
@@ -338,7 +397,7 @@ volumes:
 ```
 
 Bottleship's container runs as user 65532, so `./bottleship-folder` must be writable by
-that user: `sudo chown 65532 bottleship-folder`. If it is not, the Caddy page shows only
+that user: `sudo chown 65532 bottleship-folder`. If it is not, the Proxy page shows only
 `Permission denied (os error 13)`: the folder must be owned by, or writable for, the user
 Bottleship runs as.
 
@@ -388,7 +447,7 @@ Behind a Cloudflare Tunnel, this is the clean way to give the hop from `cloudfla
 real certificate: set the tunnel's hostname to `https://caddy:443` with **Origin Server Name** as
 your domain, and leave **No TLS Verify** off. See [CLOUDFLARE-TUNNEL.md](CLOUDFLARE-TUNNEL.md).
 
-Bottleship's Caddy page reads a Caddyfile that has these lines (the global options, the
+Bottleship's Proxy page reads a Caddyfile that has these lines (the global options, the
 `{env.…}` placeholder and a `tls { dns cloudflare … }` block inside a site) without any trouble;
 a test covers it.
 
@@ -396,6 +455,16 @@ Not yet tested end to end with a real Cloudflare account: the token's two permis
 and a real certificate are written from the module's own documentation. The test is part of #394.
 
 ## Things to know
+
+- **A home name for Bottleship's own address.** On Settings → Proxy you may type a name that
+  only works at home, such as `bottleship.home` or `bottleship.lan`. Bottleship saves it and
+  warns, because Caddy can't get a certificate for it from the internet. Give Caddy its own
+  (for example `local_certs` in its global options, which makes every site's certificate come
+  from Caddy's own authority, so each device has to trust that authority once), point only your
+  home DNS at the name (Pi-hole), and never forward it from your router. Hosted websites, and
+  the app blocks Bottleship writes for Caddy, still need public names; an app already in your
+  Caddyfile can have any name. The daily self-test that checks for a "good certificate" will
+  complain about a certificate from Caddy's own authority: that is expected.
 
 - **`bottleship.caddy` holds Bottleship's proxy key.** Anyone who can read it on the
   machine could pretend to be Caddy. Bottleship writes it so others can read it

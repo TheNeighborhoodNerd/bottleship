@@ -18,6 +18,8 @@ pub enum Source {
     BuiltIn,
     /// A plugin, by its key.
     Plugin(String),
+    /// Made on the "Make your own" form (the custom API).
+    Custom,
 }
 
 /// One integration as Settings → Integrations shows it.
@@ -59,6 +61,11 @@ fn built_ins() -> &'static [Integration] {
 pub fn available(db: &Connection) -> rusqlite::Result<Vec<Available>> {
     let mut found: Vec<Available> = Vec::new();
     for integration in built_ins() {
+        // A recognise-only file is for the privacy notice, never an app to
+        // connect to (see `privacy_sheets`).
+        if integration.recognise_only() {
+            continue;
+        }
         let integration = integration.clone();
         let on = !switched_off(db, &integration.key)?;
         found.push(Available {
@@ -103,6 +110,24 @@ pub fn available(db: &Connection) -> rusqlite::Result<Vec<Available>> {
             None => found.push(replacing),
         }
     }
+    for kept in super::custom::all(db)? {
+        // Read again through the plugin review every time, so a file that
+        // somehow isn't sound is left out rather than used.
+        let Ok(integration) = read(&kept.data) else {
+            continue;
+        };
+        if found
+            .iter()
+            .any(|existing| existing.integration.key == integration.key)
+        {
+            continue;
+        }
+        found.push(Available {
+            integration,
+            source: Source::Custom,
+            on: true,
+        });
+    }
     found.sort_by(|a, b| {
         a.integration
             .name
@@ -136,4 +161,28 @@ pub fn set_switch(db: &Connection, key: &str, on: bool, now: i64) -> rusqlite::R
 /// [`available`], from outside a transaction.
 pub async fn list(db: &crate::db::Db) -> Result<Vec<Available>, crate::auth::AuthError> {
     db.read(available).await.map_err(crate::auth::AuthError::Db)
+}
+
+/// One app's privacy sheet and how to find it running.
+#[derive(Debug, Clone)]
+pub struct AppSheet {
+    pub key: String,
+    pub name: String,
+    pub sheet: Option<super::PrivacySheet>,
+    pub find: Option<super::Find>,
+}
+
+/// Every built-in app that has a way to be found or a privacy sheet,
+/// including recognise-only files. Plugin and custom files carry neither.
+pub fn privacy_sheets() -> Vec<AppSheet> {
+    built_ins()
+        .iter()
+        .filter(|item| item.privacy.is_some() || item.find.is_some())
+        .map(|item| AppSheet {
+            key: item.key.clone(),
+            name: item.name.clone(),
+            sheet: item.privacy.clone(),
+            find: item.find.clone(),
+        })
+        .collect()
 }

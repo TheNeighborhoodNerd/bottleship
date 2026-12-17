@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bottleship Default theme: style guide (from a Better Stack study)</title>
+<style>
+:root{
+  --bg:#0b0c14; --panel:#13151f; --raised:#191c29; --row:#222536; --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.14);
+  --ink:#e9eaf2; --muted:#a6abc0; --soft:#9097ad; --faint:#6b7189;
+  --accent:#5258d0; --accent-text:#9aa1f2; --accent-tint:rgba(82,88,208,.22);
+  --good:#6ea8ff; --good-solid:#2f6fe0;
+  --r-chip:5px; --r-card:8px; --r-panel:12px; --r-frame:14px; --r-pill:9999px;
+  --ring:0 0 0 1px rgba(255,255,255,.08), 0 1px 1px rgba(0,0,0,.4), 0 4px 10px rgba(0,0,0,.25);
+  --sans:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 var(--sans)}
+a{color:var(--accent-text)}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(11,12,20,.92);backdrop-filter:blur(6px);z-index:5}
+header.top .wrap{display:flex;align-items:center;gap:20px;height:56px;overflow-x:auto;white-space:nowrap}
+header.top b{font-weight:600}
+header.top a{color:var(--soft);text-decoration:none;font-size:13px}
+header.top a:hover{color:var(--ink)}
+.hero{padding:72px 0 40px;background:radial-gradient(ellipse 80% 60% at 70% 0,rgba(82,88,208,.24),transparent 70%)}
+.hero h1{font-size:clamp(34px,6vw,56px);line-height:1.08;font-weight:400;letter-spacing:-.02em;margin:0 0 16px}
+.hero p{color:var(--soft);max-width:60ch;margin:0 0 8px;font-size:17px}
+.tag{display:inline-block;font-size:12px;padding:2px 10px;border-radius:var(--r-pill);border:1px solid var(--line-strong);color:var(--muted)}
+.tag.obs{color:var(--good);border-color:rgba(110,168,255,.4)}
+.tag.inf{color:var(--accent-text);border-color:rgba(154,161,242,.4)}
+section{padding:48px 0;border-top:1px solid var(--line)}
+section h2{font-size:28px;font-weight:500;letter-spacing:-.01em;margin:0 0 6px}
+section h3{font-size:15px;font-weight:600;margin:28px 0 10px;color:var(--ink)}
+.lead{color:var(--soft);margin:0 0 24px;max-width:68ch}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(2,1fr)} .g3{grid-template-columns:repeat(3,1fr)} .g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:760px){.g2,.g3,.g4{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.card{background:var(--raised);border-radius:var(--r-panel);box-shadow:var(--ring);padding:16px}
+.sw{border-radius:var(--r-panel);overflow:hidden;box-shadow:var(--ring);background:var(--raised);font-size:12.5px}
+.sw i{display:block;height:56px}
+.sw div{padding:8px 12px 10px}
+.sw b{display:block;font-weight:600;font-size:13px}
+.sw code,code{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.sw small{color:var(--soft);display:block}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--soft);font-weight:500;font-size:12px}
+.scroll{overflow-x:auto}
+/* components */
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:var(--r-pill);padding:10px 22px;font:500 14px var(--sans);border:1px solid transparent;cursor:pointer;color:#fff;background:var(--accent)}
+.btn:hover{filter:brightness(1.1)}
+.btn:focus-visible,.menu-item:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.btn.ghost{background:var(--row);border-color:var(--line);color:var(--ink)}
+.btn.sm{padding:6px 14px;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-pill);font-size:12px;background:var(--row);color:var(--ink)}
+.pill.soon{background:none;border:1px solid var(--line-strong);color:var(--soft);font-size:11px;padding:1px 8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+.menu{background:var(--panel);border:1px solid var(--line-strong);border-radius:16px;padding:12px;display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
+@media(max-width:600px){.menu{grid-template-columns:1fr}}
+.menu-item{display:flex;gap:12px;padding:12px;border-radius:var(--r-card);color:inherit;text-decoration:none}
+.menu-item:hover{background:rgba(255,255,255,.04)}
+.menu-item .ic{flex:none;width:36px;height:36px;border-radius:var(--r-card);display:grid;place-items:center;font-weight:600;font-size:14px;color:#fff}
+.menu-item b{font-weight:500;font-size:14px;display:flex;gap:8px;align-items:center}
+.menu-item span.d{display:block;color:var(--soft);font-size:13px}
+.status{max-width:560px;margin:0 auto}
+.status .big{text-align:center;padding:12px 0 20px}
+.check{width:40px;height:40px;border-radius:50%;background:var(--good-solid);display:grid;place-items:center;margin:0 auto 12px;box-shadow:0 0 0 6px rgba(37,99,235,.28);font-weight:700}
+.status h4{font-size:26px;font-weight:700;margin:0 0 4px}
+.group{background:var(--raised);border-radius:var(--r-panel);box-shadow:var(--ring);padding:16px}
+.bar{display:grid;grid-template-columns:repeat(45,1fr);gap:2px;margin:12px 0 6px}
+.bar s{height:30px;border-radius:1px;background:var(--good-solid);display:block;text-decoration:none}
+.bar s.warn{background:#d97706}
+.axis{display:flex;justify-content:space-between;color:var(--soft);font-size:12px}
+.rowline{display:flex;justify-content:space-between;align-items:center;background:var(--row);border-radius:var(--r-card);padding:12px 14px;margin-top:8px;font-size:14px}
+.pageframe{border:1px dashed var(--line-strong);border-radius:var(--r-card);padding:16px;color:var(--soft);font-size:13px}
+.scale div{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)}
+.scale code{flex:none;width:170px}
+.scale span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:480px){.scale span{font-size:min(1em,26px)!important}}
+.space span{display:inline-block;background:var(--accent);height:14px;border-radius:2px;vertical-align:middle;margin-right:8px}
+.do,.dont{border-radius:var(--r-panel);padding:16px;background:var(--raised)}
+.do{border-top:3px solid var(--good-solid)} .dont{border-top:3px solid #dc2626}
+ul{padding-left:18px;margin:8px 0} li{margin:4px 0}
+footer{padding:40px 0;color:var(--soft);font-size:13px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <b>Style guide</b>
+  <a href="#principles">Principles</a><a href="#colour">Colour</a><a href="#type">Type</a><a href="#shape">Shape and depth</a>
+  <a href="#space">Spacing</a><a href="#components">Components</a><a href="#access">Contrast</a><a href="#rules">Rules</a><a href="#open">Open</a>
+</div></header>
+
+<div class="hero"><div class="wrap">
+  <p class="tag">Draft for review · 2026-12-12</p>
+  <h1>A calm, dark, technical look for Bottleship's Default theme</h1>
+  <p>Distilled from a measured study of Better Stack's public site (home, pricing, uptime, status page). Every value tagged
+  <span class="tag obs">observed</span> was read from the live page; <span class="tag inf">proposed</span> is our adaptation for a dark Default and still needs your picture review.</p>
+  <p>Nothing here copies their code, logo or art. We borrow the system: one action colour, small type, pills and soft cards, quiet depth.</p>
+</div></div>
+
+<main class="wrap">
+
+<section id="principles">
+  <h2>Principles</h2>
+  <p class="lead">What makes the look feel like itself. Everything below follows from these.</p>
+  <div class="grid g2">
+    <div class="card"><b>One action colour.</b><br><span style="color:var(--soft)">Indigo marks what you can do. Everything else is neutral. Colour is otherwise for state (blue is good) and for each app's own icon square.</span></div>
+    <div class="card"><b>Quiet depth.</b><br><span style="color:var(--soft)">Cards are lifted by a 1 px ring and a very soft shadow, never a heavy drop shadow. Hairlines, not boxes, divide sections.</span></div>
+    <div class="card"><b>Small, tight type.</b><br><span style="color:var(--soft)">UI text is 12 to 15 px. Size and weight (400/500, 600 for emphasis) carry hierarchy, not colour. Big type is saved for page titles.</span></div>
+    <div class="card"><b>Pills and soft corners.</b><br><span style="color:var(--soft)">Buttons and tags are full pills. Cards are 8 to 12 px. Data bars stay almost square (1 px) so they read as data.</span></div>
+    <div class="card"><b>Generous space, one column.</b><br><span style="color:var(--soft)">A centred column, a 4/8 spacing base, about 48 px between sections on desktop.</span></div>
+    <div class="card"><b>Plain and honest states.</b><br><span style="color:var(--soft)">"Operational", "Coming soon", "100% uptime": short words in a pill, never decoration.</span></div>
+  </div>
+</section>
+
+<section id="colour">
+  <h2>Colour</h2>
+  <p class="lead">Their site is a dark hero over a light page. Bottleship's Default is dark throughout, so the surface ladder is flipped. Their dark is nearly neutral (a blue-black at about 29% saturation, and cool greys on the status page), with indigo kept for actions. The state green becomes blue.</p>
+
+  <h3>Proposed dark Default <span class="tag inf">proposed</span></h3>
+  <p class="lead">Second pass (2026-12-13), after the first deep-navy version looked "much more blue". The ladder is now near-neutral slate (23 to 29% saturation, like theirs); indigo, violet and deep blue are for actions and glints, not for surfaces. Green is gone from state; "good" is blue. The left-hand icon colours are unchanged from the app.</p>
+  <div class="grid g4">
+    <div class="sw"><i style="background:#0b0c14"></i><div><b>Page</b><code>#0b0c14</code><small>blue-black, theirs: <code>#0b0c14</code></small></div></div>
+    <div class="sw"><i style="background:#13151f"></i><div><b>Panel</b><code>#13151f</code><small>side bar, top bar, cards</small></div></div>
+    <div class="sw"><i style="background:#191c29"></i><div><b>Raised</b><code>#191c29</code><small>menus, popovers, raised items</small></div></div>
+    <div class="sw"><i style="background:#222536"></i><div><b>Row</b><code>#222536</code><small>list rows, ghost buttons, hover</small></div></div>
+    <div class="sw"><i style="background:#e9eaf2"></i><div><b>Text</b><code>#e9eaf2</code><small>headings and body</small></div></div>
+    <div class="sw"><i style="background:#a6abc0"></i><div><b>Muted</b><code>#a6abc0</code><small>captions, descriptions</small></div></div>
+    <div class="sw"><i style="background:#9097ad"></i><div><b>Soft</b><code>#9097ad</code><small>secondary text, axes</small></div></div>
+    <div class="sw"><i style="background:#6b7189"></i><div><b>Faint</b><code>#6b7189</code><small>icons and large text only</small></div></div>
+    <div class="sw"><i style="background:#5258d0"></i><div><b>Accent</b><code>#5258d0</code><small>buttons and fills (theirs: <code>#5b63d3</code>)</small></div></div>
+    <div class="sw"><i style="background:#9aa1f2"></i><div><b>Accent text</b><code>#9aa1f2</code><small>links on dark: as deep as still readable</small></div></div>
+    <div class="sw"><i style="background:#7c4ddb"></i><div><b>Violet</b><code>#7c4ddb</code><small>glints, bars, second accent</small></div></div>
+    <div class="sw"><i style="background:#3a52c9"></i><div><b>Deep blue</b><code>#3a52c9</code><small>glints, chart start</small></div></div>
+    <div class="sw"><i style="background:#2f6fe0"></i><div><b>Good fill</b><code>#2f6fe0</code><small>status bars, ticks (blue, not green)</small></div></div>
+    <div class="sw"><i style="background:#6ea8ff"></i><div><b>Good text</b><code>#6ea8ff</code><small>"100% uptime", up words</small></div></div>
+    <div class="sw"><i style="background:#b9a6f5"></i><div><b>Violet text</b><code>#b9a6f5</code><small>"important" words, tags</small></div></div>
+    <div class="sw"><i style="background:#aab0ff"></i><div><b>Focus</b><code>#aab0ff</code><small>keyboard focus ring</small></div></div>
+  </div>
+  <p class="lead" style="margin-top:14px">Lines: hairlines are neutral <code>#2a2d3f</code> (not blue); card rings white at 8%. Field edges and pill outlines <code>#6b7190</code> (3.8:1 on a card). Never a saturated blue or violet border.</p>
+
+  <h3>How blue is too blue <span class="tag inf">proposed</span></h3>
+  <p class="lead">The first deep-navy pass put saturation near 50% on every surface and a blue-violet on every border. Everything read blue. Limits from the second pass:</p>
+  <div class="scroll"><table>
+    <tr><th>Part</th><th>Limit</th><th>Why</th></tr>
+    <tr><td>Surfaces (page, panel, raised, row)</td><td>Saturation 30% or less, lightness 6 to 17%</td><td>Theirs are 29% (<code>#0b0c14</code>) and cool greys. First pass was 50% (<code>#0d0f27</code>, <code>#1b1f55</code>).</td></tr>
+    <tr><td>Borders and hairlines</td><td>Neutral grey-blue, 20% saturation or less</td><td>A saturated border on every card and pill is the biggest blue cast.</td></tr>
+    <tr><td>Indigo and violet</td><td>Only buttons, the current item, links, focus rings and small glints</td><td>One action colour. If a whole panel is indigo, it is wrong.</td></tr>
+    <tr><td>Large fields of "good"</td><td>Use the quiet blue (<code>#2f6fe0</code> at 70% opacity) for the history and uptime bars; the bright blue only for words, dots and ticks</td><td>A long bar of bright blue was the loudest thing on the Network page.</td></tr>
+    <tr><td>Checkboxes, radios, toggles</td><td>Accent fill (<code>#5258d0</code>) with a white mark</td><td>Not pale lavender fills.</td></tr>
+    <tr><td>Tab and nav labels</td><td>400 or 500 weight; 600 only for the current item</td><td>All-bold tabs made the top strip loud.</td></tr>
+    <tr><td>Glow</td><td>At most one soft indigo glow, and only on the hero of a public page</td><td>Not on app screens.</td></tr>
+  </table></div>
+  <p class="lead" style="margin-top:12px">Check: sample the page, a card and the border. If any has saturation over 30% (HSL), it has drifted. Compare against Better Stack's own <code>#0b0c14</code> before you change a surface.</p>
+
+  <h3>As measured on their light page <span class="tag obs">observed</span></h3>
+  <div class="scroll"><table>
+    <tr><th>Role</th><th>Values</th></tr>
+    <tr><td>Accent</td><td><code>#5b63d3</code> (buttons: 396 uses on home), darker text <code>#4449a9</code>, tint <code>#5a63d61f</code></td></tr>
+    <tr><td>Ink</td><td><code>#121826</code> <code>#1f2433</code>; body <code>#363d4e</code> <code>#4e576e</code></td></tr>
+    <tr><td>Muted</td><td><code>#646e87</code> (321 uses) <code>#939db8</code> <code>#a5aec4</code></td></tr>
+    <tr><td>Surfaces</td><td><code>#ffffff</code> <code>#f4f5f8</code> <code>#f8f9fc</code> <code>#eaecf1</code> <code>#f5f5f7</code></td></tr>
+    <tr><td>Lines</td><td><code>#d5d9e3</code> <code>#dfe3ea</code> <code>#c5cbd8</code>, ink at 5 to 8%</td></tr>
+    <tr><td>Good state</td><td><code>#059669</code> (89 uses on the status page)</td></tr>
+    <tr><td>Warn and bad</td><td><em>not seen</em>: every service was up. Placeholders below.</td></tr>
+  </table></div>
+
+  <h3>Per-app colour <span class="tag inf">proposed</span></h3>
+  <p class="lead">Their menu icons are monochrome. Bottleship keeps your earlier decision: each app gets its own colour square (white glyph, 8 px radius, 36 px). Pick app colours with equal lightness so none shouts.</p>
+  <div class="grid g4">
+    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#2f6fe0">J</span></span><span>Blue</span></div>
+    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#d97706">P</span></span><span>Amber</span></div>
+    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#059669">S</span></span><span>Green</span></div>
+    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#9333ea">R</span></span><span>Violet</span></div>
+  </div>
+  <p class="lead" style="margin-top:12px">Placeholder state colours (not from Better Stack): warn <code>#d97706</code>, bad <code>#dc2626</code>, each with a lighter text twin for dark backgrounds. Confirm in pictures.</p>
+</section>
+
+<section id="type">
+  <h2>Type</h2>
+  <p class="lead">Inter for everything, a monospace for data. Their display face ("KMR Apparat") is not needed; large Inter at light weight does the job.</p>
+  <div class="card scale">
+    <div><code>Page title · 56/64</code><span style="font-size:48px;font-weight:400;letter-spacing:-.02em;line-height:1.1">Infrastructure</span></div>
+    <div><code>Section · 28 to 40</code><span style="font-size:32px;font-weight:500">Observability</span></div>
+    <div><code>Status headline · 32 bold</code><span style="font-size:28px;font-weight:700">All services are online</span></div>
+    <div><code>Lead · 17</code><span style="font-size:17px;color:var(--soft)">Everything you need to build formidable software.</span></div>
+    <div><code>Body · 14 to 15</code><span style="font-size:15px">Monitor websites, APIs and run checks.</span></div>
+    <div><code>Small · 12 to 13</code><span style="font-size:13px;color:var(--soft)">Last updated Dec 12, 2026 at 9:41pm</span></div>
+    <div><code>Data · mono 12 to 13</code><span style="font-family:var(--mono);font-size:13px;color:var(--muted)">51.158.31.72 · eu-central-1</span></div>
+  </div>
+  <p class="lead" style="margin-top:12px"><span class="tag obs">observed</span> Sizes on home by use: 13 px (244), 12 (194), 14 (148), 15 (107), 11 (57), 17, 20, 40, 64. Weights: 400 (450 uses), 500 (318), 600 (64), 700 (47). Hero 64 px, 45 px at 390 px wide.</p>
+  <p class="lead"><span class="tag inf">proposed</span> Bottleship needs Inter and a mono face bundled with the app (no outside font requests, per the privacy rules). Check what is already in the theme CSS before adding.</p>
+</section>
+
+<section id="shape">
+  <h2>Shape and depth</h2>
+  <div class="grid g4">
+    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-pill);background:var(--accent);margin-bottom:8px"></div><b>Pill</b><br><code>9999px</code><br><small style="color:var(--soft)">buttons, tags, pills</small></div>
+    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-card);background:var(--row);border:1px solid var(--line-strong);margin-bottom:8px"></div><b>Card</b><br><code>8px</code><br><small style="color:var(--soft)">rows, icon tiles, inputs</small></div>
+    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-panel);background:var(--row);border:1px solid var(--line-strong);margin-bottom:8px"></div><b>Panel</b><br><code>12px</code><br><small style="color:var(--soft)">cards, status card</small></div>
+    <div class="card" style="text-align:center"><div style="height:40px;border-radius:2px;background:var(--good-solid);margin-bottom:8px"></div><b>Bar</b><br><code>1 to 2px</code><br><small style="color:var(--soft)">data segments</small></div>
+  </div>
+  <p class="lead" style="margin-top:14px"><span class="tag obs">observed</span> Radii by use: 1 px (348, bar segments), 8 px (198), 9999 px (128), 12 px (57), 5 px (52), 10 px (36). Menu panel about 16 px. Media frames 12 to 14 px.</p>
+  <h3>Depth <span class="tag obs">observed</span></h3>
+  <p class="lead">A 1 px ring at 8% ink, then three soft layers (1, 2, 4 px at 4 to 5% black). On dark we use white at 8% for the ring and slightly stronger black layers. No glows except the single hero arc.</p>
+  <div class="grid g3"><div class="card">Raised card<br><small style="color:var(--soft)">ring + soft shadow</small></div><div class="card" style="box-shadow:none;border:1px solid var(--line)">Flat card<br><small style="color:var(--soft)">hairline only</small></div><div class="card" style="background:var(--panel);border:1px solid var(--line-strong);border-radius:16px">Menu panel<br><small style="color:var(--soft)">16 px, strong hairline</small></div></div>
+</section>
+
+<section id="space">
+  <h2>Spacing and layout</h2>
+  <p class="lead"><span class="tag obs">observed</span> Steps in use: 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 80 px. The base is 4/8; 8 px is the most common by far (671 uses).</p>
+  <div class="card space">
+    <div><span style="width:8px"></span><code>8</code> inside controls</div>
+    <div><span style="width:12px"></span><code>12</code> row padding</div>
+    <div><span style="width:16px"></span><code>16</code> card padding, phone side margin</div>
+    <div><span style="width:24px"></span><code>24</code> between cards</div>
+    <div><span style="width:48px"></span><code>48</code> between sections (desktop), 32 to 40 on phone</div>
+  </div>
+  <h3>Column</h3>
+  <div class="pageframe">Centred column about 1280 px at 1440, side hairlines and dotted guide rules at section edges. Text blocks 440 to 620 px; the status page is 860 px (we use 560 for the card in this guide).</div>
+  <h3>Breakpoint</h3>
+  <p class="lead">Their layout switches at phone width: hero 64 to 45 px, columns stack, side padding 16 px, items per row drop. Bottleship rule stays: works at 390 px, desktop is the focus for pictures.</p>
+</section>
+
+<section id="components">
+  <h2>Components</h2>
+
+  <h3>Buttons and pills</h3>
+  <div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+    <button class="btn">Start for free</button>
+    <button class="btn ghost">Enterprise ›</button>
+    <button class="btn sm">Sign up</button>
+    <span class="pill"><span class="dot"></span>Operational</span>
+    <span class="pill soon">Coming soon</span>
+  </div>
+  <p class="lead" style="margin-top:10px">Primary: filled accent pill, white text (6.3:1). Secondary: dark pill with a chevron. Status pill: a dot plus one word. Unavailable: outlined "Coming soon".</p>
+
+  <h3>Menu panel with icon tiles</h3>
+  <div class="menu">
+    <a class="menu-item" href="#components"><span class="ic" style="background:#2f6fe0">J</span><span><b>Jellyfin</b><span class="d">Media server on this machine</span></span></a>
+    <a class="menu-item" href="#components"><span class="ic" style="background:#d97706">P</span><span><b>Podman</b><span class="d">Containers and updates</span></span></a>
+    <a class="menu-item" href="#components"><span class="ic" style="background:#059669">S</span><span><b>Status checks</b><span class="d">Uptime and heartbeat</span></span></a>
+    <a class="menu-item" href="#components"><span class="ic" style="background:#9333ea">R</span><span><b>Stacks <span class="pill soon">Coming soon</span></b><span class="d">Compose and quadlets</span></span></a>
+  </div>
+  <p class="lead" style="margin-top:10px">Icon in a 36 px rounded tile, bold name, one grey line. Hover lifts the row to white at 4%. Their menu has three titled columns; ours can use the same grouping.</p>
+
+  <h3>Status page card <span class="tag obs">pattern observed</span></h3>
+  <div class="status">
+    <div class="big"><div class="check">✓</div><h4>All services are online</h4><small style="color:var(--soft)">Last updated Dec 12, 2026 at 9:41pm</small></div>
+    <div class="group">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px">Bottleship</span><span class="pill"><span class="dot"></span>Operational</span></div>
+      <div style="display:flex;justify-content:space-between;margin-top:14px"><b style="font-weight:500"><span class="dot" style="display:inline-block;margin-right:8px"></span>Main site</b><span style="color:var(--good);font-size:13px;font-weight:500">100% uptime</span></div>
+      <div class="bar" aria-label="Last 90 days, all up"><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s class="warn"></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s></div>
+      <div class="axis"><span>90 days ago</span><span>Today</span></div>
+      <div class="rowline"><span>Containers</span><span class="pill" style="background:none"><span class="dot"></span>Operational ›</span></div>
+      <div class="rowline"><span>Reports</span><span class="pill" style="background:none"><span class="dot"></span>Operational ›</span></div>
+    </div>
+  </div>
+  <p class="lead" style="margin-top:10px">Their bar has 90 segments at 1 px radius; this demo shows 45 for width, one amber day as an example. Rows are grey rounded rectangles; the label is ink, the state a pill with a dot.</p>
+
+  <h3>Feature row</h3>
+  <div class="grid g3">
+    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">One grey sentence, with a small icon in front of the heading.</span></div>
+    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">Items are separated by dotted vertical lines on their site.</span></div>
+    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">A ghost pill link follows: "Explore ›".</span></div>
+  </div>
+</section>
+
+<section id="access">
+  <h2>Contrast checks</h2>
+  <p class="lead">Computed (WCAG ratios). Body text needs 4.5:1; large text and icons 3:1.</p>
+  <div class="scroll"><table>
+    <tr><th>Pair</th><th>Ratio</th><th>Use</th></tr>
+    <tr><td>Text <code>#e9eaf2</code> on page <code>#0b0c14</code></td><td>16.3</td><td>Pass, all text</td></tr>
+    <tr><td>Muted <code>#a6abc0</code> on page / raised</td><td>8.6 / 7.4</td><td>Pass</td></tr>
+    <tr><td>Soft <code>#9097ad</code> on page / raised</td><td>6.7 / 5.8</td><td>Pass</td></tr>
+    <tr><td>Faint <code>#6b7189</code> on page / raised</td><td>4.0 / 3.5</td><td><b>Fails body.</b> Icons, decoration and large text only</td></tr>
+    <tr><td>White on accent <code>#5258d0</code></td><td>5.7</td><td>Pass, buttons</td></tr>
+    <tr><td>White on violet <code>#7c4ddb</code> / blue <code>#2f6fe0</code></td><td>5.3 / 4.7</td><td>Pass, filled chips</td></tr>
+    <tr><td>Accent text <code>#9aa1f2</code> on page / raised</td><td>8.1 / 7.1</td><td>Pass, links on dark</td></tr>
+    <tr><td>Good text <code>#6ea8ff</code> on page / raised</td><td>8.1 / 7.0</td><td>Pass</td></tr>
+    <tr><td>Violet text <code>#b9a6f5</code> on page</td><td>9.1</td><td>Pass</td></tr>
+    <tr><td>Deep fills (<code>#5258d0</code>, <code>#7c4ddb</code>, <code>#2f6fe0</code>) against the page</td><td>3.4 to 4.2</td><td>Pass for shapes (3:1), never for small text</td></tr>
+    <tr><td>Their green <code>#059669</code> on white</td><td>3.8</td><td><b>Fails</b> for small text on their light page. Do not copy it as text colour.</td></tr>
+    <tr><td>Their muted <code>#646e87</code> on white</td><td>5.1</td><td>Pass on light only</td></tr>
+  </table></div>
+  <p class="lead" style="margin-top:12px">State must never rely on colour alone: the pill always carries a word, the bar needs a hover or list text for the day.</p>
+</section>
+
+<section id="rules">
+  <h2>Rules for the theme</h2>
+  <div class="grid g2">
+    <div class="do"><b>Do</b><ul>
+      <li>Use the accent only for what can be pressed or chosen.</li>
+      <li>Say state in words inside a pill, with a dot.</li>
+      <li>Keep cards flat: ring plus soft shadow.</li>
+      <li>Set data (addresses, IDs, counts) in mono.</li>
+      <li>Define every colour once as a theme variable; no colours in markup, no inline styles.</li>
+      <li>Check each page at 390 px and by keyboard.</li>
+    </ul></div>
+    <div class="dont"><b>Don't</b><ul>
+      <li>Use the faint grey for readable text on dark.</li>
+      <li>Add heavy shadows, gradients on cards or more than one glow.</li>
+      <li>Colour whole panels by app; colour only the icon square.</li>
+      <li>Use their green as small text on white.</li>
+      <li>Copy their logo, wording, screenshots or art.</li>
+      <li>Rely on colour alone to show up, down or warn.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="open">
+  <h2>Open questions</h2>
+  <ul>
+    <li><b>Their dark status page</b> was not captured, so the warn and bad colours are placeholders.</li>
+    <li><b>Hover, focus and motion</b> were not measured (static captures). Our focus ring is an outline in the accent text colour.</li>
+    <li><b>Display face:</b> they use a separate display font in places; we propose Inter only.</li>
+    <li><b>Fonts to bundle:</b> Inter and a mono face must ship with Bottleship, with no outside font requests.</li>
+    <li><b>Light variant:</b> this guide is dark only, as decided. Their light values are listed above if one is ever wanted.</li>
+    <li><b>Per-app colours:</b> a set of equal-lightness colours still needs choosing and a picture review.</li>
+  </ul>
+</section>
+
+</main>
+<footer><div class="wrap">Source: Craft Anything scan of Better Stack's public pages, 2026-12-12. Draft; looks count as done only after a picture review.</div></footer>
+</body>
+</html>

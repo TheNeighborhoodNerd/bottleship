@@ -29,6 +29,7 @@ For Sonarr, Radarr and the other *arr apps, and how to run them with a VPN, see 
 | Kapowarr | API key (Settings → General) | Sent as `?api_key=` in the address, Kapowarr's own way, so it can show up in Kapowarr's or a proxy's access logs. |
 | Listenarr | API key (in its `config.json`) | Turn on **authentication required**, or anyone who can reach Listenarr can read it without a key. |
 | Komga | An API key (your account → API keys; Komga 1.21 or newer) | |
+| Mastodon | An access token (Preferences → Development) | Version and active people. **Mastodon (with admin reads)** also shows reports and sign-ups waiting and needs `admin:read:reports` and `admin:read:accounts`. See [MASTODON.md](MASTODON.md). |
 | Matrix (Tuwunel 2) | An admin account's access token (from an admin's client, or `POST /_matrix/client/v3/login`). Log that session out and the key stops working, so use one made for this. | Shows accounts (deactivated ones not counted) and rooms. **Don't add a Tuwunel as Synapse:** the numbers would read, but making accounts would fail with a warning, because Tuwunel answers differently. |
 | Stash | API key (Settings → Security; needs a username and password set first) | |
 | Audiobookshelf | An API key (Settings → API Keys; 2.26 or newer) for an **admin** user | "Listening now" needs an admin's key. |
@@ -55,6 +56,18 @@ For Sonarr, Radarr and the other *arr apps, and how to run them with a VPN, see 
 | World Monitor | None. | Shows how fresh its data feeds are. A fresh install without its seed scripts run shows most feeds missing. |
 | Glances | None, or `glances:<password>` when Glances runs with `--password`. | In Docker, Glances sees the host's disks only with the host's file systems mounted in. For machines Bottleship runs on, Ghostship is the way; this is for machines that already run Glances. |
 | Netdata | None. | The agent's port (`19999`) must be reachable from Bottleship. **Keep it private:** Netdata's read API needs no key and shows the whole machine, so only Bottleship and you should reach that port. Shows its own alerts, processor, memory and root disk. |
+| Speedtest Tracker | An API token (profile → API tokens, ability **results:read** only). | Shows the latest download, upload and ping. The address is the app's own. |
+| Paperless-ngx | An API token of a user who can only view documents (Profile → API token). | Shows how many documents there are and how many wait in the inbox. |
+| Traefik | None, or `user:password` if its API sits behind basic auth. | Shows routers, services and the routers with errors or warnings. Traefik's API (`api@internal`) must be reachable from Bottleship and not from the internet. |
+| WUD (What's up, Docker) | None, or `user:password` if WUD uses basic auth. | Counts the containers WUD watches. |
+| Archive Team Warrior | None. Address: the Warrior's web page, such as `http://warrior:8001`. | Shows its status, project, items in progress, finished and failed, download speed and broadcast message. Plain `http://` only. |
+| Wazuh | `user:password` of a Wazuh API user (read-only). | Shows how many agents are connected, disconnected or never connected. |
+| Stock price (Yahoo Finance) | A stock symbol, such as `AAPL`. Address: `https://query1.finance.yahoo.com`. | Shows the latest price and the day before. An unofficial interface that may change; one connection per symbol. |
+| Minecraft server (mcsrvstat.us) | The server's name, such as `play.example.org`. Address: `https://api.mcsrvstat.us`. | Shows online or offline, players and version (Java servers). |
+| Latest release (GitHub) | `owner/repo`, such as `homarr-labs/homarr`. Address: `https://api.github.com`. | Shows the newest release's version and when it came out. GitHub allows 60 reads an hour without a key; each read is hourly. |
+| Gluetun (VPN) | None, or `user:password` if its control server uses basic auth. | Shows whether the VPN is connected and the public address and place it exits from. Gluetun's control port must stay on your own network. |
+| Coolify | An API token with **read** access only (Keys & Tokens). | Counts servers and applications. |
+| SABnzbd | The API key (Config → General). **Use the key, not the full-access one if you made a second.** | Shows its state, speed, what is left and how many are queued. |
 
 **Home Assistant's export, allowed only to Bottleship** (Caddy, on Home Assistant's site; replace the address with the one Caddy sees Bottleship come from, which should be fixed, or a dedicated subnet):
 
@@ -97,11 +110,11 @@ Tracearr sees on all its servers (one Tracearr key covers them all). Its **Look*
 list or as a table with a column for the user, the player, how far along, and whether it's playing
 or paused; Tracearr adds the quality, direct play or transcode, and a total row.
 
-Tiles for Whisparr, Stash, Audiobookshelf, Tracearr, Vaultwarden, Invoice Ninja, Grimoire, Logchef, Warpgate, Proxmox VE, Home Assistant, Matomo, Ollama, OctoPrint, Glances and Netdata start **admins only**, because they show what
+Tiles for Whisparr, Stash, Audiobookshelf, Tracearr, Vaultwarden, Invoice Ninja, Grimoire, Logchef, Warpgate, Proxmox VE, Home Assistant, Matomo, Ollama, OctoPrint, Glances, Netdata, Speedtest Tracker, Paperless-ngx, Traefik, WUD, Gluetun and Coolify start **admins only**, because they show what
 people watch, listen to, owe or read, who connects where, what runs where, when someone is home, or what your alerts watch for (Forgejo or Gitea and World Monitor show only totals); change "Who can see this tile" on the tile to show it to more people.
 
-**Server health** isn't an integration either: it is its own tile kind, showing a Ghostship
-machine from what Bottleship already keeps. See [Ghostship](GHOSTSHIP.md#a-server-health-tile-on-a-dashboard).
+**Host health** isn't an integration either: it is its own tile kind, showing a Ghostship
+machine from what Bottleship already keeps. See [Ghostship](GHOSTSHIP.md#a-host-health-tile-on-a-dashboard).
 
 **Uptime checks** belong to uptime monitoring, not to integrations: every minute Bottleship asks
 each app's address for its front page, and any answer below 500 counts as up. An integration can
@@ -118,12 +131,26 @@ wins; issue #60).
 
 ## Built in, switched off, or replaced
 
-- **Settings → Integrations** lists every integration, its version and where it comes from.
+- **Settings → Apps → Built in** lists every integration, its version and where it comes from.
   Built-in ones can be switched off; their widgets then say so, and they aren't offered for new
   widgets or connections.
 - **A plugin** may carry `integrations/<key>.json`. The "This plugin wants to…" page lists the
   app it reads and every path it will ask for. Installed, it **replaces** the built-in one with
   the same key; removing or switching off the plugin brings the built-in one back.
+
+## Make your own (a custom API)
+
+**Settings → Apps → Built in → Make your own** writes an integration file for you from a form, for
+any app that answers with JSON: a name, how the key is sent (none, bearer, name:password, a
+header or a parameter you name), the path to ask (`/api/stats`), where a list is in the answer
+(optional, `data.items`), and up to six values to show, each a label, a dotted path in the answer
+(`data.users`, `items.0.name`) and how to write it (text, numbers, a size, a time). The form can
+only make what any uploaded file can: the address and key still come from an app connection,
+it can't post, set fixed headers or name a host, and the finished file is read back through the
+same review a plugin's file gets, every time it is used. Its key starts with `custom-`; up to 30
+can be kept, and one that a connection uses can't be removed. After making one, add an app
+connection of that kind, then a board item that shows it. Homarr's Custom API items are not
+carried over (its display code isn't); the import leaves a note.
 
 ## The file
 
@@ -174,8 +201,36 @@ wins; issue #60).
 | `headers` | **Built-in files only.** Up to 4 headers with fixed words, sent with every request (`OCS-APIRequest: true`). |
 | `health` | The app's own health page for uptime checks: `{"path": "/health", "expect": "ok"}`. `path` follows an action's path rules (starts with `/`, no `..`, no `%`, no placeholders, no host). `expect` is optional: a word the answer must have on its own (letters, digits, `- _ . :`, up to 64). Asked with a plain `GET` and never with the key. |
 
-The **address and the key come from the app connection** (Settings → App connections), never
+The **address and the key come from the app connection** (Settings → Apps), never
 from the file. A file can't name a host: every path is on the connection's own address.
+
+## Being found (`find`)
+
+Settings → Apps lists apps **found on your hosts**: Bottleship
+reads the container list each connected Ghostship already sends, and matches
+each running container's image against the `find` of every built-in
+integration that is switched on.
+
+```json
+"find": { "images": ["linuxserver/sonarr", "ghcr.io/hotio/sonarr"], "port": 8989,
+          "key_hint": "In Sonarr: Settings, General" }
+```
+
+- `images`: exact image names, written as a name (lower case, no tag, no
+  `docker.io/`). At most 10, 200 letters each. `linuxserver/sonarr` is Sonarr;
+  `someone/sonarr-exporter` is not. Only built-in files are matched, and no
+  image may be in two built-in files.
+- `port`: the port the app answers on *inside* its container. A container
+  whose image isn't known but which publishes that port is shown as **Might
+  be**, for you to decide.
+- `key_hint`: a few words on where to find the key.
+
+Finding never sends a key, signs in, scans the network or reads an app's
+files. **Add** opens the form filled in (kind, address from the machine's
+name and the published port, name); adding is the same form, "Confirm it's
+you" and two-factor as by hand. **Hide** keeps an app from being offered again
+(per machine and address). Apps whose host and port you already added aren't
+offered. A Co-Admin doesn't see apps on the Admin's own machines.
 
 ## Signing in (`sign_in.style`)
 
@@ -186,19 +241,20 @@ from the file. A file can't name a host: every path is on the connection's own a
 | `query` | `name` | The key as `?name=key` on every read. |
 | `bearer` | | `Authorization: Bearer <key>`. |
 | `basic` | | `Authorization: Basic`, the key being `user:password`. |
-| `login` | `path`, `body`, `token`, `header`, optional `value`, `valid`, `sign_out` | POSTs `body` (JSON, `{key}` replaced, escaped) to `path`; checks `valid` is `true` in the answer; sends the answer's `token` in `header` on every read (`value` wraps it, holding `{token}` once: EverShop's `Bearer {token}`); `DELETE`s `sign_out` afterwards. A token that isn't plain header text is refused. Skipped when no key is saved (some apps are open). |
+| `login` | `path`, `body`, `token`, `header`, optional `value`, `valid`, `sign_out`, `basic` | POSTs `body` (JSON, `{key}` replaced, escaped) to `path`; checks `valid` is `true` in the answer; sends the answer's `token` in `header` on every read (`value` wraps it, holding `{token}` once: EverShop's `Bearer {token}`); `DELETE`s `sign_out` afterwards. A token that isn't plain header text is refused. Skipped when no key is saved (some apps are open). With `basic` (**built-in files only**, Wazuh): no body at all; the key, `user:password`, goes as Basic auth on the sign-in POST. |
 | `form` | `path`, optional `username_field`, `password_field` (default `username`, `password`), `sign_out` | POSTs a form with the key as `username:password`; keeps the cookies the answer sets (at most 4, 4 KB) and sends them back on every read; no cookie means the key was refused. `sign_out` (a POST) may only be the sign-in path's folder plus `logout`. Cookies and the password never show on a tile. |
 | `form` with `token_field` | `path`, `token_field` | POSTs the whole key as that one form field (Vaultwarden's admin page: `token`); the rest as `form`. A redirect that sets a cookie counts as signed in. |
 | `post_field` | `name` | **Built-in files only.** Every read is sent as a `POST` with the key as one form field `name=key` in the body, so the key never lands in the app's access log. Not with a read's own `post` or `session_header`. A redirect is never followed, so the key is posted once, to the connection's own address. Matomo (`token_auth`). |
 | `place` | | **Built-in files only.** The key is a place, `latitude,longitude` (`,F` for Fahrenheit), kept rounded to 1 decimal; sent as `?latitude=…&longitude=…` (and `&temperature_unit=fahrenheit`). The weather and the air quality. |
+| `path` | | **Built-in files only.** The key is one short plain value (a stock symbol, a game server's name, `owner/repo`) and goes into every read's `path` where `{key}` stands, once. Letters, digits and `. _ - / :` only, at most 100, no `..`, no `//`, no slash at either end; anything else is refused when it is saved and again when it is read. The stock price, the game server and the latest GitHub release. |
 | `oauth_password` | `client`, `token`, optional `revoke`, `client_id`, `client_secret`, `access_token` | **Built-in files only.** GETs the app's own OAuth client from `client`, POSTs it with the key's `username:password` to `token`, sends the access token as Bearer, and POSTs `revoke` afterwards (PeerTube). |
 
 ## Reads
 
 | Field | What it is |
 |---|---|
-| `path` | Path and query on the connection's address. `{time:-3600}` is now minus an hour, as `2026-11-18T07:00:00Z`. `{seconds:-3600}` is the same moment in seconds since 1970 (`1795388400`). Empty (`""`): the connection's address itself (a news feed). |
-| `reader` | `json` (default), `xml`, `rss` (RSS 2.0 or Atom), `calendar` (iCalendar) or `metrics` (Prometheus's text format, an app's `/metrics`). |
+| `path` | Path and query on the connection's address. `{time:-3600}` is now minus an hour, as `2026-11-18T07:00:00Z`. `{seconds:-3600}` is the same moment in seconds since 1970 (`1795388400`). `{day:0}` is today as `2026-11-18` (UTC). Empty (`""`): the connection's address itself (a news feed). |
+| `reader` | `json` (default), `xml`, `rss` (RSS 2.0 or Atom), `calendar` (iCalendar) or `metrics` (Prometheus's text format, an app's `/metrics`). Built-in files only: `warrior` (Archive Team Warrior's websocket, listened to for 2.5 seconds and made into one answer: `status`, `project`, `running`, `completed`, `failed`, `canceled`, `receiving`, `sending`, `broadcast`). |
 | `summary` | Instead of a line per row, one row `{"count": …}` (how many rows, all of them). |
 | `sums` | With `summary`: totals over every row, each under its name: `{"down": "dlspeed"}` → `{down|speed}`. At most 8. |
 | `expect` | Templates the answer must fill, or the widget says the answer isn't what this app sends (`{version|starts:2.}`). A read may have only these, no lines. |
@@ -257,6 +313,7 @@ which is how optional parts drop out.
 | `grouped` | Thousands commas: `7,311`. |
 | `tenths` | `13.9` (0 to 100). |
 | `round` | A number rounded to a whole one, below zero too: `-3`. |
+| `decimal` | A number rounded to one decimal, below zero too: `-3.4`, `5.0`. |
 | `word:<prefix>` | The file's own word `<prefix>_<value>`: with `word:wmo` and a value of 3, the word `wmo_3` ("Overcast"). Capitals count as small letters and `_` as `-`: `stalledDL` finds `state_stalleddl`. Missing if the file has no such word. |
 | `percent_of:<path>` | This number as a whole percent of another. |
 | `not:<words>` | Missing if it is exactly these words. |
@@ -280,7 +337,7 @@ which is how optional parts drop out.
 
 ## Limits and safety
 
-64 KB a file, 8 reads, 8 lines a read, 64 words, answers up to 1 MB and 10 seconds. Unknown
+64 KB a file, 8 reads, 8 lines a read, 160 words, answers up to 1 MB and 10 seconds. Unknown
 fields, unknown modifiers, a host in a path, `..` and line breaks are refused. Nothing in a file
 runs; text from apps is escaped when shown.
 

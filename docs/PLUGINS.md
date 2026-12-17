@@ -25,9 +25,9 @@ A plugin with the same key as one already installed **replaces** it; the page sa
 install. A theme package (a `.zip` with `theme.json` at the top) is added the same way: it becomes
 a plugin with that one theme.
 
-- **Switch off** keeps the plugin but stops everything it brings: its themes leave the Look page
+- **Switch off** keeps the plugin but stops everything it brings: its themes leave the Appearance page
   (a site using one goes back to Default), its templates leave the "New page" form, and its CSS
-  stops. **Switch on** brings them back (pick the theme again on the Look page).
+  stops. **Switch on** brings them back (pick the theme again on the Appearance page).
 - **Remove** asks you to confirm it's you, then deletes the plugin and everything in it. Pages you
   made from its templates are yours and stay as they are, pictures included.
 
@@ -111,7 +111,7 @@ its pictures into the new page; from then on the page is yours.
 
 ### Log explanations
 
-On a container's **Logs** page (Settings → Machines), a line Bottleship recognises gets a short
+On a container's **Logs** page (Settings → Hosts), a line Bottleship recognises gets a short
 explanation under it: what it means and what to try. Bottleship has its own list of common
 problems. A plugin can add more, for the apps it knows, in `log-help/<key>.json`:
 

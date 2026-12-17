@@ -8,7 +8,7 @@
 //! may change anything on it (the forms take a `TwoStepAdminSession`), since
 //! every action here is part of putting Bottleship on the internet.
 
-use crate::web::confirm::Confirmed;
+use crate::web::confirm::{Confirmed, HighRisk};
 use axum::response::Response;
 use maud::{Markup, html};
 
@@ -50,6 +50,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         Some("already_online") => Some(Text::CaddyAlreadyOnline),
         Some("admin_home_only") => Some(Text::CaddyAdminHomeOnlySaved),
         Some("strict_limits") => Some(Text::CaddyStrictLimitsSaved),
+        Some("found") => Some(Text::CaddyFoundSaved),
         Some("check_forgotten") => Some(Text::HomeTrustForgotten),
         Some("new_key_sent") => Some(Text::CaddyNewKeySent),
         Some("new_key_written") => Some(Text::CaddyNewKeyWritten),
@@ -68,6 +69,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     })
     .or_else(|| {
         let text = match context.query.get("notice") {
+            Some("domain_saved_home") => Text::CaddyDomainSavedHome,
             Some("check_outside_first") => Text::CaddyAdminHomeOnlyNeedsCheck,
             Some("owner_only") => Text::OwnerOnlyNotice,
             Some("tunnel_not_home") => Text::CaddyTunnelNotHome,
@@ -163,6 +165,9 @@ pub async fn save_domain(
         .await;
     match saved {
         Err(error) => server_error(error),
+        Ok(Ok(domain)) if crate::net::is_local_name(&domain, &[]) => {
+            redirect("/admin/caddy?notice=domain_saved_home")
+        }
         Ok(Ok(_)) => redirect("/admin/caddy?notice=domain_saved"),
         Ok(Err(refused)) => {
             let text = match refused {
@@ -700,7 +705,7 @@ pub async fn write_only(
 /// (`how=reload`) or written for the owner to restart Caddy (`how=write`).
 pub async fn new_key(
     who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
+    HighRisk(posted): HighRisk,
 ) -> Response {
     // The proxy is the Admin's front door: changing it is the Admin's
     // (#209).
@@ -758,7 +763,7 @@ fn pihole_section(
                 value: "",
                 problem: problem_for("pihole_password"),
                 autocomplete: "off",
-                input: InputKind::Password,
+                input: InputKind::secret(pihole.has_password),
             }))
             (text_field(ui, &TextField {
                 name: "pihole_caddy_address",
@@ -980,8 +985,9 @@ async fn answer_send(context: &Context, outcome: SendOutcome) -> Response {
             important(Text::CaddyCaddyfileUnreadable, Some(detail))
         }
         SendOutcome::CouldNotWrite(detail) => important(Text::CaddyCouldNotWrite, Some(detail)),
-        SendOutcome::Caddy(AdminError::Unreachable(detail)) => {
-            important(Text::CaddyUnreachable, Some(detail))
+        SendOutcome::AddressTaken(site) => important(Text::CaddyAddressTaken, Some(site)),
+        SendOutcome::Caddy(AdminError::Unreachable { why, detail }) => {
+            important(unreachable_words(why), Some(detail))
         }
         SendOutcome::Caddy(AdminError::Refused(detail)) => {
             important(Text::CaddyRefused, Some(detail))
@@ -998,7 +1004,7 @@ async fn answer_send(context: &Context, outcome: SendOutcome) -> Response {
 /// `POST /admin/caddy/online`.
 pub async fn go_online(
     who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
+    HighRisk(posted): HighRisk,
 ) -> Response {
     // The proxy is the Admin's front door: changing it is the Admin's
     // (#209).
@@ -1158,6 +1164,10 @@ async fn render_with(
         (Err(error), _) | (_, Err(error)) => return server_error(error),
     };
     let look = state.caddy.look().await;
+    let adds_found = match state.caddy.adds_found().await {
+        Err(error) => return server_error(error),
+        Ok(on) => on,
+    };
     let strict_limits = match state.caddy.strict_account_limits().await {
         Err(error) => return server_error(error),
         Ok(on) => on,
@@ -1219,47 +1229,9 @@ async fn render_with(
     let online = exposure == Exposure::Online;
     let tab = tab.unwrap_or_else(|| proxy_tab(context, pihole_problem.is_some()));
 
-    let main = html! {
-        (problem_list(&ui, problems))
-        (crate::web::ui::page_head(&ui, &ui.t(Text::CaddyTitle), crate::web::ui::PageHead::lead(ui.t(Text::CaddyIntro)).more(ui.t(Text::CaddyNeverNeedsBottleship))))
-        @if let Some(message) = &message {
-            (notice(&ui, message.kind, message.text))
-            @if let Some(detail) = &message.detail {
-                p { (ui.t(Text::CaddyDetailLabel)) }
-                pre.config-text tabindex="0" { code { (detail) } }
-                @if crate::caddy::cannot_reload_at_all(detail) {
-                    p { (ui.t(Text::CaddyCantReloadAtAll)) }
-                }
-            }
-        }
-        (notice(&ui, NoticeKind::Important, Text::CaddyLoginGateFailsClosed))
-        @if online && !admin_home_only {
-            p.hint #admin-home-only-suggestion {
-                (ui.t(Text::AdminHomeOnlySuggestion)) (' ')
-                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
-            }
-        }
-        @if !two_step {
-            (crate::web::ui::two_factor_gate(&ui, Text::CaddyNeedsTwoStep))
-        } @else if !owner {
-            p.hint { (ui.t(Text::OwnerOnlyHint)) }
-        }
-
-        (crate::web::ui::tabs(&ui, Text::CaddyTabsLabel, &PROXY_TABS, tab))
-        @if tab == TAB_SETUP {
-        (crate::web::ui::section(&ui, "where-now", Text::CaddyWhereNowHeading, None, html! {
-        @match (&settings.domain, online) {
-            (Some(domain), true) => {
-                @let address = format!("https://{domain}/");
-                dl {
-                    dt { (ui.t(Text::CaddyStateOnline)) }
-                    dd { a href=(address) { (address) } }
-                }
-            }
-            _ => p { (ui.t(Text::CaddyStateHome)) }
-        }
-        }))
-
+    // Someone in the middle of the steps keeps seeing them.
+    let by_hand_open = message.is_some() || !problems.is_empty() || settings.domain.is_some();
+    let steps = html! {
         // The four steps as cards that say whether each is done (#201).
         ol.steps {
         li.card.step {
@@ -1321,7 +1293,11 @@ async fn render_with(
             // A fact, not a green "Done" inside a step still "To do" (#234).
             Ok(()) => p { (ui.t(Text::CaddyReachable)) },
             Err(error) => {
-                (notice(&ui, NoticeKind::Important, Text::CaddyUnreachable))
+                @let words = match error {
+                    AdminError::Unreachable { why, .. } => unreachable_words(*why),
+                    AdminError::Refused(_) => Text::CaddyUnreachable,
+                };
+                (notice(&ui, NoticeKind::Important, words))
                 (crate::web::ui::server_answer(&ui, &error.to_string()))
             }
         }
@@ -1393,7 +1369,49 @@ async fn render_with(
         }
         }
         }
+    };
+    let main = html! {
+        (problem_list(&ui, problems))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::CaddyTitle), crate::web::ui::PageHead::lead(ui.t(Text::CaddyIntro)).more(ui.t(Text::CaddyNeverNeedsBottleship))))
+        @if let Some(message) = &message {
+            (notice(&ui, message.kind, message.text))
+            @if let Some(detail) = &message.detail {
+                p { (ui.t(Text::CaddyDetailLabel)) }
+                pre.config-text tabindex="0" { code { (detail) } }
+                @if crate::caddy::cannot_reload_at_all(detail) {
+                    p { (ui.t(Text::CaddyCantReloadAtAll)) }
+                }
+            }
+        }
+        (notice(&ui, NoticeKind::Important, Text::CaddyLoginGateFailsClosed))
+        @if online && !admin_home_only {
+            p.hint #admin-home-only-suggestion {
+                (ui.t(Text::AdminHomeOnlySuggestion)) (' ')
+                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
+            }
+        }
+        @if !two_step {
+            (crate::web::ui::two_factor_gate(&ui, Text::CaddyNeedsTwoStep))
+        } @else if !owner {
+            p.hint { (ui.t(Text::OwnerOnlyHint)) }
+        }
 
+        (crate::web::ui::tabs(&ui, Text::CaddyTabsLabel, &PROXY_TABS, tab))
+        @if tab == TAB_SETUP {
+        (crate::web::ui::section(&ui, "where-now", Text::CaddyWhereNowHeading, None, html! {
+        @match (&settings.domain, online) {
+            (Some(domain), true) => {
+                @let address = format!("https://{domain}/");
+                dl {
+                    dt { (ui.t(Text::CaddyStateOnline)) }
+                    dd { a href=(address) { (address) } }
+                }
+            }
+            _ => p { (ui.t(Text::CaddyStateHome)) }
+        }
+        }))
+
+        (set_up_by_hand(&ui, has_line && look.reachable.is_ok(), by_hand_open, &steps))
         }
 
         @if tab == TAB_HOME {
@@ -1440,6 +1458,7 @@ async fn render_with(
             h2 id="existing-heading" { (ui.t(Text::CaddyExistingHeading)) }
             p { (ui.t(Text::CaddyExistingIntro)) }
             (existing_apps(&ui, &look))
+            (super::admin_caddyfile::found_section(&ui, adds_found, can_change && owner))
             @if can_change && settings.sent {
                 (key_section(&ui))
             }
@@ -1470,6 +1489,37 @@ async fn render_with(
 
 /// A label and a value to copy or check, such as a file's path.
 /// A step's heading and whether it is done, in words and not only colour.
+/// What to do about not reaching Caddy.
+fn unreachable_words(why: crate::caddy::admin::Why) -> Text {
+    use crate::caddy::admin::Why;
+    match why {
+        Why::NoSocket => Text::CaddyUnreachableNoSocket,
+        Why::NotAllowed => Text::CaddyUnreachableNotAllowed,
+        Why::NothingThere => Text::CaddyUnreachableNothingThere,
+        Why::Slow => Text::CaddyUnreachableSlow,
+        Why::Other => Text::CaddyUnreachable,
+    }
+}
+
+/// The steps, folded under the setup command until Caddy is connected.
+fn set_up_by_hand(ui: &Ui, connected: bool, open: bool, steps: &Markup) -> Markup {
+    if connected {
+        return steps.clone();
+    }
+    html! {
+        section.card {
+            h2 { (ui.t(Text::CaddySetupHeading)) }
+            p { (ui.t(Text::CaddySetupIntro)) }
+            pre.config-text tabindex="0" { code { (crate::caddy::SETUP_COMMAND) } }
+            p.hint { (ui.t(Text::CaddySetupDocker)) }
+        }
+        details.add-form open[open] {
+            summary { (ui.t(Text::CaddySetupByHand)) }
+            (steps)
+        }
+    }
+}
+
 fn step_head(ui: &Ui, heading: Text, done: bool) -> Markup {
     html! {
         div.step-head {
@@ -1522,7 +1572,7 @@ fn existing_apps(ui: &Ui, look: &crate::caddy::Look) -> Markup {
                                         @for upstream in &site.sends_to { (upstream) br; }
                                     }
                                 }
-                                td data-label=(ui.t(Text::AppCaddyColumn)) {
+                                td.cell-words data-label=(ui.t(Text::AppCaddyColumn)) {
                                     @if site.gated {
                                         (ui.t(Text::CaddyExistingGated))
                                     } @else if let Some(address) = site.addresses.first().filter(|_| !site.sends_to.is_empty()) {

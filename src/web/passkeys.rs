@@ -8,7 +8,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 
 use crate::auth::{LoginOutcome, PasskeyAdded, PasskeyStarted, Proof, UserSession};
-use crate::web::pages::common::{HOME, answer, next_page, start_session, with_cookie};
+use crate::web::pages::common::{answer, next_page, start_session, with_cookie};
 use crate::web::request::Posted;
 use crate::web::text::Text;
 use crate::web::ui::Ui;
@@ -59,6 +59,7 @@ fn started(started: PasskeyStarted, section: &str) -> Response {
             "next": format!("/account?notice=sign_in_again#{section}")
         })),
         PasskeyStarted::NotProved(Proof::WrongPassword) => error(Text::WrongPassword),
+        PasskeyStarted::WrongCode => error(Text::WrongCode),
         PasskeyStarted::NotProved(Proof::TooManyTries { wait_seconds })
         | PasskeyStarted::TooManyTries { wait_seconds } => {
             error(crate::web::pages::two_factor::wait_text(wait_seconds))
@@ -84,7 +85,10 @@ pub async fn add_start(who: UserSession, posted: Posted) -> Response {
             &who,
             token.as_str(),
             answer(&posted.answers, "passkey_name"),
-            answer(&posted.answers, "passkey_proof"),
+            (
+                answer(&posted.answers, "passkey_proof"),
+                answer(&posted.answers, "passkey_code"),
+            ),
             context.from,
             crate::web::now(),
         )
@@ -142,28 +146,78 @@ pub async fn sign_in_start(posted: Posted) -> Response {
     }
 }
 
-/// `POST /login/passkey/finish`: signs in, setting the session cookie, and
-/// says where to go.
-pub async fn sign_in_finish(posted: Posted) -> Response {
+/// What the username box asks the browser to fill in: a name, or a passkey it
+/// holds for this site.
+pub const USERNAME_OR_PASSKEY: &str = "username webauthn";
+
+/// `POST /login/passkey/any/start`: the options for passkey autofill, which
+/// name nobody (the browser offers the passkeys it holds for this site).
+pub async fn sign_in_any_start(posted: Posted) -> Response {
     if let Some(refused) = from_another_site(&posted) {
         return refused;
     }
     let context = &posted.context;
-    let outcome = context
+    match context
         .state
         .auth
-        .passkey_sign_in_finish(
-            answer(&posted.answers, "ceremony"),
-            answer(&posted.answers, "answer"),
-            context.from,
-            crate::web::now(),
-        )
-        .await;
+        .passkey_sign_in_any_start(context.from, crate::web::now())
+        .await
+    {
+        Err(problem) => crate::web::pages::common::server_error(problem),
+        Ok(done) => started(done, "passkeys"),
+    }
+}
+
+/// `POST /login/passkey/finish`: signs in, setting the session cookie, and
+/// says where to go.
+pub async fn sign_in_finish(posted: Posted) -> Response {
+    finish_sign_in(posted, false).await
+}
+
+/// `POST /login/passkey/any/finish`: the same, for the passkey the browser
+/// offered on the username field.
+pub async fn sign_in_any_finish(posted: Posted) -> Response {
+    finish_sign_in(posted, true).await
+}
+
+async fn finish_sign_in(posted: Posted, any: bool) -> Response {
+    if let Some(refused) = from_another_site(&posted) {
+        return refused;
+    }
+    let context = &posted.context;
+    let (ceremony, answer_text) = (
+        answer(&posted.answers, "ceremony"),
+        answer(&posted.answers, "answer"),
+    );
+    let outcome = if any {
+        context
+            .state
+            .auth
+            .passkey_sign_in_any_finish(ceremony, answer_text, context.from, crate::web::now())
+            .await
+    } else {
+        context
+            .state
+            .auth
+            .passkey_sign_in_finish(ceremony, answer_text, context.from, crate::web::now())
+            .await
+    };
     match outcome {
         Err(problem) => crate::web::pages::common::server_error(problem),
         Ok(LoginOutcome::LoggedIn(done)) => {
-            let to = next_page(answer(&posted.answers, "next")).unwrap_or_else(|| HOME.to_string());
-            match start_session(&context.state, &done, context.token.as_ref()).await {
+            // A `next` address (checked) wins; else the start page, else Home.
+            let to = match next_page(answer(&posted.answers, "next")) {
+                Some(next) => next,
+                None => crate::web::pages::start_page::landing(context, &done.session).await,
+            };
+            match start_session(
+                context,
+                &done,
+                context.token.as_ref(),
+                crate::privacy::places::Way::Passkey,
+            )
+            .await
+            {
                 Ok(cookie) => with_cookie(json(&serde_json::json!({ "next": to })), &cookie),
                 Err(problem) => crate::web::pages::common::server_error(problem),
             }
@@ -205,6 +259,16 @@ pub async fn confirm_start(who: UserSession, posted: Posted) -> Response {
 /// `POST /confirm/passkey/finish`: this browser counts as confirmed for 10
 /// minutes; the script then sends the form that asked.
 pub async fn confirm_finish(who: UserSession, posted: Posted) -> Response {
+    finish_confirming(who, posted, false).await
+}
+
+/// `POST /confirm/passkey/finish-high-risk`: the same, before one high-risk
+/// change (#514).
+pub async fn confirm_high_risk_finish(who: UserSession, posted: Posted) -> Response {
+    finish_confirming(who, posted, true).await
+}
+
+async fn finish_confirming(who: UserSession, posted: Posted, high_risk: bool) -> Response {
     if let Some(refused) = from_another_site(&posted) {
         return refused;
     }
@@ -212,7 +276,7 @@ pub async fn confirm_finish(who: UserSession, posted: Posted) -> Response {
     let Some(token) = context.token.clone() else {
         return failed();
     };
-    match context
+    let confirmed = context
         .state
         .auth
         .passkey_confirm_finish(
@@ -223,8 +287,17 @@ pub async fn confirm_finish(who: UserSession, posted: Posted) -> Response {
             context.from,
             crate::web::now(),
         )
-        .await
-    {
+        .await;
+    let confirmed = match confirmed {
+        Ok(true) if high_risk => context
+            .state
+            .auth
+            .note_passkey_proof(who.account_id(), token.as_str(), crate::web::now())
+            .await
+            .map(|()| true),
+        other => other,
+    };
+    match confirmed {
         Err(problem) => crate::web::pages::common::server_error(problem),
         Ok(true) => json(&serde_json::json!({ "confirmed": true })),
         Ok(false) => failed(),

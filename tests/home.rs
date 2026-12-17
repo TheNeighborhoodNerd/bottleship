@@ -25,8 +25,12 @@ const PASSWORD: &str = "correct horse battery";
 const ROBIN_PASSWORD: &str = "robins own password";
 const ADDRESS: &str = "192.168.1.20:50000";
 const BOUNDARY: &str = "----bottleship-test-boundary";
+/// A whole picture, 1 by 1: its header is read before it is kept.
 const PNG: &[u8] =
-    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
+    b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\
+    \x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0b\x49\x44\x41\
+    \x54\x78\x9c\x63\x60\x00\x02\x00\x00\x05\x00\x01\x7a\x5e\xab\x3f\x00\x00\x00\x00\
+    \x49\x45\x4e\x44\xae\x42\x60\x82";
 
 struct Answer {
     status: StatusCode,
@@ -175,6 +179,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -793,6 +798,7 @@ async fn a_fresh_install_still_sets_up_its_first_admin_at_the_front_door() {
         caddy,
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db,
         auth,
         home_networks: Vec::new().into(),
@@ -1706,7 +1712,10 @@ async fn the_homepage_screen_saves_a_choice_for_each_audience() {
         assert!(main.contains(&format!("name=\"{name}\"")), "{name}: {main}");
     }
     assert!(main.contains("value=\"signin\" selected"), "{main}");
-    assert!(main.contains("Your own Home"));
+    // "Build your own" is on the page itself: no go-to-Pages sentence (#524).
+    assert!(!main.contains("Your own Home"));
+    assert!(main.contains("Build your own") && main.contains("name=\"html_file\""));
+    assert!(main.contains("href=\"/admin/landing/ai-rules\""));
 
     let saved = server
         .post(
@@ -2134,7 +2143,7 @@ async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
     let mut admin = server.signed_in("Sam", PASSWORD).await;
 
     // A password alone: the server box says why it is empty, as the
-    // Machines page would ask for a second step.
+    // Hosts page would ask for a second step.
     let plain = server.get(&mut admin, "/dashboards").await;
     let main = main_of(&plain.body);
     assert!(main.contains("id=\"overview-title\""), "{main}");
@@ -2153,8 +2162,8 @@ async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
         .unwrap();
     let full = server.get(&mut admin, "/dashboards").await;
     let main = main_of(&full.body);
-    assert!(main.contains("Pair a machine"), "{main}");
-    assert!(main.contains("href=\"/admin/machines\""), "{main}");
+    assert!(main.contains("Pair a host"), "{main}");
+    assert!(main.contains("href=\"/admin/machines#add\""), "{main}");
 
     // A machine that went quiet is said to be quiet, not shown as fine.
     server
@@ -2162,8 +2171,8 @@ async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
         .call(|db| {
             let at = now() - 3600;
             db.execute(
-                "INSERT INTO machines (id, name, made_at, paired_at, last_seen)
-                 VALUES ('abcdef1234', 'Basement box', ?1, ?1, ?1)",
+                "INSERT INTO machines (id, name, made_at, paired_at, last_seen, ghostship_key)
+                 VALUES ('abcdef1234', 'Basement box', ?1, ?1, ?1, randomblob(32))",
                 [at],
             )?;
             db.execute(
@@ -2176,9 +2185,75 @@ async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
         .unwrap();
     let quiet = server.get(&mut admin, "/dashboards").await;
     let main = main_of(&quiet.body);
-    assert!(main.contains("No machine has sent a reading"), "{main}");
+    assert!(main.contains("No host has sent a reading"), "{main}");
     assert!(!main.contains("Basement box"), "{main}");
-    assert!(!main.contains("Pair a machine"), "{main}");
+    assert!(!main.contains("Pair a host"), "{main}");
+}
+
+/// Stage 3: the "Pair a host" card on Overview, once, with "Not now" that
+/// puts it away for that admin for good; Settings → Hosts keeps it while
+/// nothing is paired, a machine added but never paired included.
+#[tokio::test]
+async fn overview_shows_the_card_with_not_now_and_it_never_returns() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| db.execute("UPDATE sessions SET passed_second_step = 1", []))
+        .await
+        .unwrap();
+    let card = "Manage your hosts and containers";
+    let seen = server.get(&mut admin, "/dashboards").await;
+    let main = main_of(&seen.body);
+    assert!(main.contains(card), "{main}");
+    assert!(main.contains("Not now"), "{main}");
+    assert!(
+        main.contains("aria-labelledby=\"pair-card-heading\""),
+        "{main}"
+    );
+    let settings = server.get(&mut admin, "/admin/machines").await;
+    assert!(settings.body.contains(card));
+    assert!(!main_of(&settings.body).contains("Not now"));
+
+    let hidden = server
+        .post(&mut admin, "/admin/machines/card/hide", "")
+        .await;
+    assert_eq!(hidden.location(), "/dashboards?all=1");
+    let seen = server.get(&mut admin, "/dashboards").await;
+    assert!(!seen.body.contains(card), "{}", seen.body);
+    // Settings → Hosts keeps it while nothing is paired.
+    let settings = server.get(&mut admin, "/admin/machines").await;
+    assert!(settings.body.contains(card));
+
+    // Paired, then removed again: still away on Overview.
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO machines (id, name, made_at, paired_at, ghostship_key)
+                 VALUES ('abcdef1234', 'Basement box', 1, 1, randomblob(32))",
+                [],
+            )?;
+            db.execute("DELETE FROM machines", [])
+        })
+        .await
+        .unwrap();
+    let seen = server.get(&mut admin, "/dashboards").await;
+    assert!(!seen.body.contains(card));
+    // Added but never paired: the card stays on Settings → Hosts.
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO machines (id, name, made_at) VALUES ('abcdef5678', 'New box', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let settings = server.get(&mut admin, "/admin/machines").await;
+    assert!(settings.body.contains(card));
+    assert!(settings.body.contains("New box"));
 }
 
 // ----- a page's own HTML (#464) ---------------------------------------------
@@ -3330,4 +3405,57 @@ async fn backdrops_come_from_the_ticked_libraries_and_bottleship_serves_them() {
         server.get(&mut visitor, "/home-backdrops/1").await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn one_upload_makes_a_full_screen_page_and_chooses_it_for_that_audience() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let page = b"<!doctype html><title>Mine</title><h1>My own front door</h1>";
+    let made = server
+        .upload(
+            &mut admin,
+            "/admin/landing/html",
+            &[
+                Part::Text("audience", "home_visitors"),
+                Part::File("html_file", "index.html", page),
+            ],
+        )
+        .await;
+    assert_eq!(
+        made.location(),
+        "/admin/landing?notice=html_made#build-your-own",
+        "{}",
+        made.body
+    );
+    let settings = server.auth.home_settings().await.unwrap();
+    assert!(
+        settings.visitors.starts_with("page:"),
+        "{}",
+        settings.visitors
+    );
+    assert_eq!(
+        settings.admins, "builtin",
+        "other audiences stay as they were"
+    );
+    // A visitor sees the uploaded page at the front door, sandboxed.
+    let mut visitor = Browser::default();
+    let front = server.get(&mut visitor, "/").await;
+    assert_eq!(front.status, StatusCode::OK, "{}", front.body);
+    // No file: told so, nothing made.
+    let none = server
+        .upload(
+            &mut admin,
+            "/admin/landing/html",
+            &[Part::Text("audience", "home_users")],
+        )
+        .await;
+    assert_eq!(
+        none.location(),
+        "/admin/landing?notice=html_missing#build-your-own"
+    );
+    // The rule sheet downloads as AGENTS.md.
+    let rules = server.get(&mut admin, "/admin/landing/ai-rules").await;
+    assert!(rules.header("content-disposition").contains("AGENTS.md"));
+    assert!(rules.body.starts_with("# Rules for this Bottleship page"));
 }

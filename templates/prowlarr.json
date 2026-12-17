@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "key": "prowlarr",
+  "name": "Prowlarr",
+  "description": "One place for your indexers, shared with Sonarr and Radarr.",
+  "category": "downloads",
+  "integration": "prowlarr",
+  "fields": [
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "9696",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "prowlarr.container": "[Unit]\nDescription=Prowlarr\n\n[Container]\nImage=lscr.io/linuxserver/prowlarr:latest\nContainerName={{stack}}\nPublishPort={{port}}:9696\nEnvironment=PUID={{puid}}\nEnvironment=PGID={{pgid}}\nEnvironment=TZ={{timezone}}\nVolume=prowlarr-config.volume:/config\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "prowlarr-config.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  prowlarr:\n    image: lscr.io/linuxserver/prowlarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: {{puid}}\n      PGID: {{pgid}}\n      TZ: {{timezone}}\n    ports:\n      - target: 9696\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\nvolumes:\n  config: {}\n"
+}

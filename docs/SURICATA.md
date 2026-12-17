@@ -1,12 +1,12 @@
 # Intrusion alerts with Suricata
 
-Ghostship's network map (see [NETWORK.md](NETWORK.md)) knows which devices are at home, but it
-never looks at traffic, so it can't tell you when something is attacking you. **Suricata** can.
+Ghostship's network map (see [NETWORK.md](NETWORK.md)) knows which devices are at home and how much each uses, but it
+doesn't look inside what they send, so it can't tell you when something is attacking you. **Suricata** can.
 It watches a network port, matches what passes against a list of known attacks (the "rules"), and
 writes one line for each alert. Ghostship reads those lines and Bottleship shows them on
 **Settings → Security** (admins only) and sends the serious ones as alerts.
 
-This is optional. Without it, Bottleship works as before. **First turn it on in Settings → Optional features** (intrusion alerts are off until you do). While it is off, Bottleship keeps no new alerts and doesn't ask Ghostship for them; alerts already kept stay, and are still folded into counts as they age. A computer already connected starts sending alerts after it next reconnects.
+This is optional. Without it, Bottleship works as before. **First turn it on in Settings → General** (intrusion alerts are off until you do). While it is off, Bottleship keeps no new alerts and doesn't ask Ghostship for them; alerts already kept stay, and are still folded into counts as they age. A computer already connected starts sending alerts after it next reconnects.
 
 
 ## Why it runs in its own container

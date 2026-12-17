@@ -20,10 +20,12 @@ use crate::web::pages::admin_dashboards::{
 use crate::web::pages::common::{
     ADMIN_DASHBOARD, ADMIN_DASHBOARDS, ADMIN_ICON_PREVIEW, ADMIN_SIDEBAR, ADMIN_SIDEBAR_ICON,
     ADMIN_SIDEBAR_ICON_ADDRESS, ADMIN_SIDEBAR_ICON_PICK, ADMIN_SIDEBAR_ICON_UPLOAD,
-    ADMIN_SIDEBAR_LINK, ADMIN_SIDEBAR_LINK_DELETE, ADMIN_SIDEBAR_MOVE, ADMIN_SIDEBAR_SAVE,
-    ADMIN_TILE_ICON, ADMIN_TILE_ICON_ADDRESS, ADMIN_TILE_ICON_PICK, ADMIN_TILE_ICON_UPLOAD,
-    ICON_PREFIX, answer, problem_for, redirect, server_error,
+    ADMIN_SIDEBAR_ICON_WEBSITE, ADMIN_SIDEBAR_LINK, ADMIN_SIDEBAR_LINK_DELETE, ADMIN_SIDEBAR_MOVE,
+    ADMIN_SIDEBAR_SAVE, ADMIN_TILE_ICON, ADMIN_TILE_ICON_ADDRESS, ADMIN_TILE_ICON_PICK,
+    ADMIN_TILE_ICON_UPLOAD, ADMIN_TILE_ICON_WEBSITE, ICON_PREFIX, answer, problem_for, redirect,
+    server_error,
 };
+use crate::web::pages::row_order;
 use crate::web::shell::{Reach, candidates, icon, item_icon};
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -186,7 +188,7 @@ fn list(
     let rows = view.rows;
     let main = html! {
         (problem_list(ui, problems))
-        (crate::web::ui::page_head(ui, &ui.t(Text::SidebarTitle), crate::web::ui::PageHead::lead(ui.t(Text::SidebarIntro)).more(ui.t(Text::SidebarIntroMore))))
+        (crate::web::ui::page_head(ui, &ui.t(Text::SidebarTitle), crate::web::ui::PageHead::lead(ui.t(Text::SidebarIntro)).more(ui.t(Text::SidebarIntroMore)).id("menu-heading")))
         (super::admin_subdomains::pages_tabs(ui, ADMIN_SIDEBAR))
         @if let Some(saved) = saved {
             (notice(ui, NoticeKind::Done, saved))
@@ -194,11 +196,28 @@ fn list(
         @if rows.is_empty() {
             (crate::web::ui::empty_state(ui, Text::SidebarNone, Text::SidebarEmpty, Some("#link-heading")))
         } @else {
-            ol.sidebar-rows {
-                @for (place, row) in rows.iter().enumerate() {
-                    (row_card(ui, view, row, place == 0, place + 1 == rows.len(), problems, bad_row == Some(row.id)))
+            (crate::web::pages::admin::table_box("menu-heading", html! {
+                table.users.ordered.menu-rows {
+                    thead {
+                        tr {
+                            (row_order::heading(ui))
+                            th scope="col" { (ui.t(Text::SidebarColName)) }
+                            th scope="col" { (ui.t(Text::ColumnShowing)) }
+                            th scope="col" { (ui.t(Text::SidebarShowLabel)) }
+                            @if rows.iter().any(|row| row.kind == Kind::Link) {
+                                th scope="col" { (ui.t(Text::SidebarAccessLabel)) }
+                            }
+                            th scope="col" { span.visually-hidden { (ui.t(Text::ColumnActions)) } }
+                        }
+                    }
+                    tbody {
+                        @for (place, row) in rows.iter().enumerate() {
+                            (menu_row(ui, view, row, (place == 0, place + 1 == rows.len()), problems, bad_row == Some(row.id)))
+                        }
+                    }
                 }
-            }
+            }))
+            (row_order::script(ui))
         }
         (crate::web::ui::section(ui, "link-heading", Text::SidebarLinkHeading, Some(html! { (ui.t(Text::SidebarLinkIntro)) }), html! {
             form method="post" action=(ADMIN_SIDEBAR_LINK) novalidate {
@@ -229,12 +248,14 @@ fn list(
     page(ui, Text::SidebarTitle, !problems.is_empty(), main)
 }
 
-fn row_card(
+/// One item: its order, its icon and name, what it is, whether it shows,
+/// and (for a link) who sees it. As on Users, a `form` can't wrap a table
+/// row, so the boxes join the row's form by its name.
+fn menu_row(
     ui: &Ui,
     view: &View<'_>,
     row: &Row,
-    first: bool,
-    last: bool,
+    (first, last): (bool, bool),
     problems: &[Problem],
     bad: bool,
 ) -> Markup {
@@ -245,61 +266,58 @@ fn row_card(
     } else {
         format!("label-{id}")
     };
+    let form_id = format!("menu-{id}");
     let shown_id = format!("shown-{id}");
+    let access_id = format!("access-{id}");
     let problem = bad.then(|| problem_for(problems, "bad_label")).flatten();
     let name = shown_name(row, view.names);
-    let access_id = format!("access-{id}");
+    let for_name = |text: Text| {
+        html! { (ui.t(text)) (crate::web::ui::screen_reader_context(ui, Text::ForName, &name)) }
+    };
     html! {
-        li.sidebar-row {
-            div.sidebar-row-head {
-                (item_icon(&row_icon(row)))
-                strong { (name) }
-                span.hint { (ui.t(kind_text(row.kind))) }
-            }
-            form method="post" action=(ADMIN_SIDEBAR_SAVE) novalidate {
-                (hidden_field("id", &id.to_string()))
-                div.field.field-has-problem[problem.is_some()] {
-                    label.label for=(label_id) { (ui.t(Text::SidebarColName)) }
-                    @if let Some(problem) = problem {
-                        (field_problem(ui, Some(&format!("{label_id}-problem")), problem))
+        tr {
+            (row_order::cell(ui, &row_order::Place {
+                action: ADMIN_SIDEBAR_MOVE,
+                id: &id.to_string(),
+                also: None,
+                name: &name,
+                first,
+                last,
+            }))
+            th scope="row" {
+                @if let Some(problem) = problem {
+                    (field_problem(ui, Some(&format!("{label_id}-problem")), problem))
+                }
+                div.menu-name {
+                    a.icon-button href=(format!("{}?id={}", ADMIN_SIDEBAR_ICON, id)) title=(ui.t(Text::SidebarChooseIcon)) {
+                        (item_icon(&row_icon(row)))
+                        span.visually-hidden { (for_name(Text::SidebarChooseIcon)) }
                     }
-                    input.text-input type="text" id=(label_id) name="label" value=(name)
+                    label.visually-hidden for=(label_id) { (for_name(Text::SidebarColName)) }
+                    input.text-input type="text" id=(label_id) name="label" value=(name) form=(form_id)
                         maxlength=(LABEL_MAX) autocomplete="off";
                 }
-                @if row.kind == Kind::Link {
-                    (access_select(ui, &access_id, None, html! { (ui.t(Text::SidebarAccessLabel)) }, &LINK_ACCESS, access_word(&row.access)))
-                    (group_boxes(&format!("row-{id}"), None, html! { (ui.t(Text::SidebarGroupsLegend)) }, view.groups, &groups_of(&row.access)))
-                }
-                div.choices {
-                    div.choice {
-                        input type="checkbox" id=(shown_id) name="shown" value="1" checked[row.shown];
-                        label for=(shown_id) { (ui.t(Text::SidebarShowLabel)) }
+            }
+            td { (ui.t(kind_text(row.kind))) }
+            td {
+                label.visually-hidden for=(shown_id) { (for_name(Text::SidebarShowLabel)) }
+                input type="checkbox" id=(shown_id) name="shown" value="1" form=(form_id) checked[row.shown];
+            }
+            @if view.rows.iter().any(|row| row.kind == Kind::Link) {
+                td {
+                    @if row.kind == Kind::Link {
+                        (access_select(ui, &access_id, Some(&form_id), html! { span.visually-hidden { (for_name(Text::SidebarAccessLabel)) } }, &LINK_ACCESS, access_word(&row.access)))
+                        (group_boxes(&format!("row-{id}"), Some(&form_id), html! { (ui.t(Text::SidebarGroupsLegend)) }, view.groups, &groups_of(&row.access)))
                     }
-                }
-                button.button type="submit" {
-                    (ui.t(Text::SidebarSaveRowButton))
-                    (crate::web::ui::screen_reader_context(ui, Text::ForName, &name))
                 }
             }
-            div.row-tools {
-                a.button.button-secondary href=(format!("{}?id={}", ADMIN_SIDEBAR_ICON, id)) {
-                    (ui.t(Text::SidebarChooseIcon))
-                }
-                @if !first {
-                    form method="post" action=(ADMIN_SIDEBAR_MOVE) {
-                        (hidden_field("id", &id.to_string()))
-                        (hidden_field("direction", "up"))
-                        (secondary_button(ui, Text::SidebarMoveUp, Some((Text::ForName, &name))))
-                    }
-                }
-                @if !last {
-                    form method="post" action=(ADMIN_SIDEBAR_MOVE) {
-                        (hidden_field("id", &id.to_string()))
-                        (hidden_field("direction", "down"))
-                        (secondary_button(ui, Text::SidebarMoveDown, Some((Text::ForName, &name))))
-                    }
+            td.users-actions {
+                form.row-form id=(form_id) method="post" action=(ADMIN_SIDEBAR_SAVE) novalidate {
+                    (hidden_field("id", &id.to_string()))
+                    button.button.button-secondary type="submit" { (for_name(Text::SidebarSaveRowButton)) }
                 }
                 @if row.kind == Kind::Link {
+                    (' ')
                     form method="post" action=(ADMIN_SIDEBAR_LINK_DELETE) {
                         (hidden_field("id", &id.to_string()))
                         (secondary_button(ui, Text::SidebarLinkRemoveButton, Some((Text::ForName, &name))))
@@ -381,10 +399,13 @@ pub async fn move_row(who: AdminSession, posted: Posted) -> Response {
     let Some(id) = id_of(&answers) else {
         return redirect(ADMIN_SIDEBAR);
     };
-    let up = answer(&answers, "direction") == "up";
-    match context.sidebar().move_row(&who, id, up).await {
+    let Some(step) = row_order::step(&answers) else {
+        return redirect(ADMIN_SIDEBAR);
+    };
+    match context.sidebar().move_row(&who, id, step).await {
         Err(error) => server_error(error),
-        Ok(_) => redirect("/admin/pages/menu?notice=saved"),
+        Ok(false) => redirect("/admin/pages/menu?notice=gone"),
+        Ok(true) => row_order::saved(&answers, "/admin/pages/menu?notice=saved"),
     }
 }
 
@@ -465,6 +486,8 @@ fn icon_problem_text(problem: IconProblem) -> Text {
         IconProblem::BadAddress => Text::IconAddressBad,
         IconProblem::AddressNotAPicture => Text::IconAddressNotAPicture,
         IconProblem::AddressUnreachable => Text::IconAddressUnreachable,
+        IconProblem::BadWebsite => Text::IconWebsiteBad,
+        IconProblem::NoWebsiteIcon => Text::IconWebsiteNone,
     }
 }
 
@@ -497,6 +520,12 @@ impl PickFor {
         match self {
             Self::Sidebar(_) => ADMIN_SIDEBAR_ICON_ADDRESS,
             Self::Tile(_) => ADMIN_TILE_ICON_ADDRESS,
+        }
+    }
+    fn website_action(self) -> &'static str {
+        match self {
+            Self::Sidebar(_) => ADMIN_SIDEBAR_ICON_WEBSITE,
+            Self::Tile(_) => ADMIN_TILE_ICON_WEBSITE,
         }
     }
     fn search_action(self) -> &'static str {
@@ -689,6 +718,31 @@ async fn picker_page(
             }
         }))
 
+        (crate::web::ui::section(&ui, "website-heading", Text::IconWebsiteHeading, None, html! {
+            @if !downloads {
+                p { (crate::web::ui::linked(&ui, Text::IconPickDownloadsOff, crate::web::pages::common::ADMIN_SETTINGS)) }
+            } @else {
+                form method="post" action=(target.website_action()) novalidate {
+                    (hidden_field("id", &id.to_string()))
+                    (text_field(&ui, &TextField {
+                        name: "website",
+                        label: Text::IconWebsiteLabel,
+                        hint: Some(Text::IconWebsiteHint),
+                        value: "",
+                        problem: matches!(
+                            problem,
+                            Some(IconProblem::BadWebsite | IconProblem::NoWebsiteIcon)
+                        )
+                            .then(|| problem.map(icon_problem_text))
+                            .flatten(),
+                        autocomplete: "off",
+                        input: InputKind::Username,
+                    }))
+                    (submit_button(&ui, Text::IconWebsiteButton))
+                }
+            }
+        }))
+
         (crate::web::ui::section(&ui, "address-heading", Text::IconAddressHeading, None, html! {
             form method="post" action=(target.address_action()) novalidate {
                 (hidden_field("id", &id.to_string()))
@@ -827,6 +881,45 @@ pub async fn tile_address(who: AdminSession, posted: Posted) -> Response {
     address_for(who, posted, PickFor::Tile(id)).await
 }
 
+/// `POST /admin/pages/menu/icon/website`.
+pub async fn website(who: AdminSession, posted: Posted) -> Response {
+    let Some(id) = id_of(&posted.answers) else {
+        return redirect(ADMIN_SIDEBAR);
+    };
+    website_for(who, posted, PickFor::Sidebar(id)).await
+}
+
+/// `POST /admin/dashboard/tile/icon/website`.
+pub async fn tile_website(who: AdminSession, posted: Posted) -> Response {
+    let Some(id) = id_of(&posted.answers) else {
+        return redirect(ADMIN_DASHBOARDS);
+    };
+    website_for(who, posted, PickFor::Tile(id)).await
+}
+
+/// Finds the icon of the app or website at the address given (#512), keeps it
+/// and uses it. Like the library, only while icon downloads are on.
+async fn website_for(who: AdminSession, posted: Posted, target: PickFor) -> Response {
+    let Posted { context, answers } = posted;
+    match context.state.auth.icon_downloads_on().await {
+        Err(error) => return server_error(error),
+        Ok(false) => {
+            return picker_page(&who, &context, target, "", Some(IconProblem::DownloadsOff)).await;
+        }
+        Ok(true) => {}
+    }
+    match context
+        .state
+        .icons
+        .from_service(&who, answer(&answers, "website"), now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(Err(problem)) => picker_page(&who, &context, target, "", Some(problem)).await,
+        Ok(Ok(icon_id)) => use_icon(&who, &context, target, &format!("upload:{icon_id}")).await,
+    }
+}
+
 /// Fetches the picture at the address given, keeps it and uses it.
 async fn address_for(who: AdminSession, posted: Posted, target: PickFor) -> Response {
     let Posted { context, answers } = posted;
@@ -937,14 +1030,22 @@ pub async fn serve(_who: UserSession, context: Context) -> Response {
     match context.state.icons.stored(source, key).await {
         Err(error) => server_error(error),
         Ok(None) => crate::web::pages::not_found::missing(&context).await,
-        Ok(Some(stored)) => (
-            [
-                (CONTENT_TYPE, stored.content_type),
-                (CACHE_CONTROL, KEPT_ICON_CACHE.to_string()),
-                (X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            ],
-            stored.data,
-        )
-            .into_response(),
+        Ok(Some(mut stored)) => {
+            if context.query.get("tone") == Some("light") {
+                let Some(light) = crate::icons::tone::lightened(stored).await else {
+                    return crate::web::pages::not_found::missing(&context).await;
+                };
+                stored = light;
+            }
+            (
+                [
+                    (CONTENT_TYPE, stored.content_type),
+                    (CACHE_CONTROL, KEPT_ICON_CACHE.to_string()),
+                    (X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                ],
+                stored.data,
+            )
+                .into_response()
+        }
     }
 }

@@ -7,7 +7,8 @@ use maud::html;
 
 use crate::auth::{AuthError, Session, UserSession};
 use crate::web::pages::common::{
-    NOTIFICATIONS, NOTIFICATIONS_DELETE, NOTIFICATIONS_DELETE_READ, answer, redirect, server_error,
+    NOTIFICATIONS, NOTIFICATIONS_DELETE, NOTIFICATIONS_DELETE_READ, answer, next_page, redirect,
+    server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{PageHead, Ui, empty_state, hidden_field, page, page_head, secondary_button};
@@ -65,6 +66,10 @@ pub async fn show(who: UserSession, context: Context) -> Response {
                             (' ') ("·") (' ') time datetime=(when.machine) { (when.shown) }
                         }
                         p.message-body { (row.body) }
+                        // Only a path on this server (the report it is about).
+                        @if own_link(&row.link) {
+                            p { a href=(row.link) { (ui.t(Text::ReportOpenLink)) } }
+                        }
                         div.message-actions {
                             form method="post" action=(NOTIFICATIONS_DELETE) {
                                 (hidden_field("id", &row.id.to_string()))
@@ -114,6 +119,27 @@ pub async fn delete_read(who: UserSession, posted: Posted) -> Response {
     }
 }
 
+/// `POST /alerts/read-all`: the bell's "Mark all read" (UI overhaul A1).
+/// Marks every alert the person can see read and goes back to the page the
+/// bell was opened on (a path on this server only), else to Alerts.
+pub async fn read_all(who: UserSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let account = who.account_id().get();
+    let admin = is_admin(&context);
+    let at = now();
+    let done = context
+        .state
+        .db
+        .call(move |db| crate::notifications::mark_all_read(db, account, admin, at))
+        .await;
+    match done {
+        Ok(()) => redirect(
+            &next_page(answer(&answers, "back")).unwrap_or_else(|| NOTIFICATIONS.to_string()),
+        ),
+        Err(error) => server_error(AuthError::Db(error)),
+    }
+}
+
 /// `GET /notifications`: the page's old address (#467), kept so bookmarks
 /// keep working. Always to the Alerts page, with the same query.
 pub async fn moved(uri: axum::http::Uri) -> axum::response::Response {
@@ -127,4 +153,34 @@ pub async fn moved(uri: axum::http::Uri) -> axum::response::Response {
         [(axum::http::header::LOCATION, to)],
     )
         .into_response()
+}
+
+/// Whether `link` is a page on this server and nothing else: `//host`,
+/// `/\host` (browsers read the backslash as a slash), a control character or
+/// a very long address are not.
+fn own_link(link: &str) -> bool {
+    crate::web::pages::common::next_page(link).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_link;
+
+    #[test]
+    fn only_a_path_on_this_server_is_linked() {
+        for good in ["/reports/3", "/admin/visits?x=1"] {
+            assert!(own_link(good), "{good}");
+        }
+        for bad in [
+            "",
+            "reports/3",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "/a\nb",
+        ] {
+            assert!(!own_link(bad), "{bad:?}");
+        }
+    }
 }

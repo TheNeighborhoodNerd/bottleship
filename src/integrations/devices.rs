@@ -130,6 +130,12 @@ pub struct NowShape {
     /// (UniFi: `uplink.type`; a mesh access point is `wireless`).
     #[serde(default)]
     pub link: Option<String>,
+    /// The network it is on, by the source's own name (UniFi: `network`,
+    /// "Default", "IoT") and its VLAN number (UniFi: `vlan`), Scanopy L3.
+    #[serde(default)]
+    pub network: Option<String>,
+    #[serde(default)]
+    pub vlan: Option<String>,
 }
 
 impl NowShape {
@@ -146,6 +152,8 @@ impl NowShape {
             &self.clients,
             &self.internet,
             &self.link,
+            &self.network,
+            &self.vlan,
         ]
         .into_iter()
         .flatten()
@@ -172,6 +180,9 @@ pub struct Now {
     pub internet: Option<bool>,
     /// Gear: `Some(true)` when it reaches its uplink over Wi-Fi.
     pub wireless_link: Option<bool>,
+    /// The network's name, and its VLAN, 1 to [`MAX_VLAN`].
+    pub network: Option<String>,
+    pub vlan: Option<u16>,
 }
 
 impl Now {
@@ -189,6 +200,8 @@ impl Now {
             clients: self.clients.or(other.clients),
             internet: self.internet.or(other.internet),
             wireless_link: self.wireless_link.or(other.wireless_link),
+            network: self.network.or(other.network),
+            vlan: self.vlan.or(other.vlan),
         }
     }
 }
@@ -220,6 +233,8 @@ impl Now {
             self.wireless_link
                 .map(|wireless| Value::from(if wireless { "wireless" } else { "wire" })),
         );
+        put("network", self.network.clone().map(Value::from));
+        put("vlan", self.vlan.map(Value::from));
         Some(Value::Object(map).to_string())
     }
 
@@ -242,6 +257,8 @@ impl Now {
                 clients: path("clients"),
                 internet: path("internet"),
                 link: path("link"),
+                network: path("network"),
+                vlan: path("vlan"),
             },
             &row,
         )
@@ -250,6 +267,8 @@ impl Now {
 
 /// The highest switch port kept.
 pub const MAX_PORT: u16 = 1024;
+/// The highest VLAN number (IEEE 802.1Q: 4095 is reserved, 0 means none).
+pub const MAX_VLAN: u16 = 4094;
 /// Ten years, in seconds: anything longer is a wrong clock.
 pub const MAX_UPTIME: i64 = 10 * 366 * 24 * 3600;
 /// A terabyte a second: anything faster is a wrong number.
@@ -309,6 +328,10 @@ pub struct Device {
     /// How a machine's Ghostship learned `name` (step 52, f150). `None` for
     /// a source's own record (a router's, a controller's, Pi-hole's).
     pub name_from: Option<NameFrom>,
+    /// What it says it is over multicast DNS, as a machine's Ghostship
+    /// heard ([`ghostship_proto::kinds::KINDS`] words, checked). Empty for
+    /// a source's own record.
+    pub announced: Vec<String>,
     /// How it is doing now (Network plan, part 2).
     pub now: Now,
 }
@@ -486,6 +509,7 @@ pub fn device(shape: &DeviceShape, row: &Value) -> Option<Device> {
         signal,
         maker,
         name_from: None,
+        announced: Vec::new(),
         now,
     })
 }
@@ -519,6 +543,10 @@ fn now(shape: &NowShape, row: &Value) -> Now {
             Some("wire") => Some(false),
             _ => None,
         },
+        network: text(&shape.network),
+        vlan: number(&shape.vlan, f64::from(MAX_VLAN))
+            .filter(|vlan| *vlan >= 1)
+            .and_then(|vlan| u16::try_from(vlan).ok()),
     }
 }
 
@@ -549,6 +577,9 @@ pub fn merge(found: &mut Vec<Device>, device: Device) {
         known.uplink = known.uplink.take().or(device.uplink);
         known.signal = known.signal.or(device.signal);
         known.maker = known.maker.take().or(device.maker);
+        if known.announced.is_empty() {
+            known.announced = device.announced;
+        }
         known.now = std::mem::take(&mut known.now).or(device.now);
     } else if found.len() < MAX_DEVICES {
         found.push(device);
@@ -573,6 +604,7 @@ pub fn keep_secrets_off(devices: &mut Vec<Device>, secrets: &[&str]) {
             &mut device.now.wifi,
             &mut device.now.model,
             &mut device.now.firmware,
+            &mut device.now.network,
         ] {
             if text.as_deref().is_some_and(shows) {
                 *text = None;
@@ -601,6 +633,8 @@ mod tests {
             clients: Some(12),
             internet: Some(true),
             wireless_link: Some(true),
+            network: Some("IoT".to_string()),
+            vlan: Some(20),
         };
         let stored = now.to_stored().unwrap();
         assert!(stored.chars().count() <= 1000);
@@ -616,10 +650,12 @@ mod tests {
             up: Some(MAX_RATE),
             experience: Some(100),
             model: Some(quotes.clone()),
-            firmware: Some(quotes),
+            firmware: Some(quotes.clone()),
             clients: Some(MAX_DEVICES as i64),
             internet: Some(false),
             wireless_link: Some(false),
+            network: Some(quotes),
+            vlan: Some(MAX_VLAN),
         };
         assert!(longest.to_stored().unwrap().chars().count() <= 1000);
         assert_eq!(Now::from_stored(&stored), now);
@@ -627,7 +663,7 @@ mod tests {
         assert_eq!(Now::from_stored("not json"), Now::default());
         // What is kept is checked again as it is read.
         assert_eq!(
-            Now::from_stored(r#"{"port": 99999, "experience": 101}"#),
+            Now::from_stored(r#"{"port": 99999, "experience": 101, "vlan": 4095}"#),
             Now::default()
         );
     }
@@ -643,6 +679,7 @@ mod tests {
             signal: None,
             maker: None,
             name_from: None,
+            announced: Vec::new(),
             now: Now {
                 wifi: Some("net-sekrit-key".to_string()),
                 model: Some("plain".to_string()),

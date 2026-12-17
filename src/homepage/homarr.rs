@@ -50,12 +50,14 @@ fn read_app_list(apps: &[Value]) -> Option<Vec<Found>> {
             .filter(|app| !json_text(app, "name").trim().is_empty())
             .take(MAX_SERVICES)
             .map(|app| {
-                found(
+                let mut item = found(
                     "",
                     &json_text(app, "name"),
                     &json_text(app, "href"),
                     &json_text(app, "iconUrl"),
-                )
+                );
+                item.description = described(&json_text(app, "description"));
+                item
             })
             .collect(),
     )
@@ -142,9 +144,16 @@ fn read_board(board: &Value, apps: &[Value]) -> Vec<Found> {
                 .get("appearance")
                 .map(|appearance| json_text(appearance, "iconUrl"))
                 .unwrap_or_default();
-            found(group, &json_text(app, "name"), &link_of(app), &icon)
+            let mut item = found(group, &json_text(app, "name"), &link_of(app), &icon);
+            item.description = described(&json_text(app, "description"));
+            item
         })
         .collect()
+}
+
+/// A description kept to one line of plain words, cut to what a tile keeps.
+fn described(raw: &str) -> String {
+    super::tidy(raw, crate::dashboards::MAX_DESCRIPTION_CHARS)
 }
 
 #[cfg(test)]

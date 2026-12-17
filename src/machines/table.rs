@@ -368,8 +368,11 @@ mod tests {
             last_seen: Some(last_seen),
             containers: Vec::new(),
             containers_at: None,
+            containers_problem: None,
             unlocked_until: None,
             watcher: false,
+            reach: String::new(),
+            features: Vec::new(),
         }
     }
 

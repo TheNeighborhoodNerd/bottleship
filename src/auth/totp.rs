@@ -6,6 +6,7 @@
 use ghostship_proto::totp as core;
 
 use super::secrets::{RandomUnavailable, random_bytes};
+use crate::web::form::encode_value;
 
 const SECRET_LEN: usize = 20;
 /// How many recovery codes an account gets at set-up.
@@ -61,10 +62,10 @@ impl TotpSecret {
     pub fn app_address(&self, site_name: &str, username: &str) -> String {
         format!(
             "otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA1&digits=6&period=30",
-            percent_encode(site_name),
-            percent_encode(username),
+            encode_value(site_name),
+            encode_value(username),
             self.as_text(),
-            percent_encode(site_name),
+            encode_value(site_name),
         )
     }
 
@@ -127,18 +128,6 @@ pub fn normalise_recovery_code(typed: &str) -> String {
         .collect()
 }
 
-fn percent_encode(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -148,6 +137,15 @@ mod tests {
     /// The secret used by the standard's own test values (RFC 6238, appendix B).
     fn standard_secret() -> TotpSecret {
         TotpSecret::from_bytes(b"12345678901234567890").unwrap()
+    }
+
+    #[test]
+    fn a_site_name_with_a_slash_or_colon_stays_one_name() {
+        let address = standard_secret().app_address("Home/Away: club", "sam");
+        assert!(
+            address.starts_with("otpauth://totp/Home%2FAway%3A%20club:sam?"),
+            "{address}"
+        );
     }
 
     #[test]

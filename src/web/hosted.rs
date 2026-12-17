@@ -138,10 +138,10 @@ pub(super) async fn sites_first(
     // Embeds from allowed sites wait for a click (#464).
     let mut response = crate::web::page_files::with_click_to_load(response, &door.allowed).await;
     if !door.access.is_public() {
-        // A private site's pages must not be kept by shared caches.
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+        // A private site's pages must not be kept by shared caches. A page
+        // filled from tables that is "no-store" keeps being that.
+        let kept = private_cache_control(response.headers().get(CACHE_CONTROL));
+        response.headers_mut().insert(CACHE_CONTROL, kept);
         // And not listed by search engines, as a second guard.
         response.headers_mut().insert(
             HeaderName::from_static("x-robots-tag"),
@@ -162,6 +162,16 @@ pub(super) async fn sites_first(
         );
     }
     response
+}
+
+/// The `Cache-Control` of a page of a site that is not open to everyone:
+/// `private, no-cache`, unless the page already said `no-store` (a page
+/// filled with a table's words), which is stronger and stays.
+fn private_cache_control(existing: Option<&HeaderValue>) -> HeaderValue {
+    match existing {
+        Some(value) if value.as_bytes().windows(8).any(|part| part == b"no-store") => value.clone(),
+        _ => HeaderValue::from_static("private, no-cache"),
+    }
 }
 
 /// The generated `robots.txt` of a site that is not open to everyone, which
@@ -311,7 +321,9 @@ async fn serve(
             unavailable()
         }
         Ok(Found::File(file)) => {
-            if let Some(filled) = with_placeholders(state, &file, viewer).await {
+            if let Some(filled) =
+                with_placeholders(state, &file, &door.access, viewer, asked.query.as_deref()).await
+            {
                 return filled;
             }
             file_answer(StatusCode::OK, &file, &asked.headers).await
@@ -326,14 +338,19 @@ async fn serve(
 const FILL_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 /// An HTML file of up to [`FILL_MAX_BYTES`] holding `{{bs:` placeholders
-/// (step 27b), with each filled from a collection this visitor may see
-/// (anything else is empty). `None`: send the file as it is. The answer is
-/// never kept by any cache (it changes with the data and the visitor) and
-/// has no parts or cache tag.
+/// (step 27b), with each filled from a collection that everyone who may open
+/// this site may also see (anything else is empty; see
+/// [`crate::access::Access::covers`]). It is never decided by the one
+/// visitor: whoever can put a page on a site could read, through an admin
+/// who opens it, what only admins may see. `None`: send the file as it is.
+/// The answer is never kept by any cache (it changes with the data) and has
+/// no parts or cache tag.
 async fn with_placeholders(
     state: &AppState,
     file: &crate::sites::SiteFile,
+    site: &crate::access::Access,
     viewer: &crate::access::Viewer,
+    query: Option<&str>,
 ) -> Option<Response> {
     let lower = file.path.to_ascii_lowercase();
     if file.size > FILL_MAX_BYTES || !(lower.ends_with(".html") || lower.ends_with(".htm")) {
@@ -358,8 +375,9 @@ async fn with_placeholders(
             }
         },
     };
-    let html = std::str::from_utf8(&bytes).ok()?;
-    if !html.contains("{{bs:") {
+    let html = String::from_utf8(bytes).ok()?;
+    let has_tags = html.to_ascii_lowercase().contains("<bottleship-block");
+    if !html.contains("{{bs:") && !has_tags {
         return None;
     }
     let shapes = match state.auth.plugin_shapes().await {
@@ -370,18 +388,40 @@ async fn with_placeholders(
         }
     };
     let mut found = std::collections::HashMap::new();
-    for slug in crate::collections::placeholder_slugs(html) {
+    for slug in crate::collections::placeholder_slugs(&html) {
         let Ok(Some((collection, rows))) = state.collections().with_rows(&slug).await else {
             continue;
         };
-        if !collection.visible_to(viewer) {
+        // Only a table everyone who may open this site may see, and only
+        // while its plugin is on.
+        if !collection.access.covers(site) {
             continue;
         }
-        let block = crate::web::pages::collection_blocks::block_from(&shapes, &collection)
-            .map(|(block, _)| block);
-        found.insert(slug, (collection, rows, block));
+        let Some((block, _)) =
+            crate::web::pages::collection_blocks::block_from(&shapes, &collection)
+        else {
+            continue;
+        };
+        found.insert(slug, (collection, rows, Some(block)));
     }
-    let filled = crate::collections::fill_placeholders(html, &|slug| found.get(slug).cloned());
+    // Filled away from the threads that answer requests: a page of
+    // placeholders and tables is real work.
+    let filled = match tokio::task::spawn_blocking(move || {
+        crate::collections::fill_placeholders(&html, &|slug| found.get(slug))
+    })
+    .await
+    {
+        Ok(filled) => filled,
+        Err(error) => {
+            log_problem(&error);
+            return None;
+        }
+    };
+    let filled = if has_tags {
+        fill_table_tags(state, &filled, viewer, query).await
+    } else {
+        filled
+    };
     let mut response = (StatusCode::OK, filled).into_response();
     let headers = response.headers_mut();
     headers.insert(
@@ -390,6 +430,169 @@ async fn with_placeholders(
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Some(response)
+}
+
+/// An own HTML page's file with its table tags filled in (#523 task 4), or
+/// `None` to send it as it is (not HTML, too big, or no tag in it). Own pages
+/// are shown without a cookie, so only tables open to everyone are drawn.
+pub(crate) async fn with_table_tags(
+    state: &AppState,
+    file: &crate::sites::SiteFile,
+    query: Option<&str>,
+) -> Option<Response> {
+    let lower = file.path.to_ascii_lowercase();
+    if file.size > FILL_MAX_BYTES || !(lower.ends_with(".html") || lower.ends_with(".htm")) {
+        return None;
+    }
+    let bytes = match &file.body {
+        crate::sites::FileBody::Stored(data) => data.clone(),
+        crate::sites::FileBody::OnDisk(path) => match tokio::fs::read(path).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log_problem(&error);
+                return None;
+            }
+        },
+    };
+    let html = std::str::from_utf8(&bytes).ok()?;
+    if !html.to_ascii_lowercase().contains("<bottleship-block") {
+        return None;
+    }
+    let filled = fill_table_tags(state, html, &crate::access::Viewer::Anonymous, query).await;
+    let mut response = (StatusCode::OK, filled).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Some(response)
+}
+
+/// The month a visitor moved a table's calendar to, from the web address
+/// (`?m-<table>=2026-12`).
+fn month_in(query: Option<&str>, slug: &str) -> Option<String> {
+    let name = ["m-", slug, "="].concat();
+    query?
+        .split('&')
+        .find_map(|part| part.strip_prefix(name.as_str()))
+        .filter(|month| {
+            month.len() == 7
+                && month.bytes().enumerate().all(|(at, b)| {
+                    if at == 4 {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_digit()
+                    }
+                })
+        })
+        .map(str::to_string)
+}
+
+/// A table as the tags of one page see it.
+enum Table {
+    /// Open to everyone, and its plugin on: drawn.
+    Open(
+        Box<crate::collections::Collection>,
+        Vec<crate::collections::Row>,
+    ),
+    Closed,
+    Missing,
+}
+
+/// Fills each `<bottleship-block table="…" view="…">` in a page with that
+/// table drawn the way a page's simple block is (#523 task 4). Only tables
+/// open to everyone are drawn, whoever is looking: a page is for visitors,
+/// and an own page may be copied or shown to anyone. Another table is an
+/// empty element (with a note, for an admin who looks). The first
+/// [`crate::collections::embed::MOST_TAGS`] tags are drawn, as far as the
+/// tables added to the page stay under
+/// [`crate::collections::embed::MOST_DRAWN_BYTES`]; the page's other bytes
+/// come through as they were. The drawing is done on a thread of its own.
+pub(crate) async fn fill_table_tags(
+    state: &AppState,
+    html: &str,
+    viewer: &crate::access::Viewer,
+    query: Option<&str>,
+) -> String {
+    use crate::collections::embed;
+    let mut found = std::collections::HashMap::new();
+    for slug in embed::tag_slugs(html) {
+        let there = match state.collections().with_rows(&slug).await {
+            Ok(Some((collection, rows))) => {
+                if collection.visible_to(&crate::access::Viewer::Anonymous)
+                    && crate::web::pages::collection_blocks::block_of(state, &collection)
+                        .await
+                        .is_some()
+                {
+                    Table::Open(Box::new(collection), rows)
+                } else {
+                    Table::Closed
+                }
+            }
+            Ok(None) => Table::Missing,
+            Err(error) => {
+                log_problem(&error);
+                Table::Missing
+            }
+        };
+        found.insert(slug, there);
+    }
+    let is_admin = matches!(viewer, crate::access::Viewer::Admin);
+    let ui = crate::web::ui::Ui::current();
+    let (html, query) = (html.to_string(), query.map(str::to_string));
+    match tokio::task::spawn_blocking(move || {
+        draw_tags(&html, &found, &ui, is_admin, query.as_deref())
+    })
+    .await
+    {
+        Ok(drawn) => drawn,
+        Err(error) => {
+            log_problem(&error);
+            String::new()
+        }
+    }
+}
+
+/// [`fill_table_tags`]' drawing, from the tables already read.
+fn draw_tags(
+    html: &str,
+    found: &std::collections::HashMap<String, Table>,
+    ui: &crate::web::ui::Ui,
+    is_admin: bool,
+    query: Option<&str>,
+) -> String {
+    use crate::collections::embed::{self, Found};
+    let drawn = std::cell::Cell::new(0usize);
+    embed::fill_tags(
+        html,
+        &|slug| match found.get(slug) {
+            Some(Table::Open(collection, rows)) => Found::Open(collection, rows),
+            Some(Table::Closed) => Found::Closed,
+            _ => Found::Missing,
+        },
+        &|there, spec| match there {
+            Found::Open(collection, rows) => {
+                let month = month_in(query, &collection.slug);
+                let view = crate::web::pages::collection_embed::draw(
+                    ui,
+                    collection,
+                    rows,
+                    spec,
+                    month.as_deref(),
+                    is_admin,
+                );
+                let mut count = drawn.get();
+                let out = crate::web::pages::collection_embed::page_fill(ui, &mut count, view);
+                drawn.set(count);
+                out
+            }
+            Found::Closed if is_admin => {
+                crate::web::pages::collection_embed::closed_note(ui).into_string()
+            }
+            Found::Closed | Found::Missing => embed::EMPTY.to_string(),
+        },
+    )
 }
 
 /// Nothing is at this address on the site. In order: Bottleship's own
@@ -850,12 +1053,7 @@ pub(crate) async fn file_answer(
     file: &SiteFile,
     headers: &HeaderMap,
 ) -> Response {
-    let tag: String = file
-        .hash
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let tag = crate::auth::hex(file.hash.get(..16).unwrap_or(&file.hash));
     let tag = format!("\"{tag}\"");
     let unchanged = headers
         .get_all(IF_NONE_MATCH)
@@ -1054,5 +1252,19 @@ mod tests {
         ] {
             assert_eq!(kind(path), saved, "{path}");
         }
+    }
+
+    #[test]
+    fn a_private_page_keeps_no_store_and_otherwise_is_private_no_cache() {
+        let fixed = HeaderValue::from_static("private, no-cache");
+        assert_eq!(private_cache_control(None), fixed);
+        assert_eq!(
+            private_cache_control(Some(&HeaderValue::from_static("max-age=60"))),
+            fixed
+        );
+        let stored = HeaderValue::from_static("no-store");
+        assert_eq!(private_cache_control(Some(&stored)), stored);
+        let mixed = HeaderValue::from_static("private, no-store");
+        assert_eq!(private_cache_control(Some(&mixed)), mixed);
     }
 }

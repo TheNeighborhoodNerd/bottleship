@@ -12,17 +12,18 @@ use maud::html;
 
 use crate::auth::{
     InviteCheck, JoinOutcome, MAX_USERNAME_CHARS, MIN_PASSWORD_CHARS, NewAccountOutcome,
+    SpacesAllowed,
 };
 use crate::web::pages::common::{
-    HOME, JOIN, JOIN_CODE, answer, problem_for, redirect, server_error, start_session, with_cookie,
+    JOIN, JOIN_CODE, answer, problem_for, redirect, server_error, start_session, with_cookie,
     with_status,
 };
 use crate::web::pages::setup::{form_problems, new_account_problem};
 use crate::web::pages::two_factor::wait_text;
 use crate::web::text::Text;
 use crate::web::ui::{
-    InputKind, NoticeKind, Problem, TextField, Ui, hidden_field, notice, page, problem_list,
-    submit_button, text_field,
+    CheckboxField, InputKind, NoticeKind, Problem, TextField, Ui, checkbox_field, hidden_field,
+    notice, page, problem_list, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -90,15 +91,47 @@ pub async fn submit(posted: Posted) -> Response {
     let username = answer(&answers, "username");
     let password = answer(&answers, "password");
     let ui = Ui::current();
+    // The invite first, before anything is read for the page: a made-up code
+    // gets no about text, no rules and no apps, and counts as a wrong try (as
+    // typing one does).
+    match context
+        .state
+        .auth
+        .check_typed_invite(code, context.from, now())
+        .await
+    {
+        Err(error) => return server_error(error),
+        Ok(InviteCheck::NotACode | InviteCheck::NotValid) => return not_valid(),
+        Ok(InviteCheck::TooManyTries { wait_seconds }) => return too_many_tries(wait_seconds),
+        Ok(InviteCheck::Good) => {}
+    }
     let offer = offer_for(&context, code).await;
-    let problems = form_problems(username, password, answer(&answers, "password_again"));
+    let problems = form_problems(
+        username,
+        password,
+        answer(&answers, "password_again"),
+        offer.spaces,
+    );
     if !problems.is_empty() {
         return form(&ui, code, username, &problems, &offer);
     }
+    // The tick counts for the version of the rules the form showed; the
+    // server checks it against the current one inside the join.
+    let agreed = (answer(&answers, "agree") == "1")
+        .then(|| answer(&answers, "rules_version").parse::<i64>().ok())
+        .flatten();
     let outcome = context
         .state
         .auth
-        .join_with_invite(code, username, password, context.from, now())
+        .join_with_spaces(
+            code,
+            username,
+            password,
+            agreed,
+            offer.spaces,
+            context.from,
+            now(),
+        )
         .await;
     let refused = |outcome: NewAccountOutcome| {
         let problems: Vec<Problem> = new_account_problem(outcome).into_iter().collect();
@@ -108,6 +141,15 @@ pub async fn submit(posted: Posted) -> Response {
         Err(error) => server_error(error),
         Ok(JoinOutcome::NotValid) => not_valid(),
         Ok(JoinOutcome::TooManyTries { wait_seconds }) => too_many_tries(wait_seconds),
+        Ok(JoinOutcome::RulesNotAgreed) => {
+            // Shown again with the rules as they are now.
+            let offer = offer_for(&context, code).await;
+            let problem = Problem {
+                field: "agree",
+                text: Text::JoinRulesNeeded,
+            };
+            form(&ui, code, username, &[problem], &offer)
+        }
         Ok(JoinOutcome::NameTaken) => refused(NewAccountOutcome::UsernameTaken),
         Ok(JoinOutcome::UsernameRefused(why)) => refused(NewAccountOutcome::UsernameRefused(why)),
         Ok(JoinOutcome::PasswordRefused(why)) => refused(NewAccountOutcome::PasswordRefused(why)),
@@ -125,9 +167,26 @@ pub async fn submit(posted: Posted) -> Response {
                 .filter(|app| shown.contains(&app.connection_id))
                 .collect();
             let all_made = make_app_accounts(&context, username, &apps).await;
-            let next = if all_made { HOME } else { APPS_FAILED };
-            match start_session(&context.state, &done, context.token.as_ref()).await {
-                Ok(cookie) => with_cookie(redirect(next), &cookie),
+            // A guide the admin wrote comes first, if this member has any
+            // step to see (steps can be for one app only).
+            let guide = guide_for(&context, username).await;
+            let next = match (all_made, guide) {
+                (false, _) => APPS_FAILED.to_string(),
+                (true, true) => crate::web::pages::common::WELCOME.to_string(),
+                // No guide: straight to the start page (else Home).
+                (true, false) => {
+                    crate::web::pages::start_page::landing(&context, &done.session).await
+                }
+            };
+            match start_session(
+                &context,
+                &done,
+                context.token.as_ref(),
+                crate::privacy::places::Way::Password,
+            )
+            .await
+            {
+                Ok(cookie) => with_cookie(redirect(&next), &cookie),
                 Err(error) => server_error(error),
             }
         }
@@ -197,9 +256,29 @@ struct Offer {
     apps: Vec<crate::onboarding::AppOffer>,
     /// Days of access counted from joining; `None` means no end.
     access_days: Option<u16>,
+    /// What an admin wrote to show before joining (Task 19).
+    before: crate::welcome_rules::JoinRules,
+    /// Whether names may have spaces (Jellyfin connected).
+    spaces: SpacesAllowed,
+}
+
+/// Plain paragraphs: blank lines split them; nothing is read as HTML.
+fn paragraphs(text: &str) -> maud::Markup {
+    html! {
+        @for part in text.split("\n\n").map(str::trim).filter(|part| !part.is_empty()) {
+            p.join-text { (part) }
+        }
+    }
 }
 
 async fn offer_for(context: &Context, code: &str) -> Offer {
+    let before = context
+        .state
+        .db
+        .read(crate::welcome_rules::get)
+        .await
+        .unwrap_or_default();
+    let spaces = SpacesAllowed::for_new_names(&context.state.jellyfin).await;
     let Ok(Some(opened)) = context
         .state
         .auth
@@ -209,6 +288,8 @@ async fn offer_for(context: &Context, code: &str) -> Offer {
         return Offer {
             apps: Vec::new(),
             access_days: None,
+            before,
+            spaces,
         };
     };
     let invite = opened.id;
@@ -221,6 +302,8 @@ async fn offer_for(context: &Context, code: &str) -> Offer {
     Offer {
         apps,
         access_days: opened.access_days,
+        before,
+        spaces,
     }
 }
 
@@ -230,6 +313,12 @@ fn form(ui: &Ui, code: &str, username: &str, problems: &[Problem], offer: &Offer
         (problem_list(ui, problems))
         h1 { (ui.t(Text::JoinTitle)) }
         p { (ui.t(Text::JoinIntro)) }
+        @if !offer.before.about.is_empty() {
+            section.join-about aria-labelledby="join-about" {
+                h2 #join-about { (ui.t(Text::JoinAboutLabel)) }
+                (paragraphs(&offer.before.about))
+            }
+        }
         @if let Some(days) = offer.access_days {
             p #access-lasts { (ui.t(Text::JoinAccessLasts { days: i64::from(days) })) }
         }
@@ -248,6 +337,19 @@ fn form(ui: &Ui, code: &str, username: &str, problems: &[Problem], offer: &Offer
         }
         form method="post" action=(JOIN) novalidate {
             (hidden_field("code", code))
+            @if offer.before.needs_agreement() {
+                section.join-rules aria-labelledby="join-rules" {
+                    h2 #join-rules { (ui.t(Text::JoinRulesLabel)) }
+                    div.notice.notice-important { (paragraphs(&offer.before.rules)) }
+                    (hidden_field("rules_version", &offer.before.version.to_string()))
+                    (checkbox_field(ui, &CheckboxField {
+                        name: "agree",
+                        label: Text::JoinRulesAgree,
+                        hint: None,
+                        checked: false,
+                    }))
+                }
+            }
             // Only the apps shown here are used (review, 2026-11-18).
             @for app in apps {
                 (hidden_field("app", &app.connection_id.to_string()))
@@ -255,7 +357,7 @@ fn form(ui: &Ui, code: &str, username: &str, problems: &[Problem], offer: &Offer
             (text_field(ui, &TextField {
                 name: "username",
                 label: Text::UsernameLabel,
-                hint: Some(Text::UsernameHintNew { max: MAX_USERNAME_CHARS }),
+                hint: Some(username_hint(offer.spaces)),
                 value: username,
                 problem: problem_for(problems, "username"),
                 autocomplete: "username",
@@ -283,6 +385,27 @@ fn form(ui: &Ui, code: &str, username: &str, problems: &[Problem], offer: &Offer
         }
     };
     private(page(ui, Text::JoinTitle, !problems.is_empty(), main))
+}
+
+/// Whether the person who just joined has welcome steps to see.
+async fn guide_for(context: &Context, username: &str) -> bool {
+    let wanted = username.trim().to_string();
+    context
+        .state
+        .db
+        .read(move |db| {
+            let account = rusqlite::OptionalExtension::optional(db.query_row(
+                crate::onboarding::ACCOUNT_BY_NAME,
+                [&wanted],
+                |row| row.get::<_, i64>(0),
+            ))?;
+            match account {
+                Some(account) => crate::welcome::any_for_member(db, account),
+                None => Ok(false),
+            }
+        })
+        .await
+        .unwrap_or(false)
 }
 
 /// Where a member goes when an app account couldn't be made.
@@ -336,4 +459,16 @@ async fn make_app_accounts(
         );
     }
     all
+}
+
+/// The username hint, which says spaces are fine when they are.
+pub(crate) fn username_hint(spaces: SpacesAllowed) -> Text {
+    match spaces {
+        SpacesAllowed::No => Text::UsernameHintNew {
+            max: MAX_USERNAME_CHARS,
+        },
+        SpacesAllowed::SingleBetweenWords => Text::UsernameHintSpaces {
+            max: MAX_USERNAME_CHARS,
+        },
+    }
 }

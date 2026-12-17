@@ -305,6 +305,7 @@ html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
   --edge-light: inset 0 0 0 transparent;
   color: var(--text);
   color-scheme: light;
+  --on-dark: 0;
 }
 /* Devices asking for more contrast get the high-contrast colours, not
    these (the person's own switch is handled by :not(.a11y-contrast)). */
@@ -422,6 +423,10 @@ html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
 :root:not(.a11y-contrast) :is(.button-secondary, .button-danger):hover { background: var(--scene-paper-light); box-shadow: inset 0 0 0 2px var(--scene-ink), 0 3px 0 var(--scene-rope-dark); }
 :root:not(.a11y-contrast) .button:focus-visible { background: var(--focus); color: var(--focus-text); outline: 3px solid var(--focus-outline); outline-offset: 3px; }
 :root:not(.a11y-contrast) .text-input, :root:not(.a11y-contrast) select, :root:not(.a11y-contrast) textarea.text-input { border-radius: 3px; }
+/* Boxes to type or choose in are paper wherever they sit, with ink on it. */
+:root:not(.a11y-contrast) main :is(.text-input, select, input:is([type="search"], [type="text"], [type="number"])) {
+  background-color: var(--scene-paper-light); color: var(--scene-ink); border-color: var(--scene-ink);
+}
 
 /* Words on parchment never take the sea's halo, even in a link. */
 :root:not(.a11y-contrast) .home-intro a, :root:not(.a11y-contrast) .card a, :root:not(.a11y-contrast) .tile a { text-shadow: none; }
@@ -476,8 +481,8 @@ html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
 :root:not(.a11y-contrast) :is(.sidebar a:not(.icon-button), .settings-menu a):hover {
   box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.55), inset 0 -1px 0 color-mix(in srgb, var(--scene-brass) 35%, transparent);
 }
-/* A rope down the menu's edge. */
-:root:not(.a11y-contrast) .sidebar { position: relative; }
+/* A rope down the menu's edge (the menu is fixed, which anchors it; making
+   it relative took the menu out of its place under the logo). */
 :root:not(.a11y-contrast) .sidebar::after {
   content: ""; position: absolute; inset-block: 0; inset-inline-end: -8px; inline-size: 6px; pointer-events: none;
   background: repeating-linear-gradient(35deg, var(--scene-rope-mid) 0 4px, var(--scene-rope-dark) 4px 7px, var(--scene-rope-light) 7px 9px);
@@ -571,6 +576,7 @@ html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
 :root:not(.a11y-contrast) body .page-body main:has(.home-intro) h1 { border: 0; padding-inline-end: 0; }
 :root:not(.a11y-contrast) body .page-body main h2 { border-block-end: 1px solid color-mix(in srgb, var(--scene-ink) 35%, transparent); padding-block-end: 0.25rem; }
 :root:not(.a11y-contrast) body .page-body main :is(th, td) { border-color: color-mix(in srgb, var(--scene-ink) 30%, transparent); }
+:root:not(.a11y-contrast) body .page-body main .table-wrap tbody th[scope="row"] { background: var(--scene-paper); }
 :root:not(.a11y-contrast) body .page-body main thead th { border-block-end: 3px double color-mix(in srgb, var(--scene-ink) 60%, transparent); }
 :root:not(.a11y-contrast) body .page-body main hr { border: 0; block-size: 3px; background: radial-gradient(circle, color-mix(in srgb, var(--scene-ink) 60%, transparent) 1.2px, transparent 1.5px) 0 50% / 9px 3px repeat-x; }
 :root:not(.a11y-contrast) .notice-label { color: var(--scene-ink-red); }
@@ -605,3 +611,8 @@ html.a11y-calm .scene .scene-3::before { opacity: 0.4; }
 }
 
 }
+
+/* Settings parts stay framed cards in this look (#524 task 5): the lighter
+   heading-over-a-line style would leave the frame's art with no padding. */
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) { padding: var(--s5); }
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) > h2 { padding-block-end: 0; border-block-end: 0; }

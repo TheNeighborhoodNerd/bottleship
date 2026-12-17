@@ -75,6 +75,8 @@ pub struct Context {
     pub referrer: Option<String>,
     /// The address asked for, path and `?` part, as sent (`/p/menu?sent=1`).
     pub here: String,
+    /// The browser's `User-Agent`, if it sent one (a sign-in's device).
+    pub agent: String,
 }
 
 impl Context {
@@ -187,6 +189,14 @@ impl FromRequestParts<AppState> for Context {
                 .get(axum::http::header::REFERER)
                 .and_then(|referrer| referrer.to_str().ok())
                 .map(str::to_string),
+            agent: parts
+                .headers
+                .get(axum::http::header::USER_AGENT)
+                .and_then(|agent| agent.to_str().ok())
+                .unwrap_or_default()
+                .chars()
+                .take(300)
+                .collect(),
             here: parts
                 .uri
                 .path_and_query()

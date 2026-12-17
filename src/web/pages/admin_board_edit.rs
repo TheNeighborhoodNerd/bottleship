@@ -71,6 +71,7 @@ fn code_for(refused: &Refused) -> &'static str {
                 | SaveRefused::UnknownLayout { .. }
                 | SaveRefused::UnknownParent { .. },
             )
+            | Some(SaveRefused::Address { .. } | SaveRefused::App { .. })
             | None => "bad",
         },
     }
@@ -374,7 +375,7 @@ pub fn forms(
                 div.field {
                     label.label for="new-item-kind" { (ui.t(Text::BoardNoJsKind)) }
                     select.text-input id="new-item-kind" name="kind" {
-                        @for definition in widgets::DEFINITIONS.iter().filter(|d| d.addable_on_the_board()) {
+                        @for definition in widgets::DEFINITIONS.iter().filter(|d| d.addable_on_the_board() && d.offered_with(&ui.shell.ghostship)) {
                             option value=(definition.kind) { (definition.name) }
                         }
                     }

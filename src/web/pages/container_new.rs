@@ -1,0 +1,389 @@
+//! Add container, Duplicate, Edit and Recreate (C5 Task 4).
+//!
+//! - On Podman where Bottleship writes stacks, Add and Duplicate become a
+//!   `.container` file in Stacks' review (decision 3), whose checks and
+//!   power review apply.
+//! - Otherwise (Docker, or no stacks), the engine makes it, with `create`.
+//!   Anything that gives it power over the machine is listed for a second
+//!   press first, and only goes ahead where the machine allows
+//!   `stack_powers`; Ghostship checks it all again.
+//! - Edit makes it again in its place and puts the old one back if the new
+//!   one fails; Recreate does the same from its own settings.
+
+use axum::response::Response;
+use ghostship_proto::create::{FEATURE_CREATE, WORD, more_power, quadlet_text, spec_problem};
+use ghostship_proto::stacks::Engine;
+use ghostship_proto::stacks::powers::{Limits, writes_stacks};
+use maud::{Markup, html};
+
+use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
+use crate::machines::{self, Machine, words};
+use crate::web::confirm::Confirmed;
+use crate::web::pages::admin_machines::owners_machine_for_co_admin;
+use crate::web::pages::common::{
+    ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, ADMIN_MACHINES_RECREATE, answer, redirect,
+};
+use crate::web::pages::container_form::{Fields, fields};
+use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::request::Context;
+use crate::web::ui::{Ui, hidden_field, page_titled};
+use crate::web::{Posted, now};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Add,
+    Duplicate,
+    Edit,
+}
+
+impl Mode {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "duplicate" => Mode::Duplicate,
+            "edit" => Mode::Edit,
+            _ => Mode::Add,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Mode::Add => "add",
+            Mode::Duplicate => "duplicate",
+            Mode::Edit => "edit",
+        }
+    }
+}
+
+/// How a machine makes containers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ways {
+    /// A `.container` file through Stacks.
+    pub quadlet: bool,
+    /// The engine, with `create`.
+    pub engine: bool,
+    pub podman: bool,
+}
+
+pub fn ways(machine: &Machine, engine: Engine) -> Ways {
+    let podman = engine == Engine::Podman;
+    Ways {
+        quadlet: podman && writes_stacks(&machine.allowed),
+        engine: machine.allowed.iter().any(|word| word == WORD)
+            && machine
+                .features
+                .iter()
+                .any(|feature| feature == FEATURE_CREATE),
+        podman,
+    }
+}
+
+/// [`ways`] with the engine the machine's stacks report says.
+pub async fn ways_for(context: &Context, machine: &Machine) -> Ways {
+    let lookup = machine.id.clone();
+    let engine = context
+        .state
+        .db
+        .read(move |db| crate::stacks::store::get(db, &lookup))
+        .await
+        .ok()
+        .flatten()
+        .map_or(Engine::Unknown, |stored| stored.engine);
+    ways(machine, engine)
+}
+
+fn new_address(machine: &str, mode: Mode, from: Option<&str>) -> String {
+    let mut address = [
+        ADMIN_MACHINES_CONTAINER_NEW,
+        "?id=",
+        &crate::web::form::percent_encode(machine),
+    ]
+    .concat();
+    if let Some(from) = from {
+        address.push_str("&mode=");
+        address.push_str(mode.key());
+        address.push_str("&from=");
+        address.push_str(&crate::web::form::percent_encode(from));
+    }
+    address
+}
+
+/// The machine's Add container link (its Containers tab).
+pub fn add_link(machine: &Machine, ways: Ways) -> Markup {
+    if !ways.quadlet && !ways.engine {
+        return html! {};
+    }
+    html! { p { a.button.button-secondary href=(new_address(&machine.id, Mode::Add, None)) { (words::FORM_ADD) } } }
+}
+
+/// Duplicate, Edit and Recreate on a container's Details tab. `quadlet`:
+/// its details say systemd runs it (Edit and Recreate are its file's, in
+/// Stacks; Ghostship refuses them too).
+pub fn buttons(
+    machine: &Machine,
+    container: &ghostship_proto::Container,
+    ways: Ways,
+    quadlet: bool,
+) -> Markup {
+    let engine_only = ways.engine && !container.protected;
+    html! {
+        @if (ways.quadlet || ways.engine) && !container.protected {
+            div.container-remake {
+                a.button.button-secondary href=(new_address(&machine.id, Mode::Duplicate, Some(&container.name))) { (words::FORM_DUPLICATE) }
+                @if engine_only && !quadlet {
+                    a.button.button-secondary href=(new_address(&machine.id, Mode::Edit, Some(&container.name))) { (words::FORM_EDIT) }
+                    form.inline-form method="post" action=(ADMIN_MACHINES_RECREATE) {
+                        (hidden_field("id", &machine.id))
+                        (hidden_field("container", &container.name))
+                        div.choice {
+                            input #recreate-pull type="checkbox" name="pull" value="yes";
+                            label for="recreate-pull" { (words::FORM_RECREATE_PULL) }
+                        }
+                        button.button.button-secondary type="submit" { (words::FORM_RECREATE) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(super) struct Loaded {
+    pub(super) machine: Machine,
+    ways: Ways,
+    bind_roots: Vec<String>,
+}
+
+#[allow(clippy::result_large_err)]
+pub(super) async fn load(
+    context: &Context,
+    who: &TwoStepAdminSession,
+    id: &str,
+) -> Result<Loaded, Response> {
+    if owners_machine_for_co_admin(context, who.account_id(), id)
+        .await
+        .unwrap_or(true)
+    {
+        return Err(redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat()));
+    }
+    let lookup = id.to_string();
+    let found = context
+        .state
+        .db
+        .read(move |db| {
+            let machine = machines::get(db, &lookup)?;
+            let stored = crate::stacks::store::get(db, &lookup)?;
+            Ok((machine, stored))
+        })
+        .await;
+    let Ok((Some(machine), stored)) = found else {
+        return Err(redirect(ADMIN_MACHINES));
+    };
+    let engine = stored
+        .as_ref()
+        .map_or(Engine::Unknown, |stored| stored.engine);
+    let bind_roots = stored.map(|stored| stored.bind_roots).unwrap_or_default();
+    Ok(Loaded {
+        ways: ways(&machine, engine),
+        machine,
+        bind_roots,
+    })
+}
+
+fn heading(mode: Mode, machine: &str) -> String {
+    let what = match mode {
+        Mode::Add => words::FORM_ADD,
+        Mode::Duplicate => words::FORM_DUPLICATE,
+        Mode::Edit => words::FORM_EDIT,
+    };
+    words::titled(what, machine)
+}
+
+fn form_page(
+    loaded: &Loaded,
+    mode: Mode,
+    from: Option<&str>,
+    form: &Fields,
+    said: Option<&str>,
+) -> Response {
+    let ui = Ui::current();
+    let title = heading(mode, &loaded.machine.name);
+    let to_stacks = loaded.ways.quadlet && mode != Mode::Edit;
+    let main = html! {
+        h1 { (title) }
+        @if let Some(said) = said { p.notice.notice-important role="alert" { (said) } }
+        @if to_stacks { p.hint { (words::FORM_QUADLET_SAYS) } }
+        @if mode == Mode::Edit { p.hint { (words::FORM_EDIT_SAYS) } }
+        @if form.env.lines().any(|line| !line.contains('=') && !line.trim().is_empty()) {
+            p.hint { (words::FORM_KEPT_SAYS) }
+        }
+        form method="post" action=(ADMIN_MACHINES_CONTAINER_NEW) {
+            (hidden_field("id", &loaded.machine.id))
+            (hidden_field("mode", mode.key()))
+            @if let Some(from) = from { (hidden_field("from", from)) }
+            (fields(form, loaded.ways.podman))
+            button.button type="submit" {
+                @if to_stacks { (words::FORM_TO_STACKS) } @else { (words::FORM_MAKE) }
+            }
+        }
+    };
+    page_titled(&ui, &title, false, main)
+}
+
+/// `GET /admin/machines/container/new`: the form, filled from `from` for
+/// Duplicate and Edit.
+pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
+    let id = context.query.get("id").unwrap_or("").to_string();
+    let mode = Mode::from_key(context.query.get("mode").unwrap_or(""));
+    let from = context
+        .query
+        .get("from")
+        .filter(|name| words::container_name_ok(name))
+        .map(str::to_string);
+    let loaded = match load(&context, &who, &id).await {
+        Ok(loaded) => loaded,
+        Err(response) => return response,
+    };
+    if !loaded.ways.quadlet && !loaded.ways.engine || (mode == Mode::Edit && !loaded.ways.engine) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            words::FORM_OFF,
+        );
+    }
+    let form = match (&from, mode) {
+        (Some(from), Mode::Duplicate | Mode::Edit) => {
+            let hub = machines::Hub::new(context.state.db.clone());
+            match hub.inspect(&id, from).await {
+                Ok(details) => {
+                    let mut form = Fields::from_details(&details);
+                    if mode == Mode::Duplicate {
+                        form.name = words::copy_name(from);
+                    }
+                    form
+                }
+                Err(why) => {
+                    return crate::web::pages::admin_stack_edit::problem_page(
+                        &heading(mode, &loaded.machine.name),
+                        &words::answer(&why).1,
+                    );
+                }
+            }
+        }
+        _ => Fields {
+            start: true,
+            ..Fields::default()
+        },
+    };
+    form_page(&loaded, mode, from.as_deref(), &form, None)
+}
+
+fn review(
+    loaded: &Loaded,
+    mode: Mode,
+    from: Option<&str>,
+    form: &Fields,
+    power: &[String],
+    allowed: bool,
+) -> Response {
+    let back = new_address(&loaded.machine.id, mode, from);
+    let asked = super::container_new_review::Asked {
+        machine: &loaded.machine.id,
+        mode: mode.key(),
+        from,
+        back: &back,
+    };
+    super::container_new_review::page(&asked, form, power, allowed)
+}
+
+pub(super) async fn log(
+    context: &Context,
+    who: &TwoStepAdminSession,
+    machine: &Machine,
+    what: String,
+) {
+    let (admin, from, at, name) = (who.as_admin(), context.from, now(), machine.name.clone());
+    let logged = context
+        .state
+        .db
+        .call(move |db| {
+            record_admin_change(
+                db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                words::LOG_SUBJECT,
+                Some((&name, &what)),
+                from,
+            )
+        })
+        .await;
+    if let Err(error) = logged {
+        crate::web::log_problem(&crate::auth::AuthError::Db(error));
+    }
+}
+
+/// `POST /admin/machines/container/new`: check, review power, then make it
+/// (or hand a `.container` file to Stacks).
+pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let Posted { context, answers } = posted;
+    let id = answer(&answers, "id").to_string();
+    let mode = Mode::from_key(answer(&answers, "mode"));
+    let from = Some(answer(&answers, "from"))
+        .filter(|name| words::container_name_ok(name))
+        .map(str::to_string);
+    let loaded = match load(&context, &who, &id).await {
+        Ok(loaded) => loaded,
+        Err(response) => return response,
+    };
+    let form = Fields::from_answers(&answers);
+    let spec = match form.spec() {
+        Ok(spec) => spec,
+        Err(said) => return form_page(&loaded, mode, from.as_deref(), &form, Some(said)),
+    };
+    if let Some(problem) = spec_problem(&spec) {
+        return form_page(&loaded, mode, from.as_deref(), &form, Some(&problem));
+    }
+    if loaded.ways.quadlet && mode != Mode::Edit {
+        let file = [spec.name.as_str(), ".container"].concat();
+        return crate::web::pages::admin_stack_edit::new_form_with(
+            &who,
+            &context,
+            id,
+            &file,
+            &quadlet_text(&spec),
+        )
+        .await;
+    }
+    if !loaded.ways.engine {
+        return form_page(&loaded, mode, from.as_deref(), &form, Some(words::FORM_OFF));
+    }
+    let limits = Limits::new(&loaded.machine.allowed, &loaded.bind_roots);
+    let power = more_power(&spec, &limits);
+    if !power.is_empty() && (answer(&answers, "sure") != "yes" || !limits.powers) {
+        return review(&loaded, mode, from.as_deref(), &form, &power, limits.powers);
+    }
+    let hub = machines::Hub::new(context.state.db.clone());
+    let name = spec.name.clone();
+    let came = hub
+        .create(&id, spec, from.clone(), mode == Mode::Edit, form.start)
+        .await;
+    log(
+        &context,
+        &who,
+        &loaded.machine,
+        words::outcome_log(&words::create_log(mode == Mode::Edit, &name), &came),
+    )
+    .await;
+    let (ok, said) = words::answer(&came);
+    let token = machines::keep_answer(ok, said);
+    redirect(
+        &[
+            tab_address(&id, Tab::Containers).as_str(),
+            "&answer=",
+            &token,
+        ]
+        .concat(),
+    )
+}
+
+#[cfg(test)]
+#[path = "../container_new_tests.rs"]
+mod tests;

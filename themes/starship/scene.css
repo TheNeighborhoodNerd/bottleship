@@ -1,0 +1,194 @@
+/* Starship scene: black glass with a curved frame, a menu of colour blocks
+   and pill buttons, in the manner of a starship's computer panel.
+   Decided by Claude, 2026-12-11, because the owner asked for a "Star Trek TNG computer
+   interface" theme (the idea comes from Pi-hole's LCARS theme, EUPL-1.2,
+   see THIRD-PARTY-NOTICES.md): the frame is drawn behind the page on the
+   scene layers, the menu, buttons and boxes take their shapes here, and the
+   words stay on black. No name, logo, badge, ship, sound or show font is used.
+
+   Layers: scene-1 the curved corner where the top bar meets the menu column,
+   scene-2 the top bar's pieces (black gaps between them), scene-3 the bottom
+   bar. The colours are `--scene-one` to `--scene-six` of the colour set.
+   Words on a colour block are always black (every set's blocks are checked
+   against black). The bars drift a few degrees of colour over a minute and a
+   half; "less motion" and the high-contrast switch take that away. Nothing
+   ever flashes, red alert included. */
+
+body {
+  --calm-side: 0px;
+  --bar-h: 4.25rem;
+  --lc-bar: 0.875rem;
+  --lc-foot: 1.125rem;
+  --lc-gap: 4px;
+  --lc-col: max(var(--calm-side), 4rem);
+}
+body.with-sidebar { --calm-side: var(--side-w); }
+body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: var(--rail-w); }
+@media (max-width: 48rem) {
+  body.with-sidebar, body.with-sidebar:is(.is-folded, .in-settings) { --calm-side: 0px; }
+}
+
+.scene { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--background); }
+.scene > i { position: absolute; display: block; }
+
+/* The corner: a block in the menu column whose outer corner is round, and a
+   fillet that curves into the top bar. */
+.scene .scene-1 {
+  inset-block-start: calc(var(--bar-h) - var(--lc-bar)); inset-inline-start: 0;
+  inline-size: var(--lc-col); block-size: 3.75rem;
+  background: var(--scene-one);
+  border-start-start-radius: 2.75rem;
+  animation: starship-drift 90s ease-in-out infinite alternate;
+}
+.scene .scene-1::after {
+  content: ""; position: absolute; inset-inline-start: 100%; inset-block-start: var(--lc-bar);
+  inline-size: 1.25rem; block-size: 1.25rem;
+  background: radial-gradient(circle at 100% 100%, transparent 1.25rem, var(--scene-one) calc(1.25rem + 0.5px));
+}
+[dir="rtl"] .scene .scene-1::after { transform: scaleX(-1); }
+/* Made-up code numbers on the frame. Empty alternative text keeps them from
+   being read out. */
+.scene .scene-1::before {
+  content: "47-2290"; content: "47-2290" / "";
+  position: absolute; inset-block-end: 0.4rem; inset-inline-end: 0.6rem;
+  font: 0.75rem/1 var(--font-display); letter-spacing: 0.08em; color: #000;
+}
+
+/* The top bar, in pieces with black gaps between them. */
+.scene .scene-2 {
+  inset-block-start: calc(var(--bar-h) - var(--lc-bar)); inset-inline: var(--lc-col) 0;
+  block-size: var(--lc-bar);
+  background: linear-gradient(to right,
+    var(--scene-one) 0 34%, transparent 34% calc(34% + var(--lc-gap)),
+    var(--scene-two) calc(34% + var(--lc-gap)) 62%, transparent 62% calc(62% + var(--lc-gap)),
+    var(--scene-three) calc(62% + var(--lc-gap)) 84%, transparent 84% calc(84% + var(--lc-gap)),
+    var(--scene-four) calc(84% + var(--lc-gap)) 100%);
+  border-radius: 0 999px 999px 0;
+  animation: starship-drift 90s ease-in-out infinite alternate;
+}
+[dir="rtl"] .scene .scene-2 { background-image: linear-gradient(to left,
+    var(--scene-one) 0 34%, transparent 34% calc(34% + var(--lc-gap)),
+    var(--scene-two) calc(34% + var(--lc-gap)) 62%, transparent 62% calc(62% + var(--lc-gap)),
+    var(--scene-three) calc(62% + var(--lc-gap)) 84%, transparent 84% calc(84% + var(--lc-gap)),
+    var(--scene-four) calc(84% + var(--lc-gap)) 100%); border-radius: 999px 0 0 999px; }
+
+/* The bottom bar, with a curve at the menu column's foot. */
+.scene .scene-3 {
+  inset-block-end: 0; inset-inline: 0; block-size: var(--lc-foot);
+  background: linear-gradient(to right,
+    var(--scene-three) 0 var(--lc-col), transparent var(--lc-col) calc(var(--lc-col) + var(--lc-gap)),
+    var(--scene-five) calc(var(--lc-col) + var(--lc-gap)) 70%, transparent 70% calc(70% + var(--lc-gap)),
+    var(--scene-two) calc(70% + var(--lc-gap)) 100%);
+  border-end-start-radius: 1.5rem;
+  animation: starship-drift 90s ease-in-out infinite alternate-reverse;
+}
+[dir="rtl"] .scene .scene-3 { background-image: linear-gradient(to left,
+    var(--scene-three) 0 var(--lc-col), transparent var(--lc-col) calc(var(--lc-col) + var(--lc-gap)),
+    var(--scene-five) calc(var(--lc-col) + var(--lc-gap)) 70%, transparent 70% calc(70% + var(--lc-gap)),
+    var(--scene-two) calc(70% + var(--lc-gap)) 100%); }
+
+@keyframes starship-drift { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(-9deg); } }
+
+/* ---- The page parts (kept plain for high contrast) ---- */
+body { background: var(--background); }
+@media not all and (prefers-contrast: more) {
+@media not all and (forced-colors: active) {
+  :root:not(.a11y-contrast) .page-body { padding-block-end: calc(var(--lc-foot) + 1rem); }
+  /* Pages with no menu keep their words clear of the corner. */
+  :root:not(.a11y-contrast) body:not(.with-sidebar) .page-body { padding-inline-start: var(--lc-col); }
+
+  /* The bar is black glass; its pieces are drawn behind it. */
+  :root:not(.a11y-contrast) .site-header {
+    padding-block-end: calc(var(--lc-bar) + 0.375rem);
+    background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; border: 0;
+    font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+
+  /* The menu: colour blocks, each its own colour, black words, set to the
+     inner edge. The page you are on is white with a black stripe, so it
+     doesn't rely on colour. */
+  :root:not(.a11y-contrast) .sidebar {
+    inset-block-end: calc(var(--lc-foot) + var(--lc-gap));
+    padding: calc(3.75rem + var(--lc-gap)) 0 var(--s2); gap: var(--lc-gap);
+    background: transparent; border: 0;
+  }
+  :root:not(.a11y-contrast) .sidebar ul { gap: var(--lc-gap); }
+  :root:not(.a11y-contrast) .sidebar :is(.side-items, .side-bottom) { border: 0; padding-block-start: 0 !important; }
+  :root:not(.a11y-contrast) .sidebar li { --lc: var(--scene-one); }
+  :root:not(.a11y-contrast) .sidebar li:nth-child(6n + 2) { --lc: var(--scene-two); }
+  :root:not(.a11y-contrast) .sidebar li:nth-child(6n + 3) { --lc: var(--scene-three); }
+  :root:not(.a11y-contrast) .sidebar li:nth-child(6n + 4) { --lc: var(--scene-four); }
+  :root:not(.a11y-contrast) .sidebar li:nth-child(6n + 5) { --lc: var(--scene-five); }
+  :root:not(.a11y-contrast) .sidebar li:nth-child(6n) { --lc: var(--scene-six); }
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button) {
+    justify-content: flex-end; border-radius: 0; color: #000; background: var(--lc, var(--scene-one));
+    font-family: var(--font-display); font-size: 1.0625rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em; text-align: end;
+  }
+  :root:not(.a11y-contrast) .sidebar a:not(.icon-button):hover { color: #000; background: var(--lc); filter: brightness(1.18); }
+  :root:not(.a11y-contrast) .sidebar a[aria-current] {
+    color: #000; background: #fff; box-shadow: inset calc(-0.5rem) 0 0 #000;
+  }
+  :root:not(.a11y-contrast) .sidebar a[aria-current]:hover { filter: none; background: #fff; }
+  [dir="rtl"] .sidebar a[aria-current] { box-shadow: inset 0.5rem 0 0 #000; }
+  :root:not(.a11y-contrast) .sidebar .count { color: var(--text); background: #000; }
+  body:is(.is-folded, .in-settings) .sidebar a:not(.icon-button) { justify-content: center; }
+
+  /* Pill buttons, words at the end like the panel's own. */
+  :root:not(.a11y-contrast) .button {
+    justify-content: flex-end; padding-inline-start: 2rem; min-inline-size: 5rem;
+    font-family: var(--font-display); font-size: 1.0625rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em; border-radius: 999px;
+  }
+
+  /* Titles. */
+  :root:not(.a11y-contrast) :is(h1, h2, h3) {
+    font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  :root:not(.a11y-contrast) h1 { color: var(--scene-one); }
+  :root:not(.a11y-contrast) h2 { color: var(--scene-two); }
+  :root:not(.a11y-contrast) h3 { color: var(--scene-three); }
+
+  /* Boxes: black glass with a thick coloured edge on the near side and a
+     round far corner, like the panel's own sections. */
+  :root:not(.a11y-contrast) :is(main > form:not(:has(> .button:only-child)), main > dl, .admin-group, .table-wrap, .tile, .home-tile, .problem-list, details.add-tile, details.faq, .sessions li, .card, .empty-state, .settings-menu, .notice) {
+    background: var(--surface);
+    border: 0; border-inline-start: 0.625rem solid var(--scene-three);
+    border-start-end-radius: 1.5rem; border-end-end-radius: 1.5rem;
+  }
+  :root:not(.a11y-contrast) :is(.tile, .home-tile):nth-child(3n + 1) { border-inline-start-color: var(--scene-one); }
+  :root:not(.a11y-contrast) :is(.tile, .home-tile):nth-child(3n + 2) { border-inline-start-color: var(--scene-two); }
+  :root:not(.a11y-contrast) .notice { border-inline-start-color: var(--important); }
+  :root:not(.a11y-contrast) .notice-done { border-inline-start-color: var(--done); }
+  :root:not(.a11y-contrast) .problem-list { border-inline-start-color: var(--problem); }
+
+  /* A wrong password: the panel's refusal on top, with the real message
+     still there underneath. */
+  :root:not(.a11y-contrast) main:has(form[action="/login"]) :is(.problem-list, .notice:not(.notice-done))::before {
+    content: "Access denied"; content: "Access denied" / "";
+    display: block; margin-block-end: 0.25rem;
+    font: 700 1.25rem/1.2 var(--font-display); text-transform: uppercase; letter-spacing: 0.08em; color: var(--problem);
+  }
+
+  /* Tables: a header in the first colour, thin black rules between rows. */
+  :root:not(.a11y-contrast) thead th { color: #000; background: var(--scene-two); font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em; }
+  :root:not(.a11y-contrast) td { border-block-end: 2px solid #000; }
+
+  /* Forms: a pill field with a coloured rim. */
+  :root:not(.a11y-contrast) :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"]), select, textarea) {
+    background: #000; border: 2px solid var(--scene-four); border-radius: 1rem;
+  }
+}
+}
+
+/* ---- Phones: the corner shrinks, the menu is the drawer's. ---- */
+@media (max-width: 48rem) {
+  body { --lc-col: 3rem; }
+  .scene .scene-1 { border-start-start-radius: 1.75rem; }
+  .scene .scene-1::before { display: none; }
+}
+
+/* Settings parts stay framed cards in this look (#524 task 5): the lighter
+   heading-over-a-line style would leave the frame's art with no padding. */
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) { padding: var(--s5); }
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) > h2 { padding-block-end: 0; border-block-end: 0; }

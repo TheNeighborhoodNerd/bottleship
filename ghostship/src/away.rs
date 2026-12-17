@@ -942,6 +942,8 @@ mod tests {
     #[test]
     fn a_crash_loop_is_one_problem() {
         let c = |state: &str| ghostship_proto::Container {
+            protected: false,
+            labels: Vec::new(),
             name: "sonarr".into(),
             image: "x".into(),
             state: state.into(),

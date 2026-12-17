@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "key": "llamacpp",
+  "name": "llama.cpp",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "health": {
+    "path": "/health"
+  },
+  "find": {
+    "images": [
+      "ghcr.io/ggml-org/llama.cpp"
+    ],
+    "port": 8080,
+    "key_hint": "The server's API key, if it was started with one"
+  },
+  "reads": [
+    {
+      "path": "/v1/models",
+      "rows": "data",
+      "limit": 1,
+      "lines": [
+        {
+          "require": [
+            "{id}"
+          ],
+          "main": [
+            "model"
+          ],
+          "detail": [
+            "model_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/slots",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "slots"
+          ],
+          "detail": [
+            "slots_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/slots",
+      "rows": "",
+      "only": [
+        "{is_processing|true}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "busy"
+          ],
+          "detail": [
+            "busy_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "model": "{id}",
+    "model_label": "Model loaded",
+    "slots": "{count|count}",
+    "slots_label": "Slots",
+    "busy": "{count|count}",
+    "busy_label": "Slots working"
+  },
+  "actions": []
+}

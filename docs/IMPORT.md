@@ -1,28 +1,55 @@
-# Moving from Homepage, Homarr or Organizr
+# Moving from another app
 
-If your apps are already listed in another dashboard, Bottleship can read that list so you
-don't type every app again. Go to **Settings → Dashboards → Import from Homepage, Homarr or
-Organizr**, choose the file, and press **Read the file**.
+Everything comes over on one page: **Settings → Server → Import**.
 
-Uptime checks from Uptime Kuma come in on the Status page instead: see
-[Moving from Uptime Kuma](UPTIME.md#moving-from-uptime-kuma).
+| What | From |
+|---|---|
+| Apps, tabs and whole boards | Organizr, Homepage, Homarr |
+| [Users](#people) | Jellyfin, Plex |
+| [Status checks](UPTIME.md#moving-from-uptime-kuma) | Uptime Kuma |
+| [Stacks](#stacks-from-portainer) | Portainer |
+| [Container alerts](#container-alerts-from-dozzle) | Dozzle |
+| [Device names](#device-names-from-scanopy) | Scanopy |
+
+In every case you first see what was found, and nothing is saved until you say so. The file
+you upload is never kept.
+
+## Apps and tabs
+
+If your apps are already listed in another app, Bottleship can read that list so you
+don't type every app again. On the Import page, choose the file and press **Read the file**.
 
 You then see a table of every app the file lists, with its group, link and icon. Each app
 that can be added has its box in the **Add** column ticked; untick the ones you don't want, or
-use **Tick all** and **Untick all** (no JavaScript needed). Pick a dashboard to add them to
-(or a new one), and press **Add ticked apps** (above and below the table; pressing Enter in
-the list does the same). Each group becomes a heading on the dashboard, with its apps under it
-as app tiles.
+use **Tick all** and **Untick all** (no JavaScript needed). Choose where they go under **Add
+them to**, and press **Add ticked apps** (above and below the table; pressing Enter in the
+list does the same):
+
+- **The menu** (where Organizr's tabs start: Organizr's tabs are a menu, not a dashboard).
+  Each app becomes a link in the menu, in the file's order, and keeps who may see it. The
+  menu has no headings, so groups only set the order. Arrange or rename the links afterwards
+  under **Settings → Pages → Menu**. The menu holds at most 50 links.
+- **A dashboard** (where Homepage's and Homarr's apps start), new or one you have. Each group
+  becomes a heading on the dashboard, with its apps under it as app tiles.
 
 **Icons.** Bottleship looks for each app's icon in the icon library it already uses (selfh.st),
 using the icon name in the file with its `.png` or `.svg` ending taken off, or else the app's
-name. Each one found is shown in the **Icon** column, with a box ticked beside it: untick it to
-leave that app without an icon. Apps with no match, and icons of other kinds in the file (such as
-`mdi-…` ones), show their name from the file and get no icon; give them one afterwards in the
-app's settings, by search, by upload or from a web address. This needs **downloading app icons**
-switched on in General; if it is off the table says so and no icon is looked for. Nothing is
-fetched from addresses in the file: only icons from the library, by name, which are then kept in
-Bottleship.
+name. For an app the library has no icon for, an `mdi-…` name in the file (Homepage's simple
+symbols, with or without a colour such as `mdi-home-#ff8800`) gives the same symbol on a coloured
+square; those are built into Bottleship, so nothing is downloaded. Otherwise it asks the app itself for
+its own icon (its favicon): it reads the app's home page for the icon the page names, or else tries `/favicon.ico`.
+Only that app's own address is asked, never another site, so apps on your home network work too.
+A PNG, WebP, JPEG, or an `.ico` file that holds PNG pictures is kept. An SVG is drawn once as a PNG
+and only that PNG is kept, because an SVG can carry scripts; one that only wraps another picture,
+or is very heavy to draw, is not taken. A GIF or an old bitmap `.ico` isn't either. Each icon found
+is shown in the **Icon** column (a favicon says "the app's own icon"), with a box ticked beside it: untick it to leave that app without an icon. Apps
+with no match, and icons of other kinds in the file (such as `si-…` ones), show their name from
+the file and get no icon; give them one afterwards in the app's settings, by search, by upload,
+from a web address, or with **Icon of an app or site** (type the app's address, and Bottleship finds
+its icon again, which is also the way to try again for an app that was off during the import).
+All of this except the built-in symbols needs **downloading app icons** switched on in General; if
+it is off the table says so and nothing else is looked for. What is found is kept in
+Bottleship, so no address is needed again.
 
 **Nothing is saved until you press that button**, and the file itself is never kept. The list
 waits for 30 minutes; after that, upload the file again. Pressing it with something ticked uses
@@ -88,8 +115,8 @@ doesn't have yet, which the page names.
 
 **Accounts, keys and passwords are not read.** Homarr's file holds them, so treat it like a password:
 Bottleship reads only its tables of boards, apps, integrations and search engines, in memory, and
-keeps no copy. App connections come
-without their keys. Type each in under **Settings → App connections**; until then their items stay
+keeps no copy. Apps come
+without their keys. Type each in under **Settings → Apps**; until then their items stay
 empty. The weather's and the air quality's place is kept rounded to about 10 km.
 
 Only admins see an imported board until you open it to others. Frames are off on it until you switch
@@ -106,8 +133,9 @@ apps, connections and search engines that are already there.
   link with the password or key replaced by "…". Add it by hand if the link is meant to be
   shared.
 - **Who may see each Organizr tab is kept.** A tab for Co-Admins and above (Organizr's
-  default) becomes a tile only admins see; Super Users, Power Users and users keep their
-  rank; a guest tab is seen by whoever may see the dashboard. The table's **Who sees it**
+  default) becomes a link or tile only admins see; Super Users, Power Users and users keep
+  their rank; a guest tab is seen by whoever may see the dashboard or, in the menu, by anyone
+  signed in (visitors see no menu). The table's **Who sees it**
   column shows this before anything is added.
 - **Apps with no group come first**, above the first heading, so none lands under another
   group's heading.
@@ -118,7 +146,50 @@ apps, connections and search engines that are already there.
   doesn't accept for a tile or never connects to (see above), or a Homepage variable
   (`{{HOMEPAGE_VAR_…}}`).
 - **Icons are matched by name only.** An icon the library doesn't have under that name, an
-  `mdi-…` or `si-…` icon, or a full address, is not brought over: the table shows what the file
+  `si-…` icon, or a full address, is not brought over: the table shows what the file
   said, and you can add the icon to that app afterwards.
 - Organizr's full backup can't be read: it holds every password and key, so use the file above
   instead.
+
+## People
+
+Organizr's users usually sign in with Jellyfin or Plex. Connect Jellyfin or Plex under
+**Settings → Sign-in options** and press its **Import users** button. Once connected, the same button is also on
+the Import page and on **Settings → Users**. Everyone there gets an account. No passwords
+are copied. See [Jellyfin](JELLYFIN.md) and [Plex](PLEX.md).
+
+## Stacks from Portainer
+
+Upload Portainer's backup (in Portainer: **Settings → General → Back up Portainer**, without a
+password) or one stack's compose file. The backup holds every stack made in Portainer itself, with
+its variables. Stacks from Git, and ones made outside Portainer, aren't in it.
+
+Give each stack a name and a host and open it in the stack editor. Where the host runs Docker it
+stays a compose stack; where it runs Podman it is converted to quadlets. The editor's own review
+and checks follow, so nothing is written or started by the import itself. Stop the stack in
+Portainer before you start it here: two copies can't use the same ports.
+
+It needs an admin signed in with two-factor and a host that lets Bottleship read and write stacks
+(see [Ghostship](GHOSTSHIP.md)). Of the backup only the compose files and their variables are read;
+Portainer's users, registries, keys and database are passed over.
+
+## Container alerts from Dozzle
+
+Upload `notifications.yml` from Dozzle's data folder. Dozzle writes its conditions in a small
+language; Bottleship has choices. The shapes Dozzle's own examples use come over: a container's
+name, image or label; a log line's level, text or stream; processor and memory limits; and what
+happens to a container. Anything else is listed as left out, so you can make it by hand. Waits are
+rounded up to the next one Bottleship offers. An alert paused in Dozzle starts paused.
+
+Where Dozzle sent its alerts isn't brought over: choose that under **Settings → Alerts**.
+
+## Device names from Scanopy
+
+While signed in to Scanopy, open its address followed by `/api/v1/hosts?limit=0`, save the page and
+upload it. Each named host is matched to a device on Network by its hardware address, or by its IP
+address if Scanopy never saw one. A name you gave a device in Bottleship always stays.
+
+## What isn't brought over
+
+Passwords, API keys, and the other app's own settings, theme and homepage items. Set those up
+again in Bottleship.

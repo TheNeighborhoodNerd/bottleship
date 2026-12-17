@@ -53,6 +53,24 @@ Usage:
                                     Admin yet and print it, for when the one in the
                                     log is lost. For example:
                                     podman exec bottleship bottleship setup-code
+  bottleship caddy-connect <domain> [--front-proxy]
+                                    Choose Bottleship's web address and send it to
+                                    Caddy, as the Proxy page does. --front-proxy
+                                    says a proxy stands before Caddy on purpose.
+                                    Going online is left to the Proxy page.
+  bottleship machine-add <name>           Add a machine and print the code that pairs
+                                    its Ghostship.
+  bottleship has-admin                    Say whether an Admin with two-factor exists.
+  bottleship caddy-edit connect --folder <folder> [--cloudflare \"<ranges>\"]
+  bottleship caddy-edit remove-site <address>
+  bottleship caddy-edit who-has <address>
+  bottleship caddy-edit in-ranges \"<ranges>\" <address>
+                                    For the setup script: read a Caddyfile (on
+                                    standard input) and print it changed, or say
+                                    where it sends an address, or whether an
+                                    address is in some ranges. Saves nothing.
+  bottleship setup-script                 Print the script that sets up Bottleship,
+                                    Caddy and Ghostship on this machine.
   bottleship healthcheck                  Ask the Bottleship running beside it whether it is
                                     well (for Docker's health check). Prints ok.
   bottleship version                      Show which version of Bottleship this is.
@@ -83,8 +101,9 @@ Settings (environment variables):
   Connecting to Caddy (see the Proxy page inside Bottleship):
   BOTTLESHIP_CADDY_DIR      Folder Bottleship writes its Caddy file into. Mount it at the
                       same path for Caddy. Default: /etc/caddy/bottleship
-  BOTTLESHIP_CADDYFILE      Your Caddyfile, which Bottleship only reads.
-                      Default: /etc/caddy/Caddyfile
+  BOTTLESHIP_CADDYFILE      Your Caddyfile. Default: /etc/caddy/Caddyfile
+  BOTTLESHIP_CADDYFILE_EDIT Whether Bottleship may change your Caddyfile when its Admin asks,
+                      if the file lets it. Set to off to only read it. Default: on
   BOTTLESHIP_CADDY_ADMIN    Caddy's admin address. Default: http://localhost:2019
                       For a socket file: unix:/run/caddy/admin.sock
   BOTTLESHIP_CADDY_UPSTREAM Where Caddy reaches Bottleship. Default: localhost:<port>
@@ -107,6 +126,15 @@ async fn main() -> ExitCode {
         ["offline"] => offline().await,
         ["setup-code"] => setup_code().await,
         ["restore", file] => restore(file).await,
+        ["caddy-edit", what @ ..] => return caddy_edit(what),
+        ["caddy-connect", domain] => caddy_connect(domain, false).await,
+        ["caddy-connect", domain, "--front-proxy"] => caddy_connect(domain, true).await,
+        ["machine-add", name] => machine_add(name).await,
+        ["setup-script"] => {
+            print!("{}", include_str!("../scripts/bottleship-setup.sh"));
+            Ok(())
+        }
+        ["has-admin"] => has_admin().await,
         ["healthcheck"] => healthcheck().await,
         ["version" | "--version" | "-V"] => {
             println!("bottleship {}", bottleship::VERSION);
@@ -236,13 +264,7 @@ fn put_restore_in_place(
     Ok(applied.map(|(website_files, _)| website_files))
 }
 
-/// Runs Bottleship until it is told to stop (`false`) or to start again for a
-/// restore (`true`).
-async fn run(
-    config: &Config,
-    db: bottleship::db::Db,
-    auth: Auth,
-) -> Result<bool, Box<dyn std::error::Error>> {
+fn protect_own_ports(config: &Config) {
     // Widgets and checks may never ask Bottleship's own port or Caddy's admin port
     // on this machine (any of its addresses), nor Caddy's admin where it
     // answers as another container (#130).
@@ -252,6 +274,16 @@ async fn run(
         bottleship::fetch::protect_caddy_admin(host, *port);
     }
     bottleship::fetch::protect_ports(&protected);
+}
+
+/// Runs Bottleship until it is told to stop (`false`) or to start again for a
+/// restore (`true`).
+async fn run(
+    config: &Config,
+    db: bottleship::db::Db,
+    auth: Auth,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    protect_own_ports(config);
     bottleship::fetch::know_home_networks(&config.home_networks);
     // #412: never silent. A line at every start, and the activity log when
     // it changed since the last start.
@@ -352,6 +384,13 @@ async fn run(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| bottleship::visits::country::DEFAULT_PATH.into());
     let visits = bottleship::visits::Visits::new().with_countries(&countries);
+    // Visit counts follow their switch (off on a new install).
+    visits.set_on(bottleship::features::Features::load(&db).await?.visits);
+    // Members who said Yes to being counted (the others are not counted).
+    visits.load_counted(
+        db.read(|db| bottleship::privacy::said_yes(db, bottleship::privacy::Feature::Visits))
+            .await?,
+    );
     let caddy = bottleship::caddy::Caddy::new(db.clone(), config.caddy.clone());
     // One events hub: delivered from here, listened to through the state.
     let events = bottleship::events::Events::new(db.clone());
@@ -365,6 +404,9 @@ async fn run(
             auth.clone(),
         )),
         tokio::spawn(bottleship::updates::keep_checking(updates.clone())),
+        tokio::spawn(bottleship::icons::Icons::new(db.clone()).look_at_all()),
+        // Job 8: each person who has something new to read is told once.
+        tokio::spawn(bottleship::privacy::keep_telling(db.clone())),
         tokio::spawn(bottleship::announcements::keep_tidy(db.clone())),
         // #461: the Home backdrops, fetched once a day.
         tokio::spawn(bottleship::home::backdrops::keep_fresh(
@@ -382,6 +424,7 @@ async fn run(
         tokio::spawn(bottleship::backup::keep_backing_up(backups.clone())),
         tokio::spawn(bottleship::caddy::edge::keep_writing(caddy.clone())),
         tokio::spawn(bottleship::caddy::self_test::keep_testing(caddy.clone())),
+        tokio::spawn(bottleship::caddy::found::keep_adding(caddy.clone())),
         tokio::spawn(bottleship::events::keep_delivering(events.clone())),
         tokio::spawn(bottleship::alerts::checks::keep_checking(
             db.clone(),
@@ -397,6 +440,12 @@ async fn run(
         // Step 49b: widgets' numbers' daily summaries and tidying.
         tokio::spawn(bottleship::history::keep_tidy(db.clone())),
         tokio::spawn(bottleship::machines::watch_offline(db.clone())),
+        // Containers C2: queued updates run in each machine's window.
+        tokio::spawn(bottleship::machines::update_window::keep_running(
+            db.clone(),
+        )),
+        // Containers C4: the two scheduled jobs, in each update window.
+        tokio::spawn(bottleship::stacks::jobs::keep_running(db.clone())),
         tokio::spawn(bottleship::api::keep_sending(
             events.clone(),
             db.clone(),
@@ -424,6 +473,7 @@ async fn run(
             .library_url
             .as_deref()
             .map(bottleship::library::Library::new),
+        pictures: Default::default(),
         db,
         auth,
         home_networks: config.home_networks.clone().into(),
@@ -435,6 +485,13 @@ async fn run(
         state.db.clone(),
         state.auth.git_sealer(),
         state.mail.clone(),
+    ));
+    // #518: reports and answers by email, queued with the report itself.
+    let report_mail = tokio::spawn(bottleship::web::pages::reports::keep_sending(state.clone()));
+    let report_forge = tokio::spawn(bottleship::web::pages::reports::keep_forge(state.clone()));
+    // Containers C4: stacks deployed from Git, checked on their schedule.
+    let stack_git = tokio::spawn(bottleship::web::pages::admin_stack_git::keep_checking(
+        state.clone(),
     ));
     // #315: accounts whose time is up are locked, and warned beforehand.
     let watching = tokio::spawn(bottleship::auth::keep_watching(
@@ -462,9 +519,17 @@ async fn run(
         task.abort();
     }
     alerting.abort();
+    report_mail.abort();
+    report_forge.abort();
+    stack_git.abort();
     watching.abort();
     cloudflare.abort();
-    if let Err(error) = counted.0.flush(&counted.1, bottleship::web::now()).await {
+    // The counts so far, and today's unique visitor number marked partial.
+    if let Err(error) = counted
+        .0
+        .close_day_early(&counted.1, bottleship::web::now())
+        .await
+    {
         eprintln!("Bottleship could not save its visitor counts: {error}");
     }
     if let Err(error) = caddy.write_edge_notes().await {
@@ -664,6 +729,201 @@ async fn healthcheck() -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok(Ok((status, _))) => Err(format!("Bottleship answered {status}, not ok.").into()),
     }
+}
+
+/// `bottleship caddy-edit ...` (#513): a Caddyfile on standard input, changed
+/// on standard output. Opens nothing and saves nothing.
+fn caddy_edit(what: &[&str]) -> ExitCode {
+    use bottleship::caddy::layout::connect::{connect, remove_site};
+    const REFUSED: u8 = 3;
+    // Needs no Caddyfile.
+    if let ["in-ranges", ranges, address] = what {
+        let inside = address.parse().is_ok_and(|address| {
+            ranges
+                .split_whitespace()
+                .filter_map(|range| bottleship::net::Network::parse(range).ok())
+                .any(|range| range.contains(address))
+        });
+        return ExitCode::from(u8::from(!inside));
+    }
+    let text = match std::io::read_to_string(std::io::stdin()) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("Could not read the Caddyfile: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let changed = match what {
+        ["connect", "--folder", folder, rest @ ..] => {
+            let ranges = match rest {
+                [] => Ok(Vec::new()),
+                ["--cloudflare", ranges] => ranges
+                    .split_whitespace()
+                    .map(bottleship::net::Network::parse)
+                    .collect(),
+                _ => return not_understood(),
+            };
+            let ranges = match ranges {
+                Ok(ranges) => ranges,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::from(2);
+                }
+            };
+            // It goes into the file as one word.
+            let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte);
+            if !folder.starts_with('/') || !folder.bytes().all(plain) {
+                eprintln!("The folder must start with / and have only plain letters in it.");
+                return ExitCode::from(2);
+            }
+            connect(&text, std::path::Path::new(folder), &ranges).map_err(|why| why.to_string())
+        }
+        ["remove-site", address] => match remove_site(&text, &address.to_ascii_lowercase()) {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => Ok(text),
+            Err(_) => Err(format!(
+                "{address} couldn't be taken out of the Caddyfile safely. Take it out by hand."
+            )),
+        },
+        ["who-has", address] => {
+            let read = bottleship::caddy::caddyfile::read(&text);
+            return match read.site_at(&address.to_ascii_lowercase()) {
+                Some(site) => {
+                    println!("{}", site.sends_to.join(" "));
+                    ExitCode::SUCCESS
+                }
+                None => ExitCode::FAILURE,
+            };
+        }
+        _ => return not_understood(),
+    };
+    match changed {
+        Ok(text) => {
+            use std::io::Write as _;
+            match std::io::stdout().write_all(text.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            }
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::from(REFUSED)
+        }
+    }
+}
+
+fn not_understood() -> ExitCode {
+    eprint!("Bottleship did not understand that command.\n\n{HELP}");
+    ExitCode::from(2)
+}
+
+/// `bottleship caddy-connect <domain>` (#513): what the Proxy page's domain
+/// box and "Send to Caddy" do.
+async fn caddy_connect(domain: &str, front_proxy: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use bottleship::caddy::{DomainRefused, SendOutcome};
+    let config = Config::from_env()?;
+    let (db, _) = open(&config).await?;
+    protect_own_ports(&config);
+    let caddy = bottleship::caddy::Caddy::new(db.clone(), config.caddy.clone());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let outcome = caddy
+        .connect_from_server_shell(domain, front_proxy, bottleship::web::now())
+        .await;
+    db.close().await;
+    let why = match outcome? {
+        Ok(SendOutcome::Sent) => {
+            println!("Caddy now sends {domain} to Bottleship.");
+            return Ok(());
+        }
+        Err(DomainRefused::NotAName(_) | DomainRefused::HomeName) => {
+            format!("{domain} isn't a web address of your own, like home.example.com.")
+        }
+        Err(DomainRefused::WebsiteHasIt) => {
+            format!("a subdomain in Bottleship already has {domain}.")
+        }
+        Err(DomainRefused::WhileOnline) => {
+            "it is online. Use the Proxy page, or run bottleship offline first.".to_string()
+        }
+        Ok(SendOutcome::CaddyfileUnreadable(why)) => {
+            format!(
+                "it couldn't read {}: {why}",
+                config.caddy.caddyfile.display()
+            )
+        }
+        Ok(SendOutcome::NoImportLine) => format!(
+            "{} doesn't have the line: import {}",
+            config.caddy.caddyfile.display(),
+            config.caddy.import_pattern()
+        ),
+        Ok(SendOutcome::AddressTaken(site)) => {
+            format!("the Caddyfile already has a site there ({site}). Take it out first.")
+        }
+        Ok(SendOutcome::CouldNotWrite(why)) => {
+            format!(
+                "it couldn't write in {}: {why}",
+                config.caddy.folder.display()
+            )
+        }
+        Ok(SendOutcome::Caddy(why)) => format!("Caddy didn't take it: {why}"),
+        Ok(SendOutcome::CaddyAndPutBack(why, left)) => format!(
+            "Caddy didn't take it: {why}. The new file in {} couldn't be taken back either: {left}",
+            config.caddy.folder.display()
+        ),
+        Ok(SendOutcome::UpstreamProtected(app)) => {
+            format!("the app {app} points at Caddy's own control address.")
+        }
+        Ok(SendOutcome::NoDomain | SendOutcome::WrittenRestartNeeded) => {
+            "nothing was sent.".to_string()
+        }
+    };
+    Err(why.into())
+}
+
+/// `bottleship machine-add <name>` (#513): prints only the pairing code.
+async fn machine_add(name: &str) -> Result<(), Box<dyn std::error::Error>> {
+    use bottleship::machines::AddRefused;
+    let config = Config::from_env()?;
+    let (db, _) = open(&config).await?;
+    let wanted = name.to_string();
+    let made = db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let made = bottleship::machines::add_from_server_shell(
+                &transaction,
+                &wanted,
+                bottleship::web::now(),
+            )?;
+            transaction.commit()?;
+            Ok(made)
+        })
+        .await;
+    db.close().await;
+    match made? {
+        Ok(code) => {
+            println!("{}", code.shown());
+            Ok(())
+        }
+        Err(AddRefused::NameMissing) => Err("the host needs a name.".into()),
+        Err(AddRefused::NameTooLong) => Err("that name is longer than 60 letters.".into()),
+        Err(AddRefused::TooMany) => Err("there are too many hosts already.".into()),
+    }
+}
+
+/// `bottleship has-admin` (#513): fails until an Admin with two-factor exists.
+async fn has_admin() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let (db, auth) = open(&config).await?;
+    let has = auth.has_admin_with_two_factor().await;
+    db.close().await;
+    if has? {
+        println!("There is an Admin with two-factor.");
+        return Ok(());
+    }
+    println!("There is no Admin with two-factor yet.");
+    std::process::exit(1)
 }
 
 /// `bottleship offline`: back to home-network mode, from the server itself.

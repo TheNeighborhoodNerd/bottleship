@@ -70,6 +70,15 @@ pub(crate) fn light(ui: &Ui, up: Option<bool>) -> Markup {
     html! { span.status-light.(class) { (ui.t(words)) } }
 }
 
+/// A check's light, or "Maintenance" while one of its maintenance times is on.
+pub(crate) fn monitor_light(ui: &Ui, monitor: &Monitor) -> Markup {
+    if monitor.maintenance {
+        html! { span.status-light.status-maintenance { (ui.t(Text::UptimeMaintenance)) } }
+    } else {
+        light(ui, monitor.up)
+    }
+}
+
 /// The 90-day strip: each day a box, its share said for screen readers.
 pub(crate) fn strip(ui: &Ui, days: &[Option<f64>]) -> Markup {
     html! {
@@ -91,7 +100,7 @@ pub(crate) fn strip(ui: &Ui, days: &[Option<f64>]) -> Markup {
 /// its light in words, its 30-day uptime and its 90-day strip. Never its
 /// address, timings or errors. `heading` is the heading level (2 or 3).
 pub(crate) fn status_row(ui: &Ui, monitor: &Monitor, heading: u8) -> Markup {
-    let title = html! { (light(ui, monitor.up)) (' ') (monitor.name) };
+    let title = html! { (monitor_light(ui, monitor)) (' ') (monitor.name) };
     html! {
         section.uptime-monitor {
             @if heading == 2 { h2 { (title) } } @else { h3 { (title) } }
@@ -256,7 +265,7 @@ async fn draw(
                                     @let link = check_link(&monitor.address);
                                     tr {
                                         th scope="row" {
-                                            (light(&ui, monitor.up)) (' ')
+                                            (monitor_light(&ui, monitor)) (' ')
                                             a href=(link) { bdi { (monitor.name) } }
                                             br;
                                             small { code { (monitor.address) } }
@@ -289,7 +298,7 @@ async fn draw(
 /// (#74): an address, a port and a name, each checked; anything else is left
 /// empty. Saving checks everything again.
 #[derive(Default)]
-struct CheckPrefill {
+pub(crate) struct CheckPrefill {
     name: String,
     host: String,
     port: String,
@@ -345,6 +354,25 @@ fn port_check_form(ui: &Ui, prefill: &CheckPrefill, kind: &str) -> Markup {
                         label.label for="check-lookup" { (ui.t(Text::PortCheckLookupLabel)) }
                         p.hint #check-lookup-hint { (ui.t(Text::PortCheckLookupHint)) }
                         input.text-input type="text" #check-lookup name="lookup" required maxlength="253" aria-describedby="check-lookup-hint";
+                    }
+                    div.field {
+                        label.label for="check-record" { (ui.t(Text::PortCheckRecordLabel)) }
+                        select.text-input #check-record name="record" {
+                            @for (record, words) in [
+                                (uptime::probes::Record::A, Text::PortCheckRecordA),
+                                (uptime::probes::Record::Aaaa, Text::PortCheckRecordAaaa),
+                                (uptime::probes::Record::Cname, Text::PortCheckRecordCname),
+                                (uptime::probes::Record::Mx, Text::PortCheckRecordMx),
+                                (uptime::probes::Record::Txt, Text::PortCheckRecordTxt),
+                            ] {
+                                option value=(record.key()) { (ui.t(words)) }
+                            }
+                        }
+                    }
+                    div.field {
+                        label.label for="check-wanted" { (ui.t(Text::PortCheckWantedLabel)) }
+                        p.hint #check-wanted-hint { (ui.t(Text::PortCheckWantedHint)) }
+                        input.text-input type="text" #check-wanted name="wanted" maxlength=(uptime::probes::MOST_WANTED_CHARS) aria-describedby="check-wanted-hint";
                     }
                     }
                     (submit_button(ui, Text::PortCheckAddButton))
@@ -505,10 +533,12 @@ fn waiting(check: &uptime::probes::PortCheck) -> Monitor {
         since: None,
         last_ms: None,
         skip: false,
+        maintenance: false,
         on_status: false,
         pending: false,
         day_counts: (0, 0),
         month_counts: (0, 0),
+        quarter_counts: (0, 0),
         average_ms: None,
         days: Vec::new(),
     }
@@ -635,7 +665,7 @@ fn filter_bar(ui: &Ui, filter: &Filter) -> Markup {
 }
 
 /// One check's own settings page.
-fn check_link(address: &str) -> String {
+pub(crate) fn check_link(address: &str) -> String {
     [
         ADMIN_UPTIME_CHECK,
         "?address=",
@@ -681,10 +711,14 @@ pub async fn check_page(_who: AdminSession, context: Context) -> Response {
                 .into_iter()
                 .find(|check| check.probe.address() == wanted)
                 .map(|check| check.id);
-            Ok::<_, rusqlite::Error>(Some((monitor, chosen, usual, timing, port_check)))
+            let web_id = match crate::web::pages::uptime_actions::owner(db, &wanted)? {
+                crate::web::pages::uptime_actions::Own::Web(id) => Some(id),
+                _ => None,
+            };
+            Ok::<_, rusqlite::Error>(Some((monitor, chosen, usual, timing, port_check, web_id)))
         })
         .await;
-    let (monitor, chosen, usual, timing, port_check) = match found {
+    let (monitor, chosen, usual, timing, port_check, web_id) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(None) => return crate::web::pages::not_found::missing(&context).await,
         Ok(Some(found)) => found,
@@ -694,16 +728,23 @@ pub async fn check_page(_who: AdminSession, context: Context) -> Response {
         Some("health-refused") => Some((NoticeKind::Important, Text::UptimeHealthRefusedNotice)),
         Some("timing-refused") => Some((NoticeKind::Important, Text::UptimeTimingRefusedNotice)),
         Some("name-refused") => Some((NoticeKind::Important, Text::UptimeNameRefusedNotice)),
+        Some("address-changed") => Some((NoticeKind::Done, Text::WebCheckEditedNotice)),
+        Some("address-bad") => Some((NoticeKind::Important, Text::WebCheckBadAddress)),
+        Some("address-blocked") => Some((NoticeKind::Important, Text::WebCheckNotAllowed)),
+        Some("address-taken") => Some((NoticeKind::Important, Text::WebCheckEditTaken)),
         _ => None,
     };
     let main = html! {
         p { a href=(ADMIN_UPTIME) { (ui.t(Text::UptimeBackToChecks)) } }
-        h1 { (light(&ui, monitor.up)) (' ') bdi { (monitor.name) } }
+        h1 { (monitor_light(&ui, &monitor)) (' ') bdi { (monitor.name) } }
         p.hint { code { (monitor.address) } }
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
         p { a href=([ADMIN_MONITOR_ITEM, "?address=", &crate::web::form::percent_encode(&monitor.address)].concat()) { (ui.t(Text::UptimeHistoryLink)) } }
+        @if let Some(id) = web_id {
+            (crate::web::pages::uptime_web::edit_form(&ui, id, &monitor.address))
+        }
         (monitor_item(&ui, &monitor, chosen, usual, &timing))
         @if let Some(id) = port_check {
             form method="post" action=(ADMIN_UPTIME_CHECK_REMOVE) {
@@ -724,12 +765,40 @@ const HEARTBEAT_NEW: &str = "/admin/uptime/new?kind=heartbeat";
 /// kind's form (design critique 2026-11-28: one obvious way to add).
 pub async fn new_page(_who: AdminSession, context: Context) -> Response {
     let ui = Ui::current();
-    let kind = context.query.get("kind").unwrap_or_default();
+    // Opens on Web page, the commonest check (#521, task 2).
+    let kind = context
+        .query
+        .get("kind")
+        .filter(|kind| !kind.is_empty())
+        .unwrap_or("web");
     let message = match context.query.get("notice") {
         Some("check-refused") => Some((NoticeKind::Important, Text::PortCheckRefusedNotice)),
         Some("heartbeat-refused") => Some((NoticeKind::Important, Text::HeartbeatRefusedNotice)),
         _ => None,
     };
+    let main = new_main(
+        &ui,
+        kind,
+        message,
+        &CheckPrefill::from_query(&context.query),
+        &crate::web::pages::uptime_web::WebForm {
+            name: CheckPrefill::from_query(&context.query).name,
+            ..Default::default()
+        },
+    );
+    page(&ui, Text::UptimeNewTitle, false, main)
+}
+
+/// The Add a check page for `kind`: the kinds to choose from, the import
+/// link and the chosen kind's form. Also what a refused or tried web page
+/// check shows again.
+pub(crate) fn new_main(
+    ui: &Ui,
+    kind: &str,
+    message: Option<(NoticeKind, Text)>,
+    prefill: &CheckPrefill,
+    web: &crate::web::pages::uptime_web::WebForm,
+) -> Markup {
     let choices = [
         ("web", Text::UptimeNewWeb, Text::UptimeNewWebHint),
         ("tcp", Text::UptimeNewPort, Text::UptimeNewPortHint),
@@ -741,11 +810,11 @@ pub async fn new_page(_who: AdminSession, context: Context) -> Response {
             Text::UptimeNewHeartbeatHint,
         ),
     ];
-    let main = html! {
+    html! {
         p { a href=(ADMIN_UPTIME) { (ui.t(Text::UptimeBackToChecks)) } }
-        (crate::web::ui::page_head(&ui, &ui.t(Text::UptimeNewTitle), crate::web::ui::PageHead::default()))
+        (crate::web::ui::page_head(ui, &ui.t(Text::UptimeNewTitle), crate::web::ui::PageHead::default()))
         @if let Some((kind, text)) = message {
-            (notice(&ui, kind, text))
+            (notice(ui, kind, text))
         }
         nav aria-label=(ui.t(Text::UptimeNewChooseLabel)) {
             ul.uptime-kinds {
@@ -763,33 +832,26 @@ pub async fn new_page(_who: AdminSession, context: Context) -> Response {
         p { a href=(crate::web::pages::common::ADMIN_UPTIME_IMPORT) { (ui.t(Text::KumaImportLink)) } }
         @match kind {
             "web" => {
-                (crate::web::ui::section(&ui, "new-check", Text::UptimeNewWeb, None, html! {
-                    p { (ui.t(Text::UptimeNewWebHow)) }
-                    ul {
-                        li { a href=(crate::web::pages::common::ADMIN_DASHBOARDS) { (ui.t(Text::UptimeNewWebTile)) } }
-                        li { a href=(crate::web::pages::common::ADMIN_CONNECTIONS) { (ui.t(Text::AdminConnectionsLink)) } }
-                    }
-                }))
+                (crate::web::pages::uptime_web::form(ui, web))
             }
             "tcp" | "dns" => {
-                (crate::web::ui::section(&ui, "new-check", if kind == "tcp" { Text::UptimeNewPort } else { Text::UptimeNewDns }, None,
-                    port_check_form(&ui, &CheckPrefill::from_query(&context.query), kind)))
+                (crate::web::ui::section(ui, "new-check", if kind == "tcp" { Text::UptimeNewPort } else { Text::UptimeNewDns }, None,
+                    port_check_form(ui, prefill, kind)))
             }
             "ping" => {
-                (crate::web::ui::section(&ui, "new-check", Text::UptimeNewPing, None, html! {
+                (crate::web::ui::section(ui, "new-check", Text::UptimeNewPing, None, html! {
                     @if !uptime::probes::ping_allowed() {
-                        (notice(&ui, NoticeKind::Important, Text::PingNotAllowed))
+                        (notice(ui, NoticeKind::Important, Text::PingNotAllowed))
                     }
-                    (port_check_form(&ui, &CheckPrefill::from_query(&context.query), kind))
+                    (port_check_form(ui, prefill, kind))
                 }))
             }
             "heartbeat" => {
-                (crate::web::ui::section(&ui, "new-check", Text::UptimeNewHeartbeat, Some(html! { (ui.t(Text::HeartbeatsIntro)) }), heartbeat_form(&ui)))
+                (crate::web::ui::section(ui, "new-check", Text::UptimeNewHeartbeat, Some(html! { (ui.t(Text::HeartbeatsIntro)) }), heartbeat_form(ui)))
             }
             _ => {}
         }
-    };
-    page(&ui, Text::UptimeNewTitle, false, main)
+    }
 }
 
 /// `GET /admin/uptime/status`: the status page's settings, on their own.
@@ -1092,13 +1154,13 @@ pub async fn status(context: Context) -> Response {
         return redirect(&sign_in_then(STATUS));
     }
     let at = now();
-    let listed = match context
+    let (listed, incidents) = match context
         .state
         .db
-        .read(move |db| uptime::listed(db, at))
+        .read(move |db| Ok((uptime::listed(db, at)?, uptime::past_incidents(db, at)?)))
         .await
     {
-        Ok(listed) => listed,
+        Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
     let ui = Ui::current();
@@ -1125,6 +1187,22 @@ pub async fn status(context: Context) -> Response {
         @for monitor in &listed {
             (status_row(&ui, monitor, 2))
         }
+        @if !listed.is_empty() {
+            section.status-past aria-labelledby="status-past" {
+                h2 #status-past { (ui.t(Text::StatusPastHeading)) }
+                @if incidents.is_empty() {
+                    p { (ui.t(Text::StatusPastNone)) }
+                } @else {
+                    ul {
+                        @for incident in &incidents {
+                            @let when = Moment::in_zone(incident.since, &ui.time_zone);
+                            @let length = incident.seconds.map(uptime::duration_words);
+                            li { time datetime=(when.machine) { (when.shown) } (' ') (uptime::words::incident_line(&incident.name, length.as_deref())) }
+                        }
+                    }
+                }
+            }
+        }
     };
     page_titled(&ui, &ui.t(Text::StatusTitle), false, main)
 }
@@ -1140,6 +1218,18 @@ pub async fn heartbeat(
     use axum::response::IntoResponse;
     if !uptime::heartbeats::looks_like_secret(&secret) {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    // A read first: a secret no heartbeat has never takes the write connection.
+    let asked = secret.clone();
+    match context
+        .state
+        .db
+        .read(move |db| uptime::heartbeats::exists(db, &asked))
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
     let at = now();
     let pinged = context
@@ -1253,8 +1343,6 @@ pub async fn add_port_check(who: TwoStepAdminSession, posted: Posted) -> Respons
     } else {
         port_text.parse::<u16>().ok().map(Some)
     };
-    let lookup =
-        (kind == uptime::probes::Kind::Dns).then(|| answer(&answers, "lookup").to_string());
     let Some(port) = port else {
         return redirect(&refused);
     };
@@ -1262,7 +1350,26 @@ pub async fn add_port_check(who: TwoStepAdminSession, posted: Posted) -> Respons
     if kind == uptime::probes::Kind::Ping && !uptime::probes::ping_allowed() {
         return redirect(&refused);
     }
-    let probe = match uptime::probes::probe_from(kind, &host, port, lookup.as_deref()) {
+    let probe = if kind == uptime::probes::Kind::Dns {
+        // None given: an address, as the form has it first.
+        let record = match answer(&answers, "record") {
+            "" => Some(uptime::probes::Record::A),
+            key => uptime::probes::Record::from_key(key),
+        };
+        let Some(record) = record else {
+            return redirect(&refused);
+        };
+        uptime::probes::dns_from(
+            &host,
+            port,
+            answer(&answers, "lookup"),
+            record,
+            answer(&answers, "wanted"),
+        )
+    } else {
+        uptime::probes::probe_from(kind, &host, port, None)
+    };
+    let probe = match probe {
         Ok(probe) => probe,
         Err(_) => return redirect(&refused),
     };

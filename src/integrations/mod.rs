@@ -11,10 +11,12 @@
 //! The four first apps (Jellyfin, Pi-hole, Sonarr, Radarr) are files here
 //! and give exactly the answers their Rust used to.
 
+pub mod custom;
 pub mod devices;
 pub mod readers;
 pub mod registry;
 pub mod template;
+pub mod warrior;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,7 +39,7 @@ pub const FORMAT: u32 = 1;
 pub const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_READS: usize = 8;
 const MAX_LINES_PER_READ: usize = 8;
-const MAX_WORDS: usize = 64;
+const MAX_WORDS: usize = 160;
 const MAX_ACTIONS: usize = 16;
 /// The most entries in a line's `require`, `main`, `detail` or `soonest`
 /// (review, 2026-11-18: one file must not be able to make a line cost
@@ -56,7 +58,7 @@ const MAX_LINES_MADE: usize = 200;
 const MAX_NOT_BEFORE: i64 = 366 * 24 * 3600;
 
 /// The views an integration may have, and the most reads of one.
-pub const VIEWS: [&str; 16] = [
+pub const VIEWS: [&str; 17] = [
     "downloads",
     // A media server's library counts (widget faces, part 2).
     "library",
@@ -77,8 +79,45 @@ pub const VIEWS: [&str; 16] = [
     "visitors_24h",
     "visitors_7d",
     "visitors_30d",
+    // Proxmox guests on the Network Workloads tab (Scanopy L2).
+    "workloads",
 ];
 const MAX_VIEW_READS: usize = 2;
+
+/// What makes a container this app (#522).
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Find {
+    /// Exact image names, as [`image_name`] writes them.
+    #[serde(default)]
+    pub images: Vec<String>,
+    /// The port it answers on inside its container.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Where in the app to find its key, for the Add form.
+    #[serde(default)]
+    pub key_hint: String,
+}
+
+/// The most image names one app may list, and the longest.
+pub const MAX_FIND_IMAGES: usize = 10;
+pub const MAX_FIND_IMAGE_CHARS: usize = 200;
+
+/// An image as one name: lower case, without a `docker.io/` or `library/`
+/// start, tag or digest. A registry with a port (`reg:5000/a/b:1`) keeps it.
+pub fn image_name(image: &str) -> String {
+    let lower = image.trim().to_lowercase();
+    let no_digest = lower.split('@').next().unwrap_or("");
+    // A tag is a colon after the last slash.
+    let name = match (no_digest.rfind(':'), no_digest.rfind('/')) {
+        (Some(colon), Some(slash)) if colon > slash => &no_digest[..colon],
+        (Some(colon), None) => &no_digest[..colon],
+        _ => no_digest,
+    };
+    let name = name.strip_prefix("docker.io/").unwrap_or(name);
+    let name = name.strip_prefix("library/").unwrap_or(name);
+    name.to_string()
+}
 
 /// An integration, read and checked.
 #[derive(Debug, Clone, Deserialize)]
@@ -93,6 +132,8 @@ pub struct Integration {
     pub needs_key: bool,
     #[serde(default)]
     pub sign_in: SignIn,
+    /// Empty only for a recognise-only file (see [`Integration::recognise_only`]).
+    #[serde(default)]
     pub reads: Vec<Read>,
     /// More that board items can ask the app for, by name ([`VIEWS`]): what
     /// it is downloading, what is missing, what is new (64f). Read only for
@@ -121,6 +162,11 @@ pub struct Integration {
     /// absent: every 30 seconds, like any widget.
     #[serde(default)]
     pub every: Option<u64>,
+    /// How to recognize the app among a machine's containers (#522): exact
+    /// image names, and the port it usually answers on. Finding only ever
+    /// suggests; adding is the admin's click.
+    #[serde(default)]
+    pub find: Option<Find>,
     /// Headers sent as they are with every request (Nextcloud's
     /// `OCS-APIRequest: true`). Built-in files only (plan review,
     /// 2026-11-19: an uploaded file could send a proxy's sign-in header).
@@ -137,6 +183,49 @@ pub struct Integration {
     /// says the key can do too much.
     #[serde(default)]
     pub key_check: Option<KeyCheck>,
+    /// What the app keeps about people, for the privacy notice (privacy
+    /// round 2). Built-in files only; every sentence has evidence.
+    #[serde(default)]
+    pub privacy: Option<PrivacySheet>,
+}
+
+/// What an app records about each person, in short sentences the privacy
+/// notice shows when the app runs on this server.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PrivacySheet {
+    /// What it records, one sentence each (1 to 6).
+    pub records: Vec<String>,
+    /// Why it records it.
+    pub why: String,
+    /// For how long, as its documentation says.
+    pub how_long: String,
+    /// Where Bottleship may read the app's own limit, in days.
+    #[serde(default)]
+    pub limit_read: Option<LimitRead>,
+    /// Members have their own account in the app.
+    pub member_accounts: bool,
+    /// Where each sentence comes from: `<note file id>#<evidence id>`.
+    pub evidence: Vec<String>,
+}
+
+/// Where the app's own limit for keeping records can be read.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LimitRead {
+    /// A plain path on the app.
+    pub path: String,
+    /// The field in the answer holding the number of days.
+    pub field: String,
+}
+
+impl Integration {
+    /// An app Bottleship only recognises (it has no way to connect to it
+    /// yet): no reads, an image to find and a privacy sheet. It is listed on
+    /// the privacy notice and never offered for adding.
+    pub fn recognise_only(&self) -> bool {
+        self.reads.is_empty()
+    }
 }
 
 /// A check of the key itself, asked with it before every read
@@ -210,6 +299,11 @@ pub struct Accounts {
     /// and `{domain}` (Stalwart: `robin@example.org`). Built-in only.
     #[serde(default)]
     pub login: Option<String>,
+    /// The app takes a username with spaces ("john smith"), so a member
+    /// named "John Smith" keeps the space there (Jellyfin). Other apps get
+    /// "john_smith". Set only after checking against the real app.
+    #[serde(default)]
+    pub spaces_in_login: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -338,6 +432,10 @@ pub enum SignIn {
     /// kept rounded to 1 decimal (about 10 km): sent as `?latitude=…&longitude=…`
     /// (Open-Meteo's weather, step 45e). Built-in files only.
     Place,
+    /// The key is one short plain value (a stock symbol, a game server's
+    /// name, `owner/repo`) and goes into each read's path where `{key}`
+    /// stands ([`path_key_ok`] says what it may hold). Built-in files only.
+    Path,
     /// `Authorization: Bearer <key>`.
     Bearer,
     /// `Authorization: Basic`, the key being `user:password`.
@@ -376,6 +474,11 @@ pub enum SignIn {
         /// Where to sign out (`DELETE`), if anywhere.
         #[serde(default)]
         sign_out: Option<String>,
+        /// The sign-in is a `POST` with no body and the key, a
+        /// `username:password`, as `Authorization: Basic` (Wazuh). Needs
+        /// `into: header`; the body is empty. Built-in files only.
+        #[serde(default)]
+        basic: bool,
     },
     /// Sign in with a form (qBittorrent): the key is `username:password`;
     /// the cookies the answer sets go back on every read. Refused when the
@@ -532,6 +635,9 @@ pub enum Reader {
     Calendar,
     /// Prometheus's text format, as on an app's `/metrics` (step 49).
     Metrics,
+    /// Archive Team Warrior's websocket: one listen, one small answer
+    /// (step 66). Built-in files only.
+    Warrior,
 }
 
 impl Reader {
@@ -578,6 +684,11 @@ pub struct LineShape {
     /// whose key goes in one request (see `pictures_allowed`).
     #[serde(default)]
     pub picture: Option<String>,
+    /// A template for the path of the line's own page on the app (the
+    /// movie's page, say), opened by admins from the line. Only a path, only
+    /// `|encode`d values (as a picture's).
+    #[serde(default)]
+    pub link: Option<String>,
     /// A template for a two-letter code the line is about (a country, for
     /// the Visitor map's map).
     #[serde(default)]
@@ -720,6 +831,30 @@ pub fn key_is_place_for(kind: &str, integration: Option<&Integration>) -> bool {
         || integration.is_some_and(Integration::key_is_place)
 }
 
+/// Whether a connection or widget of this kind keeps a short plain value as
+/// its "key" that goes into the address: the built-in file's own say, never a
+/// plugin's (a plugin may not use the `path` sign-in).
+pub fn key_is_path_for(kind: &str, integration: Option<&Integration>) -> bool {
+    built_in(kind).is_some_and(|built_in| built_in.key_is_path())
+        || integration.is_some_and(Integration::key_is_path)
+}
+
+/// What a key that goes into the address may be: 1 to 100 of letters,
+/// digits and `. _ - / :` (a symbol, `host:port`, `owner/repo`), with no
+/// `..`, no empty part and no slash at either end, so it can only ever name
+/// one more thing on the app's own address.
+pub fn path_key_ok(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 100
+        && !text.contains("..")
+        && !text.contains("//")
+        && !text.starts_with('/')
+        && !text.ends_with('/')
+        && text.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
+        })
+}
+
 /// A place as it is kept: rounded, `52.5,13.4` or `40.7,-74.0,F`.
 pub fn place_kept(text: &str) -> Option<String> {
     let (latitude, longitude, fahrenheit) = place(text)?;
@@ -739,6 +874,7 @@ impl Integration {
             SignIn::Header { name, .. } => ["header ", name].concat(),
             SignIn::Query { name } => ["?", name, "=…"].concat(),
             SignIn::Place => "?latitude=…&longitude=… (rounded to 1 decimal)".to_string(),
+            SignIn::Path => "the key as part of the address (a symbol or a name)".to_string(),
             SignIn::Bearer => "Authorization: Bearer".to_string(),
             SignIn::Basic => "Authorization: Basic".to_string(),
             SignIn::PostField { name } => ["the key as a posted field ", name].concat(),
@@ -878,6 +1014,11 @@ impl Integration {
         matches!(self.sign_in, SignIn::Place)
     }
 
+    /// Its "key" is a short plain value that goes into the address.
+    pub fn key_is_path(&self) -> bool {
+        matches!(self.sign_in, SignIn::Path)
+    }
+
     /// Its key is a password (sent inside escaped JSON or Basic), so spaces
     /// and quotes are allowed; other keys go into headers and must be plain.
     pub fn key_is_password(&self) -> bool {
@@ -903,6 +1044,13 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
             "fixed headers (only built-in integrations may)".into(),
         ));
     }
+    // The privacy notice speaks for what an app keeps, so only Bottleship's
+    // own, researched sheets may be on it.
+    if found.privacy.is_some() || found.recognise_only() {
+        return Err(Refused(
+            "a privacy sheet or no reads (only built-in integrations may)".into(),
+        ));
+    }
     // Pictures make Bottleship fetch from the app for visitors (widget
     // faces, part 4): only its own files may ask for them.
     if found
@@ -911,6 +1059,11 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
     {
         return Err(Refused("pictures (only built-in integrations may)".into()));
     }
+    if found.all_reads().any(|read| read.reader == Reader::Warrior) {
+        return Err(Refused(
+            "a websocket reader (only built-in integrations may)".into(),
+        ));
+    }
     if found.accounts.as_ref().is_some_and(accounts_built_in_only) {
         return Err(Refused(
             "these ways of making accounts (only built-in integrations may)".into(),
@@ -918,9 +1071,15 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
     }
     // It posts the password to a second path (plan, 2026-11-19). A place
     // isn't a key, and only Bottleship's own weather file asks for one.
-    if matches!(found.sign_in, SignIn::OauthPassword { .. } | SignIn::Place) {
+    if matches!(
+        found.sign_in,
+        SignIn::OauthPassword { .. }
+            | SignIn::Place
+            | SignIn::Path
+            | SignIn::Login { basic: true, .. }
+    ) {
         return Err(Refused(
-            "an OAuth or place sign-in (only built-in integrations may)".into(),
+            "an OAuth, place or address-key sign-in (only built-in integrations may)".into(),
         ));
     }
     // A plugin's actions are not run (plan, 2026-11-25), so it may not
@@ -987,7 +1146,9 @@ fn fill_path(path: &str, now: i64) -> Option<String> {
     let mut out = String::new();
     let mut rest = path;
     loop {
-        let found = [("{time:", true), ("{seconds:", false)]
+        // How each is written: a moment, seconds, or a day (`2026-11-18`,
+        // in UTC, for apps that ask by day: Thingport's featured model).
+        let found = [("{time:", 'm'), ("{seconds:", 's'), ("{day:", 'd')]
             .into_iter()
             .filter_map(|(open, dated)| rest.find(open).map(|at| (at, open.len(), dated)))
             .min_by_key(|(at, _, _)| *at);
@@ -999,10 +1160,10 @@ fn fill_path(path: &str, now: i64) -> Option<String> {
         let close = after.find('}')?;
         let offset: i64 = after[..close].trim_start_matches('+').parse().ok()?;
         let at = jiff::Timestamp::from_second(now.checked_add(offset)?).ok()?;
-        if dated {
-            out.push_str(&jiff::fmt::strtime::format("%Y-%m-%dT%H:%M:%SZ", at).ok()?);
-        } else {
-            out.push_str(&at.as_second().to_string());
+        match dated {
+            'm' => out.push_str(&jiff::fmt::strtime::format("%Y-%m-%dT%H:%M:%SZ", at).ok()?),
+            'd' => out.push_str(&jiff::fmt::strtime::format("%Y-%m-%d", at).ok()?),
+            _ => out.push_str(&at.as_second().to_string()),
         }
         rest = &after[close + 1..];
     }
@@ -1110,8 +1271,7 @@ async fn sign_in(
     let mut secrets: Vec<String> = Vec::new();
     let mut body_token: Option<String> = None;
     let mut form: Option<String> = None;
-    let pair_login =
-        matches!(&integration.sign_in, SignIn::Login { body, .. } if body.contains("{password}"));
+    let pair_login = matches!(&integration.sign_in, SignIn::Login { body, basic, .. } if *basic || body.contains("{password}"));
     if (matches!(
         integration.sign_in,
         SignIn::Basic | SignIn::Form { .. } | SignIn::OauthPassword { .. }
@@ -1132,10 +1292,17 @@ async fn sign_in(
     }
     match &integration.sign_in {
         SignIn::None => {}
+        // The key is put into the read paths before they are asked
+        // ([`run_all`]); it sends nothing of its own.
+        SignIn::Path => {}
         // Without a key nothing is sent: a value like `admin{key}` would
         // otherwise go out as a fixed `admin`, which is how a file could
         // speak for someone through a proxy's header (review, 2026-11-20).
-        SignIn::Header { .. } | SignIn::Query { .. } | SignIn::Place | SignIn::PostField { .. }
+        SignIn::Header { .. }
+        | SignIn::Query { .. }
+        | SignIn::Bearer
+        | SignIn::Place
+        | SignIn::PostField { .. }
             if key.is_empty() => {}
         SignIn::Header { name, value } => {
             let value = match value {
@@ -1244,9 +1411,13 @@ async fn sign_in(
             value,
             sign_out: out,
             into,
+            basic,
         } if !key.is_empty() => {
-            // The key goes in as escaped JSON text, never pasted raw.
-            let body = if body.contains("{key}") {
+            // The key goes in as escaped JSON text, never pasted raw (or, with
+            // `basic`, as the Basic header of a bodiless request).
+            let body = if *basic {
+                String::new()
+            } else if body.contains("{key}") {
                 body.replace("{key}", &json_inner(key).ok_or(Problem::NoKey)?)
             } else {
                 let (username, password) = key.split_once(':').ok_or(Problem::NoKey)?;
@@ -1259,7 +1430,25 @@ async fn sign_in(
                     .collect::<Vec<_>>()
                     .join(&username)
             };
-            let answer = ask(target, "POST", path, &fixed, Body::Json(&body)).await?;
+            let basic_header = if *basic {
+                use base64::Engine;
+                format!(
+                    "Basic {}",
+                    base64::engine::general_purpose::STANDARD.encode(key)
+                )
+            } else {
+                String::new()
+            };
+            let mut login_headers = fixed.clone();
+            if *basic {
+                login_headers.push(("Authorization", basic_header.as_str()));
+            }
+            let sent = if *basic {
+                Body::Nothing
+            } else {
+                Body::Json(&body)
+            };
+            let answer = ask(target, "POST", path, &login_headers, sent).await?;
             let json: Value = match answer.status {
                 200..=299 => serde_json::from_str(&answer.body).map_err(|_| Problem::Unreadable)?,
                 // UniFi answers a wrong password with 400.
@@ -2050,6 +2239,22 @@ pub async fn run_all(
     if integration.needs_key && key.is_empty() {
         return Err(Problem::NoKey);
     }
+    // A key that goes into the address is checked again here and put where
+    // `{key}` stands, whatever was stored.
+    let keyed;
+    let integration = if integration.key_is_path() {
+        if !path_key_ok(key) {
+            return Err(Problem::NoKey);
+        }
+        let mut copy = integration.clone();
+        for read in copy.reads.iter_mut() {
+            read.path = read.path.replace("{key}", key);
+        }
+        keyed = copy;
+        &keyed
+    } else {
+        integration
+    };
     let Session {
         headers,
         query,
@@ -2204,6 +2409,7 @@ fn keep_secrets_off(lines: &mut Vec<Line>, secrets: &[&str]) {
         // table face; missed before 2026-11-30) and its picture's path, as
         // written and with its `%` codes undone.
         let picture = line.picture.as_deref().unwrap_or("");
+        let link = line.link.as_deref().unwrap_or("");
         let decoded = percent_encoding::percent_decode_str(picture).decode_utf8_lossy();
         !secrets
             .iter()
@@ -2216,6 +2422,7 @@ fn keep_secrets_off(lines: &mut Vec<Line>, secrets: &[&str]) {
                         .iter()
                         .any(|cell| cell.label.contains(secret) || cell.text.contains(secret))
                     || picture.contains(secret)
+                    || link.contains(secret)
                     || decoded.contains(secret)
             })
     });
@@ -2272,6 +2479,11 @@ async fn read_one(
         (None, Some(form)) => ("POST", Body::Form(form)),
         (None, None) => ("GET", Body::Nothing),
     };
+    if read.reader == Reader::Warrior {
+        let parsed = warrior::listen(target, now).await?;
+        let (lines, numbers) = lines_and_numbers(integration, read, &parsed, now)?;
+        return Ok((lines, devices_from(read, &parsed)?, numbers));
+    }
     let mut answer = ask(target, method, &path, headers, body).await?;
     // Transmission: a 409 hands out the session header; asked once more with
     // it, never again.
@@ -2630,6 +2842,12 @@ fn line(integration: &Integration, shape: &LineShape, row: &Value, now: i64) -> 
                     .as_deref()
                     .and_then(|template| template::fill(template, &context)),
             )
+            .with_link(
+                shape
+                    .link
+                    .as_deref()
+                    .and_then(|template| template::fill(template, &context)),
+            )
             .with_code(
                 shape
                     .code
@@ -2641,7 +2859,7 @@ fn line(integration: &Integration, shape: &LineShape, row: &Value, now: i64) -> 
 
 /// The integrations inside Bottleship (built-in features, step 30; more in
 /// step 31).
-pub const BUILT_IN: [(&str, &str); 50] = [
+pub const BUILT_IN: [(&str, &str); 73] = [
     ("jellyfin", include_str!("../../integrations/jellyfin.json")),
     ("pihole", include_str!("../../integrations/pihole.json")),
     ("sonarr", include_str!("../../integrations/sonarr.json")),
@@ -2708,6 +2926,11 @@ pub const BUILT_IN: [(&str, &str); 50] = [
         "nextcloud-calendar",
         include_str!("../../integrations/nextcloud-calendar.json"),
     ),
+    ("mastodon", include_str!("../../integrations/mastodon.json")),
+    (
+        "mastodon-admin",
+        include_str!("../../integrations/mastodon-admin.json"),
+    ),
     ("peertube", include_str!("../../integrations/peertube.json")),
     (
         "invoiceninja",
@@ -2755,12 +2978,53 @@ pub const BUILT_IN: [(&str, &str); 50] = [
     ),
     ("glances", include_str!("../../integrations/glances.json")),
     ("netdata", include_str!("../../integrations/netdata.json")),
+    // Step 64: more of what Homarr reads, so its boards import.
+    (
+        "speedtest-tracker",
+        include_str!("../../integrations/speedtest-tracker.json"),
+    ),
+    (
+        "paperless-ngx",
+        include_str!("../../integrations/paperless-ngx.json"),
+    ),
+    ("traefik", include_str!("../../integrations/traefik.json")),
+    ("wud", include_str!("../../integrations/wud.json")),
+    ("peanut", include_str!("../../integrations/peanut.json")),
+    ("llamacpp", include_str!("../../integrations/llamacpp.json")),
+    ("opnsense", include_str!("../../integrations/opnsense.json")),
+    ("pfsense", include_str!("../../integrations/pfsense.json")),
+    ("tdarr", include_str!("../../integrations/tdarr.json")),
+    ("patchmon", include_str!("../../integrations/patchmon.json")),
+    (
+        "thingport",
+        include_str!("../../integrations/thingport.json"),
+    ),
+    ("umami", include_str!("../../integrations/umami.json")),
+    ("wazuh", include_str!("../../integrations/wazuh.json")),
+    (
+        "minecraft",
+        include_str!("../../integrations/minecraft.json"),
+    ),
+    ("stock", include_str!("../../integrations/stock.json")),
+    (
+        "archiveteam-warrior",
+        include_str!("../../integrations/archiveteam-warrior.json"),
+    ),
+    (
+        "timetable",
+        include_str!("../../integrations/timetable.json"),
+    ),
+    ("releases", include_str!("../../integrations/releases.json")),
+    ("gluetun", include_str!("../../integrations/gluetun.json")),
+    ("coolify", include_str!("../../integrations/coolify.json")),
+    ("sabnzbd", include_str!("../../integrations/sabnzbd.json")),
 ];
 
 /// Whether new tiles for this app start admins-only. Built-in files only:
 /// what a plugin's file says can't make a tile narrower or wider here.
 pub fn private_by_default(key: &str) -> bool {
-    built_in(key).is_some_and(|integration| integration.private)
+    // An admin-made API can return anything, so its items start admins-only.
+    key.starts_with("custom-") || built_in(key).is_some_and(|integration| integration.private)
 }
 
 /// A built-in integration by key.

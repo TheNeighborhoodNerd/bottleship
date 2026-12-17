@@ -354,9 +354,9 @@ fn answer(
             Some("sub.example.com") => {
                 ok(json!([{"id": ZONE4, "name": "sub.example.com", "account": {"id": ACCOUNT}}]))
             }
-            Some("acorn.example") => ok(
-                json!([{"id": ZONE3, "name": "acorn.example", "account": {"id": ACCOUNT3}}]),
-            ),
+            Some("acorn.example") => {
+                ok(json!([{"id": ZONE3, "name": "acorn.example", "account": {"id": ACCOUNT3}}]))
+            }
             _ => ok(json!([])),
         },
         ("GET", ["zones", zone, "dns_records"]) if zone_known(zone) => {
@@ -896,11 +896,11 @@ async fn removing_a_tunnel_clears_leftover_connections_and_counts_one_already_go
 async fn with_other_sites(db: &Db) {
     db.call(|db| {
         db.execute(
-            "INSERT INTO hub_sites (name, domain, position, created) VALUES ('Punch', 'orchard.example', 2, 1)",
+            "INSERT INTO hub_sites (name, domain, position, created) VALUES ('Orchard', 'orchard.example', 2, 1)",
             [],
         )?;
         db.execute(
-            "INSERT INTO hub_sites (name, domain, position, created) VALUES ('Cats', 'acorn.example', 3, 1)",
+            "INSERT INTO hub_sites (name, domain, position, created) VALUES ('Acorn', 'acorn.example', 3, 1)",
             [],
         )?;
         let names = crate::caddy::served_names(db)?;
@@ -960,7 +960,11 @@ async fn another_sites_domain_gets_its_record_in_its_own_zone() {
         .collect();
     assert!(looked.is_empty(), "{looked:?}");
     // Removing the site removes its record, in its own zone.
-    sql(&db, "DELETE FROM hub_sites WHERE domain = 'orchard.example'").await;
+    sql(
+        &db,
+        "DELETE FROM hub_sites WHERE domain = 'orchard.example'",
+    )
+    .await;
     let report = sync(&db, &sealer, &base, (HOME, None), 300).await.unwrap();
     assert_eq!(report.deleted, 1, "{:?}", report.failed);
     assert!(zone_of_record(&state, "orchard.example").is_empty());
@@ -984,11 +988,9 @@ async fn a_tunnel_reaches_other_zones_of_its_account_only() {
     );
     assert!(zone_of_record(&state, "acorn.example").is_empty());
     assert!(
-        report
-            .failed
-            .iter()
-            .any(|(name, why)| name == "acorn.example"
-                && why.contains("another Cloudflare account")),
+        report.failed.iter().any(
+            |(name, why)| name == "acorn.example" && why.contains("another Cloudflare account")
+        ),
         "{:?}",
         report.failed
     );

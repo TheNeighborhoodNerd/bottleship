@@ -24,7 +24,7 @@ is how you get it back.
 ## 2. Add Ghostship to each machine (optional, recommended)
 
 Ghostship is the small companion that shows each machine's readings, its containers and its
-drives' health. In Bottleship go to **Settings → Machines**, add a machine, and follow the page:
+drives' health. In Bottleship go to **Settings → Hosts**, add a machine, and follow the page:
 it shows the file for Podman and the command for Docker, already filled in with your address and
 a pairing code. More in [Ghostship](GHOSTSHIP.md).
 
@@ -47,7 +47,7 @@ Use it the way you'd really use it. Some ideas:
 - Invite someone else in your home, and try signing in from a phone.
 - Connect Jellyfin or Plex, and try "sign in with" them.
 - Switch on Cloudflare if you use it, or use your own domain with Caddy.
-- Try a theme or two (Settings → Look).
+- Try a theme or two (Settings → Appearance).
 - Add your other machines with Ghostship.
 - Make a backup, and restore it on a fresh Bottleship.
 

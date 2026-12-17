@@ -5,49 +5,50 @@ pub const PAIR_TOO_MANY: &str = "Too many pairing attempts just now. Wait a minu
 pub const PAIR_REFUSED: &str =
     "The code is wrong, used or out of date. Make a new one in Bottleship.";
 pub const PAIR_TRY_AGAIN: &str = "Bottleship couldn't save the pairing. Try again.";
-pub const SESSION_REFUSED: &str = "Bottleship couldn't check this machine's key.";
+pub const SESSION_REFUSED: &str = "Bottleship couldn't check this host's key.";
 pub const SESSION_BUSY: &str =
-    "Bottleship has as many machines connected as it can take just now. Trying again shortly.";
-pub const SESSION_UNKNOWN: &str = "Bottleship doesn't know this machine (it was removed, or Bottleship was reinstalled). Pair it again.";
+    "Bottleship has as many hosts connected as it can take just now. Trying again shortly.";
+pub const SESSION_UNKNOWN: &str = "Bottleship doesn't know this host (it was removed, or Bottleship was reinstalled). Pair it again.";
 
-pub const TITLE: &str = "Machines";
-pub const INTRO: &str = "Ghostship is a small companion container, one on each machine. It is optional: without it, Bottleship has no machine stats, container care or watchdog.";
-pub const INTRO_MORE: &str = "It connects out to Bottleship (it opens no port), proves who it is, and reports the machine's readings. It does only what that machine's own settings allow.";
-pub const NONE: &str = "No machines yet.";
-pub const ADD_HEADING: &str = "Add a machine";
+pub const TITLE: &str = "Hosts";
+pub const INTRO: &str = "Ghostship is a small companion container, one on each host. It is optional: without it, Bottleship has no host stats, container care or watchdog.";
+pub const INTRO_MORE: &str = "It connects out to Bottleship (it opens no port), proves who it is, and reports the host's readings. It does only what that host's own settings allow.";
+pub const NONE: &str = "No hosts yet.";
+pub const ADD_HEADING: &str = "Add a host";
 pub const ADD_NAME: &str = "Name";
 pub const ADD_NAME_HINT: &str = "What you call it, like \"Media server\" or \"Pi in the hall\".";
-pub const ADD_ADDRESS: &str = "Bottleship's address, as that machine reaches it";
+pub const ADD_ADDRESS: &str = "Bottleship's address, as that host reaches it";
 pub const ADD_ADDRESS_HINT: &str =
     "Like http://192.168.1.10:8585, or https://your-domain if it goes through Caddy.";
 pub const ADD_BUTTON: &str = "Add and show the pairing code";
-pub const NAME_MISSING: &str = "Give the machine a name.";
+pub const NAME_MISSING: &str = "Give the host a name.";
 pub const NAME_TOO_LONG: &str = "Use at most 60 characters.";
-pub const TOO_MANY: &str = "Bottleship has as many machines as it can keep (50).";
+pub const TOO_MANY: &str = "Bottleship has as many hosts as it can keep (50).";
 pub const ADDRESS_BAD: &str = "Give an address starting with http:// or https://.";
 
-pub const CODE_TITLE: &str = "Pair the machine";
-pub const CODE_INTRO: &str = "On that machine, start Ghostship with the file or command below: the code is in it, and Ghostship pairs itself when it first starts. The code works once, for 10 minutes. Ghostship mounts only what it needs: the container socket for the container list, and / read-only for disk space.";
+pub const CODE_TITLE: &str = "Pair the host";
+pub const CODE_INTRO: &str = "On that host, start Ghostship with the file or command below: the code is in it, and Ghostship pairs itself when it first starts. The code works once, for 10 minutes. Ghostship mounts only what it needs: the container socket for the container list, and / read-only for disk space.";
 pub const CODE_PODMAN: &str = "With Podman (recommended)";
-pub const CODE_PODMAN_SOCKET: &str = "Once, as the account that runs your containers, switch on Podman's socket so Ghostship can see them:";
+pub const CODE_PODMAN_SOCKET: &str = "Once, as the account that runs your containers, make the folder for the file and switch on Podman's socket so Ghostship can see them:";
+pub const CODE_PODMAN_BUS: &str = "Ghostship also uses your account's own D-Bus session (the file /run/user/<id>/bus) to restart containers. On a fresh Debian or Ubuntu install it with sudo apt install dbus-user-session and sign in again; without it the file fails with \"statfs /run/user/1000/bus: no such file or directory\".";
 pub const CODE_PODMAN_FILE: &str = "Put this in ~/.config/containers/systemd/ghostship.container:";
-pub const CODE_PODMAN_SAME_MACHINE: &str = "On the machine that runs Bottleship itself, a Podman container can't reach Bottleship at the machine's own address. There, change the GHOSTSHIP_BOTTLESHIP line to http://host.containers.internal:8585 (with Bottleship's port, if you changed it).";
+pub const CODE_PODMAN_SAME_MACHINE: &str = "On the host that runs Bottleship itself, a Podman container can't reach Bottleship at the host's own address. There, change the GHOSTSHIP_BOTTLESHIP line to http://host.containers.internal:8585 (with Bottleship's port, if you changed it).";
 pub const CODE_PODMAN_START: &str = "Start it. It pairs itself:";
-pub const CODE_PODMAN_LINGER: &str = "If this machine doesn't run Bottleship, also run sudo loginctl enable-linger $USER once, so Ghostship keeps running when you're signed out.";
+pub const CODE_PODMAN_LINGER: &str = "If this host doesn't run Bottleship, also run sudo loginctl enable-linger $USER once, so Ghostship keeps running when you're signed out.";
 pub const CODE_DOCKER: &str = "With Docker";
 pub const CODE_PAIR: &str = "It pairs itself when it starts. If it didn't (Ghostship's log says why), pair it by hand within the 10 minutes, or make a new code:";
-pub const CODE_THEN: &str = "Readings start as soon as it has paired. To let Bottleship change what the machine allows later, run ghostship qr on the machine once and scan its code with an authenticator app. Its secret stays on that machine.";
-pub const CODE_CHECK: &str = "Once it has paired, check that the machine's page shows the host name of your machine, so you know the code wasn't used by another one.";
-pub const CODE_CHECK_LINK: &str = "Open the machine's page";
-pub const CODE_SOCKET_NOTE: &str = "Whoever holds the container socket can do anything on that machine. Ghostship keeps it safe by opening no port, obeying only Bottleship's signed requests, and doing only what its own settings allow. If you only want readings, leave out the lines with docker.sock or podman.sock (and --group-add), and \"containers\". The / mount is read-only and doesn't include other mounts, so it can't reach the socket either.";
-pub const BACK: &str = "Back to Machines";
+pub const CODE_THEN: &str = "Readings start as soon as it has paired. To let Bottleship change what the host allows later, run ghostship qr on the host once and scan its code with an authenticator app. Its secret stays on that host.";
+pub const CODE_CHECK: &str = "Once it has paired, check that the host's page shows your host's own name, so you know the code wasn't used by another one.";
+pub const CODE_CHECK_LINK: &str = "Open the host's page";
+pub const CODE_SOCKET_NOTE: &str = "Whoever holds the container socket can do anything on that host. Ghostship keeps it safe by opening no port, obeying only Bottleship's signed requests, and doing only what its own settings allow. If you only want readings, leave out the lines with docker.sock, the Podman folder (/run/podman) and GHOSTSHIP_SOCKET (and --group-add), and \"containers\". The / mount is read-only and doesn't include other mounts, so it can't reach the socket either.";
+pub const BACK: &str = "Back to Hosts";
 
 pub const STATE_WAITING: &str = "Waiting to pair";
 pub const STATE_CONNECTED: &str = "Connected";
 pub const STATE_OFFLINE: &str = "Not connected";
 pub const LAST_SEEN: &str = "Last heard from";
 pub const NEVER: &str = "never";
-pub const COL_NAME: &str = "Machine";
+pub const COL_NAME: &str = "Host";
 pub const COL_STATE: &str = "State";
 pub const COL_CPU: &str = "CPU";
 pub const COL_MEMORY: &str = "Memory";
@@ -94,6 +95,9 @@ pub const GRAPH_CPU: &str = "CPU use";
 pub const GRAPH_TEMPERATURE: &str = "Hottest sensor (°C)";
 pub const GRAPH_LOAD: &str = "Load (one-minute average)";
 pub const RANGE_NAV: &str = "Time range";
+pub const PICK_NAV: &str = "What each point shows";
+pub const PICK_AVERAGE: &str = "Average";
+pub const PICK_HIGHEST: &str = "Highest";
 pub const UNIT_CELSIUS: &str = " °C";
 pub const UNIT_PERCENT: &str = " %";
 
@@ -105,6 +109,7 @@ pub fn range_heading(range: super::range::Range) -> &'static str {
         Range::SixHours => "The last 6 hours",
         Range::Day => DAY_HEADING,
         Range::Week => "The last 7 days",
+        Range::Quarter => DAYS_HEADING,
     }
 }
 
@@ -116,6 +121,7 @@ pub fn range_label(range: super::range::Range) -> &'static str {
         Range::SixHours => "6 hours",
         Range::Day => "24 hours",
         Range::Week => "7 days",
+        Range::Quarter => "3 months",
     }
 }
 
@@ -140,11 +146,17 @@ pub const CONTAINERS: &str = "Containers";
 pub const CONTAINERS_OFF: &str =
     "Its host doesn't allow listing containers (add \"containers\" to GHOSTSHIP_ALLOW).";
 pub const NO_CONTAINERS: &str = "No containers.";
+pub const CONTAINERS_PROBLEM: &str = "Ghostship could not read the containers on this host.";
+pub const CONTAINERS_PROBLEM_FIX: &str = "It says: ";
+pub const CONTAINERS_PROBLEM_HELP: &str = "Check that the container engine is running, that Ghostship can reach its socket, and that the account Ghostship runs as is allowed to read it. The setup steps on Settings, Hosts show how for Podman and Docker.";
+pub const CONTAINERS_OLD: &str =
+    "The list below is the last one it could read, and may be out of date. Last read: ";
+pub const CONTAINERS_NEVER: &str = "Nothing has been read yet, so this list is empty because of the problem, not because the host has no containers.";
 pub const SERVICES_HEADING: &str = "System services";
 pub const SERVICES_OFF: &str = "Its host doesn't allow reading system services (add \"units\" to GHOSTSHIP_ALLOW and name them in GHOSTSHIP_UNITS).";
 pub const NO_SERVICES: &str = "No system services reported yet.";
-pub const SERVICES_NOT_CONTROLLED: &str = "Its host doesn't let Bottleship start or stop these (add \"unit_control\" to GHOSTSHIP_ALLOW on the machine).";
-pub const UNIT_UNKNOWN: &str = "this machine hasn't reported that service.";
+pub const SERVICES_NOT_CONTROLLED: &str = "Its host doesn't let Bottleship start or stop these (add \"unit_control\" to GHOSTSHIP_ALLOW on the host).";
+pub const UNIT_UNKNOWN: &str = "this host hasn't reported that service.";
 pub const COL_SERVICE: &str = "Service";
 pub const COL_SINCE: &str = "Since";
 pub const COL_CONTAINER: &str = "Container";
@@ -154,12 +166,12 @@ pub const COL_PORTS: &str = "Ports";
 pub const NEW_CODE_HEADING: &str = "Pair again";
 pub const NEW_CODE_BODY: &str = "Needed after Bottleship was reinstalled, or Ghostship's data was lost. A new code replaces any earlier one.";
 pub const NEW_CODE_BUTTON: &str = "Make a new pairing code";
-pub const REMOVE_HEADING: &str = "Remove this machine";
-pub const REMOVE_BODY: &str = "Bottleship forgets it and its history, and tells its Ghostship to forget Bottleship's keys. Then stop Ghostship's container on that machine.";
+pub const REMOVE_HEADING: &str = "Remove this host";
+pub const REMOVE_BODY: &str = "Bottleship forgets it and its history, and tells its Ghostship to forget Bottleship's keys. Then stop Ghostship's container on that host.";
 pub const REMOVE_BUTTON: &str = "Remove";
-pub const REMOVED: &str = "The machine was removed.";
-pub const NOT_FOUND: &str = "There is no such machine.";
-pub const LOG_SUBJECT: &str = "Machines";
+pub const REMOVED: &str = "The host was removed.";
+pub const NOT_FOUND: &str = "There is no such host.";
+pub const LOG_SUBJECT: &str = "Hosts";
 
 /// "3 days 4 h", "2 h 5 min", "40 s".
 pub fn duration(seconds: i64) -> String {
@@ -423,7 +435,12 @@ pub fn pair_command(code: &str) -> String {
     format!("docker exec ghostship ghostship pair {code}")
 }
 
-pub const PODMAN_SOCKET_COMMAND: &str = "systemctl --user enable --now podman.socket";
+/// The folder for the file below, which a new account doesn't have; D-Bus for
+/// the account, missing until a restart when it was installed just now; and
+/// Podman's socket.
+pub const PODMAN_SOCKET_COMMAND: &str = "mkdir -p ~/.config/containers/systemd
+systemctl --user start dbus.socket
+systemctl --user enable --now podman.socket";
 
 /// Ghostship as a rootless Podman quadlet (2026-11-22: most alpha testers
 /// run Podman). Tried on dev-box (Podman 5.4, 2026-11-22): pairing,
@@ -438,6 +455,12 @@ pub const PODMAN_SOCKET_COMMAND: &str = "systemctl --user enable --now podman.so
 ///   user namespace; runc says "invalid argument"). Rootless, that only
 ///   shows what the account can already read.
 /// - `%t` is the account's runtime folder (`/run/user/<uid>`).
+/// - `SecurityLabelDisable=true`: under SELinux (Fedora, 2026-12-13) a
+///   confined container may not use Podman's socket nor write the stacks
+///   folder (`config_home_t`), and Ghostship couldn't start. Ghostship
+///   drives the account's Podman, which can do anything the account can,
+///   so confinement held nothing back (Portainer is run the same way). No
+///   effect where SELinux is off.
 ///
 /// The address only ever has the characters `address_ok` allows, and the
 /// pairing code only letters, digits and `-`, so neither can break a line or
@@ -456,13 +479,17 @@ DropCapability=ALL
 NoNewPrivileges=true
 UserNS=keep-id
 User=%U:%G
-Volume=%t/podman/podman.sock:/var/run/docker.sock
+SecurityLabelDisable=true
+Volume=%t/podman:/run/podman
 Volume=%t/bus:/run/user-bus
+Volume=%h/.config/containers/systemd:/quadlets:ro
 Mount=type=bind,src=/,dst=/disks/system,ro=true
 Volume=ghostship-data:/data:U
 Environment=GHOSTSHIP_BOTTLESHIP={address}
 Environment=GHOSTSHIP_PAIR_CODE={code}
 Environment=GHOSTSHIP_ALLOW=stats,temperatures,disks,containers
+Environment=GHOSTSHIP_QUADLETS=/quadlets
+Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock
 Environment=GHOSTSHIP_SYSTEMD=unix:path=/run/user-bus
 HealthCmd=[\"/usr/local/bin/ghostship\",\"healthcheck\"]
 HealthInterval=60s
@@ -475,6 +502,100 @@ Restart=always
 WantedBy=default.target"
     )
 }
+
+/// The user Ghostship runs as when Podman runs as root. A fixed number, so
+/// the quadlet file can name it (a quadlet can't look a user up).
+pub const ROOTFUL_ID: u32 = 61500;
+
+/// Once, as root: a user of its own for Ghostship, Podman's socket opened to
+/// that user's group, and the one permission it needs to restart quadlet
+/// services (nothing else). The same steps as docs/GHOSTSHIP.md.
+pub const ROOTFUL_PREPARE: &str = r##"mkdir -p /etc/containers/systemd
+groupadd --system --gid 61500 ghostship
+useradd --system --uid 61500 --gid 61500 --no-create-home --shell /usr/sbin/nologin ghostship
+mkdir -p /etc/systemd/system/podman.socket.d
+printf '[Socket]\nSocketGroup=ghostship\nExecStartPost=/usr/bin/chgrp ghostship /run/podman\nExecStartPost=/usr/bin/chmod 0750 /run/podman\n' > /etc/systemd/system/podman.socket.d/ghostship.conf
+systemctl daemon-reload && systemctl enable --now podman.socket && systemctl restart podman.socket
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-ghostship.rules <<'RULES'
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "ghostship") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var verb = action.lookup("verb");
+    var unit = action.lookup("unit");
+    if (["start", "stop", "restart", "reset-failed"].indexOf(verb) < 0 ||
+        !/^[A-Za-z0-9:_.@\-]+\.service$/.test(unit)) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    try {
+        var source = polkit.spawn(["/usr/bin/systemctl", "show", "--property=SourcePath", "--value", "--", unit]).trim();
+        if (/^\/(etc|usr\/share|usr\/lib|run)\/containers\/systemd\/.+\.container$/.test(source) &&
+            source.indexOf("/../") < 0) {
+            return polkit.Result.YES;
+        }
+    } catch (error) {
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+RULES"##;
+
+/// The quadlet file for Podman run as root, in
+/// `/etc/containers/systemd/ghostship.container`. Ghostship runs as the user
+/// from [`ROOTFUL_PREPARE`], starts after Podman's socket, reads the quadlet
+/// folder (read-only) and has containers on. Its data volume is given to that
+/// user on first start (`:U`).
+pub fn rootful_quadlet(address: &str, image: &str, code: &str) -> String {
+    format!(
+        "[Unit]
+Description=Ghostship
+After=podman.socket
+Wants=podman.socket
+
+[Container]
+Image={image}
+ContainerName=ghostship
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+User={ROOTFUL_ID}:{ROOTFUL_ID}
+Volume=/run/podman:/run/podman
+Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+Volume=/etc/containers/systemd:/quadlets:ro
+Mount=type=bind,src=/,dst=/disks/system,ro=true
+Volume=ghostship-data:/data:U
+Environment=GHOSTSHIP_BOTTLESHIP={address}
+Environment=GHOSTSHIP_PAIR_CODE={code}
+Environment=GHOSTSHIP_ALLOW=stats,temperatures,disks,containers
+Environment=GHOSTSHIP_QUADLETS=/quadlets
+Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock
+Environment=GHOSTSHIP_SYSTEMD=unix:path=/run/dbus/system_bus_socket
+HealthCmd=[\"/usr/local/bin/ghostship\",\"healthcheck\"]
+HealthInterval=60s
+HealthStartPeriod=20s
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target"
+    )
+}
+
+pub const ROOTFUL_START: &str = "systemctl daemon-reload && systemctl start ghostship";
+
+pub const HOW_LEGEND: &str = "How do your apps run?";
+pub const HOW_ROOTFUL: &str = "In Podman, as root";
+pub const HOW_ROOTLESS: &str = "In Podman, as your own user";
+pub const HOW_NOT_SURE: &str = "Not sure? Run these two. Whichever lists your apps is your answer:";
+pub const HOW_NOT_SURE_ROOT: &str = "sudo podman ps";
+pub const HOW_NOT_SURE_USER: &str = "podman ps";
+pub const CODE_ROOTFUL_PREPARE: &str =
+    "Once, as root, give Ghostship a user of its own and let it read Podman's socket:";
+pub const CODE_ROOTFUL_FILE: &str = "Put this in /etc/containers/systemd/ghostship.container:";
+pub const CODE_ROOTFUL_START: &str = "Start it as root. It pairs itself:";
+pub const CODE_FULL_CONTROL: &str =
+    "Letting Ghostship see containers gives it full control of the apps on this host.";
 
 pub const PODMAN_START: &str = "systemctl --user daemon-reload && systemctl --user start ghostship";
 
@@ -598,15 +719,15 @@ pub fn graph_box() -> String {
 }
 
 pub const COL_ACTIONS: &str = "Actions";
-pub const ALLOW_HEADING: &str = "What this machine allows";
-pub const ALLOW_INTRO: &str = "Ghostship does only what its machine allows, and checks it itself. To change the list from here, give a code from the authenticator app you paired with this machine (or run ghostship unlock on the machine): changes are then open for 15 minutes. The first time, run ghostship qr on the machine and scan its code with the app. Ghostship, Bottleship and Caddy can never be stopped or restarted from here.";
+pub const ALLOW_HEADING: &str = "What this host allows";
+pub const ALLOW_INTRO: &str = "Ghostship does only what its host allows, and checks it itself. To change the list from here, give a code from the authenticator app you paired with this host (or run ghostship unlock on the host): changes are then open for 15 minutes. The first time, run ghostship qr on the host and scan its code with the app. Ghostship, Bottleship and Caddy can never be stopped or restarted from here.";
 pub const ALLOW_UNLOCKED: &str = "Changes are open until";
 pub const ALLOW_CODE_LABEL: &str = "Code from the authenticator";
 pub const ALLOW_CODE_HINT: &str = "Six digits. Not needed while changes are open.";
 pub const CODE_BAD: &str = "The code should be six digits. Nothing was sent.";
-pub const ALLOW_SAVE: &str = "Save what this machine allows";
-pub const NOT_CONNECTED: &str = "The machine isn't connected, so nothing was done.";
-pub const NO_ANSWER: &str = "The machine didn't answer in 30 seconds. It may or may not have happened: look at the container list in a minute.";
+pub const ALLOW_SAVE: &str = "Save what this host allows";
+pub const NOT_CONNECTED: &str = "The host isn't connected, so nothing was done.";
+pub const NO_ANSWER: &str = "The host didn't answer in 30 seconds. It may or may not have happened: look at the container list in a minute.";
 pub const DONE: &str = "Done";
 pub const REFUSED: &str = "Refused";
 
@@ -624,7 +745,7 @@ pub fn allow_word(word: &str) -> &'static str {
             "System services: whether the services its host named are running (GHOSTSHIP_UNITS)"
         }
         "unit_control" => {
-            "Start, stop and restart those services (set on the machine only; needs a polkit rule)"
+            "Start, stop and restart those services (set on the host only; needs a polkit rule)"
         }
         "containers" => "The container list",
         "start" => "Start containers",
@@ -632,17 +753,51 @@ pub fn allow_word(word: &str) -> &'static str {
         "restart" => "Restart containers",
         "logs" => "Read containers' logs",
         "update" => "Update containers (the newest image for the same tag; put back if it fails)",
+        "inspect" => "See a container's settings (secrets hidden)",
+        "prune" => "Remove unused images and networks (Ghostship keeps its own and protected ones)",
+        "prune_volumes" => "Remove unused volumes, which deletes their data (set on the host only)",
+        "pods" => "List pods and start, stop or restart them (Podman)",
+        "remove" => "Remove containers and pods",
+        "kill" => "Kill containers (stop them at once, without waiting)",
+        "pause" => "Pause and resume containers",
+        "healthcheck" => "Run a container's health check now (Podman)",
+        "rename" => "Rename containers (not quadlets: change their file in Stacks)",
+        "reconfigure" => "Change a running container's restart policy and networks",
+        "processes" => "See the processes inside a container",
+        "create" => "Make, duplicate, edit and recreate containers, and make pods",
+        "storage_create" => "Make volumes and networks",
+        "events" => "The engine's events",
+        "images" => "Download, name, save and move images",
+        "console" => {
+            "Open a shell in a container and show a hidden value, one at a time (only someone on this host can allow this)"
+        }
+        "registries" => "Registry logins kept on the host (used for update checks and updates)",
+        "stack_read" => {
+            "Read stack files in full, including any passwords in them (set on the host only)"
+        }
+        "stack_powers" => {
+            "Stacks with power over the host itself: privileged, devices, the host's network, any folder. This is root on the host (set on the host only)"
+        }
+        "stack_write" => {
+            "Write, deploy and remove stacks in Bottleship's own folders (set on the host only; see the guide)"
+        }
         "watch" => "Watch Bottleship (send its \"isn't answering\" alert)",
         "devices" => "List the devices on its network (read only; nothing is sent)",
         "sweep" => "Look for devices in its one home subnet each hour (GHOSTSHIP_SUBNET)",
         "suricata" => "Read Suricata's intrusion alerts (GHOSTSHIP_SURICATA_EVE, read only)",
         "hostwatch" => {
-            "Watch the machine itself: new ports, containers, changed files, failed SSH logins (set on the machine only)"
+            "Watch the host itself: new ports, containers, changed files, failed SSH logins (set on the host only)"
         }
         "services" => {
-            "Check once a day which devices answer on SSH, the web and apps' usual ports (set on the machine only)"
+            "Check once a day which devices answer on SSH, the web and apps' usual ports (set on the host only)"
         }
         "wake" => "Wake a device on its home subnet (Wake-on-LAN)",
+        "lldp" => {
+            "Say which switch port it is plugged into, from its own lldpd (set on the host only)"
+        }
+        "identify" => {
+            "In the daily check, ask each open app port one question to see which app answers (set on the host only)"
+        }
         _ => "Something this Bottleship doesn't know",
     }
 }
@@ -692,6 +847,140 @@ pub fn action_log(action: &str, container: &str) -> String {
     format!("{action} {container}")
 }
 
+// ------------------------------------------------------------ pods (C5)
+
+pub const PODS_HEADING: &str = "Pods";
+pub const PODS_INTRO: &str = "Containers Podman runs together, sharing one network and their ports. A pod's own placeholder container isn't shown.";
+pub const PODS_NONE: &str = "No pods on this host.";
+pub const PODS_ADD_HINT: &str = "To add a pod, write a .pod file in Stacks.";
+pub const POD_QUADLET: &str = "run by systemd";
+pub const POD_ADD: &str = "Add pod";
+pub const POD_ADD_BUTTON: &str = "Make the pod";
+pub const POD_NAME_LABEL: &str = "Pod name";
+pub const POD_PORTS_LABEL: &str = "Ports it publishes";
+pub const POD_PORTS_HINT: &str = "One per line, host port then container port: 8080:80, or 5353:53/udp. Containers added to the pod share them.";
+pub const POD_ENGINE_HINT: &str = "Made by Podman directly: it doesn't start again after a restart of the host. A .pod file in Stacks does.";
+pub const POD_PORTS_BAD: &str =
+    "Those aren't ports: write each as 8080:80 or 5353:53/udp, at most 16.";
+pub const POD_NAME_BAD: &str =
+    "A pod's name starts with a letter or digit, then letters, digits, _ . or -.";
+/// The `.pod` file the stack editor starts with for Add pod.
+pub const POD_STARTER_FILE: &str = "pod.pod";
+pub const POD_STARTER_TEXT: &str = "[Pod]\n# PodName=media\n# PublishPort=8080:80\n";
+pub const POD_NO_MEMBERS: &str = "No containers yet";
+pub const POD_START: &str = "Start";
+pub const POD_STOP: &str = "Stop";
+pub const POD_RESTART: &str = "Restart";
+pub const POD_REMOVE: &str = "Remove";
+pub const POD_REMOVE_LIST: &str = "These containers are removed with it:";
+pub const POD_REMOVE_NOTHING: &str = "It has no containers of its own.";
+pub const POD_REMOVE_GONE: &str = "That pod isn't on the host any more.";
+pub const CANCEL: &str = "Cancel";
+
+/// The button word for a pod action.
+pub fn pod_button(action: ghostship_proto::podman::PodAction) -> &'static str {
+    use ghostship_proto::podman::PodAction;
+    match action {
+        PodAction::Start => POD_START,
+        PodAction::Stop => POD_STOP,
+        PodAction::Restart => POD_RESTART,
+        PodAction::Remove => POD_REMOVE,
+    }
+}
+
+/// "Remove the pod media?".
+pub fn pod_remove_heading(pod: &str) -> String {
+    format!("Remove the pod {pod}?")
+}
+
+/// "Remove media and its 3 containers".
+pub fn pod_remove_button(pod: &str, members: usize) -> String {
+    match members {
+        0 => format!("Remove {pod}"),
+        1 => format!("Remove {pod} and its container"),
+        n => format!("Remove {pod} and its {n} containers"),
+    }
+}
+
+/// The activity log's words for a pod action.
+pub fn pod_log(action: &str, pod: &str) -> String {
+    format!("{action} the pod {pod}")
+}
+
+// ------------------------------------------------------------ rename and remove (C5)
+
+pub const CHANGES_HEADING: &str = "Rename or remove";
+pub const RENAME_LABEL: &str = "New name";
+pub const RENAME_HINT: &str = "Letters, digits and _ . - only, starting with a letter or digit. A quadlet's name is in its file: change it in Stacks.";
+pub const RENAME_BUTTON: &str = "Rename";
+/// What a browser checks a new name against (the same rule as
+/// [`container_name_ok`]).
+pub const CONTAINER_NAME_PATTERN: &str = "[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}";
+pub const REMOVE_VOLUMES_LABEL: &str = "Also remove its unnamed volumes (their data is deleted)";
+pub const REMOVE_HINT: &str =
+    "Only a stopped container can be removed. Named volumes are always kept.";
+
+/// "Remove jellyfin".
+pub fn remove_button(container: &str) -> String {
+    format!("Remove {container}")
+}
+
+/// The activity log's words for a rename or remove.
+pub fn change_log(change: &ghostship_proto::ContainerChange, container: &str) -> String {
+    match change {
+        ghostship_proto::ContainerChange::Rename { to } => format!("rename {container} to {to}"),
+        ghostship_proto::ContainerChange::Remove {
+            unnamed_volumes: true,
+        } => {
+            format!("remove {container} and its unnamed volumes")
+        }
+        ghostship_proto::ContainerChange::Remove { .. } => format!("remove {container}"),
+        ghostship_proto::ContainerChange::RestartPolicy { policy } => {
+            format!("set {container} to restart: {policy}")
+        }
+        ghostship_proto::ContainerChange::JoinNetwork { network } => {
+            format!("connect {container} to {network}")
+        }
+        ghostship_proto::ContainerChange::LeaveNetwork { network } => {
+            format!("disconnect {container} from {network}")
+        }
+    }
+}
+
+// ------------------------------------------------------------ settings (C5 Task 3)
+
+pub const SETTINGS_HEADING: &str = "Change while it runs";
+pub const SETTINGS_QUADLET: &str =
+    "Its restart policy and networks are in its file: change them in Stacks.";
+pub const RESTART_POLICY_LABEL: &str = "Restart policy";
+pub const RESTART_POLICY_BUTTON: &str = "Set restart policy";
+pub const JOIN_NETWORK_LABEL: &str = "Connect to network";
+pub const JOIN_NETWORK_BUTTON: &str = "Connect";
+pub const NETWORK_OWN_MODE: &str =
+    "It uses the host's network or another container's, so it can't join or leave networks.";
+
+/// The words for one of the engine's restart policies.
+pub fn restart_policy_words(policy: &str) -> &'static str {
+    match policy {
+        "always" => "Always",
+        "unless-stopped" => "Unless stopped by hand",
+        "on-failure" => "Only after a failure",
+        _ => "Never",
+    }
+}
+
+pub const LEAVE_LAST_SAYS: &str = "It's the only network it has: once disconnected, other containers can't reach it and its ports stop answering until it joins one again.";
+
+/// "Disconnect sonarr from its only network, frontend?".
+pub fn leave_last_heading(container: &str, network: &str) -> String {
+    format!("Disconnect {container} from its only network, {network}?")
+}
+
+/// "Disconnect from backend".
+pub fn leave_network_button(network: &str) -> String {
+    format!("Disconnect from {network}")
+}
+
 /// For the activity log: "restart sonarr (Refused)".
 pub fn refused_log(what: &str) -> String {
     format!("{what} ({REFUSED})")
@@ -700,21 +989,21 @@ pub fn refused_log(what: &str) -> String {
 pub const LOGS_LINK: &str = "Logs";
 pub const LOGS_TITLE: &str = "Logs";
 pub const LOGS_OWNER_ONLY: &str =
-    "Only the Admin can read the logs of a machine the Admin added: logs often hold keys.";
-pub const LOGS_INTRO: &str = "The newest lines this container wrote, newest last, with times in UTC. Nothing is kept: Bottleship asks the machine each time, and logs can hold secrets (common codes in web addresses are hidden, but not every secret can be recognised). With scripts on, new lines appear every 5 seconds. Common problems get a short explanation under their line.";
+    "Only the Admin can read the logs of a host the Admin added: logs often hold keys.";
+pub const LOGS_INTRO: &str = "The newest lines this container wrote, newest last, with times in UTC. Nothing is kept: Bottleship asks the host each time, and logs can hold secrets (common codes in web addresses are hidden, but not every secret can be recognised). With scripts on, new lines appear every 5 seconds. Common problems get a short explanation under their line.";
 pub const LOGS_NONE: &str = "No lines yet.";
 /// Before a known line's explanation (#31), and before what to try.
 pub const LOG_HELP_SUMMARY: &str = "What this means:";
 pub const LOG_HELP_TRY: &str = "Try:";
 pub const LOGS_REFRESH: &str = "Refresh";
 pub const LOGS_OFF: &str =
-    "This machine doesn't allow reading logs (add \"logs\" in What this machine allows).";
+    "This host doesn't allow reading logs (add \"logs\" in What this host allows).";
 
 pub const LOGS_STOPPED: &str = "New lines stopped: ";
 
 /// "This machine doesn't allow \"update\"."
 pub fn not_allowed(word: &str) -> String {
-    format!("this machine doesn't allow \"{word}\" (add it in What this machine allows).")
+    format!("this host doesn't allow \"{word}\" (add it in What this host allows).")
 }
 
 /// A system service's state as a plain word.
@@ -799,7 +1088,7 @@ pub fn condition_busy(
 ) -> String {
     match subject {
         "load" => format!(
-            "The load is {value:.0} % of the machine's cores now (warning from {warning:.0} % held {minutes} minutes, critical from {critical:.0} %)"
+            "The load is {value:.0} % of the host's cores now (warning from {warning:.0} % held {minutes} minutes, critical from {critical:.0} %)"
         ),
         "network" => format!(
             "Network traffic is {value:.1} MB/s now (warning from {warning:.0} MB/s held {minutes} minutes, critical from {critical:.0} MB/s)"
@@ -827,7 +1116,7 @@ pub fn condition_battery(battery: &str, percent: f64) -> String {
 /// "Media server: more problems than alerts allowed in an hour".
 pub fn condition_too_many(machine: &str) -> String {
     format!(
-        "{machine}: more problems this hour than alerts are sent for; see its page in Settings, Machines"
+        "{machine}: more problems this hour than alerts are sent for; see its page in Settings, Hosts"
     )
 }
 
@@ -929,7 +1218,7 @@ pub fn away_host_watch(what: ghostship_proto::HostChange, subject: &str) -> Stri
     match what {
         HostChange::Port => format!("a new port started listening: {subject}"),
         HostChange::Container => format!("a new container appeared: {subject}"),
-        HostChange::Rights => format!("{subject} was given the machine's own powers"),
+        HostChange::Rights => format!("{subject} was given the host's own powers"),
         HostChange::File => format!("{subject} changed"),
         HostChange::Ssh => "a burst of failed SSH logins".to_string(),
     }
@@ -1083,7 +1372,7 @@ pub const WATCH_BACK_TITLE: &str = "Bottleship is answering again";
 /// The watcher's alert when Bottleship stops answering.
 pub fn watch_down(machine: &str) -> String {
     format!(
-        "{machine} hasn't reached Bottleship for 5 minutes, and Bottleship's address doesn't answer. The ship may be down: check the machine it runs on."
+        "{machine} hasn't reached Bottleship for 5 minutes, and Bottleship's address doesn't answer. The ship may be down: check the host it runs on."
     )
 }
 
@@ -1092,11 +1381,17 @@ pub fn watch_back(machine: &str) -> String {
     format!("{machine} reaches Bottleship again.")
 }
 
+pub const REACH_HEADING: &str = "Address for its apps";
+pub const REACH_INTRO: &str = "Apps found on this host are added with an address that starts with the name the host calls itself. If other hosts can't find it by that name, type a name or number that works, like 192.168.1.20 or nas.lan. Leave it empty to use its own name.";
+pub const REACH_SAVED: &str = "The address is saved.";
+pub const REACH_LOG: &str = "changed the address its apps are reached at";
+pub const REACH_REFUSED: &str = "That isn't a name or number an address can start with. Use letters, digits, dots and hyphens only (no http://, port or slash).";
+
 pub const WATCHER_HEADING: &str = "Watch Bottleship";
-pub const WATCHER_INTRO: &str = "When Bottleship itself stops answering, it can't send its own alerts. One machine can do it instead: its Ghostship sends \"Bottleship isn't answering\" after 5 minutes, and \"answering again\" when it's back, to the notification services that ticked \"Bottleship itself stops answering\" (not email). Those services' addresses and tokens are copied to that machine.";
-pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows \"watch\", so it has dropped its copy and won't send the alert. Add \"watch\" back, or choose another machine.";
+pub const WATCHER_INTRO: &str = "When Bottleship itself stops answering, it can't send its own alerts. One host can do it instead: its Ghostship sends \"Bottleship isn't answering\" after 5 minutes, and \"answering again\" when it's back, to the notification services that ticked \"Bottleship itself stops answering\" (not email). Those services' addresses and tokens are copied to that host.";
+pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows \"watch\", so it has dropped its copy and won't send the alert. Add \"watch\" back, or choose another host.";
 pub const WATCHER_NOT_ALLOWED: &str =
-    "This machine doesn't allow it: add \"watch\" to what it allows first.";
+    "This host doesn't allow it: add \"watch\" to what it allows first.";
 
 /// The Co-Admin notice for the Admin.
 /// What the Admin is told when a Co-Admin makes a new pairing code (#125).
@@ -1106,7 +1401,7 @@ pub fn co_admin_new_code(co_admin: &str, machine: &str) -> String {
 
 /// What the Admin is told when a Co-Admin removes a machine (#125).
 pub fn co_admin_removed(co_admin: &str, machine: &str) -> String {
-    format!("{co_admin} removed the machine {machine}")
+    format!("{co_admin} removed the host {machine}")
 }
 
 pub fn co_admin_watcher(co_admin: &str, machine: &str, on: bool) -> String {
@@ -1116,8 +1411,8 @@ pub fn co_admin_watcher(co_admin: &str, machine: &str, on: bool) -> String {
         format!("{co_admin} stopped {machine} watching Bottleship")
     }
 }
-pub const WATCHER_ON: &str = "This machine watches Bottleship.";
-pub const WATCHER_OFF: &str = "This machine doesn't watch Bottleship.";
+pub const WATCHER_ON: &str = "This host watches Bottleship.";
+pub const WATCHER_OFF: &str = "This host doesn't watch Bottleship.";
 
 /// For the activity log.
 pub fn watcher_log(on: bool) -> &'static str {
@@ -1144,6 +1439,14 @@ pub fn logs_log(container: &str) -> String {
 /// key, secret, pass, code, sig, auth or session (X-Plex-Token,
 /// access_token, X-Amz-Signature…); encoded and HTML-escaped addresses are
 /// read too. Not every secret can be recognised.
+/// A container's log line, for the Logs tab, a search and the download:
+/// secrets in addresses hidden ([`redact`]), then Ghostship's own rule for
+/// log lines (names, Bearer and Basic, secret-looking words). Activity and
+/// alerts keep [`redact`] alone.
+pub fn hide_log(line: &str) -> String {
+    ghostship_proto::inspect::hide_log_line(&redact(line))
+}
+
 pub fn redact(line: &str) -> String {
     const SECRET_PARTS: [&str; 8] = [
         "token", "key", "secret", "pass", "code", "sig", "auth", "session",
@@ -1238,23 +1541,38 @@ pub fn log_time(at_ns: i64) -> String {
 
 // The container map (step 51).
 pub const MAP_TITLE: &str = "Containers";
-pub const MAP_INTRO: &str = "What each machine runs, as its Ghostship last reported it: Podman pods and compose projects, their containers, and for each app behind Caddy the way in from the internet.";
+pub const MAP_INTRO: &str = "What each host runs, as its Ghostship last reported it: Podman pods and compose projects, their containers, and for each app behind Caddy the way in from the internet.";
 pub const MAP_INTRO_MORE: &str = "Containers' settings and passwords are never read for this.";
-pub const MAP_NO_MACHINES: &str = "No machines with Ghostship yet.";
-pub const MAP_ADD_MACHINE: &str = "Add one under Machines.";
-pub const MAP_ALL_MACHINES: &str = "All machines";
+/// Settings → Containers, without a host chosen.
+pub const CONTAINERS_SETTINGS_INTRO: &str =
+    "Which hosts send their containers, and what Bottleship does with them.";
+pub const CONTAINERS_LIST_LINK: &str = "See all containers";
+pub const CONTAINERS_HOSTS_HEADING: &str = "Hosts";
+pub const CONTAINERS_COL_HOST: &str = "Host";
+pub const CONTAINERS_MAP_LINK: &str = "Map and details";
+pub const CONTAINER_ALERTS_WHAT: &str =
+    "Be told when a container stops, uses too much, or writes something to its logs.";
+pub const CONTAINER_ALERTS_OPEN: &str = "Change alert rules";
+pub const MAP_NO_MACHINES: &str = "No hosts with Ghostship yet.";
+pub const MAP_ADD_MACHINE: &str = "Add one under Hosts.";
+pub const MAP_ALL_MACHINES: &str = "All hosts";
 pub const MAP_NOT_ALLOWED: &str =
-    "This machine doesn't allow \"containers\", so its Ghostship sends no container list.";
-pub const MAP_NO_DETAILS: &str = "Pods, networks, images and quadlet files show once this machine's Ghostship has sent them (it is asked when it connects, and every 10 minutes). An older Ghostship doesn't send them: update it.";
+    "This host doesn't allow \"containers\", so its Ghostship sends no container list.";
+pub const MAP_NO_DETAILS: &str = "Pods, networks, images and quadlet files show once this host's Ghostship has sent them (it is asked when it connects, and every 10 minutes). An older Ghostship doesn't send them: update it.";
 pub const MAP_DETAILS_FROM: &str = "Details from";
 pub const MAP_TRUNCATED: &str =
-    "This machine has more than the map can show: some containers, images or files are left out.";
-pub const MAP_LABEL: &str = "A map of each machine: its pods and compose projects, their containers, and the apps that reach them through Caddy. The tables below list the same, with more detail.";
+    "This host has more than the map can show: some containers, images or files are left out.";
+pub const MAP_LABEL: &str = "A map of each host: its pods and compose projects, their containers, and the apps that reach them through Caddy. The tables below list the same, with more detail.";
 pub const MAP_SHOW: &str = "Show the map";
 pub const MAP_INTERNET: &str = "Internet";
 pub const MAP_ALONE: &str = "On its own";
 pub const MAP_POD: &str = "Pod";
 pub const MAP_PROJECT: &str = "Compose project";
+// C6 Task 9: Dozzle's labels (dev.dozzle.* or ghostship.*).
+pub const MAP_LABEL_GROUP: &str = "Group label";
+pub const MAP_LABEL_OPEN: &str = "Open";
+pub const MAP_LABEL_KEPT: &str = "Stopped on purpose (keep label)";
+pub const MAP_LABEL_UPDATE_OFF: &str = "Never updated (update=off label)";
 pub const MAP_GATED: &str = "through the gate";
 pub const MAP_OPEN: &str = "open to everyone, no gate";
 pub const MAP_CONTAINERS: &str = "Containers";
@@ -1350,15 +1668,13 @@ pub fn host_new_image(machine: &str, image: &str) -> String {
     format!("{machine}: a new image, {image}, appeared.")
 }
 pub fn host_socket(machine: &str, container: &str) -> String {
-    format!(
-        "{machine}: {container} has the container socket, so it can do anything on the machine."
-    )
+    format!("{machine}: {container} has the container socket, so it can do anything on the host.")
 }
 pub fn host_privileged(machine: &str, container: &str) -> String {
-    format!("{machine}: {container} runs privileged, so it can do anything on the machine.")
+    format!("{machine}: {container} runs privileged, so it can do anything on the host.")
 }
 pub fn host_network(machine: &str, container: &str) -> String {
-    format!("{machine}: {container} uses the machine's own network, around its firewall rules.")
+    format!("{machine}: {container} uses the host's own network, around its firewall rules.")
 }
 pub fn host_strong_rights(machine: &str, container: &str, caps: &[String]) -> String {
     format!(
@@ -1367,17 +1683,17 @@ pub fn host_strong_rights(machine: &str, container: &str, caps: &[String]) -> St
     )
 }
 pub fn host_processes(machine: &str, container: &str) -> String {
-    format!("{machine}: {container} shares the machine's processes, so it can reach into them.")
+    format!("{machine}: {container} shares the host's processes, so it can reach into them.")
 }
 pub fn host_root(machine: &str, container: &str, folders: &[String]) -> String {
     format!(
-        "{machine}: {container} has the machine's own system folders mounted in ({}), which can include the container socket.",
+        "{machine}: {container} has the host's own system folders mounted in ({}), which can include the container socket.",
         folders.join(", ")
     )
 }
 pub fn host_devices(machine: &str, container: &str, devices: &[String]) -> String {
     format!(
-        "{machine}: {container} has devices from the machine ({}); a graphics card for video is common, a disk or memory is not.",
+        "{machine}: {container} has devices from the host ({}); a graphics card for video is common, a disk or memory is not.",
         devices.join(", ")
     )
 }
@@ -1405,14 +1721,14 @@ pub fn host_file_twice(machine: &str, path: &str) -> String {
 }
 pub fn host_watch_off(machine: &str) -> String {
     format!(
-        "{machine}: host watch was turned off on the machine itself, and what it knew was forgotten."
+        "{machine}: host watch was turned off on the host itself, and what it knew was forgotten."
     )
 }
 pub const HOST_EXPECTED_BUTTON: &str = "Expected";
 pub const HOST_EXPECTED_DONE: &str = "Marked expected: it won't be warned about again.";
 pub const HOST_EXPECTED_GONE: &str = "That warning is no longer there.";
 pub const HOST_EXPECTED_ADMIN_ONLY: &str =
-    "Only the Admin can mark this expected: it gives a container the whole machine.";
+    "Only the Admin can mark this expected: it gives a container the whole host.";
 
 pub fn expected_log(subject: &str) -> String {
     format!("marked expected: {subject}")
@@ -1422,7 +1738,7 @@ pub fn co_admin_expected(co_admin: &str, machine: &str, subject: &str) -> String
 }
 
 // Waking a device (step 52).
-pub const WAKE_NOT_FROM_THERE: &str = "That machine can't wake this device: it doesn't allow \"wake\", or hasn't seen the device on its network.";
+pub const WAKE_NOT_FROM_THERE: &str = "That host can't wake this device: it doesn't allow \"wake\", or hasn't seen the device on its network.";
 pub fn wake_log(mac: &str) -> String {
     format!("sent a wake packet to {mac}")
 }
@@ -1442,7 +1758,7 @@ pub const COL_GPU: &str = "Graphics";
 pub const COL_VERSION: &str = "Version";
 pub const FILTER_SEARCH: &str = "Search by name";
 pub const FILTER_SHOW: &str = "Show";
-pub const FILTER_NONE: &str = "No machine matches. Clear the search or choose All machines.";
+pub const FILTER_NONE: &str = "No host matches. Clear the search or choose All hosts.";
 pub const LEVEL_WARNING: &str = "warning";
 pub const LEVEL_CRITICAL: &str = "critical";
 
@@ -1450,7 +1766,7 @@ pub const LEVEL_CRITICAL: &str = "critical";
 pub fn show_label(show: super::table::Show) -> &'static str {
     use super::table::Show;
     match show {
-        Show::All => "All machines",
+        Show::All => "All hosts",
         Show::Connected => "Connected",
         Show::Offline => "Offline",
         Show::Waiting => "Waiting to pair",
@@ -1487,20 +1803,20 @@ pub fn with_level(value: &str, level: Option<ghostship_proto::conditions::Level>
 
 // Alert limits for one machine.
 pub const LIMITS_HEADING: &str = "Alert limits";
-pub const LIMITS_INTRO: &str = "When this machine warns you. A warning is raised when the level is held at or above the first number; critical, at or above the second. Disk use warns at once; the others must be held for the minutes you set (five for temperature and ten for the rest when you set none, up to sixty). Load is the machine's one-minute load average as a share of its cores. Network traffic counts every connection, both ways, and the standard limit is so high that it raises nothing until you set a lower one.";
+pub const LIMITS_INTRO: &str = "When this host warns you. A warning is raised when the level is held at or above the first number; critical, at or above the second. Disk use warns at once; the others must be held for the minutes you set (five for temperature and ten for the rest when you set none, up to sixty). Load is the host's one-minute load average as a share of its cores. Network traffic counts every connection, both ways, and the standard limit is so high that it raises nothing until you set a lower one.";
 pub const LIMITS_WARNING: &str = "Warn at";
 pub const LIMITS_CRITICAL: &str = "Critical at";
 pub const STAND_IN_TYPE: &str = "text/html; charset=utf-8";
 pub const STAND_IN_DISPOSITION: &str = "attachment; filename=\"ship-down.html\"";
 pub const STAND_IN_LINK: &str = "Download the stand-in page";
 pub const STAND_IN_HINT: &str =
-    "A second machine can show it when this whole machine is down; the guide is docs/TAKEOVER.md.";
+    "A second host can show it when this whole host is down; the guide is docs/TAKEOVER.md.";
 pub const LIMITS_MINUTES: &str = "Held for (minutes)";
 pub const LIMITS_AT_ONCE: &str = "at once";
-pub const LIMITS_ALL_HEADING: &str = "Alert limits for every machine";
-pub const LIMITS_ALL_INTRO: &str = "Set the same limits on all the machines at once. It replaces each machine's own limits for the kinds below.";
-pub const LIMITS_ALL_LOG: &str = "set the alert limits of every machine";
-pub const LIMITS_ALL_SUBJECT: &str = "every machine";
+pub const LIMITS_ALL_HEADING: &str = "Alert limits for every host";
+pub const LIMITS_ALL_INTRO: &str = "Set the same limits on all the hosts at once. It replaces each host's own limits for the kinds below.";
+pub const LIMITS_ALL_LOG: &str = "set the alert limits of every host";
+pub const LIMITS_ALL_SUBJECT: &str = "every host";
 pub const LIMITS_DISK: &str = "Disk use (%)";
 pub const LIMITS_HOT: &str = "Temperature (°C)";
 pub const LIMITS_CPU: &str = "Processor use (%)";
@@ -1508,7 +1824,7 @@ pub const LIMITS_MEMORY: &str = "Memory use (%)";
 pub const LIMITS_LOAD: &str = "Load (% of the cores)";
 pub const LIMITS_NETWORK: &str = "Network traffic (MB/s)";
 pub const LIMITS_STANDARD: &str = "Standard limits are in use for everything.";
-pub const LIMITS_OWN: &str = "Some limits are set for this machine; the rest are standard.";
+pub const LIMITS_OWN: &str = "Some limits are set for this host; the rest are standard.";
 pub const LIMITS_SAVED: &str = "The limits are saved.";
 pub const LIMITS_REFUSED: &str = "Nothing was saved: each critical limit must be above its warning limit, and a percentage can't be over 100.";
 
@@ -1534,6 +1850,1497 @@ pub const LIMITS_LOG: &str = "changed the alert limits";
 pub const LIMITS_RESET_LOG: &str = "went back to the standard alert limits";
 pub fn co_admin_limits(co_admin: &str, machine: &str) -> String {
     format!("{co_admin} changed the alert limits of {machine}")
+}
+
+// Machine cards (#519, parts 1 to 3).
+pub const USAGE_TITLE: &str = "Host usage";
+pub const USAGE_INTRO: &str = "What one host has been doing: its numbers now and its graphs. Point at one graph and the same moment is marked on all of them.";
+pub const USAGE_MACHINE: &str = "Host";
+pub const USAGE_SHOW: &str = "Show";
+pub const USAGE_NOW: &str = "Now";
+pub const USAGE_GROUP_PROCESSOR: &str = "Processor, memory and heat";
+pub const USAGE_GROUP_DISKS: &str = "Disks";
+pub const USAGE_GROUP_NETWORK: &str = "Network";
+pub const USAGE_GROUP_CONTAINERS: &str = "Busiest containers";
+pub const USAGE_NO_READINGS: &str = "No readings in this time yet. Come back in a few minutes.";
+pub const USAGE_QUIET: &str = "This host is not connected, so these numbers are old.";
+pub const USAGE_BACK: &str = "Back to Hosts";
+pub const USAGE_NO_MACHINES: &str = "No hosts yet.";
+pub const USAGE_ZOOM_NOTE: &str =
+    "Choose a shorter or longer time above to look closer or further back.";
+pub const SHAPE_OK: &str = "\u{25cf}";
+pub const SHAPE_PROBLEM: &str = "\u{25b2}";
+pub const SHAPE_NONE: &str = "\u{25cb}";
+pub const SHAPE_STOPPED: &str = "\u{25a0}";
+pub const TILE_PROBLEM: &str = "problem";
+pub const TILE_RUNNING: &str = "running";
+pub const TILE_STOPPED: &str = "stopped";
+pub const DOT: &str = " \u{b7} ";
+
+pub fn list_address(path: &str) -> String {
+    format!("{path}?view=list")
+}
+
+pub fn usage_address(path: &str, id: &str, range: &str) -> String {
+    format!("{path}?id={id}&range={range}")
+}
+
+pub fn signed(shape: &str, word: &str) -> String {
+    format!("{shape} {word}")
+}
+
+/// A short "ago" for a quiet machine.
+pub fn ago(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    match seconds {
+        0..=89 => "a minute".to_string(),
+        90..=5_399 => format!("{} minutes", (seconds + 30) / 60),
+        5_400..=129_599 => format!("{} hours", (seconds + 1_800) / 3_600),
+        _ => format!("{} days", (seconds + 43_200) / 86_400),
+    }
+}
+
+pub const RING_VIEWBOX: &str = "0 0 36 36";
+pub const RING_ROTATE: &str = "rotate(-90 18 18)";
+
+pub fn ring_dash(fill: f64) -> String {
+    format!("{fill:.1} {:.1}", 100.0 - fill)
+}
+
+pub fn ring_label(label: &str, centre: &str, word: &str) -> String {
+    format!("{label}: {centre}, {word}")
+}
+
+pub fn strip_viewbox(width: usize) -> String {
+    format!("0 0 {width} 1")
+}
+
+pub const VIEW_CARDS: &str = "Cards";
+pub const VIEW_LIST: &str = "List";
+pub const ATTENTION_HEADING: &str = "Needs attention";
+pub const NO_ATTENTION: &str = "Nothing needs attention.";
+pub const OPEN_MACHINE: &str = "Open";
+pub const RING_CPU: &str = "CPU";
+pub const RING_MEMORY: &str = "Memory";
+pub const RING_DISK: &str = "Disk";
+pub const RING_TEMP: &str = "Temp";
+pub const RING_NOT_KNOWN: &str = "Not known";
+pub const RING_OK: &str = "OK";
+pub const RING_WARNING: &str = "Warning";
+pub const RING_CRITICAL: &str = "Critical";
+pub const BUSY_HEADING: &str = "Busy, last 24 hours";
+/// From the machine's lldpd (Scanopy port, P5).
+pub const PLUGGED_INTO: &str = "Plugged into";
+pub const UPLINK_TO: &str = "to";
+pub const UPLINK_PORT: &str = "port";
+pub const UPLINK_UNNAMED: &str = "a switch with no name";
+pub const BUSY_NONE: &str = "No readings in the last 24 hours";
+pub const CONTAINERS_HEADING: &str = "Containers";
+pub const CONTAINERS_NONE: &str = "No containers reported";
+pub const NO_LIMIT: &str = "No limit";
+pub const SHOW_MORE: &str = "Show the rest";
+pub const STALE_NOTE: &str = "Old numbers, not live";
+
+/// A ring's centre: the number, or a dash when it isn't known.
+pub fn ring_value(share: Option<f64>, unit: &str) -> String {
+    share.map_or_else(
+        || "\u{2013}".to_string(),
+        |share| format!("{share:.0}{unit}"),
+    )
+}
+
+pub fn busy_summary(average: f64, highest: f64) -> String {
+    format!("{BUSY_HEADING}: average {average:.0} %, busiest hour {highest:.0} %")
+}
+
+pub fn last_heard(ago: &str) -> String {
+    format!("Last heard {ago} ago")
+}
+
+pub fn container_summary(total: usize, running: usize, stopped: usize, problems: usize) -> String {
+    let word = if total == 1 {
+        "container"
+    } else {
+        "containers"
+    };
+    let mut text = format!("{total} {word}: {running} running");
+    if stopped > 0 {
+        text.push_str(&format!(", {stopped} stopped"));
+    }
+    if problems > 0 {
+        let noun = if problems == 1 { "problem" } else { "problems" };
+        text.push_str(&format!(", {problems} {noun}"));
+    }
+    text
+}
+
+pub fn more_containers(count: usize) -> String {
+    format!("Show {count} more")
+}
+
+pub fn container_cpu(percent: f32) -> String {
+    format!("CPU {percent:.0} %")
+}
+
+pub fn on_machine(name: &str) -> String {
+    format!("on {name}")
+}
+
+// ---- One machine's tabs (#519, tasks 4 to 6) ----
+pub const TABS_NAV: &str = "Parts of this host";
+pub const TAB_OVERVIEW: &str = "Overview";
+pub const TAB_CONTAINERS: &str = "Containers";
+pub const TAB_SERVICES: &str = "Services";
+pub const TAB_DRIVES: &str = "Drives";
+pub const TAB_USAGE: &str = "Usage";
+pub const TAB_NETWORK: &str = "Network";
+pub const TAB_ALERTS: &str = "Alerts";
+/// Containers C3.
+pub const TAB_STACKS: &str = "Stacks";
+pub const BACK_TO_MACHINES: &str = "Hosts";
+pub const UPDATED: &str = "Updated";
+pub const WAITING_FIRST: &str = "Waiting for the first reading from this host.";
+pub const BUSIEST_CONTAINERS: &str = "Busiest containers";
+pub const THIS_MACHINE: &str = "This host";
+pub const OS_LINE: &str = "System";
+pub const NO_USAGE_YET: &str = "No container figures yet.";
+pub const ALERTS_NONE: &str = "Nothing is wrong.";
+pub const ALERTS_SINCE: &str = "since";
+pub const ALERTS_LIMITS: &str =
+    "Change when it warns, and what it allows, under What this host allows.";
+pub const ALERTS_LINK: &str = "Open Settings, Hosts";
+pub const USAGE_WAIT: &str = "Come back in a few minutes: there are not enough readings yet.";
+pub const NETWORK_CHECKS_HEADING: &str = "Checks";
+pub const NETWORK_CHECKS_OFF: &str = "No network checks yet. On that host, set GHOSTSHIP_CHECKS, like Web=https://example.com/health;Database=tcp:db.local:5432, and restart Ghostship.";
+pub const NETWORK_NONE: &str = "No network figures yet.";
+pub const NETWORK_FAILED: &str = "failed";
+pub const NETWORK_WORKED: &str = "worked";
+pub const DRIVES_SPACE: &str = "Space";
+pub const DRIVES_POOLS: &str = "Pools";
+pub const DRIVES_OFF: &str = "No drive health yet. Allow \"drives\" on that host and set up the small SMART timer; the steps are in the Ghostship guide (Drive health).";
+pub const DRIVE_FAILING: &str = "Failing";
+pub const DRIVE_WATCH: &str = "Watch this drive";
+pub const DRIVE_HEALTHY: &str = "Healthy";
+pub const DRIVE_UNKNOWN: &str = "Not known";
+pub const DRIVE_TEMP: &str = "Temperature";
+pub const DRIVE_HOURS: &str = "On for";
+pub const DRIVE_BAD: &str = "Bad sectors";
+pub const DRIVE_WEAR: &str = "Worn";
+pub const DRIVE_SPARE: &str = "Spare left";
+pub const DRIVE_MEDIA: &str = "Media errors";
+pub const DRIVE_READ: &str = "Read";
+pub const DRIVE_WRITE: &str = "Write";
+pub const NOT_KNOWN: &str = "Not known";
+pub const CONTAINERS_FILTER: &str = "Show containers";
+pub const FILTER_ALL: &str = "All";
+pub const FILTER_RUNNING: &str = "Running";
+pub const FILTER_STOPPED: &str = "Stopped";
+pub const FILTER_PROBLEMS: &str = "Problems";
+pub const CONTAINER_MEMORY: &str = "Memory";
+pub const CONTAINER_MORE: &str = "More";
+pub const CONTAINER_IMAGE: &str = "Image";
+pub const CONTAINER_PORTS: &str = "Ports";
+pub const CONTAINER_WHY: &str = "Why";
+pub const ACTIONS_ELSEWHERE: &str = "To start, stop, restart or read the logs of one, use Settings, Hosts (it asks for two-step sign-in).";
+pub const SERVICE_FAILED: &str = "Failed";
+pub const SERVICE_RUNNING: &str = "Running";
+pub const SERVICE_STOPPED: &str = "Stopped";
+pub const SERVICE_COUNT_NONE: &str = "No system services reported yet.";
+pub const UPDATE_GHOSTSHIP: &str =
+    "This Ghostship is older than this page. Update Ghostship on that host to see it.";
+pub const LOW: &str = "Lowest";
+pub const AVERAGE: &str = "Average";
+pub const HIGH: &str = "Highest";
+
+/// "Its host doesn't allow it yet: add "x" to GHOSTSHIP_ALLOW on that machine."
+pub fn tab_not_allowed(word: &str) -> String {
+    format!(
+        "This host doesn't allow it yet. On that host, add \"{word}\" to GHOSTSHIP_ALLOW and restart Ghostship."
+    )
+}
+
+/// "Containers 12" on a tab.
+pub fn tab_with_count(name: &str, count: usize) -> String {
+    format!("{name} {count}")
+}
+
+/// "Updated 4 seconds ago".
+pub fn updated_ago(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 90 {
+        format!("{UPDATED} {seconds} seconds ago")
+    } else {
+        format!("{UPDATED} {} ago", ago(seconds))
+    }
+}
+
+/// "34 °C".
+pub fn degrees(celsius: f32) -> String {
+    format!("{celsius:.0} °C")
+}
+
+/// "2.1 years".
+pub fn years_on(hours: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let years = hours as f64 / 8_766.0;
+    if years >= 1.0 {
+        format!("{years:.1} years")
+    } else {
+        format!("{} days", hours / 24)
+    }
+}
+
+/// "8 (+3)": bad sectors and how many more than a week ago.
+pub fn bad_sectors_line(now: u64, grown: Option<i64>) -> String {
+    match grown {
+        Some(more) if more > 0 => format!("{now} (+{more})"),
+        _ => now.to_string(),
+    }
+}
+
+/// "45% busy".
+pub fn percent_busy(percent: f32) -> String {
+    format!("{percent:.0}% busy")
+}
+
+/// "Memory 210 MB" in a container's tile.
+pub fn container_memory(used: u64, limit: Option<u64>) -> String {
+    let used = size(i64::try_from(used).unwrap_or(i64::MAX));
+    match limit {
+        Some(limit) => format!(
+            "{used} / {}",
+            size(i64::try_from(limit).unwrap_or(i64::MAX))
+        ),
+        None => format!("{used} ({NO_LIMIT})"),
+    }
+}
+
+/// "3 hours ago" for a time that has passed ("a minute" under 90 seconds).
+pub fn ago_words(seconds: i64) -> String {
+    format!("{} ago", ago(seconds))
+}
+
+/// "failed 3 times".
+pub fn checks_failed(count: u32) -> String {
+    if count == 1 {
+        "failed once".to_string()
+    } else {
+        format!("failed {count} times")
+    }
+}
+
+pub const GRAPH_DISK_FULLEST: &str = "Fullest disk";
+
+/// "CPU use: Lowest 3%, Average 12%, Highest 80%. Memory use: Highest 44%".
+pub fn usage_summary(lowest: f64, average: f64, highest: f64, memory: f64) -> String {
+    format!(
+        "{GRAPH_CPU}: {LOW} {lowest:.0}%, {AVERAGE} {average:.0}%, {HIGH} {highest:.0}%. {GRAPH_MEMORY}: {HIGH} {memory:.0}%"
+    )
+}
+
+/// Between two names in a list.
+pub const LIST_JOIN: &str = ", ";
+
+/// What a core's bar says when hovered: "3 45%".
+pub fn core_title(core: usize, share: f32) -> String {
+    format!("{core} {}%", share.round())
+}
+
+/// The bar's class, with its height as a ready-made class (inline style is blocked by the page policy).
+pub fn bar_height(share: f32) -> String {
+    format!("core-bar fill-h-{:.0}", share.clamp(0.0, 100.0))
+}
+
+/// "34 ms".
+pub fn millis(ms: u32) -> String {
+    format!("{ms} ms")
+}
+
+/// A drive's size the way it is sold: "8 TB", "500 GB" (decimal units).
+pub fn capacity(bytes: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let value = bytes as f64;
+    let trimmed = |number: f64| {
+        let text = format!("{number:.1}");
+        text.strip_suffix(".0").map_or(text.clone(), str::to_string)
+    };
+    if value >= 1e12 {
+        format!("{} TB", trimmed(value / 1e12))
+    } else {
+        format!("{} GB", trimmed(value / 1e9))
+    }
+}
+
+pub const LIVE_PAUSE: &str = "Pause updates";
+pub const LIVE_RESUME: &str = "Resume updates";
+pub const LIVE_FAILED: &str = "Not updating";
+pub const LIVE_IDLE: &str = "Paused: nothing was touched for 10 minutes.";
+
+// ---- All hosts: the Containers and Usage tabs (#519, task 7) ----
+pub const ALL_TABS_NAV: &str = "Hosts pages";
+pub const ALL_TAB_MACHINES: &str = "Hosts";
+/// The everyday page's name (UI overhaul M1). Settings says "Hosts" too
+/// ([`TITLE`]), where pairing happens.
+pub const SERVERS_TITLE: &str = "Hosts";
+/// The side panel beside the servers (M2): the view and live updates.
+pub const SERVERS_SIDE: &str = "View and updates";
+/// The Usage tab's link to the page of graphs, now that the switch of the
+/// same name is gone from the top of the page (M4).
+pub const USAGE_GRAPHS_PAGE: &str = "Usage graphs page";
+// Tabs drawn now for what comes later (M2, M3): each says honestly that it
+// is not set up, what it will show, and offers one way on.
+pub const SOON_DISKS: &str = "Disks and pools";
+pub const SOON_DISKS_WHAT: &str = "Each drive and ZFS pool on every host: health, space, scrubs and SMART readings. Each host's Drives tab shows its own now.";
+pub const SOON_SERVICES: &str = "Services";
+pub const SOON_SERVICES_WHAT: &str = "The services every host runs, and whether each one answers. Each host's Services tab shows its own now.";
+pub const SOON_NETWORK: &str = "Network";
+pub const SOON_NETWORK_WHAT: &str =
+    "Each host's links, addresses and traffic, side by side. The Network page has the map now.";
+pub const SOON_LOGS: &str = "Logs";
+pub const SOON_LOGS_WHAT: &str = "Live logs from every container on every host, side by side, with search. Each container's page has its own logs now.";
+pub const SOON_HARDWARE: &str = "Hardware Map";
+pub const SOON_HARDWARE_WHAT: &str = "The lab's hardware and how it fits together: racks, hosts, drives and cables. The Network page's Racks tab has the racks now.";
+pub const SOON_SCAN: &str = "Scan";
+pub const SOON_SCAN_WHAT: &str =
+    "What a network scan found on each host: open ports and the services behind them.";
+pub const SOON_OPEN_MACHINES: &str = "Open host settings";
+pub const SOON_OPEN_NETWORK: &str = "Open the Network page";
+pub const SOON_OPEN_RACKS: &str = "Open the Racks tab";
+pub const SOON_OPEN_NETWORK_SETTINGS: &str = "Open network settings";
+
+/// "Logs is not set up yet."
+pub fn soon_title(name: &str) -> String {
+    format!("{name} is not set up yet.")
+}
+pub const ALL_TAB_CONTAINERS: &str = "Containers";
+pub const ALL_TAB_USAGE: &str = "Usage";
+pub const SEARCH_LABEL: &str = "Search";
+pub const SEARCH_BUTTON: &str = "Search";
+pub const NO_MATCH: &str = "No container matches.";
+pub const BUSIEST_HEADING: &str = "Busiest containers";
+pub const BY_CPU: &str = "Processor";
+pub const BY_MEMORY: &str = "Memory";
+pub const BY_NETWORK: &str = "Network";
+pub const BY_LABEL: &str = "Ordered by";
+pub const TIMES_HEADING: &str = "Busiest times";
+pub const FILLING_HEADING: &str = "Filling up";
+pub const FILLING_NONE: &str = "No change";
+pub const FILLING_WAIT: &str = "Not enough days of readings yet.";
+pub const NO_HISTORY_YET: &str = "No container history yet. Come back in a few minutes.";
+pub const TIMES_WAIT: &str = "Come back after a day of readings.";
+pub const ALL_MACHINES: &str = "All hosts";
+pub const MACHINE_PICK: &str = "Host";
+pub const SHOW_BUTTON: &str = "Show";
+pub const GRAPHS_LINK: &str = "Graphs for one host";
+
+/// "7 PM", "12 AM".
+pub fn clock_hour(hour: u32) -> String {
+    let hour = hour % 24;
+    let (twelve, suffix) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!("{twelve} {suffix}")
+}
+
+/// "Busiest around 7 PM to 10 PM".
+pub fn busy_window(start: u32) -> String {
+    format!(
+        "Busiest around {} to {}",
+        clock_hour(start),
+        clock_hour(start + 3)
+    )
+}
+
+/// "full in about 5 weeks", "full in about 9 days".
+pub fn full_in(days: i64) -> String {
+    match days {
+        0 => "full now".to_string(),
+        1..=13 => format!("full in about {days} days"),
+        _ => format!("full in about {} weeks", (days + 3) / 7),
+    }
+}
+
+/// "41%" for a processor share, "1.2 GB" for memory, "3.4 MB/s" for network.
+pub fn top_value(by: &str, average: f64) -> String {
+    match by {
+        "memory" => size(average as i64),
+        "network" => speed(average.max(0.0) as u64),
+        _ => format!("{average:.0}%"),
+    }
+}
+
+/// A bar's width as a style.
+pub fn bar_width(percent: f64) -> String {
+    format!("busiest-fill fill-w-{:.0}", percent.clamp(0.0, 100.0))
+}
+
+/// The heading over graphs for a stretch the viewer picked.
+pub fn custom_heading(from: &str, to: &str) -> String {
+    format!("{from} to {to}")
+}
+
+pub const WINDOW_LEGEND: &str = "Pick a stretch";
+pub const WINDOW_FROM: &str = "From";
+pub const WINDOW_TO: &str = "To";
+pub const WINDOW_SHOW: &str = "Show this stretch";
+pub const WINDOW_HINT: &str =
+    "Up to a week back, at least five minutes. Dragging across any graph picks the stretch too.";
+pub const WINDOW_RESET: &str = "Back to a ready-made range";
+pub const WINDOW_DRAG_NOTE: &str = "Drag across a graph to zoom in on that stretch.";
+
+pub const PARAM_ID: &str = "id";
+pub const PARAM_TAB: &str = "tab";
+pub const TAB_USAGE_KEY: &str = "usage";
+
+/// A moment as a date box writes it, in `zone`.
+pub fn box_stamp(seconds: i64, zone: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_second(seconds)
+        .map(|moment| {
+            moment
+                .to_zoned(zone.clone())
+                .strftime("%Y-%m-%dT%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// A moment as a date and time to read, in `zone`.
+pub fn stamp(seconds: i64, zone: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_second(seconds)
+        .map(|moment| {
+            moment
+                .to_zoned(zone.clone())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+pub const CT_NAME: &str = "Container";
+pub const CT_MACHINE: &str = "Host";
+pub const CT_STATE: &str = "State";
+pub const CT_IMAGE: &str = "Image";
+pub const CT_CPU: &str = "Processor";
+// C6 Task 10: Dozzle's table columns and row details.
+pub const CT_MEMORY: &str = "Memory";
+pub const CT_NETWORK: &str = "Network";
+pub const CT_DISK: &str = "Disk";
+pub const CT_CREATED: &str = "Created";
+pub const CT_DETAILS: &str = "Details";
+pub const CT_LINK_LOGS: &str = "Logs";
+pub const CT_LINK_STATS: &str = "Stats";
+pub const CT_LINK_DETAILS: &str = "Settings and details";
+/// "↓ 2 MB/s ↑ 40 KB/s"
+pub fn ct_network(down: &str, up: &str) -> String {
+    format!("↓ {down} ↑ {up}")
+}
+pub const CT_PORTS: &str = "Ports";
+pub const CT_STATUS: &str = "Status";
+/// A published port in few words: Docker's `0.0.0.0:8585->8585/tcp` is
+/// shown as `:8585` when both numbers match, `:8080->80` when they don't;
+/// a port on one address only keeps that address.
+pub fn port_short(port: &str) -> String {
+    let port = port.strip_suffix("/tcp").unwrap_or(port);
+    let port = port
+        .strip_prefix("0.0.0.0")
+        .or_else(|| port.strip_prefix("[::]"))
+        .or_else(|| port.strip_prefix("::"))
+        .unwrap_or(port);
+    match port.rsplit_once(':').and_then(|(front, rest)| {
+        rest.split_once("->")
+            .map(|(outside, inside)| (front, outside, inside))
+    }) {
+        Some((front, outside, inside)) if outside == inside => format!("{front}:{outside}"),
+        _ => port.to_string(),
+    }
+}
+
+/// Every published port, as Docker said them, for a cell's title.
+pub fn ports_list(ports: &[String]) -> String {
+    ports.join(", ")
+}
+
+/// The grid rows a rack plate covers: units counted from the bottom, the
+/// grid's rows from the top, so the top unit is row 1.
+pub fn rack_rows(units: i64, start_u: i64, height_u: i64) -> String {
+    let top = units - (start_u + height_u - 1) + 1;
+    // Classes, not a style attribute: the pages' content policy allows no
+    // inline style. The stylesheet has a class for each of 1 to 60.
+    format!("rack-at-{top} rack-span-{height_u}")
+}
+
+/// The classes of an empty unit's row.
+pub fn rack_empty_class(units: i64, unit: i64) -> String {
+    format!("rack-empty {}", rack_rows(units, unit, 1))
+}
+
+/// The classes of a plate over `height_u` units from `start_u`.
+pub fn rack_plate_class(units: i64, start_u: i64, height_u: i64) -> String {
+    format!("rack-plate {}", rack_rows(units, start_u, height_u))
+}
+
+/// "3 of 12 containers shown".
+pub fn ct_count(shown: usize, all: usize) -> String {
+    format!("{shown} of {all} containers shown")
+}
+
+/// The classes of a container's state pill.
+pub fn state_pill_class(look: &str) -> String {
+    format!("state-pill state-{look}")
+}
+pub const CT_LAYOUT: &str = "How containers are shown";
+pub const CT_VIEW_TILES: &str = "Tiles";
+pub const CT_VIEW_TABLE: &str = "Table";
+pub const CT_VIEW_TABLE_KEY: &str = "table";
+pub const CT_DIR_DOWN_KEY: &str = "down";
+
+/// A container's state with its health after it, when it has one.
+pub fn state_with_health(state: &str, health: Option<&str>) -> String {
+    match health {
+        Some(health) if health != "none" => format!("{state} ({health})"),
+        _ => state.to_string(),
+    }
+}
+
+/// What a container's state pill says: its state, the exit code when it
+/// stopped with one ("Exited (137) 2 hours ago" gives `exited (137)`), and
+/// its health.
+pub fn state_pill_words(state: &str, status: &str, health: Option<&str>) -> String {
+    let code = status
+        .strip_prefix("Exited (")
+        .and_then(|rest| rest.split_once(')'))
+        .and_then(|(code, _)| code.parse::<i32>().ok());
+    match (state, code) {
+        ("exited", Some(code)) => format!("exited ({code})"),
+        _ => state_with_health(state, health),
+    }
+}
+
+/// How a container's state pill looks: `up` (running and not unhealthy),
+/// `down` (unhealthy, dead, or stopped with a failing code) or `quiet`
+/// (stopped on purpose, created, paused). The word is always shown too.
+pub fn state_pill_look(state: &str, status: &str, health: Option<&str>) -> &'static str {
+    if health == Some("unhealthy") || state == "dead" {
+        return "down";
+    }
+    let failing_exit = status
+        .strip_prefix("Exited (")
+        .and_then(|rest| rest.split_once(')'))
+        .and_then(|(code, _)| code.parse::<i32>().ok())
+        .is_some_and(|code| code != 0);
+    match state {
+        "running" if !failing_exit => "up",
+        "exited" if failing_exit => "down",
+        _ => "quiet",
+    }
+}
+
+/// A container's processor share.
+pub fn cpu_share(value: f32) -> String {
+    format!("{value:.1}%")
+}
+
+// ---------------------------------------------------- one container's page (C1)
+
+/// "jellyfin on media-box".
+pub fn container_heading(container: &str, machine: &str) -> String {
+    format!("{container} on {machine}")
+}
+pub const CONTAINER_TABS_NAV: &str = "This container";
+pub const CONTAINER_TAB_DETAILS: &str = "Details";
+pub const CONTAINER_TAB_STATS: &str = "Stats";
+pub const CONTAINER_TAB_LOGS: &str = "Logs";
+pub const CONTAINER_TAB_INSPECT: &str = "Inspect";
+// C5 Task 10: making volumes and networks.
+pub const STORAGE_CREATE_OFF: &str = "To make volumes and networks here, the host allows \"storage_create\" (and its Ghostship is up to date).";
+pub const VOLUME_ADD: &str = "Add volume";
+pub const VOLUME_MAKE: &str = "Make the volume";
+pub const VOLUME_OPTIONS: &str = "Options";
+pub const VOLUME_OPTIONS_HINT: &str = "Empty for a plain volume. One key=value per line: type (none, tmpfs, nfs, nfs4), o and device. A folder of the host (type=none, o=bind) must be inside its bind roots.";
+pub const VOLUME_BAD_OPTIONS: &str = "Write each option as key=value.";
+pub const NETWORK_ADD: &str = "Add network";
+pub const NETWORK_MAKE: &str = "Make the network";
+pub const STORAGE_NAME: &str = "Name";
+pub const NETWORK_DRIVER: &str = "Kind";
+pub const NETWORK_DRIVER_HINT: &str = "bridge keeps containers on their own network; macvlan and ipvlan put them on the host's own network, on the interface below (not in rootless Podman).";
+pub const NETWORK_PARENT: &str = "Interface (macvlan and ipvlan)";
+pub const NETWORK_SUBNET: &str = "Subnet";
+pub const NETWORK_SUBNET_HINT: &str = "Like 10.1.0.0/24; empty for the engine to pick one.";
+pub const NETWORK_GATEWAY: &str = "Gateway";
+pub const NETWORK_RANGE: &str = "Addresses given out";
+pub const NETWORK_INTERNAL: &str = "Internal (no way out to other networks)";
+pub const NETWORK_BAD: &str = "Pick bridge, macvlan or ipvlan.";
+
+pub fn volume_made_log(name: &str) -> String {
+    format!("make the volume {name}")
+}
+
+pub fn network_made_log(name: &str, driver: &str) -> String {
+    format!("make the {driver} network {name}")
+}
+
+// C5 Task 15: the containers list's extras.
+pub const QUICK_DETAILS: &str = "Details";
+pub const QUICK_STATS: &str = "Stats";
+pub const QUICK_LOGS: &str = "Logs";
+pub const QUICK_CONSOLE: &str = "Console";
+pub const VIEW_PER_PAGE: &str = "Per page";
+pub const VIEW_FACTS: &str = "On each card";
+pub const VIEW_APPLY: &str = "Apply";
+pub const FACT_STATUS: &str = "Status";
+pub const FACT_USE: &str = "CPU and memory";
+pub const FACT_IMAGE: &str = "Image";
+pub const FACT_PORTS: &str = "Ports";
+pub const PAGES: &str = "Pages";
+pub const PAGE_PREVIOUS: &str = "Previous";
+pub const PAGE_NEXT: &str = "Next";
+pub const LIVE_EVERY: &str = "Refresh";
+/// The live controls' refresh choices, in order: off, 10 s, 30 s, 1 min.
+pub const LIVE_EVERY_CHOICES: &str = "Off|Every 10 seconds|Every 30 seconds|Every minute";
+
+pub fn quick_label(link: &str, container: &str) -> String {
+    format!("{link} for {container}")
+}
+
+pub fn page_of(page: usize, pages: usize) -> String {
+    format!("Page {page} of {pages}")
+}
+
+// C5 Task 9: images.
+pub const IMAGES_OFF: &str = "To download, name, save or move images here, the host allows \"images\" (and its Ghostship is up to date).";
+pub const IMAGES_NO_MACHINE: &str = "That host isn't here any more.";
+pub const IMAGE_PULL_LABEL: &str = "Download an image";
+pub const IMAGE_PULL_HINT: &str = "Like nginx:1.27 or ghcr.io/owner/app:tag. The host uses its own registry logins; the outcome shows in the activity log.";
+pub const IMAGE_PULL: &str = "Download";
+pub const IMAGE_SEARCH_LABEL: &str = "Search Docker Hub";
+pub const IMAGE_SEARCH: &str = "Search";
+pub const IMAGE_SEARCH_NONE: &str = "Nothing found.";
+pub const IMAGE_UPLOAD_ABOUT: &str = "Or put an image saved as a .tar on the host.";
+pub const IMAGE_UPLOAD: &str = "Upload a .tar";
+pub const IMAGE_TOOLS: &str = "More";
+pub const IMAGE_TAG_LABEL: &str = "Another name";
+pub const IMAGE_TAG: &str = "Add the name";
+pub const IMAGE_EXPORT: &str = "Download as .tar";
+pub const IMAGE_EXPORT_BROKE: &str = "the download stopped part way";
+pub const IMAGE_SAVE: &str = "Save as image";
+pub const IMAGE_SAVE_LABEL: &str = "Image name";
+pub const IMAGE_SAVE_HINT: &str = "Like mine/app:snapshot. The container pauses while it is saved.";
+pub const IMAGE_SAVE_NOTE: &str = "Note (optional)";
+pub const IMAGE_BACK: &str = "Back to the images";
+pub const IMAGE_COL_NAME: &str = "Name";
+pub const IMAGE_COL_ABOUT: &str = "About";
+pub const IMAGE_COL_STARS: &str = "Stars";
+pub const IMAGE_OFFICIAL: &str = "Official";
+pub const IMAGE_NO_RANDOM: &str = "Bottleship couldn't make a safe name for it: try again.";
+pub const IMAGE_UPLOAD_HINT: &str = "A .tar made by docker save or podman save, up to 8 GiB. It goes to the host in pieces as it uploads, so a large image takes a few minutes: keep this page open.";
+pub const IMAGE_UPLOAD_FILE: &str = "The .tar file";
+pub const IMAGE_UPLOAD_SEND: &str = "Upload";
+pub const IMAGE_UPLOAD_NO_SIZE: &str =
+    "The browser didn't say how big the file is: try another browser.";
+pub const IMAGE_UPLOAD_TOO_BIG: &str = "That file is empty or bigger than 8 GiB.";
+pub const IMAGE_UPLOAD_NO_FILE: &str = "Choose a .tar file to upload.";
+pub const IMAGE_UPLOAD_BROKE: &str = "the upload stopped part way";
+pub const IMAGE_CONFIRM_AGAIN: &str =
+    "It has been more than 10 minutes since you confirmed it's you: press Upload a .tar again.";
+
+pub fn image_tools_label(image: &str) -> String {
+    format!("More for {image}")
+}
+
+pub fn image_pull_label(image: &str) -> String {
+    format!("Download {image}")
+}
+
+pub fn image_search_heading(term: &str, machine: &str) -> String {
+    format!("Images like \u{201c}{term}\u{201d}, for {machine}")
+}
+
+pub fn image_upload_heading(machine: &str) -> String {
+    format!("Upload an image to {machine}")
+}
+
+pub fn image_pull_log(image: &str) -> String {
+    format!("download the image {image}")
+}
+
+pub fn image_tag_log(source: &str, target: &str) -> String {
+    format!("name the image {source} also {target}")
+}
+
+pub fn image_save_log(container: &str, image: &str) -> String {
+    format!("save {container} as the image {image}")
+}
+
+pub fn image_export_log(image: &str) -> String {
+    format!("download the image {image} as a file")
+}
+
+pub fn image_upload_log() -> String {
+    "upload an image file".to_string()
+}
+
+// C5 Task 11: the engine's events.
+pub const EVENTS_PART: &str = "Events";
+pub const EVENTS_OFF: &str =
+    "To see the engine's events, the host allows \"events\" (and its Ghostship is up to date).";
+pub const EVENTS_CAPTION: &str = "The engine's events, newest last";
+pub const EVENTS_TIME: &str = "Time (UTC)";
+pub const EVENTS_KIND: &str = "Kind";
+pub const EVENTS_ACTION: &str = "What happened";
+pub const EVENTS_NAME: &str = "Name";
+pub const EVENTS_IMAGE: &str = "Image";
+pub const EVENTS_ALL: &str = "All kinds";
+pub const EVENTS_SEARCH: &str = "Action or name";
+pub const EVENTS_CONTAINER: &str = "Container";
+pub const EVENTS_IMAGE_KIND: &str = "Image";
+pub const EVENTS_VOLUME: &str = "Volume";
+pub const EVENTS_NETWORK: &str = "Network";
+pub const EVENTS_OTHER: &str = "Other";
+pub const EVENTS_NONE: &str = "Nothing happened in the last hour.";
+pub const EVENTS_CUT: &str = "Only the newest are shown.";
+pub const EVENTS_STOPPED: &str = "New events stopped coming: refresh the page to try again.";
+
+// C5 Task 12: the machine's engine.
+pub const ENGINE_PART: &str = "Engine";
+pub const ENGINE_ABOUT: &str = "The engine";
+pub const ENGINE_RUNS: &str = "How it runs";
+pub const ENGINE_COUNTS: &str = "Containers and images";
+pub const ENGINE_DISK: &str = "Disk use";
+pub const ENGINE_NAME: &str = "Engine";
+pub const ENGINE_VERSION: &str = "Version";
+pub const ENGINE_API: &str = "API version";
+pub const ENGINE_OS: &str = "System";
+pub const ENGINE_KERNEL: &str = "Kernel";
+pub const ENGINE_ARCH: &str = "Architecture";
+pub const ENGINE_MODE: &str = "Runs as";
+pub const ENGINE_ROOTLESS: &str = "Rootless (an ordinary user)";
+pub const ENGINE_ROOTFUL: &str = "Root";
+pub const ENGINE_STORAGE_DRIVER: &str = "Storage driver";
+pub const ENGINE_LOGGING_DRIVER: &str = "Logging driver";
+pub const ENGINE_CGROUPS: &str = "Control groups";
+pub const ENGINE_ROOT_DIR: &str = "Data folder";
+pub const ENGINE_CPUS: &str = "Processors";
+pub const ENGINE_MEMORY: &str = "Memory";
+pub const ENGINE_SECURITY: &str = "Security options";
+pub const ENGINE_CONTAINERS: &str = "Containers";
+pub const ENGINE_IMAGES: &str = "Images";
+pub const ENGINE_UPDATE: &str =
+    "This host's Ghostship is too old to describe its engine: update it.";
+
+pub fn engine_container_counts(running: u32, paused: u32, stopped: u32, all: u32) -> String {
+    format!("{all}: {running} running, {paused} paused, {stopped} stopped")
+}
+
+pub fn engine_cgroups(version: &str, driver: &str) -> String {
+    match (version.is_empty(), driver.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => format!("version {version}"),
+        (true, false) => driver.to_string(),
+        (false, false) => format!("version {version}, {driver}"),
+    }
+}
+
+// C5 Task 8: a container's console.
+pub const CONSOLE: &str = "Console";
+pub const CONSOLE_INTRO: &str = "A terminal in the container, in this page. What you type and see is never kept or logged; opening and closing it are.";
+pub const CONSOLE_KIND: &str = "Connect by";
+pub const CONSOLE_EXEC: &str = "Starting a command in it";
+pub const CONSOLE_ATTACH: &str = "Attaching to its own process";
+pub const CONSOLE_ATTACH_SAYS: &str = "Attaching shows the container's main process. Ctrl+C there can stop the container; Ctrl+P then Ctrl+Q leaves it running.";
+pub const CONSOLE_COMMAND: &str = "Command";
+pub const CONSOLE_OTHER: &str = "Other command";
+pub const CONSOLE_OTHER_HINT: &str = "Used when filled in, in place of the shell above.";
+pub const CONSOLE_USER: &str = "As user";
+pub const CONSOLE_USER_HINT: &str =
+    "Empty for the container's own user; a name or number, like root or 1000:1000.";
+pub const CONSOLE_OPEN: &str = "Open the console";
+pub const CONSOLE_NEEDS_SCRIPT: &str = "The console needs JavaScript in this browser.";
+pub const CONSOLE_CONNECTING: &str = "Connecting";
+pub const CONSOLE_CLOSE: &str = "Close";
+pub const CONSOLE_ENDED: &str = "The console closed";
+pub const CONSOLE_AGAIN: &str = "Open another";
+pub const CONSOLE_OFF: &str =
+    "This host doesn't allow consoles. Someone on the host can add \"console\" to GHOSTSHIP_ALLOW.";
+pub const CONSOLE_PROTECTED: &str = "This container is protected: it has no console here.";
+pub const CONSOLE_NOT_RUNNING: &str = "Start the container to open a console.";
+pub const CONSOLE_ALREADY: &str =
+    "You already have a console open on this container, in another tab or window.";
+pub const CONSOLE_GONE: &str = "That console form was used already or is too old. Open it again.";
+pub const CONSOLE_BAD: &str = "Pick a command, and write the user as a name or number.";
+pub const CONSOLE_IDLE: &str = "closed after 15 minutes without typing";
+pub const CONSOLE_SIGNED_OUT: &str = "closed because your sign-in ended";
+pub const CONSOLE_TIME_UP: &str = "closed after an hour: open it again to carry on";
+pub const CONSOLE_CLOSED: &str = "closed";
+
+/// The activity log's words: never what was typed.
+pub fn console_log(container: &str, attach: bool, opened: bool) -> String {
+    match (attach, opened) {
+        (false, true) => format!("open a console in {container}"),
+        (true, true) => format!("attach a console to {container}"),
+        (_, false) => format!("close the console in {container}"),
+    }
+}
+
+// C5 Task 4: add, duplicate, edit and recreate a container.
+pub const FORM_ADD: &str = "Add container";
+pub const FORM_DUPLICATE: &str = "Duplicate";
+pub const FORM_EDIT: &str = "Edit";
+pub const FORM_RECREATE: &str = "Recreate";
+pub const FORM_RECREATE_PULL: &str = "Download its image again first";
+pub const FORM_OFF: &str = "This host doesn't let Bottleship make containers: allow \"create\" on it, or \"stack_write\" and \"stack_powers\" on a Podman host.";
+pub const FORM_QUADLET_SAYS: &str = "On this host it becomes a .container file in Stacks: you see the file and what it may do before anything is written, and systemd starts it again after a restart.";
+pub const FORM_EDIT_SAYS: &str = "Saving makes it again with these settings in its place. If the new one doesn't start, the old one is put back.";
+pub const FORM_KEPT_SAYS: &str = "A variable written as its name alone keeps the value it has now: it is hidden here and copied on the host.";
+pub const FORM_TO_STACKS: &str = "Review the file";
+pub const FORM_MAKE: &str = "Make it";
+pub const FORM_WHAT: &str = "Image and command";
+pub const FORM_NAME: &str = "Name";
+pub const FORM_IMAGE: &str = "Image";
+pub const FORM_IMAGE_HINT: &str = "From a registry, with its tag: docker.io/library/nginx:1.27";
+pub const FORM_PULL: &str = "Download the image again first";
+pub const FORM_COMMAND: &str = "Command";
+pub const FORM_COMMAND_HINT: &str = "Empty for the image's own. Quote words with spaces.";
+pub const FORM_ENTRYPOINT: &str = "Entrypoint";
+pub const FORM_CONNECT: &str = "Network";
+pub const FORM_NETWORKS: &str = "Networks";
+pub const FORM_NETWORKS_HINT: &str =
+    "Names, with commas. host is the host's own network, which gives it more power.";
+pub const FORM_HOSTNAME: &str = "Host name";
+pub const FORM_POD: &str = "Pod";
+pub const FORM_POD_HINT: &str = "A pod to join (through Stacks only).";
+pub const FORM_DATA: &str = "Data and settings";
+pub const FORM_BINDS: &str = "Volumes and folders";
+pub const FORM_BINDS_HINT: &str = "One per line, source:path inside, :ro for read only. A name is a volume; /a/path is a folder of the host, allowed only inside its bind roots.";
+pub const FORM_ENV: &str = "Environment";
+pub const FORM_ENV_HINT: &str = "One NAME=value per line.";
+pub const FORM_LABELS: &str = "Labels";
+pub const FORM_LABELS_HINT: &str = "One key=value per line.";
+pub const FORM_RUN: &str = "Running";
+pub const FORM_PODMAN_RESTART: &str = "On Podman, a container made this way starts again after a restart of the host only when the podman-restart service is on. A .container file in Stacks always does.";
+pub const FORM_MEMORY: &str = "Memory limit";
+pub const FORM_MEMORY_HINT: &str = "Like 512m or 2g; empty for none.";
+pub const FORM_CPUS: &str = "CPU limit";
+pub const FORM_CPUS_HINT: &str = "Like 1.5; empty for none.";
+pub const FORM_START: &str = "Start it once made";
+pub const FORM_POWER: &str = "Power over the host";
+pub const FORM_POWER_SAYS: &str = "Each of these gives the container power over the whole host. They need \"stack_powers\" on it, and you see them again before anything is made.";
+pub const FORM_DEVICES: &str = "Devices";
+pub const FORM_DEVICES_HINT: &str = "Like /dev/dri, with commas.";
+pub const FORM_CAPS: &str = "Extra capabilities";
+pub const FORM_PRIVILEGED: &str = "Privileged (everything the host can do)";
+pub const FORM_POWER_TITLE: &str = "This container gets power over the host";
+pub const FORM_POWER_LIST: &str = "It asks for:";
+pub const FORM_POWER_ROOT: &str = "With these, whoever controls the container controls the host. Go ahead only if that's what you mean.";
+pub const FORM_POWER_GO: &str = "Make it with these powers";
+pub const FORM_POWER_OFF: &str = "This host doesn't allow \"stack_powers\", so it would refuse. Someone on the host can allow it.";
+pub const FORM_BACK: &str = "Back to the form";
+pub const FORM_BAD_COMMAND: &str = "A quote in the command isn't closed.";
+pub const FORM_BAD_BINDS: &str = "Write each volume or folder as source:/path or source:/path:ro.";
+pub const FORM_BAD_ENV: &str = "Write each variable as NAME=value, a name starting with a letter.";
+pub const FORM_BAD_LABELS: &str = "Write each label as key=value.";
+pub const FORM_BAD_MEMORY: &str = "Write the memory limit like 512m or 2g.";
+pub const FORM_BAD_CPUS: &str = "Write the CPU limit like 1.5.";
+
+/// The name Duplicate suggests.
+pub fn copy_name(name: &str) -> String {
+    format!("{name}-copy")
+}
+
+/// The activity log's words.
+pub fn create_log(edit: bool, name: &str) -> String {
+    if edit {
+        format!("make {name} again with new settings")
+    } else {
+        format!("make the container {name}")
+    }
+}
+
+/// The activity log's words.
+pub fn recreate_log(name: &str, pull: bool) -> String {
+    if pull {
+        format!("download {name}'s image again and make it again")
+    } else {
+        format!("make {name} again")
+    }
+}
+
+// C5 Task 7: showing a hidden value.
+pub const REVEAL_BUTTON: &str = "Show";
+pub const REVEALED_SAYS: &str = "Shown once: this page isn't kept, and Settings → Activity names the variable, never its value. Going back or reloading doesn't show it again.";
+pub const REVEALED_BACK: &str = "Back to Details";
+
+/// "Show API_TOKEN" (the button's name for screen readers).
+pub fn reveal_label(name: &str) -> String {
+    format!("Show {name}")
+}
+
+/// "API_TOKEN of sonarr".
+pub fn revealed_heading(name: &str, container: &str) -> String {
+    format!("{name} of {container}")
+}
+
+/// The activity log's words: the name, never the value.
+pub fn reveal_log(name: &str, container: &str, shown: bool) -> String {
+    if shown {
+        format!("showed the hidden value {name} of {container}")
+    } else {
+        format!("asked to show the hidden value {name} of {container} (not shown)")
+    }
+}
+
+// C5 Task 6: processes.
+pub const PROCESSES_HEADING: &str = "Processes";
+pub const PROCESSES_NOT_RUNNING: &str = "It isn't running, so it has no processes.";
+pub const PROCESSES_SEARCH: &str = "Search processes";
+pub const PROCESSES_SEARCH_BUTTON: &str = "Search";
+pub const PROCESSES_NONE_FOUND: &str = "No process matches.";
+pub const PROCESSES_CUT: &str = "Only the first part of the list fits: long command lines end early and some processes are left out.";
+
+/// "12 of 40 processes".
+pub fn processes_caption(shown: usize, all: usize) -> String {
+    format!("{shown} of {all} processes")
+}
+// C5 Task 5: the engine's own answer.
+pub const RAW_INTRO: &str = "The engine's own answer for this container, with secrets hidden by the same rules as Details, at every depth.";
+pub const RAW_UPDATE: &str = "Update Ghostship on this host to see the engine's own answer.";
+pub const RAW_CUT: &str =
+    "It was too long to send whole: long values end in … and long lists show their first 32.";
+pub const RAW_VIEWS_NAV: &str = "How to show it";
+pub const RAW_VIEW_TREE: &str = "Tree";
+pub const RAW_VIEW_TEXT: &str = "Text";
+pub const RAW_EMPTY: &str = "(empty)";
+pub const CONTAINER_OPEN_DOZZLE: &str = "Open in Dozzle";
+pub const CONTAINER_OPEN_GRAFANA: &str = "Open in Grafana";
+pub const CONTAINER_BACK: &str = "Back to this host";
+pub const CONTAINER_NOT_FOUND: &str = "This host has no container by that name.";
+pub const DETAILS_STATUS: &str = "Status";
+pub const DETAILS_IMAGE: &str = "Image";
+pub const DETAILS_COMMAND: &str = "Command";
+pub const DETAILS_ENV: &str = "Environment";
+pub const DETAILS_PORTS: &str = "Ports";
+pub const DETAILS_MOUNTS: &str = "Mounts";
+pub const DETAILS_NETWORKS: &str = "Networks";
+pub const DETAILS_LABELS: &str = "Labels";
+pub const DETAILS_LIMITS: &str = "Limits";
+pub const DETAILS_HEALTH: &str = "Health check";
+pub const DETAILS_HIDDEN: &str = "hidden";
+pub const DETAILS_NO_LIMIT: &str = "none";
+pub const DETAILS_NONE: &str = "None.";
+pub const DETAILS_HIDDEN_NOTE: &str = "Values that look like passwords, tokens or keys are hidden by Ghostship and never leave the host. To hide more, give the container the label ghostship.hide-env=NAME,NAME.";
+pub const DETAILS_CUT: &str =
+    "This container has more settings than fit on one page; the rest were left out.";
+pub const DETAILS_OFF: &str =
+    "This host doesn't allow container details. Add inspect in What this host allows.";
+pub const DETAILS_UPDATE: &str = "Update Ghostship on this host to use container details.";
+pub const STATS_UPDATE: &str = "Update Ghostship on this host to use live container stats.";
+pub const DETAILS_ID: &str = "ID";
+pub const DETAILS_STATE: &str = "State";
+pub const DETAILS_CREATED: &str = "Made";
+pub const DETAILS_STARTED: &str = "Started";
+pub const DETAILS_EXIT: &str = "Last exit code";
+pub const DETAILS_RESTART: &str = "Restart policy";
+pub const DETAILS_RESTARTS: &str = "Restarts";
+pub const DETAILS_IMAGE_ID: &str = "Image ID";
+pub const DETAILS_DIGEST: &str = "Digest";
+pub const DETAILS_ENTRYPOINT: &str = "Entrypoint";
+pub const DETAILS_WORKDIR: &str = "Working folder";
+pub const DETAILS_USER: &str = "User";
+pub const DETAILS_NETWORK_MODE: &str = "Network mode";
+pub const DETAILS_POD: &str = "Pod";
+pub const DETAILS_QUADLET: &str = "Quadlet unit";
+pub const DETAILS_AUTO_UPDATE: &str = "Podman auto-update";
+pub const DETAILS_PRIVILEGED: &str = "Privileged";
+pub const DETAILS_CAPS: &str = "Added capabilities";
+pub const DETAILS_READ_ONLY: &str = "Read-only root";
+pub const DETAILS_MEMORY: &str = "Memory";
+pub const DETAILS_CPUS: &str = "Processors";
+pub const DETAILS_PIDS: &str = "Processes";
+pub const DETAILS_YES: &str = "yes";
+pub const DETAILS_NO: &str = "no";
+pub const DETAILS_COL_NAME: &str = "Name";
+pub const DETAILS_COL_VALUE: &str = "Value";
+pub const DETAILS_COL_CONTAINER_PORT: &str = "In the container";
+pub const DETAILS_COL_HOST: &str = "On the host";
+pub const DETAILS_COL_SOURCE: &str = "Source";
+pub const DETAILS_COL_TARGET: &str = "In the container";
+pub const DETAILS_COL_MODE: &str = "Mode";
+pub const DETAILS_COL_ADDRESS: &str = "Address";
+pub const DETAILS_COL_ALIASES: &str = "Also called";
+pub const DETAILS_FAILING: &str = "Failed checks in a row";
+pub const DETAILS_LAST_OUTPUT: &str = "Last output";
+pub const DETAILS_SOCKET: &str = "container socket";
+pub const DETAILS_NOT_PUBLISHED: &str = "not published";
+/// "3 hidden" in the Environment heading's note.
+pub fn details_hidden_count(count: u32) -> String {
+    format!("{count} {DETAILS_HIDDEN}")
+}
+/// "1.5" processors from billionths.
+pub fn details_cpus(nano: u64) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let cpus = nano as f64 / 1_000_000_000.0;
+    format!("{cpus:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
+}
+pub const STATS_NOW: &str = "Now";
+pub const STATS_PROCESSOR: &str = "Processor";
+pub const STATS_MEMORY: &str = "Memory";
+pub const STATS_NETWORK: &str = "Network in and out";
+pub const STATS_DISK: &str = "Disk reads and writes";
+pub const STATS_PROCESSES: &str = "Processes";
+pub const STATS_NOT_RUNNING: &str = "Not running, so there are no live numbers.";
+pub const STATS_OVER_TIME: &str = "Over time";
+pub const STATS_NO_NETWORK: &str = "The engine doesn't report network use for this container.";
+pub const STATS_NO_HISTORY: &str = "No readings of this container in this time yet.";
+/// "1.2 MB/s in, 40 KB/s out".
+pub fn in_and_out(first: u64, second: u64, first_word: &str, second_word: &str) -> String {
+    format!(
+        "{} {first_word}, {} {second_word}",
+        speed(first),
+        speed(second)
+    )
+}
+pub const STATS_IN: &str = "in";
+pub const STATS_OUT: &str = "out";
+pub const STATS_READ: &str = "read";
+pub const STATS_WRITTEN: &str = "written";
+pub const STATS_GRAPH_CPU: &str = "Processor (% of one core)";
+pub const STATS_GRAPH_MEMORY: &str = "Memory used (MB)";
+pub const STATS_GRAPH_NETWORK: &str = "Network, in and out together";
+pub const CONTAINER_ROW_LOGS: &str = "Logs";
+/// "for jellyfin", read after "Logs" by screen readers.
+pub fn container_row_logs_for(container: &str) -> String {
+    format!("for {container}")
+}
+pub const OPENED_DETAILS_LOG: &str = "opened container details";
+/// "opened container details of jellyfin".
+pub fn details_log(container: &str) -> String {
+    format!("{OPENED_DETAILS_LOG} of {container}")
+}
+
+pub const GRAFANA_HEADING: &str = "Open in Grafana";
+pub const GRAFANA_SAVED: &str = "Saved. Each container's page now has Open in Grafana.";
+pub const GRAFANA_REMOVED: &str = "Removed. Containers' pages no longer link to Grafana.";
+pub const GRAFANA_NO_APP: &str = "Add Grafana as an app first.";
+/// "The address must start with your Grafana app's address, https://…."
+pub fn grafana_wrong_start(address: &str) -> String {
+    format!("The address must start with your Grafana app's address, {address}.")
+}
+pub const GRAFANA_WRONG_START_PLAIN: &str = "The address must start with your Grafana app's address, and use only {machine} and {container}.";
+
+// ---------------------------------------------------- Logs tab (C1 task 7)
+pub const LOGS_SEARCH: &str = "Search the logs";
+pub const LOGS_FROM: &str = "From";
+pub const LOGS_FROM_LIVE: &str = "Newest, live";
+pub const LOGS_FROM_15M: &str = "Last 15 minutes";
+pub const LOGS_FROM_1H: &str = "Last hour";
+pub const LOGS_FROM_6H: &str = "Last 6 hours";
+pub const LOGS_FROM_24H: &str = "Last 24 hours";
+pub const LOGS_FROM_ALL: &str = "Everything kept";
+// C6 Task 7: a range of one's own, stepping, the volume chart.
+pub const LOGS_FROM_CUSTOM: &str = "Custom range";
+pub const LOGS_RANGE_FROM: &str = "Custom from";
+pub const LOGS_RANGE_TO: &str = "Custom to (empty: now)";
+pub const LOGS_PREVIOUS: &str = "Previous window";
+pub const LOGS_NEXT: &str = "Next window";
+/// "2026-12-13 10:00 UTC to 2026-12-13 11:00 UTC", or "… to now"
+pub fn logs_between(from: &str, to: Option<&str>) -> String {
+    format!("{from} to {}", to.unwrap_or("now"))
+}
+/// "1,204 lines, 3 errors" for the chart.
+pub fn logs_chart_label(lines: u64, errors: u64) -> String {
+    format!("{lines} matching lines over the range, {errors} of them errors")
+}
+/// One bar's tip: "From 2026-12-13 10:05 UTC: 40 lines, 2 errors"
+pub fn logs_bar(from: &str, lines: u32, errors: u32) -> String {
+    format!("From {from}: {lines} lines, {errors} errors")
+}
+pub const LOGS_LINES: &str = "Lines";
+pub const LOGS_WRAP: &str = "Wrap long lines";
+// C6 Task 8 (Dozzle's readable lines and small tools).
+pub const LOGS_STYLE: &str = "Line style";
+pub const LOGS_STYLE_READABLE: &str = "Readable";
+pub const LOGS_STYLE_RAW: &str = "As written";
+pub const LOGS_REGEX: &str = "Regular expression";
+pub const LOGS_FOLD: &str = "Fold repeated lines";
+pub const LOGS_COPY_LINES: &str = "Copy lines";
+pub const LOGS_COPY_LINK: &str = "Copy link";
+pub const LOGS_COPIED: &str = "Copied.";
+pub const LOGS_ACCESS_FROM: &str = "from";
+pub const LOGS_ACCESS_SIZE: &str = "size";
+// C6 Task 6: several containers' logs in one list.
+pub const LOGS_MERGED_NO_FOLLOW: &str =
+    "Lines of several containers are drawn once: Refresh the page (or Apply) for new ones.";
+pub const LOGS_ALL: &str = "All logs";
+pub const LOGS_TOGETHER: &str = "Logs together:";
+/// "Logs of 3 containers on nas"
+pub fn logs_merged_heading(count: usize, machine: &str) -> String {
+    format!("Logs of {count} containers on {machine}")
+}
+/// "Showing the newest 1000 lines of them all."
+pub fn logs_merged_newest(count: usize) -> String {
+    format!("Showing the newest {count} lines of them all.")
+}
+/// "Came 12 times in a row."
+pub fn logs_repeated(times: u32) -> String {
+    format!("Came {times} times in a row.")
+}
+pub const LOGS_TIMES: &str = "Show times";
+pub const LOGS_APPLY: &str = "Apply";
+pub const LOGS_DOWNLOAD: &str = "Download";
+pub const LOGS_CLEAR: &str = "Clear";
+pub const LOGS_NO_FOLLOW: &str =
+    "New lines don't appear while searching. Clear the search to follow again.";
+pub const LOGS_SCAN_CUT: &str = "Only the newest 20,000 lines were searched.";
+pub const LOGS_ERR: &str = "err";
+pub const LOGS_SEARCH_UPDATE: &str =
+    "Update Ghostship on this host to use log search and download.";
+pub const LOGS_TAB_INTRO: &str = "Times are in UTC. Nothing is kept: Bottleship asks the host each time, and logs can hold secrets (common codes in web addresses are hidden, but not every secret can be recognised).";
+/// "12 matching lines."
+pub fn logs_found(count: usize) -> String {
+    format!("{count} matching lines.")
+}
+/// "Showing the newest 1000 matches. …"
+pub fn logs_found_cut(count: usize) -> String {
+    format!("Showing the newest {count} matches. Narrow the search or the time to see older ones.")
+}
+/// "No lines matched "disk" in the last hour."
+pub fn logs_no_match(search: &str, window: &str) -> String {
+    if search.is_empty() {
+        format!("No lines in {window}.")
+    } else {
+        format!("No lines matched \"{search}\" in {window}.")
+    }
+}
+/// "Searched back to 13:02."
+pub fn logs_searched_back(time: &str) -> String {
+    format!("Searched back to {time}.")
+}
+/// The download's first line.
+pub fn logs_file_head(search: &str, window: &str, lines: u32) -> String {
+    if search.is_empty() {
+        format!("# Lines from {window}, newest {lines}")
+    } else {
+        format!("# Lines containing \"{search}\" from {window}, newest {lines}")
+    }
+}
+/// The download's first line without a search or a window.
+pub fn logs_file_head_all(lines: u32) -> String {
+    format!("# Newest {lines} lines")
+}
+/// "downloaded the logs of jellyfin" in the activity log.
+pub fn logs_download_log(container: &str) -> String {
+    format!("downloaded the logs of {container}")
+}
+
+// ---------------------------------------------------- Images, volumes, networks (C1 task 8)
+pub const STORAGE_NAV: &str = "Containers, images, volumes and networks";
+pub const STORAGE_CONTAINERS: &str = "Containers";
+pub const STORAGE_IMAGES: &str = "Images";
+pub const STORAGE_VOLUMES: &str = "Volumes";
+pub const STORAGE_NETWORKS: &str = "Networks";
+/// "Images, volumes and networks on media-box".
+pub fn storage_title(machine: &str) -> String {
+    format!("Images, volumes and networks on {machine}")
+}
+pub const STORAGE_DISK_USE: &str = "Disk use";
+pub const STORAGE_COL_NAME: &str = "Name";
+pub const STORAGE_COL_TAGS: &str = "Tags";
+pub const STORAGE_COL_SIZE: &str = "Size";
+pub const STORAGE_COL_SHARED: &str = "Shared";
+pub const STORAGE_COL_USED_BY: &str = "Used by";
+pub const STORAGE_COL_MADE: &str = "Made";
+pub const STORAGE_COL_DRIVER: &str = "Driver";
+pub const STORAGE_COL_MOUNT_POINT: &str = "Folder on the host";
+pub const STORAGE_COL_PROJECT: &str = "Stack";
+pub const STORAGE_COL_SUBNETS: &str = "Subnets";
+pub const STORAGE_COL_KEPT: &str = "Kept because";
+pub const STORAGE_COL_REMOVE: &str = "Remove";
+pub const STORAGE_UNUSED: &str = "unused";
+pub const STORAGE_NOT_MEASURED: &str = "not measured";
+pub const STORAGE_SHOW_ALL: &str = "All";
+pub const STORAGE_SHOW_UNUSED: &str = "Unused";
+pub const STORAGE_UNTAGGED: &str = "untagged";
+pub const STORAGE_ANONYMOUS: &str = "no name";
+pub const STORAGE_NONE: &str = "Nothing here.";
+pub const STORAGE_TRUNCATED: &str = "This host has more than fit; the rest were left out.";
+pub const STORAGE_OFF: &str =
+    "This host doesn't allow the container list. Add containers in What this host allows.";
+pub const STORAGE_UPDATE: &str =
+    "Update Ghostship on this host to use the images, volumes and networks lists.";
+pub const STORAGE_TOTAL_IMAGES: &str = "Images";
+pub const STORAGE_TOTAL_CONTAINERS: &str = "Containers' own files";
+pub const STORAGE_TOTAL_VOLUMES: &str = "Volumes";
+pub const STORAGE_TOTAL_BUILD_CACHE: &str = "Build cache";
+/// "1.2 GB, 300 MB could be freed".
+pub fn storage_total(total: u64, reclaimable: Option<u64>) -> String {
+    let size_words = size(i64::try_from(total).unwrap_or(i64::MAX));
+    match reclaimable.filter(|free| *free > 0) {
+        Some(free) => format!(
+            "{size_words}, {} could be freed",
+            size(i64::try_from(free).unwrap_or(i64::MAX))
+        ),
+        None => size_words,
+    }
+}
+pub const PRUNE_UNTAGGED: &str = "Remove untagged images";
+pub const PRUNE_IMAGES: &str = "Remove unused images";
+pub const PRUNE_NETWORKS: &str = "Remove unused networks";
+pub const PRUNE_VOLUMES: &str = "Remove unused volumes";
+pub const PRUNE_ONE: &str = "Remove";
+pub const PRUNE_VOLUMES_CONFIRM: &str =
+    "This deletes the data in every volume marked unused. Type the host's name to confirm.";
+pub const PRUNE_VOLUMES_NAME: &str = "Host name";
+pub const PRUNE_VOLUMES_WRONG_NAME: &str = "That isn't this host's name. Nothing was removed.";
+pub const PRUNE_VOLUMES_MACHINE_ONLY: &str =
+    "Removing volumes needs prune_volumes in GHOSTSHIP_ALLOW on the host itself.";
+pub const PRUNE_OFF: &str = "Removing needs prune in What this host allows.";
+pub const PRUNE_NOTHING: &str = "Nothing unused to remove.";
+pub const PRUNE_KEPT_LIST: &str = "Kept:";
+/// "Removed 3 and freed 1.2 GB."
+pub fn prune_done(removed: usize, freed: u64) -> String {
+    format!(
+        "Removed {removed} and freed {}.",
+        size(i64::try_from(freed).unwrap_or(i64::MAX))
+    )
+}
+/// "removed unused images: 3, freed 1.2 GB" in the activity log.
+pub fn prune_log(what: &str, removed: usize, freed: u64) -> String {
+    format!(
+        "removed {what}: {removed}, freed {}",
+        size(i64::try_from(freed).unwrap_or(i64::MAX))
+    )
+}
+
+// Containers C2 task 12: the Updates tab and registry logins (spec Copy, C2).
+pub const ALL_TAB_UPDATES: &str = "Updates";
+/// Containers C3.
+pub const ALL_TAB_STACKS: &str = "Stacks";
+pub const UPDATES_INTRO: &str = "Containers with a newer image waiting, on every host. Ghostship checks once a day, or when you press Check now.";
+pub const UPDATES_COL_CONTAINER: &str = "Container";
+pub const UPDATES_COL_MACHINE: &str = "Host";
+pub const UPDATES_COL_IMAGE: &str = "Image";
+pub const UPDATES_COL_STATE: &str = "State";
+pub const UPDATES_COL_SOURCE: &str = "Checked by";
+pub const UPDATES_COL_CAN: &str = "Can update";
+pub const UPDATE_NEWER: &str = "newer image";
+pub const UPDATE_CURRENT: &str = "up to date";
+pub const UPDATE_UNKNOWN: &str = "not known";
+pub const UPDATE_PINNED: &str = "pinned to one image";
+pub const UPDATE_SOURCE_REGISTRY: &str = "registry";
+pub const UPDATE_SOURCE_PODMAN: &str = "Podman";
+pub const UPDATE_CAN_YES: &str = "yes";
+pub const UPDATES_SHOW_AVAILABLE: &str = "Update available";
+pub const UPDATES_SHOW_CANT: &str = "Can't update";
+pub const UPDATES_SHOW_ALL: &str = "Everything checked";
+pub const UPDATES_CHECK_NOW: &str = "Check now";
+pub const UPDATES_NEVER_CHECKED: &str = "Not checked yet";
+pub const UPDATES_NONE: &str = "Every checked container is up to date.";
+pub const UPDATES_NOTHING_SHOWN: &str = "Nothing matches.";
+pub const UPDATES_NO_REPORTS: &str =
+    "No host has reported an update check yet. Press Check now, or wait for the daily check.";
+pub const UPDATES_MACHINES: &str = "Hosts";
+pub const UPDATES_OLDER_GHOSTSHIP: &str = "Update Ghostship on this host to use update checks.";
+pub const UPDATES_CHECK_ASKED: &str = "asked for an update check";
+
+/// "Last checked {}".
+pub fn updates_checked_at(when: &str) -> String {
+    format!("Last checked {when}")
+}
+
+/// `UpdateVolumesWarning`.
+pub fn update_volumes_warning(volumes: &str) -> String {
+    format!(
+        "This container keeps data in volume {volumes}. A newer image may change that data so the old version can't read it."
+    )
+}
+
+/// `UpdatesPodmanFailed`.
+pub fn updates_podman_failed(why: &str) -> String {
+    format!("Podman's own check failed: {why}")
+}
+
+pub const REGISTRIES_HEADING: &str = "Registry logins";
+pub const REGISTRIES_INTRO: &str = "Kept on this host by Ghostship. Passwords never come back to Bottleship and are not stored here.";
+pub const REGISTRIES_COL_REGISTRY: &str = "Registry";
+pub const REGISTRIES_COL_USER: &str = "User";
+pub const REGISTRIES_COL_FROM: &str = "From";
+pub const REGISTRIES_COL_USED: &str = "Last used";
+pub const REGISTRIES_FROM_HERE: &str = "added here";
+pub const REGISTRIES_FROM_FILE: &str = "the host's login file";
+pub const REGISTRIES_FIELD_REGISTRY: &str = "Registry";
+pub const REGISTRIES_FIELD_REGISTRY_HINT: &str =
+    "Host name, like ghcr.io or registry.example.com:5000";
+pub const REGISTRIES_FIELD_USER: &str = "User";
+pub const REGISTRIES_FIELD_PASSWORD: &str = "Password or token";
+pub const REGISTRIES_FIELD_CODE: &str = "Code from the authenticator";
+pub const REGISTRIES_CODE_HINT: &str =
+    "6 digits. Not needed again for 15 minutes after a right one.";
+pub const REGISTRIES_ADD: &str = "Add login";
+pub const REGISTRIES_REMOVE: &str = "Remove";
+pub const REGISTRIES_NONE: &str = "No registry logins.";
+pub const REGISTRIES_OFF: &str =
+    "This host doesn't allow registry logins. Add registries in What this host allows.";
+pub const REGISTRIES_OLDER: &str = "Update Ghostship on this host to use registry logins.";
+pub const REGISTRIES_NOT_SENT: &str =
+    "The host hasn't sent its list yet. It sends it when it connects.";
+pub const REGISTRIES_MISSING: &str = "Fill in the registry, the user and the password or token.";
+
+/// The Activity line for an added login: host and user, never the password.
+pub fn registry_added_log(registry: &str, user: &str) -> String {
+    format!("added a registry login for {registry} as {user}")
+}
+
+/// The Activity line for a removed login.
+pub fn registry_removed_log(registry: &str) -> String {
+    format!("removed the registry login for {registry}")
+}
+
+// Containers C2 task 13: several containers at once (spec Copy, Bulk).
+pub const BULK_SELECT_ALL: &str = "Select all shown";
+pub const BULK_WITH: &str = "With selected";
+pub const BULK_START: &str = "Start";
+pub const BULK_STOP: &str = "Stop";
+pub const BULK_RESTART: &str = "Restart";
+pub const BULK_UPDATE: &str = "Update";
+pub const BULK_KILL: &str = "Kill";
+pub const BULK_PAUSE: &str = "Pause";
+pub const BULK_RESUME: &str = "Resume";
+pub const BULK_APPLY: &str = "Apply";
+pub const BULK_TOO_MANY: &str = "Select at most 50 containers at a time.";
+pub const BULK_NONE: &str = "Select at least one container.";
+pub const BULK_BUSY: &str = "Too many runs are going on. Try again in a while.";
+pub const BULK_WAITING: &str = "waiting";
+pub const BULK_WORKING: &str = "working";
+pub const BULK_DONE: &str = "done";
+pub const BULK_REFUSED: &str = "refused";
+pub const BULK_NO_ANSWER: &str = "no answer";
+pub const BULK_COL_STATE: &str = "State";
+pub const BULK_RUN_TITLE: &str = "Several containers";
+pub const BULK_RUN_GONE: &str =
+    "This run is no longer known. Each action is in Settings → Activity.";
+pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Settings → Activity.";
+pub const BULK_BACK: &str = "Back to Hosts";
+pub const UPDATES_NOW: &str = "Update now";
+
+/// `BulkSelect`: the tick box's name for a screen reader.
+pub fn bulk_select(container: &str) -> String {
+    format!("Select {container}")
+}
+
+/// `BulkRunHeading`.
+pub fn bulk_run_heading(count: usize) -> String {
+    if count == 1 {
+        "Working on 1 container".to_string()
+    } else {
+        format!("Working on {count} containers")
+    }
+}
+
+/// What the run does, under its heading.
+pub fn bulk_run_action(action: &str) -> String {
+    format!("Action: {action}. Hosts work side by side; on each host, one container after another.")
+}
+
+// Containers C2 task 14: the update window and its queue (spec Copy, Window).
+pub const WINDOW_HEADING: &str = "Update window";
+pub const WINDOW_INTRO: &str = "Updates queued for this host run in this window, one at a time.";
+pub const WINDOW_DAYS: &str = "Days";
+pub const WINDOW_STARTS: &str = "Starts at";
+pub const WINDOW_HOURS: &str = "Hours";
+pub const WINDOW_SAVE: &str = "Save";
+pub const WINDOW_REMOVE: &str = "Remove the window";
+pub const WINDOW_QUEUE_HEADING: &str = "Waiting for the window";
+pub const WINDOW_CANCEL: &str = "Cancel";
+pub const WINDOW_NEEDS_DAY: &str = "Pick at least one day.";
+pub const WINDOW_BAD_TIME: &str = "Pick a start time and between 1 and 12 hours.";
+pub const WINDOW_SAVED: &str = "saved the update window";
+pub const WINDOW_REMOVED: &str = "removed the update window";
+pub const WINDOW_QUEUE_NONE: &str = "Nothing is waiting.";
+pub const WINDOW_ZONE_NOTE: &str = "In this site's time zone (Settings).";
+pub const WINDOW_DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const UPDATES_IN_WINDOW: &str = "Update in the window";
+pub const UPDATES_NO_WINDOW: &str = "No update window";
+pub const UPDATES_MISSED: &str = "Missed the last window: the host was offline.";
+pub const NO_ANSWER_WINDOW: &str = "no answer from the host in the window";
+pub const QUEUED_ALREADY: &str = "already waiting";
+pub const WINDOW_CANCELLED: &str = "cancelled a queued update";
+
+/// `UpdatesNoWindowFor`.
+pub fn updates_no_window_for(machine: &str) -> String {
+    format!("No update window is set for {machine}. Set one on its Settings page.")
+}
+
+/// `UpdatesNextWindow`.
+pub fn updates_next_window(when: &str) -> String {
+    format!("Next window: {when}")
+}
+
+/// `UpdatesQueued`.
+pub fn updates_queued(count: usize) -> String {
+    if count == 1 {
+        "1 update waiting for the window.".to_string()
+    } else {
+        format!("{count} updates waiting for the window.")
+    }
+}
+
+/// The Activity line for a queued update's end.
+pub fn window_log(container: &str, state: &str, outcome: &str) -> String {
+    format!("update {container} in the window: {state} ({outcome})")
+}
+
+/// The Activity line for one queued update.
+pub fn window_queued_one(container: &str) -> String {
+    format!("queued update {container} for the window")
+}
+
+// Separators and small pieces pages use between words (the screens test keeps typed text
+// out of src/web/pages).
+pub const SPACE: &str = " ";
+pub const COLON: &str = ": ";
+pub const SENTENCE_GAP: &str = ". ";
+pub const UNIT_MB: &str = "MB";
+pub const CONTAINER_ALERT_RULES: &str = "Container alert rules";
+pub const GRAFANA: &str = "Grafana";
+pub const LOGS_WINDOW_15M: &str = "the last 15 minutes";
+pub const LOGS_WINDOW_HOUR: &str = "the last hour";
+pub const LOGS_WINDOW_6H: &str = "the last 6 hours";
+pub const LOGS_WINDOW_DAY: &str = "the last 24 hours";
+pub const LOGS_WINDOW_ALL: &str = "everything kept";
+
+/// " (3)" after a link or a state.
+pub fn bracketed(what: impl std::fmt::Display) -> String {
+    format!(" ({what})")
+}
+
+/// "compose.yaml: the problem".
+pub fn about(what: &str, detail: &str) -> String {
+    format!("{what}: {detail}")
+}
+
+pub const COMMA: &str = ", ";
+pub const SEMICOLON: &str = "; ";
+/// A time to the minute, in UTC.
+pub const UTC_MINUTE: &str = "%Y-%m-%d %H:%M UTC";
+/// What a two-step code box takes: digits, spaces allowed.
+pub const CODE_PATTERN: &str = "[0-9 ]*";
+pub const ID_HEADING: &str = "ID";
+/// The class of a bulk change's state; the state word follows, dashed.
+pub const BULK_STATE_CLASS: &str = "bulk-state bulk-";
+
+/// "Templates · Basement box": a page's title and what it is about.
+pub fn titled(what: impl std::fmt::Display, about: impl std::fmt::Display) -> String {
+    format!("{what}{DOT}{about}")
+}
+
+/// "jellyfin (in use)".
+pub fn named_with(name: &str, why: &str) -> String {
+    format!("{name}{}", bracketed(why))
 }
 
 #[cfg(test)]
@@ -1617,6 +3424,37 @@ mod tests {
     /// The quadlet as tried on dev-box (rootless Podman 5.4, 2026-11-22):
     /// each of these lines was needed there, and each one left out broke it.
     #[test]
+    fn the_root_podman_file_runs_as_the_ghostship_user_and_reads_the_quadlets() {
+        let file = rootful_quadlet("http://192.168.1.10:8585", IMAGE, "AB12-CD34-EF56-GH78");
+        for line in [
+            "User=61500:61500",
+            "Volume=/run/podman:/run/podman",
+            "Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock",
+            "Volume=/etc/containers/systemd:/quadlets:ro",
+            "Environment=GHOSTSHIP_QUADLETS=/quadlets",
+            "Environment=GHOSTSHIP_SYSTEMD=unix:path=/run/dbus/system_bus_socket",
+            "WantedBy=multi-user.target",
+        ] {
+            assert!(file.lines().any(|had| had == line), "{line}");
+        }
+        assert!(ROOTFUL_PREPARE.contains("--uid 61500"));
+        // A fresh machine may have no polkit folder yet: the steps make it
+        // before writing the rule into it.
+        let make = ROOTFUL_PREPARE.find("mkdir -p /etc/polkit-1/rules.d");
+        let write = ROOTFUL_PREPARE.find("> /etc/polkit-1/rules.d/50-ghostship.rules");
+        assert!(make.is_some() && make < write, "{ROOTFUL_PREPARE}");
+        assert!(ROOTFUL_PREPARE.contains("SocketGroup=ghostship"));
+        // The socket's folder is for root only until it is opened to that
+        // group, and this is redone each time the socket starts: Podman's
+        // own boot file makes it `0700 root` (tested on Debian 13, 2026-12-15).
+        assert!(ROOTFUL_PREPARE.contains("ExecStartPost=/usr/bin/chgrp ghostship /run/podman"));
+        assert!(ROOTFUL_PREPARE.contains("ExecStartPost=/usr/bin/chmod 0750 /run/podman"));
+        // The folder is mounted, never the single file: a restarted socket
+        // is a new file, and the old one stays in the container.
+        assert!(!file.contains("podman.sock:"));
+    }
+
+    #[test]
     fn the_podman_file_is_the_one_that_worked_rootless() {
         let file = podman_quadlet("http://192.168.1.10:8585", IMAGE, "AB12-CD34-EF56-GH78");
         for line in [
@@ -1624,8 +3462,12 @@ mod tests {
             "ContainerName=ghostship",
             "UserNS=keep-id",
             "User=%U:%G",
-            "Volume=%t/podman/podman.sock:/var/run/docker.sock",
+            "SecurityLabelDisable=true",
+            "Volume=%t/podman:/run/podman",
+            "Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock",
             "Volume=%t/bus:/run/user-bus",
+            "Volume=%h/.config/containers/systemd:/quadlets:ro",
+            "Environment=GHOSTSHIP_QUADLETS=/quadlets",
             "Mount=type=bind,src=/,dst=/disks/system,ro=true",
             "Volume=ghostship-data:/data:U",
             "Environment=GHOSTSHIP_BOTTLESHIP=http://192.168.1.10:8585",
@@ -1643,6 +3485,8 @@ mod tests {
         // inside can't use the account's bus.
         assert!(!file.contains("nonrecursive"));
         assert!(!file.contains("User=0"));
+        // The folder, not the single socket file (see the rootful test).
+        assert!(!file.contains("podman.sock:"));
         assert_eq!(
             podman_pair_command("AB12-CD34"),
             "podman exec ghostship ghostship pair AB12-CD34"

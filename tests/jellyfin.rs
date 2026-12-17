@@ -458,6 +458,7 @@ async fn page(
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db,
         auth,
         home_networks: Vec::new().into(),
@@ -493,6 +494,30 @@ async fn the_jellyfin_form_shows_only_while_jellyfin_is_connected() {
     assert!(!without.contains("/login/jellyfin"));
     // The usual form is always there.
     assert!(without.contains("action=\"/login\""));
+}
+
+#[tokio::test]
+async fn signing_in_with_jellyfin_after_it_was_disconnected_says_so() {
+    let install = install().await;
+    install.jellyfin.forget().await.unwrap();
+    // The form was open before Jellyfin was disconnected: the answer is not a
+    // silent bounce, the sign-in page tells them what happened.
+    let (status, _, cookie) = page(
+        &install,
+        "POST",
+        "/login/jellyfin",
+        &form_for("robin", "robins jellyfin pw"),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert!(cookie.is_none());
+    let (status, body, _) = page(&install, "GET", "/login?notice=jellyfin_off", "").await;
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("Signing in with Jellyfin is switched off"),
+        "{body}"
+    );
+    assert!(body.contains("ask an admin"), "{body}");
 }
 
 #[tokio::test]
@@ -572,6 +597,57 @@ async fn importing_adds_every_jellyfin_user_as_a_user_and_reports_the_rest() {
 }
 
 #[tokio::test]
+async fn an_account_bottleship_made_in_jellyfin_is_no_name_clash_when_importing() {
+    let install = install().await;
+    // Bottleship's own member "Bob Jones", and the lower-case account App
+    // access made for him in Jellyfin (the id Jellyfin gave is on record).
+    install
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at, rank)
+                    VALUES (50, 'Bob Jones', 'bob jones', 'h', 'member', 1, 'user');
+                 INSERT INTO app_connections (id, name, kind, address, created_at)
+                    VALUES (7, 'Movies', 'jellyfin', 'http://192.0.2.10:8096', 0);
+                 INSERT INTO app_accounts (account_id, username, connection_id, app_id, made_at)
+                    VALUES (50, 'bob jones', 7, 'DDDD-4444', 5);",
+            )
+        })
+        .await
+        .unwrap();
+    install.people.lock().unwrap().push((
+        "dddd4444".into(),
+        "bob jones".into(),
+        "bobs jellyfin pw".into(),
+        false,
+    ));
+    let everyone = bottleship::jellyfin::users(
+        &install.jellyfin.connection().await.unwrap().unwrap().0,
+        "the-api-key",
+    )
+    .await
+    .unwrap();
+    let report = install
+        .auth
+        .import_jellyfin(&install.sam, &everyone, home(), NOW)
+        .await
+        .unwrap();
+    // Not listed as a clash with his own account, and not added twice; the
+    // account of the same name that nobody made (Sam) still is a clash.
+    assert_eq!(report.name_taken, ["Sam"]);
+    assert_eq!(report.added, ["Kit", "Robin"]);
+    assert_eq!(report.already, 1);
+    assert_eq!(
+        rows(
+            &install,
+            "SELECT COUNT(*) FROM accounts WHERE username_key = 'bob jones'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
 async fn the_jellyfin_page_needs_two_factor_to_change_anything() {
     let install = install().await;
     let (_, _, cookie) = page(
@@ -633,6 +709,7 @@ async fn page_as(
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db,
         auth,
         home_networks: Vec::new().into(),
@@ -672,14 +749,17 @@ async fn a_jellyfin_name_that_breaks_bottleships_rules_is_refused() {
         .lock()
         .unwrap()
         .push(("dddd4444".into(), "Robin ".into(), "pw".into(), false));
-    install
-        .people
-        .lock()
-        .unwrap()
-        .push(("eeee5555".into(), "Rob In".into(), "pw2".into(), false));
-    // (What is typed is trimmed before Jellyfin sees it, so a trailing space
-    // only shows up through import, below.)
-    for (name, pw) in [("rob in", "pw2")] {
+    install.people.lock().unwrap().push((
+        "eeee5555".into(),
+        "Rob\u{00A0}In".into(),
+        "pw2".into(),
+        false,
+    ));
+    // An ordinary space between words is fine from Jellyfin since
+    // 2026-12-14 ("Rob In"); a look-alike space never is. (What is typed is
+    // trimmed before Jellyfin sees it, so a trailing space only shows up
+    // through import, below, where it is tidied away.)
+    for (name, pw) in [("rob\u{00A0}in", "pw2")] {
         assert_eq!(
             jellyfin_login(&install, name, pw, NOW).await,
             JellyfinLogin::BadName,
@@ -703,7 +783,8 @@ async fn a_jellyfin_name_that_breaks_bottleships_rules_is_refused() {
         .import_jellyfin(&install.sam, &everyone, home(), NOW)
         .await
         .unwrap();
-    assert_eq!(report.bad_name.len(), 2, "{report:?}");
+    // "Robin " is tidied to "Robin"; only the look-alike space is refused.
+    assert_eq!(report.bad_name.len(), 1, "{report:?}");
     assert!(
         install
             .auth
@@ -1048,4 +1129,33 @@ async fn importing_from_jellyfin_never_unlocks_a_locked_account() {
         jellyfin_login(&install, "robin", "robins jellyfin pw", NOW + 21).await,
         JellyfinLogin::Login(LoginOutcome::AccessEnded)
     ));
+}
+
+// The import buttons are on Users too (2026-12-06). The button
+// shows on Users once Jellyfin has its API key, and posts to the same place.
+#[tokio::test]
+async fn the_users_page_has_the_jellyfin_import_button_once_it_can_be_used() {
+    let install = install().await;
+    let (_, _, cookie) = page(
+        &install,
+        "POST",
+        "/login",
+        "username=Sam&password=correct+horse+battery",
+    )
+    .await;
+    let cookie = cookie.unwrap().split(';').next().unwrap().to_string();
+    let button = "action=\"/admin/jellyfin/import\"";
+    // Connected without a key: nothing to import with yet.
+    let (status, without) = page_as(&install, "GET", "/admin/users", "", &cookie).await;
+    assert_eq!(status, 200, "{without}");
+    assert!(!without.contains(button), "{without}");
+    let address = install.jellyfin.saved_address().await.unwrap().unwrap();
+    install
+        .jellyfin
+        .save(&address, Some("the-api-key".to_string()))
+        .await
+        .unwrap();
+    let (_, with) = page_as(&install, "GET", "/admin/users", "", &cookie).await;
+    assert!(with.contains(button), "{with}");
+    assert!(with.contains("Import users from Jellyfin"), "{with}");
 }

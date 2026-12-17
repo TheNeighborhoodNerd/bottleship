@@ -1,0 +1,120 @@
+{
+  "sets": [
+    {
+      "key": "bridge",
+      "name": "Bridge",
+      "mode": "dark",
+      "colours": {
+        "text": "#ffe8cc",
+        "muted": "#d9bf9f",
+        "background": "#000000",
+        "surface": "#0d0a12",
+        "border": "#ff9900",
+        "link": "#99ccff",
+        "focus": "#ffcc66",
+        "focus-outline": "#ffffff",
+        "problem": "#ff9a8f",
+        "done": "#8fe3a8",
+        "important": "#ffcc99",
+        "button": "#ff9900",
+        "button-text": "#000000"
+      },
+      "scene": {
+        "one": "#ff9900",
+        "two": "#ffcc99",
+        "three": "#cc99cc",
+        "four": "#9999ff",
+        "five": "#e8806a",
+        "six": "#99ccff"
+      },
+      "brightest": "#0d0a12"
+    },
+    {
+      "key": "deep-blue",
+      "name": "Deep blue",
+      "mode": "dark",
+      "colours": {
+        "text": "#cce6ff",
+        "muted": "#a3b8cc",
+        "background": "#000000",
+        "surface": "#0d0a12",
+        "border": "#4488ff",
+        "link": "#88bbff",
+        "focus": "#ffcc66",
+        "focus-outline": "#ffffff",
+        "problem": "#ff9a8f",
+        "done": "#8fe3a8",
+        "important": "#ffcc99",
+        "button": "#4488ff",
+        "button-text": "#000000"
+      },
+      "scene": {
+        "one": "#4488ff",
+        "two": "#88bbff",
+        "three": "#cce6ff",
+        "four": "#6677dd",
+        "five": "#55aacc",
+        "six": "#8899bb"
+      },
+      "brightest": "#0d0a12"
+    },
+    {
+      "key": "red-alert",
+      "name": "Red alert",
+      "mode": "dark",
+      "colours": {
+        "text": "#ffd9d0",
+        "muted": "#d4aaa0",
+        "background": "#000000",
+        "surface": "#0d0a12",
+        "border": "#ff5544",
+        "link": "#ff9988",
+        "focus": "#ffcc66",
+        "focus-outline": "#ffffff",
+        "problem": "#ffb0a8",
+        "done": "#8fe3a8",
+        "important": "#ffcc88",
+        "button": "#ff6655",
+        "button-text": "#000000"
+      },
+      "scene": {
+        "one": "#ff5544",
+        "two": "#ff8866",
+        "three": "#ffaa88",
+        "four": "#ee6666",
+        "five": "#ffbb99",
+        "six": "#dd7766"
+      },
+      "brightest": "#0d0a12"
+    },
+    {
+      "key": "engineering",
+      "name": "Engineering",
+      "mode": "dark",
+      "colours": {
+        "text": "#d8fff0",
+        "muted": "#a8ccbe",
+        "background": "#000000",
+        "surface": "#0d0a12",
+        "border": "#33cc99",
+        "link": "#99ffcc",
+        "focus": "#ffcc66",
+        "focus-outline": "#ffffff",
+        "problem": "#ff9a8f",
+        "done": "#8fe3a8",
+        "important": "#ffdd99",
+        "button": "#33cc99",
+        "button-text": "#000000"
+      },
+      "scene": {
+        "one": "#33cc99",
+        "two": "#99ffcc",
+        "three": "#9966cc",
+        "four": "#cc99ff",
+        "five": "#3399aa",
+        "six": "#66ddbb"
+      },
+      "brightest": "#0d0a12"
+    }
+  ]
+}

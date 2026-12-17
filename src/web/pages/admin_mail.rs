@@ -125,17 +125,20 @@ async fn render(
                 @if !owner {
                     p.hint { (ui.t(Text::OwnerOnlyHint)) }
                 } @else {
-                    // Once a service is saved, its long form folds under what it
-                    // uses; choosing a preset or a problem in it opens it (a
-                    // test address's problem stays with the test; design
-                    // critique 2026-11-28).
-                    (crate::web::ui::change_fold(&ui, html! {
-                        @if let Some(saved) = &saved {
-                            (ui.t_with(Text::MailNowService, &format!("{}:{}", saved.host, saved.port)))
-                        } @else {
-                            (ui.t(Text::MailNowNone))
+                    // With a service saved, one line names it and Edit opens
+                    // the form on its own address, so a password box is
+                    // never in view by default (#524).
+                    @let editing = saved.is_none() || context.query.get("edit") == Some("1")
+                        || problems.iter().any(|problem| problem.field != "to") || context.query.get("preset").is_some();
+                    @if !editing {
+                        p {
+                            @if let Some(saved) = &saved {
+                                (ui.t_with(Text::MailNowService, &format!("{}:{}", saved.host, saved.port)))
+                            }
+                            (' ')
+                            a href="/admin/mail?edit=1#service-heading" { (ui.t(Text::MailEditLink)) }
                         }
-                    }, saved.is_none() || problems.iter().any(|problem| problem.field != "to") || context.query.get("preset").is_some(), html! {
+                    } @else {
                     p { (ui.t(Text::MailPresetsIntro)) }
                     // One row of buttons, the chosen one marked (#201: was a
                     // bulleted list, plus a "Service: …" line).
@@ -148,7 +151,7 @@ async fn render(
                         }
                     }
                     (settings_form(&ui, &form, saved.is_some(), problems))
-                    }))
+                    }
                 }
             }))
             @if saved.is_some() {
@@ -158,7 +161,7 @@ async fn render(
                 @if owner {
                     (crate::web::ui::section(&ui, "forget-heading", Text::MailForgetHeading, Some(html! { (ui.t(Text::MailForgetIntro)) }), html! {
                         form method="post" action=(ADMIN_MAIL_FORGET) {
-                            (submit_button(&ui, Text::MailForgetButton))
+                            (crate::web::ui::danger_button(&ui, Text::MailForgetButton))
                         }
                     }))
                 }
@@ -296,7 +299,7 @@ fn settings_form(ui: &Ui, form: &FormValues, has_password: bool, problems: &[Pro
         )
     };
     html! {
-        form method="post" action=(ADMIN_MAIL) novalidate {
+        form.two-up method="post" action=(ADMIN_MAIL) novalidate {
             (crate::web::ui::hidden_field("preset", &form.preset))
             (field("host", Text::MailHostLabel, Some(Text::MailHostHint), &form.host, "off", InputKind::Username))
             (field("port", Text::MailPortLabel, Some(Text::MailPortHint), &form.port, "off", InputKind::Digits))
@@ -314,7 +317,7 @@ fn settings_form(ui: &Ui, form: &FormValues, has_password: bool, problems: &[Pro
                 Some(if has_password { Text::MailPasswordKeptHint } else { Text::MailPasswordHint }),
                 "",
                 "new-password",
-                InputKind::Password,
+                InputKind::secret(has_password),
             ))
             (field("from_address", Text::MailFromAddressLabel, Some(Text::MailFromAddressHint), &form.from_address, "off", InputKind::Username))
             (field("from_name", Text::MailFromNameLabel, Some(Text::MailFromNameHint), &form.from_name, "off", InputKind::Text))

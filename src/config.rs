@@ -60,6 +60,7 @@ pub enum ConfigError {
     InvalidCaddyDir(String),
     InvalidCaddyAccessLog(String),
     InvalidSecondStep(String),
+    InvalidCaddyfileEdit(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -72,6 +73,10 @@ impl fmt::Display for ConfigError {
             Self::InvalidSecondStep(value) => write!(
                 f,
                 "BOTTLESHIP_SECOND_STEP is set to \"{value}\". Use required (the default) or not-at-home."
+            ),
+            Self::InvalidCaddyfileEdit(value) => write!(
+                f,
+                "BOTTLESHIP_CADDYFILE_EDIT is set to \"{value}\". Use on (the default) or off."
             ),
             Self::InvalidHomeNetwork(problem) => {
                 write!(f, "BOTTLESHIP_HOME_NETWORKS has a problem: {problem}")
@@ -158,12 +163,21 @@ impl Config {
         if !crate::caddy::access_log_path_ok(&access_log) {
             return Err(ConfigError::InvalidCaddyAccessLog(access_log));
         }
+        let edit = match set("BOTTLESHIP_CADDYFILE_EDIT")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => return Err(ConfigError::InvalidCaddyfileEdit(other.to_string())),
+        };
         let caddy = CaddyPaths {
             folder: PathBuf::from(folder),
             caddyfile: set("BOTTLESHIP_CADDYFILE").map_or_else(
                 || PathBuf::from(DEFAULT_CADDYFILE),
                 |value| PathBuf::from(value.trim()),
             ),
+            edit,
             admin,
             upstream,
             access_log,
@@ -232,6 +246,7 @@ mod tests {
                 caddy: CaddyPaths {
                     folder: PathBuf::from("/etc/caddy/bottleship"),
                     caddyfile: PathBuf::from("/etc/caddy/Caddyfile"),
+                    edit: true,
                     admin: AdminAddress::Tcp {
                         host: "localhost".into(),
                         port: 2019
@@ -263,6 +278,7 @@ mod tests {
                 caddy: CaddyPaths {
                     folder: PathBuf::from("/etc/caddy/bottleship"),
                     caddyfile: PathBuf::from("/etc/caddy/Caddyfile"),
+                    edit: true,
                     admin: AdminAddress::Tcp {
                         host: "localhost".into(),
                         port: 2019
@@ -344,11 +360,19 @@ mod tests {
             Ok(CaddyPaths {
                 folder: PathBuf::from("/caddy/bottleship"),
                 caddyfile: PathBuf::from("/caddy/Caddyfile"),
+                edit: true,
                 admin: AdminAddress::Unix("/run/caddy/admin.sock".into()),
                 upstream: "bottleship:8585".into(),
                 access_log: DEFAULT_CADDY_ACCESS_LOG.into(),
             })
         );
+        let edit = |value: &'static str| {
+            Config::from_lookup(lookup(&[("BOTTLESHIP_CADDYFILE_EDIT", value)]))
+                .map(|config| config.caddy.edit)
+        };
+        assert_eq!(edit("off"), Ok(false));
+        assert_eq!(edit(" On "), Ok(true));
+        assert!(edit("maybe").is_err());
         for (name, bad) in [
             ("BOTTLESHIP_CADDY_DIR", "caddy/bottleship"),
             ("BOTTLESHIP_CADDY_DIR", "/etc/caddy/my bottleship"),

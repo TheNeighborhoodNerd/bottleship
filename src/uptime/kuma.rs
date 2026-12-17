@@ -13,8 +13,8 @@
 //! - an HTTP or keyword check: an app in the shared app list
 //!   ([`crate::boards::apps`]), checked at its machine's front page, or at the
 //!   address's own page (its health page) with the keyword as the wanted word;
-//! - a port check: a TCP check, a DNS check (A records): a DNS check
-//!   ([`crate::uptime::probes`]);
+//! - a port check: a TCP check, a DNS check (of the records in
+//!   [`probes::Record`]): a DNS check ([`crate::uptime::probes`]);
 //! - a group: nothing (a folder in Kuma);
 //! - anything else, or a check Bottleship can't do the same way: left out,
 //!   with the reason ([`Why`]).
@@ -695,7 +695,7 @@ pub enum Why {
     Address,
     /// No name (or only spaces and control characters).
     NoName,
-    /// A DNS check of a record other than A (Kuma's name for it).
+    /// A DNS check of a record Bottleship doesn't ask for (its name).
     DnsType(String),
     /// A Kuma 2 DNS check with conditions on the answer.
     DnsConditions,
@@ -1142,9 +1142,11 @@ fn ping(check: &KumaCheck, notes: &mut Vec<Note>) -> Result<Becomes, Why> {
 
 fn dns(check: &KumaCheck, notes: &mut Vec<Note>) -> Result<Becomes, Why> {
     let kind = check.dns_type.trim().to_ascii_uppercase();
-    if !(kind.is_empty() || kind == "A") {
-        return Err(Why::DnsType(clip(&kind, 10)));
-    }
+    let record = if kind.is_empty() {
+        probes::Record::A
+    } else {
+        probes::Record::from_key(&kind).ok_or_else(|| Why::DnsType(clip(&kind, 10)))?
+    };
     if check.has_conditions {
         return Err(Why::DnsConditions);
     }
@@ -1183,6 +1185,8 @@ fn dns(check: &KumaCheck, notes: &mut Vec<Note>) -> Result<Becomes, Why> {
             host,
             port,
             name: lookup,
+            record,
+            wanted: None,
         },
     })
 }
@@ -1235,6 +1239,19 @@ pub fn apply(
     let mut planned = plan(checks, &existing);
     mark_forbidden(&mut planned, forbidden);
     let mut made = Made::default();
+    // `plan` takes the checks that aren't groups, in order; each one's
+    // Kuma group (its parent) becomes a group here.
+    let kuma_checks: Vec<&KumaCheck> = checks
+        .iter()
+        .filter(|check| check.kind != "group")
+        .collect();
+    let group_of = |index: usize| -> Option<&str> {
+        let parent = kuma_checks.get(index)?.parent?;
+        checks
+            .iter()
+            .find(|check| check.id == parent && check.kind == "group")
+            .map(|group| group.name.as_str())
+    };
     for (index, one) in planned.iter().enumerate() {
         let was_ok = reviewed
             .get(index)
@@ -1261,6 +1278,7 @@ pub fn apply(
                     description: String::new(),
                     address: address.clone(),
                     ping_address: String::new(),
+                    home_address: String::new(),
                 };
                 let Ok(form) = apps::check_form(&form) else {
                     made.refused_now.push(one.kuma_name.clone());
@@ -1279,11 +1297,13 @@ pub fn apply(
                     .any(|note| matches!(note, Note::SharedWith(_)))
                 {
                     save_monitor(db, monitor, name, one, page.as_ref(), now)?;
+                    put_in_group(db, monitor, group_of(index))?;
                 }
             }
             Becomes::Check { name, probe } => match probes::save(db, name, probe.clone(), now)? {
                 Ok(added) => {
                     save_monitor(db, &added.address(), name, one, None, now)?;
+                    put_in_group(db, &added.address(), group_of(index))?;
                     made.checks.push(name.clone());
                 }
                 Err(_) => made.refused_now.push(one.kuma_name.clone()),
@@ -1291,6 +1311,17 @@ pub fn apply(
         }
     }
     Ok(made)
+}
+
+/// Puts a check in the group Kuma had it in, making the group if needed.
+/// Nothing happens when it had none, or the group can't be made.
+fn put_in_group(db: &Connection, address: &str, group: Option<&str>) -> rusqlite::Result<()> {
+    if let Some(name) = group
+        && let Some(id) = super::groups::group_named(db, name)?
+    {
+        super::groups::assign(db, address, Some(id), &[])?;
+    }
+    Ok(())
 }
 
 /// Forgets the addresses of every check left out (`planned` is [`plan`]'s
@@ -1485,7 +1516,9 @@ mod tests {
                     probe: Probe::Dns {
                         host: "192.168.1.2".into(),
                         port: 53,
-                        name: "nas.home".into()
+                        name: "nas.home".into(),
+                        record: probes::Record::A,
+                        wanted: None,
                     },
                 })
             );
@@ -1680,10 +1713,10 @@ mod tests {
         };
         assert_eq!(
             why(KumaCheck {
-                dns_type: "AAAA".into(),
+                dns_type: "SOA".into(),
                 ..dns.clone()
             }),
-            Err(Why::DnsType("AAAA".into()))
+            Err(Why::DnsType("SOA".into()))
         );
         assert_eq!(
             why(KumaCheck {
@@ -1707,6 +1740,39 @@ mod tests {
             }),
             Err(Why::Kind("mqtt".into()))
         );
+    }
+
+    #[test]
+    fn dns_checks_of_other_records_come_over() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        for (kind, record) in [
+            ("", probes::Record::A),
+            ("aaaa", probes::Record::Aaaa),
+            ("CNAME", probes::Record::Cname),
+            ("MX", probes::Record::Mx),
+            ("TXT", probes::Record::Txt),
+        ] {
+            let check = KumaCheck {
+                kind: "dns".into(),
+                name: "Records".into(),
+                hostname: "example.org".into(),
+                dns_server: "192.168.1.2".into(),
+                dns_type: kind.into(),
+                port: Some(53),
+                ..web_check("https://")
+            };
+            let planned = plan(&[check], &Existing::read(&db).unwrap());
+            assert_eq!(
+                find(&planned, "Records").outcome,
+                Ok(Becomes::Check {
+                    name: "Records".into(),
+                    probe: probes::dns_from("192.168.1.2", None, "example.org", record, "")
+                        .unwrap(),
+                }),
+                "{kind}"
+            );
+        }
     }
 
     #[test]
@@ -1876,6 +1942,48 @@ mod saving {
                 .timeout_seconds,
             20
         );
+    }
+
+    /// Kuma's groups come in as groups, with the checks that were in them.
+    #[test]
+    fn kumas_groups_become_groups() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let checks = kuma2();
+        let in_groups = checks
+            .iter()
+            .filter(|check| check.kind != "group")
+            .filter(|check| {
+                checks
+                    .iter()
+                    .any(|g| Some(g.id) == check.parent && g.kind == "group")
+            })
+            .count();
+        assert!(in_groups > 0, "the fixture has checks inside a group");
+        let planned = plan(&checks, &Existing::read(&db).unwrap());
+        apply(
+            &db,
+            &checks,
+            &planned,
+            &HashSet::new(),
+            HubSiteId::MAIN,
+            1_000,
+        )
+        .unwrap();
+        let made = crate::uptime::groups::groups(&db).unwrap();
+        let kumas: Vec<&str> = checks
+            .iter()
+            .filter(|check| check.kind == "group")
+            .map(|check| check.name.as_str())
+            .collect();
+        assert!(!made.is_empty());
+        assert!(
+            made.iter()
+                .all(|group| kumas.contains(&group.name.as_str()))
+        );
+        let members = crate::uptime::groups::memberships(&db).unwrap();
+        assert!(!members.is_empty());
+        assert!(members.len() <= in_groups);
     }
 
     /// Something added between the review and Confirm is left out, and said.

@@ -1,6 +1,6 @@
-# App connections
+# Apps
 
-**Settings → App connections** is where you set each of your apps up once: where Bottleship
+**Settings → Apps** is where you set each of your apps up once: where Bottleship
 reaches it, and its key. Dashboard widgets read through these, and later app integrations,
 Boarding Pass and plugins you allow will too.
 
@@ -19,6 +19,27 @@ key works.
 
 Only admins with two-factor can add, change or remove connections, and the activity log
 names each change (never the key).
+
+## Found on your network
+
+When a machine runs Ghostship and lets it list containers, the Found tab lists the apps
+Bottleship recognised there, above the form. It recognises an app by its **exact image name**
+(like `linuxserver/sonarr`; a look-alike such as `sonarr-exporter` is not matched) or, less
+surely, by the port it publishes (those are marked "might be").
+
+- **Add** opens the form filled in. An app that needs no key is added with one click; the rest
+  only ask for the key and say where to find it. Nothing is sent to an app until you add it.
+- **Scan now** looks again at what each machine last reported.
+- **Hide** takes an app off the list; hidden ones can be shown again.
+- **Add by hand** is always there too.
+
+The suggested address starts with the name the machine calls itself (`nas.lan`). If Bottleship
+can't reach the machine by that name, open the machine's page (**Settings → Hosts**) and
+type a name or number in **Address for its apps**, like `192.168.1.20`; found apps then use it.
+A name or number only (no `http://`, port or slash). Only admins with two-factor can set it,
+and on the Admin's own machine only the Admin.
+
+Bottleship never reads keys out of other apps' files.
 
 ## Keys stay put
 

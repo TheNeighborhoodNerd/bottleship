@@ -6,15 +6,16 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::auth::{ActivityEntry, AdminSession, Event};
+use crate::auth::{ActivityEntry, ActivityFilter, AdminSession, Event};
 
 use crate::web::clock::Moment;
+use crate::web::form::percent_encode;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
     ADMIN_ACTIVITY, ADMIN_UNBLOCK, answer, button_with_value, redirect, server_error,
 };
 use crate::web::text::Text;
-use crate::web::ui::{NoticeKind, Ui, labelled_value, notice, page};
+use crate::web::ui::{NoticeKind, Ui, labelled_value, notice, page, secondary_button};
 use crate::web::{Context, Posted, now};
 
 /// Entries shown per page.
@@ -27,15 +28,36 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         .query
         .get("older_than")
         .and_then(|id| id.parse::<i64>().ok());
-    // `?show=second_step`: only failed second-step events (#498).
-    let only_second_step = context.query.get("show") == Some("second_step");
-    let read = if only_second_step {
-        auth.activity_failed_second_step(&who, older_than, PAGE_SIZE)
-            .await
-    } else {
-        auth.activity(&who, older_than, PAGE_SIZE).await
+    let ui = Ui::current();
+    let asked = |name: &str| {
+        let asked = context.query.get(name).unwrap_or_default().trim();
+        (!asked.is_empty()).then(|| asked.chars().take(60).collect::<String>())
     };
-    let (entries, settings, blocked) = match (
+    let words = asked("q");
+    let filter = ActivityFilter {
+        person: asked("who"),
+        // What an event is called on screen isn't in the log itself.
+        events: words
+            .as_deref()
+            .map(str::to_lowercase)
+            .map_or_else(Vec::new, |words| {
+                crate::auth::ALL_EVENTS
+                    .into_iter()
+                    .filter(|event| {
+                        ui.t(event_text(Some(*event)))
+                            .to_lowercase()
+                            .contains(&words)
+                    })
+                    .collect()
+            }),
+        words,
+        // `?show=second_step`: only failed second-step events (#498).
+        second_step: context.query.get("show") == Some("second_step"),
+    };
+    let read = auth
+        .activity_found(&who, older_than, PAGE_SIZE, filter.clone())
+        .await;
+    let ((entries, people), settings, blocked) = match (
         read,
         auth.site_settings().await,
         auth.blocked_addresses(&who, now()).await,
@@ -43,57 +65,47 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
             return server_error(error);
         }
-        (Ok(entries), Ok(settings), Ok(blocked)) => (entries, settings, blocked),
+        (Ok(found), Ok(settings), Ok(blocked)) => (found, settings, blocked),
     };
     let message = (context.query.get("notice") == Some("unblocked"))
         .then_some((NoticeKind::Done, Text::UnblockedNotice));
-    let ui = Ui::current();
     // A full page may have more after it.
     let next = (entries.len() == PAGE_SIZE)
         .then(|| entries.last().map(|entry| entry.id))
         .flatten();
 
     let main = html! {
-        (crate::web::ui::page_head(&ui, &ui.t(Text::ActivityTitle), crate::web::ui::PageHead::default().id("activity-heading")))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::ActivityTitle), crate::web::ui::PageHead::lead(ui.t(Text::ActivityIntro { days: settings.activity_days })).id("activity-heading")))
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
 
-        (crate::web::ui::section(&ui, "activity-log", Text::ActivityTitle, Some(html! { (ui.t(Text::ActivityIntro { days: settings.activity_days })) }), html! {
-            p #activity-filter {
-                @if only_second_step {
-                    (ui.t(Text::ActivityFilterOn)) (' ')
-                    a href="/admin/activity" { (ui.t(Text::ActivityFilterShowAll)) }
-                } @else {
-                    a href="/admin/activity?show=second_step" { (ui.t(Text::ActivityFilterSecondStep)) }
-                }
-            }
-            @if entries.is_empty() {
-                p { (ui.t(Text::ActivityEmpty)) }
-            } @else {
-                (table_box("activity-heading", html! {
-                    table.stack {
-                        thead {
-                            tr {
-                                th scope="col" { (ui.t(Text::ColumnWhen)) }
-                                th scope="col" { (ui.t(Text::ColumnWho)) }
-                                th scope="col" { (ui.t(Text::ColumnWhat)) }
-                                th scope="col" { (ui.t(Text::ColumnDetails)) }
-                                th scope="col" { (ui.t(Text::ColumnFrom)) }
-                            }
-                        }
-                        tbody {
-                            @for entry in &entries {
-                                (entry_row(&ui, entry))
-                            }
+        (filter_bar(&ui, &filter, &people))
+        @if entries.is_empty() {
+            p { (ui.t(if filter == ActivityFilter::default() { Text::ActivityEmpty } else { Text::ActivityNoMatch })) }
+        } @else {
+            (table_box("activity-heading", html! {
+                table.stack {
+                    thead {
+                        tr {
+                            th scope="col" { (ui.t(Text::ColumnWhen)) }
+                            th scope="col" { (ui.t(Text::ColumnWho)) }
+                            th scope="col" { (ui.t(Text::ColumnWhat)) }
+                            th scope="col" { (ui.t(Text::ColumnDetails)) }
+                            th scope="col" { (ui.t(Text::ColumnFrom)) }
                         }
                     }
-                }))
-            }
-            @if let Some(next) = next {
-                p { a href=(format!("/admin/activity?{}older_than={next}", if only_second_step { "show=second_step&" } else { "" })) { (ui.t(Text::OlderEntriesLink)) } }
-            }
-        }))
+                    tbody {
+                        @for entry in &entries {
+                            (entry_row(&ui, entry))
+                        }
+                    }
+                }
+            }))
+        }
+        @if let Some(next) = next {
+            p { a href=(older_link(&filter, next)) { (ui.t(Text::OlderEntriesLink)) } }
+        }
 
         (crate::web::ui::section(&ui, "blocked-heading", Text::BlockedHeading, Some(html! { (ui.t(Text::BlockedIntro)) }), html! {
             @if blocked.is_empty() {
@@ -125,6 +137,49 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         }))
     };
     page(&ui, Text::ActivityTitle, false, main)
+}
+
+/// Search by words and by person. A plain form that goes by address, so it
+/// works without a script and a search can be bookmarked.
+fn filter_bar(ui: &Ui, filter: &ActivityFilter, people: &[String]) -> Markup {
+    html! {
+        form.users-search #activity-filter method="get" action=(ADMIN_ACTIVITY) role="search" {
+            label for="activity-q" { (ui.t(Text::ActivitySearchLabel)) }
+            input.text-input id="activity-q" type="search" name="q" value=(filter.words.as_deref().unwrap_or_default()) maxlength="60" autocomplete="off";
+            label for="activity-who" { (ui.t(Text::ColumnWho)) }
+            select.text-input id="activity-who" name="who" {
+                option value="" { (ui.t(Text::ActivityEveryone)) }
+                @for person in people {
+                    option value=(person) selected[filter.person.as_ref() == Some(person)] { (person) }
+                }
+            }
+            label for="activity-show" { (ui.t(Text::ActivityShowLabel)) }
+            select.text-input id="activity-show" name="show" {
+                option value="" { (ui.t(Text::ActivityShowAll)) }
+                option value="second_step" selected[filter.second_step] { (ui.t(Text::ActivityFilterSecondStep)) }
+            }
+            (secondary_button(ui, Text::ActivitySearchButton, None))
+            @if *filter != ActivityFilter::default() {
+                a href=(ADMIN_ACTIVITY) { (ui.t(Text::ActivityFilterShowAll)) }
+            }
+        }
+    }
+}
+
+/// The next page of the same search.
+fn older_link(filter: &ActivityFilter, next: i64) -> String {
+    let mut link = [ADMIN_ACTIVITY, "?"].concat();
+    for (name, value) in [("q", &filter.words), ("who", &filter.person)] {
+        if let Some(value) = value {
+            link.extend([name, "=", &percent_encode(value), "&"]);
+        }
+    }
+    if filter.second_step {
+        link.push_str("show=second_step&");
+    }
+    link.push_str("older_than=");
+    link.push_str(&next.to_string());
+    link
 }
 
 pub(crate) fn event_text(event: Option<Event>) -> Text {
@@ -159,6 +214,8 @@ pub(crate) fn event_text(event: Option<Event>) -> Text {
         Some(Event::PageHtmlVersionChanged) => Text::EventPageHtmlVersionChanged,
         Some(Event::OutsideAllowed) => Text::EventOutsideAllowed,
         Some(Event::OutsideStopped) => Text::EventOutsideStopped,
+        Some(Event::PrivacyAppMarked) => Text::EventPrivacyAppMarked,
+        Some(Event::PrivacyAppUnmarked) => Text::EventPrivacyAppUnmarked,
         Some(Event::SiteDeleted) => Text::EventSiteDeleted,
         Some(Event::SiteAccessChanged) => Text::EventSiteAccessChanged,
         Some(Event::SiteMenuChanged) => Text::EventSiteMenuChanged,
@@ -219,6 +276,9 @@ pub(crate) fn event_text(event: Option<Event>) -> Text {
         Some(Event::AnnouncementMade) => Text::EventAnnouncementMade,
         Some(Event::AnnouncementEnded) => Text::EventAnnouncementEnded,
         Some(Event::AnnouncementDeleted) => Text::EventAnnouncementDeleted,
+        Some(Event::MastodonPosted) => Text::EventMastodonPosted,
+        Some(Event::MastodonPostFailed) => Text::EventMastodonPostFailed,
+        Some(Event::MastodonChanged) => Text::EventMastodonChanged,
         Some(Event::MaintenanceOn) => Text::EventMaintenanceOn,
         Some(Event::MaintenanceOff) => Text::EventMaintenanceOff,
         Some(Event::UpdateSettingsChanged) => Text::EventUpdateSettingsChanged,
@@ -230,6 +290,9 @@ pub(crate) fn event_text(event: Option<Event>) -> Text {
         Some(Event::CollectionChanged) => Text::EventCollectionChanged,
         Some(Event::CollectionDeleted) => Text::EventCollectionDeleted,
         Some(Event::CollectionRowChanged) => Text::EventCollectionRowChanged,
+        Some(Event::JoinRulesChanged) => Text::EventJoinRulesChanged,
+        Some(Event::PrivacyTextsChanged) => Text::EventPrivacyTextsChanged,
+        Some(Event::GroupStartPageChanged) => Text::EventGroupStartPageChanged,
         Some(Event::SignInRefusedAccessEnded) => Text::EventSignInRefusedAccessEnded,
         Some(Event::AccessEnded) => Text::EventAccessEnded,
         Some(Event::AccountLocked) => Text::EventAccountLocked,

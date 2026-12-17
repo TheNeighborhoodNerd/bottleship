@@ -257,3 +257,14 @@ python3 -m fontTools.subset notosans-600.ttf --unicodes="U+0000-024F,U+2000-206F
 ```
 
 Sizes: Noto Sans 34 KB, Open Sans 17 KB.
+
+### Starship font (2026-12-11)
+
+From the google/fonts GitHub repository, `main` at commit `95f4904fc8bcf26d3420fe315560c96417c6dec7`.
+Licence text beside the files. The variable font was instanced at weights 400 and 700 and cut to
+the same Latin range as the others (`fontTools.varLib.instancer`, then `fontTools.subset` with
+`--layout-features='*' --no-hinting --desubroutinize`). Its licence reserves no font name.
+
+| File | Family in CSS | Upstream | Licence |
+|---|---|---|---|
+| `antonio-regular.woff2`, `antonio-bold.woff2` | Bottleship Antonio | `ofl/antonio/Antonio[wght].ttf` | OFL 1.1 (`antonio-OFL.txt`) |

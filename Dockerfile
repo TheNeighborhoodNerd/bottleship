@@ -14,6 +14,8 @@ COPY whats-new ./whats-new
 COPY static ./static
 # The built-in themes, read into the program when it is built (src/theme/builtin.rs).
 COPY themes ./themes
+# The built-in app templates (src/stacks/templates.rs).
+COPY templates ./templates
 # The built-in integrations (step 30) are compiled in.
 COPY integrations ./integrations
 # Integrations that moved to the plugin library (step 45g), kept in the
@@ -21,6 +23,8 @@ COPY integrations ./integrations
 COPY library ./library
 # Extism with Bottleship's bounds-check patch (Cargo.toml [patch.crates-io]).
 COPY vendor ./vendor
+# The setup script `bottleship setup-script` prints (#513).
+COPY scripts/bottleship-setup.sh ./scripts/
 # The workspace's other members: Ghostship and the protocol Bottleship shares
 # with it (step 44a). Only Bottleship is built here.
 COPY ghostship ./ghostship
@@ -62,6 +66,10 @@ COPY --from=build /src/target/release/bottleship /usr/local/bin/bottleship
 COPY --from=build --chown=nonroot:nonroot /empty-data /data
 # Visitors' countries (#460), read into memory once; nothing is looked up online.
 COPY --from=countries /countries.mmdb /usr/share/bottleship/countries.mmdb
+# Licences and credits travel with the program: Bottleship's own (AGPL), and the
+# notices that the code and data compiled in ask for (the Recog fingerprints are BSD-2).
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/bottleship/
+COPY licenses /usr/share/doc/bottleship/licenses
 
 # GLIBC_TUNABLES: each password check takes a 19 MiB Argon2 block. glibc hands the first
 # freed block back to the system, then raises its "mmap threshold" and serves every later

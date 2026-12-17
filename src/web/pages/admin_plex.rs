@@ -14,24 +14,24 @@ use maud::{Markup, html};
 use crate::auth::{Event, ImportReport, TwoStepAdminSession};
 use crate::plex::{self, Chosen, PlexError, PlexServer, PlexUser, Purpose};
 use crate::web::pages::common::{
-    ADMIN_LOGINS, ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT, ADMIN_PLEX_FORGET,
-    ADMIN_PLEX_IMPORT, ADMIN_PLEX_SERVER, ADMIN_USERS, answer, is_owner, owner_only, redirect,
-    server_error, with_cookie,
+    ADMIN_IMPORT_PEOPLE, ADMIN_LOGINS, ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT,
+    ADMIN_PLEX_FORGET, ADMIN_PLEX_IMPORT, ADMIN_PLEX_SERVER, ADMIN_USERS, answer, is_owner,
+    owner_only, redirect, server_error, with_cookie,
 };
 use crate::web::pages::plex_login::{go_to_plex, waiting_page};
 use crate::web::plex_cookie::clear_cookie;
 use crate::web::text::Text;
 use crate::web::ui::{
-    Brand, NoticeKind, Ui, brand_button, hidden_field, labelled_value, notice, submit_button,
+    Brand, NoticeKind, Ui, brand_button, danger_button, hidden_field, labelled_value, notice,
+    secondary_button, submit_button,
 };
 use crate::web::{Context, Posted, now};
 
 /// What the Plex section shows after one of its forms.
 #[derive(Default)]
-pub(crate) struct Shown<'a> {
+pub(crate) struct Shown {
     pub message: Option<(NoticeKind, Text)>,
     pub checked: Option<Result<(PlexUser, Chosen), PlexError>>,
-    pub report: Option<&'a ImportReport>,
 }
 
 /// Notices for this section on the Sign-in options page (`?notice=plex_…`).
@@ -50,13 +50,9 @@ pub(crate) fn message(word: &str) -> Option<(NoticeKind, Text)> {
 /// The Plex section of Sign-in options.
 pub(crate) async fn section(
     context: &Context,
-    shown: Shown<'_>,
+    shown: Shown,
 ) -> Result<Markup, crate::auth::AuthError> {
-    let Shown {
-        message,
-        checked,
-        report,
-    } = shown;
+    let Shown { message, checked } = shown;
     let plex = &context.state.plex;
     let status = match plex.status().await {
         Ok(status) => status,
@@ -74,7 +70,7 @@ pub(crate) async fn section(
     };
     let ui = Ui::current();
     Ok(html! {
-        h2 #plex { (ui.t(Text::PlexTitle)) }
+        (crate::web::ui::section(&ui, "plex", Text::PlexTitle, None, html! {
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
@@ -90,9 +86,6 @@ pub(crate) async fn section(
                 (crate::web::ui::server_answer(&ui, &error.to_string()))
             }
             None => {}
-        }
-        @if let Some(report) = report {
-            (report_section(&ui, report))
         }
         h3 { (ui.t(Text::PlexConnectHeading)) }
         @if status.has_token {
@@ -133,11 +126,11 @@ pub(crate) async fn section(
         @if status.has_token && status.server.is_some() {
             h3 { (ui.t(Text::PlexCheckHeading)) }
             form method="post" action=(ADMIN_PLEX_CHECK) {
-                (submit_button(&ui, Text::PlexCheckButton))
+                (secondary_button(&ui, Text::PlexCheckButton, None))
             }
             h3 { (ui.t(Text::PlexImportHeading)) }
             p { (ui.t(Text::PlexImportIntro)) }
-            form method="post" action=(ADMIN_PLEX_IMPORT) {
+            form method="post" action=(ADMIN_PLEX_IMPORT) data-busy=(ui.t(Text::ImportPeopleAskingPlex)) {
                 (brand_button(&ui, Brand::Plex, Text::PlexImportButton))
             }
         }
@@ -145,9 +138,10 @@ pub(crate) async fn section(
             h3 { (ui.t(Text::PlexForgetHeading)) }
             p { (ui.t(Text::PlexForgetIntro)) }
             form method="post" action=(ADMIN_PLEX_FORGET) {
-                (submit_button(&ui, Text::PlexForgetButton))
+                (danger_button(&ui, Text::PlexForgetButton))
             }
         }
+        }))
     })
 }
 
@@ -156,13 +150,8 @@ async fn render(
     context: &Context,
     message: Option<(NoticeKind, Text)>,
     checked: Option<Result<(PlexUser, Chosen), PlexError>>,
-    report: Option<&ImportReport>,
 ) -> Response {
-    let shown = Shown {
-        message,
-        checked,
-        report,
-    };
+    let shown = Shown { message, checked };
     super::admin_logins::render_page(
         context,
         super::admin_logins::Parts {
@@ -196,7 +185,7 @@ fn names(ui: &Ui, label: Text, list: &[String]) -> Markup {
     }
 }
 
-fn report_section(ui: &Ui, report: &ImportReport) -> Markup {
+pub(super) fn report_section(ui: &Ui, report: &ImportReport) -> Markup {
     html! {
         h3 #import-heading { (ui.t(Text::PlexReportHeading)) }
         (labelled_value(ui, Text::PlexReportAdded, &report.added.len().to_string()))
@@ -368,10 +357,11 @@ pub async fn check(who: TwoStepAdminSession, posted: Posted) -> Response {
     if let Err(error) = &checked {
         plex::log_failure(error);
     }
-    render(&context, None, Some(checked), None).await
+    render(&context, None, Some(checked)).await
 }
 
-/// `POST /admin/plex/import` (f55).
+/// `POST /admin/plex/import`: works out what it would do and asks first (see
+/// `admin_import_people`) (f55).
 pub async fn import(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_LOGINS);
@@ -381,16 +371,16 @@ pub async fn import(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
         Ok(people) => people,
         Err(error) => {
             plex::log_failure(&error);
-            return render(&context, None, Some(Err(error)), None).await;
+            return render(&context, None, Some(Err(error))).await;
         }
     };
     match context
         .state
         .auth
-        .import_plex(&who.as_admin(), &people, context.from, now())
+        .plan_plex_import(&who.as_admin(), &people, now())
         .await
     {
-        Ok(report) => render(&context, None, None, Some(&report)).await,
+        Ok(()) => redirect(ADMIN_IMPORT_PEOPLE),
         Err(error) => server_error(error),
     }
 }

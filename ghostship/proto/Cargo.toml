@@ -1,12 +1,15 @@
 [package]
 name = "ghostship-proto"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "The messages and secure channel Bottleship and Ghostship share, and the network rules they share (step 44)."
 
 [dependencies]
+# Alert rules (C6, Dozzle study): Dozzle's log-level patterns and the optional "regular
+# expression" search tick. Linear-time matching; patterns capped by size (alerts/text.rs).
+regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 # The Noise protocol (as in WireGuard) for the channel between Bottleship and Ghostship: pairing
 # with a code (NNpsk0), then both keys known (KK). Mature; RustCrypto primitives. Step 44a.
 snow = { version = "=0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
@@ -30,6 +33,10 @@ subtle = { version = "=2.6.1", default-features = false }
 # of a secret is wiped, as ours is, #142): no QR codes, URLs,
 # serde or random secrets. The no-reuse rule and recovery codes stay ours.
 totp-rs = { version = "=6.0.0", default-features = false, features = ["alloc", "zeroize"] }
+
+# Reading compose files for stacks (C3): their services' mounts, images and labels. The
+# same pure-Rust parser Bottleship already uses for Homepage's YAML; no serde layer.
+yaml-rust2 = { version = "=0.10.4", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

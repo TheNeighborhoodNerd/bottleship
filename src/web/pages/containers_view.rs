@@ -24,7 +24,33 @@ fn group_words(group: &Group) -> (String, Option<&'static str>) {
     match group {
         Group::Pod(name) => (name.clone(), Some(words::MAP_POD)),
         Group::Project(name) => (name.clone(), Some(words::MAP_PROJECT)),
+        Group::Label(name) => (name.clone(), Some(words::MAP_LABEL_GROUP)),
         Group::Alone => (words::MAP_ALONE.to_string(), None),
+    }
+}
+
+/// A container's name cell (C6 Task 9): the `name` label's name with its own under it, an
+/// "Open" link from the `url` label (http and https only), and the label notes (stopped on
+/// purpose, updates off). `own` is the container's own name, linked or not.
+pub fn name_cell(c: &Placed, own: Markup) -> Markup {
+    use ghostship_proto::labels;
+    let shown = labels::get(&c.labels, "name");
+    let update_off =
+        labels::get(&c.labels, "update").is_some_and(|u| u.eq_ignore_ascii_case("off"));
+    html! {
+        @if let Some(icon) = &c.icon {
+            (crate::web::shell::item_icon(&crate::sidebar::Icon::Selfhst(icon.clone()))) (words::SPACE)
+        }
+        @if let Some(shown) = shown {
+            (shown) br; small { (own) }
+        } @else {
+            (own)
+        }
+        @if let Some(url) = labels::url(&c.labels) {
+            (words::SPACE) a.container-open href=(url) rel=(crate::web::ui::NEW_TAB_REL) target="_blank" { (words::MAP_LABEL_OPEN) }
+        }
+        @if labels::kept(&c.labels) { br; small { (words::MAP_LABEL_KEPT) } }
+        @if update_off { br; small { (words::MAP_LABEL_UPDATE_OFF) } }
     }
 }
 
@@ -90,7 +116,7 @@ fn row(group: &Group, map: &MachineMap, c: &Placed) -> Markup {
     };
     html! {
         tr {
-            th scope="row" { (c.name) }
+            th scope="row" { (name_cell(c, html! { (c.name) })) }
             td {
                 (group_name)
                 @if let Some(kind) = group_kind { br; small { (kind) } }
@@ -118,6 +144,10 @@ struct Shown {
 
 /// `GET /containers`: one section for each machine.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    // Stage 3: until a paired machine gives this page, it says how to pair.
+    if let Some(answer) = crate::web::pages::pair_first::needs(&context, Some("containers")).await {
+        return answer;
+    }
     // Every site's apps: containers belong to machines, not to a site.
     let apps = match context.state.apps().every_site().await {
         Ok(apps) => apps,
@@ -137,19 +167,21 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .db
         .read(move |db| {
             let mut shown = Vec::new();
+            let icons = crate::icons::kept_selfhst(db)?;
             for machine in machines::list(db)? {
                 if !machine.paired {
                     continue;
                 }
                 let kept = inventory::get(db, &machine.id)?;
                 let found = without_watchdog(conditions::list(db, &machine.id)?);
-                let map = map::build(
+                let mut map = map::build(
                     &machine.containers,
                     kept.as_ref(),
                     &apps,
                     &machine.hostname,
                     &found,
                 );
+                map::with_icons(&mut map, &icons);
                 shown.push(Shown { machine, map });
             }
             Ok::<_, rusqlite::Error>(shown)

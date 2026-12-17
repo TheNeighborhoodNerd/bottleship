@@ -143,6 +143,11 @@ pub fn shows_private(kind: &str) -> bool {
     matches!(kind, "downloads" | "mediaserver" | "visitormap")
 }
 
+/// Items of Bottleship's own data (no connection) that start admins-only.
+pub fn local_starts_private(kind: &str) -> bool {
+    matches!(kind, "checks" | "machines" | "containers" | "alerts")
+}
+
 fn kind_of(db: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
     db.query_row(
         "SELECT kind FROM app_connections WHERE id = ?1",
@@ -190,6 +195,8 @@ pub struct Read {
     /// `None` until the first answer.
     pub lines: Option<Vec<Line>>,
     pub problem: Option<Problem>,
+    /// When it was last tried (`None` until the first try).
+    pub fetched_at: Option<i64>,
 }
 
 /// What the connections an item names last said, in its order. One that is
@@ -206,7 +213,7 @@ pub fn of_item(
     let mut read = db.prepare(
         // An answer from before the connection was pointed elsewhere isn't
         // shown as the new app's.
-        "SELECT c.name, c.kind, r.result, r.problem, c.address FROM app_connections c
+        "SELECT c.name, c.kind, r.result, r.problem, c.address, r.fetched_at FROM app_connections c
          LEFT JOIN connection_reads r
            ON r.connection_id = c.id AND r.view = ?2 AND r.kind = c.kind
               AND r.address = c.address
@@ -214,7 +221,14 @@ pub fn of_item(
     )?;
     for id in chosen(options) {
         for view in views_of(kind, options) {
-            type Row = (String, String, Option<String>, Option<String>, String);
+            type Row = (
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                String,
+                Option<i64>,
+            );
             let row: Option<Row> = read
                 .query_row((id, view), |row| {
                     Ok((
@@ -223,10 +237,11 @@ pub fn of_item(
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
+                        row.get(5)?,
                     ))
                 })
                 .optional()?;
-            if let Some((name, app, result, problem, address)) = row
+            if let Some((name, app, result, problem, address, fetched_at)) = row
                 && definition.integrations.contains(&app.as_str())
                 && !instead_of_own_lines(kind, view, &app)
             {
@@ -238,6 +253,11 @@ pub fn of_item(
                             .picture
                             .as_deref()
                             .map(|path| crate::boards::line_pictures::key(id, &address, path));
+                        // Whole, for an admin to open: the connection's address, then the path.
+                        line.link = line
+                            .link
+                            .take()
+                            .map(|path| [address.trim_end_matches('/'), path.as_str()].concat());
                     }
                     lines
                 });
@@ -248,6 +268,7 @@ pub fn of_item(
                     view,
                     lines,
                     problem: problem.as_deref().map(Problem::from_stored),
+                    fetched_at,
                 });
             }
         }
@@ -698,6 +719,7 @@ mod tests {
             view: "",
             lines: Some(lines),
             problem: None,
+            fetched_at: None,
         }
     }
 
@@ -847,6 +869,7 @@ mod tests {
                     .collect(),
             ),
             problem: None,
+            fetched_at: None,
         };
         let counted = |lines: Vec<Line>| {
             ["S", "F"].map(|name| {

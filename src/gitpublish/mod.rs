@@ -432,6 +432,18 @@ pub async fn download(
     read_token: Option<&str>,
     trusted: Option<&[u8]>,
 ) -> Result<Vec<u8>, DownloadFailed> {
+    download_at_most(repository, branch, read_token, trusted, MAX_ARCHIVE_BYTES).await
+}
+
+/// [`download`], for an archive of at most `most` bytes (a stack's files
+/// from Git are far smaller than a site's).
+pub async fn download_at_most(
+    repository: &Repository,
+    branch: &str,
+    read_token: Option<&str>,
+    trusted: Option<&[u8]>,
+    most: usize,
+) -> Result<Vec<u8>, DownloadFailed> {
     let base = AppAddress::parse_connection(&repository.base)
         .ok_or_else(|| DownloadFailed::Unreachable(repository.base.clone()))?;
     let auth = read_token.map(|token| repository.token_header(token));
@@ -441,16 +453,9 @@ pub async fn download(
         .unwrap_or_default();
     let path = repository.archive_path(branch);
     let words = |error: FetchError| DownloadFailed::Unreachable(error.to_string());
-    let first = fetch::download(
-        &base,
-        &path,
-        &with_token,
-        MAX_ARCHIVE_BYTES,
-        trusted,
-        DOWNLOAD_WAIT,
-    )
-    .await
-    .map_err(words)?;
+    let first = fetch::download(&base, &path, &with_token, most, trusted, DOWNLOAD_WAIT)
+        .await
+        .map_err(words)?;
     let answer = match (first.status, &first.location) {
         (301 | 302 | 303 | 307 | 308, Some(location)) => {
             // Only the redirect's scheme and host make the address; its path
@@ -482,16 +487,9 @@ pub async fn download(
             } else {
                 &[]
             };
-            fetch::download(
-                &next,
-                path_and_query,
-                headers,
-                MAX_ARCHIVE_BYTES,
-                trusted,
-                DOWNLOAD_WAIT,
-            )
-            .await
-            .map_err(words)?
+            fetch::download(&next, path_and_query, headers, most, trusted, DOWNLOAD_WAIT)
+                .await
+                .map_err(words)?
         }
         _ => first,
     };

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 
 use bollard::Docker;
@@ -41,6 +41,23 @@ fn is_socket(path: &str) -> bool {
     path.ends_with("/docker.sock")
         || path.ends_with("/podman.sock")
         || path.ends_with("/containerd.sock")
+        || is_socket_folder(path)
+}
+
+/// The folders Podman keeps its socket in (`/run/podman`, a user's
+/// `/run/user/<id>/podman`): a container given the folder, or one it is in, has the socket too.
+/// Ghostship's own setup mounts the folder, so a restarted socket is found.
+fn is_socket_folder(path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    matches!(
+        path,
+        "/run/podman" | "/var/run/podman" | "/var/run" | "/run/user"
+    ) || path
+        .strip_prefix("/run/user/")
+        .map(|rest| rest.split_once('/').unwrap_or((rest, "podman")))
+        .is_some_and(|(id, folder)| {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && folder == "podman"
+        })
 }
 
 /// One container, from the list only.
@@ -140,10 +157,12 @@ async fn containers(
     docker: &Docker,
 ) -> Result<(Vec<ContainerDetail>, Vec<ContainerSummary>), String> {
     let options = ListContainersOptionsBuilder::default().all(true).build();
-    let mut found = docker
-        .list_containers(Some(options))
-        .await
-        .map_err(|error| format!("the container list couldn't be read: {error}"))?;
+    let mut found = ghostship_engine::trouble::within(
+        "the container list",
+        ghostship_engine::trouble::READ_LIMIT,
+        docker.list_containers(Some(options)),
+    )
+    .await?;
     found.truncate(MAX_CONTAINERS);
     let mut details: Vec<ContainerDetail> = found.iter().map(detail).collect();
     details.sort_by(|a, b| a.name.cmp(&b.name));
@@ -152,10 +171,12 @@ async fn containers(
 
 async fn images(docker: &Docker) -> Result<Vec<ImageDetail>, String> {
     let options = ListImagesOptionsBuilder::default().all(false).build();
-    let found = docker
-        .list_images(Some(options))
-        .await
-        .map_err(|error| format!("the image list couldn't be read: {error}"))?;
+    let found = ghostship_engine::trouble::within(
+        "the image list",
+        ghostship_engine::trouble::READ_LIMIT,
+        docker.list_images(Some(options)),
+    )
+    .await?;
     Ok(found
         .into_iter()
         .take(MAX_IMAGES)
@@ -187,10 +208,12 @@ async fn images(docker: &Docker) -> Result<Vec<ImageDetail>, String> {
 }
 
 async fn networks(docker: &Docker) -> Result<Vec<NetworkDetail>, String> {
-    let found = docker
-        .list_networks(None::<ListNetworksOptions>)
-        .await
-        .map_err(|error| format!("the network list couldn't be read: {error}"))?;
+    let found = ghostship_engine::trouble::within(
+        "the network list",
+        ghostship_engine::trouble::READ_LIMIT,
+        docker.list_networks(None::<ListNetworksOptions>),
+    )
+    .await?;
     let mut out: Vec<NetworkDetail> = found
         .into_iter()
         .take(MAX_NETWORKS)
@@ -371,67 +394,19 @@ fn kind_of(name: &str) -> Option<&'static str> {
     QUADLET_KINDS.iter().copied().find(|kind| *kind == ending)
 }
 
-/// Opens `name` in `dir` without following a link, without blocking on a
-/// FIFO; `None` unless what was opened is a regular file (or, with
-/// `folder`, a folder).
-pub(crate) fn open_in(dir: &OwnedFd, name: &std::ffi::CStr, folder: bool) -> Option<OwnedFd> {
-    let wanted = if folder {
-        rustix::fs::FileType::Directory
-    } else {
-        rustix::fs::FileType::RegularFile
-    };
-    // Looked at first, so a device is never opened; checked again once
-    // open, so a swap in between is caught too.
-    let before =
-        rustix::fs::statat(dir.as_fd(), name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).ok()?;
-    if rustix::fs::FileType::from_raw_mode(before.st_mode) != wanted {
-        return None;
-    }
-    let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    if folder {
-        flags |= OFlags::DIRECTORY;
-    }
-    let fd = rustix::fs::openat(dir.as_fd(), name, flags, Mode::empty()).ok()?;
-    let stat = rustix::fs::fstat(&fd).ok()?;
-    let same = stat.st_dev == before.st_dev && stat.st_ino == before.st_ino;
-    (same && rustix::fs::FileType::from_raw_mode(stat.st_mode) == wanted).then_some(fd)
-}
-
-pub(crate) fn names_in(dir: &OwnedFd) -> Vec<std::ffi::CString> {
-    let Ok(listing) = rustix::fs::Dir::read_from(dir.as_fd()) else {
-        return Vec::new();
-    };
-    let mut names: Vec<std::ffi::CString> = listing
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name().to_owned())
-        .filter(|name| name.as_bytes() != b"." && name.as_bytes() != b"..")
-        .take(10_000)
-        .collect();
-    // Sorted before cutting, so a big folder gives the same files each time.
-    names.sort();
-    names.truncate(1000);
-    names
-}
+// Opening files safely lives in the engine crate (C3), shared with stacks.
+pub(crate) use ghostship_engine::files::{names_in, open_in, read_at_most};
 
 fn read_file(fd: OwnedFd) -> Option<Vec<u8>> {
     read_at_most(fd, MAX_QUADLET_BYTES)
 }
 
-/// A file's contents, if it is at most `most` bytes.
-pub(crate) fn read_at_most(fd: OwnedFd, most: u64) -> Option<Vec<u8>> {
-    let mut contents = Vec::new();
-    std::fs::File::from(fd)
-        .take(most + 1)
-        .read_to_end(&mut contents)
-        .ok()?;
-    (contents.len() as u64 <= most).then_some(contents)
-}
-
-/// The quadlet files in the host's folders (and one folder down), at most
-/// [`MAX_QUADLETS`]. Links, FIFOs, devices and files over
-/// [`MAX_QUADLET_BYTES`] are skipped.
-pub fn quadlets(folders: &[std::path::PathBuf], key: &[u8]) -> Vec<QuadletFile> {
-    let mut out: Vec<QuadletFile> = Vec::new();
+/// Calls `found` with each quadlet file in the host's folders (and one
+/// folder down): its folder's index, the name as shown, its kind and its
+/// contents. Links, FIFOs, devices, drop-in folders and files over
+/// [`MAX_QUADLET_BYTES`] are skipped; at most [`MAX_QUADLETS`] files.
+fn each_quadlet(folders: &[std::path::PathBuf], mut found: impl FnMut(u8, String, &str, Vec<u8>)) {
+    let mut count = 0usize;
     let top = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     for (index, folder) in folders.iter().enumerate().take(4) {
         let Ok(dir) = rustix::fs::open(folder, top, Mode::empty()) else {
@@ -440,19 +415,14 @@ pub fn quadlets(folders: &[std::path::PathBuf], key: &[u8]) -> Vec<QuadletFile> 
         let folder_index = u8::try_from(index).unwrap_or(3);
         let mut take = |dir: &OwnedFd, name: &std::ffi::CStr, shown: String| {
             let Some(kind) = kind_of(&shown) else { return };
-            if out.len() >= MAX_QUADLETS {
+            if count >= MAX_QUADLETS {
                 return;
             }
             let Some(contents) = open_in(dir, name, false).and_then(read_file) else {
                 return;
             };
-            out.push(QuadletFile {
-                hmac: keyed_hash(key, &contents),
-                keys: quadlet_keys(&String::from_utf8_lossy(&contents)),
-                name: t(&shown),
-                folder: folder_index,
-                kind: kind.to_string(),
-            });
+            count += 1;
+            found(folder_index, shown, kind, contents);
         };
         for name in names_in(&dir) {
             let shown = name.to_string_lossy().to_string();
@@ -470,6 +440,34 @@ pub fn quadlets(folders: &[std::path::PathBuf], key: &[u8]) -> Vec<QuadletFile> 
             }
         }
     }
+}
+
+/// The quadlet files in the host's folders (and one folder down), at most
+/// [`MAX_QUADLETS`], as they leave the machine: allowed keys and a keyed
+/// hash only.
+pub fn quadlets(folders: &[std::path::PathBuf], key: &[u8]) -> Vec<QuadletFile> {
+    let mut out: Vec<QuadletFile> = Vec::new();
+    each_quadlet(folders, |folder, shown, kind, contents| {
+        out.push(QuadletFile {
+            hmac: keyed_hash(key, &contents),
+            keys: quadlet_keys(&String::from_utf8_lossy(&contents)),
+            name: t(&shown),
+            folder,
+            kind: kind.to_string(),
+        });
+    });
+    out
+}
+
+/// Each quadlet file's name (without its folder) and whole contents, for
+/// working out on this machine which volumes, networks and images quadlets
+/// name (C1 storage). The contents never leave the machine.
+pub fn quadlet_contents(folders: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    each_quadlet(folders, |_, shown, _, contents| {
+        let name = shown.rsplit('/').next().unwrap_or(&shown).to_string();
+        out.push((name, String::from_utf8_lossy(&contents).into_owned()));
+    });
     out
 }
 
@@ -571,6 +569,32 @@ mod tests {
     use bollard::models::{
         ContainerSummaryHostConfig, ContainerSummaryNetworkSettings, EndpointSettings, MountPoint,
     };
+
+    #[test]
+    fn a_folder_with_podmans_socket_counts_as_the_socket() {
+        for path in [
+            "/run/podman",
+            "/run/podman/",
+            "/var/run/podman",
+            "/var/run",
+            "/run/user/1000",
+            "/run/user/1000/podman",
+            "/run/user/1000/podman/podman.sock",
+            "/var/run/docker.sock",
+        ] {
+            assert!(is_socket(path), "{path}");
+        }
+        for path in [
+            "/run/podman-other",
+            "/run/user/x/podman",
+            "/run/user//podman",
+            "/run/user/1000/podman/extra",
+            "/run",
+            "/srv/podman",
+        ] {
+            assert!(!is_socket(path), "{path}");
+        }
+    }
 
     fn summary() -> ContainerSummary {
         let labels: HashMap<String, String> = [

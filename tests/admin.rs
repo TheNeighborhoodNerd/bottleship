@@ -74,6 +74,7 @@ impl Site {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -310,8 +311,14 @@ async fn a_users_row_with_nothing_to_change_has_no_save() {
     let page = site.get(&mut admin, "/admin/users").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains("class=\"row-form\""), "{}", page.body);
-    // The Co-Admin warning is a notice, not a hint.
-    assert!(page.body.contains("notice-important"), "{}", page.body);
+    // The Co-Admin warning is marked important, not a hint (below the list
+    // since #504).
+    assert!(
+        page.body
+            .contains("<strong>Important:</strong> A Co-Admin can"),
+        "{}",
+        page.body
+    );
 }
 
 #[tokio::test]
@@ -369,22 +376,10 @@ async fn times_show_in_the_chosen_time_zone() {
         )
         .await;
     assert!(refused.body.contains("Choose a time zone from the list"));
-    // The section with the problem is open; the others show what they are set
-    // to, folded (design critique 2026-11-28).
-    assert!(
-        refused
-            .body
-            .contains("<details class=\"change-fold\" open><summary><span class=\"change-now\">Time zone: Asia/Kolkata"),
-        "{}",
-        refused.body
-    );
+    // Every setting is out in the open (no Change links), and nothing was saved.
+    assert!(!refused.body.contains("change-fold"), "{}", refused.body);
     let form = site.get(&mut admin, "/admin/settings").await;
-    assert!(
-        form.body
-            .contains("<details class=\"change-fold\"><summary><span class=\"change-now\">Time zone: Asia/Kolkata"),
-        "{}",
-        form.body
-    );
+    assert!(!form.body.contains("change-fold"), "{}", form.body);
     assert!(
         form.body
             .contains("<option value=\"Asia/Kolkata\" selected>")
@@ -516,6 +511,7 @@ async fn deleting_a_group_asks_first_and_keeps_its_members_accounts() {
             bottleship::auth::Rank::User,
             vec![bottleship::auth::GroupId::new(family)],
             None,
+            bottleship::auth::SpacesAllowed::No,
             now(),
         )
         .await
@@ -571,6 +567,7 @@ async fn the_delete_page_explains_who_cannot_be_deleted_instead_of_asking() {
             bottleship::auth::Rank::User,
             Vec::new(),
             None,
+            bottleship::auth::SpacesAllowed::No,
             now(),
         )
         .await
@@ -824,6 +821,7 @@ async fn make_robin(site: &Site, admin: &Browser) -> i64 {
             bottleship::auth::Rank::User,
             Vec::new(),
             None,
+            bottleship::auth::SpacesAllowed::No,
             now(),
         )
         .await
@@ -1667,12 +1665,7 @@ async fn users_has_tabs_for_users_groups_and_page_access() {
     }
     let users = site.get(&mut admin, "/admin/users").await;
     assert!(!users.body.contains("action=\"/admin/users/groups\""));
-    assert!(users.body.contains("Import users from Jellyfin or Plex in"));
-    assert!(
-        users
-            .body
-            .contains("href=\"/admin/logins\">Sign-in options")
-    );
+    assert!(users.body.contains("href=\"/admin/logins\">Import</a>"));
     let groups = site
         .get(&mut admin, "/admin/users/groups?notice=created")
         .await;
@@ -1697,7 +1690,16 @@ async fn every_admin_menu_link_is_refused_below_co_admin() {
         ("Lee", Rank::User),
     ] {
         site.auth
-            .create_account_in_groups(&session, name, PASSWORD, rank, Vec::new(), None, now())
+            .create_account_in_groups(
+                &session,
+                name,
+                PASSWORD,
+                rank,
+                Vec::new(),
+                None,
+                bottleship::auth::SpacesAllowed::No,
+                now(),
+            )
             .await
             .unwrap();
         let mut person = site.signed_in(name, PASSWORD).await;
@@ -1852,6 +1854,135 @@ async fn page_access_changes_the_same_setting_the_page_has() {
     assert_eq!(odd.location(), "/admin/users/access");
 }
 
+/// One table with one Save (settings review, 2026-12-14): only the rows that
+/// were changed are saved, and opening a dashboard to everyone still asks first.
+#[tokio::test]
+async fn page_access_saves_every_changed_row_at_once() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    for title in ["Apple", "Pear", "Plum"] {
+        site.post(
+            &mut admin,
+            "/admin/pages",
+            &format!("template=blank&title={title}"),
+        )
+        .await;
+    }
+    let rules = || {
+        site.db.read(|db| {
+            db.prepare(
+                "SELECT id, visibility FROM pages WHERE title IN ('Apple', 'Pear', 'Plum') ORDER BY title",
+            )?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()
+        })
+    };
+    let before = rules().await.unwrap();
+    let (apple, pear, plum) = (before[0].0, before[1].0, before[2].0);
+    let was = &before[0].1;
+    let table = site.get(&mut admin, "/admin/users/access").await;
+    for id in [apple, pear, plum] {
+        assert!(
+            table
+                .body
+                .contains(&format!("name=\"was-page-{id}\" value=\"{was}\"")),
+            "{}",
+            table.body
+        );
+    }
+    // Two changed, one left as it was.
+    let saved = site
+        .post(
+            &mut admin,
+            "/admin/users/access",
+            &format!(
+                "was-page-{apple}={was}&access-page-{apple}=signed_in&was-page-{pear}={was}&access-page-{pear}=signed_in&was-page-{plum}={was}&access-page-{plum}={was}&end=1"
+            ),
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/users/access?notice=saved");
+    let after: Vec<String> = rules()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    assert_eq!(after, ["signed_in", "signed_in", was.as_str()]);
+    // Opening a dashboard to everyone asks first, and nothing is saved until
+    // the answer, whatever else changed.
+    site.post(&mut admin, "/admin/dashboards", "add=1&name=Media")
+        .await;
+    let dashboard = || {
+        site.db.read(|db| {
+            db.query_row(
+                "SELECT id, visibility FROM dashboards WHERE name = 'Media'",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+        })
+    };
+    let (media, media_was) = dashboard().await.unwrap();
+    assert_ne!(media_was, "everyone");
+    let form = format!(
+        "was-dashboard-{media}={media_was}&access-dashboard-{media}=everyone&was-page-{pear}=signed_in&access-page-{pear}=admins&end=1"
+    );
+    let asked = site.post(&mut admin, "/admin/users/access", &form).await;
+    assert_eq!(asked.status, StatusCode::OK);
+    assert!(
+        asked.body.contains("name=\"open_ok\" value=\"1\""),
+        "{}",
+        asked.body
+    );
+    assert_eq!(dashboard().await.unwrap().1, media_was);
+    assert_eq!(rules().await.unwrap()[1].1, "signed_in");
+    site.post(
+        &mut admin,
+        "/admin/users/access",
+        &format!("{form}&open_ok=1"),
+    )
+    .await;
+    assert_eq!(dashboard().await.unwrap().1, "everyone");
+    let after: Vec<String> = rules()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    assert_eq!(after, ["signed_in", "admins", was.as_str()]);
+}
+
+/// A long table is saved to its last row, and one that didn't arrive whole
+/// changes nothing and says so.
+#[tokio::test]
+async fn page_access_saves_a_long_table_or_says_it_did_not() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    site.post(&mut admin, "/admin/dashboards", "add=1&name=Last")
+        .await;
+    let last = || {
+        site.db.read(|db| {
+            db.query_row(
+                "SELECT id, visibility FROM dashboards WHERE name = 'Last'",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+        })
+    };
+    let (id, was) = last().await.unwrap();
+    assert_ne!(was, "signed_in");
+    // Two hundred rows that stay as they are, before the one that changes.
+    let same: String = (0..200)
+        .map(|row| format!("was-page-9{row}=admins&access-page-9{row}=admins&"))
+        .collect();
+    let form = format!("{same}was-dashboard-{id}={was}&access-dashboard-{id}=signed_in");
+    let cut = site.post(&mut admin, "/admin/users/access", &form).await;
+    assert_eq!(cut.location(), "/admin/users/access?notice=cut_off");
+    assert_eq!(last().await.unwrap().1, was);
+    site.post(&mut admin, "/admin/users/access", &format!("{form}&end=1"))
+        .await;
+    assert_eq!(last().await.unwrap().1, "signed_in");
+}
+
 /// 2026-11-20: Sign-in options holds other sign-in services, Jellyfin and
 /// Plex, each a section with its forms; Jellyfin and Plex have no page of
 /// their own any more.
@@ -1901,9 +2032,18 @@ async fn only_the_admin_makes_a_co_admin() {
     let made = |who: AdminSession, name: &'static str, rank: Rank| {
         let auth = site.auth.clone();
         async move {
-            auth.create_account_in_groups(&who, name, PASSWORD, rank, Vec::new(), None, now())
-                .await
-                .unwrap()
+            auth.create_account_in_groups(
+                &who,
+                name,
+                PASSWORD,
+                rank,
+                Vec::new(),
+                None,
+                bottleship::auth::SpacesAllowed::No,
+                now(),
+            )
+            .await
+            .unwrap()
         }
     };
     assert!(matches!(
@@ -2010,7 +2150,7 @@ async fn dashboards_opens_your_own_board_not_a_list() {
     let board = site
         .get(&mut admin, &format!("/dashboard?id={family}"))
         .await;
-    assert!(board.body.contains("Other boards"), "{}", board.body);
+    assert!(board.body.contains("board-pills"), "{}", board.body);
     // Ctrl/Cmd+E (static/dashboard.js) follows the edit link in the board's
     // tools: the page must still draw it there.
     let tools = board
@@ -2035,7 +2175,6 @@ async fn dashboards_opens_your_own_board_not_a_list() {
         "{}",
         board.body
     );
-    assert!(board.body.contains("href=\"/dashboards?all=1\""));
 }
 
 /// A refused change to one sign-in service's rules opens that service's
@@ -2057,7 +2196,7 @@ async fn a_refused_rules_change_opens_that_services_form() {
         .unwrap();
     let page = site.get(&mut admin, "/admin/logins").await;
     assert!(
-        page.body.contains("Only people who already added it"),
+        page.body.contains("name=\"email_domains\"") && !page.body.contains("change-fold"),
         "{}",
         page.body
     );
@@ -2069,11 +2208,9 @@ async fn a_refused_rules_change_opens_that_services_form() {
         )
         .await;
     let main = &refused.body[refused.body.find("<main").unwrap()..];
-    // Its fold is open and holds what was typed.
-    let fold = main
-        .find("<details class=\"change-fold\" open>")
-        .expect("open fold");
-    assert!(main[fold..].contains("value=\"not a domain\""), "{main}");
+    // Its form is in view and holds what was typed (#524: no fold).
+    assert!(!main.contains("change-fold"), "{main}");
+    assert!(main.contains("value=\"not a domain\""), "{main}");
     // The Add form is still folded.
     assert!(!main.contains("<details class=\"add-form\" open"), "{main}");
 }
@@ -2132,7 +2269,7 @@ async fn the_activity_page_can_show_only_failed_second_steps() {
         .unwrap();
     let all = site.get(&mut admin, "/admin/activity").await;
     assert!(all.body.contains("Signed in"), "{}", all.body);
-    assert!(all.body.contains("show=second_step"));
+    assert!(all.body.contains("value=\"second_step\""));
 
     let only = site
         .get(&mut admin, "/admin/activity?show=second_step")
@@ -2140,10 +2277,1178 @@ async fn the_activity_page_can_show_only_failed_second_steps() {
     assert!(only.body.contains("Typed a wrong two-factor code"));
     assert!(only.body.contains("Too many wrong codes"));
     assert!(!only.body.contains(">Signed in<"), "{}", only.body);
-    let filtered = site
+    // Found by the words on screen, by who, or by what the log holds.
+    let found = site
+        .get(&mut admin, "/admin/activity?q=wrong+two-factor")
+        .await;
+    assert!(found.body.contains("Typed a wrong two-factor code"));
+    assert!(!found.body.contains(">Signed in<"), "{}", found.body);
+    let nobody = site.get(&mut admin, "/admin/activity?who=Robin").await;
+    assert!(
+        nobody.body.contains("Nothing in the log matches."),
+        "{}",
+        nobody.body
+    );
+    let (filtered, people) = site
         .auth
-        .activity_failed_second_step(&sam, None, 50)
+        .activity_found(
+            &sam,
+            None,
+            50,
+            bottleship::auth::ActivityFilter {
+                person: Some("Sam".to_string()),
+                second_step: true,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(filtered.len(), 3);
+    assert_eq!(people, ["Sam"]);
+}
+
+/// #524: General is one page of rows with one Save. Everything is out in the
+/// open; one save changes several settings and logs one line for each; saving
+/// nothing logs nothing; a switch left off the form is not turned off.
+#[tokio::test]
+async fn general_is_one_form_that_saves_what_changed_and_nothing_else() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let page = site.get(&mut admin, "/admin/settings").await;
+    for text in [
+        "Your site",
+        "name=\"time_zone\"",
+        "name=\"site_description\"",
+        "name=\"sign_in_message\"",
+        "name=\"update_check\"",
+        "name=\"whats_new\"",
+        "name=\"activity_days\"",
+        "name=\"icon_downloads\"",
+        "name=\"update_address\"",
+        "role=\"switch\"",
+        "class=\"save-bar\"",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(!page.body.contains("change-fold"));
+    assert_eq!(
+        page.body
+            .matches("<form method=\"post\" action=\"/admin/settings\"")
+            .count(),
+        1
+    );
+
+    let count_log = |body: &str| body.matches("<tr").count();
+    let before = site.get(&mut admin, "/admin/activity").await;
+    // Nothing changed: nothing logged.
+    let same = site
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "shown=update_check&update_check=on&shown=whats_new&whats_new=on&shown=icon_downloads&icon_downloads=on&activity_days=90&time_zone=UTC",
+        )
+        .await;
+    let _ = same;
+    let after_same = site.get(&mut admin, "/admin/activity").await;
+    assert_eq!(
+        count_log(&before.body),
+        count_log(&after_same.body),
+        "saving nothing logged something"
+    );
+
+    // Three changes in one save.
+    let saved = site
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "site_description=Our+lab&sign_in_message=Welcome+home&shown=icon_downloads&activity_days=30&time_zone=UTC",
+        )
+        .await;
+    assert_eq!(
+        saved.location(),
+        "/admin/settings?notice=saved",
+        "{}",
+        saved.body
+    );
+    let after = site.get(&mut admin, "/admin/settings").await;
+    assert!(after.body.contains("value=\"Our lab\""), "{}", after.body);
+    assert!(after.body.contains("Welcome home"));
+    // Icons were switched off by leaving the ticked box out of a form that showed it.
+    assert!(!site.auth.icon_downloads_on().await.unwrap());
+    // A form without the whats_new switch leaves it as it was (on, by default).
+    assert!(site.auth.whats_new_on().await.unwrap());
+
+    // One bad value among several: nothing saves, and what was typed stays.
+    let bad = site
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "site_description=Typed+but+kept&sign_in_message=Zebra+messagesign_in_message=Another&activity_days=30&time_zone=UTC&update_address=http%3A%2F%2Fexample.com",
+        )
+        .await;
+    assert!(bad.body.contains("Typed but kept"), "{}", bad.body);
+    assert!(
+        bad.body.contains("<details class=\"setting-more\" open>"),
+        "the problem is under More, so More opens: {}",
+        bad.body
+    );
+    let unchanged = site.get(&mut admin, "/admin/settings").await;
+    assert!(
+        unchanged.body.contains("value=\"Our lab\""),
+        "{}",
+        unchanged.body
+    );
+    assert!(!unchanged.body.contains("Zebra message"));
+}
+
+#[tokio::test]
+async fn the_users_table_can_be_searched_sorted_and_cut_into_pages() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    for name in ["Robin", "alex", "Blake"] {
+        let made = site
+            .post(
+                &mut admin,
+                "/admin/users/new",
+                &format!(
+                    "username={name}&password={0}&password_again={0}&role=member",
+                    encoded("a long enough password")
+                ),
+            )
+            .await;
+        assert_eq!(made.location(), "/admin/users?notice=created");
+    }
+    let order = |body: &str| -> Vec<usize> {
+        ["Sam", "Robin", "alex", "Blake"]
+            .iter()
+            .map(|name| {
+                body.find(&format!("<th scope=\"row\">{name}"))
+                    .unwrap_or(usize::MAX)
+            })
+            .collect()
+    };
+    // Before: as it always was, and the new column is there.
+    let plain = site.get(&mut admin, "/admin/users").await;
+    assert!(plain.body.contains("Registered"));
+    assert!(plain.body.contains("Showing 4 of 4 people."));
+    assert!(!plain.body.contains("aria-sort"));
+    // Sorted by name, either way; the heading says which.
+    let up = site.get(&mut admin, "/admin/users?sort=name&dir=up").await;
+    let o = order(&up.body);
+    assert!(o[2] < o[3] && o[3] < o[1] && o[1] < o[0], "{o:?}");
+    assert!(up.body.contains("aria-sort=\"ascending\""));
+    assert!(
+        up.body
+            .contains("href=\"/admin/users?sort=name&amp;dir=down\""),
+        "{}",
+        up.body
+    );
+    let down = site
+        .get(&mut admin, "/admin/users?sort=name&dir=down")
+        .await;
+    assert!(down.body.contains("aria-sort=\"descending\""));
+    // Search, without case; nothing found says so; a made-up sort is ignored.
+    let found = site.get(&mut admin, "/admin/users?q=ROB").await;
+    assert!(
+        found.body.contains("<th scope=\"row\">Robin")
+            && !found.body.contains("<th scope=\"row\">alex")
+    );
+    assert!(found.body.contains("Showing 1 of 1 people."));
+    let none = site.get(&mut admin, "/admin/users?q=zzz").await;
+    assert!(none.body.contains("Nobody matches that search."));
+    let odd = site
+        .get(&mut admin, "/admin/users?sort=password_hash&per=7&page=-3")
+        .await;
+    assert_eq!(odd.status, StatusCode::OK);
+    assert!(odd.body.contains("Showing 4 of 4 people."));
+    // Pages: two to a page isn't offered, 10 is the least, so only the links
+    // for a search that keeps its words are checked here.
+    let kept = site
+        .get(&mut admin, "/admin/users?q=a&sort=role&dir=up")
+        .await;
+    assert!(
+        kept.body.contains("name=\"sort\" value=\"role\""),
+        "the search keeps the sort"
+    );
+    // Text in the search is shown as text.
+    let script = site.get(&mut admin, "/admin/users?q=%3Cscript%3E").await;
+    assert!(!script.body.contains("<script>") || !script.body.contains("value=\"<script>"));
+    assert!(
+        script.body.contains("value=\"&lt;script&gt;\""),
+        "{}",
+        script.body
+    );
+}
+
+#[tokio::test]
+async fn the_welcome_guide_is_written_by_an_admin_and_shown_to_a_new_member_after_joining() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    // Nothing written: the page says so, and joining goes straight Home.
+    let empty = site.get(&mut admin, "/admin/welcome").await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains("No steps yet."));
+    assert!(
+        site.get(&mut admin, "/admin/invites")
+            .await
+            .body
+            .contains("href=\"/admin/welcome\"")
+    );
+
+    // Two steps; the second has a button. A bad button, title and address are refused.
+    let added = site
+        .post(
+            &mut admin,
+            "/admin/welcome",
+            "do=add&title=Hello&body=**Welcome**+to+the+lab&label=&url=",
+        )
+        .await;
+    assert_eq!(added.location(), "/admin/welcome?notice=added");
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        "do=add&title=Watch&body=Open+it&label=Jellyfin&url=https%3A%2F%2Fjf.example",
+    )
+    .await;
+    for (form, problem) in [
+        ("do=add&title=&body=x&label=&url=", "title"),
+        ("do=add&title=t&body=+&label=&url=", "body"),
+        (
+            "do=add&title=t&body=x&label=Go&url=javascript%3Aalert(1)",
+            "button",
+        ),
+        ("do=add&title=t&body=x&label=Go&url=", "button"),
+    ] {
+        let refused = site.post(&mut admin, "/admin/welcome", form).await;
+        assert_eq!(
+            refused.location(),
+            format!("/admin/welcome?problem={problem}")
+        );
+    }
+    let page = site.get(&mut admin, "/admin/welcome").await;
+    assert!(page.body.contains("value=\"Hello\"") && page.body.contains("value=\"Watch\""));
+    assert!(!page.body.contains("Give the step a title"));
+    let refused = site.get(&mut admin, "/admin/welcome?problem=title").await;
+    assert!(
+        refused
+            .body
+            .contains("Give the step a title of 1 to 80 letters.")
+    );
+
+    // Moving: Watch goes first, and back.
+    let ids: Vec<String> = page
+        .body
+        .match_indices("name=\"id\" value=\"")
+        .map(|(at, found)| {
+            page.body[at + found.len()..]
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let (hello, watch) = (ids[0].clone(), ids[4].clone());
+    site.post(&mut admin, "/admin/welcome", &format!("do=up&id={watch}"))
+        .await;
+    let moved = site.get(&mut admin, "/admin/welcome").await;
+    assert!(
+        moved.body.find("value=\"Watch\"").unwrap() < moved.body.find("value=\"Hello\"").unwrap()
+    );
+    site.post(&mut admin, "/admin/welcome", &format!("do=down&id={watch}"))
+        .await;
+
+    // A member sees one step at a time with Back and Next; text is safe.
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &format!(
+            "do=save&id={hello}&title=Hello&body=hi+%3Cscript%3Ex%3C%2Fscript%3E+**bold**&label=&url="
+        ),
+    )
+    .await;
+    let first = site.get(&mut admin, "/welcome").await;
+    assert!(first.body.contains("Step 1 of 2"), "{}", first.body);
+    assert!(first.body.contains("<strong>bold</strong>"));
+    assert!(!first.body.contains("<script>x"));
+    assert!(
+        first.body.contains("href=\"/welcome?step=2\"") && first.body.contains("Skip the guide")
+    );
+    assert!(!first.body.contains("Back"));
+    let second = site.get(&mut admin, "/welcome?step=2").await;
+    assert!(
+        second.body.contains("Step 2 of 2") && second.body.contains("href=\"https://jf.example\"")
+    );
+    assert!(second.body.contains("Finish") && !second.body.contains("Skip the guide"));
+    let past = site.get(&mut admin, "/welcome?step=99").await;
+    assert!(
+        past.body.contains("Step 2 of 2"),
+        "a step past the end is the last"
+    );
+
+    // Joining with an invite lands on the guide.
+    let made = site
+        .post(&mut admin, "/admin/invites", "days=3&uses=1")
+        .await;
+    let link = shown_invite(&made.body);
+    let code = link.trim_start_matches("/join?code=");
+    let mut robin = Browser::default();
+    let joined = site
+        .post(
+            &mut robin,
+            "/join",
+            &format!(
+                "code={code}&username=Robin&password={0}&password_again={0}",
+                encoded("robin's own password")
+            ),
+        )
+        .await;
+    assert_eq!(joined.location(), "/welcome");
+
+    // Deleting the steps sends the next joiner Home again.
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &format!("do=delete&id={hello}"),
+    )
+    .await;
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &format!("do=delete&id={watch}"),
+    )
+    .await;
+    let none = site.get(&mut admin, "/welcome").await;
+    assert!(none.body.contains("There is no guide yet."));
+    let made = site
+        .post(&mut admin, "/admin/invites", "days=3&uses=1")
+        .await;
+    let link = shown_invite(&made.body);
+    let code = link.trim_start_matches("/join?code=");
+    let mut blake = Browser::default();
+    let joined = site
+        .post(
+            &mut blake,
+            "/join",
+            &format!(
+                "code={code}&username=Blake&password={0}&password_again={0}",
+                encoded("blake's own password")
+            ),
+        )
+        .await;
+    assert_ne!(joined.location(), "/welcome");
+
+    // Members can't write it.
+    let refused = site.get(&mut robin, "/admin/welcome").await;
+    assert_ne!(refused.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_name_is_never_used_for_two_rows_on_the_general_page() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let page = site.get(&mut admin, "/admin/settings").await;
+    let mut seen = std::collections::HashSet::new();
+    // The settings form itself (other small forms on the page, such as the
+    // update check, have their own fields).
+    let start = page.body.find("action=\"/admin/settings\"").unwrap();
+    let form = &page.body[start..];
+    let form = &form[..form.find("</form>").unwrap_or(form.len())];
+    let mut rest = form;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        let end = rest.find('>').unwrap_or(rest.len());
+        let tag = &rest[..end];
+        let is_control = ["input ", "select ", "textarea "]
+            .iter()
+            .any(|kind| tag.starts_with(kind));
+        if !is_control {
+            continue;
+        }
+        let Some(from) = tag.find(" name=\"") else {
+            continue;
+        };
+        let value = &tag[from + 7..];
+        let name = value.split('"').next().unwrap_or_default();
+        // A radio group shares one name by design; the hidden "shown" field
+        // lists every switch on the page; the form's own token repeats.
+        let shared = tag.contains("type=\"radio\"")
+            || tag.contains("type=\"hidden\"") && (name == "shown" || name.contains("csrf"));
+        if shared {
+            continue;
+        }
+        assert!(seen.insert(name.to_owned()), "{name} is used twice");
+    }
+    assert!(seen.len() > 3, "the page has its controls: {seen:?}");
+}
+
+// ---- Before joining, steps for each app, and start pages (Group F) ----
+
+/// Joins with a fresh one-use invite (in `groups`) and returns the answer to
+/// the join form; `extra` is added to the form (the rules tick, say).
+async fn join_as(
+    site: &Site,
+    admin: &mut Browser,
+    who: &mut Browser,
+    name: &str,
+    groups: &[i64],
+    extra: &str,
+) -> Answer {
+    let boxes: String = groups.iter().map(|id| format!("&group={id}")).collect();
+    let made = site
+        .post(admin, "/admin/invites", &format!("days=3&uses=1{boxes}"))
+        .await;
+    let link = shown_invite(&made.body);
+    let code = link.trim_start_matches("/join?code=");
+    site.post(
+        who,
+        "/join",
+        &format!(
+            "code={code}&username={name}&password={0}&password_again={0}{extra}",
+            encoded(&format!("{name}'s own password"))
+        ),
+    )
+    .await
+}
+
+async fn account_count(site: &Site) -> i64 {
+    site.db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+async fn agreements(site: &Site) -> Vec<(String, i64)> {
+    site.db
+        .read(|db| {
+            db.prepare(
+                "SELECT a.username, g.version FROM join_agreements g
+                   JOIN accounts a ON a.id = g.account_id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+        })
+        .await
+        .unwrap()
+}
+
+fn rules_form(about: &str, rules: &str) -> String {
+    format!("do=rules&about={}&rules={}", encoded(about), encoded(rules))
+}
+
+#[tokio::test]
+async fn join_page_unchanged_without_rules() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let made = site
+        .post(&mut admin, "/admin/invites", "days=3&uses=1")
+        .await;
+    let link = shown_invite(&made.body);
+    let page = site.get(&mut Browser::default(), &link).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("name=\"agree\""), "{}", page.body);
+    assert!(!page.body.contains("About this server"));
+    // Joining works exactly as before, and nothing is kept about rules.
+    let code = link.trim_start_matches("/join?code=");
+    let joined = site
+        .post(
+            &mut Browser::default(),
+            "/join",
+            &format!(
+                "code={code}&username=Robin&password={0}&password_again={0}",
+                encoded("robin's own password")
+            ),
+        )
+        .await;
+    assert_eq!(joined.status, StatusCode::SEE_OTHER, "{}", joined.body);
+    assert!(agreements(&site).await.is_empty());
+}
+
+#[tokio::test]
+async fn rules_must_be_ticked() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let saved = site
+        .post(
+            &mut admin,
+            "/admin/welcome",
+            &rules_form("A small club.", "Be kind."),
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/welcome?notice=rules_saved");
+    let made = site
+        .post(&mut admin, "/admin/invites", "days=3&uses=1")
+        .await;
+    let link = shown_invite(&made.body);
+    let page = site.get(&mut Browser::default(), &link).await;
+    assert!(page.body.contains("About this server") && page.body.contains("A small club."));
+    assert!(page.body.contains("I agree to these rules") && page.body.contains("Be kind."));
+    assert!(
+        page.body.contains("name=\"agree\"")
+            && page.body.contains("name=\"rules_version\" value=\"1\"")
+    );
+
+    let before = account_count(&site).await;
+    let code = link.trim_start_matches("/join?code=");
+    let form = |extra: &str| {
+        format!(
+            "code={code}&username=Robin&password={0}&password_again={0}{extra}",
+            encoded("robin's own password")
+        )
+    };
+    // No tick: the form comes back with the words, no account, link unspent.
+    let mut robin = Browser::default();
+    let refused = site
+        .post(&mut robin, "/join", &form("&rules_version=1"))
+        .await;
+    assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("Tick the box to agree to the rules before joining.")
+    );
+    assert!(
+        refused.body.contains("value=\"Robin\""),
+        "what was typed comes back"
+    );
+    assert_eq!(account_count(&site).await, before);
+    // A tick for a version that isn't the current one doesn't count either.
+    for stale in [
+        "&agree=1&rules_version=0",
+        "&agree=1&rules_version=2",
+        "&agree=1&rules_version=x",
+        "&agree=1",
+    ] {
+        let refused = site.post(&mut robin, "/join", &form(stale)).await;
+        assert_eq!(refused.status, StatusCode::OK, "{stale}");
+        assert_eq!(account_count(&site).await, before, "{stale}");
+    }
+    let still = site.get(&mut Browser::default(), &link).await;
+    assert!(
+        still.body.contains("name=\"agree\""),
+        "the invite is still good"
+    );
+    assert_eq!(
+        site.db
+            .read(
+                |db| db.query_row("SELECT COUNT(*) FROM invite_uses", [], |row| row
+                    .get::<_, i64>(0))
+            )
+            .await
+            .unwrap(),
+        0
+    );
+
+    // Ticked: the account is made and the agreement kept with the version.
+    let joined = site
+        .post(&mut robin, "/join", &form("&agree=1&rules_version=1"))
+        .await;
+    assert_eq!(joined.status, StatusCode::SEE_OTHER, "{}", joined.body);
+    assert_eq!(agreements(&site).await, [("Robin".to_string(), 1)]);
+    let account = site.get(&mut robin, "/account").await;
+    assert!(
+        account.body.contains("You agreed to the rules on "),
+        "{}",
+        account.body
+    );
+}
+
+#[tokio::test]
+async fn changed_rules_ask_only_new_members_and_old_agreements_stay() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &rules_form("", "First rules."),
+    )
+    .await;
+    let mut robin = Browser::default();
+    let joined = join_as(
+        &site,
+        &mut admin,
+        &mut robin,
+        "Robin",
+        &[],
+        "&agree=1&rules_version=1",
+    )
+    .await;
+    assert_eq!(joined.status, StatusCode::SEE_OTHER);
+    // Editing only the about text keeps the version; editing the rules raises it.
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &rules_form("Hello.", "First rules."),
+    )
+    .await;
+    assert_eq!(rules_version(&site).await, 1);
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &rules_form("Hello.", "Second rules."),
+    )
+    .await;
+    assert_eq!(rules_version(&site).await, 2);
+    // Robin still agreed to version 1; a new member must agree to 2.
+    let mut blake = Browser::default();
+    let old = join_as(
+        &site,
+        &mut admin,
+        &mut blake,
+        "Blake",
+        &[],
+        "&agree=1&rules_version=1",
+    )
+    .await;
+    assert_eq!(
+        old.status,
+        StatusCode::OK,
+        "the rules changed under the form"
+    );
+    let new = join_as(
+        &site,
+        &mut admin,
+        &mut blake,
+        "Blake",
+        &[],
+        "&agree=1&rules_version=2",
+    )
+    .await;
+    assert_eq!(new.status, StatusCode::SEE_OTHER, "{}", new.body);
+    let mut kept = agreements(&site).await;
+    kept.sort();
+    assert_eq!(kept, [("Blake".to_string(), 2), ("Robin".to_string(), 1)]);
+}
+
+async fn rules_version(site: &Site) -> i64 {
+    site.db
+        .read(|db| db.query_row("SELECT version FROM join_rules", [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn about_and_rules_are_text_not_html() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let nasty =
+        "<b>bold</b> <script>alert(1)</script>\n\nSecond <i>paragraph</i> [x](javascript:alert(1))";
+    site.post(&mut admin, "/admin/welcome", &rules_form(nasty, nasty))
+        .await;
+    let made = site
+        .post(&mut admin, "/admin/invites", "days=3&uses=1")
+        .await;
+    let page = site
+        .get(&mut Browser::default(), &shown_invite(&made.body))
+        .await;
+    assert!(
+        page.body.contains("&lt;b&gt;bold&lt;/b&gt;"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("<b>bold") && !page.body.contains("<script>alert"));
+    assert!(!page.body.contains("<i>paragraph") && !page.body.contains("<a href=\"javascript"));
+    assert_eq!(
+        page.body.matches("class=\"join-text\"").count(),
+        4,
+        "two paragraphs each"
+    );
+    // The admin's own boxes show it escaped as well.
+    let editor = site.get(&mut admin, "/admin/welcome").await;
+    assert!(!editor.body.contains("<script>alert"), "{}", editor.body);
+    assert!(editor.body.contains("Before joining"));
+}
+
+#[tokio::test]
+async fn only_admins_set_the_rules_and_too_long_texts_are_refused() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let mut robin = Browser::default();
+    join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    let refused = site
+        .post(&mut robin, "/admin/welcome", &rules_form("mine", "mine"))
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
+    assert_eq!(rules_version(&site).await, 0);
+    let stranger = site
+        .post(
+            &mut Browser::default(),
+            "/admin/welcome",
+            &rules_form("x", "x"),
+        )
+        .await;
+    assert_ne!(stranger.status, StatusCode::OK);
+    let saved: String = site
+        .db
+        .read(|db| {
+            db.query_row("SELECT about || rules FROM join_rules", [], |row| {
+                row.get(0)
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved, "", "neither a member nor a stranger changed it");
+
+    let long = site
+        .post(
+            &mut admin,
+            "/admin/welcome",
+            &rules_form(&"x".repeat(2001), "r"),
+        )
+        .await;
+    assert_eq!(long.location(), "/admin/welcome?problem=about");
+    let long = site
+        .post(
+            &mut admin,
+            "/admin/welcome",
+            &rules_form("a", &"x".repeat(4001)),
+        )
+        .await;
+    assert_eq!(long.location(), "/admin/welcome?problem=rules");
+    assert_eq!(rules_version(&site).await, 0, "nothing was saved");
+}
+
+/// A connection (an app) to give steps and invites to, made up.
+async fn make_connection(site: &Site, name: &str) -> i64 {
+    let name = name.to_string();
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO app_connections (name, kind, address, created_at)
+                 VALUES (?1, 'other', 'http://192.0.2.10:8096', 0)",
+                [name],
+            )?;
+            Ok(db.last_insert_rowid())
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn steps_for_an_app_reach_only_members_given_that_app() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let jellyfin = make_connection(&site, "Jellyfin").await;
+    let plex = make_connection(&site, "Plex").await;
+    for (title, shown_to) in [
+        ("Welcome all", "everyone".to_string()),
+        ("Using Jellyfin", jellyfin.to_string()),
+        ("Using Plex", plex.to_string()),
+    ] {
+        let added = site
+            .post(
+                &mut admin,
+                "/admin/welcome",
+                &format!(
+                    "do=add&title={}&body=text&label=&url=&for={shown_to}",
+                    encoded(title)
+                ),
+            )
+            .await;
+        assert_eq!(added.location(), "/admin/welcome?notice=added", "{title}");
+    }
+    // Tampered "Shown to" is refused, and the editor offers each app by name.
+    for bad in ["abc", "99999", "-1"] {
+        let refused = site
+            .post(
+                &mut admin,
+                "/admin/welcome",
+                &format!("do=add&title=t&body=b&label=&url=&for={bad}"),
+            )
+            .await;
+        assert_eq!(refused.location(), "/admin/welcome?problem=app", "{bad}");
+    }
+    let editor = site.get(&mut admin, "/admin/welcome").await;
+    assert!(editor.body.contains("Shown to") && editor.body.contains(">Everyone<"));
+    assert!(editor.body.contains(">Jellyfin<") && editor.body.contains(">Plex<"));
+
+    // Robin joins with no app; Blake's invite gave Jellyfin.
+    let mut robin = Browser::default();
+    let joined = join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    assert_eq!(joined.location(), "/welcome");
+    let page = site.get(&mut robin, "/welcome").await;
+    assert!(
+        page.body.contains("Step 1 of 1") && page.body.contains("Welcome all"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("Using Jellyfin"));
+
+    let mut blake = Browser::default();
+    join_as(&site, &mut admin, &mut blake, "Blake", &[], "").await;
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO invite_apps (invite_id, connection_id)
+                 SELECT invite_id, ?1 FROM invite_uses WHERE username = 'Blake'",
+                [jellyfin],
+            )
+        })
+        .await
+        .unwrap();
+    let first = site.get(&mut blake, "/welcome").await;
+    assert!(first.body.contains("Step 1 of 2"), "{}", first.body);
+    let second = site.get(&mut blake, "/welcome?step=2").await;
+    assert!(second.body.contains("Using Jellyfin") && !second.body.contains("Using Plex"));
+    let past = site.get(&mut blake, "/welcome?step=9").await;
+    assert!(past.body.contains("Step 2 of 2"));
+
+    // Removing the app takes its steps with it.
+    site.db
+        .call(move |db| db.execute("DELETE FROM app_connections WHERE id = ?1", [jellyfin]))
+        .await
+        .unwrap();
+    let after = site.get(&mut blake, "/welcome").await;
+    assert!(after.body.contains("Step 1 of 1"), "{}", after.body);
+}
+
+#[tokio::test]
+async fn a_guide_of_only_other_apps_steps_is_skipped_for_a_member_without_them() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let plex = make_connection(&site, "Plex").await;
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &format!("do=add&title=Plex&body=text&label=&url=&for={plex}"),
+    )
+    .await;
+    let mut robin = Browser::default();
+    let joined = join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    assert_eq!(
+        joined.location(),
+        "/",
+        "no step for this member: straight on"
+    );
+}
+
+// Start pages.
+
+async fn make_board(site: &Site, admin: &mut Browser, name: &str, visibility: &str) -> i64 {
+    site.post(admin, "/admin/dashboards", &format!("add=1&name={name}"))
+        .await;
+    let (name, visibility) = (name.to_string(), visibility.to_string());
+    site.db
+        .call(move |db| {
+            db.execute(
+                "UPDATE dashboards SET visibility = ?2 WHERE name = ?1",
+                (&name, &visibility),
+            )?;
+            db.query_row(
+                "SELECT id FROM dashboards WHERE name = ?1",
+                [&name],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+async fn put_in_group(site: &Site, who: &str, group: i64) {
+    let who = who.to_string();
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO group_members (group_id, account_id)
+                 SELECT ?2, id FROM accounts WHERE username = ?1",
+                (&who, group),
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// Signs `name` in again, with the password `join_as` gave them.
+async fn sign_in_answer(site: &Site, name: &str, extra: &str) -> (Browser, Answer) {
+    let mut browser = Browser::default();
+    let answer = site
+        .post(
+            &mut browser,
+            "/login",
+            &format!(
+                "username={name}&password={}{extra}",
+                encoded(&format!("{name}'s own password"))
+            ),
+        )
+        .await;
+    (browser, answer)
+}
+
+async fn group_start(site: &Site, admin: &mut Browser, group: i64, word: &str) -> Answer {
+    site.post(
+        admin,
+        "/admin/users/groups/start-page",
+        &format!("group={group}&start={}", encoded(word)),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn no_choice_lands_on_home_and_a_group_choice_is_used_after_sign_in() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let board = make_board(&site, &mut admin, "Media", "signed_in").await;
+    let team = site.make_group(&mut admin, "Team").await;
+    let mut robin = Browser::default();
+    join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    put_in_group(&site, "Robin", team).await;
+    let (_, plain) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(plain.location(), "/", "no choice: Home");
+
+    let saved = group_start(&site, &mut admin, team, &format!("dashboard:{board}")).await;
+    assert_eq!(
+        saved.location(),
+        "/admin/users/groups?notice=start_saved#group-start-pages"
+    );
+    // A line in the activity log, under the group's name.
+    let logged: i64 = site
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM activity
+                  WHERE event = 'group_start_page_changed' AND subject = 'Team'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(logged, 1);
+    let groups = site.get(&mut admin, "/admin/users/groups").await;
+    assert!(
+        groups
+            .body
+            .contains(&format!("<option value=\"dashboard:{board}\" selected")),
+        "{}",
+        groups.body
+    );
+    let (mut robin, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(landed.location(), format!("/dashboard?id={board}"));
+    // Going to / still shows Home.
+    let front = site.get(&mut robin, "/").await;
+    assert_eq!(front.status, StatusCode::OK);
+    assert!(front.headers.get("location").is_none());
+}
+
+#[tokio::test]
+async fn own_choice_beats_the_group_and_two_groups_go_by_name() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let (a, b, c) = (
+        make_board(&site, &mut admin, "Alpha", "signed_in").await,
+        make_board(&site, &mut admin, "Beta", "signed_in").await,
+        make_board(&site, &mut admin, "Gamma", "signed_in").await,
+    );
+    let zebras = site.make_group(&mut admin, "Zebras").await;
+    let apes = site.make_group(&mut admin, "Apes").await;
+    let mut robin = Browser::default();
+    join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    put_in_group(&site, "Robin", zebras).await;
+    put_in_group(&site, "Robin", apes).await;
+    group_start(&site, &mut admin, zebras, &format!("dashboard:{a}")).await;
+    group_start(&site, &mut admin, apes, &format!("dashboard:{b}")).await;
+    let (_, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(
+        landed.location(),
+        format!("/dashboard?id={b}"),
+        "Apes before Zebras"
+    );
+
+    // Their own choice, made on their Account page, wins.
+    let (mut robin, _) = sign_in_answer(&site, "Robin", "").await;
+    let page = site.get(&mut robin, "/account").await;
+    assert!(
+        page.body.contains("Start page") && page.body.contains(&format!("value=\"dashboard:{c}\"")),
+        "{}",
+        page.body
+    );
+    let saved = site
+        .post(
+            &mut robin,
+            "/account/start-page",
+            &format!("start=dashboard%3A{c}"),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let (_, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(landed.location(), format!("/dashboard?id={c}"));
+    // Back to Home removes it, and the group's choice is next.
+    site.post(&mut robin, "/account/start-page", "start=home")
+        .await;
+    let (_, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(landed.location(), format!("/dashboard?id={b}"));
+}
+
+#[tokio::test]
+async fn a_choice_they_cannot_open_is_skipped_and_never_chosen_by_hand() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let hidden = make_board(&site, &mut admin, "Admins only", "admins").await;
+    let open = make_board(&site, &mut admin, "Family", "signed_in").await;
+    let apes = site.make_group(&mut admin, "Apes").await;
+    let zebras = site.make_group(&mut admin, "Zebras").await;
+    let mut robin = Browser::default();
+    join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    put_in_group(&site, "Robin", apes).await;
+    put_in_group(&site, "Robin", zebras).await;
+    group_start(&site, &mut admin, apes, &format!("dashboard:{hidden}")).await;
+    let (_, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(
+        landed.location(),
+        "/",
+        "not shared with them: Home, never a refusal"
+    );
+    // The next group's choice is tried when the first can't be opened.
+    group_start(&site, &mut admin, zebras, &format!("dashboard:{open}")).await;
+    let (mut robin, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(landed.location(), format!("/dashboard?id={open}"));
+    // A form can't set one they can't open, one that isn't there, or junk.
+    for bad in [
+        format!("dashboard%3A{hidden}"),
+        "dashboard%3A99999".to_string(),
+        "app%3A1".to_string(),
+        "javascript%3Aalert(1)".to_string(),
+        "https%3A%2F%2Fevil.example%2F".to_string(),
+        String::new(),
+    ] {
+        let refused = site
+            .post(&mut robin, "/account/start-page", &format!("start={bad}"))
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // A member can't set a group's.
+    let refused = group_start(&site, &mut robin, apes, "home").await;
+    assert_ne!(refused.status, StatusCode::OK);
+    let junk = group_start(&site, &mut admin, apes, "https://evil.example/").await;
+    assert_eq!(junk.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_next_address_wins_and_deleting_the_dashboard_clears_the_choice() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let board = make_board(&site, &mut admin, "Media", "signed_in").await;
+    let team = site.make_group(&mut admin, "Team").await;
+    let mut robin = Browser::default();
+    join_as(&site, &mut admin, &mut robin, "Robin", &[], "").await;
+    put_in_group(&site, "Robin", team).await;
+    group_start(&site, &mut admin, team, &format!("dashboard:{board}")).await;
+    let (_, with_next) = sign_in_answer(&site, "Robin", "&next=%2Faccount").await;
+    assert_eq!(with_next.location(), "/account");
+    // An address on another site is never followed.
+    let (_, evil) = sign_in_answer(&site, "Robin", "&next=%2F%2Fevil.example").await;
+    assert!(
+        !evil.location().contains("evil.example"),
+        "{}",
+        evil.location()
+    );
+    site.db
+        .call(move |db| db.execute("DELETE FROM dashboards WHERE id = ?1", [board]))
+        .await
+        .unwrap();
+    let left: i64 = site
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM start_pages", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    let (_, landed) = sign_in_answer(&site, "Robin", "").await;
+    assert_eq!(landed.location(), "/");
+}
+
+#[tokio::test]
+async fn joining_lands_on_the_start_page_after_the_guide_or_straight_away() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let board = make_board(&site, &mut admin, "Media", "signed_in").await;
+    let team = site.make_group(&mut admin, "Team").await;
+    group_start(&site, &mut admin, team, &format!("dashboard:{board}")).await;
+    // No guide: straight to it.
+    let mut robin = Browser::default();
+    let joined = join_as(&site, &mut admin, &mut robin, "Robin", &[team], "").await;
+    assert_eq!(
+        joined.location(),
+        format!("/dashboard?id={board}"),
+        "{}",
+        joined.body
+    );
+    // With a guide: the guide first, and Finish and Skip go to the start page.
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        "do=add&title=One&body=a&label=&url=&for=everyone",
+    )
+    .await;
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        "do=add&title=Two&body=b&label=&url=&for=everyone",
+    )
+    .await;
+    let mut blake = Browser::default();
+    let joined = join_as(&site, &mut admin, &mut blake, "Blake", &[team], "").await;
+    assert_eq!(joined.location(), "/welcome");
+    let first = site.get(&mut blake, "/welcome").await;
+    let target = format!("href=\"/dashboard?id={board}\"");
+    assert!(first.body.contains(&target), "Skip: {}", first.body);
+    let last = site.get(&mut blake, "/welcome?step=2").await;
+    assert!(last.body.contains(&target), "Finish: {}", last.body);
+}
+
+#[tokio::test]
+async fn a_join_with_a_made_up_code_shows_neither_the_about_text_nor_the_rules() {
+    let site = Site::new().await;
+    let mut admin = site.signed_in("Sam", PASSWORD).await;
+    let saved = site
+        .post(
+            &mut admin,
+            "/admin/welcome",
+            &rules_form("A small club.", "Be kind."),
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/welcome?notice=rules_saved");
+    // The change is in the activity log, without the texts; saving the same
+    // texts again adds nothing.
+    async fn log_lines(site: &Site) -> Result<i64, bottleship::db::DbError> {
+        site.db
+            .read(|db| {
+                db.query_row(
+                    "SELECT COUNT(*) FROM activity WHERE event = 'join_rules_changed'
+                        AND coalesce(subject, '') || coalesce(before, '') || coalesce(after, '') NOT LIKE '%club%'
+                        AND coalesce(subject, '') || coalesce(before, '') || coalesce(after, '') NOT LIKE '%kind%'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .await
+    }
+    assert_eq!(log_lines(&site).await.unwrap(), 1);
+    site.post(
+        &mut admin,
+        "/admin/welcome",
+        &rules_form("A small club.", "Be kind."),
+    )
+    .await;
+    assert_eq!(log_lines(&site).await.unwrap(), 1);
+    let before = account_count(&site).await;
+    let mut stranger = Browser::default();
+    // A code that looks like one, and a word that doesn't: both get the
+    // "not valid" page, with nothing about this server, and make no account
+    // (the form is not even drawn with a password that is too short).
+    for code in ["ABCD-EFGH-JKLM-NPQR", "nonsense"] {
+        let page = site
+            .post(
+                &mut stranger,
+                "/join",
+                &format!("code={code}&username=Robin&password=x&password_again=x"),
+            )
+            .await;
+        assert!(
+            !page.body.contains("A small club.") && !page.body.contains("Be kind."),
+            "{code}: {}",
+            page.body
+        );
+        assert!(!page.body.contains("name=\"agree\""), "{code}");
+        assert!(!page.body.contains("About this server"), "{code}");
+    }
+    assert_eq!(account_count(&site).await, before);
 }

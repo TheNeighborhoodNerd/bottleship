@@ -15,7 +15,13 @@
 //! - Each row keeps its last [`KEEP_VERSIONS`] versions, for "Put this
 //!   version back".
 
+pub mod csv;
+pub mod embed;
+pub mod notices;
+pub mod ready;
 pub mod shape;
+pub mod view;
+pub mod views;
 
 use std::net::IpAddr;
 
@@ -32,6 +38,11 @@ pub const MAX_COLLECTIONS: usize = 50;
 pub const MAX_FIELDS: usize = 20;
 pub const MAX_ROWS: usize = 1_000;
 pub const MAX_TEXT_CHARS: usize = 500;
+/// Longest long text.
+pub const MAX_LONG_TEXT_CHARS: usize = 5_000;
+/// Most choices on a choice field, and the longest of them.
+pub const MAX_OPTIONS: usize = 30;
+pub const MAX_OPTION_CHARS: usize = 60;
 pub const MAX_NAME_CHARS: usize = 60;
 pub const MAX_LABEL_CHARS: usize = 40;
 pub const MAX_SLUG_CHARS: usize = 60;
@@ -51,16 +62,22 @@ pub enum FieldKind {
     Date,
     Link,
     YesNo,
+    /// One of a list the admin wrote (up to 30).
+    Choice,
+    /// Text of up to 5,000 letters.
+    LongText,
 }
 
 impl FieldKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Text,
         Self::Number,
         Self::Money,
         Self::Date,
         Self::Link,
         Self::YesNo,
+        Self::Choice,
+        Self::LongText,
     ];
 
     pub fn key(self) -> &'static str {
@@ -71,6 +88,8 @@ impl FieldKind {
             Self::Date => "date",
             Self::Link => "link",
             Self::YesNo => "yes_no",
+            Self::Choice => "choice",
+            Self::LongText => "long_text",
         }
     }
 
@@ -89,6 +108,10 @@ pub struct Field {
     pub key: String,
     pub label: String,
     pub kind: FieldKind,
+    /// The choices of a [`FieldKind::Choice`]; empty for the other kinds.
+    pub options: Vec<String>,
+    /// An empty new value is refused.
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -196,6 +219,10 @@ pub enum ValueRefused {
     NotMoney,
     NotADate,
     NotALink,
+    /// Not one of the field's choices.
+    NotAChoice,
+    /// The field must be filled in.
+    Required,
 }
 
 /// Why a change was refused.
@@ -213,11 +240,66 @@ pub enum CollectionRefused {
     TooManyFields,
     /// The collection's block needs this field.
     FieldNeeded,
+    /// The choices: 2 to 30, each 1 to 60 letters, none twice.
+    OptionsBad,
     TooManyRows,
     /// A value, by its field's key.
     Value(String, ValueRefused),
     /// Editors can never be "everyone".
     EditorsTooWide,
+}
+
+/// The choices as stored: one to a line.
+fn split_options(stored: &str) -> Vec<String> {
+    stored
+        .lines()
+        .map(str::to_string)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The choices as typed (one to a line): trimmed, without blank lines.
+/// `None` unless there are 2 to 30, each 1 to 60 plain letters, none twice
+/// (ignoring case).
+pub fn parse_options(typed: &str) -> Option<Vec<String>> {
+    let mut found: Vec<String> = Vec::new();
+    for line in typed.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.chars().count() > MAX_OPTION_CHARS
+            || line.chars().any(|c| c.is_control() || is_hidden_mark(c))
+            || found
+                .iter()
+                .any(|known| known.to_lowercase() == line.to_lowercase())
+        {
+            return None;
+        }
+        found.push(line.to_string());
+    }
+    (2..=MAX_OPTIONS).contains(&found.len()).then_some(found)
+}
+
+/// [`check_value`] for a field of a table: a choice must be one of its
+/// choices (or what the row already had, so removing a choice never breaks
+/// the rows that use it), and a required field can't be left empty.
+pub fn check_field(field: &Field, typed: &str, kept: Option<&str>) -> Result<Value, ValueRefused> {
+    let value = check_value(field.kind, typed)?;
+    if value.is_null() {
+        return if field.required && field.kind != FieldKind::YesNo {
+            Err(ValueRefused::Required)
+        } else {
+            Ok(value)
+        };
+    }
+    if field.kind == FieldKind::Choice {
+        let chosen = value.as_str().unwrap_or_default();
+        if !field.options.iter().any(|option| option == chosen) && kept != Some(chosen) {
+            return Err(ValueRefused::NotAChoice);
+        }
+    }
+    Ok(value)
 }
 
 /// Checks what someone typed for a field and gives the value to store.
@@ -228,7 +310,7 @@ pub fn check_value(kind: FieldKind, typed: &str) -> Result<Value, ValueRefused> 
         return Ok(Value::Null);
     }
     match kind {
-        FieldKind::Text => {
+        FieldKind::Text | FieldKind::LongText | FieldKind::Choice => {
             // Line breaks are kept; other invisible characters are not.
             let text: String = typed
                 .trim()
@@ -236,7 +318,12 @@ pub fn check_value(kind: FieldKind, typed: &str) -> Result<Value, ValueRefused> 
                 .chars()
                 .filter(|c| *c == '\n' || !(c.is_control() || is_hidden_mark(*c)))
                 .collect();
-            if text.chars().count() > MAX_TEXT_CHARS {
+            let most = if kind == FieldKind::LongText {
+                MAX_LONG_TEXT_CHARS
+            } else {
+                MAX_TEXT_CHARS
+            };
+            if text.chars().count() > most {
                 return Err(ValueRefused::TextTooLong);
             }
             Ok(Value::String(text))
@@ -267,9 +354,20 @@ pub fn check_value(kind: FieldKind, typed: &str) -> Result<Value, ValueRefused> 
             Ok(Value::from(cents))
         }
         FieldKind::Date => {
-            let ok = trimmed.len() == 10
-                && trimmed.parse::<jiff::civil::Date>().is_ok()
-                && trimmed.as_bytes().get(4) == Some(&b'-');
+            // A day (`2026-11-17`), or a day and a time (`2026-11-17 18:30`).
+            // Both sort by their letters, so a day with no time comes first.
+            let (day, time) = match trimmed.split_once(' ') {
+                Some((day, time)) => (day, Some(time)),
+                None => (trimmed, None),
+            };
+            let ok = day.len() == 10
+                && day.parse::<jiff::civil::Date>().is_ok()
+                && day.as_bytes().get(4) == Some(&b'-')
+                && time.is_none_or(|time| {
+                    time.len() == 5
+                        && time.parse::<jiff::civil::Time>().is_ok()
+                        && time.as_bytes().get(2) == Some(&b':')
+                });
             if ok {
                 Ok(Value::String(trimmed.to_string()))
             } else {
@@ -445,7 +543,7 @@ pub struct Changer {
 
 fn read_fields(db: &Connection, id: i64) -> rusqlite::Result<Vec<Field>> {
     db.prepare(
-        "SELECT key, label, kind FROM collection_fields
+        "SELECT key, label, kind, options, required FROM collection_fields
          WHERE collection_id = ?1 ORDER BY position, key",
     )?
     .query_map([id], |row| {
@@ -454,6 +552,8 @@ fn read_fields(db: &Connection, id: i64) -> rusqlite::Result<Vec<Field>> {
             key: row.get(0)?,
             label: row.get(1)?,
             kind: FieldKind::from_key(&kind).unwrap_or(FieldKind::Text),
+            options: split_options(&row.get::<_, String>(3)?),
+            required: row.get::<_, bool>(4)?,
         })
     })?
     .collect()
@@ -765,6 +865,32 @@ impl Collections {
         .await
     }
 
+    /// Makes a ready-made table (#523 task 7): a plain table with its fields,
+    /// open to admins only. Making one twice gives two names.
+    pub async fn make_ready(
+        &self,
+        who: &AdminSession,
+        ready: ready::Ready,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<Result<CollectionId, CollectionRefused>, AuthError> {
+        let taken: Vec<String> = self.list().await?.into_iter().map(|c| c.name).collect();
+        let name = ready::free_name(ready, &taken);
+        let id = match self.create(who, &name, None, from, now).await? {
+            Ok(id) => id,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        for (label, kind, options) in ready.fields() {
+            if let Err(refused) = self
+                .add_field_full(who, id, label, *kind, options, false, from, now)
+                .await?
+            {
+                return Ok(Err(refused));
+            }
+        }
+        Ok(Ok(id))
+    }
+
     /// Changes a collection's name, currency sign and who may see and edit
     /// it ([`Settings`]). False if it's gone.
     pub async fn update_settings(
@@ -851,6 +977,32 @@ impl Collections {
         from: IpAddr,
         now: i64,
     ) -> Result<Result<bool, CollectionRefused>, AuthError> {
+        self.add_field_full(who, id, label, kind, "", false, from, now)
+            .await
+    }
+
+    /// [`Self::add_field`] with the choices (typed, one to a line) of a
+    /// choice field, and whether the field must be filled in.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_field_full(
+        &self,
+        who: &AdminSession,
+        id: CollectionId,
+        label: &str,
+        kind: FieldKind,
+        options: &str,
+        required: bool,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<Result<bool, CollectionRefused>, AuthError> {
+        let options = if kind == FieldKind::Choice {
+            match parse_options(options) {
+                Some(found) => found.join("\n"),
+                None => return Ok(Err(CollectionRefused::OptionsBad)),
+            }
+        } else {
+            String::new()
+        };
         let label = label.trim().to_string();
         if label.is_empty() || key_from(&label).is_empty() {
             return Ok(Err(CollectionRefused::LabelMissing));
@@ -875,11 +1027,11 @@ impl Collections {
                 return Ok(Err(CollectionRefused::FieldTaken));
             }
             db.execute(
-                "INSERT INTO collection_fields (collection_id, key, label, kind, position)
+                "INSERT INTO collection_fields (collection_id, key, label, kind, position, options, required)
                  VALUES (?1, ?2, ?3, ?4,
                      (SELECT COALESCE(MAX(position), -1) + 1 FROM collection_fields
-                      WHERE collection_id = ?1))",
-                (id.0, &key, &label, kind.key()),
+                      WHERE collection_id = ?1), ?5, ?6)",
+                (id.0, &key, &label, kind.key(), &options, required),
             )?;
             bump(db, id.0)?;
             crate::auth::record_admin_change(
@@ -991,6 +1143,7 @@ impl Collections {
     fn checked(
         collection: &Collection,
         typed: &[(String, String)],
+        old: Option<&Map<String, Value>>,
     ) -> Result<Map<String, Value>, CollectionRefused> {
         let mut values = Map::new();
         for field in &collection.fields {
@@ -999,7 +1152,10 @@ impl Collections {
                 .find(|(key, _)| *key == field.key)
                 .map(|(_, text)| text.as_str())
                 .unwrap_or("");
-            let value = check_value(field.kind, text)
+            let kept = old
+                .and_then(|old| old.get(&field.key))
+                .and_then(Value::as_str);
+            let value = check_field(field, text, kept)
                 .map_err(|refused| CollectionRefused::Value(field.key.clone(), refused))?;
             if !value.is_null() {
                 values.insert(field.key.clone(), value);
@@ -1017,7 +1173,7 @@ impl Collections {
         first: bool,
         now: i64,
     ) -> Result<Result<RowId, CollectionRefused>, AuthError> {
-        let values = match Self::checked(collection, &typed) {
+        let values = match Self::checked(collection, &typed, None) {
             Ok(values) => values,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -1056,6 +1212,68 @@ impl Collections {
         .await
     }
 
+    /// Adds many rows at the end, from a spreadsheet: all of them or none. Each
+    /// is checked like a typed row; the first one refused is reported by its
+    /// line in the file. Ok(Err(None)): there is no room for them all.
+    pub async fn import_rows(
+        &self,
+        who: Changer,
+        collection: &Collection,
+        typed: Vec<Vec<(String, String)>>,
+        now: i64,
+    ) -> Result<Result<usize, Option<csv::RowRefused>>, AuthError> {
+        let mut checked = Vec::with_capacity(typed.len());
+        for (index, line) in typed.iter().enumerate() {
+            match Self::checked(collection, line, None) {
+                Ok(values) => checked.push(values),
+                Err(CollectionRefused::Value(key, refused)) => {
+                    let label = collection
+                        .field(&key)
+                        .map(|field| field.label.clone())
+                        .unwrap_or(key);
+                    return Ok(Err(Some(csv::RowRefused {
+                        line: index + 2,
+                        label,
+                        refused,
+                    })));
+                }
+                Err(_) => return Ok(Err(None)),
+            }
+        }
+        let id = collection.id.0;
+        let name = collection.name.clone();
+        self.run(move |db| {
+            let count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM collection_rows WHERE collection_id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            if count as usize + checked.len() > MAX_ROWS {
+                return Ok(Err(None));
+            }
+            let position: i64 = db.query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM collection_rows WHERE collection_id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            let added = checked.len();
+            for (position, values) in (position..).zip(checked) {
+                let fields = Value::Object(values).to_string();
+                db.execute(
+                    "INSERT INTO collection_rows (collection_id, position, fields, changed_at, changed_by)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    (id, position, &fields, now, who.account.get()),
+                )?;
+                let row = db.last_insert_rowid();
+                keep_version(db, row, &fields, now, Some(who.account.get()))?;
+            }
+            bump(db, id)?;
+            log(db, now, Event::CollectionRowChanged, &who, &name)?;
+            Ok(Ok(added))
+        })
+        .await
+    }
+
     /// Changes a row's values. False if the row isn't in this collection.
     pub async fn update_row(
         &self,
@@ -1065,13 +1283,26 @@ impl Collections {
         typed: Vec<(String, String)>,
         now: i64,
     ) -> Result<Result<bool, CollectionRefused>, AuthError> {
-        let values = match Self::checked(collection, &typed) {
-            Ok(values) => values,
-            Err(refused) => return Ok(Err(refused)),
-        };
         let id = collection.id.0;
         let name = collection.name.clone();
+        let collection = collection.clone();
         self.run(move |db| {
+            // A choice the row already has stays allowed, even if it was
+            // taken off the list since.
+            let before: Option<String> = db
+                .query_row(
+                    "SELECT fields FROM collection_rows WHERE id = ?1 AND collection_id = ?2",
+                    (row.0, id),
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let old: Option<Map<String, Value>> = before
+                .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+                .and_then(|value| value.as_object().cloned());
+            let values = match Self::checked(&collection, &typed, old.as_ref()) {
+                Ok(values) => values,
+                Err(refused) => return Ok(Err(refused)),
+            };
             let fields = Value::Object(values).to_string();
             let changed = db.execute(
                 "UPDATE collection_rows SET fields = ?3, changed_at = ?4, changed_by = ?5
@@ -1229,7 +1460,8 @@ impl Collections {
                 let Some(value) = old.get(&field.key) else {
                     continue;
                 };
-                if let Ok(checked) = check_value(field.kind, &value_text(field.kind, value))
+                if let Ok(checked) =
+                    check_field(field, &value_text(field.kind, value), value.as_str())
                     && !checked.is_null()
                 {
                     values.insert(field.key.clone(), checked);
@@ -1395,6 +1627,15 @@ pub fn placeholder_slugs(html: &str) -> Vec<String> {
     slugs
 }
 
+/// The most rows a list or cards view draws on a page (a table may
+/// hold more, up to [`MAX_ROWS`]; a page of them would be megabytes).
+pub const MOST_ROWS_DRAWN: usize = 300;
+
+/// The rows a view draws: at most [`MOST_ROWS_DRAWN`] of them, the first ones.
+pub fn most_rows(rows: &[Row]) -> &[Row] {
+    rows.get(..MOST_ROWS_DRAWN).unwrap_or(rows)
+}
+
 /// The most placeholders filled in one page.
 pub const MAX_PLACEHOLDERS: usize = 1_000;
 /// Placeholders after the filled page reaches this size stay empty.
@@ -1404,7 +1645,7 @@ pub const MAX_FILLED_BYTES: usize = 4 * 1024 * 1024;
 /// collection the visitor may see (with its rows and block); anything else,
 /// or anything unknown, becomes empty, so a private collection reveals
 /// nothing. Every value is escaped.
-pub fn fill_placeholders(html: &str, lookup: &dyn Fn(&str) -> Option<Shown>) -> String {
+pub fn fill_placeholders<'a>(html: &str, lookup: &dyn Fn(&str) -> Option<&'a Shown>) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     let mut filled = 0usize;
@@ -1429,7 +1670,7 @@ pub fn fill_placeholders(html: &str, lookup: &dyn Fn(&str) -> Option<Shown>) -> 
             {
                 lookup(slug)
                     .map(|(collection, rows, block)| {
-                        placeholder_words(&collection, &rows, what, block.as_ref())
+                        placeholder_words(collection, rows, what, block.as_ref())
                     })
                     .unwrap_or_default()
             }
@@ -1514,6 +1755,18 @@ mod tests {
             Ok(Value::from("2026-11-17"))
         );
         assert_eq!(
+            check_value(FieldKind::Date, "2026-11-17 18:30"),
+            Ok(Value::String("2026-11-17 18:30".to_string()))
+        );
+        assert_eq!(
+            check_value(FieldKind::Date, "2026-11-17 25:00"),
+            Err(ValueRefused::NotADate)
+        );
+        assert_eq!(
+            check_value(FieldKind::Date, "2026-11-17 6pm"),
+            Err(ValueRefused::NotADate)
+        );
+        assert_eq!(
             check_value(FieldKind::Date, "2026-02-30"),
             Err(ValueRefused::NotADate)
         );
@@ -1584,16 +1837,22 @@ mod tests {
                     key: "name".into(),
                     label: "Name".into(),
                     kind: FieldKind::Text,
+                    options: Vec::new(),
+                    required: false,
                 },
                 Field {
                     key: "raised".into(),
                     label: "Raised".into(),
                     kind: FieldKind::Money,
+                    options: Vec::new(),
+                    required: false,
                 },
                 Field {
                     key: "goal".into(),
                     label: "Goal".into(),
                     kind: FieldKind::Money,
+                    options: Vec::new(),
+                    required: false,
                 },
             ],
         };
@@ -1622,9 +1881,8 @@ mod tests {
             note: None,
             rows: shape::Rows::All,
         });
-        let lookup = |slug: &str| {
-            (slug == "donations").then(|| (collection.clone(), rows.clone(), Some(block.clone())))
-        };
+        let shown = (collection.clone(), rows.clone(), Some(block.clone()));
+        let lookup = |slug: &str| (slug == "donations").then_some(&shown);
         let html = "<p>{{bs:donations.raised}} of {{bs:donations.goal}} ({{bs:donations.percent}}%), \
                     total {{bs:donations.raised.total}}. {{bs:donations.name}} \
                     [{{bs:secret.raised}}] [{{bs:donations.nope}}] {{ vue }} {{bs:x}}</p>";
@@ -1643,8 +1901,8 @@ mod tests {
         // A backslash can't end a script's string early; repeats are bounded.
         let mut slashed = rows.clone();
         slashed[0].values.insert("name".into(), Value::from("\\"));
-        let lookup =
-            |slug: &str| (slug == "donations").then(|| (collection.clone(), slashed.clone(), None));
+        let shown = (collection.clone(), slashed.clone(), None);
+        let lookup = |slug: &str| (slug == "donations").then_some(&shown);
         assert_eq!(fill_placeholders("{{bs:donations.name}}", &lookup), "&#92;");
         let many = "{{bs:donations.raised}}".repeat(MAX_PLACEHOLDERS + 5);
         assert_eq!(
@@ -1654,11 +1912,120 @@ mod tests {
     }
 
     #[test]
+    fn a_view_draws_at_most_its_first_rows() {
+        let (_, sample_rows) = sample();
+        let rows: Vec<Row> = (0..MOST_ROWS_DRAWN + 50)
+            .map(|_| sample_rows[0].clone())
+            .collect();
+        assert_eq!(most_rows(&rows).len(), MOST_ROWS_DRAWN);
+        assert_eq!(most_rows(&rows[..5]).len(), 5);
+        assert_eq!(most_rows(&[]).len(), 0);
+    }
+
+    #[test]
     fn json_gives_money_as_decimal_text() {
         let (collection, rows) = sample();
         let value = json(&collection, &rows);
         assert_eq!(value["rows"][0]["raised"], "120.00");
         assert_eq!(value["rows"][1]["name"], "April");
         assert_eq!(value["fields"][1]["kind"], "money");
+    }
+
+    fn field(kind: FieldKind, options: &[&str], required: bool) -> Field {
+        Field {
+            key: "k".into(),
+            label: "K".into(),
+            kind,
+            options: options.iter().map(|o| (*o).to_string()).collect(),
+            required,
+        }
+    }
+
+    #[test]
+    fn choices_are_two_to_thirty_short_plain_and_different() {
+        assert_eq!(
+            parse_options(" Morning \n\nEvening\r\n"),
+            Some(vec!["Morning".to_string(), "Evening".to_string()])
+        );
+        assert_eq!(parse_options("only one"), None);
+        assert_eq!(parse_options("a\nA"), None, "the same ignoring case");
+        assert_eq!(parse_options(&format!("a\n{}", "x".repeat(61))), None);
+        assert_eq!(parse_options("a\nb\u{202E}"), None);
+        let many: Vec<String> = (0..=MAX_OPTIONS).map(|n| format!("c{n}")).collect();
+        assert_eq!(parse_options(&many.join("\n")), None);
+        assert_eq!(
+            parse_options(&many[..MAX_OPTIONS].join("\n")).map(|o| o.len()),
+            Some(MAX_OPTIONS)
+        );
+    }
+
+    #[test]
+    fn a_choice_must_be_one_of_the_choices_unless_the_row_already_had_it() {
+        let shift = field(FieldKind::Choice, &["Morning", "Evening"], false);
+        assert_eq!(
+            check_field(&shift, "Morning", None),
+            Ok(Value::String("Morning".into()))
+        );
+        assert_eq!(
+            check_field(&shift, "Night", None),
+            Err(ValueRefused::NotAChoice)
+        );
+        assert_eq!(
+            check_field(&shift, "morning", None),
+            Err(ValueRefused::NotAChoice)
+        );
+        // Taken off the list since: the row that has it keeps it.
+        assert_eq!(
+            check_field(&shift, "Night", Some("Night")),
+            Ok(Value::String("Night".into()))
+        );
+        assert_eq!(
+            check_field(&shift, "Other", Some("Night")),
+            Err(ValueRefused::NotAChoice)
+        );
+        assert_eq!(check_field(&shift, "  ", None), Ok(Value::Null));
+    }
+
+    #[test]
+    fn a_required_field_refuses_nothing_but_yes_no_may_stay_off() {
+        for kind in [
+            FieldKind::Text,
+            FieldKind::Number,
+            FieldKind::Date,
+            FieldKind::LongText,
+        ] {
+            assert_eq!(
+                check_field(&field(kind, &[], true), " ", None),
+                Err(ValueRefused::Required),
+                "{kind:?}"
+            );
+            assert_eq!(
+                check_field(&field(kind, &[], false), " ", None),
+                Ok(Value::Null)
+            );
+        }
+        assert_eq!(
+            check_field(&field(FieldKind::YesNo, &[], true), "", None),
+            Ok(Value::Null)
+        );
+    }
+
+    #[test]
+    fn long_text_keeps_its_line_breaks_and_has_a_bigger_limit() {
+        let long = field(FieldKind::LongText, &[], false);
+        assert_eq!(
+            check_field(&long, "a\r\nb", None),
+            Ok(Value::String("a\nb".into()))
+        );
+        assert!(check_field(&long, &"x".repeat(MAX_LONG_TEXT_CHARS), None).is_ok());
+        assert_eq!(
+            check_field(&long, &"x".repeat(MAX_LONG_TEXT_CHARS + 1), None),
+            Err(ValueRefused::TextTooLong)
+        );
+        // The short kind still stops at 500.
+        assert_eq!(
+            check_value(FieldKind::Text, &"x".repeat(501)),
+            Err(ValueRefused::TextTooLong)
+        );
     }
 }

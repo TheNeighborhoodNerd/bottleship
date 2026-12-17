@@ -510,6 +510,7 @@ async fn a_watched_apps_certificate_running_out_is_an_alert() {
         trusted: None,
         health: None,
         timing: Default::default(),
+        exact: false,
     };
     let twice = vec![app.clone(), app.clone()];
     // Good for ten years: nothing in two weeks; in eleven years, one alert,
@@ -554,6 +555,7 @@ async fn a_watched_apps_certificate_running_out_is_an_alert() {
         trusted: None,
         health: None,
         timing: Default::default(),
+        exact: false,
     };
     assert!(
         watched_apps_running_out(&[nas], &[], [11 * 365, 3], roots)
@@ -590,6 +592,7 @@ async fn an_https_machine_with_its_own_certificate_counts_as_up() {
         trusted: None,
         health: None,
         timing: Default::default(),
+        exact: false,
     };
     assert!(bottleship::uptime::check(&target).await.0);
     let nothing = bottleship::uptime::Target {
@@ -598,6 +601,7 @@ async fn an_https_machine_with_its_own_certificate_counts_as_up() {
         trusted: None,
         health: None,
         timing: Default::default(),
+        exact: false,
     };
     assert!(!bottleship::uptime::check(&nothing).await.0);
 }

@@ -9,9 +9,23 @@
 //! in the file, so "Keep it local" and "click to load" can change it in
 //! place.
 //!
-//! Decided by Claude, 2026-12-04: a small reader of our own rather than an
-//! HTML library. `lol_html` (the mature rewriter) needs two MPL-2.0 crates,
-//! which need X's approval (#30), and nothing here is a safety check.
+//! Read with two libraries (2026-12-15). Pages: `lol_html`, which follows how
+//! a browser switches between HTML, SVG and the text of scripts and styles,
+//! and gives the exact bytes of every attribute, which the changes in place
+//! need. (`html5gum` is smaller, but leaves that switching to its caller and
+//! reports a value only once its `&amp;`s are read, so where it stops is not
+//! exact.) Styles: `cssparser`, Firefox's reader, in the version `lol_html`
+//! uses itself.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::ops::Range;
+
+use cssparser::{ParseError, Parser, ParserInput, Token};
+use lol_html::html_content::{Element, TextChunk};
+use lol_html::{
+    ElementContentHandlers, HandlerResult, HtmlRewriter, MemorySettings, Selector, Settings,
+};
 
 /// What an outside file is for, as the editor names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -67,7 +81,8 @@ pub struct Outside {
     /// replacing that range changes exactly it).
     pub start: usize,
     pub end: usize,
-    /// The address as written, without surrounding spaces.
+    /// The address as written, without surrounding spaces (in CSS, with its
+    /// `\\` escapes read).
     pub address: String,
     /// Its site, lower case: `fonts.example-cdn.com`.
     pub host: String,
@@ -104,7 +119,17 @@ pub fn css_references(css: &str) -> Vec<Outside> {
 /// The site of an outside address (`https://`, `http://` or `//`), lower
 /// case; `None` for the page's own files and anything else.
 pub fn host_of(address: &str) -> Option<String> {
-    let address = address.trim();
+    // As a browser reads it: tabs and line breaks inside are dropped, spaces
+    // and control characters around it too, and `\` is `/` (security review,
+    // 2026-12-15).
+    let address: String = address
+        .chars()
+        .filter(|letter| !matches!(letter, '\t' | '\n' | '\r'))
+        .collect();
+    let address = address
+        .trim_matches(|letter: char| letter.is_ascii_control() || letter == ' ')
+        .replace('\\', "/");
+    let address = address.as_str();
     let lower = address.to_ascii_lowercase();
     let full = if lower.starts_with("https://") || lower.starts_with("http://") {
         address.to_string()
@@ -190,29 +215,45 @@ fn escaped(text: &str) -> String {
 /// choose). Every `<iframe>` whose address is on an `allowed` site gets a
 /// placeholder (`srcdoc`, which browsers show instead of the address) with
 /// a link that loads the address in the same frame. No script needed.
-/// `None` when nothing changed.
-pub fn click_to_load(html: &str, allowed: &[String], words: &EmbedWords<'_>) -> Option<String> {
+/// `Ok(None)` when nothing changed. An address that can't be read the way a
+/// browser would (an `&colon;` or `&#47;` in it) becomes a blank frame, and
+/// a page that can't be read to its end, with a frame in it, is an error:
+/// never a frame left to load by itself.
+pub fn click_to_load(
+    html: &str,
+    allowed: &[String],
+    words: &EmbedWords<'_>,
+) -> Result<Option<String>, TooComplex> {
     let mut changes = Vec::new();
-    for found in in_file("index.html", html) {
-        if found.kind != Kind::Frame || !allowed.contains(&found.host) {
+    let (list, whole) = read_tags(html);
+    if !whole && html.to_ascii_lowercase().contains("<iframe") {
+        return Err(TooComplex);
+    }
+    for tag in list {
+        // Only an iframe (not an <embed> or <object>), and one without its
+        // own srcdoc. A browser reads the first `src` only.
+        if tag.name != "iframe" || tag.attribute("srcdoc").is_some() {
             continue;
         }
-        // Only an iframe (not an <embed> or <object>), and one without its
-        // own srcdoc.
-        let Some(open) = html[..found.start].rfind('<') else {
+        let Some(src) = tag.attribute("src") else {
             continue;
         };
-        let tag_end = html[found.end..]
-            .find('>')
-            .map_or(html.len(), |end| found.end + end);
-        let tag = html[open..tag_end].to_ascii_lowercase();
-        if !tag.starts_with("<iframe") || tag.contains("srcdoc") {
+        if html
+            .get(src.start..src.end)
+            .is_some_and(has_character_reference)
+        {
+            changes.push((src.start, src.end, "about:blank".to_string()));
             continue;
         }
-        let quote = match html.as_bytes().get(found.start.wrapping_sub(1)) {
+        let mut found = Vec::new();
+        push(&mut found, html, src.start, src.end, Kind::Frame);
+        let Some(found) = found.pop().filter(|found| allowed.contains(&found.host)) else {
+            continue;
+        };
+        let quote = match src.quote {
             Some(b'"') => "\"",
-            Some(b'\'') => "'",
-            _ => "",
+            Some(_) => "'",
+            None => "",
         };
         let address = found.address.replace("&amp;", "&");
         let host = escaped(&found.host);
@@ -242,117 +283,255 @@ pub fn click_to_load(html: &str, allowed: &[String], words: &EmbedWords<'_>) -> 
                 escaped(&address)
             )
         };
-        changes.push((found.start, found.end, with));
+        changes.push((src.start, src.end, with));
     }
     if changes.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let mut out = html.to_string();
-    changes.sort_by_key(|change| std::cmp::Reverse(change.0));
+    Ok(Some(replaced(html, changes)))
+}
+
+/// `text` with the given places replaced, written once from start to end:
+/// with very many places, moving the rest of the file for each would take
+/// hours.
+pub(super) fn replaced(text: &str, mut changes: Vec<(usize, usize, String)>) -> String {
+    changes.sort_by_key(|change| change.0);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
     for (start, end, with) in changes {
-        out.replace_range(start..end, &with);
+        // Overlapping places can't happen with what the reader gives, but
+        // never let one cut into another.
+        let (Some(before), Some(_)) = (text.get(at..start), text.get(start..end)) else {
+            continue;
+        };
+        out.push_str(before);
+        out.push_str(&with);
+        at = end;
     }
-    Some(out)
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
+
+/// A page too big or too tangled to be read to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooComplex;
+
+/// Whether a value holds an HTML character reference other than `&amp;`
+/// (`&colon;`, `&#47;`): browsers read it as the character, and Bottleship
+/// doesn't.
+fn has_character_reference(value: &str) -> bool {
+    let value = value.replace("&amp;", "&");
+    let bytes = value.as_bytes();
+    bytes.iter().enumerate().any(|(at, byte)| {
+        let after = bytes.get(at + 1..).unwrap_or_default();
+        *byte == b'&'
+            && match after.first() {
+                // A number counts without its `;` too.
+                Some(b'#') => true,
+                Some(next) if next.is_ascii_alphabetic() => {
+                    after.iter().take(33).any(|byte| *byte == b';')
+                }
+                _ => false,
+            }
+    })
 }
 
 // ----- HTML and SVG ------------------------------------------------------------
 
-/// An attribute's name and where its value is.
-struct Attribute {
-    name: String,
-    start: usize,
-    end: usize,
+/// An attribute: its name, and where it and its value are.
+pub(super) struct Attribute {
+    /// Lower case.
+    pub name: String,
+    /// Where its name starts, and where the whole of it stops (after the
+    /// closing quote).
+    pub from: usize,
+    pub after: usize,
+    /// Its value, without the quotes. Empty when it has none.
+    pub start: usize,
+    pub end: usize,
+    /// The quote around the value.
+    pub quote: Option<u8>,
+}
+
+/// A start tag.
+pub(super) struct Tag {
+    /// Lower case.
+    pub name: String,
+    pub attributes: Vec<Attribute>,
+    /// Where the text in it is, for a `<style>` or a `<noscript>`.
+    content: Option<Range<usize>>,
+}
+
+impl Tag {
+    /// The first attribute of that name: browsers ignore a second one.
+    pub fn attribute(&self, name: &str) -> Option<&Attribute> {
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name == name)
+    }
+}
+
+/// The most memory reading one page may take, next to the page itself: a
+/// page of nothing but tags inside tags is read as far as this goes.
+const MOST_MEMORY: usize = 64 * 1024 * 1024;
+
+/// The start tags of a page, in order: not those in comments, or in what
+/// scripts and styles hold. Those in a `<noscript>` count: browsers without
+/// scripts load them.
+pub(super) fn tags(text: &str) -> Vec<Tag> {
+    read_tags(text).0
+}
+
+/// [`tags`], and whether the page was read to its end (not when it took
+/// more memory than allowed).
+fn read_tags(text: &str) -> (Vec<Tag>, bool) {
+    let mut list = Vec::new();
+    let (first, mut whole) = tags_from(text, 0);
+    for tag in first {
+        let inside = (tag.name == "noscript")
+            .then(|| tag.content.clone())
+            .flatten();
+        list.push(tag);
+        if let Some(inside) = inside
+            && let Some(held) = text.get(inside.clone())
+        {
+            // Once: a `<noscript>` in a `<noscript>` is not read further.
+            let (more, read) = tags_from(held, inside.start);
+            list.extend(more);
+            whole &= read;
+        }
+    }
+    (list, whole)
+}
+
+/// [`tags`] as a browser with scripts sees them, where a `<noscript>` holds
+/// only text. `offset` is where `text` starts in the whole page.
+fn tags_from(text: &str, offset: usize) -> (Vec<Tag>, bool) {
+    let (Ok(every), Ok(holders)) = (
+        "*".parse::<Selector>(),
+        "style, noscript".parse::<Selector>(),
+    ) else {
+        return (Vec::new(), false);
+    };
+    let mut whole = false;
+    let list: RefCell<Vec<Tag>> = RefCell::new(Vec::new());
+    {
+        let on_tag = |element: &mut Element<'_, '_>| -> HandlerResult {
+            let attributes = element
+                .attributes()
+                .iter()
+                .filter_map(|attribute| placed(text, offset, attribute))
+                .collect();
+            list.borrow_mut().push(Tag {
+                name: element.tag_name(),
+                attributes,
+                content: None,
+            });
+            Ok(())
+        };
+        let on_text = |chunk: &mut TextChunk<'_>| -> HandlerResult {
+            let place = chunk.source_location().bytes();
+            let place = place.start + offset..place.end + offset;
+            if !place.is_empty()
+                && let Some(tag) = list.borrow_mut().last_mut()
+                && matches!(tag.name.as_str(), "style" | "noscript")
+            {
+                let start = tag.content.as_ref().map_or(place.start, |had| had.start);
+                tag.content = Some(start..place.end);
+            }
+            Ok(())
+        };
+        let settings = Settings::new()
+            // Odd nesting is read as well as it can be, not given up on.
+            .with_strict(false)
+            .with_memory_settings(MemorySettings::new().with_max_allowed_memory_usage(MOST_MEMORY))
+            .append_element_content_handler((
+                Cow::Owned(every),
+                ElementContentHandlers::default().element(on_tag),
+            ))
+            .append_element_content_handler((
+                Cow::Owned(holders),
+                ElementContentHandlers::default().text(on_text),
+            ));
+        // Only read: what it would write goes nowhere. After an error (too
+        // much memory) what was read so far stands.
+        let mut reader = HtmlRewriter::new(settings, |_: &[u8]| {});
+        if reader.write(text.as_bytes()).is_ok() {
+            whole = reader.end().is_ok();
+        }
+    }
+    (list.into_inner(), whole)
+}
+
+/// Where an attribute of `text` is, counted from `offset`.
+fn placed(
+    text: &str,
+    offset: usize,
+    attribute: &lol_html::html_content::Attribute<'_>,
+) -> Option<Attribute> {
+    let name = attribute.name_source_location()?.bytes();
+    let value = attribute
+        .value_source_location()
+        .map_or(name.end..name.end, |value| value.bytes());
+    // A value without quotes follows its `=` or a space.
+    let quote = (value.start > name.end)
+        .then(|| text.as_bytes().get(value.start - 1).copied())
+        .flatten()
+        .filter(|before| matches!(before, b'"' | b'\''));
+    Some(Attribute {
+        name: attribute.name(),
+        from: offset + name.start,
+        after: offset + value.end + usize::from(quote.is_some()),
+        start: offset + value.start,
+        end: offset + value.end,
+        quote,
+    })
 }
 
 fn in_html(text: &str, found: &mut Vec<Outside>) {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while let Some(open) = find_from(bytes, b"<", at) {
-        at = open + 1;
-        if bytes[at..].starts_with(b"!--") {
-            at = find_from(bytes, b"-->", at + 3).map_or(bytes.len(), |end| end + 3);
-            continue;
-        }
-        let name_end = at
-            + bytes[at..]
-                .iter()
-                .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'-'))
-                .count();
-        if name_end == at {
-            continue;
-        }
-        let name = text[at..name_end].to_ascii_lowercase();
-        let (attributes, after) = attributes(text, name_end);
-        at = after;
-        tag(text, &name, &attributes, found);
-        // What is inside a script is not read; a style's is CSS.
-        if name == "script" || name == "style" {
-            let close = find_ignoring_case(bytes, format!("</{name}").as_bytes(), at)
-                .unwrap_or(bytes.len());
-            if name == "style" {
-                in_css(&text[at..close], at, found, false);
-            }
-            at = close;
+    for tag in tags(text) {
+        in_tag(text, &tag.name, &tag.attributes, found);
+        if tag.name == "style"
+            && let Some(place) = tag.content
+            && let Some(css) = text.get(place.clone())
+        {
+            in_css(css, place.start, found, false);
         }
     }
 }
 
-/// Reads a tag's attributes from `at` (just after its name) to its `>`.
-/// Gives them and where reading stopped.
-fn attributes(text: &str, mut at: usize) -> (Vec<Attribute>, usize) {
+/// Where each address of a `srcset` is, read as browsers do: an address
+/// goes on to the next space, so it may hold commas (picture services write
+/// `w_400,h_300` in theirs), and its size goes on to the next comma.
+fn srcset(text: &str, start: usize, end: usize) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut list = Vec::new();
+    let mut at = start;
     loop {
-        while at < bytes.len() && (bytes[at].is_ascii_whitespace() || bytes[at] == b'/') {
+        while at < end && (bytes[at].is_ascii_whitespace() || bytes[at] == b',') {
             at += 1;
         }
-        if at >= bytes.len() {
-            return (list, at);
+        if at >= end {
+            return list;
         }
-        if bytes[at] == b'>' {
-            return (list, at + 1);
-        }
-        let name_start = at;
-        while at < bytes.len()
-            && !bytes[at].is_ascii_whitespace()
-            && !matches!(bytes[at], b'=' | b'>' | b'/')
-        {
+        let from = at;
+        while at < end && !bytes[at].is_ascii_whitespace() {
             at += 1;
         }
-        let name = text[name_start..at].to_ascii_lowercase();
-        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-            at += 1;
+        let mut to = at;
+        while bytes[to - 1] == b',' {
+            to -= 1;
         }
-        if bytes.get(at) != Some(&b'=') {
-            if at == name_start {
+        list.push((from, to));
+        if to == at {
+            while at < end && bytes[at] != b',' {
                 at += 1;
             }
-            continue;
         }
-        at += 1;
-        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-            at += 1;
-        }
-        let (start, end) = match bytes.get(at) {
-            Some(quote @ (b'"' | b'\'')) => {
-                let start = at + 1;
-                let end = find_from(bytes, &[*quote], start).unwrap_or(bytes.len());
-                at = (end + 1).min(bytes.len());
-                (start, end)
-            }
-            _ => {
-                let start = at;
-                while at < bytes.len() && !bytes[at].is_ascii_whitespace() && bytes[at] != b'>' {
-                    at += 1;
-                }
-                (start, at)
-            }
-        };
-        list.push(Attribute { name, start, end });
     }
 }
 
-fn tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside>) {
+fn in_tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside>) {
     let value = |wanted: &str| {
         attributes
             .iter()
@@ -360,20 +539,16 @@ fn tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside
             .map(|attribute| text[attribute.start..attribute.end].to_ascii_lowercase())
             .unwrap_or_default()
     };
+    // Looked up once, however many addresses a tag has.
+    let (media, rel, preloaded) = (value("type"), value("rel"), value("as"));
     for attribute in attributes {
         let (start, end) = (attribute.start, attribute.end);
         match attribute.name.as_str() {
             "style" => in_css(&text[start..end], start, found, false),
             "srcset" | "imagesrcset" => {
                 // "a.jpg 1x, https://x/b.jpg 2x": each address before its size.
-                let mut piece = start;
-                for part in text[start..end].split(',') {
-                    let trimmed = part.trim_start();
-                    let lead = part.len() - trimmed.len();
-                    let address = trimmed.split_whitespace().next().unwrap_or_default();
-                    let from = piece + lead;
-                    push(found, text, from, from + address.len(), Kind::Picture);
-                    piece += part.len() + 1;
+                for (from, to) in srcset(text, start, end) {
+                    push(found, text, from, to, Kind::Picture);
                 }
             }
             "src" => {
@@ -381,7 +556,7 @@ fn tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside
                     "script" => Kind::Script,
                     "iframe" | "frame" | "embed" => Kind::Frame,
                     "video" | "audio" | "track" => Kind::Media,
-                    "source" => match value("type").split('/').next() {
+                    "source" => match media.split('/').next() {
                         Some("video" | "audio") => Kind::Media,
                         _ => Kind::Picture,
                     },
@@ -394,14 +569,13 @@ fn tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside
             "href" | "xlink:href" => {
                 let kind = match name {
                     "link" => {
-                        let rel = value("rel");
                         let rel: Vec<&str> = rel.split_whitespace().collect();
                         if rel.contains(&"stylesheet") {
                             Some(Kind::Style)
                         } else if rel.iter().any(|word| word.contains("icon")) {
                             Some(Kind::Picture)
                         } else if rel.contains(&"preload") || rel.contains(&"modulepreload") {
-                            Some(match value("as").as_str() {
+                            Some(match preloaded.as_str() {
                                 "font" => Kind::Font,
                                 "style" => Kind::Style,
                                 "script" => Kind::Script,
@@ -428,178 +602,176 @@ fn tag(text: &str, name: &str, attributes: &[Attribute], found: &mut Vec<Outside
 
 // ----- CSS ---------------------------------------------------------------------
 
+/// How many blocks inside blocks are read in CSS; what is deeper is skipped.
+/// Real styles have a handful, and each one read takes room on the stack.
+const MOST_BLOCKS: usize = 64;
+
 /// The outside addresses in CSS: `url(…)` and `@import`. `offset` is where
 /// `css` starts in the whole file. A `url()` inside `@font-face`, or with a
 /// font's ending, is a font.
-fn in_css(css: &str, offset: usize, found: &mut Vec<Outside>, every: bool) {
-    let bytes = css.as_bytes();
-    let lower = css.to_ascii_lowercase();
-    let lower = lower.as_bytes();
-    let mut at = 0;
-    let mut depth = 0usize;
-    // The depth a `@font-face` block opened at.
-    let mut font_face: Option<usize> = None;
-    while at < bytes.len() {
-        if lower[at..].starts_with(b"/*") {
-            at = find_from(bytes, b"*/", at + 2).map_or(bytes.len(), |end| end + 2);
-            continue;
-        }
-        match bytes[at] {
-            quote @ (b'"' | b'\'') => {
-                at = find_from(bytes, &[quote], at + 1).map_or(bytes.len(), |end| end + 1);
-                continue;
-            }
-            b'{' => {
-                depth += 1;
-                at += 1;
-                continue;
-            }
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if font_face.is_some_and(|opened| depth < opened) {
-                    font_face = None;
-                }
-                at += 1;
-                continue;
-            }
-            _ => {}
-        }
-        if lower[at..].starts_with(b"@font-face") {
-            font_face = Some(depth + 1);
-            at += "@font-face".len();
-        } else if lower[at..].starts_with(b"@import") {
-            at += "@import".len();
-            while at < bytes.len() && bytes[at].is_ascii_whitespace() {
-                at += 1;
-            }
-            if lower[at..].starts_with(b"url(") {
-                at = css_url(css, at, offset, Kind::Style, found, every);
-            } else if let Some(quote @ (b'"' | b'\'')) = bytes.get(at).copied() {
-                let end = find_from(bytes, &[quote], at + 1).unwrap_or(bytes.len());
-                push_css(found, css, offset, (at + 1, end), Kind::Style, every);
-                at = end + 1;
-            }
-        } else if lower[at..].starts_with(b"url(") {
-            let kind = if font_face.is_some() {
-                Kind::Font
-            } else {
-                Kind::Picture
-            };
-            at = css_url(css, at, offset, kind, found, every);
-        } else {
-            at += 1;
-        }
-    }
-}
-
-/// Reads `url(…)` at `at`; gives where reading stopped. A picture-kind
-/// address with a font's ending is a font.
-fn css_url(
-    css: &str,
-    at: usize,
-    offset: usize,
-    kind: Kind,
-    found: &mut Vec<Outside>,
-    every: bool,
-) -> usize {
-    let bytes = css.as_bytes();
-    let mut start = at + "url(".len();
-    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
-        start += 1;
-    }
-    let (start, end, after) = match bytes.get(start) {
-        Some(quote @ (b'"' | b'\'')) => {
-            let end = find_from(bytes, &[*quote], start + 1).unwrap_or(bytes.len());
-            let close = find_from(bytes, b")", end).unwrap_or(bytes.len());
-            (start + 1, end, close + 1)
-        }
-        _ => {
-            let close = find_from(bytes, b")", start).unwrap_or(bytes.len());
-            (start, close, close + 1)
-        }
-    };
-    let address = css.get(start..end).unwrap_or_default().to_ascii_lowercase();
-    let path = address.split(['?', '#']).next().unwrap_or_default();
-    let kind = if kind == Kind::Picture
-        && [".woff2", ".woff", ".ttf", ".otf", ".eot"]
-            .iter()
-            .any(|ending| path.ends_with(ending))
-    {
-        Kind::Font
-    } else {
-        kind
-    };
-    push_css(found, css, offset, (start, end), kind, every);
-    after.min(bytes.len())
-}
-
-/// [`push`] for an address in CSS that starts at `offset` in the whole
-/// file: the address is kept where it is in the file.
 ///
 /// With `every`, the CSS's own references count too (`../fonts/a.woff2`,
 /// with an empty host): a stylesheet downloaded for "Keep it local" names
 /// its fonts relative to where it came from.
-fn push_css(
-    found: &mut Vec<Outside>,
-    css: &str,
+fn in_css(css: &str, offset: usize, found: &mut Vec<Outside>, every: bool) {
+    let mut input = ParserInput::new(css);
+    CssReader {
+        css,
+        offset,
+        every,
+        found,
+    }
+    .read(&mut Parser::new(&mut input), false, 0);
+}
+
+struct CssReader<'a> {
+    css: &'a str,
     offset: usize,
-    (start, end): (usize, usize),
-    kind: Kind,
     every: bool,
-) {
-    let before = found.len();
-    push(found, css, start, end, kind);
-    if every
-        && found.len() == before
-        && let Some(raw) = css.get(start..end)
-    {
-        let address = raw.trim();
-        let lower = address.to_ascii_lowercase();
-        let own = !address.is_empty()
-            && !address.starts_with('#')
-            && !lower.starts_with("data:")
-            && !lower.contains("://")
-            && !address.starts_with("//")
-            && !lower.starts_with("javascript:");
-        if own {
-            let lead = raw.len() - raw.trim_start().len();
-            found.push(Outside {
-                start: start + lead,
-                end: start + lead + address.len(),
-                address: address.to_string(),
-                host: String::new(),
-                kind,
-            });
+    found: &'a mut Vec<Outside>,
+}
+
+impl CssReader<'_> {
+    /// Reads to the end of a block (or of the whole). `font`: it is in a
+    /// `@font-face`.
+    fn read<'i>(&mut self, input: &mut Parser<'i, '_>, font: bool, depth: usize) {
+        let kind = if font { Kind::Font } else { Kind::Picture };
+        // Just after `@import`, and between `@font-face` and its block.
+        let (mut import, mut font_face) = (false, false);
+        loop {
+            let start = input.position().byte_index();
+            let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
+                return;
+            };
+            let place = start..input.position().byte_index();
+            let kind = if import { Kind::Style } else { kind };
+            match &token {
+                Token::WhiteSpace(_) | Token::Comment(_) => continue,
+                Token::AtKeyword(name) => {
+                    import = name.eq_ignore_ascii_case("import");
+                    font_face = name.eq_ignore_ascii_case("font-face");
+                    continue;
+                }
+                Token::QuotedString(address) if import => self.quoted(place, address, kind),
+                Token::UnquotedUrl(address) => {
+                    // `url( address )`: what is between the brackets.
+                    let written = self.css.get(place.clone()).unwrap_or_default();
+                    let open = written.find('(').map_or(written.len(), |at| at + 1);
+                    let close = written.len() - usize::from(written.ends_with(')'));
+                    self.add(
+                        place.start + open..place.start + close.max(open),
+                        address,
+                        kind,
+                    );
+                }
+                Token::Function(name) => {
+                    let is_url = name.eq_ignore_ascii_case("url");
+                    self.block(input, |reader, inner| {
+                        if is_url {
+                            reader.quoted_url(inner, kind);
+                        } else if depth < MOST_BLOCKS {
+                            reader.read(inner, font, depth + 1);
+                        }
+                    });
+                }
+                Token::CurlyBracketBlock | Token::ParenthesisBlock | Token::SquareBracketBlock => {
+                    let font = font || (font_face && token == Token::CurlyBracketBlock);
+                    self.block(input, |reader, inner| {
+                        if depth < MOST_BLOCKS {
+                            reader.read(inner, font, depth + 1);
+                        }
+                    });
+                }
+                _ => {}
+            }
+            import = false;
+            if matches!(token, Token::CurlyBracketBlock | Token::Semicolon) {
+                font_face = false;
+            }
         }
     }
-    if found.len() > before
-        && let Some(last) = found.last_mut()
-    {
-        last.start += offset;
-        last.end += offset;
+
+    /// Reads the block that just opened, and goes on after it, whatever was
+    /// left in it.
+    fn block<'i>(
+        &mut self,
+        input: &mut Parser<'i, '_>,
+        read: impl FnOnce(&mut Self, &mut Parser<'i, '_>),
+    ) {
+        let _ = input.parse_nested_block(|inner| {
+            read(self, inner);
+            Ok::<(), ParseError<'i, ()>>(())
+        });
     }
-}
 
-fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|found| from + found)
-}
+    /// The address in a `url("…")`, from after its bracket.
+    fn quoted_url(&mut self, input: &mut Parser<'_, '_>, kind: Kind) {
+        input.skip_whitespace();
+        let start = input.position().byte_index();
+        if let Ok(Token::QuotedString(address)) = input.next().cloned() {
+            self.quoted(start..input.position().byte_index(), &address, kind);
+        }
+    }
 
-fn find_ignoring_case(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
-        .map(|found| from + found)
+    /// An address in quotes; `place` has the quotes in it.
+    fn quoted(&mut self, place: Range<usize>, address: &str, kind: Kind) {
+        let written = self.css.get(place.clone()).unwrap_or_default();
+        // The last one is missing when the file stops first.
+        let closed = written.len() > 1 && written.as_bytes().first() == written.as_bytes().last();
+        self.add(
+            place.start + 1..place.end - usize::from(closed),
+            address,
+            kind,
+        );
+    }
+
+    /// Keeps the address written at `place`. A picture with a font's ending
+    /// is a font.
+    fn add(&mut self, place: Range<usize>, address: &str, kind: Kind) {
+        let Some(raw) = self.css.get(place.clone()) else {
+            return;
+        };
+        let address = address.trim();
+        let lower = address.to_ascii_lowercase();
+        let path = lower.split(['?', '#']).next().unwrap_or_default();
+        let kind = if kind == Kind::Picture
+            && [".woff2", ".woff", ".ttf", ".otf", ".eot"]
+                .iter()
+                .any(|ending| path.ends_with(ending))
+        {
+            Kind::Font
+        } else {
+            kind
+        };
+        let own = self.every
+            && !address.is_empty()
+            && !address.starts_with('#')
+            && !address.starts_with("//")
+            && !lower.starts_with("data:")
+            && !lower.contains("://")
+            && !lower.starts_with("javascript:");
+        let Some(host) = host_of(address).or_else(|| own.then(String::new)) else {
+            return;
+        };
+        let start = self.offset + place.start + (raw.len() - raw.trim_start().len());
+        self.found.push(Outside {
+            start,
+            end: start + raw.trim().len(),
+            address: address.to_string(),
+            host,
+            kind,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    fn ctl(page: &str, allowed: &[String], words: &EmbedWords<'_>) -> Option<String> {
+        click_to_load(page, allowed, words).unwrap()
+    }
 
     fn listed(path: &str, text: &str) -> Vec<(String, Kind)> {
         in_file(path, text)
@@ -705,7 +877,7 @@ mod tests {
             "www.video.example.com".to_string(),
             "maps.example.org".to_string(),
         ];
-        let out = click_to_load(page, &allowed, &words).unwrap();
+        let out = ctl(page, &allowed, &words).unwrap();
         // Each allowed iframe waits; its address is nowhere the browser
         // would load it from by itself.
         assert_eq!(out.matches("src=\"about:blank\"").count(), 2, "{out}");
@@ -727,7 +899,315 @@ mod tests {
         assert!(out.contains("<iframe src=\"https://other.example.net/x\">"));
         assert!(out.contains("<iframe srcdoc=\"mine\" src=\"https://www.video.example.com/3\">"));
         assert!(out.contains("<img src=\"https://www.video.example.com/pic.png\">"));
-        assert!(click_to_load("<p>no frames</p>", &allowed, &words).is_none());
+        assert!(ctl("<p>no frames</p>", &allowed, &words).is_none());
+    }
+
+    #[test]
+    fn picture_lists_with_commas_in_their_addresses_are_whole() {
+        let page = "<img srcset=\"https://pics.example.org/w_400,h_300/a.jpg 400w,\n\
+                    https://pics.example.org/w_800,h_600/a.jpg 800w, \
+                    https://more.example.net/b.jpg, own.jpg 2x\">";
+        let found: Vec<String> = in_file("index.html", page)
+            .into_iter()
+            .map(|found| found.address)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "https://pics.example.org/w_400,h_300/a.jpg",
+                "https://pics.example.org/w_800,h_600/a.jpg",
+                "https://more.example.net/b.jpg",
+            ]
+        );
+        for broken in ["", ",", " , ,", "a.jpg,", ",,https://x.example.com/a.png,,"] {
+            let _ = in_file("index.html", &format!("<img srcset='{broken}'>"));
+        }
+    }
+
+    #[test]
+    fn a_quote_written_inside_css_text_does_not_end_it() {
+        let css = r#".a::after { content: "\""; } .b { background: url(https://pics.example.org/b.png); }
+.c { content: "never closed
+} .d { background: url('https://pics.example.net/d.png'); }"#;
+        assert_eq!(
+            listed("site.css", css),
+            vec![
+                ("pics.example.org".into(), Kind::Picture),
+                ("pics.example.net".into(), Kind::Picture),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_embed_waits_whatever_its_other_attributes_hold() {
+        let words = EmbedWords {
+            load: "Load from {}",
+            note: "{}",
+        };
+        let allowed = ["video.example.com".to_string()];
+        for page in [
+            "<iframe title=\"a < b > c\" src=\"https://video.example.com/1\"></iframe>",
+            "<iframe src=\" https://video.example.com/1 \" title=\"how srcdoc works\"></iframe>",
+        ] {
+            let out = ctl(page, &allowed, &words).unwrap();
+            assert!(
+                out.contains("src=\"about:blank\" srcdoc=\"&lt;!doctype"),
+                "{out}"
+            );
+            assert!(
+                out.contains("data-bottleship-embed=\"https://video.example.com/1\""),
+                "{out}"
+            );
+        }
+        // Its own placeholder, even an empty one.
+        let own = "<iframe srcdoc src=\"https://video.example.com/1\"></iframe>";
+        assert!(ctl(own, &allowed, &words).is_none());
+    }
+
+    #[test]
+    fn a_page_is_read_as_a_browser_reads_it() {
+        // Words in a title or a text box are no tags; a drawing's own style
+        // and script are read as what they are.
+        let page = r#"<title><img src="https://title.example.com/a.png"></title>
+<textarea><iframe src="https://box.example.com/1"></iframe></textarea>
+<svg><script href="a.js"/><image href="https://pics.example.org/in.svg"/></svg>
+<noscript><img src="https://plain.example.org/p.png"><style>a { background: url(https://pics.example.net/n.png) }</style></noscript>
+<img alt=https://words.example.com src=https://pics.example.org/last.png>"#;
+        assert_eq!(
+            listed("index.html", page),
+            vec![
+                ("pics.example.org".into(), Kind::Picture),
+                ("plain.example.org".into(), Kind::Picture),
+                ("pics.example.net".into(), Kind::Picture),
+                ("pics.example.org".into(), Kind::Picture),
+            ]
+        );
+        let drawing = r#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><title/><style><![CDATA[
+@font-face { src: url(https://fonts.example.net/a) } ]]></style><image xlink:href='https://pics.example.org/b.png'/></svg>"#;
+        assert_eq!(
+            listed("logo.svg", drawing),
+            vec![
+                ("fonts.example.net".into(), Kind::Font),
+                ("pics.example.org".into(), Kind::Picture),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_embed_for_browsers_without_scripts_waits_too() {
+        let words = EmbedWords {
+            load: "Load from {}",
+            note: "{}",
+        };
+        let allowed = ["video.example.com".to_string()];
+        let page = "<p>é</p><noscript><iframe src='https://video.example.com/1'></iframe></noscript>\
+            <textarea><iframe src='https://video.example.com/2'></iframe></textarea>";
+        let out = ctl(page, &allowed, &words).unwrap();
+        assert!(
+            out.starts_with("<p>é</p><noscript><iframe src='about:blank' srcdoc="),
+            "{out}"
+        );
+        // Words in a text box stay as they were typed.
+        assert!(
+            out.ends_with(
+                "<textarea><iframe src='https://video.example.com/2'></iframe></textarea>"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn css_is_read_as_a_browser_reads_it() {
+        let css = r#"@import /* why */ url(https://css.example.org/a.css) screen;
+@media print { @font-face { src: local("x"), url('https://fonts.example.net/f') } .a { background: url(https://pics.example.org/b.png) } }
+.c { background: image-set(url("https://pics.example.net/c.png") 1x) } } .d { background: URL(  https://pics.example.com/d.png  ) }"#;
+        assert_eq!(
+            listed("site.css", css),
+            vec![
+                ("css.example.org".into(), Kind::Style),
+                ("fonts.example.net".into(), Kind::Font),
+                ("pics.example.org".into(), Kind::Picture),
+                ("pics.example.net".into(), Kind::Picture),
+                ("pics.example.com".into(), Kind::Picture),
+            ]
+        );
+        // Escapes are read, and the place is still all that was written.
+        let css = r".a { background: url(https\:\/\/pics.example.org/a.png) }";
+        let found = in_file("site.css", css);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].address, "https://pics.example.org/a.png");
+        assert_eq!(
+            &css[found[0].start..found[0].end],
+            r"https\:\/\/pics.example.org/a.png"
+        );
+        // A stylesheet's own files, when asked for.
+        let own: Vec<String> = css_references("a{b:url( 'x.png' )} c{d:url(#e) url(data:,f)}")
+            .into_iter()
+            .map(|found| found.address)
+            .collect();
+        assert_eq!(own, ["x.png"]);
+    }
+
+    #[test]
+    fn blocks_without_end_are_read_without_trouble() {
+        let last = ".z { background: url(https://pics.example.org/z.png) }";
+        for open in ["(", "[", "{", "a("] {
+            let _ = in_file("site.css", &open.repeat(200_000));
+        }
+        let deep = format!("{}{}{last}", "{".repeat(1_000), "}".repeat(1_000));
+        assert_eq!(
+            listed("site.css", &deep),
+            vec![("pics.example.org".into(), Kind::Picture)]
+        );
+        for open in ["<b>", "<svg>", "<noscript>", "<a b", "<style>"] {
+            let _ = in_file("index.html", &open.repeat(100_000));
+        }
+    }
+
+    /// Everything that reads an upload, on `text`. What it gives has to be in
+    /// `text`.
+    fn read_in_every_way(text: &str) {
+        let words = EmbedWords {
+            load: "{}",
+            note: "{}",
+        };
+        let allowed = ["video.example.com".to_string()];
+        for path in ["index.html", "site.css"] {
+            for found in in_file(path, text) {
+                assert!(text.get(found.start..found.end).is_some(), "{text:?}");
+            }
+        }
+        for found in css_references(text) {
+            assert!(text.get(found.start..found.end).is_some(), "{text:?}");
+        }
+        for tag in tags(text) {
+            for attribute in &tag.attributes {
+                assert!(
+                    text.get(attribute.from..attribute.after).is_some()
+                        && text.get(attribute.start..attribute.end).is_some(),
+                    "{text:?}"
+                );
+            }
+        }
+        let _ = ctl(text, &allowed, &words);
+    }
+
+    /// Releases stop on a panic, so no upload may cause one (2026-12-15).
+    #[test]
+    fn a_cut_off_or_changed_file_never_stops_the_reading() {
+        let page = r#"<!doctype html><title>é & &amp;</title><!-- x --><link rel=stylesheet href="//a.example.com/é.css" integrity='x'>
+<style>@import "https://b.example.com/a.css"; @font-face { src: url( 'https://c.example.com/f' ) } .ü { background: url(https\:\2f/d.example.com/p.png) }</style>
+<noscript><iframe src='https://video.example.com/1?a&amp;b'></iframe></noscript><img srcset="https://e.example.com/w_1,h_2.png 1x, b.png 2x" style="background:url(//f.example.com)">
+<svg><title/><style><![CDATA[a{b:url(//g.example.com)}]]></style><font color=x></svg><math><mi><annotation-xml encoding="text/html"></math>
+<script>"<!--<script>"</script><iframe src=https://video.example.com/2 srcdoc></iframe><iframe src=https://video.example.com/3>"#;
+        let css = r#"/* é */ @charset "x"; @import url("a.css") layer(x); @media (min-width: 1px) { .a::after { content: "\"é"; b: url(x.woff2?é#y) [c] } } <!-- u+1-f --> .b { width: calc((1px + 2e3%) * -.5); c: url( bad"url ) }"#;
+        for sample in [page, css] {
+            let bytes = sample.as_bytes();
+            for at in 0..=bytes.len() {
+                read_in_every_way(&String::from_utf8_lossy(&bytes[..at]));
+                read_in_every_way(&String::from_utf8_lossy(&bytes[at..]));
+            }
+            for at in 0..bytes.len() {
+                for other in *b"<>/\"'&\\(){} \0\xff" {
+                    let mut changed = bytes.to_vec();
+                    changed[at] = other;
+                    read_in_every_way(&String::from_utf8_lossy(&changed));
+                }
+            }
+        }
+    }
+
+    /// As deep as the largest file allows, on a thread with the room a
+    /// server's has (2 MB).
+    #[test]
+    fn nesting_without_end_never_stops_the_reading() {
+        let most = usize::try_from(MAX_READ_BYTES).unwrap();
+        let reading = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                for open in [
+                    "<b>",
+                    "<div a=1>",
+                    "<svg>",
+                    "<svg><title>",
+                    "<math><mi>",
+                    "<noscript>",
+                    "<svg><noscript><style>",
+                ] {
+                    let _ = in_file("index.html", &open.repeat(most / open.len()));
+                }
+                for open in ["(", "[", "{", "a(", "url(", "@media{", "@font-face{("] {
+                    let _ = in_file("site.css", &open.repeat(most / open.len()));
+                    let _ = css_references(&open.repeat(most / open.len()));
+                }
+            })
+            .unwrap();
+        assert!(reading.join().is_ok());
+        // As deep as the limit is read; deeper is not, but what follows is.
+        let nested = |blocks: usize| {
+            let css = format!(
+                "{}a:url(https://in.example.com/a.png){} b{{c:url(https://after.example.com/b.png)}}",
+                "{".repeat(blocks),
+                "}".repeat(blocks)
+            );
+            listed("site.css", &css).len()
+        };
+        assert_eq!(nested(MOST_BLOCKS), 2);
+        assert_eq!(nested(MOST_BLOCKS + 1), 1);
+    }
+
+    #[test]
+    fn an_embed_written_the_way_only_a_browser_reads_waits_too() {
+        let words = EmbedWords {
+            load: "Load from {}",
+            note: "{}",
+        };
+        let allowed = ["video.example.com".to_string()];
+        for src in [
+            "ht\ntps://video.example.com/1",
+            "\x01https://video.example.com/1",
+            " \thttps://video.example.com/1\r\n",
+            "\\\\video.example.com/1",
+            "HTTPS://Video.Example.com/1",
+        ] {
+            let page = format!("<iframe src=\"{src}\"></iframe>");
+            let out = ctl(&page, &allowed, &words).unwrap();
+            assert!(
+                out.contains("src=\"about:blank\" srcdoc="),
+                "{src:?}: {out}"
+            );
+            assert!(
+                out.contains("Load from video.example.com"),
+                "{src:?}: {out}"
+            );
+        }
+        // What can't be read as a browser does is a blank frame, never a
+        // frame that loads by itself, whoever the site is.
+        for src in [
+            "https&colon;//video.example.com/1",
+            "&#47;&#47;video.example.com/1",
+            "https:&#47&#x2fvideo.example.com/1",
+            "https://video&#46;example.com/1",
+            "https://elsewhere&#46;example.org/1",
+        ] {
+            let page = format!("<iframe src='{src}'></iframe>");
+            assert_eq!(
+                ctl(&page, &allowed, &words).unwrap(),
+                "<iframe src='about:blank'></iframe>",
+                "{src:?}"
+            );
+        }
+        // Words that only look like a reference are left alone.
+        let own = "<iframe src='/a?x=1&y=2&amp;z=3 &lt'></iframe><iframe src='a.html'></iframe>";
+        assert!(ctl(own, &allowed, &words).is_none());
+        assert_eq!(
+            host_of("ht\ntps://Video.example.com/x").as_deref(),
+            Some("video.example.com")
+        );
+        assert_eq!(
+            host_of("/\\video.example.com/x").as_deref(),
+            Some("video.example.com")
+        );
     }
 
     #[test]

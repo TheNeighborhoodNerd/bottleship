@@ -11,8 +11,7 @@ use crate::net::is_local_name;
 use crate::sites::{
     AddressRefused, KEEP_VERSIONS, MAX_ADDRESS_CHARS, MAX_SITE_ENTRIES, NewSiteOutcome, SiteId,
     SiteInfo, UploadOutcome, UploadRefused, VersionId, VersionInfo, host_name,
-    visitors::{Direction, SiteAccess},
-    zip::ZipRefused,
+    visitors::SiteAccess, zip::ZipRefused,
 };
 use crate::web::clock::Moment;
 use crate::web::pages::admin::table_box;
@@ -603,18 +602,16 @@ pub async fn move_site(who: AdminSession, posted: Posted) -> Response {
     let Some(id) = site_id_from(answer(&answers, "id")) else {
         return redirect("/admin/pages/subdomains?notice=site_gone");
     };
-    let direction = match answer(&answers, "direction") {
-        "up" => Direction::Up,
-        "down" => Direction::Down,
-        _ => return redirect(ADMIN_SUBDOMAINS),
+    let Some(step) = super::row_order::step(&answers) else {
+        return redirect(ADMIN_SUBDOMAINS);
     };
     match context
         .sites()
-        .move_in_menu(&who, id, direction, context.from, now())
+        .move_in_menu(&who, id, step, context.from, now())
         .await
     {
         Err(error) => server_error(error),
-        Ok(true) => redirect(ADMIN_SUBDOMAINS),
+        Ok(true) => super::row_order::saved(&answers, ADMIN_SUBDOMAINS),
         Ok(false) => redirect("/admin/pages/subdomains?notice=site_gone"),
     }
 }

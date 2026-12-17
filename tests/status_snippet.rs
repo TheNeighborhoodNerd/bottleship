@@ -22,7 +22,7 @@ use tower::ServiceExt;
 
 const BOTTLESHIP: &str = "bottleship.lan:8585";
 const ONLINE: &str = "example.com";
-const PUNCH: &str = "orchard.example";
+const ORCHARD: &str = "orchard.example";
 const PASSWORD: &str = "correct horse battery";
 const ADDRESS: &str = "192.168.1.20:50000";
 const BOUNDARY: &str = "----bottleship-test-boundary";
@@ -163,6 +163,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -1082,16 +1083,16 @@ async fn a_home_page_and_a_page_on_another_site_draw_it_too() {
         .post(
             &mut admin,
             "/admin/sites/new",
-            &format!("name=Orchard&domain={PUNCH}"),
+            &format!("name=Orchard&domain={ORCHARD}"),
         )
         .await;
     assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
     server
-        .page("punch", "Punch\n{{status Web server}}", "everyone", 2)
+        .page("orchard", "Orchard\n{{status Web server}}", "everyone", 2)
         .await;
     server.go_online().await;
     let seen = server
-        .get_at(&mut Browser::default(), PUNCH, "/p/punch")
+        .get_at(&mut Browser::default(), ORCHARD, "/p/orchard")
         .await;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
     assert!(seen.body.contains("Web server"), "{}", seen.body);

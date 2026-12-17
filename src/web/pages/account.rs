@@ -47,8 +47,10 @@ pub async fn show(who: UserSession, context: Context) -> Response {
         Some("look_saved") => Some((NoticeKind::Done, Text::AccountLookSavedNotice)),
         Some("menu_saved") => Some((NoticeKind::Done, Text::AccountMenuSavedNotice)),
         Some("whats_new_saved") => Some((NoticeKind::Done, Text::WhatsNewPersonalSavedNotice)),
+        Some("start_saved") => Some((NoticeKind::Done, Text::StartPageSavedNotice)),
         Some("app_asked") => Some((NoticeKind::Done, Text::AccountAppAskedNotice)),
         Some("apps_failed") => Some((NoticeKind::Important, Text::AccountAppsFailedNotice)),
+        Some("choice_saved") => Some((NoticeKind::Done, Text::PrivacyChoiceSaved)),
         Some("passkey_added") => Some((NoticeKind::Done, Text::PasskeyAddedNotice)),
         Some("passkey_removed") => Some((NoticeKind::Done, Text::PasskeyRemovedNotice)),
         Some("passkey_last") => Some((NoticeKind::Important, Text::PasskeyLastNotice)),
@@ -120,6 +122,18 @@ pub async fn render(
             Ok(found) => found,
         },
     };
+    let own_choices = {
+        let account = who.account_id().get();
+        match context
+            .state
+            .db
+            .read(move |db| crate::privacy::choices(db, account))
+            .await
+        {
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+            Ok(found) => found,
+        }
+    };
     let passkeys = match auth.passkeys_of(who.account_id()).await {
         Err(error) => return server_error(error),
         Ok(passkeys) => passkeys,
@@ -155,6 +169,20 @@ pub async fn render(
         Ok(own) => own,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
+    let start_section = match &context.session {
+        Some(session) => super::start_page::own_section(context, session).await,
+        None => maud::html! {},
+    };
+    let agreed_on = {
+        let own = who.account_id().get();
+        context
+            .state
+            .db
+            .read(move |db| crate::welcome_rules::agreement_of(db, own))
+            .await
+            .ok()
+            .flatten()
+    };
     let ui = Ui::current();
     let rank_text = crate::web::pages::admin_users::rank_text(summary.rank);
     let main = html! {
@@ -181,7 +209,13 @@ pub async fn render(
             }
         }
 
+        @if let Some((_, at)) = agreed_on {
+            p #rules-agreed { (ui.t(Text::JoinRulesAgreedOn)) (' ') (crate::web::clock::day(at, &ui.time_zone)) (".") }
+        }
+
         (apps)
+
+        (start_section)
 
         @if !editable.is_empty() {
             h2 { (ui.t(Text::AccountCollectionsHeading)) }
@@ -293,6 +327,7 @@ pub async fn render(
             passkeys: &passkeys,
             domain: passkey_domain.as_deref(),
             ways: &ways,
+            has_codes: summary.second_step == SecondStep::SetUp,
             problems,
         }))
 
@@ -398,6 +433,13 @@ pub async fn render(
             (secondary_button(&ui, Text::SignOutEverywhereButton, None))
         }
         p.hint { (ui.t(Text::SignOutEverywhereHint)) }
+
+        h2 #places-heading { (ui.t(Text::AccountPlacesHeading)) }
+        p { a href=(crate::web::pages::common::ACCOUNT_PLACES) { (ui.t(Text::AccountPlacesLink)) } }
+        @if !own_choices.is_empty() {
+            h2 #choices-heading { (ui.t(Text::PrivacyChoicesHeading)) }
+            (super::privacy::choices_form(&ui, &own_choices, ACCOUNT))
+        }
 
         h2 #data-heading { (ui.t(Text::AccountDataHeading)) }
         p { (ui.t(Text::AccountDataIntro)) }
@@ -690,12 +732,12 @@ pub async fn save_look(who: UserSession, posted: Posted) -> Response {
     }
 }
 
-/// `GET /admin/menu`: Settings, Your menu, for an admin's own menu.
+/// `GET /admin/menu`: Settings, Menubar, for an admin's own menu.
 pub async fn admin_menu(_who: crate::auth::AdminSession, context: Context) -> Response {
     let ui = Ui::current();
     let saved = context.query.get("notice") == Some("menu_saved");
     let main = html! {
-        (crate::web::ui::page_head(&ui, &ui.t(Text::AdminMenuLink), crate::web::ui::PageHead::lead(ui.t(Text::AccountMenuIntro))))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::AdminMenuLink), crate::web::ui::PageHead::lead(ui.t(Text::AccountMenuIntro)).id("menu-heading")))
         @if saved {
             (notice(&ui, NoticeKind::Done, Text::AccountMenuSavedNotice))
         }
@@ -704,65 +746,127 @@ pub async fn admin_menu(_who: crate::auth::AdminSession, context: Context) -> Re
     page(&ui, Text::AdminMenuLink, false, main)
 }
 
-/// Account → Your menu (#324): every page that leads somewhere for this
-/// person, each shown or hidden and moved up or down. One plain form; each
-/// button sends one change, so it works with no JavaScript.
-/// `in_settings` brings the saves back to Settings.
-fn menu_section(ui: &Ui, in_settings: bool) -> maud::Markup {
-    use crate::sidebar::personal::MenuChange;
-    use crate::web::shell::{Who, menu_icon, menu_label};
-    let menu = &ui.shell.menu;
-    let last = menu.len().saturating_sub(1);
+/// Where the links to pages and subdomains go: along the top or down the
+/// side. Only the Default theme has a top bar for them; in the others this
+/// says they are always at the side.
+fn links_place(ui: &Ui, back: &str) -> maud::Markup {
     html! {
-        @if !in_settings {
-            h2 #menu-heading { (ui.t(Text::AccountMenuHeading)) }
-            p.hint { (ui.t(Text::AccountMenuIntro)) }
-        }
-        @if ui.shell.who == Who::Admin {
-            p.hint { (ui.t(Text::AccountMenuSettingsPinned)) }
-        }
-        form method="post" action=(ACCOUNT_MENU) novalidate {
-            @if in_settings { (crate::web::ui::hidden_field("from", "settings")) }
-            // On Settings the menu list is named by its own label.
-            ol.menu-choices aria-labelledby=[(!in_settings).then_some("menu-heading")] aria-label=[in_settings.then(|| ui.t(Text::AdminMenuLink))] {
-                @for (index, entry) in menu.iter().enumerate() {
-                    @let name = ui.t(menu_label(entry.item));
-                    li.menu-choice {
-                        span.menu-choice-name {
-                            (crate::web::shell::icon(menu_icon(entry.item)))
-                            span { (name) }
-                        }
-                        span.menu-choice-state {
-                            (ui.t(if entry.shown { Text::AccountMenuShownWord } else { Text::AccountMenuHiddenWord }))
-                        }
-                        span.menu-choice-tools {
-                            @let toggle = if entry.shown { MenuChange::Hide(entry.item) } else { MenuChange::Show(entry.item) };
-                            (menu_button(ui, toggle, if entry.shown { Text::AccountMenuHideButton } else { Text::AccountMenuShowButton }, &name, false))
-                            (menu_button(ui, MenuChange::Up(entry.item), Text::AccountMenuUpButton, &name, index == 0))
-                            (menu_button(ui, MenuChange::Down(entry.item), Text::AccountMenuDownButton, &name, index == last))
+        h2 #top-heading { (ui.t(Text::MenubarLinksHeading)) }
+        @if crate::web::shell::is_default(ui) {
+            form method="post" action=(crate::web::pages::view::ACCOUNT_VIEW) novalidate {
+                fieldset.field {
+                    legend.label { (ui.t(Text::MenubarLinksLegend)) }
+                    div.choices {
+                        @for (value, text, on) in [
+                            ("1", Text::MenubarLinksTop, ui.shell.top_tabs),
+                            ("0", Text::MenubarLinksSide, !ui.shell.top_tabs),
+                        ] {
+                            @let id = format!("links-{value}");
+                            div.choice {
+                                input type="radio" id=(id) name="top" value=(value) autocomplete="off" checked[on];
+                                label for=(id) { (ui.t(text)) }
+                            }
                         }
                     }
                 }
+                (crate::web::ui::hidden_field("back", back))
+                (submit_button(ui, Text::MenubarLinksSave))
             }
-            (menu_button(ui, MenuChange::Reset, Text::AccountMenuResetButton, "", false))
+        } @else {
+            p { (ui.t(Text::MenubarLinksOnlyDefault)) }
         }
     }
 }
 
-/// One button of the menu form. The item's name is read out after the words
-/// ("Move up Status"); a move that can't happen is shown but switched off.
+/// Menubar (#324): where the links go, then every page that leads somewhere
+/// for this person, each shown or hidden and put in order. Plain forms, so
+/// it works with no JavaScript. Admins have it in Settings, members on their
+/// account page.
+fn menu_section(ui: &Ui, in_settings: bool) -> maud::Markup {
+    use crate::sidebar::personal::MenuChange;
+    use crate::web::pages::row_order;
+    use crate::web::shell::{Who, menu_icon, menu_label};
+    let menu = &ui.shell.menu;
+    let last = menu.len().saturating_sub(1);
+    let also = in_settings.then_some(("from", "settings"));
+    let back = if in_settings {
+        [ADMIN_MENU, "#top-heading"].concat()
+    } else {
+        [ACCOUNT, "#top-heading"].concat()
+    };
+    html! {
+        @if !in_settings {
+            h2 #menu-heading { (ui.t(Text::AccountMenuHeading)) }
+            @if !menu.is_empty() { p.hint { (ui.t(Text::AccountMenuIntro)) } }
+        }
+        (links_place(ui, &back))
+        // A member with no shared board has no items to choose.
+        @if !menu.is_empty() {
+            h2 #menu-items { (ui.t(Text::MenubarItemsHeading)) }
+            @if ui.shell.who == Who::Admin {
+                p.hint { (ui.t(Text::AccountMenuSettingsPinned)) }
+            }
+            (crate::web::pages::admin::table_box("menu-items", html! {
+                table.users.ordered.menubar-rows {
+                    thead {
+                        tr {
+                            (row_order::heading(ui))
+                            th scope="col" { (ui.t(Text::SidebarColName)) }
+                            th scope="col" { (ui.t(Text::ColumnShowing)) }
+                            th scope="col" { span.visually-hidden { (ui.t(Text::ColumnActions)) } }
+                        }
+                    }
+                    tbody {
+                        @for (index, entry) in menu.iter().enumerate() {
+                            @let name = ui.t(menu_label(entry.item));
+                            @let toggle = if entry.shown { MenuChange::Hide(entry.item) } else { MenuChange::Show(entry.item) };
+                            tr {
+                                (row_order::cell(ui, &row_order::Place {
+                                    action: ACCOUNT_MENU,
+                                    id: entry.item.word(),
+                                    also,
+                                    name: &name,
+                                    first: index == 0,
+                                    last: index == last,
+                                }))
+                                th scope="row" {
+                                    span.menu-name {
+                                        (crate::web::shell::icon(menu_icon(entry.item)))
+                                        span { (name) }
+                                    }
+                                }
+                                td { (ui.t(if entry.shown { Text::AccountMenuShownWord } else { Text::AccountMenuHiddenWord })) }
+                                td.users-actions {
+                                    (menu_button(ui, also, toggle, if entry.shown { Text::AccountMenuHideButton } else { Text::AccountMenuShowButton }, &name))
+                                }
+                            }
+                        }
+                    }
+                }
+            }))
+            (row_order::script(ui))
+            (menu_button(ui, also, MenuChange::Reset, Text::AccountMenuResetButton, ""))
+        }
+    }
+}
+
+/// One button of the menu, in a form of its own. The item's name is read out
+/// after the words ("Hide Status").
 fn menu_button(
     ui: &Ui,
+    also: Option<(&'static str, &str)>,
     change: crate::sidebar::personal::MenuChange,
     text: Text,
     name: &str,
-    off: bool,
 ) -> maud::Markup {
     html! {
-        button.button.button-secondary type="submit" name="change" value=(change.word()) disabled[off] {
-            (ui.t(text))
-            @if !name.is_empty() {
-                span.visually-hidden { (' ') (name) }
+        form method="post" action=(ACCOUNT_MENU) novalidate {
+            @if let Some((field, value)) = also { (crate::web::ui::hidden_field(field, value)) }
+            button.button.button-secondary type="submit" name="change" value=(change.word()) {
+                (ui.t(text))
+                @if !name.is_empty() {
+                    span.visually-hidden { (' ') (name) }
+                }
             }
         }
     }
@@ -776,7 +880,13 @@ fn menu_button(
 pub async fn save_menu(who: UserSession, posted: Posted) -> Response {
     use crate::sidebar::personal::{MenuChange, PersonalMenu};
     let Posted { context, answers } = posted;
-    let Some(change) = answers.get("change").and_then(MenuChange::from_word) else {
+    // A button says its change; the order cell says an item and a move.
+    let asked = match answers.get("change") {
+        Some(word) => MenuChange::from_word(word),
+        None => crate::web::pages::row_order::step(&answers)
+            .and_then(|step| MenuChange::from_step(answer(&answers, "id"), step)),
+    };
+    let Some(change) = asked else {
         return axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_REQUEST);
     };
     let ui = Ui::current();
@@ -786,7 +896,8 @@ pub async fn save_menu(who: UserSession, posted: Posted) -> Response {
         MenuChange::Show(item)
         | MenuChange::Hide(item)
         | MenuChange::Up(item)
-        | MenuChange::Down(item) => Some(item),
+        | MenuChange::Down(item)
+        | MenuChange::To(item, _) => Some(item),
     };
     if named.is_some_and(|item| !offered.contains(&item)) {
         return axum::response::IntoResponse::into_response(axum::http::StatusCode::BAD_REQUEST);
@@ -827,6 +938,10 @@ pub async fn save_menu(who: UserSession, posted: Posted) -> Response {
         Err(error) => server_error(error),
         Ok(()) => match back {
             Some(href) => redirect(href),
+            // The script only needs to know that it was saved.
+            None if matches!(change, MenuChange::To(..)) => {
+                axum::response::IntoResponse::into_response(axum::http::StatusCode::NO_CONTENT)
+            }
             None if admin && answers.get("from") == Some("settings") => {
                 redirect(&[ADMIN_MENU, "?notice=menu_saved"].concat())
             }

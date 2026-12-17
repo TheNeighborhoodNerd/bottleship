@@ -150,7 +150,7 @@ impl Corners {
     pub fn sizes(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Square => ("0", "0", "0"),
-            // Buttons stay pills: X's Paper (small corners) keeps the
+            // Buttons stay pills: the Paper theme (small corners) keeps the
             // layout's round buttons (2026-11-17).
             Self::Small => ("0.375rem", "0.25rem", "999px"),
             Self::Round => ("0.875rem", "0.5rem", "999px"),

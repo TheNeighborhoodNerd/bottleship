@@ -35,7 +35,8 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         _ => None,
     };
     let main = html! {
-        (crate::web::ui::page_head(&ui, &ui.t(Text::IntegrationsTitle), crate::web::ui::PageHead::lead(ui.t(Text::IntegrationsIntro)).more(ui.t(Text::IntegrationsIntroMore)).id("integrations-heading")))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::AppsTitle), crate::web::ui::PageHead::lead(ui.t(Text::IntegrationsIntro)).more(ui.t(Text::IntegrationsIntroMore)).id("integrations-heading")))
+        (crate::web::pages::admin_connections::apps_tabs(&ui, ADMIN_INTEGRATIONS))
         @if let Some((kind, message)) = message {
             (notice(&ui, kind, message))
         }
@@ -48,8 +49,9 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
             h2 #plugin-integrations-heading { (ui.t(Text::IntegrationsFromPluginsHeading)) }
             (integrations_table(&ui, "plugin-integrations-heading", &from_plugins, owner))
         }
-        // Open again after a switch, so the row just changed is in view.
-        details.card.built-in-integrations open[context.query.get("notice") == Some("switched")] {
+        // Open when it is the only list, and again after a switch, so the
+        // row just changed is in view.
+        details.card.built-in-integrations open[from_plugins.is_empty() || context.query.get("notice") == Some("switched")] {
             summary #built-in-integrations-heading {
                 (ui.t(Text::IntegrationsBuiltInSummary {
                     count: i64::try_from(built_in.len()).unwrap_or(i64::MAX),
@@ -58,9 +60,10 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
             }
             (integrations_table(&ui, "built-in-integrations-heading", &built_in, owner))
         }
+        p.hint { (crate::web::ui::linked(&ui, Text::CustomLink, crate::web::pages::common::ADMIN_CUSTOM_API)) }
         p.hint { (crate::web::ui::linked(&ui, Text::IntegrationsPluginHint, crate::web::pages::common::ADMIN_PLUGINS)) }
     };
-    page(&ui, Text::IntegrationsTitle, false, main)
+    page(&ui, Text::AppsTitle, false, main)
 }
 
 /// One list of integrations: app, version and where it comes from (the
@@ -73,7 +76,7 @@ fn integrations_table(
 ) -> maud::Markup {
     html! {
         (table_box(labelled_by, html! {
-            table {
+            table.slim {
                 thead { tr {
                     th scope="col" { (ui.t(Text::IntegrationAppColumn)) }
                     th.wide-only scope="col" { (ui.t(Text::IntegrationVersionColumn)) }
@@ -88,6 +91,7 @@ fn integrations_table(
                             td.wide-only {
                                 @match &item.source {
                                     Source::BuiltIn => (ui.t(Text::IntegrationBuiltIn)),
+                                    Source::Custom => (ui.t(Text::IntegrationMadeHere)),
                                     Source::Plugin(plugin) => {
                                         (ui.t(Text::IntegrationFromPlugin)) (' ') code { (plugin) }
                                     }

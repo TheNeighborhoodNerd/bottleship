@@ -125,6 +125,20 @@ impl Auth {
     }
 }
 
+/// One of the member's reports: number, kind, title, text, page, app, state,
+/// sent and last changed times.
+type ReportRow = (
+    i64,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+);
+
 /// The download's content.
 fn collect(db: &Connection, id: AccountId, now: i64) -> rusqlite::Result<Option<Value>> {
     type Row = (
@@ -294,6 +308,74 @@ fn collect(db: &Connection, id: AccountId, now: i64) -> rusqlite::Result<Option<
         })?
         .collect::<rusqlite::Result<_>>()?;
 
+    // The member's own reports, with the replies they may see: the team's
+    // answers and their own follow-ups. Never team notes, the admin it is
+    // handed to, the urgent mark, or another member's reports. Pictures by
+    // number and size only; the pictures themselves are in Bottleship.
+    let report_rows: Vec<ReportRow> = db
+        .prepare(
+            "SELECT id, kind, title, body, page, app, status, created_at, updated_at
+             FROM reports WHERE account_id = ?1 ORDER BY id",
+        )?
+        .query_map([id.get()], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut reports: Vec<Value> = Vec::new();
+    for (report, kind, title, body, page, app, status, sent, updated) in report_rows {
+        let replies: Vec<Value> = db
+            .prepare(
+                "SELECT side, body, created_at FROM report_replies
+                 WHERE report_id = ?1 AND entry = 'reply' ORDER BY created_at, id",
+            )?
+            .query_map([report], |row| {
+                let side: String = row.get(0)?;
+                Ok(json!({
+                    "from": if side == "member" { "you" } else { "team" },
+                    "text": row.get::<_, String>(1)?,
+                    "at": row.get::<_, i64>(2)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let pictures: Vec<Value> = db
+            .prepare(
+                "SELECT id, width, height, created_at FROM report_images
+                 WHERE report_id = ?1 ORDER BY id",
+            )?
+            .query_map([report], |row| {
+                Ok(json!({
+                    "picture": row.get::<_, i64>(0)?,
+                    "width": row.get::<_, i64>(1)?,
+                    "height": row.get::<_, i64>(2)?,
+                    "added_at": row.get::<_, i64>(3)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        reports.push(json!({
+            "number": report,
+            "kind": kind,
+            "title": title,
+            "text": body,
+            "page": page,
+            "app": app,
+            "status": status,
+            "sent_at": sent,
+            "updated_at": updated,
+            "pictures": pictures,
+            "replies": replies,
+        }));
+    }
+
     Ok(Some(json!({
         "made_at": now,
         "account": {
@@ -315,6 +397,73 @@ fn collect(db: &Connection, id: AccountId, now: i64) -> rusqlite::Result<Option<
         },
         "signed_in_browsers": browsers,
         "activity": activity,
+        "reports": reports,
         "joined_with_invite_made_at": invite,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #518: the download holds the member's own reports and the replies sent
+    /// to them, never another member's, and never the team's notes.
+    #[test]
+    fn the_download_has_my_reports_and_replies_but_no_team_notes_or_other_reports()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut db = Connection::open_in_memory()?;
+        crate::db::migrate(&mut db)?;
+        db.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at) VALUES
+                 (1, 'Sam', 'sam', 'x', 'admin', 0), (2, 'Robin', 'robin', 'x', 'member', 0),
+                 (3, 'Kim', 'kim', 'x', 'member', 0);
+             INSERT INTO reports (id, account_id, kind, title, body, page, version, app, status,
+                                  assigned_to, urgent, created_at, updated_at) VALUES
+                 (1, 2, 'problem', 'My title', 'My words', '/x', '0.0.4', 'Jellyfin', 'open', 1, 1, 10, 12),
+                 (2, 3, 'problem', 'Kim secret title', 'Kim words', '/', '0.0.4', '', 'new', NULL, 0, 11, 11);
+             INSERT INTO report_replies (id, report_id, account_id, entry, side, body, created_at) VALUES
+                 (1, 1, 1, 'reply', 'admin', 'Admin answer', 13),
+                 (2, 1, 1, 'note', 'admin', 'TEAM NOTE secret', 14),
+                 (3, 1, 2, 'reply', 'member', 'My follow-up', 15),
+                 (4, 2, 1, 'reply', 'admin', 'Answer to Kim', 16);
+             INSERT INTO report_images (id, report_id, png, width, height, created_at) VALUES
+                 (1, 1, x'89504e47', 40, 30, 10), (2, 2, x'89504e47', 5, 5, 11);",
+        )?;
+        let data = collect(&db, AccountId::new(2), 100)?.ok_or("no data")?;
+        let text = data.to_string();
+        for secret in [
+            "TEAM NOTE",
+            "Kim",
+            "assigned",
+            "urgent",
+            "89504e47",
+            "Answer to Kim",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        let reports = data["reports"].as_array().ok_or("no reports")?;
+        assert_eq!(reports.len(), 1);
+        let one = &reports[0];
+        assert_eq!(one["title"], "My title");
+        assert_eq!(one["text"], "My words");
+        assert_eq!(one["status"], "open");
+        assert_eq!(one["sent_at"], 10);
+        assert_eq!(one["pictures"].as_array().map(Vec::len), Some(1));
+        let replies: Vec<(&str, &str)> = one["replies"]
+            .as_array()
+            .ok_or("no replies")?
+            .iter()
+            .map(|r| {
+                (
+                    r["from"].as_str().unwrap_or(""),
+                    r["text"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            replies,
+            vec![("team", "Admin answer"), ("you", "My follow-up")]
+        );
+        Ok(())
+    }
 }

@@ -226,6 +226,22 @@ impl Auth {
         .await
     }
 
+    /// Whether an Admin with two-factor exists, which going online needs.
+    /// For the setup script (#513).
+    pub async fn has_admin_with_two_factor(&self) -> Result<bool, AuthError> {
+        self.run(|db, _| {
+            Ok(db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM accounts
+                                JOIN second_steps ON second_steps.account_id = accounts.id
+                                WHERE accounts.role = 'admin'
+                                  AND second_steps.confirmed_at IS NOT NULL)",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+    }
+
     /// Checks a typed code for the set-up page or the first-run restore.
     ///
     /// A code Bottleship made (about 58 bits) can't be guessed, so a wrong

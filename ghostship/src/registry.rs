@@ -30,8 +30,10 @@ const MAX_BODY: usize = 64 * 1024;
 /// Token services besides the registry's own domain.
 const TOKEN_SERVICES: [&str; 2] = ["auth.docker.io", "ghcr.io"];
 
-/// The last check: tag → newer image available (true), same (false).
-static LAST: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+/// The answers so far: tag → (newer image available, when answered). A
+/// registry error is never kept, so the next check asks again (C2; Portainer
+/// keeps answers a day but errors only minutes).
+static LAST: Mutex<Option<HashMap<String, (bool, i64)>>> = Mutex::new(None);
 
 /// Where a reference's manifests are asked for: the registry's host (and
 /// port), the repository's path there, and the tag.
@@ -115,6 +117,108 @@ pub fn realm_ok(realm: &str, registry_host: &str) -> Option<(String, String)> {
     (same || known).then(|| (host, format!("/{path}")))
 }
 
+/// Whether a token service may be sent a login: HTTPS, and the registry's
+/// own domain (as [`realm_ok`]), plus exactly Docker Hub's and GitHub's own
+/// token services. Never the other known services for another registry.
+pub fn realm_ok_with_login(realm: &str, registry_host: &str) -> Option<(String, String)> {
+    let rest = realm.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    let registry = ghostship_proto::registries::normal_registry(registry_host)?;
+    let bare = registry.split(':').next().unwrap_or(&registry).to_string();
+    let parent = bare.split_once('.').map(|(_, parent)| parent.to_string());
+    let same = host == bare
+        || parent.as_deref().is_some_and(|parent| {
+            parent.contains('.') && (host == parent || host.ends_with(&format!(".{parent}")))
+        });
+    let known = matches!(
+        (registry.as_str(), host.as_str()),
+        ("docker.io", "auth.docker.io") | ("ghcr.io", "ghcr.io")
+    );
+    (same || known).then(|| (host, format!("/{path}")))
+}
+
+/// Where a registry (normal) is asked: Docker Hub's API host for docker.io.
+fn api_host(registry: &str) -> &str {
+    if registry == "docker.io" {
+        "registry-1.docker.io"
+    } else {
+        registry
+    }
+}
+
+fn basic(login: &(String, String)) -> String {
+    format!(
+        "Basic {}",
+        crate::registries::base64_encode(format!("{}:{}", login.0, login.1).as_bytes())
+    )
+}
+
+/// Checks a login against the registry before it is kept: `GET /v2/` with
+/// it (Basic), or a token asked with it from the registry's own token
+/// service (Bearer). Never says the password.
+pub async fn check_login(
+    registry: &str,
+    login: &(String, String),
+    named: &[String],
+) -> Result<(), String> {
+    let host = api_host(registry).to_string();
+    let first = https(&host, "GET", "/v2/", &[], named).await?;
+    match first.status {
+        200 => return Ok(()),
+        401 => {}
+        other => return Err(format!("the registry answered {other}")),
+    }
+    let said = first.authenticate.unwrap_or_default();
+    if said.trim_start().to_ascii_lowercase().starts_with("basic") {
+        let again = https(
+            &host,
+            "GET",
+            "/v2/",
+            &[("Authorization", basic(login))],
+            named,
+        )
+        .await?;
+        return if again.status == 200 {
+            Ok(())
+        } else {
+            Err("the registry refused the login".to_string())
+        };
+    }
+    let (realm, query) =
+        challenge(&said).ok_or("the registry asks for a login Ghostship can't use")?;
+    let (token_host, token_path) = realm_ok_with_login(&realm, registry)
+        .ok_or("the registry's token service isn't its own, so the login wasn't sent")?;
+    let query: Vec<String> = query
+        .iter()
+        .map(|(key, value)| format!("{key}={}", encode(value)))
+        .collect();
+    let token_path = if query.is_empty() {
+        token_path
+    } else {
+        format!("{token_path}?{}", query.join("&"))
+    };
+    let token = https(
+        &token_host,
+        "GET",
+        &token_path,
+        &[("Authorization", basic(login))],
+        named,
+    )
+    .await?;
+    if token.status != 200 {
+        return Err("the registry refused the login".to_string());
+    }
+    let json: serde_json::Value =
+        serde_json::from_slice(&token.body).map_err(|_| "the registry gave no token")?;
+    json.get("token")
+        .or_else(|| json.get("access_token"))
+        .and_then(|t| t.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|_| ())
+        .ok_or_else(|| "the registry gave no token".to_string())
+}
+
 fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -142,6 +246,7 @@ async fn https(
     method: &str,
     path: &str,
     headers: &[(&str, String)],
+    named: &[String],
 ) -> Result<Answer, String> {
     use http_body_util::{BodyExt, Empty, Limited};
     use hyper::body::Bytes;
@@ -156,8 +261,8 @@ async fn https(
         let address = tokio::net::lookup_host((host.as_str(), port))
             .await
             .map_err(|e| format!("can't find {host}: {e}"))?
-            .find(|address| public(address.ip()))
-            .ok_or_else(|| format!("{host} isn't on the internet"))?;
+            .find(|address| crate::registries::address_ok(address.ip(), &host, named))
+            .ok_or_else(|| format!("{host} isn't on the internet (a registry at home needs its name in GHOSTSHIP_REGISTRY_HOSTS)"))?;
         let tcp = tokio::net::TcpStream::connect(address)
             .await
             .map_err(|e| format!("can't connect: {e}"))?;
@@ -231,47 +336,75 @@ async fn https(
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
 /// The digest a tag points to now, or why not.
-pub async fn remote_digest(reference: &str) -> Result<String, String> {
+pub async fn remote_digest(
+    reference: &str,
+    login: Option<&(String, String)>,
+    named: &[String],
+) -> Result<String, String> {
     let (host, path, tag) = place(reference).ok_or("not an image a registry can be asked about")?;
     let manifest = format!("/v2/{path}/manifests/{tag}");
     let accept = ("Accept", MANIFESTS.to_string());
-    let first = https(&host, "HEAD", &manifest, std::slice::from_ref(&accept)).await?;
-    let answer = if first.status == 401 {
-        let (realm, query) = first
-            .authenticate
-            .as_deref()
-            .and_then(challenge)
-            .ok_or("the registry wants a login")?;
-        let (token_host, token_path) =
-            realm_ok(&realm, &host).ok_or("the registry's token service isn't its own")?;
-        let query: Vec<String> = query
-            .iter()
-            .map(|(key, value)| format!("{key}={}", encode(value)))
-            .collect();
-        let token_path = if query.is_empty() {
-            token_path
+    let first = https(
+        &host,
+        "HEAD",
+        &manifest,
+        std::slice::from_ref(&accept),
+        named,
+    )
+    .await?;
+    let said = first.authenticate.clone().unwrap_or_default();
+    let answer =
+        if first.status == 401 && said.trim_start().to_ascii_lowercase().starts_with("basic") {
+            let login = login.ok_or("the registry wants a login")?;
+            https(
+                &host,
+                "HEAD",
+                &manifest,
+                &[accept, ("Authorization", basic(login))],
+                named,
+            )
+            .await?
+        } else if first.status == 401 {
+            let (realm, query) = challenge(&said).ok_or("the registry wants a login")?;
+            // With a login, only the registry's own token service is asked.
+            let (token_host, token_path) = match login {
+                Some(_) => realm_ok_with_login(&realm, &host),
+                None => realm_ok(&realm, &host),
+            }
+            .ok_or("the registry's token service isn't its own")?;
+            let query: Vec<String> = query
+                .iter()
+                .map(|(key, value)| format!("{key}={}", encode(value)))
+                .collect();
+            let token_path = if query.is_empty() {
+                token_path
+            } else {
+                format!("{token_path}?{}", query.join("&"))
+            };
+            let token_headers: Vec<(&str, String)> = login
+                .map(|login| ("Authorization", basic(login)))
+                .into_iter()
+                .collect();
+            let token = https(&token_host, "GET", &token_path, &token_headers, named).await?;
+            let json: serde_json::Value =
+                serde_json::from_slice(&token.body).map_err(|_| "no token")?;
+            let token = json
+                .get("token")
+                .or_else(|| json.get("access_token"))
+                .and_then(|t| t.as_str())
+                .filter(|t| t.len() < 8192)
+                .ok_or("no token (the image may be private)")?;
+            https(
+                &host,
+                "HEAD",
+                &manifest,
+                &[accept, ("Authorization", format!("Bearer {token}"))],
+                named,
+            )
+            .await?
         } else {
-            format!("{token_path}?{}", query.join("&"))
+            first
         };
-        let token = https(&token_host, "GET", &token_path, &[]).await?;
-        let json: serde_json::Value =
-            serde_json::from_slice(&token.body).map_err(|_| "no token")?;
-        let token = json
-            .get("token")
-            .or_else(|| json.get("access_token"))
-            .and_then(|t| t.as_str())
-            .filter(|t| t.len() < 8192)
-            .ok_or("no token (the image may be private)")?;
-        https(
-            &host,
-            "HEAD",
-            &manifest,
-            &[accept, ("Authorization", format!("Bearer {token}"))],
-        )
-        .await?
-    } else {
-        first
-    };
     if answer.status != 200 {
         return Err(format!("the registry answered {}", answer.status));
     }
@@ -315,11 +448,22 @@ async fn local_tags(docker: &Docker) -> Vec<(String, Vec<String>)> {
 }
 
 /// Asks every registry, a few at once: tag → newer available.
-pub async fn check(tags: Vec<(String, Vec<String>)>) -> HashMap<String, bool> {
+pub async fn check(
+    tags: Vec<(String, Vec<String>)>,
+    logins: &HashMap<String, (String, String)>,
+    named: &[String],
+) -> HashMap<String, bool> {
     let mut out = HashMap::new();
     for chunk in tags.chunks(AT_ONCE) {
         let asked = futures_util::future::join_all(chunk.iter().map(|(tag, local)| async move {
-            (tag.clone(), local.clone(), remote_digest(tag).await)
+            let login = place(tag)
+                .and_then(|(host, _, _)| ghostship_proto::registries::normal_registry(&host))
+                .and_then(|registry| logins.get(&registry));
+            (
+                tag.clone(),
+                local.clone(),
+                remote_digest(tag, login, named).await,
+            )
         }))
         .await;
         for (tag, local, remote) in asked {
@@ -334,7 +478,56 @@ pub async fn check(tags: Vec<(String, Vec<String>)>) -> HashMap<String, bool> {
 
 /// Whether a tag has a newer image, from the last check (`None`: not known).
 pub fn newer(tag: &str) -> Option<bool> {
-    LAST.lock().ok()?.as_ref()?.get(tag).copied()
+    LAST.lock()
+        .ok()?
+        .as_ref()?
+        .get(tag)
+        .map(|(newer, _)| *newer)
+}
+
+/// The tags to ask now: never answered, or answered more than `gap`
+/// seconds ago.
+pub fn due(
+    tags: Vec<(String, Vec<String>)>,
+    answered: &HashMap<String, (bool, i64)>,
+    now: i64,
+    gap: i64,
+) -> Vec<(String, Vec<String>)> {
+    tags.into_iter()
+        .filter(|(tag, _)| {
+            answered
+                .get(tag)
+                .is_none_or(|(_, at)| now.saturating_sub(*at) >= gap || *at > now)
+        })
+        .collect()
+}
+
+/// Asks the registries for the tags that are due and keeps the answers.
+/// The daily check asks every tag again; "Check now" only what is unknown
+/// or a day old.
+pub async fn check_due(docker: &Docker, settings: &crate::config::Settings, now: i64) {
+    // A little under a day, so the daily check asks every tag again.
+    let gap = i64::try_from(EVERY_SECONDS).unwrap_or(i64::MAX) - 600;
+    let answered = LAST
+        .lock()
+        .ok()
+        .and_then(|last| last.clone())
+        .unwrap_or_default();
+    let store = crate::registries::Store::load(&settings.data);
+    let host = crate::registries::read_host_files(&settings.registry_auth);
+    let logins = crate::registries::all_credentials(&store, &host);
+    let found = check(
+        due(local_tags(docker).await, &answered, now, gap),
+        &logins,
+        &settings.registry_hosts,
+    )
+    .await;
+    if let Ok(mut last) = LAST.lock() {
+        let kept = last.get_or_insert_with(HashMap::new);
+        for (tag, newer) in found {
+            kept.insert(tag, (newer, now));
+        }
+    }
 }
 
 /// Runs for as long as Ghostship does: once a day (first 15 minutes after
@@ -356,10 +549,7 @@ pub async fn keep_checking(settings: crate::config::Settings) {
         let Ok(docker) = crate::containers::connect(&settings.socket) else {
             continue;
         };
-        let found = check(local_tags(&docker).await).await;
-        if let Ok(mut last) = LAST.lock() {
-            *last = Some(found);
-        }
+        crate::update_check::check_and_keep(&docker, &settings).await;
     }
 }
 
@@ -441,6 +631,57 @@ mod tests {
         assert!(realm_ok("https://evil.test/token", "ghcr.io").is_none());
         assert!(realm_ok("https://192.168.104.1/token", "registry.example.com").is_none());
         assert!(realm_ok("https://io/token", "ghcr.io").is_none());
+    }
+
+    #[test]
+    fn credentials_only_go_to_the_registrys_own_token_service() {
+        assert_eq!(
+            realm_ok_with_login("https://auth.docker.io/token", "evil.example"),
+            None
+        );
+        assert_eq!(
+            realm_ok_with_login("https://auth.ghcr.io/token", "ghcr.io"),
+            None
+        );
+        assert!(realm_ok_with_login("https://auth.docker.io/token", "docker.io").is_some());
+        assert!(
+            realm_ok_with_login("https://auth.docker.io/token", "registry-1.docker.io").is_some()
+        );
+        assert!(realm_ok_with_login("https://ghcr.io/token", "ghcr.io").is_some());
+        assert!(
+            realm_ok_with_login(
+                "https://token.registry.example.com/t",
+                "registry.example.com"
+            )
+            .is_some()
+        );
+        // The anonymous rule's extra services are not for logins.
+        assert_eq!(
+            realm_ok_with_login("https://ghcr.io/token", "registry.example.com"),
+            None
+        );
+        assert_eq!(
+            realm_ok_with_login("http://registry.example.com/t", "registry.example.com"),
+            None
+        );
+    }
+
+    #[test]
+    fn unknown_is_retried_next_check() {
+        let tags = vec![
+            ("nginx:1".to_string(), vec!["sha256:a".to_string()]),
+            ("caddy:2".to_string(), vec![]),
+        ];
+        // A registry error for nginx:1 kept nothing; caddy:2 was answered a
+        // minute ago.
+        let answered = HashMap::from([("caddy:2".to_string(), (false, 1_000))]);
+        let asked: Vec<String> = due(tags.clone(), &answered, 1_060, 600)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(asked, ["nginx:1"]);
+        // Past the gap, both are asked.
+        assert_eq!(due(tags, &answered, 2_000, 600).len(), 2);
     }
 
     #[test]

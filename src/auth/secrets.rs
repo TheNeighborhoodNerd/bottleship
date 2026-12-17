@@ -46,13 +46,19 @@ pub const TEMPORARY_PASSWORD_CHARS: usize = 20;
 /// A password Bottleship makes for someone, shown once and changed at their next
 /// sign-in. An admin never has to type one.
 pub fn temporary_password() -> Result<String, RandomUnavailable> {
+    random_password(TEMPORARY_PASSWORD_CHARS)
+}
+
+/// `chars` random letters and digits from the same alphabet (an app
+/// template's empty password field, for example).
+pub fn random_password(chars: usize) -> Result<String, RandomUnavailable> {
     // Bytes at or above the largest multiple of the alphabet's size are
     // skipped, so every letter is equally likely.
     let usable = 256 - 256 % PASSWORD_LETTERS.len();
-    let mut password = String::with_capacity(TEMPORARY_PASSWORD_CHARS);
-    while password.len() < TEMPORARY_PASSWORD_CHARS {
+    let mut password = String::with_capacity(chars);
+    while password.len() < chars {
         for byte in random_bytes::<32>()? {
-            if usize::from(byte) < usable && password.len() < TEMPORARY_PASSWORD_CHARS {
+            if usize::from(byte) < usable && password.len() < chars {
                 password.push(char::from(
                     PASSWORD_LETTERS[usize::from(byte) % PASSWORD_LETTERS.len()],
                 ));

@@ -13,7 +13,8 @@ This guide helps you set up Bottleship on your home server.
 - **Podman** (recommended) or **Docker**. Pick one; the guide shows both.
   - **Podman** runs Bottleship as your own account, with no root service, and starts it
     with your server like any other service. On Debian 13, Ubuntu 24.04 or newer:
-    `sudo apt install podman` (Podman 4.4 or newer; `podman --version` says which).
+    `sudo apt install podman catatonit` (Podman 4.4 or newer; `podman --version` says which).
+    `catatonit` lets rootless Podman start pods; without it, apps grouped in a pod don't start.
   - **Docker**, with Docker Compose. On Debian or Ubuntu:
     `sudo apt install docker.io docker-compose` (on Ubuntu, `docker-compose-v2` in place of `docker-compose`; then `docker compose version` should answer).
     Docker only lets its own group in, so either put `sudo` in front of each `docker`
@@ -22,6 +23,23 @@ This guide helps you set up Bottleship on your home server.
     can take over the whole server, which is why Podman comes first.
 - A little disk space. Bottleship itself is small. Your subdomains and backups take
   the rest.
+
+## The quick way: one command
+
+With Podman or Docker installed, on Debian 12 or Ubuntu 24.04 (or newer), as your own account:
+
+```sh
+podman run --rm ghcr.io/theneighborhoodnerd/bottleship:latest setup-script > setup.sh
+sh setup.sh
+```
+
+(With Docker, start the first line with `docker`.) It installs Bottleship, installs and connects
+Caddy if you don't have it, and offers to set up Ghostship. It shows every change first and asks
+once. `sh setup.sh plan` only shows what it would do, and `sh setup.sh undo` takes it all out.
+Nothing is on the internet until you press **Go online** yourself.
+
+Then carry on at [2. Make the admin account](#2-make-the-admin-account). To do it all by hand
+instead, start here:
 
 ## 1. Start Bottleship
 
@@ -175,7 +193,7 @@ See [Backing up Bottleship](BACKUPS.md).
 
 ## 5. Add people
 
-Go to **Settings → Invites**. Pick how long the invite works (1 day, unless you
+Go to **Settings → Users → Invites**. Pick how long the invite works (1 day, unless you
 choose longer, up to 7 days), how many people can use it (1, unless you choose
 more, for a club), and any groups. Send the link, show the QR code for a phone to
 scan, or tell them the short code to type on the sign-in page. They choose their
@@ -211,14 +229,14 @@ account. See [Other logins and linked accounts](OTHER-LOGINS.md).
 
 ## 10. How it looks (optional)
 
-On **Settings → Look** choose a theme, an accent colour, a font, the corners and
+On **Settings → Appearance** choose a theme, an accent colour, a font, the corners and
 a background picture for the sign-in screen, and preview them before anyone else
 sees them. Each person can also turn on high contrast, larger text or less motion
 for themselves on their account page. See [How Bottleship looks](THEMES.md).
 
 ## 11. Site basics and privacy (optional)
 
-On **Settings → Branding** you can change the name and the tagline, and choose
+On the **Branding** tab of **Settings → Appearance** you can change the name and the tagline, and choose
 a square icon (PNG, WebP or ICO, up to 1 MB) for the browser tab, the top bar
 and phone home screens. A wide logo (PNG, JPEG, GIF or WebP, up to 1 MB) is
 optional and takes the place of the icon and name. Until you choose, Bottleship
@@ -233,7 +251,7 @@ their own data.
 ## 12. Your home network (optional)
 
 To see the devices on your home network as a map, and get an alert when a new one joins, connect
-your OpenWrt router or UniFi controller on **Settings → App connections**, then open **Settings →
+your OpenWrt router or UniFi controller on **Settings → Apps**, then open **Settings →
 Network**. See [The network map](NETWORK.md) (it shows how to give Bottleship a read-only user).
 
 ## Updating Bottleship

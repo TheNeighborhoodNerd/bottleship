@@ -22,8 +22,8 @@ use crate::homepage::homarr_plan::{self, BoardPlan, Connection, What, Why};
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_HOMEPAGE_IMPORT,
-    answer, redirect, server_error, tell_admin_after,
+    ADMIN_CONNECTIONS, ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_IMPORT, answer,
+    redirect, server_error, tell_admin_after,
 };
 use crate::web::pages::dashboards::dashboard_url;
 use crate::web::text::Text;
@@ -213,7 +213,7 @@ pub async fn read(who: &AdminSession, context: &Context, bytes: Vec<u8>) -> Resu
     let two_step = matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_)));
     let needed = connections(&shown);
     let main = html! {
-        p { a href=(ADMIN_HOMEPAGE_IMPORT) { (ui.t(Text::HomepageImportTitle)) } }
+        p { a href=(ADMIN_IMPORT) { (ui.t(Text::ImportPageTitle)) } }
         h1 { (ui.t(Text::HomarrBoardsTitle)) }
         p { (ui.t(Text::HomarrBoardsIntro)) }
         @if not_checked > 0 {
@@ -351,7 +351,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
     let Posted { context, answers } = posted;
     let Some(pending) = take_waiting(answer(&answers, "ticket"), who.account_id().get(), now())
     else {
-        return redirect(&[ADMIN_HOMEPAGE_IMPORT, "?notice=expired"].concat());
+        return redirect(&[ADMIN_IMPORT, "?notice=expired"].concat());
     };
     let ticked: BTreeSet<usize> = answers
         .all("board")
@@ -365,7 +365,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
         .map(|(_, plan)| plan)
         .collect();
     if plans.is_empty() {
-        return redirect(&[ADMIN_HOMEPAGE_IMPORT, "?notice=none_kept"].concat());
+        return redirect(&[ADMIN_IMPORT, "?notice=none_kept"].concat());
     }
     let app_icons: Vec<Vec<String>> = pending
         .apps

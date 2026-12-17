@@ -42,6 +42,8 @@ pub struct Notification {
     pub body: String,
     pub created_at: i64,
     pub unread: bool,
+    /// A page on this server the alert is about (a report), or empty.
+    pub link: String,
 }
 
 fn capped(text: &str, most: usize) -> String {
@@ -204,7 +206,7 @@ pub fn page(
     before: Option<i64>,
 ) -> rusqlite::Result<(Vec<Notification>, bool)> {
     let mut statement = db.prepare(&format!(
-        "SELECT id, kind, title, body, created_at, read_at IS NULL FROM notifications
+        "SELECT id, kind, title, body, created_at, read_at IS NULL, link FROM notifications
           WHERE {VISIBLE} AND id < ?3
           ORDER BY id DESC LIMIT ?4"
     ))?;
@@ -219,6 +221,7 @@ pub fn page(
                     body: row.get(3)?,
                     created_at: row.get(4)?,
                     unread: row.get(5)?,
+                    link: row.get(6)?,
                 })
             },
         )?
@@ -226,6 +229,37 @@ pub fn page(
     let more = rows.len() as i64 > PER_PAGE;
     rows.truncate(PER_PAGE as usize);
     Ok((rows, more))
+}
+
+/// The newest `most` the person can see, newest first, for the bell in the
+/// top bar (UI overhaul A1). Reading them marks nothing read.
+pub fn latest(
+    db: &Connection,
+    account: i64,
+    admin: bool,
+    most: usize,
+) -> rusqlite::Result<Vec<Notification>> {
+    let mut statement = db.prepare(&format!(
+        "SELECT id, kind, title, body, created_at, read_at IS NULL, link FROM notifications
+          WHERE {VISIBLE} AND id < ?3
+          ORDER BY id DESC LIMIT ?4"
+    ))?;
+    statement
+        .query_map(
+            params![account, admin, i64::MAX, i64::try_from(most).unwrap_or(0)],
+            |row| {
+                Ok(Notification {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    title: row.get(2)?,
+                    body: row.get(3)?,
+                    created_at: row.get(4)?,
+                    unread: row.get(5)?,
+                    link: row.get(6)?,
+                })
+            },
+        )?
+        .collect()
 }
 
 /// Marks the shown ones read.
@@ -237,6 +271,15 @@ pub fn mark_read(db: &Connection, account: i64, ids: &[i64], now: i64) -> rusqli
     for id in ids {
         statement.execute(params![id, account, now])?;
     }
+    Ok(())
+}
+
+/// Marks every one this person can see read (the bell's "Mark all read").
+pub fn mark_all_read(db: &Connection, account: i64, admin: bool, now: i64) -> rusqlite::Result<()> {
+    db.execute(
+        &format!("UPDATE notifications SET read_at = ?3 WHERE {VISIBLE} AND read_at IS NULL"),
+        params![account, admin, now],
+    )?;
     Ok(())
 }
 

@@ -146,6 +146,8 @@ async fn invites_page(
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        p { a href=(crate::web::pages::common::ADMIN_WELCOME) { (ui.t(Text::WelcomeEditLink)) } }
+        (crate::web::ui::section(&ui, "make", Text::InviteMakeHeading, None, html! {
         form method="post" action=(ADMIN_INVITES) novalidate {
             // One short list, not seven radios (#201).
             div.field.field-has-problem[days_problem.is_some()] {
@@ -219,10 +221,11 @@ async fn invites_page(
             }
             (submit_button(&ui, Text::MakeInviteButton))
         }
+        }))
 
         (crate::web::ui::section(&ui, "waiting-heading", Text::InvitesWaitingHeading, None, html! {
         @if waiting.is_empty() {
-            (crate::web::ui::empty_state(&ui, Text::InvitesNoneWaiting, Text::InvitesNoneWaitingHow, None))
+            (crate::web::ui::empty_state(&ui, Text::InvitesNoneWaiting, Text::InvitesNoneWaitingHow, Some("#make")))
         } @else {
             (table_box("waiting-heading", html! {
                 table {

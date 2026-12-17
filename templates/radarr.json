@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "key": "radarr",
+  "name": "Radarr",
+  "description": "Finds and fetches the films you want.",
+  "category": "downloads",
+  "integration": "radarr",
+  "note": "Give Radarr the same downloads folder as your download app, so finished files can be moved.",
+  "fields": [
+    {
+      "key": "movies",
+      "label": "Films folder",
+      "kind": "folder",
+      "default": "/srv/media/movies",
+      "required": true
+    },
+    {
+      "key": "downloads",
+      "label": "Downloads folder",
+      "kind": "folder",
+      "default": "/srv/media/downloads",
+      "required": true
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "7878",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "radarr.container": "[Unit]\nDescription=Radarr\n\n[Container]\nImage=lscr.io/linuxserver/radarr:latest\nContainerName={{stack}}\nPublishPort={{port}}:7878\nEnvironment=PUID={{puid}}\nEnvironment=PGID={{pgid}}\nEnvironment=TZ={{timezone}}\nVolume=radarr-config.volume:/config\nVolume={{movies}}:/movies{{label_shared}}\nVolume={{downloads}}:/downloads{{label_shared}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "radarr-config.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  radarr:\n    image: lscr.io/linuxserver/radarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: {{puid}}\n      PGID: {{pgid}}\n      TZ: {{timezone}}\n    ports:\n      - target: 7878\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\n      - type: bind\n        source: {{movies}}\n        target: /movies\n      - type: bind\n        source: {{downloads}}\n        target: /downloads\nvolumes:\n  config: {}\n"
+}

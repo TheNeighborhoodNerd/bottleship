@@ -1,0 +1,405 @@
+//! What a stack's files say, read the same way on both sides: the units a
+//! quadlet file makes, its host folder mounts, and the SELinux warnings they
+//! earn. Ghostship sends the results; Bottleship previews an edit with the
+//! same code before anything is written.
+
+use yaml_rust2::{Yaml, YamlLoader};
+
+use super::{MAX_WARNINGS, StackKind, StackWarning, WarningKind};
+
+/// Compose file names, in the order Docker and Podman look for them.
+pub const COMPOSE_NAMES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
+
+/// Quadlet file endings Bottleship lists, and the kind each is.
+const QUADLET_ENDINGS: [(&str, &str); 7] = [
+    (".container", "container"),
+    (".pod", "pod"),
+    (".network", "network"),
+    (".volume", "volume"),
+    (".kube", "kube"),
+    (".image", "image"),
+    // Listed so it can be shown, never written: images are never built
+    // from source.
+    (".build", "build"),
+];
+
+/// A file's kind by its name, or `None` when it isn't part of a stack.
+/// `.env` files and the YAML a `.kube` names are listed with their stack.
+pub fn file_kind(name: &str) -> Option<&'static str> {
+    if COMPOSE_NAMES.contains(&name) {
+        return Some("compose");
+    }
+    if let Some((_, kind)) = QUADLET_ENDINGS
+        .iter()
+        .find(|(ending, _)| name.len() > ending.len() && name.ends_with(ending))
+    {
+        return Some(kind);
+    }
+    if name.ends_with(".env") {
+        return Some("env");
+    }
+    if name.ends_with(".yaml") || name.ends_with(".yml") {
+        return Some("yaml");
+    }
+    None
+}
+
+/// The name without its quadlet ending.
+pub fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// One `key=value` line of a quadlet file, with its section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub section: String,
+    pub key: String,
+    pub value: String,
+}
+
+/// Every key of a quadlet file, in order: `[Section]` lines, `#` and `;`
+/// comments, continued lines (`\` at the end) joined before reading. The
+/// one reader of quadlet text: the checks, the deny list, protection and
+/// what is shown all use it. (A comment line that would join or be joined
+/// is refused by the checks, since readers differ on it.)
+pub fn entries(text: &str) -> Vec<Entry> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut joined = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if joined.is_empty() && (line.starts_with('#') || line.starts_with(';')) {
+            continue;
+        }
+        if let Some(rest) = line.strip_suffix('\\') {
+            joined.push_str(rest);
+            joined.push(' ');
+            continue;
+        }
+        joined.push_str(line);
+        lines.push(std::mem::take(&mut joined));
+    }
+    if !joined.is_empty() {
+        lines.push(joined);
+    }
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in &lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            section = name.trim().to_string();
+            continue;
+        }
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        out.push(Entry {
+            section: section.clone(),
+            key: key.trim().to_string(),
+            value: value.trim().to_string(),
+        });
+    }
+    out
+}
+
+/// Whether a comment line ends in `\`, or one sits inside a continued line:
+/// systemd and other readers differ on these, so they are refused.
+pub fn comment_continues(text: &str) -> bool {
+    let mut joining = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        let comment = line.starts_with('#') || line.starts_with(';');
+        if comment && (joining || line.ends_with('\\')) {
+            return true;
+        }
+        joining = line.ends_with('\\');
+    }
+    false
+}
+
+/// Every value of `key` in `[section]` of a quadlet (INI style) file, in
+/// order, read by [`entries`].
+pub fn quadlet_values(text: &str, section: &str, key: &str) -> Vec<String> {
+    entries(text)
+        .into_iter()
+        .filter(|entry| entry.section == section && entry.key == key)
+        .map(|entry| entry.value)
+        .collect()
+}
+
+/// The section of a quadlet file's kind (`[Container]` for `.container`).
+fn section_of(kind: &str) -> &'static str {
+    match kind {
+        "container" => "Container",
+        "pod" => "Pod",
+        "network" => "Network",
+        "volume" => "Volume",
+        "kube" => "Kube",
+        "image" => "Image",
+        "build" => "Build",
+        _ => "",
+    }
+}
+
+/// The systemd units a quadlet file makes (pinned, spec section 4):
+/// `.container` gives `<stem>.service` (or its `ServiceName=`), `.pod`
+/// `<stem>-pod.service`, `.network`, `.volume`, `.image` and `.build`
+/// `<stem>-<kind>.service`, `.kube` `<stem>.service`. Other files make none.
+pub fn unit_names(kind: &str, stem: &str, text: &str) -> Vec<String> {
+    let section = section_of(kind);
+    if section.is_empty() {
+        return Vec::new();
+    }
+    if let Some(name) = quadlet_values(text, section, "ServiceName").pop()
+        && !name.is_empty()
+    {
+        return vec![format!("{name}.service")];
+    }
+    let unit = match kind {
+        "container" | "kube" => format!("{stem}.service"),
+        _ => format!("{stem}-{kind}.service"),
+    };
+    vec![unit]
+}
+
+/// A source that is a host folder rather than a named volume: a path,
+/// anything starting with `.` (compose reads `..`, `.x` and `./x` all as
+/// folders), a home folder or a systemd `%` specifier.
+pub fn is_host_path(source: &str) -> bool {
+    source.starts_with('/')
+        || source.starts_with('.')
+        || source.starts_with('~')
+        || source.starts_with('%')
+}
+
+/// System folders that must never be relabelled (spec section 4): exactly
+/// these, or `/home/<user>` itself.
+pub fn is_system_folder(path: &str) -> bool {
+    const SYSTEM: [&str; 11] = [
+        "/", "/etc", "/usr", "/var", "/var/lib", "/home", "/root", "/run", "/boot", "/opt", "/srv",
+    ];
+    let trimmed = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    if SYSTEM.contains(&trimmed) {
+        return true;
+    }
+    trimmed
+        .strip_prefix("/home/")
+        .is_some_and(|user| !user.is_empty() && !user.contains('/'))
+}
+
+/// A host folder mount: its source and whether it asks for `z` or `Z`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bind {
+    pub source: String,
+    pub labelled: bool,
+}
+
+fn has_label(options: &str) -> bool {
+    options
+        .split(',')
+        .any(|option| matches!(option.trim(), "z" | "Z"))
+}
+
+/// The host folder mounts of a quadlet file: `Volume=SRC:DST[:OPTS]` and
+/// `Mount=type=bind,...`.
+pub fn quadlet_binds(kind: &str, text: &str) -> Vec<Bind> {
+    let section = section_of(kind);
+    let mut out = Vec::new();
+    for volume in quadlet_values(text, section, "Volume") {
+        let mut parts = volume.splitn(3, ':');
+        let source = parts.next().unwrap_or("").to_string();
+        let _target = parts.next();
+        let options = parts.next().unwrap_or("");
+        if is_host_path(&source) {
+            out.push(Bind {
+                source,
+                labelled: has_label(options),
+            });
+        }
+    }
+    for mount in quadlet_values(text, section, "Mount") {
+        let pairs: Vec<(&str, &str)> = mount
+            .split(',')
+            .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+            .collect();
+        let value = |names: &[&str]| {
+            pairs
+                .iter()
+                .find(|(name, _)| names.contains(&name.trim()))
+                .map(|(_, value)| value.trim())
+        };
+        if value(&["type"]) != Some("bind") {
+            continue;
+        }
+        let Some(source) = value(&["source", "src"]) else {
+            continue;
+        };
+        let labelled = matches!(value(&["relabel"]), Some("shared" | "private"))
+            || pairs
+                .iter()
+                .any(|(name, _)| matches!(name.trim(), "z" | "Z"));
+        if is_host_path(source) {
+            out.push(Bind {
+                source: source.to_string(),
+                labelled,
+            });
+        }
+    }
+    out
+}
+
+/// The services of a compose file, or nothing when it isn't one.
+fn compose_services(text: &str) -> Vec<(String, Yaml)> {
+    let Ok(documents) = YamlLoader::load_from_str(text) else {
+        return Vec::new();
+    };
+    let Some(services) = documents
+        .first()
+        .and_then(|document| document["services"].as_hash())
+    else {
+        return Vec::new();
+    };
+    services
+        .iter()
+        .filter_map(|(name, service)| Some((name.as_str()?.to_string(), service.clone())))
+        .collect()
+}
+
+/// The host folder mounts of a compose file's services, short form
+/// (`./data:/data:Z`) and long form (`type: bind` with `bind: {selinux: z}`).
+pub fn compose_binds(text: &str) -> Vec<Bind> {
+    let mut out = Vec::new();
+    for (_, service) in compose_services(text) {
+        let Some(volumes) = service["volumes"].as_vec() else {
+            continue;
+        };
+        for volume in volumes {
+            if let Some(short) = volume.as_str() {
+                let mut parts = short.splitn(3, ':');
+                let source = parts.next().unwrap_or("").to_string();
+                let _target = parts.next();
+                let options = parts.next().unwrap_or("");
+                if is_host_path(&source) {
+                    out.push(Bind {
+                        source,
+                        labelled: has_label(options),
+                    });
+                }
+                continue;
+            }
+            if volume["type"].as_str() != Some("bind") {
+                continue;
+            }
+            let Some(source) = volume["source"].as_str() else {
+                continue;
+            };
+            let labelled = matches!(volume["bind"]["selinux"].as_str(), Some("z" | "Z"));
+            if is_host_path(source) {
+                out.push(Bind {
+                    source: source.to_string(),
+                    labelled,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The images a stack file names: quadlet `Image=`, compose `image:`.
+pub fn images(kind: &str, text: &str) -> Vec<String> {
+    if kind == "compose" {
+        return compose_services(text)
+            .iter()
+            .filter_map(|(_, service)| service["image"].as_str().map(str::to_string))
+            .collect();
+    }
+    quadlet_values(text, section_of(kind), "Image")
+}
+
+/// Whether a file asks to be left alone: a quadlet `Label=` or compose
+/// label `ghostship.protected` with any value but `false`, as for running
+/// containers.
+pub fn marked_protected(kind: &str, text: &str) -> bool {
+    const NAME: &str = "ghostship.protected";
+    let protects = |pair: &str| {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        name.trim() == NAME && value.trim().trim_matches('"') != "false"
+    };
+    if kind == "compose" {
+        return compose_services(text).iter().any(|(_, service)| {
+            let labels = &service["labels"];
+            let listed = labels.as_vec().is_some_and(|list| {
+                list.iter()
+                    .any(|label| label.as_str().is_some_and(protects))
+            });
+            let mapped = labels.as_hash().is_some_and(|map| {
+                map.iter().any(|(name, value)| {
+                    name.as_str() == Some(NAME)
+                        && value.as_str() != Some("false")
+                        && value.as_bool() != Some(false)
+                })
+            });
+            listed || mapped
+        });
+    }
+    quadlet_values(text, section_of(kind), "Label")
+        .iter()
+        .any(|label| {
+            label
+                .split_whitespace()
+                .any(|pair| protects(pair.trim_matches('"')))
+        })
+}
+
+/// The pod a `.container` file joins (`Pod=media.pod` gives `media`).
+pub fn pod_of(text: &str) -> Option<String> {
+    quadlet_values(text, "Container", "Pod")
+        .pop()
+        .map(|pod| stem(pod.trim()).to_string())
+        .filter(|pod| !pod.is_empty())
+}
+
+/// SELinux warnings for one file on a machine that uses SELinux, at most
+/// [`MAX_WARNINGS`]: a host folder mounted without `z` or `Z`; a system
+/// folder mounted with one.
+pub fn selinux_warnings(file: &str, kind: StackKind, text: &str) -> Vec<StackWarning> {
+    let binds = match kind {
+        StackKind::Compose => compose_binds(text),
+        StackKind::Quadlet => {
+            let Some(file_kind) = file_kind(file) else {
+                return Vec::new();
+            };
+            quadlet_binds(file_kind, text)
+        }
+    };
+    binds
+        .into_iter()
+        .filter_map(|bind| {
+            let kind = if !bind.labelled {
+                WarningKind::SelinuxNoLabel
+            } else if is_system_folder(&bind.source) {
+                WarningKind::SelinuxSystemFolder
+            } else {
+                return None;
+            };
+            Some(StackWarning {
+                kind,
+                file: file.to_string(),
+                detail: bind.source,
+            })
+        })
+        .take(MAX_WARNINGS)
+        .collect()
+}

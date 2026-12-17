@@ -70,6 +70,10 @@ pub enum Event {
     PageHtmlVersionChanged,
     OutsideAllowed,
     OutsideStopped,
+    /// An admin said members do not use an app, on the privacy notice.
+    PrivacyAppMarked,
+    /// An admin took that back.
+    PrivacyAppUnmarked,
     SiteDeleted,
     /// Who may open a hosted website changed. `before` and `after` say so.
     SiteAccessChanged,
@@ -198,6 +202,12 @@ pub enum Event {
     AnnouncementEnded,
     /// An admin deleted an announcement. `after` is its message.
     AnnouncementDeleted,
+    /// A notice was also posted on Mastodon. `after` is its message.
+    MastodonPosted,
+    /// A notice could not be posted on Mastodon. `after` is the reason, then its message.
+    MastodonPostFailed,
+    /// The Mastodon server for posting was set or removed. `after` says which.
+    MastodonChanged,
     /// An admin switched maintenance on. `after` says where.
     MaintenanceOn,
     /// An admin switched maintenance off. `after` says where.
@@ -217,6 +227,15 @@ pub enum Event {
     CollectionChanged,
     CollectionDeleted,
     CollectionRowChanged,
+    /// An admin changed the about text or the rules a new member sees on the
+    /// join page. The texts are not kept in the log.
+    JoinRulesChanged,
+    /// An admin changed the privacy page's own text or its "we sell nothing"
+    /// line. The text is not kept in the log.
+    PrivacyTextsChanged,
+    /// An admin changed where a group's members land after signing in. The
+    /// subject is the group's name, `after` the page.
+    GroupStartPageChanged,
     /// Right proof of who they are, but their time is up (#315). The subject
     /// is not kept; the actor is the account.
     SignInRefusedAccessEnded,
@@ -232,7 +251,7 @@ pub enum Event {
 }
 
 /// Every event, for reading stored words back.
-const ALL: [Event; 106] = [
+pub const ALL: [Event; 114] = [
     Event::SignedIn,
     Event::SignInFailed,
     Event::SignInFailedUnknownName,
@@ -263,6 +282,8 @@ const ALL: [Event; 106] = [
     Event::PageHtmlVersionChanged,
     Event::OutsideAllowed,
     Event::OutsideStopped,
+    Event::PrivacyAppMarked,
+    Event::PrivacyAppUnmarked,
     Event::SiteDeleted,
     Event::SiteAccessChanged,
     Event::SiteMenuChanged,
@@ -323,6 +344,9 @@ const ALL: [Event; 106] = [
     Event::AnnouncementMade,
     Event::AnnouncementEnded,
     Event::AnnouncementDeleted,
+    Event::MastodonPosted,
+    Event::MastodonPostFailed,
+    Event::MastodonChanged,
     Event::MaintenanceOn,
     Event::MaintenanceOff,
     Event::UpdateSettingsChanged,
@@ -334,6 +358,9 @@ const ALL: [Event; 106] = [
     Event::CollectionChanged,
     Event::CollectionDeleted,
     Event::CollectionRowChanged,
+    Event::JoinRulesChanged,
+    Event::PrivacyTextsChanged,
+    Event::GroupStartPageChanged,
     Event::SignInRefusedAccessEnded,
     Event::AccessEnded,
     Event::AccountLocked,
@@ -377,6 +404,8 @@ impl Event {
             Self::PageHtmlVersionChanged => "page_html_version_changed",
             Self::OutsideAllowed => "outside_allowed",
             Self::OutsideStopped => "outside_stopped",
+            Self::PrivacyAppMarked => "privacy_app_marked",
+            Self::PrivacyAppUnmarked => "privacy_app_unmarked",
             Self::SiteDeleted => "site_deleted",
             Self::SiteAccessChanged => "site_access_changed",
             Self::SiteMenuChanged => "site_menu_changed",
@@ -437,6 +466,9 @@ impl Event {
             Self::AnnouncementMade => "announcement_made",
             Self::AnnouncementEnded => "announcement_ended",
             Self::AnnouncementDeleted => "announcement_deleted",
+            Self::MastodonPosted => "mastodon_posted",
+            Self::MastodonPostFailed => "mastodon_post_failed",
+            Self::MastodonChanged => "mastodon_changed",
             Self::MaintenanceOn => "maintenance_on",
             Self::MaintenanceOff => "maintenance_off",
             Self::UpdateSettingsChanged => "update_settings_changed",
@@ -448,6 +480,9 @@ impl Event {
             Self::CollectionChanged => "collection_changed",
             Self::CollectionDeleted => "collection_deleted",
             Self::CollectionRowChanged => "collection_row_changed",
+            Self::JoinRulesChanged => "join_rules_changed",
+            Self::PrivacyTextsChanged => "privacy_texts_changed",
+            Self::GroupStartPageChanged => "group_start_page_changed",
             Self::SignInRefusedAccessEnded => "sign_in_refused_access_ended",
             Self::AccessEnded => "access_ended",
             Self::AccountLocked => "account_locked",
@@ -480,7 +515,7 @@ pub struct ActivityEntry {
 
 /// What to write.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Record<'a> {
+pub struct Record<'a> {
     pub actor: Option<AccountId>,
     pub event: Event,
     pub subject: Option<&'a str>,
@@ -521,7 +556,7 @@ impl<'a> Record<'a> {
 const DAY_SECONDS: i64 = 24 * 60 * 60;
 
 /// Writes one entry, and deletes entries past the keep-for setting.
-pub(super) fn record(db: &Connection, now: i64, entry: Record<'_>) -> rusqlite::Result<()> {
+pub fn record(db: &Connection, now: i64, entry: Record<'_>) -> rusqlite::Result<()> {
     let actor_name: Option<String> = match entry.actor {
         Some(id) => db
             .prepare("SELECT username FROM accounts WHERE id = ?1")?
@@ -645,33 +680,73 @@ pub const FAILED_SECOND_STEP: [Event; 4] = [
     Event::CodeLimitReached,
 ];
 
+/// What the activity page is searched for. Empty: everything.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityFilter {
+    /// Only what this person did, by the name in the log.
+    pub person: Option<String>,
+    /// Only entries with these words in them, in any case.
+    pub words: Option<String>,
+    /// Events whose own words on screen have the words searched for.
+    pub events: Vec<Event>,
+    /// Only failed second-step tries.
+    pub second_step: bool,
+}
+
+/// Everyone in the log, by name.
+pub(super) fn people(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    db.prepare(
+        "SELECT DISTINCT actor_name FROM activity WHERE actor_name IS NOT NULL
+         ORDER BY actor_name COLLATE NOCASE",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
+/// Events as a list for SQL. Words from `Event::key`: letters and
+/// underscores, never quotes.
+fn listed(events: &[Event]) -> String {
+    events
+        .iter()
+        .map(|event| format!("'{}'", event.key()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The newest entries first, `limit` at a time. `older_than` continues from
-/// the last entry of the previous page. `only` keeps just those events.
+/// the last entry of the previous page.
 pub(super) fn read(
     db: &Connection,
     older_than: Option<i64>,
     limit: usize,
-    only: Option<&[Event]>,
+    filter: &ActivityFilter,
 ) -> rusqlite::Result<Vec<ActivityEntry>> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let keep = match only {
-        // Words from `Event::key`: letters and underscores, never quotes.
-        Some(events) => format!(
-            "AND event IN ({})",
-            events
-                .iter()
-                .map(|event| format!("'{}'", event.key()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        None => String::new(),
+    let keep = if filter.second_step {
+        format!("AND event IN ({})", listed(&FAILED_SECOND_STEP))
+    } else {
+        String::new()
     };
+    let said = listed(&filter.events);
+    let words = filter.words.as_deref().map(str::to_lowercase);
     let mut statement = db.prepare(&format!(
         "SELECT id, at, actor_name, event, subject, before, after, address FROM activity
-         WHERE id < ?1 {keep} ORDER BY id DESC LIMIT ?2"
+         WHERE id < ?1 {keep}
+           AND (?3 IS NULL OR actor_name = ?3)
+           AND (?4 IS NULL OR event IN ({said}) OR instr(lower(
+                coalesce(actor_name, '') || ' ' || coalesce(subject, '') || ' ' ||
+                coalesce(before, '') || ' ' || coalesce(after, '') || ' ' ||
+                coalesce(address, '')), ?4) > 0)
+         ORDER BY id DESC LIMIT ?2"
     ))?;
+    let given = (
+        older_than.unwrap_or(i64::MAX),
+        limit,
+        &filter.person,
+        &words,
+    );
     statement
-        .query_map((older_than.unwrap_or(i64::MAX), limit), |row| {
+        .query_map(given, |row| {
             let event: String = row.get(3)?;
             Ok(ActivityEntry {
                 id: row.get(0)?,

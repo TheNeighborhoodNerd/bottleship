@@ -14,6 +14,14 @@ use super::outside::{Kind, OutsideSite};
 /// The rules, as `AGENTS.md` and in every prompt.
 pub const RULES: &str = include_str!("ai_rules.md");
 
+/// What the rules are served as when downloaded by themselves.
+pub const RULES_TYPE: &str = "text/markdown; charset=utf-8";
+
+/// The download header for the rules by themselves.
+pub fn rules_disposition() -> String {
+    format!("attachment; filename=\"{RULES_FILE}\"")
+}
+
 /// The name the rules have in a downloaded zip.
 pub const RULES_FILE: &str = "AGENTS.md";
 

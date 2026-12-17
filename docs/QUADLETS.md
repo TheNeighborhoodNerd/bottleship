@@ -344,7 +344,18 @@ WantedBy=default.target
 ```
 
 Ghostship, its optional companion for each machine, has its own file made for you under
-**Settings → Machines**. See [Ghostship](GHOSTSHIP.md) for what each line does.
+**Settings → Hosts**. See [Ghostship](GHOSTSHIP.md) for what each line does.
+
+## From Bottleship
+
+Once a machine runs [Ghostship](GHOSTSHIP.md) and its owner allows `stack_read` and
+`stack_write` on the machine, you can write quadlet stacks from Bottleship instead of by hand:
+**Hosts → Stacks**, then **New stack**, or **Edit** on one of Bottleship's own stacks. The
+review shows each change and what the stack may do before anything is written, and **Undo**
+puts the version before back. Bottleship writes only in its own folder (`bottleship/` inside
+the quadlet folder); your own files are shown, never changed. A compose project on a Podman
+machine can be turned into quadlets with **Convert to quadlets**. How to turn it on:
+[Stacks](GHOSTSHIP.md#stacks-writing-quadlet-and-compose-files-from-bottleship).
 
 ## Back up what matters
 

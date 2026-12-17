@@ -20,15 +20,42 @@
   /* 12 px while corners are round; the owner's choice of corners still wins. */
   --radius: min(0.75rem, var(--corner-radius, 0.75rem));
   --edge-light: 0 0 #0000;
+  --card-shadow: none;
 }
 /* On light grey the magenta glint is a shade deeper (#478). The app and menu
    squares' darker shades come from look.rs (app_colours::on_light). */
 @media (prefers-color-scheme: light) { :root:not([data-mode="dark"]) { --glint-b: #c42a8c; } }
 :root[data-mode="light"] { --glint-b: #c42a8c; }
+/* Dark (2026-12-12): the Better Stack look, from themes/STYLE-GUIDE-default.html. A deep navy
+   ladder (page, bars, cards, rows) made from the theme's own colours, so an owner's accent and
+   high contrast still reach it; violet-to-blue glints in place of magenta; cards lifted by a
+   hairline and a very soft shadow. The app and menu squares' colours are not touched here. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    --glint-a: #7c4ddb; --glint-b: #5258d0; --glint-c: #3a52c9;
+    /* The heartbeat's neon, as drawn for it (2026-12-14). */
+    --beat-up: #1585ff; --beat-slow: #776aff; --beat-retry: #a052ff; --beat-down: #ff108e;
+    --ground: var(--background);
+    --layer-1: var(--surface);
+    --layer-3: color-mix(in srgb, var(--surface) 94%, var(--button));
+    --hairline: color-mix(in srgb, var(--text) 10%, transparent);
+    --card-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 4px 10px rgb(0 0 0 / 0.3);
+  }
+}
+:root[data-mode="dark"] {
+  --glint-a: #7c4ddb; --glint-b: #5258d0; --glint-c: #3a52c9;
+  /* The heartbeat's neon, as drawn for it (2026-12-14). */
+  --beat-up: #1585ff; --beat-slow: #776aff; --beat-retry: #a052ff; --beat-down: #ff108e;
+  --ground: var(--background);
+  --layer-1: var(--surface);
+  --layer-3: color-mix(in srgb, var(--surface) 94%, var(--button));
+  --hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --card-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 4px 10px rgb(0 0 0 / 0.3);
+}
 :root body { background: var(--ground); letter-spacing: -0.006em; }
 :root :is(h1, h2) { letter-spacing: -0.02em; font-weight: 650; }
 :root h1 { font-size: 1.5rem; }
-:root :is(code, kbd, pre, .key, .config-text, .log-lines, .settings-group, thead th, .local-badge, .count) { font-family: var(--mono); }
+:root :is(code, kbd, pre, .key, .config-text, .log-lines, .settings-group, thead th, .local-badge, .count, .visit-unique-number) { font-family: var(--mono); }
 :root :is(.settings-group, thead th) { font-weight: 600; font-size: 0.6875rem; letter-spacing: 0.1em; }
 
 /* --- Top bar: mark and name, a wide search field, a round avatar --- */
@@ -44,7 +71,7 @@
     flex: 0 1 27rem; inline-size: auto; min-inline-size: 2.25rem; justify-content: flex-start; gap: var(--s2);
     padding-inline: var(--s3); block-size: 2.25rem;
     /* A faint line, as on the website's picture; its words say what it is. */
-    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 0.5rem;
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: var(--pill, 999px);
     background: var(--ground); color: var(--muted); font-size: 0.875rem;
   }
   :root .search-open:hover { border-color: var(--link); background: var(--ground); }
@@ -86,7 +113,10 @@
    4.5:1), picked by the icon so an item keeps its colour wherever it is. */
 :root svg.icon:has(use[href$="#house"]) { --app-square: var(--app-blue); --app-letter: var(--app-blue-ink); }
 :root svg.icon:has(use[href$="#layout-dashboard"]) { --app-square: var(--app-violet); --app-letter: var(--app-violet-ink); }
-:root svg.icon:has(use[href$="#activity"]) { --app-square: var(--app-green); --app-letter: var(--app-green-ink); }
+/* Status is red (2026-12-14: "Status is still green, needs to be red"),
+   whether or not anything is down; while checks are down it also pulses
+   (bottleship.css, a.status-down). */
+:root svg.icon:has(use[href$="#activity"]) { --app-square: var(--app-red); --app-letter: var(--app-red-ink); }
 :root svg.icon:has(use[href$="#network"]) { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
 :root svg.icon:has(use[href$="#server"]) { --app-square: var(--app-orange); --app-letter: var(--app-orange-ink); }
 :root svg.icon:has(use[href$="#box"]) { --app-square: var(--app-amber); --app-letter: var(--app-amber-ink); }
@@ -97,6 +127,8 @@
 :root svg.icon:has(use[href$="#file-text"]) { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
 :root svg.icon:has(use[href$="#link"]) { --app-square: var(--app-slate); --app-letter: var(--app-slate-ink); }
 :root .sidebar a:not(.icon-button) > svg.icon { box-sizing: border-box; inline-size: 1.25rem; block-size: 1.25rem; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-indigo)); color: var(--app-letter, var(--app-indigo-ink)); }
+/* Status while checks are down: its square is red here, so the picture stays white. */
+:root .sidebar a.status-down:not(.icon-button) > svg.icon { color: var(--app-letter); }
 /* The current item: its square keeps its colour, ringed so it stands out
    on the blue. */
 :root .sidebar a[aria-current] > :is(svg.icon, .letter-icon, .item-icon) { box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85); }
@@ -106,7 +138,7 @@
 }
 
 /* --- Boxes: panels with a thin line and 12 px corners --- */
-:root :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .empty-state, main > dl, .home-box) { border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); box-shadow: none; }
+:root :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .empty-state, main > dl, .home-box) { border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--layer-1); box-shadow: var(--card-shadow); }
 :root .tile:hover, :root .home-tile:hover { border-color: var(--link); background: var(--layer-3); box-shadow: none; }
 
 /* --- Home --- */
@@ -161,3 +193,13 @@ html.a11y-contrast :is(.sidebar a:not(.icon-button) > svg.icon, .home-tile svg.i
 html.a11y-contrast { --hairline: var(--border); }
 :root.a11y-contrast .search-open { border-color: var(--border); }
 @media (prefers-contrast: more) { :root { --hairline: var(--border); } :root .search-open { border-color: var(--border); } }
+
+/* Pages and subdomains in the top bar: the sidebar's coloured icon squares. */
+:root .top-tab > svg.icon { box-sizing: border-box; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-indigo)); color: var(--app-letter, var(--app-indigo-ink)); }
+:root .top-tab > :is(.letter-icon, .item-icon) { inline-size: 1.25rem; block-size: 1.25rem; flex: none; border-radius: 0.3125rem; }
+:root .top-tabs { background: var(--surface); }
+:root .top-tab[aria-current] { background: var(--accent-soft); }
+html.a11y-contrast .top-tab > svg.icon { background: none; color: inherit; padding: 0; }
+@media (forced-colors: active) {
+  :root .top-tab > svg.icon { background: none; color: inherit; padding: 0; }
+}

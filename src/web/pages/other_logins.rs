@@ -206,7 +206,8 @@ pub async fn back(context: Context) -> Response {
         Err(error) => return server_error(error),
         Ok(ProviderLogin::Login(LoginOutcome::LoggedIn(done))) => {
             return with_cookie(
-                sign_in::signed_in(&context, &done, "").await,
+                sign_in::signed_in(&context, &done, "", crate::privacy::places::Way::OtherLogin)
+                    .await,
                 &clear_cookie(scheme),
             );
         }

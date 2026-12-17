@@ -1,8 +1,12 @@
-//! Settings → Containers (step 51, f147 and f148): the container map. Each
-//! machine's pods and compose projects, their containers, and the way in
-//! through Caddy and the gate for each app, drawn by the server like the
-//! network map, with tables of containers, images, networks and quadlet
-//! files below. Two-step admins only, as the machine pages: it shows host
+//! Settings → Containers: settings only since 2026-12-14 (the list of
+//! containers is the Containers page): which hosts send their containers,
+//! alert rules, scheduled jobs, stacks and the Grafana link.
+//!
+//! With `?machine=`, one host's container map (step 51, f147 and f148): its
+//! pods and compose projects, their containers, and the way in through
+//! Caddy and the gate for each app, drawn by the server like the network
+//! map, with tables of containers, images, networks and quadlet files
+//! below. Two-step admins only, as the machine pages: it shows host
 //! folders and mounts.
 
 use std::collections::HashSet;
@@ -11,13 +15,20 @@ use axum::response::Response;
 use maud::{Markup, html};
 
 use crate::access::Access;
-use crate::auth::TwoStepAdminSession;
+use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
 use crate::machines::map::{self, Group, MachineMap, MapApp, OnMap, Placed, Row};
 use crate::machines::{self, Machine, inventory, words};
 use crate::web::clock::Moment;
-use crate::web::pages::common::{ADMIN_CONTAINERS, ADMIN_MACHINE, ADMIN_MACHINES, server_error};
-use crate::web::ui::{Ui, page_titled};
-use crate::web::{Context, now};
+use crate::web::confirm::Confirmed;
+use crate::web::pages::common::{
+    ADMIN_CONTAINERS, ADMIN_CONTAINERS_GRAFANA, ADMIN_MACHINE, ADMIN_MACHINES, answer, redirect,
+    server_error,
+};
+use crate::web::text::Text;
+use crate::web::ui::{
+    InputKind, TextField, Ui, page_titled, section_titled, submit_button, text_field,
+};
+use crate::web::{Context, Posted, now};
 
 fn shown_time(at: i64) -> String {
     Moment::in_zone(at, &jiff::tz::TimeZone::UTC).shown
@@ -27,6 +38,7 @@ fn group_words(group: &Group) -> (String, Option<&'static str>) {
     match group {
         Group::Pod(name) => (name.clone(), Some(words::MAP_POD)),
         Group::Project(name) => (name.clone(), Some(words::MAP_PROJECT)),
+        Group::Label(name) => (name.clone(), Some(words::MAP_LABEL_GROUP)),
         Group::Alone => (words::MAP_ALONE.to_string(), None),
     }
 }
@@ -146,9 +158,44 @@ fn map_view(machines: &[OnMap<'_>], open: &HashSet<String>, only: Option<&str>) 
     }
 }
 
-fn containers_table(map: &MachineMap) -> Markup {
+/// Links to several containers' logs at once (C6 Task 6, Dozzle's "merge all into one
+/// stream" per group): each pod, project or label group of two or more, and all of them.
+fn logs_together(machine: &str, map: &MachineMap) -> Markup {
+    use crate::web::pages::merged_logs::merged_address;
+    let groups: Vec<(String, Vec<&str>)> = map
+        .groups
+        .iter()
+        .filter(|(group, placed)| !matches!(group, Group::Alone) && placed.len() > 1)
+        .map(|(group, placed)| {
+            (
+                group_words(group).0,
+                placed.iter().map(|c| c.name.as_str()).collect(),
+            )
+        })
+        .collect();
+    let every: Vec<&str> = map
+        .groups
+        .values()
+        .flatten()
+        .map(|c| c.name.as_str())
+        .collect();
+    html! {
+        @if every.len() > 1 {
+            p.logs-together {
+                (words::LOGS_TOGETHER)
+                @for (name, names) in &groups {
+                    a href=(merged_address(machine, names)) { (name) (words::bracketed(names.len())) }
+                }
+                a href=(merged_address(machine, &every)) { (words::LOGS_ALL) (words::bracketed(every.len().min(crate::web::pages::merged_logs::MAX_MERGED))) }
+            }
+        }
+    }
+}
+
+fn containers_table(machine: &str, map: &MachineMap) -> Markup {
     html! {
         h3 { (words::MAP_CONTAINERS) }
+        (logs_together(machine, map))
         div.table-wrap tabindex="0" role="region" aria-label=(words::MAP_CONTAINERS) {
             table.wide-table {
                 thead { tr {
@@ -167,7 +214,7 @@ fn containers_table(map: &MachineMap) -> Markup {
                 tbody {
                     @for (group, placed) in &map.groups {
                         @for container in placed {
-                            (container_row(group, container))
+                            (container_row(machine, group, container))
                         }
                     }
                 }
@@ -176,18 +223,26 @@ fn containers_table(map: &MachineMap) -> Markup {
     }
 }
 
-fn container_row(group: &Group, c: &Placed) -> Markup {
+fn container_row(machine: &str, group: &Group, c: &Placed) -> Markup {
     let (group_name, group_kind) = group_words(group);
     let detail = c.detail.as_ref();
     html! {
         tr {
-            th scope="row" { (c.name) }
+            th scope="row" {
+                (crate::web::pages::containers_view::name_cell(c, html! {
+                    @if words::container_name_ok(&c.name) {
+                        a href=(crate::web::pages::container_page::container_address(machine, &c.name, None)) { (c.name) }
+                    } @else {
+                        (c.name)
+                    }
+                }))
+            }
             td {
                 (group_name)
                 @if let Some(kind) = group_kind { br; small { (kind) } }
             }
             td { (state_line(c)) }
-            td { code { (c.image) } }
+            td.cell-wrap { code { (c.image) } }
             td { @for port in &c.ports { code { (port) } br; } }
             td {
                 @if let Some(detail) = detail {
@@ -198,7 +253,7 @@ fn container_row(group: &Group, c: &Placed) -> Markup {
                     }
                 }
             }
-            td {
+            td.cell-wrap {
                 @if let Some(detail) = detail {
                     @for mount in &detail.mounts {
                         code { (mount.source) } (words::MAP_ARROW) code { (mount.target) }
@@ -219,8 +274,8 @@ fn container_row(group: &Group, c: &Placed) -> Markup {
                     br; small { (words::MAP_AUTO_UPDATE) }
                 }
             }
-            td { @for path in &c.paths_in { (way_in(path)) br; } }
-            td { @for warning in &c.warnings { (warning) br; } }
+            td.cell-wrap { @for path in &c.paths_in { (way_in(path)) br; } }
+            td.cell-wrap { @for warning in &c.warnings { (warning) br; } }
         }
     }
 }
@@ -334,8 +389,52 @@ struct Shown {
     allowed: bool,
 }
 
+/// The hosts with Ghostship: whether each sends its containers, and the way
+/// to its map.
+fn hosts_table(shown: &[Shown]) -> Markup {
+    html! {
+        div.table-wrap tabindex="0" role="region" aria-labelledby="hosts-heading" {
+            table.slim {
+                thead { tr {
+                    th scope="col" { (words::CONTAINERS_COL_HOST) }
+                    th scope="col" { (words::MAP_CONTAINERS) }
+                    th scope="col" { span.visually-hidden { (words::CONTAINERS_MAP_LINK) } }
+                } }
+                tbody {
+                    @for s in shown {
+                        tr {
+                            th scope="row" {
+                                a href=([ADMIN_MACHINE, "?id=", &s.machine.id].concat()) { (s.machine.name) }
+                            }
+                            td.cell-wrap {
+                                @if s.allowed {
+                                    (s.map.groups.values().map(Vec::len).sum::<usize>())
+                                } @else {
+                                    (words::MAP_NOT_ALLOWED)
+                                }
+                            }
+                            td.users-actions {
+                                @if s.allowed {
+                                    a.button.button-secondary href=([ADMIN_CONTAINERS, "?machine=", &s.machine.id].concat()) {
+                                        (words::CONTAINERS_MAP_LINK)
+                                        span.visually-hidden { (' ') (s.machine.name) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `GET /admin/containers[?machine=…]`.
 pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
+    // Stage 3: until a paired machine gives this page, it says how to pair.
+    if let Some(answer) = crate::web::pages::pair_first::needs(&context, Some("containers")).await {
+        return answer;
+    }
     let only = context.query.get("machine").map(str::to_string);
     // Containers belong to machines, not to a site: every site's apps.
     let apps = match context.state.apps().every_site().await {
@@ -364,10 +463,12 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                 let conditions = machines::conditions::list(db, &machine.id)?;
                 shown.push((machine, kept, conditions));
             }
-            Ok::<_, rusqlite::Error>(shown)
+            let template = machines::links::grafana_template(db)?;
+            let icons = crate::icons::kept_selfhst(db)?;
+            Ok::<_, rusqlite::Error>((shown, template, icons))
         })
         .await;
-    let found = match found {
+    let (found, grafana_template, icons) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -387,13 +488,14 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
         .into_iter()
         .map(|(machine, kept, conditions)| {
             let allowed = machine.allowed.iter().any(|word| word == "containers");
-            let map = map::build(
+            let mut map = map::build(
                 &machine.containers,
                 kept.as_ref(),
                 &apps,
                 &machine.hostname,
                 &conditions,
             );
+            map::with_icons(&mut map, &icons);
             Shown {
                 machine,
                 map,
@@ -413,14 +515,10 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
     let open = crate::network::map::opened(context.query.get("open").unwrap_or(""));
     let only_id = context.query.get("machine");
     let ui = Ui::current();
-    let main = html! {
-        (crate::web::ui::page_head(&ui, words::MAP_TITLE, crate::web::ui::PageHead::lead(words::MAP_INTRO).more(words::MAP_INTRO_MORE)))
-        @if shown.is_empty() {
-            p { (words::MAP_NO_MACHINES) (' ') a href=(ADMIN_MACHINES) { (words::MAP_ADD_MACHINE) } }
-        } @else {
-            @if context.query.get("machine").is_some() {
-                p { a href=(ADMIN_CONTAINERS) { (words::MAP_ALL_MACHINES) } }
-            }
+    if only_id.is_some() {
+        let main = html! {
+            (crate::web::ui::page_head(&ui, words::MAP_TITLE, crate::web::ui::PageHead::lead(words::MAP_INTRO).more(words::MAP_INTRO_MORE)))
+            p { a href=(ADMIN_CONTAINERS) { (words::MAP_ALL_MACHINES) } }
             @if !drawn.is_empty() {
                 (map_view(&drawn, &open, only_id))
             }
@@ -436,7 +534,7 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                     @if s.map.truncated {
                         p.notice.notice-important role="status" { (words::MAP_TRUNCATED) }
                     }
-                    (containers_table(&s.map))
+                    (containers_table(&s.machine.id, &s.map))
                     @if s.map.inventory_at.is_some() {
                         (images_table(&s.map))
                         (networks_table(&s.map))
@@ -445,7 +543,159 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                     }
                 }
             }
-        }
+        };
+        return page_titled(&ui, words::MAP_TITLE, false, main);
+    }
+    let grafana_address = {
+        let pairs: Vec<(&Machine, &MachineMap)> =
+            shown.iter().map(|s| (&s.machine, &s.map)).collect();
+        let reach = crate::web::pages::home::reach_of(&context).await.ok();
+        let link =
+            |address: &str| crate::web::pages::container_page::app_link(reach.as_ref(), address);
+        machines::links::grafana_address(&apps, &pairs, &link)
+    };
+    let grafana_said = match context.query.get("grafana") {
+        Some("saved") => Some((true, words::GRAFANA_SAVED.to_string())),
+        Some("removed") => Some((true, words::GRAFANA_REMOVED.to_string())),
+        Some("no_app") => Some((false, words::GRAFANA_NO_APP.to_string())),
+        Some("wrong") => Some((
+            false,
+            grafana_address.as_deref().map_or_else(
+                || words::GRAFANA_WRONG_START_PLAIN.to_string(),
+                words::grafana_wrong_start,
+            ),
+        )),
+        _ => None,
+    };
+    let main = html! {
+        (crate::web::ui::page_head(&ui, words::MAP_TITLE, crate::web::ui::PageHead::lead(words::CONTAINERS_SETTINGS_INTRO)))
+        p { a.button href=(crate::web::pages::common::CONTAINERS) { (words::CONTAINERS_LIST_LINK) } }
+        (section_titled("hosts-heading", words::CONTAINERS_HOSTS_HEADING, None, html! {
+            @if shown.is_empty() {
+                p { (words::MAP_NO_MACHINES) (' ') a href=(ADMIN_MACHINES) { (words::MAP_ADD_MACHINE) } }
+            } @else {
+                (hosts_table(&shown))
+            }
+        }))
+        // C6: alert rules on containers' logs, use and stops.
+        (section_titled("alerts-heading", words::CONTAINER_ALERT_RULES, None, html! {
+            p { (words::CONTAINER_ALERTS_WHAT) }
+            p { a.button.button-secondary href=(super::admin_container_alerts::PAGE) { (words::CONTAINER_ALERTS_OPEN) } }
+        }))
+        // C4: removing unused images and updating, in each update window.
+        (section_titled("jobs-heading", crate::stacks::words::JOBS_HEADING, None, html! {
+            p { (crate::stacks::words::JOBS_WHAT) }
+            p { a.button.button-secondary href=(super::admin_container_jobs::PAGE) { (crate::stacks::words::JOBS_OPEN) } }
+        }))
+        (section_titled("stacks-heading", crate::stacks::words::SETTINGS_HEADING, None, html! {
+            p { (crate::stacks::words::SETTINGS_TEXT) }
+            ul.plain-list {
+                li { a href=([crate::web::pages::common::MACHINES, "?tab=stacks"].concat()) { (crate::stacks::words::SETTINGS_ALL) } }
+                li { a href=(crate::web::pages::common::ADMIN_TEMPLATES) { (crate::stacks::words::SETTINGS_TEMPLATES) } }
+            }
+            p.hint { (crate::stacks::words::SETTINGS_GUIDE) }
+        }))
+        (section_titled("grafana", words::GRAFANA_HEADING, None, html! {
+            @if let Some((ok, said)) = &grafana_said {
+                @if *ok { p.notice role="status" { (said) } } @else { p.notice.notice-important role="status" { (said) } }
+            }
+            form method="post" action=(ADMIN_CONTAINERS_GRAFANA) novalidate {
+                (text_field(&ui, &TextField {
+                    name: "template",
+                    label: Text::GrafanaLinkLabel,
+                    hint: Some(Text::GrafanaLinkHint),
+                    value: &grafana_template,
+                    problem: None,
+                    autocomplete: "off",
+                    input: InputKind::Text,
+                }))
+                (submit_button(&ui, Text::GrafanaLinkSave))
+            }
+        }))
     };
     page_titled(&ui, words::MAP_TITLE, false, main)
+}
+
+/// `POST /admin/containers/grafana`: keeps the Grafana address template
+/// when it starts with the Grafana app's address (an empty one removes
+/// it). Logged in the activity log.
+pub async fn grafana(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let Posted { context, answers } = posted;
+    let template = answer(&answers, "template").trim().to_string();
+    let back = |said: &str| redirect(&[ADMIN_CONTAINERS, "?grafana=", said, "#grafana"].concat());
+    if !template.is_empty() {
+        let apps = match context.state.apps().every_site().await {
+            Ok(apps) => apps,
+            Err(error) => return server_error(error),
+        };
+        let apps: Vec<MapApp> = apps
+            .into_iter()
+            .map(|app| MapApp {
+                open: app.access == Access::Everyone,
+                name: app.name,
+                address: app.address,
+                upstream: app.upstream,
+            })
+            .collect();
+        let maps = context
+            .state
+            .db
+            .read(move |db| {
+                let mut maps = Vec::new();
+                for machine in machines::list(db)? {
+                    if machine.paired {
+                        let kept = inventory::get(db, &machine.id)?;
+                        let built = map::build(
+                            &machine.containers,
+                            kept.as_ref(),
+                            &apps,
+                            &machine.hostname,
+                            &[],
+                        );
+                        maps.push((machine, built));
+                    }
+                }
+                Ok::<_, rusqlite::Error>((maps, apps))
+            })
+            .await;
+        let (maps, apps) = match maps {
+            Ok(found) => found,
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        };
+        let pairs: Vec<(&Machine, &MachineMap)> = maps.iter().map(|(m, map)| (m, map)).collect();
+        let reach = crate::web::pages::home::reach_of(&context).await.ok();
+        let link =
+            |address: &str| crate::web::pages::container_page::app_link(reach.as_ref(), address);
+        let Some(address) = machines::links::grafana_address(&apps, &pairs, &link) else {
+            return back("no_app");
+        };
+        if !machines::links::grafana_template_ok(&template, &address) {
+            return back("wrong");
+        }
+    }
+    let (admin, from, at, kept) = (who.as_admin(), context.from, now(), template.clone());
+    let saved = context
+        .state
+        .db
+        .call(move |db| {
+            machines::links::set_grafana_template(db, &kept)?;
+            record_admin_change(
+                db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                words::LOG_SUBJECT,
+                Some((words::GRAFANA, words::GRAFANA_HEADING)),
+                from,
+            )
+        })
+        .await;
+    match saved {
+        Ok(_) => back(if template.is_empty() {
+            "removed"
+        } else {
+            "saved"
+        }),
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+    }
 }

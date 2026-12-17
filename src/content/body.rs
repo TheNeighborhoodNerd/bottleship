@@ -50,6 +50,13 @@ pub enum Block {
     /// plugin that brought its shape (step 27b). Nothing is drawn for someone
     /// who may not see it.
     Collection(String),
+    /// `{{block events calendar from=start}}` alone on a line (#523): a table
+    /// as a list, cards, a calendar or a chart. Holds the table and the words
+    /// after its name.
+    TableView {
+        slug: String,
+        words: String,
+    },
     /// `{{contact form}}` alone on a line (step 33): a form that sends the
     /// site's admins a message.
     ContactForm,
@@ -123,6 +130,9 @@ pub fn parse(body: &str) -> Vec<Block> {
         } else if let Some(slug) = collection(line.trim()) {
             flush(&mut blocks, &mut paragraph, &mut list);
             blocks.push(Block::Collection(slug));
+        } else if let Some((slug, words)) = table_view(line.trim()) {
+            flush(&mut blocks, &mut paragraph, &mut list);
+            blocks.push(Block::TableView { slug, words });
         } else if let Some(name) = plugin_block(line.trim()) {
             flush(&mut blocks, &mut paragraph, &mut list);
             blocks.push(Block::PluginBlock(name));
@@ -159,6 +169,20 @@ fn collection(line: &str) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     ok.then(|| slug.to_string())
+}
+
+/// `{{block <slug> <words>}}` alone on a line: the table, and what follows
+/// its name (`calendar from=start`). Plain `{{block <slug>}}` is [`collection`].
+fn table_view(line: &str) -> Option<(String, String)> {
+    let inside = line.strip_prefix("{{block ")?.strip_suffix("}}")?.trim();
+    let (slug, words) = inside.split_once(char::is_whitespace)?;
+    let ok = !slug.is_empty()
+        && slug.len() <= 60
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && words.len() <= 200;
+    ok.then(|| (slug.to_string(), words.trim().to_string()))
 }
 
 /// `{{plugin <plugin>/<block>}}` alone on a line: both parts plugin keys.
@@ -269,6 +293,21 @@ pub fn collections(body: &str) -> Vec<String> {
         }
     }
     slugs
+}
+
+/// The table views a page's text shows (`slug`, `words`), in order, each
+/// once, at most [`crate::collections::embed::MOST_TAGS`].
+pub fn table_views(body: &str) -> Vec<(String, String)> {
+    let mut views: Vec<(String, String)> = Vec::new();
+    for block in parse(body) {
+        if let Block::TableView { slug, words } = block
+            && !views.iter().any(|(s, w)| *s == slug && *w == words)
+            && views.len() < crate::collections::embed::MOST_TAGS
+        {
+            views.push((slug, words));
+        }
+    }
+    views
 }
 
 /// Whether a page's text has a contact form.

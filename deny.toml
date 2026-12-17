@@ -36,20 +36,11 @@ allow = [
     # Zero-Clause BSD: no conditions at all. For quoted_printable, which lettre's
     # message builder needs (2026-11-15).
     "0BSD",
+    # Per file: only changes to its own files would have to be shared, so these crates are used
+    # unmodified and named in THIRD-PARTY-NOTICES.md. Compatible with AGPL-3.0 (its section 3.3).
+    # The owner approved it 2026-12-15 (issue #30). Licences of the GPL kind still need asking.
+    "MPL-2.0",
     "AGPL-3.0-only",
-]
-# One crate, not a licence for all: cbindgen (MPL-2.0) is a build tool Extism runs to write a C
-# header while compiling (step 36). None of its code is in Bottleship. MPL-2.0 is also compatible
-# with AGPL-3.0 (its section 3.3). To be confirmed (issue #30).
-exceptions = [
-    { allow = ["MPL-2.0"], crate = "cbindgen" },
-    # Passkeys (step 39): webauthn-rs and its own parts, used unmodified (MPL-2.0 is per file:
-    # only changes to its files would have to be shared). The owner approved 2026-11-19 (issue #30).
-    { allow = ["MPL-2.0"], crate = "webauthn-rs" },
-    { allow = ["MPL-2.0"], crate = "webauthn-rs-core" },
-    { allow = ["MPL-2.0"], crate = "webauthn-rs-proto" },
-    { allow = ["MPL-2.0"], crate = "webauthn-attestation-ca" },
-    { allow = ["MPL-2.0"], crate = "crypto-glue" },
 ]
 
 [bans]

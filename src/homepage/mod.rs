@@ -58,6 +58,8 @@ pub struct Found {
     /// Who may see its tile: Organizr's tabs limited to some of its groups
     /// keep that limit; everything else is "whoever sees the dashboard".
     pub access: TileAccess,
+    /// Its one-line description, as plain words ("" when it has none).
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +92,7 @@ pub enum Refused {
 }
 
 /// Scans the events once, before any tree is built.
-fn prescan(text: &str) -> Result<(), Refused> {
+pub(crate) fn prescan(text: &str) -> Result<(), Refused> {
     let mut parser = Parser::new_from_str(text);
     let (mut depth, mut events) = (0usize, 0usize);
     loop {
@@ -143,12 +145,13 @@ fn found(group: &str, name: &str, href: &str, icon: &str) -> Found {
         href,
         icon: tidy(icon, ICON_MAX),
         access: TileAccess::Same,
+        description: String::new(),
     }
 }
 
 /// The characters HTML writes as codes, as themselves. One pass: `&amp;lt;`
 /// is `&lt;`.
-fn unescaped(text: &str) -> String {
+pub(crate) fn unescaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     'all: while let Some(at) = rest.find('&') {
@@ -303,6 +306,10 @@ fn read_group(group: &str, items: &[Yaml], depth: usize, found: &mut Vec<Found>)
                     href,
                     icon: field("icon", ICON_MAX),
                     access: TileAccess::Same,
+                    description: tidy(
+                        &field("description", crate::dashboards::MAX_DESCRIPTION_CHARS * 2),
+                        crate::dashboards::MAX_DESCRIPTION_CHARS,
+                    ),
                 });
             }
             _ => {}
@@ -444,6 +451,21 @@ mod tests {
     - true:
         href: http://booleans.lan
 "#;
+
+    /// #528: each service's description comes across as one line of words.
+    #[test]
+    fn a_homepage_file_keeps_each_services_description() {
+        let found = read(SERVICES.as_bytes()).unwrap();
+        let of = |name: &str| {
+            found
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.description.as_str())
+        };
+        assert_eq!(of("Jellyfin"), Some("Films and shows"));
+        assert_eq!(of("Plex"), Some(""));
+        assert_eq!(of("Notes"), Some("no link at all"));
+    }
 
     #[test]
     fn a_homepage_file_is_read_with_its_groups() {

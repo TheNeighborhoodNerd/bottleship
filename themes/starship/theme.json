@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "key": "starship",
+  "name": "Starship",
+  "description": "A starship's computer: black glass, a curved frame across the top and down the side, a menu of colour blocks and pill-shaped buttons in orange, peach, lilac and blue.",
+  "light": {
+    "text": "#ffe8cc",
+    "muted": "#d9bf9f",
+    "background": "#000000",
+    "surface": "#0d0a12",
+    "border": "#ff9900",
+    "link": "#99ccff",
+    "focus": "#ffcc66",
+    "focus-outline": "#ffffff",
+    "problem": "#ff9a8f",
+    "done": "#8fe3a8",
+    "important": "#ffcc99",
+    "button": "#ff9900",
+    "button-text": "#000000"
+  },
+  "font": "atkinson",
+  "corners": "round"
+}

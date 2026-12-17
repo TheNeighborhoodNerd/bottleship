@@ -12,13 +12,12 @@ use maud::{Markup, html};
 use crate::access::Access;
 use crate::auth::{AdminSession, GroupId, GroupInfo, Rank};
 use crate::dashboards::{
-    Dashboard, DashboardForm, DashboardId, Direction, MAX_HEIGHT, MAX_NAME_CHARS, MAX_NOTE_CHARS,
-    MAX_WIDTH, NameRefused, SaveRefused, SecretChange, Tile, TileAccess, TileForm, TileId,
-    TileKind, TileRefused, WidgetForm,
+    Dashboard, DashboardForm, DashboardId, Direction, MAX_DESCRIPTION_CHARS, MAX_HEIGHT,
+    MAX_NAME_CHARS, MAX_NOTE_CHARS, MAX_WIDTH, NameRefused, SaveRefused, SecretChange, Tile,
+    TileAccess, TileForm, TileId, TileKind, TileRefused, WidgetForm,
 };
 use crate::web::form::FormAnswers;
 use crate::web::pages::admin::table_box;
-use crate::web::pages::admin_board_apps::AppsView;
 use crate::web::pages::admin_users::ticked_groups;
 use crate::web::pages::common::{
     ADMIN_DASHBOARD, ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_TILE_ADD, ADMIN_TILE_DELETE,
@@ -165,59 +164,16 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
         Some("gone") => Some((NoticeKind::Important, Text::DashboardGoneNotice)),
         _ => None,
     };
-    let editing = context
-        .query
-        .get("edit_app")
-        .and_then(|id| id.parse::<i64>().ok());
-    let apps_message = match context.query.get("app_notice") {
-        Some("added") => Some((NoticeKind::Done, Text::BoardAppAddedNotice)),
-        Some("saved") => Some((NoticeKind::Done, Text::BoardAppSavedNotice)),
-        Some("deleted") => Some((NoticeKind::Done, Text::BoardAppDeletedNotice)),
-        Some("gone") => Some((NoticeKind::Important, Text::BoardAppGoneNotice)),
-        _ => None,
-    };
-    render_list_with_apps(
-        &who,
-        &context,
-        message,
-        "",
-        &[],
-        &AppsView {
-            editing,
-            message: apps_message,
-            ..AppsView::default()
-        },
-    )
-    .await
+    render_list(&who, &context, message, "", &[]).await
 }
 
+/// The dashboards table and the add form.
 async fn render_list(
     who: &AdminSession,
     context: &Context,
     message: Option<(NoticeKind, Text)>,
     typed_name: &str,
     problems: &[Problem],
-) -> Response {
-    render_list_with_apps(
-        who,
-        context,
-        message,
-        typed_name,
-        problems,
-        &AppsView::default(),
-    )
-    .await
-}
-
-/// The dashboards table and the add form, then the apps every board can
-/// show (f181): one settings page for dashboards.
-pub async fn render_list_with_apps(
-    who: &AdminSession,
-    context: &Context,
-    message: Option<(NoticeKind, Text)>,
-    typed_name: &str,
-    problems: &[Problem],
-    apps: &AppsView<'_>,
 ) -> Response {
     let (dashboards, groups) = match (
         context.dashboards().all(who).await,
@@ -226,27 +182,21 @@ pub async fn render_list_with_apps(
         (Err(error), _) | (_, Err(error)) => return server_error(error),
         (Ok(dashboards), Ok(groups)) => (dashboards, groups),
     };
-    let apps_section = match crate::web::pages::admin_board_apps::section(who, context, apps).await
-    {
-        Ok(section) => section,
-        Err(response) => return *response,
-    };
-    let all_problems: Vec<Problem> = problems.iter().chain(apps.problems).cloned().collect();
     let ui = Ui::current();
     let main = html! {
-        (problem_list(&ui, &all_problems))
-        (crate::web::ui::page_head(&ui, &ui.t(Text::AdminDashboardsTitle), crate::web::ui::PageHead::lead(ui.t(Text::AdminDashboardsIntro)).more(ui.t(Text::AdminDashboardsIntroMore)).see_also(Text::HomepageImportLink, crate::web::pages::common::ADMIN_HOMEPAGE_IMPORT).id("dashboards-heading")))
+        (problem_list(&ui, problems))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::AdminDashboardsTitle), crate::web::ui::PageHead::lead(ui.t(Text::AdminDashboardsIntro)).more(ui.t(Text::AdminDashboardsIntroMore)).see_also(Text::HomepageImportLink, crate::web::pages::common::ADMIN_IMPORT).id("dashboards-heading")))
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        p { (crate::web::ui::linked(&ui, Text::DashboardsAppsMoved, crate::web::pages::common::ADMIN_BOARD_APPS)) }
         @if !dashboards.is_empty() {
             (table_box("dashboards-heading", html! {
-                table.users {
+                table.users.slim.group-rule {
                     thead {
                         tr {
                             th scope="col" { (ui.t(Text::ColumnName)) }
                             th scope="col" { (ui.t(Text::ColumnWhoCanSee)) }
-                            th scope="col" { (ui.t(Text::ColumnGroups)) }
                             th scope="col" { (ui.t(Text::ColumnWhere)) }
                             th scope="col" { (ui.t(Text::ColumnActions)) }
                         }
@@ -276,14 +226,8 @@ pub async fn render_list_with_apps(
                 (submit_button(&ui, Text::AddDashboardButton))
             }
         }))
-        (apps_section)
     };
-    page(
-        &ui,
-        Text::AdminDashboardsTitle,
-        !all_problems.is_empty(),
-        main,
-    )
+    page(&ui, Text::AdminDashboardsTitle, !problems.is_empty(), main)
 }
 
 fn dashboard_row(ui: &Ui, dashboard: &Dashboard, groups: &[GroupInfo]) -> Markup {
@@ -301,8 +245,7 @@ fn dashboard_row(ui: &Ui, dashboard: &Dashboard, groups: &[GroupInfo]) -> Markup
                 (access_select(ui, &format!("dash-{id}-access"), Some(&form),
                     html! { span.visually-hidden { (row_box_name(ui, Text::ColumnWhoCanSee, &dashboard.name)) } },
                     &DASHBOARD_ACCESS, access_word(&dashboard.access)))
-            }
-            td {
+                // Shown while "people in the groups" is chosen (CSS).
                 (group_boxes(&form, Some(&form),
                     html! { span.visually-hidden { (row_box_name(ui, Text::ColumnGroups, &dashboard.name)) } },
                     groups, &groups_of(&dashboard.access)))
@@ -314,23 +257,37 @@ fn dashboard_row(ui: &Ui, dashboard: &Dashboard, groups: &[GroupInfo]) -> Markup
                     label for=(home_id) { (ui.t(Text::HomeOnlyLabel)) }
                 }
             }
-            td {
+            td.users-actions {
+                // Shown once something in the row changed (shell.js).
                 form.row-form id=(form) method="post" action=(ADMIN_DASHBOARDS) {
                     (hidden_field("id", &id.to_string()))
-                    button.button type="submit" {
+                    button.button.button-secondary type="submit" {
                         (ui.t(Text::SaveRowButton))
                         (screen_reader_context(ui, Text::ForName, &dashboard.name))
                     }
                 }
-                p { a href=(format!("{}?id={id}", ADMIN_DASHBOARD)) {
+                (' ')
+                a.button.button-secondary href=(format!("{}?id={id}", ADMIN_DASHBOARD)) {
                     (ui.t(Text::EditTilesLink))
                     (screen_reader_context(ui, Text::ForName, &dashboard.name))
-                } }
-                p { a href=(dashboard_url(dashboard.id)) {
-                    (ui.t(Text::OpenDashboardLink))
-                    (screen_reader_context(ui, Text::ForName, &dashboard.name))
-                } }
-                (delete_link(ui, dashboard.id, &dashboard.name))
+                }
+                (' ')
+                details.users-menu name="users-menu" {
+                    summary title=(ui.t(Text::UsersMenuLabel)) {
+                        span aria-hidden="true" { (crate::web::pages::admin_users::MENU_DOTS) }
+                        span.visually-hidden { (row_box_name(ui, Text::UsersMenuLabel, &dashboard.name)) }
+                    }
+                    ul {
+                        li { a href=(dashboard_url(dashboard.id)) {
+                            (ui.t(Text::OpenDashboardLink))
+                            (screen_reader_context(ui, Text::ForName, &dashboard.name))
+                        } }
+                        li { a.users-delete href=(format!("{}?id={id}", ADMIN_DASHBOARD_DELETE)) {
+                            (ui.t(Text::DeleteDashboardLink))
+                            (screen_reader_context(ui, Text::ForName, &dashboard.name))
+                        } }
+                    }
+                }
             }
         }
     }
@@ -470,6 +427,18 @@ pub async fn delete(who: AdminSession, posted: Posted) -> Response {
     }
 }
 
+/// `POST /admin/dashboards/refresh`: reads every connected item again soon
+/// (Homarr's refresh button), then back to the board. Rounds asked for
+/// close together are one round, so it can't be used to hammer an app.
+pub async fn refresh(_who: AdminSession, posted: Posted) -> Response {
+    let Posted { answers, .. } = posted;
+    let Some(id) = dashboard_id_from(answer(&answers, "board")) else {
+        return gone();
+    };
+    crate::widgets::read_soon();
+    redirect(&dashboard_url(id))
+}
+
 // ----- one dashboard's tiles -----------------------------------------------------------
 
 /// `GET /admin/dashboard?id=3`: the editing page.
@@ -603,7 +572,7 @@ fn add_tile_form(
             fieldset.field {
                 legend.label { (ui.t(Text::TileKindLegend)) }
                 div.choices {
-                    @for option in TileKind::ALL.into_iter().filter(|kind| kind.on_admin_form()) {
+                    @for option in TileKind::ALL.into_iter().filter(|kind| kind.on_admin_form() && (*kind != TileKind::Machine || ui.shell.ghostship.paired)) {
                         @let id = format!("kind-{}", option.key());
                         div.choice {
                             input type="radio" id=(id) name="kind" value=(option.key()) checked[option == kind];
@@ -621,6 +590,11 @@ fn add_tile_form(
                 p.hint #address-hint { (ui.t(Text::TileAddressHint)) }
                 input.text-input #address type="url" name="address" value=(answer(typed, "address"))
                     aria-describedby="address-hint" autocomplete="off" spellcheck="false";
+            }
+            div.field {
+                label.label for="description" { (ui.t(Text::TileDescriptionLabel)) }
+                input.text-input #description type="text" name="description" value=(answer(typed, "description"))
+                    maxlength=(MAX_DESCRIPTION_CHARS) autocomplete="off";
             }
             div.field {
                 label.label for="body" { (ui.t(Text::TileNoteLabel)) }
@@ -650,6 +624,7 @@ fn kind_short_name(kind: TileKind) -> Text {
         TileKind::App => Text::TileKindAppShort,
         TileKind::Link => Text::TileKindLinkShort,
         TileKind::Note => Text::TileKindNoteShort,
+        TileKind::Heading => Text::TileKindHeadingShort,
         TileKind::Clock => Text::TileKindClockShort,
         TileKind::Widget => Text::TileKindWidgetShort,
         TileKind::Machine => Text::TileKindMachineShort,
@@ -667,8 +642,14 @@ fn kind_short_name(kind: TileKind) -> Text {
         TileKind::DnsHole => Text::TileKindDnsHole,
         TileKind::Requests => Text::TileKindRequests,
         TileKind::Indexers => Text::TileKindIndexers,
+        TileKind::AppNews => Text::TileKindAppNews,
         TileKind::AirQuality => Text::TileKindAirQuality,
         TileKind::VisitorMap => Text::TileKindVisitorMap,
+        TileKind::Video => Text::TileKindVideo,
+        TileKind::Checks => Text::TileKindChecks,
+        TileKind::Machines => Text::TileKindMachines,
+        TileKind::Containers => Text::TileKindContainers,
+        TileKind::Alerts => Text::TileKindAlerts,
     }
 }
 
@@ -677,6 +658,7 @@ pub fn kind_name(kind: TileKind) -> Text {
         TileKind::App => Text::TileKindApp,
         TileKind::Link => Text::TileKindLink,
         TileKind::Note => Text::TileKindNote,
+        TileKind::Heading => Text::TileKindHeading,
         TileKind::Clock => Text::TileKindClock,
         TileKind::Widget => Text::TileKindWidget,
         TileKind::Machine => Text::TileKindMachine,
@@ -694,8 +676,14 @@ pub fn kind_name(kind: TileKind) -> Text {
         TileKind::DnsHole => Text::TileKindDnsHole,
         TileKind::Requests => Text::TileKindRequests,
         TileKind::Indexers => Text::TileKindIndexers,
+        TileKind::AppNews => Text::TileKindAppNews,
         TileKind::AirQuality => Text::TileKindAirQuality,
         TileKind::VisitorMap => Text::TileKindVisitorMap,
+        TileKind::Video => Text::TileKindVideo,
+        TileKind::Checks => Text::TileKindChecks,
+        TileKind::Machines => Text::TileKindMachines,
+        TileKind::Containers => Text::TileKindContainers,
+        TileKind::Alerts => Text::TileKindAlerts,
     }
 }
 
@@ -795,6 +783,13 @@ pub fn tile_controls(ui: &Ui, editing: &Editing<'_>, tile: &Tile) -> Markup {
                                 value=(tile.address) spellcheck="false";
                         }
                     }
+                    @if tile.kind == TileKind::App {
+                        div.field {
+                            label.label for=(format!("{prefix}-description")) { (ui.t(Text::TileDescriptionLabel)) }
+                            input.text-input id=(format!("{prefix}-description")) type="text" name="description"
+                                value=(tile.body) maxlength=(MAX_DESCRIPTION_CHARS) autocomplete="off";
+                        }
+                    }
                     @if tile.kind == TileKind::Note {
                         div.field {
                             label.label for=(format!("{prefix}-body")) { (ui.t(Text::TileNoteLabel)) }
@@ -838,7 +833,12 @@ fn tile_form(answers: &FormAnswers, kind: TileKind) -> TileForm {
         kind,
         title: answer(answers, "title").to_string(),
         address: answer(answers, "address").to_string(),
-        body: answer(answers, "body").to_string(),
+        // An app's description (#528) is typed in its own box.
+        body: if kind == TileKind::App {
+            answer(answers, "description").to_string()
+        } else {
+            answer(answers, "body").to_string()
+        },
         width: number("width", 1),
         height: number("height", 1),
         access: tile_access_from(answers),
@@ -915,6 +915,7 @@ fn widget_fields(
                     (ui.t(if has_secret { Text::WidgetSecretSavedHint } else { Text::WidgetSecretHint }))
                 }
                 input.text-input id=(id("secret")) type="password" name="secret" value=""
+                    placeholder=[has_secret.then_some(crate::web::ui::SAVED_SECRET_SHOWN)]
                     aria-describedby=(id("secret-hint")) autocomplete="off" spellcheck="false";
             }
         }
@@ -1194,7 +1195,13 @@ pub async fn save_board(who: AdminSession, uploaded: Uploaded) -> Response {
     match context
         .state
         .dashboards()
-        .save_board(&who, saved, context.from, now())
+        .save_board(
+            &who,
+            saved,
+            matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_))),
+            context.from,
+            now(),
+        )
         .await
     {
         Err(error) => server_error(error),
@@ -1217,6 +1224,8 @@ pub async fn save_board(who: AdminSession, uploaded: Uploaded) -> Response {
                     SaveRefused::UnknownKind { .. } => (None, Text::BoardSaveUnknownKind),
                     SaveRefused::Options { id, .. } => (Some(id), Text::BoardSaveOptions),
                     SaveRefused::Connections { id } => (Some(id), Text::BoardSaveConnections),
+                    SaveRefused::Address { id } => (Some(id), Text::BoardSaveAddress),
+                    SaveRefused::App { id } => (Some(id), Text::BoardSaveApp),
                     SaveRefused::MissingPlace { id } => (Some(id), Text::BoardSaveMissingPlace),
                     SaveRefused::SplitParent { id } => (Some(id), Text::BoardSaveSplitParent),
                     SaveRefused::Loop { id } | SaveRefused::TooDeep { id } => {

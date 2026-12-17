@@ -1,4 +1,5 @@
-//! Settings → App connections (step 29, `f108`): each app set up once. The
+//! Settings → Apps (step 29, `f108`; one page with tabs since 2026-12-14:
+//! Connected, Found, On dashboards, Built in): each app set up once. The
 //! rules (keys only to their own address, certificates trusted only once the
 //! admin confirms them) are in [`crate::connections`].
 
@@ -12,15 +13,33 @@ use crate::connections::{
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_CONNECTIONS_CHECK, ADMIN_CONNECTIONS_EDIT, ADMIN_CONNECTIONS_REMOVE,
-    ADMIN_CONNECTIONS_SAVE, answer, button_with_value, redirect, server_error,
+    ADMIN_BOARD_APPS, ADMIN_CONNECTIONS, ADMIN_CONNECTIONS_CHECK, ADMIN_CONNECTIONS_EDIT,
+    ADMIN_CONNECTIONS_FOUND, ADMIN_CONNECTIONS_REMOVE, ADMIN_CONNECTIONS_SAVE, ADMIN_INTEGRATIONS,
+    answer, button_with_value, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    CheckboxField, InputKind, NoticeKind, Problem, TextField, Ui, checkbox_field, hidden_field,
-    notice, page, problem_list, submit_button, text_field,
+    CheckboxField, InputKind, NoticeKind, PageHead, Problem, TextField, Ui, checkbox_field,
+    hidden_field, linked, notice, page, page_head, problem_list, screen_reader_context,
+    submit_button, tabs, text_field,
 };
 use crate::web::{Context, Posted, now};
+
+/// The tabs of Settings → Apps. "On dashboards" is one site's at a time, so
+/// it keeps an address of its own (see [`crate::web::site_scope`]).
+pub(crate) fn apps_tabs(ui: &Ui, current: &str) -> Markup {
+    tabs(
+        ui,
+        Text::AppsTabsLabel,
+        &[
+            (ADMIN_CONNECTIONS, Text::AppsTabConnected),
+            (ADMIN_CONNECTIONS_FOUND, Text::AppsTabFound),
+            (ADMIN_BOARD_APPS, Text::AppsTabDashboards),
+            (ADMIN_INTEGRATIONS, Text::AppsTabBuiltIn),
+        ],
+        current,
+    )
+}
 
 /// The kinds on offer: the integrations available and on, then "Other".
 fn kinds(ui: &Ui, apps: &[(String, String)]) -> Vec<(String, String)> {
@@ -47,10 +66,12 @@ struct Shown<'a> {
     form: &'a ConnectionForm,
     /// A certificate waiting for the admin to confirm (hex).
     confirm: Option<&'a str>,
+    /// Apps were spotted on the hosts that aren't connected yet.
+    waiting: bool,
 }
 
 /// `GET /admin/connections`.
-pub async fn show(_who: AdminSession, context: Context) -> Response {
+pub async fn show(who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("added") => Some((NoticeKind::Done, Text::ConnectionAdded)),
         Some("saved") => Some((NoticeKind::Done, Text::ConnectionSaved)),
@@ -58,6 +79,25 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         _ => None,
     };
     let empty = prefilled(&context.query);
+    let owner = crate::web::pages::common::is_owner(&context, who.account_id()).await;
+    let (finding, any_machine) = match context
+        .state
+        .db
+        .read(move |db| crate::connections::find::from_database(db, !owner))
+        .await
+    {
+        Ok(found) => found,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    if context.query.get("tab") == Some("found") {
+        let ui = Ui::current();
+        let main = html! {
+            (page_head(&ui, &ui.t(Text::AppsTitle), PageHead::lead(ui.t(Text::FoundIntro)).id("found-heading")))
+            (apps_tabs(&ui, ADMIN_CONNECTIONS_FOUND))
+            (found_section(&ui, &finding, any_machine))
+        };
+        return page(&ui, Text::AppsTitle, false, main);
+    }
     render(
         &context,
         message.map(|(kind, text)| (kind, text, None)),
@@ -66,6 +106,10 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             id: None,
             form: &empty,
             confirm: None,
+            waiting: finding
+                .apps
+                .iter()
+                .any(|found| found.sure && !found.recognise_only),
         },
     )
     .await
@@ -88,7 +132,18 @@ fn prefilled(query: &crate::web::form::FormAnswers) -> ConnectionForm {
         .get("port")
         .and_then(|port| port.parse::<u16>().ok())
         .filter(|port| *port > 0);
+    // From a found app: an address typed out in full. Saving checks it as it
+    // checks one typed by hand.
+    let given = query
+        .get("address")
+        .filter(|address| {
+            address.len() <= 300
+                && (address.starts_with("http://") || address.starts_with("https://"))
+                && !address.chars().any(|c| c.is_control() || c.is_whitespace())
+        })
+        .map(str::to_string);
     let address = match (host, port) {
+        _ if given.is_some() => given.unwrap_or_default(),
         (Some(std::net::IpAddr::V4(ip)), Some(port)) => {
             ["http://", &ip.to_string(), ":", &port.to_string()].concat()
         }
@@ -152,18 +207,22 @@ async fn render(
     };
     let main = html! {
         (problem_list(&ui, problems))
-        (crate::web::ui::page_head(&ui, &ui.t(Text::ConnectionsTitle), crate::web::ui::PageHead::lead(ui.t(Text::ConnectionsIntro)).more(ui.t(Text::ConnectionsIntroMore)).id("connections-heading")))
+        (page_head(&ui, &ui.t(Text::AppsTitle), PageHead::lead(ui.t(Text::ConnectionsIntro)).more(ui.t(Text::ConnectionsIntroMore)).id("connections-heading")))
+        (apps_tabs(&ui, ADMIN_CONNECTIONS))
         @if let Some((kind, text, detail)) = &message {
             (notice(&ui, *kind, *text))
             @if let Some(detail) = detail {
                 p { code { (detail) } }
             }
         }
+        @if shown.waiting {
+            p { (linked(&ui, Text::FoundWaiting, ADMIN_CONNECTIONS_FOUND)) }
+        }
         @if list.is_empty() {
             (crate::web::ui::empty_state(&ui, Text::ConnectionsNone, Text::ConnectionsNoneHow, Some("#connection-form")))
         } @else {
             (table_box("connections-heading", html! {
-                table {
+                table.users.slim.connections {
                     thead { tr {
                         th scope="col" { (ui.t(Text::ConnectionNameLabel)) }
                         th scope="col" { (ui.t(Text::ConnectionKindLabel)) }
@@ -175,14 +234,199 @@ async fn render(
                     tbody {
                         @for connection in &list {
                             (row(&ui, &apps, &makers, connection))
+                            // The form opens under the row it changes.
+                            @if shown.id == Some(connection.id) {
+                                tr.form-row {
+                                    td colspan="6" {
+                                        h2 #connection-form { (form_heading) }
+                                        (form(&ui, &apps, shown, editing, problems))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }))
         }
-        (crate::web::ui::section_titled("connection-form", &form_heading, None, form(&ui, &apps, shown, editing, problems)))
+        @if editing.is_none() {
+            (crate::web::ui::section_titled("connection-form", &form_heading, None, form(&ui, &apps, shown, editing, problems)))
+        }
     };
-    page(&ui, Text::ConnectionsTitle, !problems.is_empty(), main)
+    page(&ui, Text::AppsTitle, !problems.is_empty(), main)
+}
+
+/// The address that opens the Add form filled in from a found app: only the
+/// kind, the machine's address and the app's name travel; adding still goes
+/// through the form's own checks, "Confirm it's you" and two-factor.
+fn add_link(found: &crate::connections::find::Found) -> String {
+    crate::connections::find::add_link(ADMIN_CONNECTIONS, found)
+}
+
+fn found_section(
+    ui: &Ui,
+    finding: &crate::connections::find::Finding,
+    any_machine: bool,
+) -> Markup {
+    use crate::web::pages::common::{ADMIN_FOUND_HIDE, ADMIN_FOUND_UNHIDE};
+    let hidden_form =
+        |action: &'static str, found: &crate::connections::find::Found, label: Text| {
+            html! {
+                form.inline-form method="post" action=(action) {
+                    (hidden_field("machine", &found.machine))
+                    (hidden_field("kind", &found.kind))
+                    (hidden_field("host_port", &found.host_port))
+                    button.button.button-secondary type="submit" {
+                        (ui.t(label))
+                        (screen_reader_context(ui, Text::ForName, &found.name))
+                    }
+                }
+            }
+        };
+    // What an image name proves first; what only a port hints at is folded.
+    let (sure, guesses): (Vec<_>, Vec<_>) = finding.apps.iter().partition(|found| found.sure);
+    let table = |apps: &[&crate::connections::find::Found]| {
+        html! {
+            (table_box("found-heading", html! {
+                table.slim {
+                    thead { tr {
+                        th scope="col" { (ui.t(Text::FoundColumnApp)) }
+                        th scope="col" { (ui.t(Text::FoundColumnMachine)) }
+                        th scope="col" { (ui.t(Text::FoundColumnAddress)) }
+                        th scope="col" { (ui.t(Text::ColumnActions)) }
+                    } }
+                    tbody {
+                        @for found in apps {
+                            tr {
+                                th scope="row" title=[found.image.as_deref()] {
+                                    @if !found.sure { (ui.t(Text::FoundMightBe)) (' ') }
+                                    (found.name)
+                                    span.visually-hidden { (' ') (ui.t(Text::FoundImage)) (' ') (found.image.as_deref().unwrap_or_default()) }
+                                    @if found.recognise_only {
+                                        (' ') small { (ui.t(Text::FoundRecogniseOnly)) }
+                                    }
+                                }
+                                td { (found.machine_name) }
+                                td.cell-wrap {
+                                    @if let Some(address) = &found.address {
+                                        code { (address) }
+                                    } @else {
+                                        (ui.t(Text::FoundNoAddress))
+                                    }
+                                    @if found.local_only {
+                                        br;
+                                        small.hint { (ui.t(Text::FoundLocalOnly)) }
+                                    }
+                                }
+                                td.users-actions {
+                                    @if found.recognise_only {
+                                    } @else if found.sure && !found.needs_key && found.address.is_some() {
+                                        form.inline-form method="post" action=(ADMIN_CONNECTIONS) {
+                                            (hidden_field("name", &found.name))
+                                            (hidden_field("kind", &found.kind))
+                                            (hidden_field("address", found.address.as_deref().unwrap_or_default()))
+                                            button.button.button-secondary type="submit" {
+                                                (ui.t(Text::FoundAddNow))
+                                                (screen_reader_context(ui, Text::ForName, &found.name))
+                                            }
+                                        }
+                                    } @else {
+                                        a.button.button-secondary href=(add_link(found)) {
+                                            (ui.t(Text::FoundAdd))
+                                            (screen_reader_context(ui, Text::ForName, &found.name))
+                                        }
+                                    }
+                                    (' ')
+                                    (hidden_form(ADMIN_FOUND_HIDE, found, Text::FoundHide))
+                                }
+                            }
+                        }
+                    }
+                }
+            }))
+        }
+    };
+    html! {
+        div.found-apps {
+            form.inline-form method="get" action=(ADMIN_CONNECTIONS) {
+                (hidden_field("tab", "found"))
+                button.button.button-secondary type="submit" { (ui.t(Text::FoundScan)) }
+                (' ')
+                span.hint {
+                    @if let Some(at) = finding.last_looked {
+                        (ui.t_with(Text::FoundLooked, &crate::web::pages::machines_shared::shown_time(Some(at))))
+                    } @else {
+                        (ui.t(Text::FoundNeverLooked))
+                    }
+                }
+            }
+            @if !any_machine {
+                p { (ui.t(Text::FoundNoMachines)) }
+            } @else if finding.apps.is_empty() {
+                p { (ui.t(Text::FoundNone)) }
+            }
+            @if !sure.is_empty() {
+                (table(&sure))
+            }
+            @if !guesses.is_empty() {
+                details.card {
+                    summary { (ui.t_with(Text::FoundGuesses, &guesses.len().to_string())) }
+                    (table(&guesses))
+                }
+            }
+            @if !finding.hidden.is_empty() {
+                details.found-hidden {
+                    summary { (ui.t(Text::FoundHiddenCount { count: i64::try_from(finding.hidden.len()).unwrap_or(0) })) }
+                    ul {
+                        @for found in &finding.hidden {
+                            li {
+                                (found.name) (' ') (ui.t_with(Text::FoundOn, &found.machine_name)) (' ')
+                                (hidden_form(ADMIN_FOUND_UNHIDE, found, Text::FoundShowHidden))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `POST /admin/connections/hide` and `/unhide`: only changes what is
+/// offered. A machine that doesn't exist changes nothing.
+async fn set_hidden(who: AdminSession, posted: Posted, hide: bool) -> Response {
+    let Posted { context, answers } = posted;
+    let (machine, kind, host_port) = (
+        answer(&answers, "machine").to_string(),
+        answer(&answers, "kind").to_string(),
+        answer(&answers, "host_port").to_string(),
+    );
+    let owner = crate::web::pages::common::is_owner(&context, who.account_id()).await;
+    if kind.len() > 60 || host_port.len() > 300 || machine.len() > 100 {
+        return redirect(ADMIN_CONNECTIONS);
+    }
+    let result = context
+        .state
+        .db
+        .call(move |db| {
+            // A Co-Admin can't change what is offered from the Admin's own machines.
+            if !owner && crate::machines::made_by_owner(db, &machine)? == Some(true) {
+                return Ok(());
+            }
+            crate::connections::find::set_hidden(db, &machine, &kind, &host_port, hide)?;
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(()) => redirect(ADMIN_CONNECTIONS_FOUND),
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+    }
+}
+
+pub async fn hide(who: AdminSession, posted: Posted) -> Response {
+    set_hidden(who, posted, true).await
+}
+
+pub async fn unhide(who: AdminSession, posted: Posted) -> Response {
+    set_hidden(who, posted, false).await
 }
 
 fn row(
@@ -209,13 +453,31 @@ fn row(
             }
             td { (ui.t(if connection.has_secret { Text::ConnectionKeySaved } else { Text::NoneShort })) }
             td { (connection.tiles) }
-            td {
-                p { a href=([ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()) {
+            td.users-actions {
+                a.button.button-secondary href=([ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()) {
                     (ui.t(Text::ConnectionEditLink))
-                    span.visually-hidden { (' ') (connection.name) }
-                } }
+                    (screen_reader_context(ui, Text::ForName, &connection.name))
+                }
+                (' ')
                 (button_with_value(ui, ADMIN_CONNECTIONS_CHECK, "id", &id, Text::ConnectionCheckButton, Some((Text::ForName, &connection.name))))
-                (button_with_value(ui, ADMIN_CONNECTIONS_REMOVE, "id", &id, Text::ConnectionRemoveButton, Some((Text::ForName, &connection.name))))
+                (' ')
+                details.users-menu name="users-menu" {
+                    summary title=(ui.t(Text::UsersMenuLabel)) {
+                        span aria-hidden="true" { (crate::web::pages::admin_users::MENU_DOTS) }
+                        span.visually-hidden { (ui.t(Text::UsersMenuLabel)) (screen_reader_context(ui, Text::ForName, &connection.name)) }
+                    }
+                    ul {
+                        li {
+                            form method="post" action=(ADMIN_CONNECTIONS_REMOVE) {
+                                (hidden_field("id", &id))
+                                button.users-delete type="submit" {
+                                    (ui.t(Text::ConnectionRemoveButton))
+                                    (screen_reader_context(ui, Text::ForName, &connection.name))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -239,7 +501,7 @@ fn form(
     // refused as an unknown kind.
     let chosen = shown.form.kind.as_str();
     html! {
-        form #connection-form method="post" action=(action) novalidate {
+        form method="post" action=(action) novalidate {
             @if let Some(id) = shown.id {
                 (hidden_field("id", &id.to_string()))
             }
@@ -297,7 +559,7 @@ fn form(
                 value: "",
                 problem: problem("secret"),
                 autocomplete: "off",
-                input: InputKind::Password,
+                input: InputKind::secret(editing.is_some_and(|c| c.has_secret)),
             }))
             (text_field(ui, &TextField {
                 name: "account_domain",
@@ -422,6 +684,7 @@ async fn answer_refusal(
             id,
             form,
             confirm: confirm.as_deref(),
+            waiting: false,
         },
     )
     .await
@@ -488,6 +751,7 @@ pub async fn edit(_who: crate::auth::TwoStepAdminSession, context: Context) -> R
             id: Some(found.id),
             form: &form,
             confirm: None,
+            waiting: false,
         },
     )
     .await
@@ -562,7 +826,7 @@ pub async fn remove(
             form method="post" action=(ADMIN_CONNECTIONS_REMOVE) {
                 (hidden_field("id", &id.to_string()))
                 (hidden_field("tiles_ok", "1"))
-                (submit_button(&ui, Text::ConnectionRemoveButton))
+                (crate::web::ui::danger_button(&ui, Text::ConnectionRemoveButton))
             }
             p { a href=(ADMIN_CONNECTIONS) { (ui.t(Text::CancelLink)) } }
         };
@@ -627,6 +891,7 @@ pub async fn check(_who: crate::auth::TwoStepAdminSession, posted: Posted) -> Re
             id: None,
             form: &empty,
             confirm: None,
+            waiting: false,
         },
     )
     .await

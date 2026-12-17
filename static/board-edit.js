@@ -1,39 +1,35 @@
-// Edit mode for boards (roadmap step 48, s64 part 64b). Loaded only on an
-// admin's board page opened with ?edit=1. It works the way Homarr's edit
-// mode does (docs/plans/reference/2026-11-21-homarr-2.14-dissection.md,
-// section 2): every change happens on a copy of the board in this page, and
-// the pencil sends the whole board at once to /admin/board/save, which
-// checks all of it again and saves it or refuses it whole.
+// Edit mode for boards (roadmap step 48; the new editor, 2026-12-11).
+// Loaded only on an admin's board page opened with ?edit=1. Every change
+// happens on a copy of the board in this page, and "Save board" sends the
+// whole board at once to /admin/board/save, which checks all of it again
+// and saves it or refuses it whole.
 //
-// The board stays as it is while editing (2026-11-26: "look and act
-// identical" to Homarr): no toolbar row, no help paragraph, no dashed
-// outlines. The pencil where "Edit on the board" was saves and stops
-// editing; "+" beside it adds items, tabs and containers and picks the
-// layout being arranged; "?" holds the how-to; each card has a short hint for
-// screen readers. A saved board comes back with a toast.
-//
+// - Every empty cell is a button: press one, or drag across several, and
+//   choose what goes there. The choices show as they would look on the board.
+// - A card's pencil opens its settings beside it; the card changes as they
+//   are typed. Cancel puts it back as it was.
 // - Drag a card to move it, drag one of its eight handles to resize it (a
 //   mouse after 4 px, a finger after a 200 ms hold). With the keyboard:
 //   Enter or Space picks the focused card up, arrows move it, Shift and
 //   arrows resize it, Enter puts it down, Escape puts it back.
 // - A card put down on exactly one other swaps places with it; otherwise
 //   what it covers is pushed down. Nothing moves up into a gap.
-// - The board's own tabs switch tabs in place while editing.
-// - Leaving with changes that aren't saved asks first, in the page's own
-//   dialog. Ctrl/Cmd+E saves, as the pencil does.
+// - Every change can be undone (Ctrl/Cmd+Z) and done again.
+// - Leaving with changes that aren't saved asks first. Ctrl/Cmd+E saves.
 //
 // Places are shown by setting each card's grid-area from the script (the
 // page's strict rules allow that; they don't allow style="" in the HTML).
-// Nothing here puts text into the page as HTML: names go in as text only.
+// Names and words go in as text only. The one exception is a card's inside
+// and its settings form: those are drawn by Bottleship, as on the page
+// itself, and parsed without running anything in them.
 "use strict";
 
 (function () {
   // Clocks tick here too, in the viewer's own zone unless the clock chose one,
   // as on the board itself (#288, #326): edit mode doesn't load dashboard.js.
-  const clocks = Array.from(document.querySelectorAll("[data-clock-zone]"));
   function tickClocks() {
     const now = new Date();
-    for (const clock of clocks) {
+    for (const clock of document.querySelectorAll("[data-clock-zone]")) {
       try {
         const format = clock.dataset.clockFormat || "HH:mm";
         const options = {
@@ -58,10 +54,8 @@
       }
     }
   }
-  if (clocks.length) {
-    tickClocks();
-    setInterval(tickClocks, 1000);
-  }
+  tickClocks();
+  setInterval(tickClocks, 1000);
 
   const board = document.getElementById("board");
   if (!board || !board.hasAttribute("data-editing")) return;
@@ -155,12 +149,18 @@
 
   // Gives `thing` a place in `parent` in every layout. Returns false (and
   // changes nothing) when a container is full in one of them.
-  function placeIn(thing, parent, w, h) {
+  // A kind's usual size is given for a Base of ten columns. A finer layout
+  // keeps the card's look by taking more cells; Mobile keeps its own.
+  function inCells(n, l) {
+    return l.columns > 10 ? Math.max(1, Math.round(n * l.columns / 10)) : n;
+  }
+  // `usual`: w and h are a kind's usual size, to be scaled for each layout.
+  function placeIn(thing, parent, w, h, usual = false) {
     const found = {};
     for (const l of layouts) {
       const { cols, rows } = area(parent, l);
       const taken = children(parent, l).filter((c) => c.thing !== thing).map((c) => c.p);
-      const place = firstFree(taken, cols, Math.min(w, cols), h, rows);
+      const place = firstFree(taken, cols, Math.min(usual ? inCells(w, l) : w, cols), usual ? inCells(h, l) : h, rows);
       if (!place) return false;
       found[key(l.id)] = Object.assign({ parent: parent }, place);
     }
@@ -231,7 +231,15 @@
 
   // ----- showing it ----------------------------------------------------------
 
-  const elementOf = (id, kind) => document.getElementById((kind === "item" ? "i" : "c") + id);
+  // Every card this page has had, also the ones taken off the board: Undo
+  // puts those back.
+  const els = new Map();
+  const elementOf = (id, kind) => {
+    const name = (kind === "item" ? "i" : "c") + id;
+    return els.get(name) || document.getElementById(name);
+  };
+  const panels = new Map();
+  for (const tabPanel of board.querySelectorAll(".board-tab-panel")) panels.set(tabPanel.dataset.tab, tabPanel);
   const gridOf = (section) => document.getElementById("g" + section);
 
   function draw() {
@@ -254,19 +262,106 @@
     // While arranging a narrower layout, the board is as narrow as it.
     const next = layouts[layouts.indexOf(layout) + 1];
     board.style.maxInlineSize = next ? (next.breakpoint - 1) + "px" : "";
+    drawCells();
   }
 
   function words_placed(p) {
     return words.placed.replace("{x}", p.x + 1).replace("{y}", p.y + 1).replace("{w}", p.w).replace("{h}", p.h);
   }
 
+  // ----- undo and redo -------------------------------------------------------
+
+  const past = [], future = [];
+  const written = () => JSON.stringify([Array.from(tabs), Array.from(containers), Array.from(items)]);
+  let now = written();
+  // Places given to items that had none: worth saving, not worth undoing.
+  let mustSave = false;
+
+  // Call after every change the person made: what was there before it can be
+  // brought back.
   function changed() {
-    dirty = true;
+    const next = written();
+    if (next !== now) {
+      past.push(now);
+      if (past.length > 200) past.shift();
+      future.length = 0;
+      now = next;
+    }
+    showChanged();
+  }
+  function showChanged() {
+    dirty = mustSave || past.length > 0;
     if (problemsBox) problemsBox.textContent = "";
-    // "Nothing here yet." goes once there is something here, and comes back
-    // if the last card is removed.
-    const empty = document.querySelector(".board-empty");
-    if (empty) empty.hidden = items.size + containers.size > 0;
+    if (undoButton) undoButton.disabled = past.length === 0;
+    if (redoButton) redoButton.disabled = future.length === 0;
+  }
+  function travel(from, to, text) {
+    closePanel(false);
+    if (!from.length || dragging || picked) return;
+    to.push(now);
+    now = from.pop();
+    bringBack();
+    showChanged();
+    say(text);
+  }
+  // The board as `now` has it: everything since is dropped.
+  function bringBack() {
+    const before = new Map();
+    for (const section of sections()) for (const [el, box] of rectsOf(section)) before.set(el, box);
+    const [oldTabs, oldContainers, oldItems] = JSON.parse(now);
+    for (const [into, list] of [[tabs, oldTabs], [containers, oldContainers], [items, oldItems]]) {
+      into.clear();
+      for (const [id, thing] of list) into.set(id, thing);
+    }
+    if (!tabs.has(currentTab)) currentTab = tabs.keys().next().value;
+    for (const [id, tabPanel] of panels) {
+      if (!tabs.has(id)) tabPanel.remove();
+      else if (!tabPanel.isConnected) board.append(tabPanel);
+    }
+    for (const [name, el] of els) {
+      if (!(name[0] === "i" ? items : containers).has(name.slice(1))) el.remove();
+    }
+    const put = (id, thing, kind) => {
+      const el = elementOf(id, kind);
+      const grid = gridOf(parentOf(thing));
+      if (el && grid && el.parentElement !== grid) grid.append(el);
+    };
+    // Containers can be inside one another, so the outer ones go in first.
+    for (let pass = 0; pass < 5; pass++) for (const [id, c] of containers) put(id, c, "container");
+    for (const [id, i] of items) {
+      put(id, i, "item");
+      const el = elementOf(id, "item");
+      if (el) wear(el, i.face);
+    }
+    showTab(currentTab);
+    for (const section of sections()) glide(section, before, null);
+  }
+  const sections = () => Array.from(tabs.keys()).concat(Array.from(containers.keys()));
+
+  // ----- what a card shows -----------------------------------------------------
+
+  // A card set up here shows what Bottleship drew for its settings. Each
+  // drawing has a number, kept with the item, so Undo can go back to it.
+  const faces = new Map();
+  const shownFace = new WeakMap();
+  const firstFace = new WeakMap();
+  const TOOLS = ".board-card-tools, .board-resize";
+  const inside = (el) => Array.from(el.childNodes).filter((n) => !(n instanceof Element && n.matches(TOOLS)));
+  const parsed = (html) => Array.from(new DOMParser().parseFromString(html, "text/html").body.childNodes)
+    .map((node) => document.importNode(node, true));
+  function newFace(card) {
+    faces.set(faces.size + 1, { html: card.face, look: card.look });
+    return faces.size;
+  }
+  function wear(el, face) {
+    if ((shownFace.get(el) || 0) === (face || 0)) return;
+    if (!firstFace.has(el)) firstFace.set(el, { nodes: inside(el), look: el.className });
+    for (const node of inside(el)) node.remove();
+    const to = face ? faces.get(face) : firstFace.get(el);
+    el.prepend.apply(el, face ? parsed(to.html) : to.nodes);
+    el.className = to.look;
+    shownFace.set(el, face || 0);
+    tickClocks();
   }
 
   // ----- building pieces of the page (text only, never HTML) ------------------
@@ -354,6 +449,7 @@
   }
 
   function cardTools(el, id, kind) {
+    els.set((kind === "item" ? "i" : "c") + id, el);
     if (el.querySelector(":scope > .board-card-tools")) return;
     el.setAttribute("tabindex", "0");
     el.setAttribute("aria-describedby", cardHint().id);
@@ -362,11 +458,16 @@
     const menu = make("details", { class: "board-card-tools board-card-menu" });
     const summary = make("summary", { "aria-label": words.menu, title: words.menu });
     summary.append(icon("ellipsis"));
-    const tools = make("div", { class: "board-card-menu-list" });
+    // A popover: over everything, so a small card can't cut it off.
+    const tools = make("div", { class: "board-card-menu-list", popover: "manual" });
     menu.append(summary, tools);
     // Only one menu open at a time; Escape closes it.
     menu.addEventListener("toggle", () => {
-      if (!menu.open) return;
+      if (!menu.open) {
+        if (tools.matches(":popover-open")) tools.hidePopover();
+        return;
+      }
+      tools.showPopover();
       for (const other of board.querySelectorAll(".board-card-menu[open]")) if (other !== menu) other.open = false;
       placeMenu(summary, tools);
     });
@@ -374,14 +475,11 @@
       if (event.key === "Escape" && menu.open) { event.stopPropagation(); menu.open = false; summary.focus(); }
     });
     const thing = kind === "item" ? items.get(id) : containers.get(id);
-    if (kind === "item" && !thing.isNew && board.dataset.itemUrl) {
-      // Its settings page; leaving asks first when there are unsaved changes.
-      const link = make("a", { href: board.dataset.itemUrl + "?id=" + encodeURIComponent(id) });
-      link.append(icon("settings"), make("span", {}, words.settings));
-      tools.append(link);
+    if (kind === "item") {
+      tools.append(iconButton("pencil", words.change, () => { menu.open = false; openSettings(id); }));
     }
     if (kind === "item" && kinds.has(thing.kind)) {
-      tools.append(iconButton("layout-grid", words.duplicate, () => duplicate(id)));
+      tools.append(iconButton("layout-grid", words.duplicate, () => { menu.open = false; duplicate(id); }));
     }
     const move = make("select", { "aria-label": words.move_to });
     move.addEventListener("focus", () => fillMoveTo(move, id, kind));
@@ -406,6 +504,28 @@
     );
     tools.append(iconButton("x", words.remove, () => remove(id, kind), { class: "board-card-remove" }));
     el.append(menu);
+    // The two most used, with no menu between (a mouse's: on touch screens
+    // the menu has both).
+    const quick = make("div", { class: "board-card-tools board-card-quick" });
+    const quickButton = (name, text, onClick, extra) => {
+      const b = button("", onClick, Object.assign({ "aria-label": text, title: text, tabindex: "-1" }, extra || {}));
+      b.append(icon(name));
+      quick.append(b);
+    };
+    if (kind === "item") quickButton("pencil", words.change, () => openSettings(id));
+    quickButton("x", words.remove, () => remove(id, kind), { class: "board-card-remove" });
+    el.append(quick);
+    el.addEventListener("contextmenu", (event) => {
+      if (event.target.closest(".board-cell") || dragging || pending || matchMedia("(pointer: coarse)").matches) return;
+      event.preventDefault();
+      event.stopPropagation();
+      menu.open = true;
+    });
+    el.addEventListener("dblclick", (event) => {
+      if (kind !== "item" || event.target.closest(TOOLS)) return;
+      event.stopPropagation();
+      openSettings(id);
+    });
     // Eight handles, as Homarr's: each moves its own edges (#116).
     for (const edge of Object.keys(EDGES)) {
       el.append(make("span", { class: "board-resize board-resize-" + edge, "data-resize": edge, "aria-hidden": "true" }));
@@ -413,6 +533,14 @@
     fillMoveTo(move, id, kind);
 
     el.addEventListener("pointerdown", (event) => pointerDown(event, id, kind));
+    // A finger has no pencil to hover for: a tap on the card opens its
+    // settings (holding it drags it).
+    el.addEventListener("click", (event) => {
+      if (kind !== "item" || lastTouch !== "touch" || dragged || event.target.closest(TOOLS)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      openSettings(id);
+    });
     el.addEventListener("keydown", (event) => keys(event, el, id, kind));
   }
 
@@ -437,6 +565,9 @@
   }
 
   let dragging = null;
+  let lastTouch = "";
+  let dragged = false;
+  document.addEventListener("pointerdown", (event) => { lastTouch = event.pointerType; dragged = false; }, true);
 
   function cellSize(parent) {
     const grid = gridOf(parent);
@@ -528,11 +659,14 @@
     if (pending && event.pointerId === pending.down.pointerId) stopWaiting();
   }
   // A finger that has picked a card up moves the card, not the page.
-  board.addEventListener("touchmove", (event) => { if (dragging) event.preventDefault(); }, { passive: false });
+  board.addEventListener("touchmove", (event) => {
+    if (dragging || (marking && marking.on)) event.preventDefault();
+  }, { passive: false });
 
   function begin(waiting, now) {
     const { id, kind, handle, down } = waiting;
     stopWaiting();
+    dragged = true;
     const thing = kind === "item" ? items.get(id) : containers.get(id);
     const p = placeOf(thing);
     const parent = parentOf(thing);
@@ -718,6 +852,11 @@
     const p = placeOf(thing);
     const parent = parentOf(thing);
     if (!p) return;
+    if (event.key === "Delete" && !picked) {
+      event.preventDefault();
+      remove(id, kind);
+      return;
+    }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (picked && picked.thing === thing) {
@@ -801,7 +940,7 @@
   // Links and buttons inside cards don't work in edit mode, except the
   // editor's own tools.
   board.addEventListener("click", (event) => {
-    if (event.target.closest(".board-card-tools")) return;
+    if (event.target.closest(".board-card-tools, .board-cell")) return;
     if (event.target.closest("a, button, summary")) event.preventDefault();
   });
 
@@ -825,21 +964,26 @@
     return li;
   }
 
-  function addItem(definition) {
+  // A new item of this kind in this spot (a section and, when the person
+  // chose one, a place in the layout being arranged). Null when it's full.
+  function addItem(definition, section, rect) {
     const id = newId();
     const item = { id, kind: definition.kind, title: "", options: {}, places: {}, isNew: true };
-    if (!placeIn(item, currentTab, definition.w, definition.h)) {
+    if (!placeIn(item, section, rect ? rect.w : definition.w, rect ? rect.h : definition.h, !rect)) {
       say(words.full);
-      return;
+      return null;
     }
+    if (rect) Object.assign(placeOf(item), { x: rect.x, y: rect.y, w: rect.w, h: rect.h });
     items.set(id, item);
+    if (!settle(section, item, null)) {
+      items.delete(id);
+      say(words.full);
+      return null;
+    }
     const card = newCard(id, definition.name);
-    gridOf(currentTab).append(card);
+    gridOf(section).append(card);
     cardTools(card, id, "item");
-    changed();
-    draw();
-    card.focus();
-    say(definition.name + ": " + words_placed(placeOf(item)));
+    return id;
   }
 
   function duplicate(id) {
@@ -852,14 +996,24 @@
       places: {}, isNew: true,
       // Who may see it goes along (a copy of a copy names the first one).
       copyOf: source.isNew ? source.copyOf : source.id,
+      // What an app or link card opens.
+      app: source.isNew ? source.app : undefined,
+      address: source.address || undefined,
+      face: source.face,
     };
     const parent = parentOf(source);
-    if (!placeIn(copy, parent, p ? p.w : definition.w, p ? p.h : definition.h)) {
+    if (!placeIn(copy, parent, p ? p.w : definition.w, p ? p.h : definition.h, !p)) {
       say(words.full);
       return;
     }
     items.set(copy.id, copy);
     const card = newCard(copy.id, source.title || definition.name);
+    const original = elementOf(id, "item");
+    if (original) {
+      card.replaceChildren(...inside(original).map((node) => node.cloneNode(true)));
+      card.className = original.className;
+      shownFace.set(card, source.face || 0);
+    }
     gridOf(parent).append(card);
     cardTools(card, copy.id, "item");
     changed();
@@ -887,7 +1041,6 @@
   }
 
   function remove(id, kind) {
-    if (!window.confirm(words.remove_ask)) return;
     const el = elementOf(id, kind);
     if (kind === "item") {
       items.delete(id);
@@ -906,6 +1059,7 @@
     if (el) el.remove();
     changed();
     draw();
+    say(words.removed);
   }
 
   // ----- the toolbar ----------------------------------------------------------
@@ -923,6 +1077,7 @@
   function showTab(tab) {
     currentTab = tab;
     for (const panel of board.querySelectorAll(".board-tab-panel")) panel.hidden = panel.dataset.tab !== tab;
+    draw();
     if (typeof fillTabs === "function" && tabs) fillTabs();
   }
 
@@ -939,6 +1094,7 @@
     list.style.transitionProperty = "none";
     list.style.position = "fixed";
     list.style.inset = "auto";
+    list.style.margin = "0";
     list.style.left = "0px";
     list.style.top = "0px";
     list.style.maxHeight = "";
@@ -1049,10 +1205,8 @@
       }, { title: words.remove_tab_ask });
       tools.append(removeButton);
     }
-    // Tools for one tab only show while there is more than one, but a
-    // single tab can still be renamed.
-    nav.hidden = false;
-    ul.hidden = tabs.size < 2;
+    // One tab needs neither its name nor its tools over the board.
+    nav.hidden = tabs.size < 2;
   }
 
   // A tab tool: its icon, its words as its name and tooltip.
@@ -1105,8 +1259,8 @@
       if (el && grid) grid.append(el);
     }
     tabs.delete(id);
-    const panel = board.querySelector('.board-tab-panel[data-tab="' + id + '"]');
-    if (panel) panel.remove();
+    const tabPanel = panels.get(id);
+    if (tabPanel) tabPanel.remove();
     addTabButton.disabled = tabs.size >= 5;
     changed();
     showTab(before);
@@ -1136,10 +1290,14 @@
     link.click();
   });
 
-  // "+": add an item, a tab or a container, and the layout being arranged.
+  // Undo, redo and Add widget, then a menu with the rest: a tab, a
+  // container, the layout being arranged and how it all works.
+  const undoButton = tabTool("undo-2", words.undo, () => travel(past, future, words.undone), { disabled: "" });
+  const redoButton = tabTool("redo-2", words.redo, () => travel(future, past, words.redone), { disabled: "" });
+  const addButton = iconButton("plus", words.add_widget, () => openPicker(null), { class: "button button-secondary", "data-add-widget": "" });
   const addMenu = make("details", { class: "board-add-menu" });
-  const addSummary = make("summary", { class: "icon-button", "aria-label": words.add_menu, title: words.add_menu });
-  addSummary.append(icon("plus"));
+  const addSummary = make("summary", { class: "icon-button", "aria-label": words.more, title: words.more });
+  addSummary.append(icon("ellipsis"));
   const addList = make("div", { class: "board-card-menu-list board-add-list" });
   addMenu.append(addSummary, addList);
   addMenu.addEventListener("toggle", () => { if (addMenu.open) placeMenu(addSummary, addList); });
@@ -1152,14 +1310,14 @@
     addMenu.open = false;
     if (refocus && inside) addSummary.focus();
   };
-  const addButton = iconButton("plus", words.add, () => { closeAdd(false); picker.showModal(); search.value = ""; filter(); search.focus(); });
   const addTabButton = iconButton("layout-dashboard", words.add_tab, () => { closeAdd(false); ask(words.add_tab, false, (name) => {
     if (tabs.size >= 5) return;
     const id = newId();
     tabs.set(id, { id, name });
-    const panel = make("div", { class: "board-tab-panel", "data-tab": id });
-    panel.append(make("ul", { class: "board-grid", id: "g" + id }));
-    board.append(panel);
+    const tabPanel = make("div", { class: "board-tab-panel", "data-tab": id });
+    tabPanel.append(make("ul", { class: "board-grid", id: "g" + id }));
+    board.append(tabPanel);
+    panels.set(id, tabPanel);
     showTab(id);
     addTabButton.disabled = tabs.size >= 5;
     changed();
@@ -1189,11 +1347,15 @@
     draw();
   });
   layoutLabel.append(layoutSelect);
-  const discardButton = iconButton("x", words.discard, () => { closeAdd(); leave(board.dataset.leaveUrl); }, { class: "board-card-remove" });
-  addList.append(addButton, addTabButton, addContainerButton);
+  const discardButton = button(words.discard, () => { closePanel(false); leave(board.dataset.leaveUrl); }, { class: "button button-secondary" });
+  // Homarr's "New integration": the connections page, asking first about
+  // unsaved changes.
+  const connectButton = iconButton("plug", words.new_connection, () => { closeAdd(false); leave(board.dataset.connectionsUrl); });
+  addList.append(addTabButton, addContainerButton);
+  if (board.dataset.connectionsUrl) addList.append(connectButton);
   if (layouts.length > 1) addList.append(layoutLabel);
-  addList.append(discardButton);
-  if (controls) controls.prepend(addMenu);
+  addList.append(make("p", { class: "board-edit-how" }, words.how_to));
+  if (controls) controls.prepend(undoButton, redoButton, addButton, addMenu, discardButton);
   fillTabs();
 
   // The pencil saves and stops editing.
@@ -1237,71 +1399,605 @@
     leave(link.href);
   });
 
-  // The picker: what can be added from the board itself.
-  const picker = make("dialog", { class: "board-dialog board-picker", "aria-label": words.choose });
-  const pickerForm = make("form", { method: "dialog" });
-  pickerForm.append(make("h2", {}, words.choose));
-  // A search field and groups, each kind with its icon (as Homarr's catalog).
-  const search = make("input", { type: "search", class: "board-picker-search", "aria-label": words.search, placeholder: words.search, autocomplete: "off" });
-  const looks = {
-    note: ["notebook-pen", "basics"], clock: ["clock", "basics"], bookmarks: ["bookmark", "basics"],
-    countdown: ["hourglass", "basics"], timer: ["timer", "basics"], iframe: ["app-window", "basics"],
-    weather: ["cloud-sun", "info"], airquality: ["wind", "info"], rss: ["rss", "info"], calendar: ["calendar", "info"],
-    mediaserver: ["tv", "media"], latest: ["film", "media"], mediamissing: ["search", "media"], requests: ["inbox", "media"],
-    downloads: ["download", "downloads"], indexers: ["list-ordered", "downloads"], dnshole: ["shield-check", "network"],
-  };
-  const groups = ["basics", "info", "media", "downloads", "network"];
-  const choices = [];
-  const lists = make("div", { class: "board-picker-groups" });
-  for (const group of groups.concat(["other"])) {
-    const section = make("section", { class: "board-picker-group" });
-    const heading = make("h3", {}, words["group_" + group] || "");
-    const list = make("ul", { class: "board-picker-list" });
-    for (const definition of kinds.values()) {
-      const [iconName, groupOf] = looks[definition.kind] || ["layout-grid", "other"];
-      if (groupOf !== group) continue;
-      const li = make("li");
-      const choose = button("", () => { picker.close("added"); addItem(definition); }, { class: "board-picker-choice" });
-      const words_ = make("span", { class: "board-picker-words" });
-      words_.append(make("strong", {}, definition.name), make("span", {}, definition.description));
-      choose.append(icon(iconName), words_);
-      li.append(choose);
-      list.append(li);
-      choices.push({ li, section, text: (definition.name + " " + definition.description).toLowerCase() });
+  // ----- empty cells -----------------------------------------------------------
+
+  // Every empty cell is a button. They are drawn under the cards, so one
+  // that is covered is only hidden, and comes back when the card moves on.
+  const cells = new Map();
+  let rowsShown = new Map();
+  function drawCells() {
+    for (const section of sections()) {
+      const grid = gridOf(section);
+      if (!grid) continue;
+      const { cols, rows } = area(section);
+      const taken = new Set();
+      let lowest = 0;
+      for (const c of children(section)) {
+        lowest = Math.max(lowest, c.p.y + c.p.h);
+        for (let y = c.p.y; y < c.p.y + c.p.h; y++) for (let x = c.p.x; x < c.p.x + c.p.w; x++) taken.add(x + "," + y);
+      }
+      let count = rows;
+      if (rows == null) {
+        // Down to the foot of the window, and always two rows to put things in.
+        const box = grid.getBoundingClientRect();
+        const pitch = box.width ? cellSize(section) : 0;
+        const fill = pitch ? Math.floor((window.innerHeight - box.top - window.scrollY - 24) / pitch) : 0;
+        count = Math.min(Math.max(lowest + 2, fill, 4), lowest + 24);
+        // The page doesn't shrink under a card that is being dragged.
+        if (dragging) count = Math.max(count, rowsShown.get(section) || 0);
+        rowsShown.set(section, count);
+      }
+      let mine = cells.get(section);
+      if (!mine) cells.set(section, mine = new Map());
+      for (const [at, li] of mine) {
+        const [x, y] = at.split(",").map(Number);
+        if (x >= cols || y >= count) { li.remove(); mine.delete(at); }
+      }
+      let first = true;
+      for (let y = 0; y < count; y++) {
+        for (let x = 0; x < cols; x++) {
+          const at = x + "," + y;
+          let li = mine.get(at);
+          if (!li) {
+            li = make("li", { class: "board-cell" });
+            const b = make("button", { type: "button", "aria-label": words.cell.replace("{x}", x + 1).replace("{y}", y + 1) });
+            b.append(icon("plus"));
+            li.append(b);
+            li.cell = { section, x, y };
+            li.style.gridArea = (y + 1) + " / " + (x + 1);
+            mine.set(at, li);
+          }
+          if (li.parentElement !== grid) grid.prepend(li);
+          li.hidden = taken.has(at);
+          // One stop for the Tab key; the arrows go on from there.
+          li.firstChild.tabIndex = !li.hidden && first ? 0 : -1;
+          if (!li.hidden) first = false;
+        }
+      }
     }
-    if (!list.children.length) continue;
-    if (group !== "other") section.append(heading);
-    section.append(list);
-    lists.append(section);
   }
-  const none = make("p", { class: "board-picker-none", hidden: "" }, words.no_match);
-  function filter() {
-    const wanted = search.value.trim().toLowerCase();
-    let shown = 0;
-    for (const c of choices) {
-      c.li.hidden = wanted !== "" && !c.text.includes(wanted);
-      if (!c.li.hidden) shown++;
+
+  // Pressing a cell, or dragging across several, marks a spot.
+  let marking = null;
+  let marked = false;
+  let spotEl = null;
+  function showSpot(section, rect) {
+    if (!spotEl) spotEl = make("li", { class: "board-spot", "aria-hidden": "true" });
+    spotEl.textContent = rect.w * rect.h > 1 ? rect.w + " × " + rect.h : "";
+    spotEl.style.gridArea = (rect.y + 1) + " / " + (rect.x + 1) + " / span " + rect.h + " / span " + rect.w;
+    const grid = gridOf(section);
+    if (grid && spotEl.parentElement !== grid) grid.append(spotEl);
+  }
+  function hideSpot() {
+    if (spotEl) spotEl.remove();
+  }
+  board.addEventListener("pointerdown", (event) => {
+    const li = event.target.closest(".board-cell");
+    if (!li || event.button !== 0 || dragging || pending || marking) return;
+    const { section, x, y } = li.cell;
+    marking = { section, x, y, rect: { x, y, w: 1, h: 1 }, id: event.pointerId, at: [event.clientX, event.clientY], on: event.pointerType !== "touch" };
+    marked = false;
+    if (!marking.on) {
+      marking.timer = setTimeout(() => {
+        if (!marking) return;
+        marking.on = true;
+        showSpot(section, marking.rect);
+      }, 200);
+    } else {
+      showSpot(section, marking.rect);
     }
-    for (const section of lists.children) section.hidden = !section.querySelector("li:not([hidden])");
-    none.hidden = shown > 0;
+    window.addEventListener("pointermove", mark);
+    window.addEventListener("pointerup", marksEnd);
+    window.addEventListener("pointercancel", marksEnd);
+  });
+  function mark(event) {
+    if (!marking || event.pointerId !== marking.id) return;
+    if (!marking.on) {
+      // Moving before the hold is up is a scroll.
+      if (Math.hypot(event.clientX - marking.at[0], event.clientY - marking.at[1]) > 8) stopMarking();
+      return;
+    }
+    const { section, x, y } = marking;
+    const grid = gridOf(section);
+    const pitch = cellSize(section);
+    if (!grid || !pitch) return;
+    const box = grid.getBoundingClientRect();
+    const { cols, rows } = area(section);
+    const across = rtl() ? box.right - event.clientX : event.clientX - box.left;
+    const toX = Math.max(0, Math.min(cols - 1, Math.floor(across / pitch)));
+    const toY = Math.max(0, Math.min((rows == null ? y + 24 : rows) - 1, Math.floor((event.clientY - box.top) / pitch)));
+    const rect = {
+      x: Math.min(x, toX), y: Math.min(y, toY),
+      w: Math.min(24, Math.abs(toX - x) + 1), h: Math.min(24, Math.abs(toY - y) + 1),
+    };
+    // Never over a card: the spot stays as it last fitted.
+    if (children(section).some((c) => overlaps(c.p, rect))) return;
+    marking.rect = rect;
+    showSpot(section, rect);
   }
-  search.addEventListener("input", filter);
-  // Enter picks the only match.
-  search.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
+  function stopMarking() {
+    if (marking) clearTimeout(marking.timer);
+    marking = null;
+    hideSpot();
+    window.removeEventListener("pointermove", mark);
+    window.removeEventListener("pointerup", marksEnd);
+    window.removeEventListener("pointercancel", marksEnd);
+  }
+  function marksEnd(event) {
+    if (!marking || event.pointerId !== marking.id) return;
+    const { section, rect, on } = marking;
+    stopMarking();
+    // A tap that didn't hold is an ordinary press (the click below).
+    if (event.type === "pointercancel" || !on) return;
+    marked = true;
+    setTimeout(() => { marked = false; }, 0);
+    openPicker({ section, rect, sized: rect.w * rect.h > 1 });
+  }
+  board.addEventListener("click", (event) => {
+    const li = event.target.closest(".board-cell");
+    if (!li || marked) return;
+    const { section, x, y } = li.cell;
+    openPicker({ section, rect: { x, y, w: 1, h: 1 }, sized: false });
+  });
+  board.addEventListener("keydown", (event) => {
+    const li = event.target.closest && event.target.closest(".board-cell");
+    const back = rtl() ? -1 : 1;
+    const step = { ArrowLeft: [-back, 0], ArrowRight: [back, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!li || !step) return;
     event.preventDefault();
-    const shown = choices.filter((c) => !c.li.hidden);
-    if (shown.length === 1) shown[0].li.querySelector("button").click();
+    const mine = cells.get(li.cell.section);
+    let { x, y } = li.cell;
+    for (;;) {
+      x += step[0];
+      y += step[1];
+      const next = mine.get(x + "," + y);
+      if (!next) return;
+      if (next.hidden) continue;
+      li.firstChild.tabIndex = -1;
+      next.firstChild.tabIndex = 0;
+      next.firstChild.focus();
+      return;
+    }
   });
-  const close = make("button", { type: "submit", value: "cancel", class: "button button-secondary board-picker-close" }, words.close);
-  pickerForm.append(search, lists, none, close);
-  picker.append(pickerForm);
-  // Closed without adding: focus goes back to the button that opened it.
-  picker.addEventListener("close", () => {
-    if (picker.returnValue !== "added") addSummary.focus();
-    picker.returnValue = "";
+
+  // Where a new card of this size goes: the spot that was dragged out; or
+  // around the cell that was pressed, as big as fits without moving anything;
+  // or, with no spot, the first free place.
+  function rectFor(definition, spot) {
+    const { cols, rows } = area(spot.section);
+    const w = Math.min(inCells(definition.w, layout), cols), h = rows == null ? inCells(definition.h, layout) : Math.min(inCells(definition.h, layout), rows);
+    const taken = children(spot.section).map((c) => c.p);
+    if (!spot.rect) return firstFree(taken, cols, w, h, rows);
+    if (spot.sized) return spot.rect;
+    const at = spot.rect;
+    const sizes = [];
+    for (let sw = 1; sw <= w; sw++) for (let sh = 1; sh <= h; sh++) sizes.push({ sw, sh });
+    sizes.sort((a, b) => b.sw * b.sh - a.sw * a.sh);
+    for (const { sw, sh } of sizes) {
+      for (let y = at.y; y > at.y - sh && y >= 0; y--) {
+        for (let x = at.x; x > at.x - sw && x >= 0; x--) {
+          const rect = { x, y, w: sw, h: sh };
+          if (x + sw > cols || (rows != null && y + sh > rows)) continue;
+          if (!taken.some((t) => overlaps(t, rect))) return rect;
+        }
+      }
+    }
+    return at;
+  }
+
+  // ----- the panel: choosing what to add, and a card's settings ----------------
+
+  // Asks Bottleship for a card and its settings form.
+  async function askCard(fields) {
+    let answer;
+    try {
+      answer = await fetch(board.dataset.cardUrl, {
+        method: "POST", credentials: "same-origin", redirect: "manual",
+        body: new URLSearchParams(Object.assign({ board: state.board }, fields)),
+      });
+      if (answer.status === 200 || answer.status === 422) return await answer.json();
+    } catch (e) {
+      // Said below.
+    }
+    return { problems: [words.not_loaded] };
+  }
+  const freshCards = new Map();
+  function freshCard(kind) {
+    // The app card's form lists the apps, and one may just have been added.
+    if (kind === "app") freshCards.delete(kind);
+    if (!freshCards.has(kind)) {
+      freshCards.set(kind, askCard({ kind }).then((card) => {
+        if (card.problems) freshCards.delete(kind);
+        return card;
+      }));
+    }
+    return freshCards.get(kind);
+  }
+
+  const looks = {
+    app: ["layout-grid", "basics", "violet"], link: ["external-link", "basics", "sky"],
+    note: ["notebook-pen", "basics", "amber"], clock: ["clock", "basics", "indigo"], bookmarks: ["bookmark", "basics", "pink"],
+    countdown: ["hourglass", "basics", "orange"], timer: ["timer", "basics", "red"], iframe: ["app-window", "basics", "teal"],
+    weather: ["cloud-sun", "info", "sky"], airquality: ["wind", "info", "green"], rss: ["rss", "info", "orange"], calendar: ["calendar", "info", "red"],
+    visitormap: ["globe", "network", "teal"], video: ["clapperboard", "basics", "pink"],
+    mediaserver: ["tv", "media", "violet"], latest: ["film", "media", "pink"], mediamissing: ["search", "media", "amber"], requests: ["inbox", "media", "indigo"],
+    downloads: ["download", "downloads", "green"], indexers: ["list-ordered", "downloads", "blue"], dnshole: ["shield-check", "network", "lime"],
+    appnews: ["layout-grid", "info", "indigo"],
+  };
+  const groups = ["basics", "info", "media", "downloads", "network", "other"];
+
+  // The one open panel: { el, spot, id, isNew, opener }.
+  let panel = null;
+  const sheet = () => window.innerWidth < 720;
+
+  function openPanel(title, anchor) {
+    const el = make("section", { class: "board-panel", role: "dialog", "aria-label": title });
+    const head = make("div", { class: "board-panel-head" });
+    head.append(make("h2", {}, title));
+    const shut = tabTool("x", words.close, () => closePanel(false));
+    head.append(shut);
+    el.append(head);
+    document.body.append(el);
+    panel = { el, anchor };
+    return el;
+  }
+  // Beside what it is about, or a sheet at the foot of a narrow screen.
+  function placePanel() {
+    if (!panel) return;
+    const { el, anchor } = panel;
+    el.classList.toggle("is-sheet", sheet());
+    document.body.classList.toggle("has-board-sheet", sheet());
+    el.style.left = el.style.top = "";
+    if (sheet()) {
+      if (anchor && anchor.isConnected) anchor.scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+      return;
+    }
+    const at = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : { left: window.innerWidth, right: window.innerWidth, top: 0 };
+    const width = el.offsetWidth, edge = 12;
+    let left = at.right + edge;
+    if (left + width > window.innerWidth - edge) left = at.left - edge - width;
+    if (left < edge) left = window.innerWidth - edge - width;
+    const top = Math.max(edge, Math.min(Math.max(72, at.top), window.innerHeight - edge - el.offsetHeight));
+    el.style.left = left + "px";
+    el.style.top = top + "px";
+  }
+  window.addEventListener("resize", () => { placePanel(); drawCells(); });
+
+  // Closing keeps what was set up, or puts the board back as it was before.
+  function closePanel(keep) {
+    if (!panel) return;
+    const closing = panel;
+    const { el, id, isNew, spot } = closing;
+    panel = null;
+    clearTimeout(closing.timer);
+    el.remove();
+    hideGhost();
+    hideSpot();
+    document.body.classList.remove("has-board-sheet");
+    if (id) {
+      const card = elementOf(id, "item");
+      const item = items.get(id);
+      if (card) card.classList.remove("board-setting-up");
+      if (keep && item && !(isNew && (item.kind === "app" ? !item.app : item.kind === "link" && !item.address))) {
+        changed();
+        if (card) card.focus();
+        return;
+      }
+      bringBack();
+      if (!isNew && card) { card.focus(); return; }
+    }
+    const cell = spot && spot.rect && cells.get(spot.section) && cells.get(spot.section).get(spot.rect.x + "," + spot.rect.y);
+    if (cell && !cell.hidden) cell.firstChild.focus({ preventScroll: true });
+    else if (el.contains(document.activeElement) || document.activeElement === document.body) addButton.focus({ preventScroll: true });
+  }
+  // A press on the board finishes the card being set up (or says what is
+  // wrong with it) and does nothing else; scrolling past it doesn't.
+  document.addEventListener("pointerdown", (event) => {
+    if (!panel || !(event.target instanceof Node) || panel.el.contains(event.target)) return;
+    if (!panel.id) closePanel(false);
+    else if (board.contains(event.target)) event.stopPropagation();
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!panel || !panel.id || !(event.target instanceof Node) || !board.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (panel.finish) panel.finish();
+    else closePanel(false);
+  }, true);
+  // Before anything else opens: false when the open card isn't right yet.
+  async function panelDone() {
+    if (panel && panel.finish) return panel.finish();
+    closePanel(false);
+    return true;
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !panel || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePanel(false);
+  }, true);
+
+  // What a choice would look like, in its spot.
+  let ghost = null;
+  function hideGhost() {
+    if (ghost) ghost.remove();
+    ghost = null;
+  }
+  function showGhost(definition, spot, card) {
+    hideGhost();
+    const rect = rectFor(definition, spot);
+    const grid = gridOf(spot.section);
+    if (!rect || !grid) return;
+    ghost = make("li", { class: card.look + " board-ghost", "aria-hidden": "true" });
+    ghost.inert = true;
+    ghost.append.apply(ghost, parsed(card.face));
+    ghost.style.gridArea = (rect.y + 1) + " / " + (rect.x + 1) + " / span " + rect.h + " / span " + rect.w;
+    grid.append(ghost);
+    tickClocks();
+    if (!spot.rect) ghost.scrollIntoView({ block: "nearest" });
+  }
+
+  async function openPicker(at) {
+    if (!(await panelDone())) return;
+    const spot = at || { section: currentTab, rect: null, sized: false };
+    const el = openPanel(at ? words.add_here : words.add_any, null);
+    panel.spot = spot;
+    if (spot.rect) {
+      showSpot(spot.section, spot.rect);
+      panel.anchor = spotEl;
+    }
+    const search = make("input", { type: "search", class: "text-input board-panel-search", "aria-label": words.search, placeholder: words.search, autocomplete: "off" });
+    const lists = make("div", { class: "board-panel-list" });
+    const choices = [];
+    // A filter by service: the kinds that can show it. Only when some can.
+    const services = new Map();
+    for (const k of kinds.values()) for (const s of k.services || []) services.set(s.key, s.name);
+    const service = make("select", { class: "board-panel-service", "aria-label": words.service });
+    service.append(make("option", { value: "" }, words.any_service));
+    for (const [key, name] of [...services].sort((a, b) => a[1].localeCompare(b[1]))) service.append(make("option", { value: key }, name));
+    let wanted = null;
+    const preview = (definition) => {
+      wanted = definition;
+      freshCard(definition.kind).then((card) => {
+        if (wanted === definition && panel && panel.el === el && !card.problems) showGhost(definition, spot, card);
+      });
+    };
+    for (const group of groups) {
+      const section = make("section");
+      const list = make("ul");
+      for (const definition of kinds.values()) {
+        const [iconName, groupOf, hue] = looks[definition.kind] || ["layout-grid", "other", "blue"];
+        if (groupOf !== group) continue;
+        const li = make("li");
+        const choose = button("", () => choice(definition), { class: "board-choice", "data-kind": definition.kind });
+        const square = make("span", { class: "board-choice-icon tint-" + hue, "aria-hidden": "true" });
+        square.append(icon(iconName));
+        const text = make("span", { class: "board-choice-words" });
+        text.append(make("strong", {}, definition.name), make("span", {}, definition.description));
+        if (definition.needs) text.append(make("span", { class: "board-choice-needs" }, words.needs_connection));
+        choose.append(square, text);
+        choose.addEventListener("pointerenter", (event) => { if (event.pointerType === "mouse") preview(definition); });
+        choose.addEventListener("focus", () => preview(definition));
+        li.append(choose);
+        list.append(li);
+        choices.push({ li, definition, text: (definition.name + " " + definition.description).toLowerCase(),
+          services: (definition.services || []).map((s) => s.key) });
+      }
+      if (!list.children.length) continue;
+      if (words["group_" + group]) section.append(make("h3", {}, words["group_" + group]));
+      section.append(list);
+      lists.append(section);
+    }
+    const none = make("p", { class: "board-panel-none", hidden: "" }, words.no_match);
+    const shown = () => choices.filter((c) => !c.li.hidden);
+    const refilter = () => {
+      const typed = search.value.trim().toLowerCase();
+      for (const c of choices) c.li.hidden = !c.text.includes(typed) || (service.value && !c.services.includes(service.value));
+      for (const section of lists.children) section.hidden = !section.querySelector("li:not([hidden])");
+      none.hidden = shown().length > 0;
+      if (typed && shown().length) preview(shown()[0].definition);
+      else { wanted = null; hideGhost(); }
+    };
+    search.addEventListener("input", refilter);
+    service.addEventListener("change", refilter);
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target === search) {
+        event.preventDefault();
+        if (search.value.trim() && shown().length) choice(shown()[0].definition);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const stops = [search].concat(shown().map((c) => c.li.firstChild));
+        const next = stops.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
+        if (stops[next]) stops[next].focus();
+      }
+    });
+    async function choice(definition) {
+      wanted = null;
+      const card = await freshCard(definition.kind);
+      if (!panel || panel.el !== el) return;
+      if (card.problems) {
+        none.textContent = card.problems.join(" ");
+        none.hidden = false;
+        return;
+      }
+      const rect = rectFor(definition, spot);
+      // The panel goes before the board changes, so nothing is put back.
+      closePanel(false);
+      const id = addItem(definition, spot.section, rect);
+      if (!id) return;
+      const item = items.get(id);
+      Object.assign(item, { title: card.title, options: JSON.parse(JSON.stringify(card.options)), address: card.address || undefined, app: card.app || undefined, face: newFace(card) });
+      wear(elementOf(id, "item"), item.face);
+      draw();
+      openSettings(id, card, spot);
+    }
+    el.append(search, services.size ? service : "", lists, none);
+    placePanel();
+    // Not on a phone, where it would open the keyboard over the choices.
+    if (!matchMedia("(pointer: coarse)").matches) search.focus({ preventScroll: true });
+    else el.querySelector("button").focus({ preventScroll: true });
+  }
+
+  // A card's settings, beside it. `card` and `spot` for one just added.
+  async function openSettings(id, card, spot) {
+    if (!(await panelDone())) return;
+    const item = items.get(id);
+    const cardEl = elementOf(id, "item");
+    if (!item || !cardEl) return;
+    const isNew = !!card;
+    const definition = kinds.get(item.kind);
+    const el = openPanel(definition ? definition.name : words.settings, cardEl);
+    Object.assign(panel, { id, isNew, spot });
+    cardEl.classList.add("board-setting-up");
+    const which = { kind: item.kind };
+    // A copy is like what it is a copy of until it is saved.
+    if (!item.isNew) which.id = id;
+    else if (item.copyOf) which.id = item.copyOf;
+    if (!card) {
+      placePanel();
+      card = await askCard(Object.assign({
+        title: item.title || "", address: item.address || "", app: item.app || "", options: JSON.stringify(item.options || {}),
+      }, which));
+      if (!panel || panel.el !== el) return;
+    }
+    const problems = make("div", { class: "board-panel-problems", role: "alert" });
+    const complain = (list) => {
+      problems.textContent = "";
+      for (const text of list || []) problems.append(make("p", {}, text));
+    };
+    if (card.problems) {
+      el.append(problems);
+      complain(card.problems);
+      placePanel();
+      return;
+    }
+    const form = make("form", { class: "board-panel-form", novalidate: "" });
+    const fields = make("div", { class: "board-panel-fields" });
+    fields.append.apply(fields, parsed(card.form));
+    // Its size, without dragging.
+    const size = make("div", { class: "board-panel-size" });
+    const steppers = [];
+    for (const [label, side, dx, dy, less, more] of [[words.width, "w", 1, 0, words.narrower, words.wider], [words.height, "h", 0, 1, words.shorter, words.taller]]) {
+      const group = make("div", { role: "group", "aria-label": label });
+      const value = make("output", {});
+      const step = (name, text, by) => tabTool(name, text, () => {
+        resize(dx * by, dy * by);
+        for (const tell of steppers) tell();
+      });
+      steppers.push(() => { const p = placeOf(items.get(id)); if (p) value.textContent = p[side]; });
+      group.append(make("span", {}, label), step("minus", less, -1), value, step("plus", more, 1));
+      size.append(group);
+    }
+    for (const tell of steppers) tell();
+    function resize(dx, dy) {
+      const thing = items.get(id);
+      const p = placeOf(thing);
+      const parent = parentOf(thing);
+      const { cols, rows } = area(parent);
+      const from = Object.assign({}, p);
+      p.w = Math.max(1, Math.min(cols - p.x, p.w + dx, 24));
+      p.h = Math.max(1, Math.min(rows == null ? 24 : rows - p.y, p.h + dy, 24));
+      const before = rectsOf(parent);
+      if (!settle(parent, thing, from)) { Object.assign(p, from); complain([words.full]); }
+      draw();
+      glide(parent, before, cardEl);
+    }
+    const row = make("p", { class: "board-dialog-actions" });
+    row.append(
+      make("button", { type: "submit", class: "button" }, isNew ? words.add_widget : words.finished),
+      button(words.back, () => closePanel(false), { class: "button button-secondary" }),
+    );
+    if (!isNew) {
+      row.append(button(words.remove, () => { closePanel(false); remove(id, "item"); }, { class: "button button-danger board-panel-remove" }));
+      // What the card's menu has, for a finger, which has no menu.
+      const rest = make("div", { class: "board-panel-rest" });
+      if (definition) rest.append(button(words.duplicate, async () => { if (await panelDone()) duplicate(id); }, { class: "button button-secondary" }));
+      if (sections().length > 1) {
+        const move = make("select", { class: "board-edit-select", "aria-label": words.move_to });
+        fillMoveTo(move, id, "item");
+        move.addEventListener("change", async () => { const to = move.value; if (await panelDone()) moveTo(id, "item", to); });
+        rest.append(move);
+      }
+      size.append(rest);
+    }
+    form.append(fields, size, problems, row);
+    el.append(form);
+    const mine = panel;
+    let asked = 0;
+    // The card as the form has it now. False when something isn't right.
+    async function refresh(done) {
+      if (mine.finishing) return false;
+      clearTimeout(mine.timer);
+      mine.timer = 0;
+      const turn = ++asked;
+      const sent = new URLSearchParams(new FormData(form));
+      for (const [name, value] of Object.entries(which)) sent.set(name, value);
+      sent.set("board", state.board);
+      sent.set("typed", "1");
+      if (done) sent.set("add", "1");
+      let got;
+      try {
+        const answer = await fetch(board.dataset.cardUrl, { method: "POST", credentials: "same-origin", redirect: "manual", body: sent });
+        got = answer.status === 200 || answer.status === 422 ? await answer.json() : { problems: [words.not_loaded] };
+      } catch (e) {
+        got = { problems: [words.not_loaded] };
+      }
+      if (turn !== asked) return false;
+      if (panel !== mine) return false;
+      complain(got.problems);
+      if (got.problems) { placePanel(); return false; }
+      fill(got);
+      cardEl.classList.add("board-setting-up");
+      return true;
+    }
+    function fill(got) {
+      const thing = items.get(id);
+      Object.assign(thing, { title: got.title, options: got.options, edited: true });
+      // While a new address isn't one yet, the old one stays.
+      if (thing.kind === "link" && got.address) thing.address = got.address;
+      if (thing.isNew && thing.kind === "app" && !thing.copyOf) thing.app = got.app || undefined;
+      thing.face = newFace(got);
+      wear(cardEl, thing.face);
+    }
+    // Once at a time: pressed twice, it must not add a new app twice.
+    mine.finish = () => {
+      if (!mine.finishing) {
+        mine.finishing = refresh(true).then((fine) => {
+          mine.finishing = null;
+          if (fine) closePanel(true);
+          return fine;
+        });
+      }
+      return mine.finishing;
+    };
+    const typed = () => {
+      const app = form.elements.card_app;
+      const more = form.querySelector("[data-new-app]");
+      if (app && more) more.hidden = app.value !== "new";
+      clearTimeout(mine.timer);
+      mine.timer = setTimeout(() => { mine.timer = 0; refresh(false); }, 250);
+    };
+    fields.addEventListener("input", typed);
+    fields.addEventListener("change", typed);
+    form.addEventListener("submit", (event) => { event.preventDefault(); mine.finish(); });
+    placePanel();
+    cardEl.scrollIntoView({ block: sheet() ? "start" : "nearest" });
+    const firstField = form.querySelector("input:not([type=hidden]), select, textarea, button");
+    if (firstField && !matchMedia("(pointer: coarse)").matches) firstField.focus({ preventScroll: true });
+    else el.querySelector("button").focus({ preventScroll: true });
+  }
+
+  // Ctrl/Cmd+Z undoes, with Shift (or Ctrl+Y) does again; not while typing.
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector("dialog[open]")) return;
+    const pressed = event.key.toLowerCase();
+    if (pressed !== "z" && !(pressed === "y" && !event.shiftKey)) return;
+    const at = event.target;
+    if (at && at.closest && at.closest("input, textarea, select, [contenteditable]")) return;
+    event.preventDefault();
+    if (pressed === "y" || event.shiftKey) travel(future, past, words.redone);
+    else travel(past, future, words.undone);
   });
-  document.body.append(picker);
 
   // ----- saving ---------------------------------------------------------------
 
@@ -1314,6 +2010,8 @@
   }
 
   async function save(next) {
+    // A card still being set up is finished first, or says what is wrong.
+    if (!(await panelDone())) return;
     const body = {
       board: state.board,
       changes: state.changes,
@@ -1322,8 +2020,10 @@
         id: ref(c.id), name: c.name, options: c.options, places: placesOut(c),
       })),
       items: Array.from(items.values()).map((i) => (i.isNew
-        ? { id: i.id, kind: i.kind, title: i.title, options: i.options, copy_of: i.copyOf, places: placesOut(i) }
-        : { id: ref(i.id), places: placesOut(i) })),
+        ? { id: i.id, kind: i.kind, title: i.title, options: i.options, copy_of: i.copyOf, app: i.app, address: i.kind === "link" ? i.address : undefined, places: placesOut(i) }
+        : i.edited
+          ? { id: ref(i.id), kind: i.kind, title: i.title, options: i.options, address: i.kind === "link" ? i.address : undefined, places: placesOut(i) }
+          : { id: ref(i.id), places: placesOut(i) })),
     };
     const form = new FormData();
     form.append("board", new Blob([JSON.stringify(body)], { type: "application/json" }), "board.json");
@@ -1406,8 +2106,10 @@
   for (const item of items.values()) {
     if (Object.keys(item.places).length === 0) {
       const definition = kinds.get(item.kind);
-      if (placeIn(item, currentTab, definition ? definition.w : 2, definition ? definition.h : 1)) changed();
+      if (placeIn(item, currentTab, definition ? definition.w : 2, definition ? definition.h : 1, true)) mustSave = true;
     }
   }
+  now = written();
+  showChanged();
   draw();
 })();

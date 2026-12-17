@@ -32,6 +32,7 @@ use crate::auth::{
     AdminSession, AuthError, Event, GroupId, Rank, SESSION_MAX_SECONDS, Session,
     record_admin_change,
 };
+use crate::order::Step;
 
 /// A stored ticket: the login it came from, where it goes, the mark of the
 /// browser it was made for (see `crate::web::bind`), when it runs out, when
@@ -226,12 +227,6 @@ pub struct MenuEntry {
     pub address: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Up,
-    Down,
-}
-
 /// What a ticket is swapped for at the site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pass {
@@ -423,13 +418,13 @@ impl Sites {
         .await
     }
 
-    /// Moves a site one place up or down the menu. At either end nothing
+    /// Moves a site up, down or to a place in the list. At either end nothing
     /// changes. Returns false if the site is gone.
     pub async fn move_in_menu(
         &self,
         who: &AdminSession,
         site: SiteId,
-        direction: Direction,
+        step: Step,
         from: IpAddr,
         now: i64,
     ) -> Result<bool, AuthError> {
@@ -447,15 +442,10 @@ impl Sites {
             let Some(index) = order.iter().position(|(id, _)| *id == site.get()) else {
                 return Ok(false);
             };
-            let other = match direction {
-                Direction::Up => index.checked_sub(1),
-                Direction::Down => index.checked_add(1).filter(|next| *next < order.len()),
-            };
-            let Some(other) = other else {
-                return Ok(true);
-            };
             let mut ids: Vec<i64> = order.iter().map(|(id, _)| *id).collect();
-            ids.swap(index, other);
+            if !step.apply(&mut ids, index) {
+                return Ok(true);
+            }
             // Renumber the whole menu, so positions never tie.
             for (position, id) in ids.iter().enumerate() {
                 db.prepare("UPDATE sites SET position = ?1 WHERE id = ?2")?
@@ -465,9 +455,11 @@ impl Sites {
                 .get(index)
                 .map(|(_, address)| address.as_str())
                 .unwrap_or("");
-            let moved = match direction {
-                Direction::Up => "moved up",
-                Direction::Down => "moved down",
+            let moved = match step {
+                Step::Up => "moved up",
+                Step::Down => "moved down",
+                Step::To(place) if place < index => "moved up",
+                Step::To(_) => "moved down",
             };
             record_admin_change(
                 db,
@@ -707,7 +699,7 @@ pub fn safe_return_path(path: &str) -> String {
 pub(crate) fn new_token() -> Result<String, AuthError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| AuthError::Random)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(crate::auth::hex(&bytes))
 }
 
 pub(crate) fn fingerprint(token: &str) -> Vec<u8> {

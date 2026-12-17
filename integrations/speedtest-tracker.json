@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "key": "speedtest-tracker",
+  "name": "Speedtest Tracker",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "health": {
+    "path": "/api/healthcheck"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/results/latest",
+      "lines": [
+        {
+          "main": [
+            "down"
+          ],
+          "detail": [
+            "down_label",
+            "ping"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "up"
+          ],
+          "detail": [
+            "up_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "down": "{data.download_bits_humanized}",
+    "down_label": "Download",
+    "ping": "ping {data.ping|round} ms",
+    "up": "{data.upload_bits_humanized}",
+    "up_label": "Upload"
+  },
+  "actions": []
+}

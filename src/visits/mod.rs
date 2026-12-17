@@ -25,6 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::tz::TimeZone;
@@ -35,9 +36,20 @@ use crate::db::Db;
 
 pub mod country;
 pub mod details;
+pub mod funnels;
+pub mod series;
+pub mod unique;
+
+use unique::{DayCount, Unique};
 
 /// The most fingerprints kept in memory for one day.
 pub const MAX_VISITORS: usize = 200_000;
+/// The most new visitors one address (an IPv6 one counts as its /64) can add
+/// in a day. Another browser name is another fingerprint, so one address could
+/// otherwise fill the day's [`MAX_VISITORS`] alone and leave the real
+/// visitors uncounted. Not low: behind a tunnel or proxy whose real visitor
+/// addresses aren't switched on, everybody comes from one address.
+pub const MAX_NEW_PER_ADDRESS: u32 = 2_000;
 /// The most different pages counted for one day.
 pub const MAX_PAGES: usize = 10_000;
 /// How long daily totals are kept, in months.
@@ -181,6 +193,12 @@ pub enum Who<'a> {
     Stranger { address: IpAddr, agent: &'a str },
 }
 
+/// A short name for a browser and system, such as "Firefox on Linux", for a
+/// sign-in's device. Never the whole `User-Agent`.
+pub fn device_name(agent: &str) -> String {
+    format!("{} on {}", details::browser(agent), details::system(agent))
+}
+
 /// Whether a `User-Agent` names a robot.
 pub fn is_robot(agent: &str) -> bool {
     let agent = agent.to_ascii_lowercase();
@@ -229,6 +247,9 @@ struct State {
     pages: Vec<Page>,
     index: HashMap<(String, String), usize>,
     seen: HashSet<(usize, [u8; 16])>,
+    /// How many new visitors each address added today (see
+    /// [`MAX_NEW_PER_ADDRESS`]). Never written anywhere.
+    new_per_address: HashMap<String, u32>,
     /// More visitors came than fit: new ones are no longer counted.
     capped: bool,
     /// Totals of earlier days that are not yet in the database.
@@ -240,6 +261,11 @@ struct State {
     /// How many values each place's breakdown holds today.
     detail_values: HashMap<(String, Facet), usize>,
     pending_details: Vec<DetailRow>,
+    /// Today's unique visitor estimate (task 7): a key and a small counter,
+    /// never written anywhere. Only the closed day's number is.
+    unique: Unique,
+    /// Closed days' numbers not yet in the database.
+    pending_unique: Vec<DayCount>,
 }
 
 impl State {
@@ -251,12 +277,17 @@ impl State {
             pages: Vec::new(),
             index: HashMap::new(),
             seen: HashSet::new(),
+            new_per_address: HashMap::new(),
             capped: false,
             pending: Vec::new(),
             place_seen: HashSet::new(),
             details: HashMap::new(),
             detail_values: HashMap::new(),
             pending_details: Vec::new(),
+            // The first day after a start is partial: part of it wasn't
+            // counted.
+            unique: Unique::new(String::new(), true),
+            pending_unique: Vec::new(),
         }
     }
 
@@ -270,12 +301,19 @@ impl State {
         self.pending.extend(unsaved);
         let unsaved = self.take_unsaved_details();
         self.pending_details.extend(unsaved);
+        // A day with nobody counted keeps no row (the page shows a dash).
+        if let Some(closed) = self.unique.roll(&today)
+            && closed.visitors > 0
+        {
+            self.pending_unique.push(closed);
+        }
         self.place_seen.clear();
         self.details.clear();
         self.detail_values.clear();
         self.pages.clear();
         self.index.clear();
         self.seen.clear();
+        self.new_per_address.clear();
         self.capped = false;
         self.salt = fresh_salt(&self.salt);
         self.day = today;
@@ -402,13 +440,48 @@ impl State {
         short
     }
 
+    /// Whether this visitor is new today and comes from an address that has
+    /// already added [`MAX_NEW_PER_ADDRESS`] of them. A new one under the limit
+    /// is counted against its address. People signed in are never limited.
+    fn over_address_limit(&mut self, who: Who<'_>, fingerprint: [u8; 16]) -> bool {
+        let Who::Stranger { address, .. } = who else {
+            return false;
+        };
+        let known = self
+            .index
+            .get(&(TOTAL.to_string(), TOTAL.to_string()))
+            .is_some_and(|total| self.seen.contains(&(*total, fingerprint)));
+        if known {
+            return false;
+        }
+        // Once the day is full nobody new is counted: no need to remember more
+        // addresses.
+        if self.capped {
+            return true;
+        }
+        let added = self
+            .new_per_address
+            .entry(crate::auth::counted_address(address))
+            .or_insert(0);
+        if *added >= MAX_NEW_PER_ADDRESS {
+            return true;
+        }
+        *added += 1;
+        false
+    }
+
     /// Counts one visit to `page` and to the day's total. With `once`, only
     /// a visitor's first visit to the page counts at all.
     fn record(&mut self, place: &str, path: &str, who: Who<'_>, once: bool, facts: Option<&Facts>) {
         let fingerprint = self.fingerprint(who);
         let signed_in = matches!(who, Who::Account(_));
         let path = tidy_path(path);
-        if let Some(facts) = facts {
+        // A new visitor today from an address that has added its share already
+        // is counted as a view only, never as a new visitor.
+        let over_address = self.over_address_limit(who, fingerprint);
+        if let Some(facts) = facts
+            && !over_address
+        {
             self.break_down(place, &path, fingerprint, facts);
         }
         let page = self.page(place, &path);
@@ -419,7 +492,13 @@ impl State {
         first_total = !first_total;
         // Room for the new fingerprints, or none are counted as new.
         let needed = usize::from(first_here) + usize::from(first_total);
-        if needed > 0 && self.seen.len() + needed > MAX_VISITORS {
+        if over_address {
+            first_here = false;
+            first_total = false;
+            if once {
+                return;
+            }
+        } else if needed > 0 && self.seen.len() + needed > MAX_VISITORS {
             self.capped = true;
             first_here = false;
             first_total = false;
@@ -463,10 +542,7 @@ fn fresh_salt(old: &str) -> String {
         let mut hash = Sha256::new();
         hash.update(b"bottleship-salt\0");
         hash.update(old.as_bytes());
-        hash.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        crate::auth::hex(&hash.finalize())
     })
 }
 
@@ -498,6 +574,12 @@ pub struct Visits {
     state: Arc<Mutex<State>>,
     /// The country list (#460), read once.
     countries: Arc<country::Countries>,
+    /// Whether anything is counted at all: the "Visit counts" switch
+    /// (privacy decision 1). Off until [`Self::set_on`] says otherwise.
+    on: Arc<AtomicBool>,
+    /// Accounts that said Yes to being counted (privacy decision 3). A
+    /// signed-in member who is not in the set is not counted at all.
+    counted: Arc<Mutex<HashSet<i64>>>,
 }
 
 impl Default for Visits {
@@ -511,6 +593,53 @@ impl Visits {
         Self {
             state: Arc::new(Mutex::new(State::new(TimeZone::UTC))),
             countries: Arc::new(country::Countries::none()),
+            on: Arc::new(AtomicBool::new(false)),
+            counted: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    /// Turns all counting on or off (the "Visit counts" switch). A change
+    /// makes today's unique visitor number partial: part of the day wasn't
+    /// counted.
+    pub fn set_on(&self, on: bool) {
+        if self.on.swap(on, Ordering::Relaxed) != on {
+            self.lock().unique.mark_partial();
+        }
+    }
+
+    /// Whether anything is counted: page views, visitors, counted links and
+    /// funnels all follow this one switch.
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    /// Records a member's answer: only accounts that said Yes are counted.
+    pub fn set_counted(&self, account: i64, yes: bool) {
+        let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        if yes {
+            counted.insert(account);
+        } else {
+            counted.remove(&account);
+        }
+    }
+
+    /// Loads the accounts that said Yes (at start).
+    pub fn load_counted(&self, accounts: Vec<i64>) {
+        let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        *counted = accounts.into_iter().collect();
+    }
+
+    fn counts(&self, who: Who<'_>) -> bool {
+        if !self.is_on() {
+            return false;
+        }
+        match who {
+            Who::Account(id) => self
+                .counted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&id),
+            Who::Stranger { .. } => true,
         }
     }
 
@@ -519,6 +648,11 @@ impl Visits {
     pub fn with_countries(mut self, path: &std::path::Path) -> Self {
         self.countries = Arc::new(country::Countries::open(path));
         self
+    }
+
+    /// The two-letter country of an address, if the list knows it.
+    pub fn country_of(&self, address: IpAddr) -> Option<String> {
+        self.countries.of(address)
     }
 
     /// Whether visitors' countries can be told.
@@ -533,6 +667,11 @@ impl Visits {
     /// The time zone days change in (the site's, a setting).
     pub fn use_zone(&self, zone: TimeZone) {
         self.lock().zone = zone;
+    }
+
+    /// Today's name in Bottleship's time zone (for the counted links).
+    pub fn today(&self, now: i64) -> String {
+        day_name(now, &self.lock().zone)
     }
 
     /// Counts a view of a page. Callers count only a successful `GET`.
@@ -579,6 +718,9 @@ impl Visits {
         once: bool,
         facts: Option<&Facts>,
     ) {
+        if !self.counts(who) {
+            return;
+        }
         if let Who::Stranger { agent, .. } = who
             && is_robot(agent)
         {
@@ -586,7 +728,16 @@ impl Visits {
         }
         let mut state = self.lock();
         state.roll_over(now);
+        match who {
+            Who::Account(id) => state.unique.add_member(id),
+            Who::Stranger { address, agent } => state.unique.add(address, agent),
+        }
         state.record(place, path, who, once, facts);
+    }
+
+    /// Today's unique visitor estimate so far (saved at midnight).
+    pub fn unique_today(&self) -> u64 {
+        self.lock().unique.estimate()
     }
 
     /// Whether today's fingerprints filled up, so new visitors aren't counted.
@@ -604,11 +755,13 @@ impl Visits {
             rows.extend(state.take_unsaved());
             let mut details = std::mem::take(&mut state.pending_details);
             details.extend(state.take_unsaved_details());
-            (rows, details, oldest_kept(now, &state.zone))
+            let unique = std::mem::take(&mut state.pending_unique);
+            (rows, details, unique, oldest_kept(now, &state.zone))
         };
-        let (rows, details, cutoff) = (rows.0, rows.1, rows.2);
+        let (rows, details, unique, cutoff) = rows;
         let kept = rows.clone();
         let kept_details = details.clone();
+        let kept_unique = unique.clone();
         let written = db
             .call(move |connection| {
                 let transaction = connection.transaction()?;
@@ -649,11 +802,19 @@ impl Visits {
                         ))?;
                     }
                 }
+                save_unique(&transaction, &unique)?;
                 transaction
                     .prepare("DELETE FROM visits_daily WHERE day < ?1")?
                     .execute([&cutoff])?;
                 transaction
+                    .prepare("DELETE FROM visits_unique WHERE day < ?1")?
+                    .execute([&cutoff])?;
+                transaction
                     .prepare("DELETE FROM visits_details WHERE day < ?1")?
+                    .execute([&cutoff])?;
+                // Counted links' daily numbers go with them (job 7).
+                transaction
+                    .prepare("DELETE FROM visit_link_days WHERE day < ?1")?
                     .execute([&cutoff])?;
                 transaction.commit()
             })
@@ -663,10 +824,33 @@ impl Visits {
             let mut state = self.lock();
             state.pending.extend(kept);
             state.pending_details.extend(kept_details);
+            state.pending_unique.extend(kept_unique);
             drop(state);
             return Err(AuthError::Db(error));
         }
         Ok(())
+    }
+
+    /// On a clean shutdown: saves today's unique visitor number so far,
+    /// marked partial (after the other counts). At midnight the larger of it
+    /// and the restarted day's number is kept, still partial: these numbers
+    /// can't be added, so the larger is the honest lower bound.
+    pub async fn close_day_early(&self, db: &Db, now: i64) -> Result<(), AuthError> {
+        self.flush(db, now).await?;
+        let early = {
+            let state = self.lock();
+            (!state.unique.day().is_empty()).then(|| state.unique.close_early())
+        };
+        let Some(early) = early.filter(|early| early.visitors > 0) else {
+            return Ok(());
+        };
+        db.call(move |connection| {
+            let transaction = connection.transaction()?;
+            save_unique(&transaction, std::slice::from_ref(&early))?;
+            transaction.commit()
+        })
+        .await
+        .map_err(AuthError::Db)
     }
 
     /// What the Visitors page shows: the last 30 days, and the top 20 pages
@@ -677,7 +861,10 @@ impl Visits {
         let today = day_name(now, &zone);
         let first_day = day_name(now - 29 * 86_400, &zone);
         let first_top = day_name(now - (range_days - 1) * 86_400, &zone);
-        let (days, top) = db
+        // Unique visitors cover the range shown, and at least 30 days.
+        let unique_days = range_days.max(30);
+        let first_unique = day_name(now - (unique_days - 1) * 86_400, &zone);
+        let (days, top, unique) = db
             .read(move |connection| {
                 let mut by_day: HashMap<String, Totals> = HashMap::new();
                 for found in connection
@@ -718,7 +905,20 @@ impl Visits {
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok((by_day, top))
+                let unique = connection
+                    .prepare(
+                        "SELECT day, visitors, partial FROM visits_unique
+                         WHERE day >= ?1 AND day < ?2",
+                    )?
+                    .query_map((&first_unique, &today), |row| {
+                        Ok(DayCount {
+                            day: row.get(0)?,
+                            visitors: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+                            partial: row.get::<_, i64>(2)? != 0,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok((by_day, top, unique))
             })
             .await
             .map_err(AuthError::Db)?;
@@ -730,16 +930,63 @@ impl Visits {
                 DayTotals { day: name, totals }
             })
             .collect();
+        // Today's number is saved at midnight, so today has none yet.
+        let unique = (0..unique_days)
+            .map(|back| {
+                let name = day_name(now - back * 86_400, &zone);
+                let found = (back > 0)
+                    .then(|| unique.iter().find(|count| count.day == name).cloned())
+                    .flatten();
+                (name, found)
+            })
+            .collect();
         Ok(Report {
             days,
             top,
+            unique,
             full: self.is_full(),
         })
     }
 }
 
+impl Visits {
+    /// Every country counted in the last `range_days`, visitors each (a
+    /// visitor on two days counts twice), most first. The same totals the
+    /// Visitors page keeps; nothing new is counted for the Map.
+    pub async fn countries(
+        &self,
+        db: &Db,
+        now: i64,
+        range_days: i64,
+        place: Option<String>,
+    ) -> Result<Vec<(String, i64)>, AuthError> {
+        self.flush(db, now).await?;
+        let zone = self.lock().zone.clone();
+        let today = day_name(now, &zone);
+        let first = day_name(now - (range_days - 1) * 86_400, &zone);
+        db.read(move |connection| {
+            connection
+                .prepare(
+                    "SELECT value, SUM(visitors) AS v FROM visits_details
+                     WHERE facet = 'country' AND day >= ?1 AND day <= ?2
+                       AND (?3 IS NULL OR place = ?3)
+                     GROUP BY value ORDER BY v DESC, value",
+                )?
+                .query_map((&first, &today, place.as_deref()), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(AuthError::Db)
+    }
+}
+
 /// How many values each breakdown shows.
 pub const BREAKDOWN_TOP: usize = 10;
+
+/// How many the full list of one breakdown (its details) shows.
+pub const BREAKDOWN_DETAILS: usize = 100;
 
 /// Where visitors came from and what with, over a range (#460): visitors
 /// per value, summed over the days (a visitor on two days counts twice, as
@@ -760,6 +1007,7 @@ impl Visits {
         now: i64,
         range_days: i64,
         place: Option<String>,
+        limit: usize,
     ) -> Result<Breakdown, AuthError> {
         self.flush(db, now).await?;
         let zone = self.lock().zone.clone();
@@ -769,7 +1017,7 @@ impl Visits {
             let places = connection
                 .prepare(
                     "SELECT DISTINCT place FROM visits_details
-                     WHERE day >= ?1 AND day <= ?2 ORDER BY place",
+                     WHERE day >= ?1 AND day <= ?2 AND place != '*' ORDER BY place",
                 )?
                 .query_map((&first, &today), |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -783,13 +1031,7 @@ impl Visits {
                 )?;
                 let top = statement
                     .query_map(
-                        (
-                            facet.key(),
-                            &first,
-                            &today,
-                            place.as_deref(),
-                            BREAKDOWN_TOP as i64,
-                        ),
+                        (facet.key(), &first, &today, place.as_deref(), limit as i64),
                         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
                     )?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -802,6 +1044,25 @@ impl Visits {
         .await
         .map_err(AuthError::Db)
     }
+}
+
+/// Adds closed days' unique visitor numbers: on a day already saved, the
+/// larger number is kept, and the day is partial if either was.
+fn save_unique(transaction: &rusqlite::Transaction<'_>, days: &[DayCount]) -> rusqlite::Result<()> {
+    let mut add = transaction.prepare(
+        "INSERT INTO visits_unique (day, visitors, partial) VALUES (?1, ?2, ?3)
+         ON CONFLICT (day) DO UPDATE SET
+             visitors = max(visitors, excluded.visitors),
+             partial = max(partial, excluded.partial)",
+    )?;
+    for day in days {
+        add.execute((
+            &day.day,
+            i64::try_from(day.visitors).unwrap_or(i64::MAX),
+            i64::from(day.partial),
+        ))?;
+    }
+    Ok(())
 }
 
 /// Writes the counts into the database once a minute, and keeps the day
@@ -826,6 +1087,11 @@ pub async fn keep_counting(visits: Visits, db: Db, auth: crate::auth::Auth) {
 /// The Visitors page's address for the top pages of the last `days` days.
 pub fn range_link(days: i64) -> String {
     format!("/admin/visits?days={days}")
+}
+
+/// The Map page's address for the last `days` days.
+pub fn map_link(days: i64) -> String {
+    format!("/admin/map?days={days}")
 }
 
 /// The first day still kept: 13 months before today.
@@ -866,6 +1132,10 @@ pub struct Report {
     /// The last 30 days, today first.
     pub days: Vec<DayTotals>,
     pub top: Vec<TopPage>,
+    /// Unique visitors, one estimate a day, today first (the last 30 days, or
+    /// the range shown if longer). Today is `None`: saved at midnight. A past
+    /// day with `None` had nobody counted.
+    pub unique: Vec<(String, Option<DayCount>)>,
     /// Today's visitor memory filled up, so new visitors aren't counted.
     pub full: bool,
 }
@@ -884,6 +1154,14 @@ mod tests {
         }
     }
 
+    /// Counting on, and every member the tests use has said Yes.
+    fn counting() -> Visits {
+        let visits = Visits::new();
+        visits.set_on(true);
+        visits.load_counted(vec![1, 3, 7, 8]);
+        visits
+    }
+
     fn rows(visits: &Visits) -> Vec<Row> {
         let mut state = visits.lock();
         let mut rows = state.take_unsaved();
@@ -899,7 +1177,7 @@ mod tests {
 
     #[test]
     fn two_views_from_one_browser_are_two_views_and_one_visitor() {
-        let visits = Visits::new();
+        let visits = counting();
         let me = stranger("192.168.1.20", "Firefox");
         visits.view(NOON, "bottleship", "/", me);
         visits.view(NOON + 5, "bottleship", "/", me);
@@ -912,7 +1190,7 @@ mod tests {
 
     #[test]
     fn another_browser_on_the_same_address_is_another_visitor() {
-        let visits = Visits::new();
+        let visits = counting();
         visits.view(NOON, "bottleship", "/", stranger("192.168.1.20", "Firefox"));
         visits.view(NOON, "bottleship", "/", stranger("192.168.1.20", "Chrome"));
         let rows = rows(&visits);
@@ -921,7 +1199,7 @@ mod tests {
 
     #[test]
     fn one_account_is_one_signed_in_visitor_at_any_address() {
-        let visits = Visits::new();
+        let visits = counting();
         visits.view(NOON, "bottleship", "/", Who::Account(7));
         visits.view(NOON, "bottleship", "/", Who::Account(7));
         visits.view(NOON, "bottleship", "/", Who::Account(8));
@@ -932,7 +1210,7 @@ mod tests {
 
     #[test]
     fn a_visitor_counts_once_a_day_in_the_total_across_pages() {
-        let visits = Visits::new();
+        let visits = counting();
         let me = stranger("192.168.104.5", "Firefox");
         visits.view(NOON, "bottleship", "/", me);
         visits.view(NOON, "bottleship", "/sites", me);
@@ -945,7 +1223,7 @@ mod tests {
 
     #[test]
     fn robots_are_not_counted() {
-        let visits = Visits::new();
+        let visits = counting();
         for agent in [
             "Googlebot/2.1",
             "AhrefsBot",
@@ -960,7 +1238,7 @@ mod tests {
 
     #[test]
     fn an_app_entry_counts_once_a_day_for_each_visitor() {
-        let visits = Visits::new();
+        let visits = counting();
         let me = stranger("192.168.104.5", "Firefox");
         for _ in 0..50 {
             visits.entry(NOON, "app:tv.example.com", "/", me);
@@ -973,7 +1251,7 @@ mod tests {
 
     #[test]
     fn after_the_salt_changes_the_same_person_counts_again() {
-        let visits = Visits::new();
+        let visits = counting();
         let me = stranger("192.168.104.5", "Firefox");
         visits.view(NOON, "bottleship", "/", me);
         let first = visits.lock().fingerprint(me);
@@ -999,7 +1277,7 @@ mod tests {
 
     #[test]
     fn pages_past_the_limit_are_counted_together() {
-        let visits = Visits::new();
+        let visits = counting();
         for n in 0..(MAX_PAGES + 50) {
             visits.view(NOON, "bottleship", &format!("/p/{n}"), Who::Account(1));
         }
@@ -1011,8 +1289,41 @@ mod tests {
     }
 
     #[test]
+    fn one_address_can_add_only_so_many_new_visitors_a_day() {
+        let visits = counting();
+        // The same address with a different browser name each time.
+        let agent = |n: u32| -> &'static str { Box::leak(format!("Agent {n}").into_boxed_str()) };
+        let limit = MAX_NEW_PER_ADDRESS;
+        for n in 0..limit + 30 {
+            visits.view(NOON, "bottleship", "/", stranger("192.168.104.5", agent(n)));
+        }
+        // Another address still counts, and so does a member.
+        visits.view(
+            NOON,
+            "bottleship",
+            "/",
+            stranger("192.168.104.6", "Firefox"),
+        );
+        visits.view(NOON, "bottleship", "/", Who::Account(1));
+        // A visitor already counted comes again: nothing new, and not limited.
+        visits.view(NOON, "bottleship", "/", stranger("192.168.104.5", agent(0)));
+        let state = visits.lock();
+        let total = &state.pages[state.index[&(TOTAL.to_string(), TOTAL.to_string())]];
+        // Every view counts; the new visitors are the limit, one more address and a member.
+        assert_eq!(total.views, i64::from(limit) + 30 + 3);
+        assert_eq!(
+            total.others + total.signed_in,
+            i64::from(limit) + 2,
+            "{} others, {} signed in",
+            total.others,
+            total.signed_in
+        );
+        assert!(!state.capped, "this is no day-wide limit");
+    }
+
+    #[test]
     fn past_the_fingerprint_limit_views_count_but_new_visitors_do_not() {
-        let visits = Visits::new();
+        let visits = counting();
         {
             let mut state = visits.lock();
             state.roll_over(NOON);
@@ -1072,5 +1383,317 @@ mod tests {
         let late = NOON + 11 * 3600 + 1800;
         assert_eq!(day_name(late, &TimeZone::UTC), "2026-11-11");
         assert_eq!(day_name(late, &berlin), "2026-11-12");
+    }
+
+    #[test]
+    fn views_are_not_counted_while_off() {
+        let visits = Visits::new();
+        assert!(!visits.is_on());
+        let me = stranger("192.0.2.20", "Firefox");
+        for _ in 0..3 {
+            visits.view(NOON, "bottleship", "/", me);
+        }
+        visits.entry(NOON, "app:tv.example.com", "/", me);
+        assert!(rows(&visits).is_empty());
+    }
+
+    #[test]
+    fn views_are_counted_once_on() {
+        let visits = Visits::new();
+        visits.set_on(true);
+        let me = stranger("192.0.2.20", "Firefox");
+        visits.view(NOON, "bottleship", "/", me);
+        assert_eq!(row(&rows(&visits), "bottleship", "/").views, 1);
+        visits.set_on(false);
+        visits.view(NOON, "bottleship", "/", me);
+        assert!(rows(&visits).is_empty());
+    }
+
+    #[test]
+    fn no_thanks_stops_counting_that_member() {
+        let visits = counting();
+        visits.view(NOON, "bottleship", "/", Who::Account(7));
+        let before = rows(&visits);
+        assert_eq!(row(&before, "*", "*").views, 1);
+        visits.set_counted(7, false);
+        for _ in 0..3 {
+            visits.view(NOON, "bottleship", "/", Who::Account(7));
+        }
+        assert!(rows(&visits).is_empty());
+    }
+
+    #[test]
+    fn a_member_who_has_not_answered_is_not_counted() {
+        let visits = counting();
+        visits.view(NOON, "bottleship", "/", Who::Account(99));
+        visits.entry(NOON, "app:tv.example.com", "/", Who::Account(99));
+        assert!(rows(&visits).is_empty());
+        visits.set_counted(99, true);
+        visits.view(NOON, "bottleship", "/", Who::Account(99));
+        assert_eq!(row(&rows(&visits), "*", "*").views, 1);
+    }
+
+    #[test]
+    fn a_visitor_without_an_account_is_still_counted() {
+        let visits = counting();
+        visits.load_counted(Vec::new());
+        visits.view(NOON, "bottleship", "/", stranger("192.0.2.30", "Firefox"));
+        assert_eq!(row(&rows(&visits), "*", "*").views, 1);
+    }
+
+    const DAY: i64 = 86_400;
+
+    async fn database() -> (tempfile::TempDir, Db) {
+        let folder = tempfile::tempdir().unwrap();
+        let config = crate::config::Config::with_data_dir(folder.path().to_path_buf());
+        let db = crate::db::open(&config).await.unwrap();
+        (folder, db)
+    }
+
+    async fn unique_rows(db: &Db) -> Vec<(String, i64, i64)> {
+        db.read(|db| {
+            db.prepare("SELECT day, visitors, partial FROM visits_unique ORDER BY day")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .unwrap()
+    }
+
+    fn six_strangers(visits: &Visits, now: i64) {
+        for n in 1..=6 {
+            let who = Who::Stranger {
+                address: format!("192.0.2.{n}").parse().unwrap(),
+                agent: "Firefox/140",
+            };
+            visits.view(now, "bottleship", "/", who);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_number_is_written_at_midnight_and_not_before() {
+        let (_folder, db) = database().await;
+        let visits = counting();
+        visits.flush(&db, NOON).await.unwrap();
+        six_strangers(&visits, NOON);
+        visits.view(NOON, "bottleship", "/", Who::Account(7));
+        assert_eq!(visits.unique_today(), 7);
+        visits.flush(&db, NOON + 60).await.unwrap();
+        assert!(unique_rows(&db).await.is_empty(), "not before midnight");
+        visits.flush(&db, NOON + DAY).await.unwrap();
+        // Counting started at noon: the first day after a start is partial.
+        assert_eq!(
+            unique_rows(&db).await,
+            vec![("2026-11-11".to_string(), 7, 1)]
+        );
+        // The next whole day is not partial.
+        six_strangers(&visits, NOON + DAY);
+        visits.flush(&db, NOON + 2 * DAY).await.unwrap();
+        assert_eq!(unique_rows(&db).await[1], ("2026-11-12".to_string(), 6, 0));
+        // The page's report: today has no number yet, past days do.
+        let report = visits.report(&db, NOON + 2 * DAY, 7).await.unwrap();
+        assert_eq!(report.unique.len(), 30);
+        assert_eq!(report.unique[0], ("2026-11-13".to_string(), None));
+        assert_eq!(report.unique[1].1.as_ref().unwrap().visitors, 6);
+        assert!(report.unique[2].1.as_ref().unwrap().partial);
+        assert_eq!(report.unique[3], ("2026-11-10".to_string(), None));
+    }
+
+    #[tokio::test]
+    async fn a_clean_shutdown_saves_a_partial_day_and_midnight_keeps_the_larger() {
+        let (_folder, db) = database().await;
+        let first_run = counting();
+        six_strangers(&first_run, NOON);
+        first_run.close_day_early(&db, NOON).await.unwrap();
+        assert_eq!(
+            unique_rows(&db).await,
+            vec![("2026-11-11".to_string(), 6, 1)]
+        );
+        // After the restart, fewer came: the larger number stays.
+        let second_run = counting();
+        second_run.view(NOON + 600, "bottleship", "/", Who::Account(7));
+        second_run.flush(&db, NOON + DAY).await.unwrap();
+        assert_eq!(
+            unique_rows(&db).await,
+            vec![("2026-11-11".to_string(), 6, 1)]
+        );
+        // A third run on another day with more: the larger again, partial.
+        let third_run = counting();
+        third_run.view(NOON + DAY, "bottleship", "/", Who::Account(7));
+        third_run.close_day_early(&db, NOON + DAY).await.unwrap();
+        let fourth_run = counting();
+        six_strangers(&fourth_run, NOON + DAY + 60);
+        fourth_run.view(NOON + DAY + 60, "bottleship", "/", Who::Account(8));
+        fourth_run.flush(&db, NOON + 2 * DAY).await.unwrap();
+        assert_eq!(unique_rows(&db).await[1], ("2026-11-12".to_string(), 7, 1));
+    }
+
+    #[tokio::test]
+    async fn unique_days_go_after_13_months() {
+        let (_folder, db) = database().await;
+        db.call(|db| {
+            db.execute(
+                "INSERT INTO visits_unique (day, visitors, partial)
+                 VALUES ('2025-10-10', 40, 0), ('2025-10-11', 41, 0)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+        counting().flush(&db, NOON).await.unwrap();
+        assert_eq!(
+            unique_rows(&db).await,
+            vec![("2025-10-11".to_string(), 41, 0)]
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_counted_while_visits_are_off() {
+        let (_folder, db) = database().await;
+        let visits = Visits::new();
+        visits.load_counted(vec![7]);
+        six_strangers(&visits, NOON);
+        visits.view(NOON, "bottleship", "/", Who::Account(7));
+        assert_eq!(visits.unique_today(), 0);
+        visits.flush(&db, NOON + DAY).await.unwrap();
+        visits.close_day_early(&db, NOON + DAY).await.unwrap();
+        assert!(unique_rows(&db).await.is_empty());
+    }
+
+    #[test]
+    fn members_who_did_not_say_yes_and_robots_add_nothing_to_unique_visitors() {
+        let visits = counting();
+        visits.view(NOON, "bottleship", "/", Who::Account(99));
+        visits.view(
+            NOON,
+            "bottleship",
+            "/",
+            stranger("192.0.2.9", "Googlebot/2.1"),
+        );
+        assert_eq!(visits.unique_today(), 0);
+        visits.view(NOON, "bottleship", "/", Who::Account(7));
+        assert_eq!(visits.unique_today(), 1);
+    }
+
+    #[test]
+    fn turning_the_switch_during_a_day_makes_it_partial() {
+        let visits = counting();
+        // Make the day whole, as if counting had run since midnight.
+        visits.lock().unique = Unique::new(visits.today(NOON), false);
+        // Saying "on" again changes nothing.
+        visits.set_on(true);
+        let whole = visits.lock().unique.roll("2026-11-12");
+        assert!(!whole.unwrap().partial);
+        visits.set_on(false);
+        visits.set_on(true);
+        let closed = visits.lock().unique.roll("2026-11-13");
+        assert!(closed.unwrap().partial);
+    }
+
+    /// Review focus 1: after a day of visits, nothing in the database or the
+    /// data folder holds a visitor's address, a code or the day's key.
+    #[tokio::test]
+    async fn no_table_file_or_log_holds_an_address_code_or_key() {
+        let (folder, db) = database().await;
+        let visits = counting();
+        visits.flush(&db, NOON).await.unwrap();
+        let addresses: Vec<String> = (1..=50).map(|n| format!("198.51.100.{n}")).collect();
+        let agent = |n: usize| format!("TraceBrowser/{n}.0");
+        for (n, address) in addresses.iter().enumerate() {
+            let agent = agent(n);
+            let who = Who::Stranger {
+                address: address.parse().unwrap(),
+                agent: &agent,
+            };
+            visits.view(NOON, "bottleship", "/", who);
+        }
+        let (key, codes) = {
+            let state = visits.lock();
+            let codes: Vec<[u8; 16]> = addresses
+                .iter()
+                .enumerate()
+                .map(|(n, address)| {
+                    state
+                        .unique
+                        .code_for_test(address.parse().unwrap(), &agent(n))
+                })
+                .collect();
+            (state.unique.key_for_test(), codes)
+        };
+        // Past midnight, then a clean shutdown the next day.
+        visits.flush(&db, NOON + DAY).await.unwrap();
+        visits.view(NOON + DAY, "bottleship", "/", Who::Account(7));
+        visits.close_day_early(&db, NOON + DAY).await.unwrap();
+        let saved = unique_rows(&db).await;
+        assert_eq!(saved[0].1, 50, "{saved:?}");
+
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        let mut needles: Vec<Vec<u8>> = vec![key.to_vec(), hex(&key).into_bytes()];
+        for code in &codes {
+            needles.push(code.to_vec());
+            needles.push(hex(code).into_bytes());
+        }
+        for address in &addresses {
+            needles.push(address.clone().into_bytes());
+        }
+        // Every row of every table, as text and bytes.
+        let tables = db
+            .read(|db| {
+                let names = db
+                    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let mut everything = Vec::new();
+                for name in names {
+                    let mut statement = db.prepare(&format!("SELECT * FROM \"{name}\""))?;
+                    let columns = statement.column_count();
+                    let mut rows = statement.query([])?;
+                    while let Some(row) = rows.next()? {
+                        for column in 0..columns {
+                            match row.get_ref(column)? {
+                                rusqlite::types::ValueRef::Text(bytes)
+                                | rusqlite::types::ValueRef::Blob(bytes) => {
+                                    everything.push(bytes.to_vec());
+                                }
+                                other => everything.push(format!("{other:?}").into_bytes()),
+                            }
+                        }
+                    }
+                }
+                Ok(everything)
+            })
+            .await
+            .unwrap();
+        let contains = |haystack: &[u8], needle: &[u8]| {
+            haystack
+                .windows(needle.len())
+                .any(|window| window == needle)
+        };
+        for value in &tables {
+            for needle in &needles {
+                assert!(!contains(value, needle), "a table holds {needle:?}");
+            }
+        }
+        // Every file in the data folder, as bytes (the database, its
+        // journal, anything beside it).
+        let mut files = vec![folder.path().to_path_buf()];
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                for entry in std::fs::read_dir(&path).unwrap() {
+                    files.push(entry.unwrap().path());
+                }
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                for needle in &needles {
+                    assert!(!contains(&bytes, needle), "{path:?} holds {needle:?}");
+                }
+            }
+        }
+        // The only log line this code writes (random numbers failing) holds
+        // none of them either; the counter's debug output names the day only.
+        let shown = format!("{:?}", visits.lock().unique);
+        for needle in &needles {
+            assert!(!contains(shown.as_bytes(), needle));
+        }
     }
 }

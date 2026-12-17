@@ -160,12 +160,6 @@ pub enum SaveOutcome {
     Gone,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Up,
-    Down,
-}
-
 /// A picture on a page, as the editing page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PictureInfo {
@@ -707,12 +701,12 @@ impl Pages {
         .await
     }
 
-    /// Moves a page one place up or down the list. Returns false if gone.
+    /// Moves a page up, down or to a place in the list. Returns false if gone.
     pub async fn move_page(
         &self,
         _who: &AdminSession,
         id: PageId,
-        direction: Direction,
+        step: crate::order::Step,
     ) -> Result<bool, AuthError> {
         let site = self.site;
         self.run(move |db| {
@@ -723,12 +717,7 @@ impl Pages {
             let Some(at) = order.iter().position(|page| *page == id) else {
                 return Ok(false);
             };
-            let to = match direction {
-                Direction::Up => at.checked_sub(1),
-                Direction::Down => (at + 1 < order.len()).then_some(at + 1),
-            };
-            if let Some(to) = to {
-                order.swap(at, to);
+            if step.apply(&mut order, at) {
                 let mut update = db
                     .prepare("UPDATE pages SET position = ?1 WHERE id = ?2 AND hub_site_id = ?3")?;
                 for (position, page) in (1_i64..).zip(&order) {

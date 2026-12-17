@@ -103,6 +103,7 @@ pub(super) type TileRow = (
     String,
     String,
     Option<bool>,
+    String,
 );
 
 pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::Result<Vec<Tile>> {
@@ -112,8 +113,10 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
             // address and light, so changing the app changes every board.
             "SELECT t.id, t.kind, COALESCE(a.name, t.title),
                     CASE WHEN a.id IS NULL THEN t.address ELSE a.address END,
-                    t.body, t.width, t.height, t.visibility, t.min_rank,
-                    CASE WHEN a.id IS NULL THEN t.up ELSE a.up END
+                    CASE WHEN a.id IS NULL THEN t.body ELSE a.description END,
+                    t.width, t.height, t.visibility, t.min_rank,
+                    CASE WHEN a.id IS NULL THEN t.up ELSE a.up END,
+                    COALESCE(a.home_address, '')
              FROM tiles t LEFT JOIN board_apps a ON a.id = t.board_app_id
              WHERE t.dashboard_id = ?1 ORDER BY t.position, t.id",
         )?
@@ -129,6 +132,7 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
+                row.get(10)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -157,7 +161,7 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
         })
         .collect();
     let mut tiles = Vec::with_capacity(rows.len());
-    for (id, kind, title, address, body, width, height, word, min_rank, up) in rows {
+    for (id, kind, title, address, body, width, height, word, min_rank, up, home_address) in rows {
         // A kind this version doesn't know is left out rather than guessed.
         let Some(kind) = TileKind::from_key(&kind) else {
             continue;
@@ -179,11 +183,23 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
         } else {
             None
         };
+        let local = match kind {
+            TileKind::Checks => Some(Local::Checks(check_rows(db, admins_only(&access))?)),
+            // What runs where is for admins; anyone else gets nothing loaded.
+            TileKind::Machines if admins_only(&access) => Some(Local::Machines(machine_rows(db)?)),
+            TileKind::Containers if admins_only(&access) => {
+                Some(Local::Containers(container_rows(db)?))
+            }
+            TileKind::Alerts if admins_only(&access) => Some(Local::Alerts(alert_rows(db)?)),
+            _ => None,
+        };
         tiles.push(Tile {
             id: TileId::new(id),
             kind,
             title,
+            address_here: address.clone(),
             address,
+            home_address,
             width,
             height,
             access,
@@ -195,6 +211,7 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
                 .filter(|_| kind.takes_icon()),
             machine_id,
             machine,
+            local,
             bookmarks: if kind == TileKind::Bookmarks {
                 bookmarks_of(db, dashboard, options.get(&id))?
             } else {
@@ -336,7 +353,7 @@ pub(super) fn stored_machine_tile(
 /// Which warnings: a full disk and running hot, always. A container in
 /// trouble names what runs there, so only on an admins-only tile. The
 /// watchdog's findings (an app that can be opened around the gate) never:
-/// they are a way in, kept for the Machines page. "Not heard from" isn't a
+/// they are a way in, kept for the Hosts page. "Not heard from" isn't a
 /// line of its own: the tile says it from `last_seen`.
 pub(super) fn machine_health(
     db: &Connection,
@@ -637,4 +654,111 @@ pub(super) fn describe(db: &Connection, dashboard: &Dashboard) -> rusqlite::Resu
         ""
     };
     Ok(format!("{}: {who}{place}", dashboard.name))
+}
+
+/// The checks a status-checks item shows. An item for admins only shows
+/// every check; one an admin opened to others shows only the checks already
+/// on the public status page.
+fn check_rows(db: &Connection, all: bool) -> rusqlite::Result<Vec<CheckRow>> {
+    let now = crate::web::now();
+    let monitors = if all {
+        crate::uptime::monitors(db, now)?
+    } else {
+        crate::uptime::listed(db, now)?
+    };
+    Ok(monitors
+        .into_iter()
+        .map(|monitor| {
+            let state = if monitor.skip {
+                CheckState::Paused
+            } else if monitor.maintenance {
+                CheckState::Maintenance
+            } else {
+                match monitor.up {
+                    Some(true) if monitor.pending => CheckState::Pending,
+                    Some(true) => CheckState::Up,
+                    Some(false) => CheckState::Down,
+                    None => CheckState::Unknown,
+                }
+            };
+            let (ups, checks) = monitor.month_counts;
+            CheckRow {
+                name: monitor.name,
+                state,
+                last_ms: monitor.last_ms,
+                month: (checks > 0).then(|| ups.saturating_mul(10_000) / checks),
+            }
+        })
+        .collect())
+}
+
+/// Every paired machine's health, for a machines item.
+fn machine_rows(db: &Connection) -> rusqlite::Result<Vec<MachineHealth>> {
+    let mut rows = Vec::new();
+    for machine in crate::machines::list(db)? {
+        if let Some(health) = machine_health(db, &machine.id, true)? {
+            rows.push(health);
+        }
+    }
+    Ok(rows)
+}
+
+/// Every container Ghostship reports, with what it used at the last reading.
+fn container_rows(db: &Connection) -> rusqlite::Result<Vec<ContainerRow>> {
+    let mut rows = Vec::new();
+    for machine in crate::machines::list(db)? {
+        let usage = crate::machines::latest(db, &machine.id)?
+            .map(|reading| reading.container_usage)
+            .unwrap_or_default();
+        for container in &machine.containers {
+            let used = usage.iter().find(|used| used.name == container.name);
+            rows.push(ContainerRow {
+                machine: machine.name.clone(),
+                name: container.name.clone(),
+                image: container.image.clone(),
+                state: container.state.clone(),
+                health: container.health.clone(),
+                cpu_tenths: used
+                    .filter(|used| used.cpu_percent.is_finite())
+                    .map(|used| {
+                        (f64::from(used.cpu_percent) * 10.0)
+                            .round()
+                            .clamp(0.0, 1_000_000.0) as i64
+                    }),
+                memory_used: used.map(|used| used.memory_used),
+                problem: machine.containers_problem.clone(),
+            });
+        }
+    }
+    Ok(rows)
+}
+
+/// What is wrong now: every machine's warnings and every check that is
+/// down, worst and oldest first.
+fn alert_rows(db: &Connection) -> rusqlite::Result<Vec<AlertRow>> {
+    let now = crate::web::now();
+    let mut rows = Vec::new();
+    for machine in crate::machines::list(db)? {
+        for condition in crate::machines::conditions::list(db, &machine.id)? {
+            rows.push(AlertRow {
+                source: machine.name.clone(),
+                detail: condition.detail,
+                critical: condition.level == crate::machines::conditions::Level::Critical,
+                since: condition.first_seen,
+            });
+        }
+    }
+    for monitor in crate::uptime::monitors(db, now)? {
+        if monitor.up == Some(false) && !monitor.skip && !monitor.maintenance {
+            rows.push(AlertRow {
+                source: monitor.name.clone(),
+                detail: String::new(),
+                critical: true,
+                since: monitor.since.unwrap_or(now),
+            });
+        }
+    }
+    rows.sort_by_key(|row| (!row.critical, row.since));
+    rows.truncate(50);
+    Ok(rows)
 }

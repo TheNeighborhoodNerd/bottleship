@@ -119,7 +119,7 @@ docker compose exec bottleship bottleship reset-password <your username>
 
 ## Contact form messages
 
-First turn on **Contact forms** in **Settings → Optional features**; they are off until you do. While
+First turn on **Contact forms** in **Settings → General**; they are off until you do. While
 they are off, a page's contact form line draws nothing and the Inbox is hidden (messages already
 kept stay kept).
 
@@ -131,7 +131,7 @@ address from the email (or from Settings, Messages). Messages that look like spa
 ## Links in emails
 
 Links in emails always use Bottleship's own address. Online, that is the domain on
-the Caddy page. At home, it is **Bottleship's address, for links in emails**, on the
+the Proxy page. At home, it is **Bottleship's address, for links in emails**, on the
 Email page. It starts as the address you are using when you save the mail
 settings. Links never use an address a visitor typed in.
 

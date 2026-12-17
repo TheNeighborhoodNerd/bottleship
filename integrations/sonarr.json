@@ -3,6 +3,16 @@
   "key": "sonarr",
   "name": "Sonarr",
   "version": "1.1.0",
+  "find": {
+    "images": [
+      "linuxserver/sonarr",
+      "lscr.io/linuxserver/sonarr",
+      "ghcr.io/linuxserver/sonarr",
+      "ghcr.io/hotio/sonarr"
+    ],
+    "port": 8989,
+    "key_hint": "In Sonarr: Settings, General"
+  },
   "needs_key": true,
   "sign_in": {
     "style": "header",
@@ -25,7 +35,8 @@
             "episode_code",
             "episode_title"
           ],
-          "moment": "airDateUtc"
+          "moment": "airDateUtc",
+          "link": "/series/{series.titleSlug|encode}"
         }
       ],
       "sort_by_moment": true
@@ -48,7 +59,8 @@
               "missing_episode"
             ],
             "moment": "airDateUtc",
-            "look": "past"
+            "look": "past",
+            "link": "/series/{series.titleSlug|encode}"
           }
         ],
         "limit": 50
@@ -71,7 +83,8 @@
               "queue_status",
               "queue_left"
             ],
-            "look": "plain"
+            "look": "plain",
+            "link": "/series/{series.titleSlug|encode}"
           }
         ],
         "limit": 50

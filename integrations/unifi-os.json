@@ -88,7 +88,9 @@
           "uptime": "uptime",
           "down": "tx_bytes-r",
           "up": "rx_bytes-r",
-          "experience": "satisfaction"
+          "experience": "satisfaction",
+          "network": "network",
+          "vlan": "vlan"
         }
       }
     }

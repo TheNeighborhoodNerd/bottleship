@@ -10,7 +10,7 @@
 //! - Bottleship lives at the main domain (`example.com`); its websites at their own
 //!   addresses (`blog.example.com`).
 //! - Apps already in the Caddyfile are listed, and changed only when the
-//!   admin asks (a later step). This module only ever reads that file.
+//!   admin asks, and only where the server allows it ([`edit`], #515).
 //!
 //! How Caddy proves a request came through it: Bottleship's snippet makes Caddy
 //! add a random key (see [`crate::net::arrival`]), plus the visitor's real
@@ -24,7 +24,10 @@
 pub mod admin;
 pub mod caddyfile;
 pub mod edge;
+pub mod edit;
+pub mod found;
 pub mod home_trust;
+pub mod layout;
 pub mod other_proxies;
 pub mod pihole;
 pub mod self_test;
@@ -41,10 +44,15 @@ pub use admin::{AdminAddress, AdminError};
 pub use caddyfile::{ExistingSite, Reading};
 pub use home_trust::{Distrust, HomeTrust, OutsideVerdict, SeenVisit};
 
-use crate::auth::{AuthError, Event, TwoStepAdminSession, record_admin_change};
+use crate::auth::{
+    AdminSession, AuthError, Event, TwoStepAdminSession, record_admin_change, record_system_change,
+};
 use crate::db::Db;
 use crate::sites::{AddressRefused, check_address};
 
+/// How to get and run the setup script (#513), from the Bottleship running now.
+pub const SETUP_COMMAND: &str =
+    "podman exec bottleship bottleship setup-script > setup.sh\nsh setup.sh";
 /// The way back to home-network mode, run on the server.
 pub const OFFLINE_COMMAND: &str = "bottleship offline";
 /// The same, for Bottleship in a container.
@@ -84,9 +92,12 @@ pub struct CaddyPaths {
     /// `/etc/caddy/bottleship`). Mount it at the same path in both containers, so
     /// the import line Bottleship shows is right for Caddy too.
     pub folder: PathBuf,
-    /// The owner's Caddyfile, read only (`BOTTLESHIP_CADDYFILE`, default
+    /// The owner's Caddyfile (`BOTTLESHIP_CADDYFILE`, default
     /// `/etc/caddy/Caddyfile`).
     pub caddyfile: PathBuf,
+    /// Bottleship may change the Caddyfile ([`edit`];
+    /// `BOTTLESHIP_CADDYFILE_EDIT`, on unless it says `off`).
+    pub edit: bool,
     /// Caddy's admin API (`BOTTLESHIP_CADDY_ADMIN`, default
     /// `http://localhost:2019`).
     pub admin: AdminAddress,
@@ -104,6 +115,7 @@ impl Default for CaddyPaths {
         Self {
             folder: PathBuf::from(crate::config::DEFAULT_CADDY_DIR),
             caddyfile: PathBuf::from(crate::config::DEFAULT_CADDYFILE),
+            edit: true,
             admin: AdminAddress::Tcp {
                 host: "localhost".to_string(),
                 port: 2019,
@@ -166,6 +178,18 @@ pub fn check_domain(typed: &str) -> Result<String, DomainRefused> {
         return Err(DomainRefused::HomeName);
     }
     Ok(domain)
+}
+
+/// Checks Bottleship's own web address, typed on the Caddy screen. The same
+/// as [`check_domain`], except that a name that only works at home
+/// (`bottleship.home`) is allowed: the owner may serve it with Caddy's own
+/// certificates and a home DNS (Pi-hole), and never put it on the internet.
+/// The screen warns when it saves one ([`crate::net::is_local_name`]). The
+/// app blocks Bottleship writes follow this rule too, so an app under a home
+/// name still gets its block (#530). Hosted websites and other sites' domains
+/// keep [`check_domain`]'s rule.
+pub fn check_own_domain(typed: &str) -> Result<String, DomainRefused> {
+    check_address(typed, None).map_err(DomainRefused::NotAName)
 }
 
 /// Whether `path` may be Caddy's access log: under `/var/log/`, only
@@ -362,7 +386,7 @@ pub fn snippet(
              # keeps visitors' addresses, never a page's query or any header. Put\n\
              # `import bottleship_log` in your own sites' blocks to log them too.\n\
              (bottleship_log) {{\n\
-             \t@bottleship_unlogged path /.bottleship/* /heartbeat/* /hooks/git/* /metrics\n\
+             \t@bottleship_unlogged path /.bottleship/* /heartbeat/* /hooks/git/* /hooks/stack/* /metrics\n\
              \tlog_skip @bottleship_unlogged\n\
              \tlog {{\n\
              \t\toutput file {path} {{\n\
@@ -459,7 +483,9 @@ fn gated_apps(db: &Connection) -> rusqlite::Result<Vec<GatedApp>> {
     Ok(rows
         .into_iter()
         .filter(|(_, address, upstream)| {
-            check_domain(address).as_deref() == Ok(address.as_str())
+            // The same rule as Bottleship's own address: under a home-only
+            // name (`bottleship.home`) the apps get their blocks too (#530).
+            check_own_domain(address).as_deref() == Ok(address.as_str())
                 && is_plain_upstream(upstream)
                 && !crate::fetch::upstream_is_protected(upstream)
         })
@@ -514,6 +540,9 @@ pub enum SendOutcome {
     /// The Caddyfile doesn't have Bottleship's import line, so Caddy would never
     /// see the snippet.
     NoImportLine,
+    /// The owner's Caddyfile has a site at Bottleship's address already, which
+    /// Caddy would refuse. Holds where it sends visitors. Nothing was sent.
+    AddressTaken(String),
     /// The snippet couldn't be written. Holds the reason. Nothing changed.
     CouldNotWrite(String),
     /// Caddy couldn't be reached, or refused. The old file is back; Caddy
@@ -550,6 +579,31 @@ impl fmt::Display for SendOutcome {
 }
 
 /// Bottleship's side of Caddy.
+/// Who asked for a change, for the activity log: an admin, or (`None`) the
+/// `bottleship` command on the server itself.
+#[derive(Clone)]
+struct Asker(Option<(AdminSession, std::net::IpAddr)>);
+
+impl Asker {
+    fn admin(who: &TwoStepAdminSession, from: std::net::IpAddr) -> Self {
+        Self(Some((who.as_admin(), from)))
+    }
+
+    fn record(
+        &self,
+        db: &Connection,
+        now: i64,
+        event: Event,
+        subject: &str,
+        change: Option<(&str, &str)>,
+    ) -> rusqlite::Result<()> {
+        match &self.0 {
+            Some((who, from)) => record_admin_change(db, now, who, event, subject, change, *from),
+            None => record_system_change(db, now, event, subject, change.unwrap_or_default(), None),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Caddy {
     db: Db,
@@ -582,6 +636,8 @@ pub struct Caddy {
     caddy_peer: Arc<std::sync::Mutex<Option<std::net::IpAddr>>>,
     /// One "Make a new key" at a time, so a put-back can't undo another's key.
     keying: Arc<Mutex<()>>,
+    /// A change to the Caddyfile waiting for the owner's yes ([`edit`]).
+    draft: Arc<Mutex<Option<edit::Draft>>>,
     /// The running self-test's own marker, so its requests aren't taken for
     /// visitors (step 28).
     pub(crate) self_test_marker: Arc<std::sync::Mutex<Option<String>>>,
@@ -602,6 +658,7 @@ impl Caddy {
             testing: Arc::new(Mutex::new(())),
             caddy_peer: Arc::default(),
             keying: Arc::new(Mutex::new(())),
+            draft: Arc::default(),
             self_test_marker: Arc::default(),
         }
     }
@@ -797,11 +854,19 @@ impl Caddy {
         from: std::net::IpAddr,
         now: i64,
     ) -> Result<Result<String, DomainRefused>, AuthError> {
-        let domain = match check_domain(typed) {
+        self.save_domain(Asker::admin(who, from), typed, now).await
+    }
+
+    async fn save_domain(
+        &self,
+        who: Asker,
+        typed: &str,
+        now: i64,
+    ) -> Result<Result<String, DomainRefused>, AuthError> {
+        let domain = match check_own_domain(typed) {
             Ok(domain) => domain,
             Err(refused) => return Ok(Err(refused)),
         };
-        let who = who.as_admin();
         self.run(move |db| {
             let before = read(db, DOMAIN_SETTING)?.unwrap_or_default();
             if before == domain {
@@ -819,19 +884,40 @@ impl Caddy {
                 write(db, DOMAIN_SETTING, &domain)?;
                 write(db, SENT_SETTING, "")?;
                 let change = Some((before.as_str(), domain.as_str()));
-                record_admin_change(
-                    db,
-                    now,
-                    &who,
-                    Event::SettingChanged,
-                    DOMAIN_SETTING,
-                    change,
-                    from,
-                )?;
+                who.record(db, now, Event::SettingChanged, DOMAIN_SETTING, change)?;
             }
             Ok(Ok(domain))
         })
         .await
+    }
+
+    /// `bottleship caddy-connect` (#513): the domain, sent to Caddy, from the
+    /// server itself. Asks for no proof, because anyone who can run commands
+    /// there already controls Bottleship. It goes online only from the page.
+    pub async fn connect_from_server_shell(
+        &self,
+        typed: &str,
+        front_proxy: bool,
+        now: i64,
+    ) -> Result<Result<SendOutcome, DomainRefused>, AuthError> {
+        // Saving the domain it already has is fine on the page, but nothing
+        // is sent from here while visitors are on it.
+        let online = self
+            .read(|db| Ok(read(db, "exposure")?.as_deref() == Some("online")))
+            .await?;
+        if online {
+            return Ok(Err(DomainRefused::WhileOnline));
+        }
+        if let Err(refused) = self.save_domain(Asker(None), typed, now).await? {
+            return Ok(Err(refused));
+        }
+        if front_proxy {
+            self.save_front_proxy_expected(Asker(None), true, now)
+                .await?;
+        }
+        self.write_snippet(&Asker(None), now, true, Asked::default())
+            .await
+            .map(Ok)
     }
 
     /// Reads the Caddyfile, asks Caddy if it's there, and reads Bottleship's
@@ -867,7 +953,7 @@ impl Caddy {
         from: std::net::IpAddr,
         now: i64,
     ) -> Result<SendOutcome, AuthError> {
-        self.write_snippet(who, from, now, true, Asked::default())
+        self.write_snippet(&Asker::admin(who, from), now, true, Asked::default())
             .await
     }
 
@@ -882,7 +968,7 @@ impl Caddy {
         from: std::net::IpAddr,
         now: i64,
     ) -> Result<SendOutcome, AuthError> {
-        self.write_snippet(who, from, now, false, Asked::default())
+        self.write_snippet(&Asker::admin(who, from), now, false, Asked::default())
             .await
     }
 
@@ -905,8 +991,7 @@ impl Caddy {
         reload: bool,
     ) -> Result<SendOutcome, AuthError> {
         self.write_snippet(
-            who,
-            from,
+            &Asker::admin(who, from),
             now,
             reload,
             Asked {
@@ -934,8 +1019,7 @@ impl Caddy {
         reload: bool,
     ) -> Result<SendOutcome, AuthError> {
         self.write_snippet(
-            who,
-            from,
+            &Asker::admin(who, from),
             now,
             reload,
             Asked {
@@ -968,7 +1052,8 @@ impl Caddy {
             tunnel: Some(peer.map(|peer| peer.to_canonical())),
             ..Asked::default()
         };
-        self.write_snippet(who, from, now, reload, asked).await
+        self.write_snippet(&Asker::admin(who, from), now, reload, asked)
+            .await
     }
 
     /// Counts a visit through Caddy that carried `CF-Connecting-IP` while
@@ -1064,7 +1149,7 @@ impl Caddy {
             })
             .await?;
         let outcome = self
-            .write_snippet(who, from, now, reload, Asked::default())
+            .write_snippet(&Asker::admin(who, from), now, reload, Asked::default())
             .await;
         let worked = matches!(
             outcome,
@@ -1111,8 +1196,7 @@ impl Caddy {
     /// no other send ever carries an access log Caddy hasn't accepted.
     async fn write_snippet(
         &self,
-        who: &TwoStepAdminSession,
-        from: std::net::IpAddr,
+        who: &Asker,
         now: i64,
         reload: bool,
         asked: Asked,
@@ -1161,8 +1245,17 @@ impl Caddy {
             Ok(text) => text,
             Err(reason) => return Ok(SendOutcome::CaddyfileUnreadable(reason)),
         };
-        if !caddyfile::read(&caddyfile_text).imports_exactly(&paths.import_pattern()) {
+        let reading = caddyfile::read(&caddyfile_text);
+        if !reading.imports_exactly(&paths.import_pattern()) {
             return Ok(SendOutcome::NoImportLine);
+        }
+        if let Some(site) = reading.site_at(&domain) {
+            let goes_to = site.sends_to.join(" ");
+            return Ok(SendOutcome::AddressTaken(if goes_to.is_empty() {
+                domain
+            } else {
+                format!("{domain} → {goes_to}")
+            }));
         }
 
         let path = paths.snippet_path();
@@ -1192,18 +1285,16 @@ impl Caddy {
                 Err(problem) => {
                     // The new file stays on disk: leave a trace (S2 of the
                     // review of #225).
-                    let who = who.as_admin();
+                    let who = who.clone();
                     let left = domain.clone();
-                    self.run(move |db| {
-                        record_admin_change(db, now, &who, Event::CaddyFileLeft, &left, None, from)
-                    })
-                    .await?;
+                    self.run(move |db| who.record(db, now, Event::CaddyFileLeft, &left, None))
+                        .await?;
                     SendOutcome::CaddyAndPutBack(refused, problem)
                 }
             });
         }
 
-        let who = who.as_admin();
+        let who = who.clone();
         if let Some(on) = log {
             let wanted = if on { "on" } else { "" };
             let changer = who.clone();
@@ -1211,14 +1302,12 @@ impl Caddy {
                 let before = read(db, ACCESS_LOG_SETTING)?.unwrap_or_default();
                 if before != wanted {
                     write(db, ACCESS_LOG_SETTING, wanted)?;
-                    record_admin_change(
+                    changer.record(
                         db,
                         now,
-                        &changer,
                         Event::SettingChanged,
                         ACCESS_LOG_SETTING,
                         Some((before.as_str(), wanted)),
-                        from,
                     )?;
                 }
                 Ok(())
@@ -1232,14 +1321,12 @@ impl Caddy {
                 let before = read(db, SECURITY_HEADERS_SETTING)?.unwrap_or_default();
                 if before != wanted {
                     write(db, SECURITY_HEADERS_SETTING, wanted)?;
-                    record_admin_change(
+                    changer.record(
                         db,
                         now,
-                        &changer,
                         Event::SettingChanged,
                         SECURITY_HEADERS_SETTING,
                         Some((before.as_str(), wanted)),
-                        from,
                     )?;
                 }
                 Ok(())
@@ -1255,14 +1342,12 @@ impl Caddy {
                 let before = read(db, TUNNEL_SETTING)?.unwrap_or_default();
                 if before != wanted {
                     write(db, TUNNEL_SETTING, &wanted)?;
-                    record_admin_change(
+                    changer.record(
                         db,
                         now,
-                        &changer,
                         Event::SettingChanged,
                         TUNNEL_SETTING,
                         Some((before.as_str(), wanted.as_str())),
-                        from,
                     )?;
                 }
                 Ok(())
@@ -1273,15 +1358,13 @@ impl Caddy {
             // Not "sent": Caddy runs the old settings until it restarts.
             // Going online waits until a visit arrives through Caddy with
             // the key (as for nginx and Traefik).
-            self.run(move |db| {
-                record_admin_change(db, now, &who, Event::CaddyWritten, &domain, None, from)
-            })
-            .await?;
+            self.run(move |db| who.record(db, now, Event::CaddyWritten, &domain, None))
+                .await?;
             return Ok(SendOutcome::WrittenRestartNeeded);
         }
         self.run(move |db| {
             write(db, SENT_SETTING, &domain)?;
-            record_admin_change(db, now, &who, Event::CaddySent, &domain, None, from)
+            who.record(db, now, Event::CaddySent, &domain, None)
         })
         .await?;
         Ok(SendOutcome::Sent)
@@ -1472,7 +1555,14 @@ pub fn served_names(db: &Connection) -> rusqlite::Result<Vec<String>> {
     }
     names.extend(hub_site_domains(db)?);
     names.extend(public_websites(db)?);
-    names.extend(gated_apps(db)?.into_iter().map(|app| app.address));
+    // An app under a home name gets its block (#530) but is never a name
+    // to publish: it only works at home.
+    names.extend(
+        gated_apps(db)?
+            .into_iter()
+            .map(|app| app.address)
+            .filter(|address| !crate::net::is_local_name(address, &[])),
+    );
     let mut seen = std::collections::BTreeSet::new();
     names.retain(|name| seen.insert(name.to_ascii_lowercase()));
     Ok(names
@@ -1515,7 +1605,7 @@ fn public_websites(db: &Connection) -> rusqlite::Result<Vec<String>> {
 fn new_key() -> Option<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).ok()?;
-    Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Some(crate::auth::hex(&bytes))
 }
 
 async fn read_caddyfile(path: &Path) -> Result<String, String> {
@@ -1598,6 +1688,23 @@ mod tests {
             Ok("lab.example.org".into())
         );
         assert_eq!(check_domain("bottleship.lan"), Err(DomainRefused::HomeName));
+        // Bottleship's own address may be a home name, but still has to be a name.
+        assert_eq!(
+            check_own_domain(" Bottleship.HOME "),
+            Ok("bottleship.home".to_string())
+        );
+        assert_eq!(
+            check_own_domain("box.localhost"),
+            Ok("box.localhost".to_string())
+        );
+        assert!(matches!(
+            check_own_domain("192.168.1.5"),
+            Err(DomainRefused::NotAName(_))
+        ));
+        assert!(matches!(
+            check_own_domain("bottleship"),
+            Err(DomainRefused::NotAName(_))
+        ));
         assert_eq!(check_domain("box.localhost"), Err(DomainRefused::HomeName));
         assert!(matches!(
             check_domain("192.168.1.5"),
@@ -1657,7 +1764,7 @@ mod tests {
         let log = &on[on.find("(bottleship_log) {").unwrap()..];
         let log = &log[..log.find("\n}\n").unwrap()];
         for needed in [
-            "@bottleship_unlogged path /.bottleship/* /heartbeat/* /hooks/git/* /metrics",
+            "@bottleship_unlogged path /.bottleship/* /heartbeat/* /hooks/git/* /hooks/stack/* /metrics",
             "log_skip @bottleship_unlogged",
             "mode 0644",
             "output file /var/log/caddy/bottleship-access.log {",
@@ -1773,6 +1880,35 @@ mod tests {
             .map(|app| app.address)
             .collect();
         assert_eq!(apps, ["tv.example.com"]);
+    }
+
+    #[test]
+    fn an_app_under_a_home_name_gets_its_block_but_is_never_published_and_bad_addresses_stay_out() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        for (name, address, upstream) in [
+            ("Sonarr", "sonarr.bottleship.home", "localhost:8989"),
+            ("TV", "tv.example.com", "localhost:8096"),
+            ("Router", "192.168.1.5", "localhost:8080"),
+            ("Odd", "evil.example {", "localhost:8081"),
+            ("Admin", "admin.bottleship.home", "localhost:2019"),
+        ] {
+            db.execute(
+                "INSERT INTO apps (name, address, upstream, created_at) VALUES (?1, ?2, ?3, 1)",
+                (name, address, upstream),
+            )
+            .unwrap();
+        }
+        let apps: Vec<String> = gated_apps(&db)
+            .unwrap()
+            .into_iter()
+            .map(|app| app.address)
+            .collect();
+        // The home name is written. A bare address, a name that could add
+        // Caddy lines, and Caddy's own admin port are still left out.
+        assert_eq!(apps, ["sonarr.bottleship.home", "tv.example.com"]);
+        // Only the public one is a name to publish (Cloudflare's list).
+        assert_eq!(served_names(&db).unwrap(), ["tv.example.com"]);
     }
 
     #[test]
@@ -1940,6 +2076,7 @@ mod tests {
         let paths = CaddyPaths {
             folder: PathBuf::from("/etc/caddy/bottleship"),
             caddyfile: PathBuf::from("/etc/caddy/Caddyfile"),
+            edit: false,
             admin: AdminAddress::Unix("/run/caddy/admin.sock".into()),
             upstream: "localhost:8585".into(),
             access_log: crate::config::DEFAULT_CADDY_ACCESS_LOG.into(),

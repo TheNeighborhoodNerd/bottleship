@@ -90,6 +90,28 @@ impl Access {
         matches!(self, Self::Everyone)
     }
 
+    /// Whether everyone who may open something with access `site` may also
+    /// see something with this access. Narrow on purpose: open to everyone or
+    /// an equal rule count; anything else (even a rule that happens to be
+    /// wider) doesn't. What only admins may see never counts, not even for a
+    /// place only admins open: whoever writes its pages need not be an admin.
+    /// Used where one thing's words are put into another's pages, so that
+    /// whoever can write that page can't read what its visitors may not.
+    pub fn covers(&self, site: &Self) -> bool {
+        match (self, site) {
+            (Self::Everyone, _) => true,
+            (Self::Admins, _) => false,
+            (Self::Groups(mine), Self::Groups(theirs)) => {
+                // The same groups, in any order. With none at all, only
+                // admins: that is "admins" too.
+                !mine.is_empty()
+                    && theirs.iter().all(|group| mine.contains(group))
+                    && mine.iter().all(|group| theirs.contains(group))
+            }
+            (mine, theirs) => mine == theirs,
+        }
+    }
+
     /// The word stored in the database's `visibility` column.
     ///
     /// "Co-Admins and above" (or the Admin) is stored as `admins`, which is
@@ -252,5 +274,38 @@ mod tests {
         ] {
             assert!(may_see(&rule, &Viewer::Admin), "{rule:?}");
         }
+    }
+
+    #[test]
+    fn covers_is_narrow() {
+        let all = [
+            Access::Everyone,
+            Access::SignedIn,
+            Access::RankAndAbove(Rank::PowerUser),
+            Access::RankAndAbove(Rank::SuperUser),
+            Access::Groups(vec![group(1)]),
+            Access::Groups(vec![group(1), group(2)]),
+            Access::Admins,
+        ];
+        for table in &all {
+            for site in &all {
+                let expected =
+                    *table == Access::Everyone || (table == site && *table != Access::Admins);
+                assert_eq!(table.covers(site), expected, "{table:?} over {site:?}");
+            }
+        }
+        // The same groups in another order are the same rule.
+        assert!(
+            Access::Groups(vec![group(2), group(1)])
+                .covers(&Access::Groups(vec![group(1), group(2)]))
+        );
+        // Wider rules still don't count: a table for everyone signed in is
+        // not "covering" a site for one group by this narrow comparison.
+        assert!(!Access::SignedIn.covers(&Access::Groups(vec![group(1)])));
+        // An admins-only table never covers any site, nor one for no group.
+        assert!(!Access::Groups(Vec::new()).covers(&Access::Groups(Vec::new())));
+        assert!(!Access::Admins.covers(&Access::Admins));
+        assert!(!Access::Admins.covers(&Access::Everyone));
+        assert!(!Access::Admins.covers(&Access::SignedIn));
     }
 }

@@ -303,8 +303,8 @@ fn becomes_markup(ui: &Ui, kuma_name: &str, becomes: &Becomes) -> Markup {
             @if name != kuma_name { strong { (name) } (ui.t(Text::ChoiceSeparator)) }
             @match probe {
                 Probe::Tcp { .. } => { (ui.t(Text::KumaBecomesTcp)) (' ') code { (probe.address()) } }
-                Probe::Dns { host, port, name } => {
-                    (ui.t(Text::KumaBecomesDns)) (' ') code { (host) ":" (port) } (' ') code { (name) }
+                Probe::Dns { host, port, name, record, .. } => {
+                    (ui.t(Text::KumaBecomesDns)) (' ') code { (host) ":" (port) } (' ') code { (name) } (' ') code { (record.key()) }
                 }
                 Probe::Ping { host } => { (ui.t(Text::KumaBecomesPing)) (' ') code { (host) } }
             }

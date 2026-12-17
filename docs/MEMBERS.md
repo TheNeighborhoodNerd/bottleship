@@ -93,13 +93,21 @@ The **Invite someone** page lists the invites still waiting (for example
 one in the last 30 days. You can cancel a waiting invite at any time. An
 invite also stops working if the admin who made it stops being an admin.
 
-## Reports: Report to Admin and Report to Dev
+## Reports: Report a problem
 
 Everyone signed in has **Report a problem** in their account menu (and on the "Something went
-wrong" page). **Report to Admin** sends a problem or a request to the admins: it appears under
-**Settings → Reports** and in admins' Alerts (and in any alert place that ticks "Someone sends a
-report"). Admins reply there and mark it Seen or Done; the person sees replies and Done in their
-own Alerts and under **Your reports** on their account page. Five reports an hour at most.
+wrong" page). Choose what it is (a problem, a request or a question), say it in a few words, and
+send it. Under the form, **My reports** lists everything you sent, with where it stands: *New*,
+*Working on it*, *Needs an answer*, *Done* or *Won't be done*. Open one to read the admins'
+replies and **answer back**; your answer opens it again. Five reports an hour and twenty answers an
+hour at most. You only ever see your own reports; the admins' private notes are never shown to you.
+On the same page, **Email me when a report of mine is answered or finished** sends the answer to your confirmed address, with a link (off until you tick it, if the admins allow it).
+
+Admins find them under **Settings → Reports** and in their Alerts (and in any alert place that
+ticks "Someone sends a report"). They reply (tick **I need an answer** to ask for one), add team
+notes, hand a report to an admin, mark it urgent, and set its status. Alerts about a reply link
+straight to the report.
+
 **Report to Dev** opens the project's public tracker for bugs and ideas about Bottleship itself.
 Settings → Reports chooses who sees that link: everyone (the default), admins only, or nobody.
 
@@ -119,7 +127,7 @@ A **Boarding Pass** is an invite that also makes the new member's accounts in th
 lists, and the way a member asks for an app and an admin agrees (named 2026-12-04, #428).
 Bottleship can make people's accounts in apps for you, like Wizarr: **Jellyfin, Immich, Nextcloud,
 Komga, PeerTube, Audiobookshelf, Seerr, Vaultwarden, Matrix (Synapse or Tuwunel) and Stalwart (mail)**. Set each up on Settings
-→ App connections; the key must be allowed to manage users (see the table below). Other apps can
+→ Apps; the key must be allowed to manage users (see the table below). Other apps can
 come as integration files.
 
 | App | What the key must be | When someone is removed |
@@ -180,7 +188,7 @@ accounts aren't Stalwart's to make, and this doesn't apply.
 4. Give that role to no other account. Stalwart can't list who holds a role, so look through your
    accounts by eye.
 
-On Settings → App connections, pick **Stalwart (mail)** (or **Stalwart (mail, locks
+On Settings → Apps, pick **Stalwart (mail)** (or **Stalwart (mail, locks
 automatically)**), use Stalwart's web address, and set **Account domain** to the mail domain. The
 tile shows how many mail domains Stalwart has.
 

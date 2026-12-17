@@ -71,6 +71,7 @@ impl Server {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -338,9 +339,9 @@ async fn a_downloaded_backup_restores_on_a_fresh_bottleship_from_the_first_run_s
         )
         .await;
     assert!(bad.text().contains("like 03:00"));
-    // The schedule's form opens to show the problem (design critique).
+    // The schedule's form is always in view, so the problem sits beside it (#524).
     assert!(
-        bad.text().contains("<details class=\"change-fold\" open>"),
+        bad.text().contains("name=\"time\"") && !bad.text().contains("change-fold"),
         "{}",
         bad.text()
     );
@@ -353,13 +354,16 @@ async fn a_downloaded_backup_restores_on_a_fresh_bottleship_from_the_first_run_s
     assert_eq!(good.status, StatusCode::SEE_OTHER);
     let page = old.get("/admin/backups").await.text();
     assert!(page.contains("value=\"04:30\""));
-    // Folded, it says what is saved.
-    assert!(page.contains("Every day at 04:30"), "{page}");
+    // The form shows what is saved: daily, at 04:30 (no folded summary).
+    assert!(page.contains("value=\"daily\" checked"), "{page}");
     assert!(page.contains("same disk as Bottleship's data"));
 
     // Download.
     let download = old
-        .post("/admin/backups/download", "website_files=yes")
+        .post(
+            "/admin/backups/download",
+            &format!("website_files=yes&confirm_code={}", recovery[1]),
+        )
         .await;
     assert_eq!(download.status, StatusCode::OK);
     let disposition = download.headers["content-disposition"].to_str().unwrap();
@@ -529,7 +533,7 @@ async fn an_over_long_passphrase_is_refused_without_reading_it_all() {
 async fn no_first_admin_is_made_once_a_restore_is_waiting() {
     let old_dir = tempfile::tempdir().unwrap();
     let mut old = Server::on(old_dir.path()).await;
-    let (secret, _) = sam_with_two_factor(&old).await;
+    let (secret, recovery) = sam_with_two_factor(&old).await;
     old.sign_in(Some(&secret), now() + 30).await;
     let form = format!(
         "passphrase={0}&passphrase_again={0}",
@@ -537,7 +541,10 @@ async fn no_first_admin_is_made_once_a_restore_is_waiting() {
     );
     old.post("/admin/backups/passphrase", &form).await;
     let backup = old
-        .post("/admin/backups/download", "website_files=yes")
+        .post(
+            "/admin/backups/download",
+            &format!("website_files=yes&confirm_code={}", recovery[1]),
+        )
         .await
         .bytes;
 

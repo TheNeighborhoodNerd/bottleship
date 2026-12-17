@@ -72,6 +72,7 @@ impl Server {
             icons: bottleship::icons::Icons::new(db.clone()),
             events: events.clone(),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -312,7 +313,8 @@ async fn the_password_box_is_never_filled_in_again() {
     let secret = server.sam_with_two_factor().await;
     server.sign_in(Some(&secret), now() + 30).await;
     server.save_outlook().await;
-    let page = server.get("/admin/mail").await.text;
+    // A saved service shows one line and an Edit link; the form opens from there.
+    let page = server.get("/admin/mail?edit=1").await.text;
     assert!(!page.contains(MAIL_PASSWORD));
     assert!(page.contains("A password is saved"));
     // Saving again without one keeps the saved password.
@@ -632,6 +634,17 @@ async fn an_admin_sets_someones_address_and_it_is_sent_its_link() {
     );
     let asked = server.get(&format!("/admin/users/email?id={robin}")).await;
     assert_eq!(asked.status, StatusCode::OK);
+    // As if a passkey had just confirmed it's Sam (#514).
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE sessions SET passkey_proof_at = CAST(strftime('%s', 'now') AS INTEGER)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
     let saved = server
         .post(
             "/admin/users/email",
@@ -1472,6 +1485,38 @@ async fn pretend_ntfy() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     (format!("127.0.0.1:{port}"), seen)
 }
 
+/// A made-up Matrix server: no encryption in the room unless asked, and
+/// every message accepted.
+async fn pretend_matrix(encrypted: bool) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let mut buffer = vec![0; 8192];
+            let n = tcp.read(&mut buffer).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&buffer[..n]).to_string();
+            let status = if text.starts_with("GET ") && !encrypted {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
+            kept.lock().unwrap().push(text);
+            let _ = tcp
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    (format!("127.0.0.1:{port}"), seen)
+}
+
 async fn wait_until(check: impl Fn() -> bool) -> bool {
     for _ in 0..200 {
         if check() {
@@ -1695,4 +1740,244 @@ async fn a_flood_of_alerts_is_capped() {
     .unwrap();
     events.deliver().await.unwrap();
     assert!(wait_until(|| all() == before + 1).await, "{}", all());
+}
+
+/// A made-up Mastodon that answers every post with `status`.
+async fn pretend_mastodon(status: u16) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let mut buffer = vec![0; 8192];
+            let n = tcp.read(&mut buffer).await.unwrap_or(0);
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buffer[..n]).to_string());
+            let _ = tcp
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), seen)
+}
+
+#[tokio::test]
+async fn a_notice_is_posted_on_mastodon_only_when_ticked_and_only_if_public() {
+    let mut server = Server::new(Mailbox::default()).await;
+    let secret = server.sam_with_two_factor().await;
+    server.sign_in(Some(&secret), now() + 30).await;
+    let end = jiff::Timestamp::from_second(now() + 2 * 86_400)
+        .unwrap()
+        .strftime("%Y-%m-%dT%H%%3A%M")
+        .to_string();
+    let page = server.get("/admin/announcements").await.text;
+    assert!(
+        !page.contains("Also post to Mastodon"),
+        "not set up yet: no box"
+    );
+
+    // Setting it up: a wrong address is refused; the key is never shown again.
+    let (open, seen) = pretend_mastodon(200).await;
+    let bad = server
+        .post(
+            "/admin/announcements/mastodon",
+            "do=save&address=http%3A%2F%2Fsocial.example.com&token=k",
+        )
+        .await;
+    assert!(
+        bad.text.contains("isn't a Mastodon server address"),
+        "{}",
+        bad.text
+    );
+    let saved = server
+        .post(
+            "/admin/announcements/mastodon",
+            &format!("do=save&address={}&token=tok-secret", form_value(&open)),
+        )
+        .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/admin/announcements?notice=mastodon_saved"),
+        "{}",
+        saved.text
+    );
+    let page = server.get("/admin/announcements").await.text;
+    assert!(page.contains("Also post to Mastodon"), "{page}");
+    assert!(!page.contains("tok-secret"), "the key is never shown again");
+    let tick = &page[page.find("id=\"mastodon\"").unwrap()..];
+    let tick = &tick[..tick.find('>').unwrap()];
+    assert!(!tick.contains("checked"), "off by default: {tick}");
+
+    // Not ticked: nothing is posted.
+    let plain = server
+        .post(
+            "/admin/announcements",
+            &format!("message=Quiet&kind=information&who=everyone&end={end}"),
+        )
+        .await;
+    assert_eq!(
+        plain.location.as_deref(),
+        Some("/admin/announcements?notice=made")
+    );
+    assert!(seen.lock().unwrap().is_empty());
+
+    // Ticked but not for everyone: refused, and nothing is made or posted.
+    let narrow = server
+        .post(
+            "/admin/announcements",
+            &format!("message=Members&kind=information&who=signed_in&mastodon=1&end={end}"),
+        )
+        .await;
+    assert!(narrow.text.contains("would be public"), "{}", narrow.text);
+    assert!(seen.lock().unwrap().is_empty());
+
+    // Ticked, for everyone: posted, with the key and an idempotency number.
+    let sent = server
+        .post(
+            "/admin/announcements",
+            &format!("message=Open%20late&kind=information&who=everyone&mastodon=1&end={end}"),
+        )
+        .await;
+    assert_eq!(
+        sent.location.as_deref(),
+        Some("/admin/announcements?notice=posted")
+    );
+    let got = seen.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    let lower = got[0].to_ascii_lowercase();
+    assert!(
+        lower.contains("authorization: bearer tok-secret"),
+        "{lower}"
+    );
+    assert!(
+        lower.contains("idempotency-key: bottleship-announcement-"),
+        "{lower}"
+    );
+    assert!(lower.contains("visibility=public"), "{lower}");
+
+    // Mastodon refuses: the notice is still up, and the page says why.
+    let (shut, _) = pretend_mastodon(401).await;
+    server
+        .post(
+            "/admin/announcements/mastodon",
+            &format!("do=save&address={}&token=old", form_value(&shut)),
+        )
+        .await;
+    let refused = server
+        .post(
+            "/admin/announcements",
+            &format!("message=Again&kind=information&who=everyone&mastodon=1&end={end}"),
+        )
+        .await;
+    assert_eq!(
+        refused.location.as_deref(),
+        Some("/admin/announcements?notice=post_key")
+    );
+    let page = server
+        .get("/admin/announcements?notice=post_key")
+        .await
+        .text;
+    assert!(page.contains("Mastodon refused the key"), "{page}");
+    assert!(page.contains("Again"), "the notice is up all the same");
+    // Something made up in the address bar says nothing of its own.
+    let made_up = server
+        .get("/admin/announcements?notice=post_zzqxw")
+        .await
+        .text;
+    assert!(!made_up.contains("The notice is up, but"));
+
+    // Every step is in the activity log.
+    let log = server.get("/admin/activity").await.text;
+    for words in [
+        "Posted a notice on Mastodon",
+        "could not be posted on Mastodon",
+        "Changed the Mastodon server for notices",
+    ] {
+        assert!(log.contains(words), "{words}: {log}");
+    }
+
+    // Forgetting it: the box goes, and the key with it.
+    let gone = server
+        .post("/admin/announcements/mastodon", "do=remove")
+        .await;
+    assert_eq!(
+        gone.location.as_deref(),
+        Some("/admin/announcements?notice=mastodon_removed")
+    );
+    let page = server.get("/admin/announcements").await.text;
+    assert!(!page.contains("Also post to Mastodon"));
+}
+
+#[tokio::test]
+async fn a_matrix_room_gets_a_test_and_an_encrypted_one_is_refused() {
+    let mut server = Server::new(Mailbox::default()).await;
+    let secret = server.sam_with_two_factor().await;
+    server.sign_in(Some(&secret), now() + 30).await;
+    // An open room: added, and the test arrives as plain words.
+    let (open, seen) = pretend_matrix(false).await;
+    let added = server
+        .post(
+            "/admin/notifications/save",
+            &format!(
+                "do=add&address={}&kind=admin_sign_in",
+                form_value(&format!("matrix://syt_secret@{open}/!room:example.org"))
+            ),
+        )
+        .await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/admin/notifications?notice=added"),
+        "{}",
+        added.text
+    );
+    let page = server.get("/admin/notifications").await.text;
+    assert!(
+        page.contains(&format!("http://{open}/!room:example.org")),
+        "{page}"
+    );
+    assert!(!page.contains("syt_secret"), "the token is never shown");
+    let tested = server
+        .post("/admin/notifications/save", "do=test&id=1")
+        .await;
+    assert_eq!(
+        tested.location.as_deref(),
+        Some("/admin/notifications?notice=test_sent"),
+        "{}",
+        tested.text
+    );
+    assert!(seen.lock().unwrap().iter().any(|got| {
+        got.starts_with("PUT /_matrix/client/v3/rooms/%21room%3Aexample.org/send/")
+            && got.contains("Bottleship test")
+            && got.contains("m.mentions")
+    }));
+    // An encrypted room: the test fails and the page says why.
+    let (shut, _) = pretend_matrix(true).await;
+    server
+        .post(
+            "/admin/notifications/save",
+            &format!(
+                "do=add&address={}&kind=admin_sign_in",
+                form_value(&format!("matrix://syt_other@{shut}/!locked:example.org"))
+            ),
+        )
+        .await;
+    let failed = server
+        .post("/admin/notifications/save", "do=test&id=2")
+        .await;
+    assert_eq!(
+        failed.location.as_deref(),
+        Some("/admin/notifications?notice=test_failed"),
+        "{}",
+        failed.text
+    );
+    let page = server.get("/admin/notifications").await.text;
+    assert!(page.contains("encrypted"), "{page}");
 }

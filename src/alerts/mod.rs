@@ -9,6 +9,9 @@
 //! - `discord://webhook_id/webhook_token`, or Discord's own
 //!   `https://discord.com/api/webhooks/id/token`
 //! - `mailto:someone@example.com` (Bottleship's email set-up)
+//! - `slack://A/B/C`, or Slack's own `https://hooks.slack.com/services/A/B/C`
+//! - `json://host/path`, `jsons://host/path`, `jsons://token@host/path`: any
+//!   address that takes a JSON post (a plain webhook)
 //!
 //! What is alerted comes from Bottleship's events (`crate::events`). The same
 //! alert (kind and subject) isn't sent again soon (six hours; a week for
@@ -46,6 +49,46 @@ pub enum Destination {
     Email {
         to: String,
     },
+    /// A Matrix room, through a bot account's access token (#526). Typed as
+    /// `matrix://TOKEN@host/!room:server` (`matrixs://` for https).
+    Matrix {
+        base: String,
+        room: String,
+        token: String,
+    },
+    /// A Slack channel's incoming webhook (C6): its three parts.
+    Slack {
+        path: String,
+    },
+    /// Any address that takes a JSON post (C6): `{"title", "message", "source"}`,
+    /// with an optional bearer token.
+    Webhook {
+        base: String,
+        path: String,
+        token: Option<String>,
+    },
+}
+
+/// A web address's path as typed: plain segments only (no query, no `..`).
+fn plain_path(path: &str) -> bool {
+    path.len() <= 300
+        && path
+            .split('/')
+            .all(|segment| segment.is_empty() || (segment != ".." && plain(segment, b".~")))
+}
+
+/// Slack's three webhook parts, from `A/B/C`.
+fn slack_parts(rest: &str) -> Option<Destination> {
+    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    let [a, b, c] = parts.as_slice() else {
+        return None;
+    };
+    [a, b, c]
+        .iter()
+        .all(|part| plain(part, b""))
+        .then(|| Destination::Slack {
+            path: ["/services/", a, "/", b, "/", c].concat(),
+        })
 }
 
 fn plain(text: &str, also: &[u8]) -> bool {
@@ -70,6 +113,9 @@ impl Destination {
         let typed = typed.trim();
         if let Some(to) = typed.strip_prefix("mailto:") {
             return crate::mail::parse_address(to).map(|_| Self::Email { to: to.to_string() });
+        }
+        if let Some(rest) = typed.strip_prefix("https://hooks.slack.com/services/") {
+            return slack_parts(rest);
         }
         if let Some(rest) = typed.strip_prefix("https://discord.com/api/webhooks/") {
             let (id, token) = rest.trim_end_matches('/').split_once('/')?;
@@ -113,6 +159,36 @@ impl Destination {
                     token: token.to_string(),
                 })
             }
+            "slack" => slack_parts(rest),
+            "json" | "jsons" => {
+                let secure = scheme == "jsons";
+                let (token, rest) = match rest.split_once('@') {
+                    Some((token, rest)) => (Some(token.to_string()), rest),
+                    None => (None, rest),
+                };
+                let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+                let base = [if secure { "https://" } else { "http://" }, host].concat();
+                let path = ["/", path].concat();
+                let token_ok = token.as_deref().is_none_or(|token| plain(token, b"._~"));
+                (home_or_secure(secure, &base) && plain_path(&path) && token_ok)
+                    .then_some(Self::Webhook { base, path, token })
+            }
+            "matrix" | "matrixs" => {
+                let secure = scheme == "matrixs";
+                let (token, rest) = rest.split_once('@')?;
+                let (host, room) = rest.trim_end_matches('/').split_once('/')?;
+                let base = [if secure { "https://" } else { "http://" }, host].concat();
+                // A room's own number only: `!letters:server`. An alias
+                // (`#room:server`) can point somewhere else later.
+                let room_ok = room.starts_with('!') && plain(room, b"!:.=");
+                (home_or_secure(secure, &base) && room_ok && plain(token, b"._=~")).then(|| {
+                    Self::Matrix {
+                        base,
+                        room: room.to_string(),
+                        token: token.to_string(),
+                    }
+                })
+            }
             _ => None,
         }
     }
@@ -124,6 +200,9 @@ impl Destination {
             Self::Gotify { .. } => "gotify",
             Self::Discord { .. } => "discord",
             Self::Email { .. } => "email",
+            Self::Matrix { .. } => "matrix",
+            Self::Slack { .. } => "slack",
+            Self::Webhook { .. } => "webhook",
         }
     }
 
@@ -134,6 +213,17 @@ impl Destination {
             Self::Gotify { base, .. } => base.clone(),
             Self::Discord { id, .. } => ["discord: ", id.as_str()].concat(),
             Self::Email { to } => to.clone(),
+            Self::Matrix { base, room, .. } => [base.as_str(), "/", room].concat(),
+            // The parts after the first are the secret.
+            Self::Slack { path } => {
+                let team = path
+                    .trim_start_matches("/services/")
+                    .split('/')
+                    .next()
+                    .unwrap_or("");
+                ["slack: ", team].concat()
+            }
+            Self::Webhook { base, path, .. } => [base.as_str(), path].concat(),
         }
     }
 }
@@ -181,11 +271,11 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::UpdatePutBack => (
             "App update put back",
-            "An app's update failed (it stopped, or failed its health check), so Ghostship put the old version back. Its logs on the machine's page may say why.",
+            "An app's update failed (it stopped, or failed its health check), so Ghostship put the old version back. Its logs on the host's page may say why.",
         ),
         EventKind::MachineWarning => (
-            "Something needs attention on a machine",
-            "Ghostship's readings show a problem: a disk nearly full, running hot, a container in trouble, or the machine not answering. See Settings, Machines.",
+            "Something needs attention on a host",
+            "Ghostship's readings show a problem: a disk nearly full, running hot, a container in trouble, or the host not answering. See Settings, Hosts.",
         ),
         EventKind::CloudflareAddress => (
             "Home's address changed",
@@ -219,6 +309,22 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
             "A number needs attention",
             "One of your alert rules started: a widget's number has been past its limit for as long as the rule says. See the widget's History page (Settings, Dashboards).",
         ),
+        EventKind::StackPutBack => (
+            "Stack update put back",
+            "A stack's new version didn't start, so Ghostship put the last version back. See the stack's page.",
+        ),
+        EventKind::ContainerJobFailed => (
+            "A scheduled job failed",
+            "Removing unused images or updating in the window didn't work on a host. See Settings, Containers, Scheduled jobs.",
+        ),
+        EventKind::StackWaiting => (
+            "A stack update waits for you",
+            "A new version from Git asks for more than the version you approved, or couldn't be checked. Nothing was deployed. See the stack's page.",
+        ),
+        EventKind::ContainerAlert => (
+            "Container alert",
+            "One of your container alert rules matched (Settings, Alerts, Container rules).",
+        ),
         EventKind::NumberCleared => (
             "A number is back to normal",
             "A widget's number that an alert rule warned about has been back within its limit for as long as the rule says.",
@@ -229,11 +335,11 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::SuricataStopped => (
             "Suricata stopped",
-            "Suricata hasn't reported for 5 minutes on a machine, so nothing on its network is being watched. Check its container on that machine.",
+            "Suricata hasn't reported for 5 minutes on a host, so nothing on its network is being watched. Check its container on that host.",
         ),
         EventKind::SuricataBack => (
             "Suricata is running again",
-            "Suricata reports again on a machine that had stopped.",
+            "Suricata reports again on a host that had stopped.",
         ),
         EventKind::ReportNew => (
             "New report",
@@ -245,15 +351,15 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::BottleshipDown => (
             "Bottleship isn't answering",
-            "The watching machine can't reach Bottleship. The ship may be down: check the machine it runs on.",
+            "The watching host can't reach Bottleship. The ship may be down: check the host it runs on.",
         ),
         EventKind::MachineCleared => (
-            "A machine's problem cleared",
-            "Something Bottleship warned about on a machine is back to normal.",
+            "A host's problem cleared",
+            "Something Bottleship warned about on a host is back to normal.",
         ),
         EventKind::UpdateBroken => (
             "App update went wrong",
-            "An app's update failed and Ghostship couldn't put the old version back. The app may be down: check it on the machine's page (its logs may say why).",
+            "An app's update failed and Ghostship couldn't put the old version back. The app may be down: check it on the host's page (its logs may say why).",
         ),
         EventKind::FailedSignIns => (
             "Many wrong passwords",
@@ -302,6 +408,32 @@ pub fn defanged(subject: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// [`defanged`]'s backslashes taken out again, for places that show text as it is (Slack, plain
+/// webhooks); its broken links stay broken.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && chars
+                .peek()
+                .is_some_and(|next| "\\*_~`|>[]()#@<".contains(*next))
+        {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Slack's own escaping: `<` starts a link or a mention (`<!channel>`), so `&`, `<` and `>` are
+/// written out.
+fn slack_escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// The test alert's words.
@@ -359,7 +491,33 @@ pub fn request_for(destination: &Destination, alert: &Alert) -> Option<Outgoing>
                     .to_string()
             },
         )),
-        Destination::Email { .. } => None,
+        Destination::Slack { path } => Some((
+            "https://hooks.slack.com".to_string(),
+            path.clone(),
+            Vec::new(),
+            {
+                let text = [
+                    "*",
+                    &slack_escaped(&alert.title),
+                    "*\n",
+                    &slack_escaped(&unescaped(&alert.message)),
+                ]
+                .concat();
+                serde_json::json!({ "text": text }).to_string()
+            },
+        )),
+        Destination::Webhook { base, path, token } => Some((
+            base.clone(),
+            path.clone(),
+            token
+                .iter()
+                .map(|token| ("Authorization".to_string(), ["Bearer ", token].concat()))
+                .collect(),
+            serde_json::json!({ "title": alert.title, "message": unescaped(&alert.message), "source": "bottleship" })
+                .to_string(),
+        )),
+        // Matrix is sent by `send_matrix`: it checks the room first.
+        Destination::Email { .. } | Destination::Matrix { .. } => None,
     }
 }
 
@@ -380,6 +538,9 @@ pub async fn send(
             Ok(()) => None,
             Err(error) => Some(error.to_string()),
         };
+    }
+    if let Destination::Matrix { base, room, token } = destination {
+        return send_matrix(base, room, token, alert, tries).await;
     }
     let Some((base, path, headers, body)) = request_for(destination, alert) else {
         return Some("nothing to send".to_string());
@@ -409,6 +570,98 @@ pub async fn send(
         match answer {
             Ok(answer) if (200..300).contains(&answer.status) => return None,
             Ok(answer) => problem = format!("answered {}", answer.status),
+            Err(error) => problem = error.to_string(),
+        }
+    }
+    Some(problem)
+}
+
+/// Sends an alert to a Matrix room (#526). Alerts are plain text that can't
+/// notify the whole room. A room that is encrypted is refused, now and
+/// before every send, because Bottleship can't encrypt: the message would
+/// arrive unprotected. One transaction number is used for every try, so a
+/// retry the server already got is not shown twice.
+pub async fn send_matrix(
+    base: &str,
+    room: &str,
+    token: &str,
+    alert: &Alert,
+    tries: u64,
+) -> Option<String> {
+    let Some(address) = AppAddress::parse_connection(base) else {
+        return Some("bad address".to_string());
+    };
+    let room_path = crate::web::form::percent_encode(room);
+    let bearer = ["Bearer ", token].concat();
+    let headers = [("Authorization", bearer.as_str())];
+    let say = |status: u16| match status {
+        401 => "Matrix refused the token".to_string(),
+        403 => "the bot account is not in that room".to_string(),
+        429 => "Matrix said to slow down".to_string(),
+        other => format!("answered {other}"),
+    };
+    // Before every send: a room can be encrypted after it was added.
+    let state = [
+        "/_matrix/client/v3/rooms/",
+        &room_path,
+        "/state/m.room.encryption",
+    ]
+    .concat();
+    let asked = Request {
+        method: "GET",
+        path: &state,
+        headers: &headers,
+        json: None,
+        form: None,
+    };
+    match fetch::send(&address, &asked).await {
+        Ok(answer) if answer.status == 200 => {
+            return Some(
+                "that room is encrypted, and Bottleship cannot encrypt alerts yet: they would arrive unprotected"
+                    .to_string(),
+            );
+        }
+        // No encryption set up in this room.
+        Ok(answer) if answer.status == 404 => {}
+        Ok(answer) => return Some(say(answer.status)),
+        Err(error) => return Some(error.to_string()),
+    }
+    let mut number = [0u8; 12];
+    if getrandom::fill(&mut number).is_err() {
+        return Some("no random numbers to make a transaction number".to_string());
+    }
+    let path = [
+        "/_matrix/client/v3/rooms/",
+        &room_path,
+        "/send/m.room.message/bottleship-",
+        &crate::auth::hex(&number),
+    ]
+    .concat();
+    // `m.mentions` empty: nobody is mentioned, whatever the words say.
+    let words = [alert.title.as_str(), "\n", alert.message.as_str()].concat();
+    let body = serde_json::json!({
+        "msgtype": "m.text",
+        "body": words,
+        "m.mentions": {},
+    })
+    .to_string();
+    let mut problem = String::new();
+    for attempt in 0..tries.max(1) {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
+        }
+        let request = Request {
+            method: "PUT",
+            path: &path,
+            headers: &headers,
+            json: Some(body.as_str()),
+            form: None,
+        };
+        match fetch::send(&address, &request).await {
+            Ok(answer) if (200..300).contains(&answer.status) => return None,
+            // The room's rules or the token won't change on a retry.
+            Ok(answer) if matches!(answer.status, 401 | 403) => return Some(say(answer.status)),
+            Ok(answer) => problem = say(answer.status),
             Err(error) => problem = error.to_string(),
         }
     }
@@ -597,6 +850,9 @@ fn never_repeat(kind: EventKind) -> bool {
         EventKind::MachineWarning
             | EventKind::MachineCleared
             | EventKind::NumberAlert
+            // Each rule has its own wait between alerts, and all of them
+            // together a limit an hour (`crate::machines::alert_rules`).
+            | EventKind::ContainerAlert
             | EventKind::NumberCleared
             // Already one per rule and source an hour, at most 10 an hour
             // in all (`crate::security`); their words don't name the rule.
@@ -979,6 +1235,199 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
+    /// A made-up Matrix server on this machine: answers each request with
+    /// what `answer` says for (method, path, token) and keeps what it got.
+    async fn fake_matrix(
+        answer: impl Fn(&str, &str, &str) -> u16 + Send + Sync + 'static,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<(String, String, String, String)>>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keep = std::sync::Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = vec![0u8; 8192];
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let mut lines = text.split("\r\n");
+                let first = lines.next().unwrap_or_default().to_string();
+                let mut parts = first.split(' ');
+                let (method, path) = (
+                    parts.next().unwrap_or_default().to_string(),
+                    parts.next().unwrap_or_default().to_string(),
+                );
+                let token = text
+                    .lines()
+                    .find_map(|line| line.strip_prefix("authorization: Bearer "))
+                    .or_else(|| {
+                        text.lines()
+                            .find_map(|line| line.strip_prefix("Authorization: Bearer "))
+                    })
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let body = text
+                    .split("\r\n\r\n")
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_string();
+                let status = answer(&method, &path, &token);
+                keep.lock().unwrap().push((method, path, token, body));
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: 2\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{}}"
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (base, seen)
+    }
+
+    const ROOM: &str = "!abc123:example.org";
+
+    fn matrix_alert() -> Alert {
+        Alert {
+            title: "App down".into(),
+            message: "@room Sonarr stopped".into(),
+        }
+    }
+
+    #[test]
+    fn a_matrix_room_is_typed_like_the_other_places() {
+        let ok = Destination::parse("matrixs://syt_abc.def@matrix.example.org/!abc123:example.org");
+        assert_eq!(
+            ok,
+            Some(Destination::Matrix {
+                base: "https://matrix.example.org".into(),
+                room: ROOM.into(),
+                token: "syt_abc.def".into(),
+            })
+        );
+        let shown = ok.unwrap().shown();
+        assert_eq!(shown, "https://matrix.example.org/!abc123:example.org");
+        assert!(!shown.contains("syt_"), "the token is never shown");
+        // A room's number only, a token, and no plain http over the internet.
+        assert_eq!(
+            Destination::parse("matrixs://tok@matrix.example.org/#room:example.org"),
+            None
+        );
+        assert_eq!(
+            Destination::parse("matrixs://matrix.example.org/!abc:example.org"),
+            None
+        );
+        assert_eq!(
+            Destination::parse("matrix://tok@matrix.example.org/!abc:example.org"),
+            None
+        );
+        assert!(Destination::parse("matrix://tok@192.168.1.5:8008/!abc:example.org").is_some());
+    }
+
+    #[tokio::test]
+    async fn an_alert_reaches_the_room_as_plain_words_that_mention_nobody() {
+        let (base, seen) = fake_matrix(|method, path, token| match (method, token) {
+            ("GET", "good") if path.contains("m.room.encryption") => 404,
+            ("PUT", "good") => 200,
+            _ => 401,
+        })
+        .await;
+        assert_eq!(
+            send_matrix(&base, ROOM, "good", &matrix_alert(), 1).await,
+            None
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one look at the room, one message");
+        assert!(
+            seen[0].1.contains("%21abc123%3Aexample.org"),
+            "{}",
+            seen[0].1
+        );
+        let (method, path, _, body) = &seen[1];
+        assert_eq!(method, "PUT");
+        assert!(path.contains("/send/m.room.message/bottleship-"), "{path}");
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(sent["msgtype"], "m.text");
+        assert_eq!(sent["m.mentions"], serde_json::json!({}));
+        assert!(sent["body"].as_str().unwrap().starts_with("App down\n"));
+    }
+
+    #[tokio::test]
+    async fn the_reason_is_plain_when_matrix_says_no() {
+        let (base, _) = fake_matrix(|_, _, token| match token {
+            "bad" => 401,
+            "outside" => 403,
+            _ => 404,
+        })
+        .await;
+        let alert = matrix_alert();
+        let said = |why: Option<String>| why.unwrap();
+        assert!(
+            said(send_matrix(&base, ROOM, "bad", &alert, 1).await).contains("refused the token")
+        );
+        assert!(
+            said(send_matrix(&base, ROOM, "outside", &alert, 1).await).contains("not in that room")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_room_is_refused_and_nothing_is_sent() {
+        let (base, seen) = fake_matrix(|_, _, _| 200).await;
+        let said = send_matrix(&base, ROOM, "tok", &matrix_alert(), 1)
+            .await
+            .unwrap();
+        assert!(said.contains("encrypted"), "{said}");
+        assert!(said.contains("unprotected"), "{said}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "only the look at the room");
+    }
+
+    #[tokio::test]
+    async fn slow_down_and_a_server_that_is_off_are_said() {
+        let (base, _) = fake_matrix(|method, _, _| if method == "GET" { 404 } else { 429 }).await;
+        let said = send_matrix(&base, ROOM, "tok", &matrix_alert(), 1)
+            .await
+            .unwrap();
+        assert!(said.contains("slow down"), "{said}");
+        // Nothing listens here.
+        let gone = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
+        };
+        assert!(
+            send_matrix(&gone, ROOM, "tok", &matrix_alert(), 1)
+                .await
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retry_uses_the_same_transaction_number() {
+        let counter = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = std::sync::Arc::clone(&counter);
+        let (base, seen) = fake_matrix(move |method, _, _| {
+            if method == "GET" {
+                404
+            } else if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                500
+            } else {
+                200
+            }
+        })
+        .await;
+        assert_eq!(
+            send_matrix(&base, ROOM, "tok", &matrix_alert(), 3).await,
+            None
+        );
+        let seen = seen.lock().unwrap();
+        let puts: Vec<&String> = seen.iter().filter(|r| r.0 == "PUT").map(|r| &r.1).collect();
+        assert_eq!(puts.len(), 2);
+        assert_eq!(
+            puts[0], puts[1],
+            "the server can tell it is the same message"
+        );
+    }
+
     #[test]
     fn an_alert_that_reached_nobody_is_given_back() {
         let mut db = Connection::open_in_memory().unwrap();
@@ -1059,6 +1508,73 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn slack_and_plain_webhooks_are_read_and_sent_as_they_expect() {
+        let slack =
+            Destination::parse("https://hooks.slack.com/services/T0001/B0002/abcDEF123").unwrap();
+        assert_eq!(
+            slack,
+            Destination::parse("slack://T0001/B0002/abcDEF123").unwrap()
+        );
+        assert_eq!(
+            slack.shown(),
+            "slack: T0001",
+            "the secret parts aren't shown"
+        );
+        assert_eq!(slack.service(), "slack");
+        let (base, path, headers, body) = request_for(&slack, &test_alert()).unwrap();
+        assert_eq!(
+            (base.as_str(), path.as_str()),
+            ("https://hooks.slack.com", "/services/T0001/B0002/abcDEF123")
+        );
+        assert!(headers.is_empty());
+        assert!(body.contains(r#""text":"*Bottleship test*\n"#), "{body}");
+        assert!(Destination::parse("slack://T0001/B0002").is_none());
+        assert!(Destination::parse("slack://T0001/B0002/x?y").is_none());
+
+        let hook = Destination::parse("jsons://abc.def@hooks.example.com/alerts/in").unwrap();
+        assert_eq!(
+            hook.shown(),
+            "https://hooks.example.com/alerts/in",
+            "no token shown"
+        );
+        let (base, path, headers, body) = request_for(&hook, &test_alert()).unwrap();
+        assert_eq!(
+            (base.as_str(), path.as_str()),
+            ("https://hooks.example.com", "/alerts/in")
+        );
+        assert_eq!(
+            headers,
+            vec![("Authorization".to_string(), "Bearer abc.def".to_string())]
+        );
+        assert!(body.contains(r#""source":"bottleship""#));
+        // Shown as written there: no Discord backslashes, links still broken, and no Slack mention.
+        let alert = Alert {
+            title: "Container alert".into(),
+            message: format!(
+                "Matched.\n\n{SUBJECT_LABEL}{}",
+                defanged("x (+3 lines) <!channel> https://evil.example a\\b")
+            ),
+        };
+        let (_, _, _, body) = request_for(&hook, &alert).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            sent["message"],
+            "Matched.\n\nAbout: x (+3 lines) <!channel> https:/ /evil.example a\\b"
+        );
+        let (_, _, _, body) = request_for(&slack, &alert).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            sent["text"],
+            "*Container alert*\nMatched.\n\nAbout: x (+3 lines) &lt;!channel&gt; https:/ /evil.example a\\b"
+        );
+        // Plain http only at home; no query strings or climbing paths.
+        assert!(Destination::parse("json://hooks.example.com/in").is_none());
+        assert!(Destination::parse("json://192.168.1.20:8000/in").is_some());
+        assert!(Destination::parse("jsons://hooks.example.com/in?key=1").is_none());
+        assert!(Destination::parse("jsons://hooks.example.com/a/../b").is_none());
     }
 
     #[test]
@@ -1430,6 +1946,7 @@ mod tests {
                     trusted: None,
                     health: None,
                     timing: Default::default(),
+                    exact: false,
                 },
                 up,
                 up.then_some(5),

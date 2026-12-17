@@ -12,8 +12,7 @@ use maud::{Markup, html};
 
 use crate::auth::{AdminSession, UserSession};
 use crate::web::pages::common::{
-    ACCOUNT, ACCOUNT_WHATS_NEW, ADMIN_SETTINGS_WHATS_NEW, WHATS_NEW, WHATS_NEW_SEEN, next_page,
-    redirect, server_error,
+    ACCOUNT, ACCOUNT_WHATS_NEW, WHATS_NEW, WHATS_NEW_SEEN, next_page, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Ui, notice, page, submit_button};
@@ -31,6 +30,7 @@ pub fn never_here(path: &str) -> bool {
         "/setup",
         "/confirm",
         "/invite",
+        "/welcome",
         WHATS_NEW,
         WHATS_NEW_SEEN,
     ]
@@ -188,28 +188,5 @@ pub async fn save_site(who: AdminSession, posted: Posted) -> Response {
     {
         Err(error) => server_error(error),
         Ok(()) => redirect("/admin/settings?notice=whats_new_saved#whats-new-heading"),
-    }
-}
-
-/// The site's switch, for Settings → General.
-pub fn site_section(ui: &Ui, on: bool) -> Markup {
-    html! {
-        (crate::web::ui::section(ui, "whats-new-heading", Text::WhatsNewSiteHeading, Some(html! { (ui.t(Text::WhatsNewSiteIntro)) }), html! {
-            (crate::web::ui::change_fold(ui, html! { (ui.t(if on { Text::SettingsNowOn } else { Text::SettingsNowOff })) }, false, html! {
-            form method="post" action=(ADMIN_SETTINGS_WHATS_NEW) novalidate {
-                fieldset.field {
-                    legend.label { (ui.t(Text::WhatsNewSiteHeading)) }
-                    div.choices {
-                        div.choice {
-                            input type="checkbox" id="whats_new" name="whats_new" value="on"
-                                checked[on];
-                            label for="whats_new" { (ui.t(Text::WhatsNewSiteLabel)) }
-                        }
-                    }
-                }
-                (submit_button(ui, Text::WhatsNewSiteSaveButton))
-            }
-            }))
-        }))
     }
 }

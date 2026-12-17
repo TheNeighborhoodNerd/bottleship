@@ -269,6 +269,8 @@ mod tests {
 
     fn settings(allowed: &[&str], units: &[&str]) -> Settings {
         Settings {
+            stack_bind_roots: Vec::new(),
+            stacks_host: Vec::new(),
             bottleship: String::new(),
             allowed: allowed.iter().map(ToString::to_string).collect(),
             data: std::path::PathBuf::new(),
@@ -284,9 +286,14 @@ mod tests {
             ssh_file: None,
             drives_file: None,
             updates_file: None,
+            autoupdate_file: None,
+            registry_auth: Vec::new(),
+            registry_hosts: Vec::new(),
             heartbeat: None,
             units: units.iter().map(ToString::to_string).collect(),
             checks: Vec::new(),
+            stacks: Vec::new(),
+            compose_stacks: None,
         }
     }
 

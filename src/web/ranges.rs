@@ -13,6 +13,7 @@ use std::io::SeekFrom;
 use axum::body::{Body, Bytes};
 use axum::http::HeaderMap;
 use axum::http::header::{IF_RANGE, RANGE};
+use http_range_header::RangeUnsatisfiableError;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use crate::sites::{FileBody, SiteFile};
@@ -46,60 +47,29 @@ pub fn wanted(headers: &HeaderMap, size: u64, tag: &str) -> Wanted {
     {
         return Wanted::Whole;
     }
-    let Some(spec) = range
+    // Anything that isn't a right list of byte ranges is ignored, as the
+    // standard says.
+    let Some(asked) = range
         .to_str()
         .ok()
-        .and_then(|text| text.trim().strip_prefix("bytes="))
+        .and_then(|text| http_range_header::parse_range_header(text.trim()).ok())
     else {
         return Wanted::Whole;
     };
     // Several ranges at once: the whole file instead.
-    if spec.contains(',') {
+    if asked.len() != 1 {
         return Wanted::Whole;
     }
-    let Some((first, last)) = spec.trim().split_once('-') else {
-        return Wanted::Whole;
-    };
-    let number = |text: &str| -> Option<u64> {
-        let text = text.trim();
-        (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    };
-    match (first.trim().is_empty(), number(first), number(last)) {
-        // `bytes=-500`: the last 500 bytes.
-        (true, _, Some(suffix)) => {
-            if suffix == 0 || size == 0 {
-                return Wanted::Unsatisfiable;
-            }
-            let len = suffix.min(size);
-            Wanted::Part {
-                start: size - len,
-                len,
-            }
-        }
-        // `bytes=100-` or `bytes=100-199`.
-        (false, Some(start), last) => {
-            if start >= size {
-                return Wanted::Unsatisfiable;
-            }
-            let end = match (last, last_is_empty(last, spec)) {
-                (Some(last), _) if last >= start => last.min(size - 1),
-                (None, true) => size - 1,
-                _ => return Wanted::Whole,
-            };
-            Wanted::Part {
-                start,
-                len: end - start + 1,
-            }
-        }
-        _ => Wanted::Whole,
+    // Cut to the file's size.
+    match asked.validate(size).as_deref() {
+        Ok([part]) => Wanted::Part {
+            start: *part.start(),
+            len: part.end() - part.start() + 1,
+        },
+        // Wholly past the end, or an empty file.
+        Ok(_) | Err(RangeUnsatisfiableError::Unsatisfiable) => Wanted::Unsatisfiable,
+        Err(_) => Wanted::Whole,
     }
-}
-
-/// Whether `bytes=100-` left the end out (as opposed to writing nonsense).
-fn last_is_empty(last: Option<u64>, spec: &str) -> bool {
-    last.is_none() && spec.trim().ends_with('-')
 }
 
 /// The body for `len` bytes of the file from `start`.
@@ -174,6 +144,23 @@ mod tests {
             wanted(&asking("bytes=-0"), 1000, "\"t\""),
             Wanted::Unsatisfiable
         );
+        // Numbers too large to count to are past the end too.
+        assert_eq!(
+            wanted(&asking("bytes=0-99999999999999999999999"), 1000, "\"t\""),
+            part(0, 1000)
+        );
+        assert_eq!(
+            wanted(&asking("bytes=99999999999999999999999-"), 1000, "\"t\""),
+            Wanted::Unsatisfiable
+        );
+        // An empty file has no part to send.
+        for any in ["bytes=0-", "bytes=0-9", "bytes=-5"] {
+            assert_eq!(
+                wanted(&asking(any), 0, "\"t\""),
+                Wanted::Unsatisfiable,
+                "{any}"
+            );
+        }
         // Nonsense, other units and several ranges: the whole file.
         for odd in [
             "bytes=5-2",

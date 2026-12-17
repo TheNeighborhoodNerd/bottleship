@@ -23,6 +23,8 @@ pub enum Group {
     Pod(String),
     /// A compose project, by name.
     Project(String),
+    /// In no pod or project, but labelled `dev.dozzle.group` / `ghostship.group` (C6 Task 9).
+    Label(String),
     /// In no pod or project.
     Alone,
 }
@@ -62,6 +64,10 @@ pub struct Placed {
     pub paths_in: Vec<PathIn>,
     /// The watchdog's (and later host watch's) findings for it.
     pub warnings: Vec<String>,
+    /// Its Dozzle-style labels (C6 Task 9; see [`ghostship_proto::labels`]).
+    pub labels: Vec<(String, String)>,
+    /// The kept selfh.st icon its `icon` label names, if any ([`with_icons`]).
+    pub icon: Option<String>,
 }
 
 /// One image and the containers using it.
@@ -206,7 +212,10 @@ pub fn build(
         ) {
             (Some(pod), _) => Group::Pod(pod),
             (None, Some(project)) => Group::Project(project),
-            (None, None) => Group::Alone,
+            (None, None) => match container.label("group") {
+                Some(group) => Group::Label(group.to_owned()),
+                None => Group::Alone,
+            },
         };
         let paths_in: Vec<PathIn> = apps
             .iter()
@@ -241,6 +250,8 @@ pub fn build(
             quadlet: quadlet.map(|q| q.name.clone()),
             paths_in,
             warnings,
+            labels: container.labels.clone(),
+            icon: None,
         });
     }
     let images = inventory_or_empty
@@ -301,6 +312,21 @@ pub enum Row<'a> {
 }
 
 /// A group's key for `?open=`: the machine's id and the group's place.
+/// Gives each container the icon its `icon` label names, when that selfh.st icon is kept.
+/// Dozzle also takes a picture's web address there; Bottleship draws only its own kept
+/// pictures, so an address (or an icon not kept) leaves the plain row.
+pub fn with_icons(map: &mut MachineMap, kept: &HashSet<String>) {
+    for placed in map.groups.iter_mut().flat_map(|(_, list)| list.iter_mut()) {
+        placed.icon = ghostship_proto::labels::get(&placed.labels, "icon")
+            .map(|name| name.trim().to_ascii_lowercase())
+            .map(|name| {
+                name.strip_suffix(".webp")
+                    .map_or(name.clone(), str::to_owned)
+            })
+            .filter(|name| kept.contains(name));
+    }
+}
+
 pub fn group_key(machine: &str, index: usize) -> String {
     format!("{machine}:{index}")
 }
@@ -351,6 +377,8 @@ mod tests {
 
     fn container(name: &str, image: &str, ports: &[&str]) -> Container {
         Container {
+            protected: false,
+            labels: Vec::new(),
             name: name.into(),
             image: image.into(),
             state: "running".into(),
@@ -573,5 +601,35 @@ mod tests {
         );
         let open: HashSet<String> = ["m1:0".to_string()].into_iter().collect();
         assert_eq!(rows(&machines, &open).len(), 22);
+    }
+
+    #[test]
+    fn an_icon_label_shows_only_a_kept_icon() {
+        let mut web = container("web", "nginx", &[]);
+        web.labels = vec![("icon".into(), "Nginx.webp".into())];
+        let mut db = container("db", "postgres", &[]);
+        db.labels = vec![("icon".into(), "https://example.com/db.png".into())];
+        let mut cache = container("cache", "redis", &[]);
+        cache.labels = vec![("icon".into(), "redis".into())];
+        let mut map = build(&[web, db, cache], None, &[], "host", &[]);
+        with_icons(&mut map, &HashSet::from(["nginx".to_owned()]));
+        let icons: Vec<(String, Option<String>)> = map
+            .groups
+            .values()
+            .flatten()
+            .map(|placed| (placed.name.clone(), placed.icon.clone()))
+            .collect();
+        assert!(
+            icons.contains(&("web".into(), Some("nginx".into()))),
+            "{icons:?}"
+        );
+        assert!(
+            icons.contains(&("db".into(), None)),
+            "an address is never drawn"
+        );
+        assert!(
+            icons.contains(&("cache".into(), None)),
+            "not kept: not drawn"
+        );
     }
 }

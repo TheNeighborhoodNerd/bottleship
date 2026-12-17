@@ -7,27 +7,34 @@ use std::time::Duration;
 mod away;
 mod checks;
 mod config;
-mod containers;
+mod consoles;
+// The container engine lives in its own crate (C5 task 1); these names keep
+// `crate::containers` and friends working for the rest of Ghostship.
+use ghostship_engine::{containers, systemd, update, usage};
 mod drives;
+mod engine_answers;
 mod gpus;
 mod health;
 mod hostwatch;
 mod inventory;
 mod link;
+mod lldp;
 mod names;
 mod neighbours;
 mod neighbours6;
 mod own_addresses;
+mod registries;
 mod registry;
+mod seat;
 mod services;
+mod stack_change;
+mod stacks;
 mod stats;
 mod suricata;
-mod systemd;
 mod totp;
 mod units;
-mod update;
+mod update_check;
 mod updates;
-mod usage;
 mod wake;
 mod watch;
 
@@ -36,7 +43,8 @@ const HELP: &str = "Ghostship, the Bottleship agent.
   ghostship                run (in its container)
   ghostship pair <code>    pair with Bottleship by hand, using the code it shows
                            (usually not needed: GHOSTSHIP_PAIR_CODE pairs on the
-                           first start)
+                           first start). With - instead of the code, the code is
+                           read from standard input, so it is in no process list.
   ghostship qr             show the QR code for an authenticator app, so
                            Bottleship can ask for its code before a change
   ghostship unpair         forget Bottleship's keys
@@ -51,8 +59,8 @@ Settings (environment): GHOSTSHIP_BOTTLESHIP (Bottleship's address),
 GHOSTSHIP_PAIR_CODE (the code from Bottleship: pairs on the first start, then
 ignored),
 GHOSTSHIP_ALLOW (default stats,temperatures,disks; also containers,
-start, stop, restart, logs, update, watch, devices, sweep, suricata, gpus,
-drives),
+start, stop, restart, kill, pause, healthcheck, rename, reconfigure, remove, processes, create, storage_create, events, images, logs, update, watch, devices,
+sweep, suricata, gpus, drives),
 GHOSTSHIP_SUBNET (for sweep), GHOSTSHIP_SURICATA_EVE (for suricata: Suricata's
 eve.json in a read-only mount),
 GHOSTSHIP_NAME, GHOSTSHIP_DATA (/data), GHOSTSHIP_SOCKET
@@ -60,7 +68,10 @@ GHOSTSHIP_NAME, GHOSTSHIP_DATA (/data), GHOSTSHIP_SOCKET
 GHOSTSHIP_QUADLETS (quadlet folders read for the container map, up to 4),
 GHOSTSHIP_COMPOSE (compose folders host watch watches, up to 4),
 GHOSTSHIP_SSH_FILE (the failed SSH logins file the host's timer writes),
-GHOSTSHIP_DRIVES_FILE (for drives: the SMART file the host's timer writes).";
+GHOSTSHIP_DRIVES_FILE (for drives: the SMART file the host's timer writes),
+GHOSTSHIP_STACKS (folders Ghostship writes quadlet stacks in, up to 4; needs
+stack_write and GHOSTSHIP_SYSTEMD), GHOSTSHIP_COMPOSE_STACKS (the one folder
+for compose stacks Ghostship owns, at the same path as on the host).";
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -80,6 +91,10 @@ async fn main() -> std::process::ExitCode {
             Ok(())
         }
         Some("pair") => match args.get(1) {
+            Some(code) if code == "-" => match code_from(std::io::stdin()) {
+                Ok(code) => pair(&settings, &code).await,
+                Err(why) => Err(why),
+            },
             Some(code) => pair(&settings, code).await,
             None => Err("Give the code: ghostship pair XXXX-XXXX-XXXX-XXXX".to_string()),
         },
@@ -183,6 +198,7 @@ async fn run(settings: config::Settings) {
         said_unpaired = false;
         let ended = link::connect(&settings, &paired).await;
         away::set_session(None);
+        consoles::close_all();
         match ended {
             link::Ended::Forgotten => {
                 // Nothing kept for a Bottleship that forgot this machine.
@@ -258,6 +274,21 @@ async fn pair_on_first_start(settings: &config::Settings, code: &str) {
 fn forget_before_pairing(settings: &config::Settings) {
     away::forget(&settings.data);
     watch::forget(&settings.data);
+}
+
+/// The code `ghostship pair -` reads: the first line of standard input, at
+/// most 200 bytes of it, without its spaces.
+fn code_from(input: impl std::io::Read) -> Result<String, String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::BufReader::new(input.take(200))
+        .read_line(&mut line)
+        .map_err(|error| format!("The code couldn't be read from standard input: {error}"))?;
+    let code = line.trim();
+    if code.is_empty() {
+        return Err("No code came in on standard input.".to_string());
+    }
+    Ok(code.to_string())
 }
 
 async fn pair(settings: &config::Settings, code: &str) -> Result<(), String> {
@@ -350,4 +381,26 @@ fn qr(text: &str) -> String {
         y += 2;
     }
     out
+}
+
+#[cfg(test)]
+mod pair_code_tests {
+    use super::code_from;
+
+    #[test]
+    fn the_code_is_the_first_line_of_standard_input() {
+        assert_eq!(
+            code_from(&b"AAAA-BBBB-CCCC-DDDD\nmore\n"[..]).as_deref(),
+            Ok("AAAA-BBBB-CCCC-DDDD")
+        );
+        assert_eq!(
+            code_from(&b"  AAAA-BBBB  \r\n"[..]).as_deref(),
+            Ok("AAAA-BBBB")
+        );
+        assert!(code_from(&b""[..]).is_err());
+        assert!(code_from(&b"\n\n"[..]).is_err());
+        // Never more than 200 bytes are read.
+        let long = "A".repeat(5_000);
+        assert!(code_from(long.as_bytes()).is_ok_and(|code| code.len() == 200));
+    }
 }

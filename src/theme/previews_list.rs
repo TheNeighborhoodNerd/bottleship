@@ -137,11 +137,6 @@
     },
     Preview {
         theme: "gothic",
-        name: "candlelight",
-        bytes: include_bytes!("../../themes/gothic/previews/candlelight.webp"),
-    },
-    Preview {
-        theme: "gothic",
         name: "nevermore",
         bytes: include_bytes!("../../themes/gothic/previews/nevermore.webp"),
     },
@@ -159,6 +154,11 @@
         theme: "gothic",
         name: "rosewood",
         bytes: include_bytes!("../../themes/gothic/previews/rosewood.webp"),
+    },
+    Preview {
+        theme: "gothic",
+        name: "wraith",
+        bytes: include_bytes!("../../themes/gothic/previews/wraith.webp"),
     },
     Preview {
         theme: "harbour",
@@ -434,5 +434,25 @@
         theme: "standard",
         name: "light",
         bytes: include_bytes!("../../themes/standard/previews/light.webp"),
+    },
+    Preview {
+        theme: "starship",
+        name: "bridge",
+        bytes: include_bytes!("../../themes/starship/previews/bridge.webp"),
+    },
+    Preview {
+        theme: "starship",
+        name: "deep-blue",
+        bytes: include_bytes!("../../themes/starship/previews/deep-blue.webp"),
+    },
+    Preview {
+        theme: "starship",
+        name: "engineering",
+        bytes: include_bytes!("../../themes/starship/previews/engineering.webp"),
+    },
+    Preview {
+        theme: "starship",
+        name: "red-alert",
+        bytes: include_bytes!("../../themes/starship/previews/red-alert.webp"),
     },
 ]

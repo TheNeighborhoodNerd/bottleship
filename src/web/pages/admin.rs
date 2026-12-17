@@ -68,15 +68,33 @@ struct SettingLink {
 fn settings_groups(ui: &Ui, words: &str) -> Vec<(GroupHeading, Vec<SettingLink>)> {
     use crate::web::pages::common::{ADMIN_NAV, SITE_NAV, setting_hint, shown};
     let wanted = words.to_lowercase();
+    // A very short search ("ai") must be a whole word, so it doesn't find
+    // every "mail" and "main".
+    let short = wanted.chars().count() < 3;
+    let has = |haystack: &str| {
+        if short {
+            haystack
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == wanted)
+        } else {
+            haystack.contains(&wanted)
+        }
+    };
     let keeps = |text: Text| {
         wanted.is_empty()
-            || ui.t(text).to_lowercase().contains(&wanted)
-            || setting_hint(text).is_some_and(|hint| ui.t(hint).to_lowercase().contains(&wanted))
-            || (text == Text::AdminTokensLink
-                && ui
-                    .t(Text::AdminTokensLinkReal)
-                    .to_lowercase()
-                    .contains(&wanted))
+            || has(&ui.t(text).to_lowercase())
+            || setting_hint(text).is_some_and(|hint| has(&ui.t(hint).to_lowercase()))
+            || crate::web::settings_words::extra_words(text).is_some_and(|words| {
+                words.split(',').any(|word| {
+                    // A very short search ("ai") must be a whole word, so it
+                    // doesn't find every "mail" and "main".
+                    if wanted.chars().count() < 3 {
+                        word == wanted
+                    } else {
+                        word.contains(&wanted)
+                    }
+                })
+            })
     };
     let link = |href: String, text: Text, picture: &'static str| SettingLink {
         href,
@@ -126,7 +144,9 @@ fn settings_groups(ui: &Ui, words: &str) -> Vec<(GroupHeading, Vec<SettingLink>)
     for (group, links) in ADMIN_NAV {
         let links: Vec<SettingLink> = links
             .iter()
-            .filter(|(path, text, _)| shown(&ui.shell.features, path) && keeps(*text))
+            .filter(|(path, text, _)| {
+                shown(&ui.shell.features, &ui.shell.ghostship, path) && keeps(*text)
+            })
             .map(|(path, text, picture)| link((*path).to_string(), *text, picture))
             .collect();
         if !links.is_empty() {
@@ -235,6 +255,16 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
     );
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::AdminHomeTitle), crate::web::ui::PageHead::lead(ui.t(Text::AdminHomeIntro))))
+        // First, so it is found at once (review 2026-12-14). While looking
+        // for something, only what was found is shown.
+        form.settings-find method="get" action=(ADMIN_HOME) role="search" {
+            div.field {
+                label.label for="settings-q" { (ui.t(Text::SettingsFindLabel)) }
+                input.text-input type="search" #settings-q name="q" value=(words) maxlength="60";
+            }
+            (crate::web::ui::submit_button(&ui, Text::SettingsFindButton))
+        }
+        @if words.is_empty() {
         dl {
             dt { (ui.t(Text::SignedInAsLabel)) }
             dd { (summary.username) }
@@ -283,19 +313,13 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         (crate::web::pages::admin_edge::self_test_notice(&ui, self_test.as_ref()))
         (crate::web::pages::admin_edge::masked_addresses_notice(&ui, masked))
         (alerts_section(&ui, &alerts))
+        }
         // Every settings page, by group, each saying what it holds, with a
         // search over the names and those lines (design critique
         // 2026-11-28: 34 links in a column and nowhere to start). The
         // search is a plain form, so it works without JavaScript.
         section.admin-sections aria-labelledby="admin-sections-heading" {
             h2 #admin-sections-heading { (ui.t(Text::AdminSectionsHeading)) }
-            form.settings-find method="get" action=(ADMIN_HOME) role="search" {
-                div.field {
-                    label.label for="settings-q" { (ui.t(Text::SettingsFindLabel)) }
-                    input.text-input type="search" #settings-q name="q" value=(words) maxlength="60";
-                }
-                (crate::web::ui::submit_button(&ui, Text::SettingsFindButton))
-            }
             @if groups.is_empty() {
                 p { (ui.t(Text::SettingsFindNone)) }
             }

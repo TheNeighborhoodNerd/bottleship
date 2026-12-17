@@ -116,7 +116,6 @@ impl AppAddress {
     }
 
     fn parse_rest(rest: &str, secure: bool) -> Option<Self> {
-        let default_port = if secure { 443 } else { 80 };
         let (authority, path) = match rest.find(['/', '?', '#']) {
             Some(at) => rest.split_at(at),
             None => (rest, ""),
@@ -126,28 +125,11 @@ impl AppAddress {
         if authority.contains(['@', '\\']) || path_problem(path).is_some() {
             return None;
         }
-        let (host, port) = if let Some(inside) = authority.strip_prefix('[') {
-            let (host, after) = inside.split_once(']')?;
-            let port = match after.strip_prefix(':') {
-                Some(port) => port.parse().ok()?,
-                None if after.is_empty() => default_port,
-                None => return None,
-            };
-            (host.to_string(), port)
-        } else {
-            match authority.rsplit_once(':') {
-                Some((host, port)) => (host.to_string(), port.parse().ok()?),
-                None => (authority.to_string(), default_port),
-            }
-        };
-        let host_ok = !host.is_empty()
-            && host
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'));
+        let (host, port) = name_and_port(authority, secure)?;
         let base = path.trim_end_matches('/');
         let base_ok = !base.split('/').any(|part| part == "..");
-        (host_ok && port != 0 && base_ok).then(|| Self {
-            host: host.to_ascii_lowercase(),
+        base_ok.then(|| Self {
+            host,
             port,
             base: base.to_string(),
             slash: !base.is_empty() && path.ends_with('/'),
@@ -171,6 +153,37 @@ impl fmt::Display for AppAddress {
         let slash = if self.slash { "/" } else { "" };
         write!(f, "{scheme}://{}{}{slash}", self.host_header(), self.base)
     }
+}
+
+/// The machine and the port of a web address, from what stands between `//`
+/// and the path: `nas:8080`, `192.168.1.5`, `[fd00::5]:8080`. The `url` crate
+/// reads it, by the rules browsers have; Bottleship refuses what it would have
+/// to change first (`127.1`, `0x7f.0.0.1`) and never guesses: an IPv6 address
+/// needs its brackets, as `fd00::5:8080` could mean two things. The machine
+/// comes back in small letters, an IPv6 address without its brackets.
+pub(crate) fn name_and_port(authority: &str, secure: bool) -> Option<(String, u16)> {
+    let plain =
+        |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']');
+    // `nas:` has the start of a port and no port.
+    if !authority.bytes().all(plain) || authority.ends_with(':') {
+        return None;
+    }
+    let scheme = if secure { "https://" } else { "http://" };
+    let read = url::Url::parse(&[scheme, authority].concat()).ok()?;
+    let port = read.port_or_known_default().filter(|port| *port != 0)?;
+    let host = match authority.strip_prefix('[') {
+        Some(inside) => inside.split_once(']')?.0,
+        None => authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host),
+    }
+    .to_ascii_lowercase();
+    let unchanged = match read.host()? {
+        url::Host::Domain(name) => name == host,
+        url::Host::Ipv4(ip) => ip.to_string() == host,
+        url::Host::Ipv6(ip) => host.parse() == Ok(ip),
+    };
+    unchanged.then_some((host, port))
 }
 
 /// The first character in an address's path that Bottleship doesn't read
@@ -1194,6 +1207,49 @@ mod tests {
         ] {
             assert_eq!(AppAddress::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_machine_and_its_port_are_read_as_typed_or_not_at_all() {
+        let read = |text: &str| name_and_port(text, false);
+        let is = |host: &str, port: u16| Some((host.to_string(), port));
+        assert_eq!(read("nas:8080"), is("nas", 8080));
+        assert_eq!(read("NAS.lan"), is("nas.lan", 80));
+        assert_eq!(read("nas:80"), is("nas", 80));
+        assert_eq!(name_and_port("nas", true), is("nas", 443));
+        assert_eq!(read("192.168.1.5:81"), is("192.168.1.5", 81));
+        assert_eq!(read("[fd00::5]"), is("fd00::5", 80));
+        assert_eq!(read("[FD00:0::5]:8080"), is("fd00:0::5", 8080));
+        for bad in [
+            // Without brackets nobody can tell where the port starts.
+            "fd00::5:8080",
+            "fd00::5",
+            "::1",
+            "[fd00::5",
+            "[fd00::5]8080",
+            "[nas]:80",
+            "a:b:80",
+            // Other ways to write an address, which would be changed.
+            "127.1",
+            "0x7f.0.0.1",
+            "2130706433",
+            "256.1.1.1",
+            "",
+            ":80",
+            "nas:",
+            "nas:0",
+            "nas:65536",
+            "nas:+80",
+            "user@nas",
+            "na s",
+            "n\u{e4}s",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+        // Both readers of addresses go by it.
+        assert_eq!(AppAddress::parse("http://fd00::5:8080"), None);
+        assert_eq!(AppAddress::parse_connection("https://fd00::5:8080/x"), None);
+        assert!(AppAddress::parse("http://[fd00::5]:8080").is_some());
     }
 
     fn target(address: &str, path: &str) -> Option<String> {

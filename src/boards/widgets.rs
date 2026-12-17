@@ -14,6 +14,22 @@
 
 use serde_json::{Map, Value};
 
+/// A clock's and a bookmark list's own title (Homarr's boards bring them):
+/// with the card's title above, only asked for where one is in use.
+pub fn second_title(key: &str, options: &Map<String, Value>) -> bool {
+    let said = |key: &str| {
+        options
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|title| !title.is_empty())
+    };
+    match key {
+        "title" | "customTitle" => !said(key),
+        "customTitleToggle" => !said("customTitle"),
+        _ => false,
+    }
+}
+
 /// What kind of value an option takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionKind {
@@ -145,7 +161,7 @@ const APP: &[OptionSpec] = &[
     select(
         "descriptionDisplayMode",
         "Description",
-        "hidden",
+        "normal",
         &["normal", "tooltip", "hidden"],
     ),
     select(
@@ -165,6 +181,13 @@ const LINK: &[OptionSpec] = &[
         &["currentTab", "newTab", "newWindow"],
     ),
     switch("showTitle", "Show the name", true),
+    text("description", "Description (one line)", "", 160),
+    select(
+        "descriptionDisplayMode",
+        "Description shown",
+        "normal",
+        &["normal", "tooltip", "hidden"],
+    ),
 ];
 
 // Homarr's `showToolbar` is left out: the words are written on the settings
@@ -204,6 +227,21 @@ const IFRAME: &[OptionSpec] = &[
     switch("allowMicrophone", "It may ask for the microphone", false),
     switch("allowCamera", "It may ask for the camera", false),
     switch("allowGeolocation", "It may ask where you are", false),
+];
+
+const VIDEO: &[OptionSpec] = &[
+    OptionSpec {
+        key: "feedUrl",
+        label: "Address of the video",
+        kind: OptionKind::FrameAddress,
+    },
+    switch(
+        "hasAutoPlay",
+        "Start playing by itself (without sound)",
+        false,
+    ),
+    switch("isMuted", "Play without sound", true),
+    switch("hasControls", "Show the play controls", false),
 ];
 
 const BOOKMARKS: &[OptionSpec] = &[
@@ -380,6 +418,109 @@ const DNS: &[OptionSpec] = &[connections("DNS blockers", 5)];
 const REQUESTS: &[OptionSpec] = &[connections("Request apps", 5)];
 const INDEXERS: &[OptionSpec] = &[connections("Indexer managers", 5)];
 
+// App news: what any connected app says about itself, one item for up to six apps.
+const APP_NEWS: &[OptionSpec] = &[connections("Apps", 6)];
+
+/// Every app an App news item can show: all of the built-in integrations
+/// (a test keeps this the same as the list in `integrations/`).
+pub const APP_NEWS_APPS: &[&str] = &[
+    "airquality",
+    "archiveteam-warrior",
+    "audiobookshelf",
+    "bookshelf",
+    "coolify",
+    "forgejo",
+    "geometrikks",
+    "glances",
+    "gluetun",
+    "grimoire",
+    "homeassistant",
+    "immich",
+    "invoiceninja",
+    "jellyfin",
+    "kapowarr",
+    "komga",
+    "lidarr",
+    "listenarr",
+    "llamacpp",
+    "logchef",
+    "mastodon",
+    "mastodon-admin",
+    "matomo",
+    "minecraft",
+    "netdata",
+    "nextcloud",
+    "nextcloud-calendar",
+    "nextcloud-info",
+    "nzbget",
+    "octoprint",
+    "ollama",
+    "openwrt",
+    "opnsense",
+    "paperless-ngx",
+    "patchmon",
+    "peanut",
+    "peertube",
+    "pfsense",
+    "pihole",
+    "plex",
+    "prowlarr",
+    "proxmox",
+    "qbittorrent",
+    "radarr",
+    "releases",
+    "rss",
+    "sabnzbd",
+    "seerr",
+    "sonarr",
+    "speedtest-tracker",
+    "sportarr",
+    "stalwart",
+    "stalwart-lock",
+    "stash",
+    "stock",
+    "synapse",
+    "tdarr",
+    "thingport",
+    "timetable",
+    "tracearr",
+    "traefik",
+    "tuwunel",
+    "umami",
+    "unifi",
+    "unifi-os",
+    "vaultwarden",
+    "warpgate",
+    "wazuh",
+    "weather",
+    "whisparr",
+    "whisparr3",
+    "worldmonitor",
+    "wud",
+];
+
+// Homarr's Uptime Kuma item, read from Bottleship's own status checks.
+const CHECKS: &[OptionSpec] = &[
+    select("sortBy", "Order", "status", &["status", "name", "uptime"]),
+    switch("showUptime", "Show uptime over 30 days", true),
+    switch("showResponseTime", "Show how fast it answers", true),
+    select("face", "Look", "list", &["list", "table"]),
+];
+
+// Homarr's Beszel and system disks items, read from Bottleship's machines.
+const MACHINES: &[OptionSpec] = &[select(
+    "face",
+    "Look",
+    "table",
+    &["table", "list", "drives"],
+)];
+
+// Homarr's Docker item, without its start and stop buttons.
+const CONTAINERS: &[OptionSpec] = &[
+    switch("runningOnly", "Only the running ones", false),
+    select("face", "Look", "table", &["table", "list"]),
+];
+
 const NONE: &[OptionSpec] = &[];
 
 /// Every kind there is, in the picker's order.
@@ -411,6 +552,16 @@ pub const DEFINITIONS: &[Definition] = &[
         width: 2,
         height: 2,
         options: NOTE,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "heading",
+        name: "Heading",
+        description: "A group's name across the whole row, with no card around it.",
+        width: super::grid::MAX_CELLS,
+        height: 1,
+        options: NONE,
         integrations: &[],
         refresh: None,
     },
@@ -463,6 +614,16 @@ pub const DEFINITIONS: &[Definition] = &[
         width: 4,
         height: 3,
         options: IFRAME,
+        integrations: &[],
+        refresh: None,
+    },
+    Definition {
+        kind: "video",
+        name: "Video",
+        description: "A video file or live stream (MP4, WebM, or HLS in Safari), played on the board. Switch frames on in the board's settings first.",
+        width: 3,
+        height: 2,
+        options: VIDEO,
         integrations: &[],
         refresh: None,
     },
@@ -598,6 +759,56 @@ pub const DEFINITIONS: &[Definition] = &[
         refresh: Some(30),
     },
     Definition {
+        kind: "appnews",
+        name: "App news",
+        description: "What an app you connected says about itself: counts, status, what is playing.",
+        width: 3,
+        height: 2,
+        options: APP_NEWS,
+        integrations: APP_NEWS_APPS,
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "checks",
+        name: "Status checks",
+        description: "Which of your checks are up, how long they stayed up and how fast they answer.",
+        width: 3,
+        height: 3,
+        options: CHECKS,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "machines",
+        name: "Hosts",
+        description: "How each host with Ghostship is doing: processor, memory, drives and heat.",
+        width: 4,
+        height: 3,
+        options: MACHINES,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "alerts",
+        name: "Alerts",
+        description: "What is wrong now: host warnings and checks that are down.",
+        width: 3,
+        height: 3,
+        options: NONE,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
+        kind: "containers",
+        name: "Containers",
+        description: "What runs in your containers, and whether it is well.",
+        width: 4,
+        height: 3,
+        options: CONTAINERS,
+        integrations: &[],
+        refresh: Some(30),
+    },
+    Definition {
         kind: "widget",
         name: "App news",
         description: "Live information from an app you connected.",
@@ -639,6 +850,27 @@ pub const DEFINITIONS: &[Definition] = &[
             "weather",
             "airquality",
             "geometrikks",
+            "speedtest-tracker",
+            "paperless-ngx",
+            "traefik",
+            "wud",
+            "peanut",
+            "llamacpp",
+            "opnsense",
+            "pfsense",
+            "tdarr",
+            "patchmon",
+            "thingport",
+            "umami",
+            "wazuh",
+            "minecraft",
+            "stock",
+            "releases",
+            "timetable",
+            "archiveteam-warrior",
+            "gluetun",
+            "coolify",
+            "sabnzbd",
             "whisparr",
             "whisparr3",
         ],
@@ -646,8 +878,8 @@ pub const DEFINITIONS: &[Definition] = &[
     },
     Definition {
         kind: "machine",
-        name: "Server health",
-        description: "A paired Ghostship machine's latest readings and warnings.",
+        name: "Host health",
+        description: "A paired Ghostship host's latest readings and warnings.",
         width: 2,
         height: 2,
         options: NONE,
@@ -665,11 +897,13 @@ impl Definition {
         matches!(
             self.kind,
             "note"
+                | "heading"
                 | "clock"
                 | "bookmarks"
                 | "countdown"
                 | "timer"
                 | "iframe"
+                | "video"
                 | "weather"
                 | "airquality"
                 | "visitormap"
@@ -682,7 +916,39 @@ impl Definition {
                 | "dnshole"
                 | "requests"
                 | "indexers"
+                | "appnews"
+                | "checks"
+                | "machines"
+                | "containers"
         )
+    }
+
+    /// Whether the board's own editor can add this kind: all of the above,
+    /// and app and link cards, whose app or address it sends along.
+    pub fn addable_in_edit_mode(&self) -> bool {
+        self.addable_on_the_board() || matches!(self.kind, "app" | "link")
+    }
+
+    /// Whether the pickers offer this kind (stage 3): machine items wait for
+    /// a paired machine, Containers for one that allows containers. An item
+    /// already on a board keeps drawing as before.
+    pub fn offered_with(&self, ghostship: &crate::machines::reach::GhostshipReach) -> bool {
+        match self.kind {
+            "machine" | "machines" => ghostship.paired,
+            "containers" => ghostship.allows("containers"),
+            _ => true,
+        }
+    }
+
+    /// How many connected apps an item of this kind may show (0: none).
+    pub fn most_connections(&self) -> usize {
+        self.options
+            .iter()
+            .find_map(|spec| match spec.kind {
+                OptionKind::Connections { max_items } => Some(max_items),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
 }
 
@@ -1085,6 +1351,18 @@ pub fn choice_words(choice: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn app_news_can_show_every_built_in_app_and_nothing_else() {
+        let mut built: Vec<&str> = crate::integrations::BUILT_IN
+            .iter()
+            .map(|(key, _)| *key)
+            .collect();
+        built.sort_unstable();
+        let mut listed: Vec<&str> = APP_NEWS_APPS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, built);
+    }
 
     #[test]
     fn every_kind_is_listed_once_and_has_a_sane_size_and_options()

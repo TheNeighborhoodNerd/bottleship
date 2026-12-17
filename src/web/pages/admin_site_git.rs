@@ -131,7 +131,7 @@ pub async fn section(context: &Context, site: i64, problems: &[Problem]) -> Mark
                 value: "",
                 problem: None,
                 autocomplete: "off",
-                input: InputKind::Password,
+                input: InputKind::secret(found.as_ref().is_some_and(|s| s.read_token.is_some())),
             }))
             (submit_button(&ui, Text::GitSaveButton))
         }

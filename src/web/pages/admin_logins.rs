@@ -59,7 +59,7 @@ pub(crate) struct Parts<'a> {
     pub problems: &'a [Problem],
     pub detail: Option<String>,
     pub jellyfin: super::admin_jellyfin::Shown<'a>,
-    pub plex: super::admin_plex::Shown<'a>,
+    pub plex: super::admin_plex::Shown,
     /// A service's rules as typed and refused: its fold opens with them.
     pub rules: Option<RulesTyped>,
 }
@@ -271,14 +271,7 @@ fn provider_section(
             (notice(ui, NoticeKind::Important, Text::ProviderCheckFailedNotice))
             p { code { (problem) } }
         }
-        // Who may use it, with Change (design critique 2026-11-28).
-        (crate::web::ui::change_fold(ui, html! {
-            (ui.t(if provider.new_people { Text::ProviderNowNewPeople } else { Text::ProviderNowExistingOnly }))
-            @if !provider.email_domains.is_empty() {
-                br;
-                (ui.t_with(Text::ProviderNowDomains, &provider.email_domains.join(",")))
-            }
-        }, refused.is_some(), html! {
+        // Who may use it, right here (#524: no Change link).
         form method="post" action=(ADMIN_LOGINS_RULES) novalidate {
             (hidden_field("provider", &id))
             @match refused {
@@ -287,7 +280,6 @@ fn provider_section(
             }
             (submit_button(ui, Text::ProviderSaveButton))
         }
-        }))
         form method="post" action=(ADMIN_LOGINS_CHECK) {
             (hidden_field("provider", &id))
             (secondary_button(ui, Text::ProviderCheckButton, Some((Text::ProviderButtonContext, &provider.label))))

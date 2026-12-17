@@ -9,7 +9,7 @@ subdomain's page: the old versions stay, and you can go back to one.
 Best when the site has to be built first (Hugo, Jekyll, Astro, …), or the Git server can't reach
 Bottleship.
 
-1. In Bottleship: **Settings → Tolkiens → Make a token**. Choose the subdomain it may publish. Copy
+1. In Bottleship: **Settings → Access tokens → Make a token**. Choose the subdomain it may publish. Copy
    the token (it starts with `bst_` and is shown only once).
 2. In your repository's settings, add it as a secret named `BOTTLESHIP_TOKEN`.
 3. Add a workflow that builds the site, zips it, and sends it.
@@ -47,12 +47,12 @@ revoke them again after a restore.
 
 What a token can do: upload new versions of **one** subdomain. Nothing else: it can't sign in or
 open any page. It works only in the `Authorization` header. Revoke it at any time on
-**Settings → Tolkiens**; every use is in the activity log under your name. Ten wrong tokens from
+**Settings → Access tokens**; every use is in the activity log under your name. Ten wrong tokens from
 one address stop that address for 15 minutes.
 
 ## 2. Bottleship fetches it when you push (finished sites)
 
-First turn on **Publish from Git** in **Settings → Optional features**; it is off until you do. Way 1
+First turn on **Publish from Git** in **Settings → General**; it is off until you do. Way 1
 (upload tokens) works either way.
 
 Best when the repository holds the finished site (plain HTML, or a folder like `public/` that is

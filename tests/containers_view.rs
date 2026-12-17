@@ -178,6 +178,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -386,12 +387,14 @@ async fn seed(server: &Server) {
             let containers = serde_json::json!([
                 {"name": "sonarr", "image": "lscr.io/linuxserver/sonarr:4", "state": "running",
                  "status": "Up", "health": "healthy", "ports": ["0.0.0.0:7777->8989/tcp"]},
+                {"name": "pihole", "image": "pihole/pihole:latest", "state": "running",
+                 "status": "Up", "health": null, "ports": ["0.0.0.0:8053->80/tcp"]},
                 {"name": "jellyfin", "image": "jellyfin/jellyfin:10.11", "state": "exited",
                  "status": "Exited", "health": null, "ports": []}
             ]);
             db.execute(
                 "INSERT INTO machines (id, name, hostname, version, os, arch, allowed, made_at, paired_at, last_seen, ghostship_key, containers)
-                 VALUES (?1, 'Basement box', 'media', '1.0', 'Debian', 'x86_64', 'stats,containers', ?2, ?2, ?2, ?3, ?4)",
+                 VALUES (?1, 'Basement box', 'media', '1.0', 'Debian', 'x86_64', 'stats,containers,suricata', ?2, ?2, ?2, ?3, ?4)",
                 (MACHINE, at, [7u8; 32].as_slice(), containers.to_string()),
             )?;
             db.execute(
@@ -508,11 +511,11 @@ async fn a_password_only_admin_sees_containers_and_none_of_the_two_step_detail()
     ] {
         assert!(!body.contains(hidden), "{hidden}: {body}");
     }
-    // Without a machine, the empty state.
+    // Without a machine, how to pair one (stage 3).
     let empty = Server::new().await;
     let mut sam = empty.signed_in("Sam", PASSWORD).await;
     let none = empty.get(&mut sam, "/containers").await;
-    assert!(none.body.contains("No machines yet."), "{}", none.body);
+    assert!(none.body.contains("No host is paired yet"), "{}", none.body);
 }
 
 #[tokio::test]
@@ -552,36 +555,30 @@ async fn members_and_visitors_are_refused_and_never_offered_the_new_items() {
 }
 
 #[tokio::test]
-async fn an_admin_is_offered_both_hidden_and_adds_them_from_the_page() {
+async fn an_admin_is_offered_security_and_never_containers() {
     let server = Server::new().await;
     seed(&server).await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
 
     let menu = server.get(&mut admin, "/admin/menu").await;
-    for word in ["containers", "security"] {
-        assert!(
-            menu.body.contains(&format!("value=\"show:{word}\"")),
-            "{word}: {}",
-            menu.body
-        );
+    assert!(
+        menu.body.contains("value=\"show:security\""),
+        "{}",
+        menu.body
+    );
+    // Home and Containers left the menu in 0.0.4.
+    for word in ["home", "containers"] {
+        assert!(!menu.body.contains(&format!(":{word}\"")), "{word}");
+        let asked = server
+            .post(
+                &mut admin,
+                "/account/menu",
+                &format!("change=show%3A{word}"),
+            )
+            .await;
+        assert_eq!(asked.status, StatusCode::BAD_REQUEST, "{word}");
     }
-    let home = server.get(&mut admin, "/home").await;
-    assert!(!home.body.contains("href=\"/containers\""), "{}", home.body);
 
-    // The pages carry no pin button; the menu settings (above) offer them,
-    // and the menu handler adds them.
-    let page = server.get(&mut admin, "/containers").await;
-    assert!(!page.body.contains("class=\"menu-pin\""));
-    let added = server
-        .post(
-            &mut admin,
-            "/account/menu",
-            "change=show%3Acontainers&back=%2Fcontainers",
-        )
-        .await;
-    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
-    let security = server.get(&mut admin, "/admin/security").await;
-    assert!(!security.body.contains("class=\"menu-pin\""));
     let added = server
         .post(
             &mut admin,
@@ -591,21 +588,15 @@ async fn an_admin_is_offered_both_hidden_and_adds_them_from_the_page() {
         .await;
     assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
     let page = server.get(&mut admin, "/containers").await;
-    assert!(page.body.contains("href=\"/containers\""), "{}", page.body);
+    assert_eq!(page.status, StatusCode::OK);
     assert!(
         page.body.contains("href=\"/admin/security\""),
         "{}",
         page.body
     );
-    // Added, so the menu settings no longer offer them as hidden.
+    // Added, so the menu settings no longer offer it as hidden.
     let menu = server.get(&mut admin, "/admin/menu").await;
-    for word in ["containers", "security"] {
-        assert!(
-            !menu.body.contains(&format!("value=\"show:{word}\"")),
-            "{word}: {}",
-            menu.body
-        );
-    }
+    assert!(!menu.body.contains("value=\"show:security\""));
 }
 
 #[tokio::test]
@@ -616,9 +607,11 @@ async fn security_is_not_offered_while_its_feature_is_off() {
         .call(|db| bottleship::features::Features::default().write(db))
         .await
         .unwrap();
+    // A paired machine allowing containers and Suricata: only the switch
+    // keeps Security away.
+    seed(&server).await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
     let menu = server.get(&mut admin, "/admin/menu").await;
-    assert!(menu.body.contains("value=\"show:containers\""));
     assert!(!menu.body.contains("show:security"), "{}", menu.body);
     let asked = server
         .post(&mut admin, "/account/menu", "change=show%3Asecurity")
@@ -709,4 +702,110 @@ async fn saved_menu_rows_survive_the_rebuild() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn apps_on_machines_are_found_added_by_a_prefilled_form_and_hidden_for_good() {
+    let server = Server::new().await;
+    seed(&server).await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+
+    // The Connected tab says there is something to look at, and where.
+    let connected = server.get(&mut admin, "/admin/connections").await;
+    assert!(
+        connected.body.contains("/admin/connections?tab=found"),
+        "{}",
+        connected.body
+    );
+    let page = server.get(&mut admin, "/admin/connections?tab=found").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for shown in [
+        "Sonarr",
+        "Basement box",
+        "lscr.io/linuxserver/sonarr:4",
+        "http://media:7777",
+    ] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    // Scan now, and when the machines last sent their list.
+    assert!(page.body.contains("Scan now"), "{}", page.body);
+    assert!(
+        page.body.contains("Last looked:") || page.body.contains("No host has sent"),
+        "{}",
+        page.body
+    );
+    // An app that needs no key is added in one click (a form that posts
+    // its name, kind and address); one that needs a key opens the form.
+    assert!(
+        page.body.contains("value=\"http://media:8053\"") && page.body.contains("Add now"),
+        "{}",
+        page.body
+    );
+    assert_eq!(page.body.matches(">Add now").count(), 1, "{}", page.body);
+    // Stopped containers aren't found.
+    assert!(!page.body.contains("jellyfin/jellyfin"), "{}", page.body);
+    // Add only fills in the form: kind, address and name.
+    assert!(
+        page.body
+            .contains("/admin/connections?kind=sonarr&amp;address=http%3A%2F%2Fmedia%3A7777&amp;name=Sonarr#connection-form"),
+        "{}",
+        page.body
+    );
+    let form = server
+        .get(
+            &mut admin,
+            "/admin/connections?kind=sonarr&address=http%3A%2F%2Fmedia%3A7777&name=Sonarr",
+        )
+        .await;
+    assert!(
+        form.body.contains("value=\"http://media:7777\""),
+        "{}",
+        form.body
+    );
+    // A made-up address (no http) is not copied into the form.
+    let odd = server
+        .get(
+            &mut admin,
+            "/admin/connections?address=javascript%3Aalert(1)",
+        )
+        .await;
+    assert!(!odd.body.contains("javascript:alert"), "{}", odd.body);
+
+    // Hide it: gone from the list, counted, and kept after another look.
+    let hide = server
+        .post(
+            &mut admin,
+            "/admin/connections/hide",
+            "machine=machine-0001&kind=sonarr&host_port=media%3A7777",
+        )
+        .await;
+    assert!(hide.status.is_redirection(), "{}", hide.body);
+    let after = server.get(&mut admin, "/admin/connections?tab=found").await;
+    assert!(after.body.contains("1 hidden"), "{}", after.body);
+    assert!(!after.body.contains("http://media:7777"), "{}", after.body);
+    // And back.
+    server
+        .post(
+            &mut admin,
+            "/admin/connections/unhide",
+            "machine=machine-0001&kind=sonarr&host_port=media%3A7777",
+        )
+        .await;
+    let back = server.get(&mut admin, "/admin/connections?tab=found").await;
+    assert!(back.body.contains("http://media:7777"), "{}", back.body);
+    // A machine that doesn't exist hides nothing (and breaks nothing).
+    let none = server
+        .post(
+            &mut admin,
+            "/admin/connections/hide",
+            "machine=nope&kind=sonarr&host_port=x%3A1",
+        )
+        .await;
+    assert!(none.status.is_redirection());
+
+    // Members never see any of it.
+    let mut robin = server.member(&mut admin, "Robin").await;
+    let refused = server.get(&mut robin, "/admin/connections?tab=found").await;
+    assert_ne!(refused.status, StatusCode::OK);
+    assert!(!refused.body.contains("http://media:7777"));
 }

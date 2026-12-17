@@ -116,7 +116,7 @@ fn wanted_names(db: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
     let mut names = vec![domain];
     names.extend(super::public_websites(db)?);
     let apps = db
-        .prepare("SELECT address FROM apps ORDER BY address")?
+        .prepare("SELECT address FROM apps WHERE found_in_caddy = 0 ORDER BY address")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     names.extend(apps);

@@ -1,0 +1,36 @@
+[package]
+name = "ghostship-engine"
+version = "0.0.4"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+description = "Ghostship's container engine: Docker and Podman containers, quadlets through systemd, as a library (C5)."
+
+[dependencies]
+ghostship-proto = { version = "=0.0.4", path = "../proto" }
+# Same versions and features as Ghostship's own entries (moved here with the code; no new packages).
+tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+bollard = { version = "=0.21.1", default-features = false, features = ["pipe"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+jiff = { version = "=0.2.43", default-features = false, features = ["std"] }
+# Podman's own API (libpod) over the same Unix socket (C5 task 1b): plain HTTP/1 with hyper,
+# already in the tree (Ghostship and Bottleship use these versions). No TLS, no other hosts.
+hyper = { version = "=1.12.0", default-features = false, features = ["http1", "client"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = { version = "=0.1.5", default-features = false }
+zbus = { version = "=6.2.1", default-features = false, features = ["tokio", "proxy"] }
+# Opening files without following links (C3 stacks; moved here from Ghostship's inventory).
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

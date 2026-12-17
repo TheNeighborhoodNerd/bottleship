@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "key": "mastodon-admin",
+  "name": "Mastodon (with admin reads)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "health": {
+    "path": "/api/v2/instance"
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/v2/instance",
+      "lines": [
+        {
+          "main": [
+            "version"
+          ],
+          "detail": [
+            "version_label",
+            "active"
+          ],
+          "look": "plain",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/admin/reports?resolved=false&limit=200",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "reports"
+          ],
+          "detail": [
+            "reports_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/admin/accounts?status=pending&limit=200",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "signups"
+          ],
+          "detail": [
+            "signups_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "version": "{version}",
+    "version_label": "Mastodon",
+    "active": "{usage.users.active_month|count|grouped} active this month",
+    "reports_label": "Reports waiting",
+    "signups_label": "Sign-ups waiting",
+    "reports": "{count|count|grouped}",
+    "signups": "{count|count|grouped}"
+  },
+  "actions": []
+}

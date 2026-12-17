@@ -194,6 +194,7 @@ mod directory;
 mod email;
 mod external;
 pub mod identity;
+mod importing;
 mod invites;
 mod limits;
 mod links;
@@ -211,10 +212,11 @@ mod totp;
 mod whats_new;
 
 pub use access_ends::{ACCESS_DAYS_MAX, AccessAction, LockReason, access_ended, keep_watching};
+pub use activity::ALL as ALL_EVENTS;
 pub use activity::tidy as tidy_activity;
 pub use activity::{
-    ActivityEntry, Event, record_admin_change, record_change, record_system_change,
-    record_token_use,
+    ActivityEntry, ActivityFilter, Event, Record, record, record_admin_change, record_change,
+    record_system_change, record_token_use,
 };
 pub use branding::{Logo, LogoRefused, MAX_LOGO_BYTES};
 pub use co_admin::{co_admin_name, is_owner, tell_admin};
@@ -226,7 +228,8 @@ pub use email::{
     AdminAlert, AlertAsked, CONFIRM_LINK_SECONDS, EmailChange, EmailConfirmed, EmailForRefused,
     LinkReset, OwnEmailRefused, RESET_LINK_SECONDS, ResetAsked,
 };
-pub use external::{ImportReport, JellyfinLogin, PlexLogin, Service};
+pub use external::{JellyfinLogin, PlexLogin, Service};
+pub use importing::{ImportReport, ImportStage};
 pub use invites::{
     INVITE_DAYS_DEFAULT, INVITE_DAYS_MAX, INVITE_USES_DEFAULT, INVITE_USES_MAX, InviteCheck,
     InviteEnd, InviteId, InviteInfo, InviteJoin, InviteOpened, JoinOutcome, NewInvite,
@@ -239,7 +242,7 @@ pub use limits::{
     invite_name_limit, limits, read_counted_address, record_failure, wait_needed,
 };
 pub use links::{
-    FRESH_SIGN_IN_SECONDS, FirstPassword, JellyfinLink, LinkOutcome, PlexLink, Proof,
+    CodeProof, FRESH_SIGN_IN_SECONDS, FirstPassword, JellyfinLink, LinkOutcome, PlexLink, Proof,
     ProviderLogin, UnlinkOutcome, WayIn, Ways,
 };
 pub use looks::{BackgroundChange, LookChoice, PackageInfo, PersonalLook, Picture};
@@ -256,7 +259,7 @@ pub use secrets::{
     BackupSealer, CloudflareSealer, GitSealer, JellyfinSealer, KEY_FILE, KeyError, MailSealer,
     PiholeSealer, PlexSealer, ProviderSealer, RandomUnavailable, SecretKey,
     TEMPORARY_PASSWORD_CHARS, WidgetSealer, hex, invite_code_shown, new_token, random_bytes,
-    temporary_password,
+    random_password, temporary_password,
 };
 pub use shell::{
     DEFAULT_TAGLINE, IconRefused, MAX_ICON_BYTES, TAGLINE_MAX, TaglineRefused, ViewMode, ViewPrefs,
@@ -272,8 +275,8 @@ pub use service::{
     AccountSummary, Auth, AuthError, CodeOutcome, HashingGate, LoggedIn, LoginOutcome,
     MAX_USERNAME_CHARS, NewAccountOutcome, PENDING_LOGIN_SECONDS, PasswordChangeOutcome,
     PasswordResetOutcome, RemoveOutcome, ResetOutcome, SESSION_IDLE_SECONDS, SESSION_MAX_SECONDS,
-    ServerReset, SessionInfo, SetUpConfirm, SetUpDetails, SetUpStart, UsernameRefused,
-    forget_old_rows, keep_tidy, new_account_problems,
+    ServerReset, SessionInfo, SetUpConfirm, SetUpDetails, SetUpStart, SpacesAllowed,
+    UsernameRefused, forget_old_rows, keep_tidy, login_form, new_account_problems,
 };
 pub use settings::{
     ACTIVITY_DAY_CHOICES, DEFAULT_ACTIVITY_DAYS, DEFAULT_HOME_TILES, DEFAULT_SITE_NAME,

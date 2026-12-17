@@ -11,7 +11,8 @@ use axum::response::Response;
 use maud::html;
 
 use crate::auth::{
-    MAX_USERNAME_CHARS, MIN_PASSWORD_CHARS, NewAccountOutcome, PasswordRefused, UsernameRefused,
+    MAX_USERNAME_CHARS, MIN_PASSWORD_CHARS, NewAccountOutcome, PasswordRefused, SpacesAllowed,
+    UsernameRefused,
 };
 use crate::backup::BackupError;
 use crate::backup::archive::ArchiveError;
@@ -113,10 +114,12 @@ pub async fn submit(posted: Posted) -> Response {
         Ok(Some(problem)) => problems.push(problem),
         Err(response) => return *response,
     }
+    // Jellyfin can't be connected before the first admin exists.
     problems.extend(form_problems(
         &username,
         password,
         answer(&answers, "password_again"),
+        SpacesAllowed::No,
     ));
     if !problems.is_empty() {
         return form(&Ui::current(), &username, &problems);
@@ -185,6 +188,7 @@ pub fn new_account_problem(outcome: NewAccountOutcome) -> Option<Problem> {
                     max: MAX_USERNAME_CHARS,
                 },
                 UsernameRefused::BadCharacters => Text::UsernameBadCharacters,
+                UsernameRefused::SpacesNotAllowed => Text::UsernameSpacesNeedJellyfin,
             },
         },
         NewAccountOutcome::PasswordRefused(refused) => Problem {
@@ -200,8 +204,14 @@ pub fn new_account_problem(outcome: NewAccountOutcome) -> Option<Problem> {
 
 /// Every problem with a new account's form: the name, the password, and
 /// the two passwords matching. Shared with the admin's "Add a user" form.
-pub fn form_problems(username: &str, password: &str, again: &str) -> Vec<Problem> {
-    let (name_refused, password_refused) = crate::auth::new_account_problems(username, password);
+pub fn form_problems(
+    username: &str,
+    password: &str,
+    again: &str,
+    spaces: SpacesAllowed,
+) -> Vec<Problem> {
+    let (name_refused, password_refused) =
+        crate::auth::new_account_problems(username, password, spaces);
     let mut problems = Vec::new();
     if let Some(refused) = name_refused {
         problems.extend(new_account_problem(NewAccountOutcome::UsernameRefused(
@@ -251,7 +261,14 @@ async fn sign_in_new_admin(context: &Context, answers: &FormAnswers) -> Response
         .await;
     match outcome {
         Ok(LoginOutcome::LoggedIn(done)) => {
-            match start_session(&context.state, &done, context.token.as_ref()).await {
+            match start_session(
+                context,
+                &done,
+                context.token.as_ref(),
+                crate::privacy::places::Way::Password,
+            )
+            .await
+            {
                 Ok(cookie) => with_cookie(redirect(ADMIN_HOME), &cookie),
                 Err(error) => server_error(error),
             }

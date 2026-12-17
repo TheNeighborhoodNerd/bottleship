@@ -7,8 +7,8 @@
 //! bold. A page asking for 400 gets the 500 face (the browser's own rule).
 //!
 //! Every edge is torn cloth (#260, #267): the `gothic-2` strips, drawn by
-//! `scripts/gothic_cloth.py`. The backdrop (0.0.3) is X's own painting of a
-//! moonlit woodland, with fog and eyes drawn by `scripts/gothic_woods.py`;
+//! `scripts/gothic_cloth.py`. The backdrop (0.0.4) is the owner's own painting of a
+//! moonlit woodland in two layers, with fog and eyes drawn by `scripts/gothic_woods.py`;
 //! the bats' wingbeat is `scripts/gothic_bats.py`, and the moon's phases
 //! `scripts/gothic_moon.py`.
 
@@ -106,8 +106,16 @@ pub const SCENE: Scene = Scene {
             include_bytes!("../../../themes/gothic/art/gothic-4-phases.svg"),
         ),
         (
-            "gothic-5-woods.webp",
-            include_bytes!("../../../themes/gothic/art/gothic-5-woods.webp"),
+            "gothic-6-forest.webp",
+            include_bytes!("../../../themes/gothic/art/gothic-6-forest.webp"),
+        ),
+        (
+            "gothic-6-trees-left.webp",
+            include_bytes!("../../../themes/gothic/art/gothic-6-trees-left.webp"),
+        ),
+        (
+            "gothic-6-trees-right.webp",
+            include_bytes!("../../../themes/gothic/art/gothic-6-trees-right.webp"),
         ),
         (
             "gothic-5-fog-a.svg",

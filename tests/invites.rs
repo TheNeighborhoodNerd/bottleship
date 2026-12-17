@@ -1128,3 +1128,58 @@ async fn a_club_invite_stops_when_its_maker_is_demoted_midway() {
     assert_eq!(this.ended, InviteEnd::MakerNotAdmin);
     assert_eq!(this.uses, 1);
 }
+
+/// Rules to agree to (Task 19): with rules set, no account is made without
+/// the tick for the current version, the invite is not used up by a refusal,
+/// and the agreement is kept with the account.
+#[tokio::test]
+async fn join_rules_need_the_current_version_ticked() {
+    let install = install().await;
+    install
+        .db
+        .call(|db| bottleship::welcome_rules::set(db, "About.", "Be kind.").map(|_| ()))
+        .await
+        .unwrap();
+    let made = invite(&install, Vec::new(), 3).await;
+    let before = account_count(&install).await;
+    for ticked in [None, Some(0), Some(2)] {
+        let outcome = install
+            .auth
+            .join_agreeing(&made.code, "Robin", ROBINS, ticked, stranger(1), NOW + 1)
+            .await
+            .unwrap();
+        assert_eq!(outcome, JoinOutcome::RulesNotAgreed, "{ticked:?}");
+    }
+    // The plain call (no tick) is refused the same way.
+    assert_eq!(
+        join(&install, &made.code, "Robin", NOW + 2).await,
+        JoinOutcome::RulesNotAgreed
+    );
+    assert_eq!(account_count(&install).await, before);
+    let uses: i64 = install
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM invite_uses", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(uses, 0, "a refusal does not use the invite up");
+
+    let outcome = install
+        .auth
+        .join_agreeing(&made.code, "Robin", ROBINS, Some(1), stranger(1), NOW + 3)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, JoinOutcome::Joined(_)), "{outcome:?}");
+    let kept: (String, i64, i64) = install
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT a.username, g.version, g.agreed_at FROM join_agreements g
+                   JOIN accounts a ON a.id = g.account_id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept, ("Robin".to_string(), 1, NOW + 3));
+}

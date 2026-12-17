@@ -92,6 +92,14 @@ pub fn router(state: AppState) -> Router {
             pages::common::SIGN_IN_PASSKEY_FINISH,
             passkeys::sign_in_finish,
         )
+        .public_post(
+            pages::common::SIGN_IN_PASSKEY_ANY_START,
+            passkeys::sign_in_any_start,
+        )
+        .public_post(
+            pages::common::SIGN_IN_PASSKEY_ANY_FINISH,
+            passkeys::sign_in_any_finish,
+        )
         // Signed in.
         .admin_get_with(ADMIN_HOME, admin::show)
         .member_get_with(ACCOUNT, account::show)
@@ -115,10 +123,18 @@ pub fn router(state: AppState) -> Router {
             pages::common::CONFIRM_PASSKEY_FINISH,
             passkeys::confirm_finish,
         )
+        .member_post_with(
+            pages::common::CONFIRM_PASSKEY_HIGH_RISK,
+            passkeys::confirm_high_risk_finish,
+        )
         .member_post_with(CHANGE_PASSWORD, account::change_password)
         .member_post_with(pages::common::ACCOUNT_LOOK, account::save_look)
         .member_post_with(pages::common::ACCOUNT_COLOURS, account::save_colours)
         .member_post_with(pages::common::ACCOUNT_MENU, account::save_menu)
+        .member_post_with(
+            pages::common::ACCOUNT_START_PAGE,
+            pages::start_page::save_own,
+        )
         .admin_get_with(pages::common::ADMIN_MENU, account::admin_menu)
         .member_post_with(ACCOUNT_EMAIL, account::save_email)
         // What's new after an update (#491).
@@ -167,6 +183,8 @@ pub fn router(state: AppState) -> Router {
         .public_post(RESET, pages::forgot::reset)
         .admin_post_with(ADMIN_ALERTS_DISMISS, pages::admin::dismiss_alert)
         .admin_get_with(ADMIN_USER_EMAIL, admin_users::email_form)
+        .admin_get_with(pages::common::ADMIN_USER_PLACES, pages::places::of_one)
+        .member_get_with(pages::common::ACCOUNT_PLACES, pages::places::mine)
         .admin_post_with(ADMIN_USER_EMAIL, admin_users::save_email)
         .admin_get_with(ADMIN_USER_ACCESS, admin_users::access_form)
         .admin_post_with(ADMIN_USER_ACCESS, admin_users::save_access)
@@ -186,6 +204,11 @@ pub fn router(state: AppState) -> Router {
         // Template pages, the same way.
         .public_get(PAGES, site_pages::index)
         .public_get("/p/{slug}", site_pages::show)
+        .public_get(pages::common::PRIVACY, pages::privacy::show)
+        .member_post_with(pages::common::PRIVACY_OK, pages::privacy::ok)
+        .member_post_with(pages::common::PRIVACY_CHOICE, pages::privacy::choice)
+        .admin_post_with(pages::common::PRIVACY_ADMIN, pages::privacy::save)
+        .admin_post_with(pages::common::PRIVACY_APP, pages::privacy::mark)
         // Messages may be up to 5,000 characters in any script, so more than
         // the usual form limit (review, 2026-11-18).
         .public_post_limited(pages::common::CONTACT, site_pages::contact, 64 * 1024)
@@ -210,6 +233,12 @@ pub fn router(state: AppState) -> Router {
             pages::admin_site_git::hook,
             crate::gitpublish::MAX_HOOK_BYTES,
         )
+        // Containers C4: a stack's Git host says there's a new version.
+        .public_post_limited(
+            pages::common::STACK_HOOK,
+            pages::admin_stack_git::hook,
+            crate::gitpublish::MAX_HOOK_BYTES,
+        )
         .public_get(PAGE_PICTURE, site_pages::picture)
         // The admin backend.
         .admin_get_with(ADMIN_USERS, admin_users::list)
@@ -221,6 +250,9 @@ pub fn router(state: AppState) -> Router {
         .admin_get_with(ADMIN_USER_PASSWORD, admin_users::confirm_new_password)
         .admin_post_with(ADMIN_USER_PASSWORD, admin_users::new_password)
         .admin_get_with(ADMIN_INVITES, pages::admin_invites::show)
+        .admin_get_with(pages::common::ADMIN_WELCOME, pages::admin_welcome::show)
+        .admin_post_with(pages::common::ADMIN_WELCOME, pages::admin_welcome::save)
+        .member_get_with(pages::common::WELCOME, pages::welcome::show)
         .admin_post_with(ADMIN_INVITES, pages::admin_invites::make)
         .admin_post_with(ADMIN_INVITES_CANCEL, pages::admin_invites::cancel)
         .public_get(JOIN, pages::join::show)
@@ -236,6 +268,10 @@ pub fn router(state: AppState) -> Router {
             pages::admin_page_access::save,
         )
         .admin_post_with(ADMIN_GROUPS, admin_groups::create)
+        .admin_post_with(
+            pages::common::ADMIN_GROUP_START_PAGE,
+            pages::start_page::save_group,
+        )
         .admin_get_with(ADMIN_GROUP_DELETE, admin_groups::confirm_delete)
         .admin_post_with(ADMIN_GROUP_DELETE, admin_groups::delete)
         .admin_get_with(ADMIN_SETTINGS, admin_settings::show)
@@ -286,6 +322,10 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_SIDEBAR_ICON_ADDRESS,
             admin_sidebar::address,
         )
+        .admin_post_with(
+            pages::common::ADMIN_SIDEBAR_ICON_WEBSITE,
+            admin_sidebar::website,
+        )
         .admin_get_with("/admin/icon-preview/{name}", admin_sidebar::preview)
         .member_get_with("/icon/{source}/{key}", admin_sidebar::serve)
         .admin_post_with(
@@ -313,6 +353,10 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_ANNOUNCEMENTS,
             pages::admin_announcements::add,
         )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_ANNOUNCEMENTS_MASTODON,
+            pages::admin_announcements::mastodon,
+        )
         .admin_post_with(
             pages::common::ADMIN_ANNOUNCEMENTS_END,
             pages::admin_announcements::end,
@@ -338,6 +382,12 @@ pub fn router(state: AppState) -> Router {
             pages::admin_maintenance::switch_off,
         )
         .admin_get_with(pages::common::ADMIN_VISITS, pages::admin_visits::show)
+        .admin_post_with(
+            pages::common::ADMIN_VISITS_FUNNELS,
+            pages::visit_funnels::save,
+        )
+        .public_get("/go/{name}", pages::visit_funnels::go)
+        .admin_get_with(pages::common::ADMIN_MAP, pages::admin_map::show)
         .admin_get_with(ADMIN_DASHBOARDS, admin_dashboards::list)
         .admin_get_with(
             pages::common::ADMIN_BOARD_APPS,
@@ -352,8 +402,16 @@ pub fn router(state: AppState) -> Router {
             pages::admin_board_apps::delete,
         )
         .admin_post_with(
+            pages::common::ADMIN_BOARD_APPS_TEST,
+            pages::admin_board_apps::test,
+        )
+        .admin_post_with(
             pages::common::ADMIN_BOARD_EDIT,
             pages::admin_board_edit::edit,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_BOARD_CARD,
+            pages::admin_board_card::show,
         )
         .admin_get_with(
             pages::common::ADMIN_BOARD_ITEM,
@@ -401,6 +459,38 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_BOARD_REMOVE,
             pages::admin_board_edit::confirm_remove,
         )
+        // Settings → Server → Import (#481); the old address still answers.
+        .admin_get_with(pages::common::ADMIN_IMPORT, pages::admin_homepage::show)
+        // Its parts for stacks, container alerts and device names.
+        .two_step_admin_upload_with(
+            pages::common::ADMIN_IMPORT_STACKS,
+            pages::admin_imports::stacks,
+            pages::admin_imports::STACKS_UPLOAD,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_IMPORT_STACKS_OPEN,
+            pages::admin_imports::stacks_open,
+            pages::admin_stack_edit::EDIT_FORM_BYTES,
+        )
+        .two_step_admin_upload_with(
+            pages::common::ADMIN_IMPORT_ALERTS,
+            pages::admin_imports::alerts,
+            pages::admin_imports::ALERTS_UPLOAD,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_IMPORT_ALERTS_CONFIRM,
+            pages::admin_imports::alerts_confirm,
+            pages::admin_imports::ALERTS_FORM,
+        )
+        .admin_upload_with(
+            pages::common::ADMIN_IMPORT_DEVICES,
+            pages::admin_imports::devices,
+            pages::admin_imports::DEVICES_UPLOAD,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_IMPORT_DEVICES_CONFIRM,
+            pages::admin_imports::devices_confirm,
+        )
         // Import from Homepage, Homarr or Organizr (steps 42, 45f).
         .admin_get_with(
             pages::common::ADMIN_HOMEPAGE_IMPORT,
@@ -424,6 +514,10 @@ pub fn router(state: AppState) -> Router {
         .admin_post_with(
             pages::common::ADMIN_HOMEPAGE_IMPORT_TICK,
             pages::admin_homepage::tick,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_BOARD_REFRESH,
+            admin_dashboards::refresh,
         )
         .admin_post_with(ADMIN_DASHBOARDS, admin_dashboards::save)
         .admin_get_with(ADMIN_DASHBOARD_DELETE, admin_dashboards::confirm_delete)
@@ -470,6 +564,10 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_TILE_ICON_ADDRESS,
             admin_sidebar::tile_address,
         )
+        .admin_post_with(
+            pages::common::ADMIN_TILE_ICON_WEBSITE,
+            admin_sidebar::tile_website,
+        )
         .admin_post_with(ADMIN_TILES_ARRANGE, admin_dashboards::arrange)
         .admin_upload_with(
             pages::common::ADMIN_BOARD_SAVE,
@@ -511,7 +609,16 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_LANDING_GROUPS,
             admin_landing::save_groups,
         )
+        .admin_site_upload_with(
+            pages::common::ADMIN_LANDING_HTML,
+            admin_landing::upload_html,
+        )
+        .admin_get(
+            pages::common::ADMIN_LANDING_AI_RULES,
+            admin_landing::ai_rules,
+        )
         .admin_get_with(ADMIN_LOOK, admin_look::show)
+        .admin_get_with(pages::common::ADMIN_LOOK_TEMPLATE, admin_look::template)
         .admin_get(pages::common::ADMIN_THEME_OLD, admin_look::old_address)
         .admin_get_with(
             pages::common::ADMIN_PAGE_HTML_DOWNLOAD,
@@ -534,6 +641,10 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_COLLECTIONS,
             pages::admin_collections::create,
         )
+        .admin_post_with(
+            pages::common::ADMIN_COLLECTIONS_READY,
+            pages::admin_collections::create_ready,
+        )
         .admin_get_with(
             pages::common::ADMIN_COLLECTION,
             pages::admin_collections::settings,
@@ -545,6 +656,23 @@ pub fn router(state: AppState) -> Router {
         .admin_post_with(
             pages::common::ADMIN_COLLECTION_FIELD_ADD,
             pages::admin_collections::add_field,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_COLLECTION_NOTICE,
+            pages::collection_notice::save,
+        )
+        .script_route(
+            "/notice/{secret}",
+            axum::routing::post(pages::collection_notice::receive),
+        )
+        .admin_upload_with(
+            pages::common::ADMIN_COLLECTION_IMPORT,
+            pages::admin_collections::import,
+            crate::collections::csv::MAX_BYTES + 64 * 1024,
+        )
+        .member_get_with(
+            pages::common::COLLECTION_EXPORT,
+            pages::admin_collections::export,
         )
         .admin_post_with(
             pages::common::ADMIN_COLLECTION_FIELD_REMOVE,
@@ -674,6 +802,25 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_get_with(ADMIN_CADDY_OTHER_PROXIES, admin_caddy::other_proxies)
         .two_step_admin_post_with(ADMIN_CADDY_OTHER_PROXIES, admin_caddy::show_other_proxies)
         .two_step_admin_post_with(ADMIN_CADDY_OFFLINE, admin_caddy::go_offline)
+        .two_step_admin_get_with(pages::common::ADMIN_CADDYFILE, pages::admin_caddyfile::show)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CADDYFILE_TEXT,
+            pages::admin_caddyfile::text,
+        )
+        // Room for a whole Caddyfile, as a form sends it.
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_CADDYFILE_PREVIEW,
+            pages::admin_caddyfile::preview,
+            crate::caddy::edit::MAX_BYTES * 4,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CADDYFILE_SAVE,
+            pages::admin_caddyfile::save,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CADDY_FOUND,
+            pages::admin_caddyfile::save_found,
+        )
         .two_step_admin_post_with(
             ADMIN_CADDY_ADMIN_HOME_ONLY,
             admin_caddy::save_admin_home_only,
@@ -735,6 +882,11 @@ pub fn router(state: AppState) -> Router {
             pages::uptime_pages::check_page,
         )
         .admin_get_with(
+            pages::common::ADMIN_UPTIME_EDIT,
+            pages::uptime_pages::check_page,
+        )
+        .two_step_admin_post_with(pages::common::ADMIN_UPTIME_EDIT, pages::uptime_web::edit)
+        .admin_get_with(
             pages::common::ADMIN_UPTIME_NEW,
             pages::uptime_pages::new_page,
         )
@@ -752,6 +904,46 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MONITOR_ALERTS,
             pages::monitor::save_alerts,
         )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_PAUSE,
+            pages::uptime_actions::pause,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_MONITOR_MAINTENANCE,
+            pages::uptime_maintenance::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_MAINTENANCE,
+            pages::uptime_maintenance::add,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_MAINTENANCE_DELETE,
+            pages::uptime_maintenance::delete,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_GROUP,
+            pages::uptime_actions::organise_check,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_ORGANISE,
+            pages::uptime_actions::delete_label,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_MONITOR_DELETE,
+            pages::uptime_actions::confirm_delete,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_DELETE,
+            pages::uptime_actions::delete,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_BULK,
+            pages::uptime_actions::bulk,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_BULK_DELETE,
+            pages::uptime_actions::bulk_delete,
+        )
         .admin_get_with(pages::common::ADMIN_MACHINES, pages::admin_machines::show)
         .admin_get_with(
             pages::common::ADMIN_MACHINES_STAND_IN,
@@ -762,6 +954,148 @@ pub fn router(state: AppState) -> Router {
         .admin_get_with(pages::common::CONTAINERS, pages::containers_view::show)
         .admin_get_with(pages::common::MACHINES, pages::machines_view::list)
         .admin_get_with(pages::common::MACHINES_ONE, pages::machines_view::one)
+        .two_step_admin_get_with(
+            pages::common::MACHINES_CONTAINER,
+            pages::container_page::show,
+        )
+        .two_step_admin_get_with(
+            pages::common::MACHINES_CONTAINER_LOGS_TXT,
+            pages::container_logs::download,
+        )
+        .two_step_admin_get_with(
+            pages::common::MACHINES_LOGS_MERGED,
+            pages::merged_logs::show,
+        )
+        .two_step_admin_get_with(
+            pages::common::MACHINES_LOGS_MERGED_ZIP,
+            pages::merged_logs::download,
+        )
+        .two_step_admin_get_with(
+            pages::common::MACHINES_STORAGE,
+            pages::machine_storage::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_PRUNE,
+            pages::machine_storage::prune,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_CHECK_UPDATES,
+            pages::machines_updates::check_now,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_BULK,
+            pages::machines_bulk::apply,
+        )
+        .two_step_admin_get_with(pages::common::MACHINES_BULK, pages::machines_bulk::show)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_WINDOW,
+            pages::machine_window::save,
+        )
+        // Containers C3: a stack's page, its actions, the editor and the
+        // review. The editor's forms carry a stack's text, so they may be
+        // bigger than other forms.
+        .two_step_admin_get_with(pages::common::ADMIN_STACK, pages::admin_stack::show)
+        .two_step_admin_post_with(pages::common::ADMIN_STACK_ACT, pages::admin_stack::act)
+        .two_step_admin_post_with(pages::common::ADMIN_STACK_FIX_Z, pages::admin_stack::fix_z)
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_EDIT,
+            pages::admin_stack_edit::edit,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_STACK_EDIT,
+            pages::admin_stack_edit::make_draft,
+            pages::admin_stack_edit::EDIT_FORM_BYTES,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_NEW,
+            pages::admin_stack_edit::new_form,
+        )
+        .two_step_admin_get_with(pages::common::ADMIN_TEMPLATES, pages::admin_templates::list)
+        .two_step_admin_get_with(
+            pages::common::ADMIN_TEMPLATES_USE,
+            pages::admin_templates::use_form_page,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_TEMPLATES_USE,
+            pages::admin_templates::use_post,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_STACK_NEW,
+            pages::admin_stack_edit::new_post,
+            pages::admin_stack_edit::EDIT_FORM_BYTES,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_CONVERT,
+            pages::admin_stack_convert::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_CONVERT,
+            pages::admin_stack_convert::post,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_COPY,
+            pages::admin_stack_copy::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_COPY,
+            pages::admin_stack_copy::post,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_TEMPLATES_CUSTOM,
+            pages::admin_templates_custom::form,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_TEMPLATES_CUSTOM,
+            pages::admin_templates_custom::post,
+            pages::admin_stack_edit::EDIT_FORM_BYTES,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_TEMPLATE,
+            pages::admin_templates_custom::from_stack_form,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_TEMPLATE,
+            pages::admin_templates_custom::from_stack_post,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_STACK_REVIEW,
+            pages::admin_stack_edit::review_page,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_WRITE,
+            pages::admin_stack_edit::write,
+        )
+        // Containers C4: deploying a stack from Git.
+        .two_step_admin_post_with(pages::common::ADMIN_STACK_GIT, pages::admin_stack_git::save)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_GIT_REVIEW,
+            pages::admin_stack_git::review,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_GIT_APPROVE,
+            pages::admin_stack_git::approve,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_GIT_CHECK,
+            pages::admin_stack_git::check_now,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STACK_GIT_REMOVE,
+            pages::admin_stack_git::remove,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_QUEUE_CANCEL,
+            pages::machine_window::cancel,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_REGISTRY_ADD,
+            pages::machine_registries::add,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_REGISTRY_REMOVE,
+            pages::machine_registries::remove,
+        )
+        .admin_get_with(pages::common::MACHINES_USAGE, pages::machines_usage::show)
         .member_get_with(pages::common::NOTIFICATIONS, pages::notifications::show)
         .public_get(
             pages::common::NOTIFICATIONS_OLD,
@@ -769,6 +1103,30 @@ pub fn router(state: AppState) -> Router {
         )
         .member_get_with(pages::common::REPORT, pages::reports::show)
         .member_post_with(pages::common::REPORT, pages::reports::send)
+        .member_get_with(pages::common::REPORT_ONE, pages::reports::one)
+        .member_post_with(pages::common::REPORT_ANSWER, pages::reports::answer_report)
+        .member_upload_with(
+            pages::common::REPORT_IMAGE,
+            pages::reports::add_image,
+            crate::reports::images::MAX_BYTES + 64 * 1024,
+        )
+        .member_get_with(pages::common::REPORT_IMAGE, pages::reports::image)
+        .admin_get_with(
+            pages::common::ADMIN_REPORTS_IMAGE,
+            pages::reports::admin_image,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_NOTE,
+            pages::reports::admin_note,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_ASSIGN,
+            pages::reports::admin_assign,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_URGENT,
+            pages::reports::admin_urgent,
+        )
         .admin_get_with(pages::common::ADMIN_REPORTS, pages::reports::admin_show)
         .admin_post_with(
             pages::common::ADMIN_REPORTS_REPLY,
@@ -783,6 +1141,43 @@ pub fn router(state: AppState) -> Router {
             pages::reports::admin_delete,
         )
         .admin_post_with(pages::common::ADMIN_REPORTS_DEV, pages::reports::admin_dev)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_REPORTS_KEEP,
+            pages::reports::admin_keep,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_REPORTS_DELETE_ASK,
+            pages::reports::admin_delete_ask,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_EMAIL,
+            pages::reports::admin_email,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_EMAIL_CLEAR,
+            pages::reports::admin_email_clear,
+        )
+        .member_post_with(pages::common::REPORT_EMAIL, pages::reports::member_email)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_REPORTS_FORGE_CONNECT,
+            pages::reports::forge_connect,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_REPORTS_FORGE_CHOICES,
+            pages::reports::forge_choices,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_REPORTS_FORGE_DISCONNECT,
+            pages::reports::forge_disconnect,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_REPORTS_FORGE_PREVIEW,
+            pages::reports::forge_preview,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_REPORTS_FORGE_SEND,
+            pages::reports::forge_send,
+        )
         .member_post_with(
             pages::common::NOTIFICATIONS_DELETE,
             pages::notifications::delete,
@@ -790,6 +1185,10 @@ pub fn router(state: AppState) -> Router {
         .member_post_with(
             pages::common::NOTIFICATIONS_DELETE_READ,
             pages::notifications::delete_read,
+        )
+        .member_post_with(
+            pages::common::NOTIFICATIONS_READ_ALL,
+            pages::notifications::read_all,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_CODE,
@@ -799,9 +1198,78 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MACHINES_REMOVE,
             pages::admin_machines::remove,
         )
+        .admin_post_with(
+            pages::common::ADMIN_MACHINES_CARD_HIDE,
+            pages::admin_machines::hide_card,
+        )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_ACTION,
             pages::admin_machines::action,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_CHANGE,
+            pages::container_changes::change,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_POD,
+            pages::machine_pods::action,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_POD_CREATE,
+            pages::machine_pods::create,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_STORAGE_CREATE,
+            pages::storage_create::create,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_IMAGE,
+            pages::machine_images::act,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_IMAGE_SEARCH,
+            pages::machine_images::search,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_IMAGE_EXPORT,
+            pages::machine_image_files::export,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_IMAGE_UPLOAD,
+            pages::machine_image_files::upload_form,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_MACHINES_IMAGE_IMPORT,
+            pages::machine_image_files::import,
+            pages::machine_image_files::upload_bytes(),
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_CONSOLE,
+            pages::container_console::form,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_CONSOLE,
+            pages::container_console::open,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_CONSOLE_SOCKET,
+            pages::container_console_socket::socket,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_CONTAINER_NEW,
+            pages::container_new::new_form,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_CONTAINER_NEW,
+            pages::container_new::new_post,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_RECREATE,
+            pages::container_new_review::recreate,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_REVEAL,
+            pages::container_reveal::reveal,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_UNIT,
@@ -810,6 +1278,10 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_WATCHER,
             pages::admin_machines::watcher,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_REACH,
+            pages::admin_machines::reach,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_LIMITS,
@@ -865,6 +1337,12 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_UPTIME_CHECK_ADD,
             pages::uptime_pages::add_port_check,
         )
+        // Web page checks, and trying an address first (#521).
+        .two_step_admin_post_with(pages::common::ADMIN_UPTIME_WEB_ADD, pages::uptime_web::add)
+        .admin_post_with(
+            pages::common::ADMIN_UPTIME_WEB_TEST,
+            pages::uptime_web::test,
+        )
         .two_step_admin_post_with(
             pages::common::ADMIN_UPTIME_CHECK_REMOVE,
             pages::uptime_pages::remove_port_check,
@@ -902,10 +1380,32 @@ pub fn router(state: AppState) -> Router {
         // The network map (step 44): admins only.
         .admin_get_with(pages::common::ADMIN_NETWORK, pages::admin_network::show)
         .admin_get_with(pages::common::ADMIN_NETWORK_MAP, pages::network_map::show)
+        .admin_get_with(
+            pages::common::ADMIN_NETWORK_TRAFFIC,
+            pages::network_map::traffic,
+        )
         // The container map (step 51): two-step admins, as the machine pages.
         .two_step_admin_get_with(
             pages::common::ADMIN_CONTAINERS,
             pages::admin_containers::show,
+        )
+        // Container alert rules (C6): the same.
+        .two_step_admin_get_with(
+            pages::common::ADMIN_CONTAINER_ALERTS,
+            pages::admin_container_alerts::show,
+        )
+        // Scheduled jobs (C4): the same.
+        .two_step_admin_get_with(
+            pages::common::ADMIN_CONTAINER_JOBS,
+            pages::admin_container_jobs::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CONTAINER_JOBS,
+            pages::admin_container_jobs::save,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CONTAINERS_GRAFANA,
+            pages::admin_containers::grafana,
         )
         .admin_get_with(
             pages::common::ADMIN_NETWORK_DEVICE,
@@ -916,12 +1416,36 @@ pub fn router(state: AppState) -> Router {
             pages::admin_network::save,
         )
         .admin_post_with(
+            pages::common::ADMIN_NETWORK_DIAGRAM,
+            pages::network_diagram::save,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_NETWORK_DIAGRAM_SVG,
+            pages::network_diagram::export_svg,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_RACKS,
+            pages::network_racks::save,
+        )
+        .admin_post_with(
             pages::common::ADMIN_NETWORK_FORGET,
             pages::admin_network::forget,
         )
         .admin_post_with(
             pages::common::ADMIN_NETWORK_GONE,
             pages::admin_network::save_gone,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_HISTORY_DAYS,
+            pages::admin_network::save_history,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_HISTORY_FORGET,
+            pages::admin_network::forget_history,
+        )
+        .admin_get_with(
+            pages::common::ADMIN_NETWORK_HISTORY,
+            pages::network_map::history,
         )
         // Intrusion alerts from Suricata (step 50b): admins only.
         .two_step_admin_get_with(pages::common::ADMIN_FEATURES, pages::admin_features::show)
@@ -972,6 +1496,10 @@ pub fn router(state: AppState) -> Router {
             pages::admin_cloudflare::remove_tunnel,
         )
         .two_step_admin_post_with(pages::common::ADMIN_ALERTS_SAVE, pages::admin_alerts::save)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CONTAINER_ALERTS_SAVE,
+            pages::admin_container_alerts::save,
+        )
         // Admin tokens (step 34).
         .admin_get_with(pages::common::ADMIN_TOKENS, pages::admin_tokens::show)
         .two_step_admin_post_with(pages::common::ADMIN_TOKENS, pages::admin_tokens::make)
@@ -998,6 +1526,19 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_INTEGRATIONS_SWITCH,
             pages::admin_integrations::switch,
         )
+        // Make your own: a custom API on a form.
+        .admin_get_with(
+            pages::common::ADMIN_CUSTOM_API,
+            pages::admin_custom_api::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CUSTOM_API,
+            pages::admin_custom_api::make,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CUSTOM_API_REMOVE,
+            pages::admin_custom_api::remove,
+        )
         // App connections (step 29).
         .admin_get_with(
             pages::common::ADMIN_CONNECTIONS,
@@ -1018,6 +1559,14 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_CONNECTIONS_REMOVE,
             pages::admin_connections::remove,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_FOUND_HIDE,
+            pages::admin_connections::hide,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_FOUND_UNHIDE,
+            pages::admin_connections::unhide,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_CONNECTIONS_CHECK,
@@ -1049,6 +1598,14 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(ADMIN_JELLYFIN, pages::admin_jellyfin::save)
         .two_step_admin_post_with(ADMIN_JELLYFIN_CHECK, pages::admin_jellyfin::check)
         .two_step_admin_post_with(ADMIN_JELLYFIN_IMPORT, pages::admin_jellyfin::import)
+        .two_step_admin_get_with(
+            pages::common::ADMIN_IMPORT_PEOPLE,
+            pages::admin_import_people::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_IMPORT_PEOPLE,
+            pages::admin_import_people::start,
+        )
         .two_step_admin_post_with(ADMIN_JELLYFIN_FORGET, pages::admin_jellyfin::forget)
         .two_step_admin_post_with(ADMIN_PLEX_CONNECT, pages::admin_plex::connect)
         .two_step_admin_get_with(ADMIN_PLEX_BACK, pages::admin_plex::back)

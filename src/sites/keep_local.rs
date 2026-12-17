@@ -15,7 +15,7 @@ use std::pin::Pin;
 
 use sha2::{Digest, Sha256};
 
-use super::outside::{self, Kind, Outside};
+use super::outside::{self, Kind, Outside, replaced};
 
 /// The most one file may be.
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
@@ -23,6 +23,13 @@ pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 40 * 1024 * 1024;
 /// The most files one press downloads.
 pub const MAX_FILES: usize = 100;
+/// The most addresses read in one downloaded stylesheet. Real ones have a few
+/// hundred at most; each is written back longer than it was.
+const MOST_REFERENCES: usize = 10_000;
+/// The most addresses asked for in one press, kept or not: a stylesheet with
+/// a million different `url()` must not make a million requests (security
+/// review, 2026-12-15).
+const MAX_ASKED: usize = 3 * MAX_FILES;
 /// How deep stylesheets are followed: a page's stylesheet, the stylesheet it
 /// imports, and the fonts and pictures that one names.
 const MAX_DEPTH: usize = 3;
@@ -89,6 +96,12 @@ fn local_path(url: &url::Url, kind: Kind) -> String {
             }
         })
         .collect();
+    // `..` and `.` are no folder names.
+    let host = if host.trim_matches('.').is_empty() {
+        "site".to_string()
+    } else {
+        host
+    };
     let digest = Sha256::digest(url.as_str().as_bytes());
     let tag = crate::auth::hex(&digest[..4]);
     let last = url
@@ -132,60 +145,44 @@ fn relative(from: &str, to: &str) -> String {
     way
 }
 
-/// Replaces the given places in `text`, from the end so earlier places stay
-/// right.
-fn replaced(text: &str, mut changes: Vec<(usize, usize, String)>) -> String {
-    changes.sort_by_key(|change| std::cmp::Reverse(change.0));
-    let mut out = text.to_string();
-    let mut last_start = usize::MAX;
-    for (start, end, with) in changes {
-        // Overlapping places can't happen with what the reader gives, but
-        // never let one cut into another.
-        if end > last_start || end > out.len() || start > end {
-            continue;
-        }
-        out.replace_range(start..end, &with);
-        last_start = start;
-    }
-    out
-}
-
 /// Takes the `integrity` check off tags that now point at a kept copy: the
 /// copy of a stylesheet names its fonts differently, so its fingerprint
 /// changed, and it comes from Bottleship itself now anyway.
 fn without_integrity(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(open) = rest.find('<') {
-        let Some(close) = rest[open..].find('>').map(|close| open + close) else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        let tag = &rest[open..=close];
-        let points_here = ["\"outside/", "'outside/", "=outside/", "/outside/"]
-            .iter()
-            .any(|mark| tag.contains(mark));
-        let lower = tag.to_ascii_lowercase();
-        match (points_here, lower.find(" integrity=")) {
-            (true, Some(at)) => {
-                let value = at + " integrity=".len();
-                let end = match tag.as_bytes().get(value) {
-                    Some(quote @ (b'"' | b'\'')) => tag[value + 1..]
-                        .find(char::from(*quote))
-                        .map_or(tag.len() - 1, |end| value + 1 + end + 1),
-                    _ => tag[value..]
-                        .find(|letter: char| letter.is_ascii_whitespace() || letter == '>')
-                        .map_or(tag.len() - 1, |end| value + end),
-                };
-                out.push_str(&tag[..at]);
-                out.push_str(&tag[end..]);
-            }
-            _ => out.push_str(tag),
+    let bytes = html.as_bytes();
+    let mut changes = Vec::new();
+    for tag in outside::tags(html) {
+        let points_here = ["src", "href"].iter().any(|name| {
+            tag.attribute(name).is_some_and(|at| {
+                let mut way = html[at.start..at.end].trim();
+                while let Some(rest) = way.strip_prefix("../") {
+                    way = rest;
+                }
+                way.strip_prefix(FOLDER)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        });
+        if !points_here {
+            continue;
         }
-        rest = &rest[close + 1..];
+        for attribute in &tag.attributes {
+            if attribute.name != "integrity" {
+                continue;
+            }
+            // The space before it goes too, unless what follows needs it.
+            let mut from = attribute.from;
+            if bytes
+                .get(attribute.after)
+                .is_some_and(|next| next.is_ascii_whitespace() || *next == b'>')
+            {
+                while from > 0 && bytes[from - 1].is_ascii_whitespace() {
+                    from -= 1;
+                }
+            }
+            changes.push((from, attribute.after, String::new()));
+        }
     }
-    out.push_str(rest);
-    out
+    replaced(html, changes)
 }
 
 /// Downloads what `files` (the live upload: path and contents) asks for
@@ -232,6 +229,10 @@ where
         .iter()
         .map(|(_, found, url)| (url.clone(), found.kind, 1))
         .collect();
+    let mut queued: std::collections::HashSet<String> = queue
+        .iter()
+        .map(|(url, _, _)| url.as_str().to_string())
+        .collect();
     let mut at = 0;
     while at < queue.len() {
         let (url, kind, depth) = queue[at].clone();
@@ -259,12 +260,20 @@ where
             && depth < MAX_DEPTH
             && let Ok(css) = std::str::from_utf8(&bytes)
         {
-            for found in outside::css_references(css) {
+            let mut asked = outside::css_references(css);
+            if asked.len() > MOST_REFERENCES {
+                // Said, not hidden: the rest of it stays outside.
+                report.failed.push(key.clone());
+                asked.truncate(MOST_REFERENCES);
+            }
+            for found in asked {
                 if let Ok(next) = url.join(&found.address.replace("&amp;", "&"))
                     && next.scheme() == "https"
                     && next
                         .host_str()
                         .is_some_and(|host| !allowed.iter().any(|a| a == host))
+                    && queue.len() < MAX_ASKED
+                    && queued.insert(next.as_str().to_string())
                 {
                     queue.push((next, found.kind, depth + 1));
                 }
@@ -287,7 +296,10 @@ where
                     .find(|(_, copy)| copy.as_deref() == Some(path.as_str()))
                     .and_then(|(address, _)| url::Url::parse(address).ok());
                 let mut changes = Vec::new();
-                for found in outside::css_references(css) {
+                for found in outside::css_references(css)
+                    .into_iter()
+                    .take(MOST_REFERENCES)
+                {
                     let target = source
                         .as_ref()
                         .and_then(|source| source.join(&found.address.replace("&amp;", "&")).ok());
@@ -421,6 +433,39 @@ mod tests {
     fn text(files: &[(String, Vec<u8>)], path: &str) -> String {
         let found = files.iter().find(|(name, _)| name == path).unwrap();
         String::from_utf8(found.1.clone()).unwrap()
+    }
+
+    #[test]
+    fn the_fingerprint_goes_wherever_it_is_in_the_tag() {
+        for (before, after) in [
+            (
+                "<link title=\"a > b\" integrity=\"sha384-x\" rel=stylesheet href=\"outside/a.css\">",
+                "<link title=\"a > b\" rel=stylesheet href=\"outside/a.css\">",
+            ),
+            (
+                "<script src='../../outside/a.js'\n\tintegrity='sha384-x'\n\tcrossorigin></script>",
+                "<script src='../../outside/a.js'\n\tcrossorigin></script>",
+            ),
+            (
+                "<link href=outside/a.css INTEGRITY=sha384-x>",
+                "<link href=outside/a.css>",
+            ),
+            (
+                "<link href=outside/a.css integrity=\"sha384-x\"rel=stylesheet>",
+                "<link href=outside/a.css rel=stylesheet>",
+            ),
+        ] {
+            assert_eq!(without_integrity(before), after);
+        }
+        // Not a kept copy, only words, or inside a script: left alone.
+        for same in [
+            "<script src=\"https://cdn.example.net/outside/a.js\" integrity=\"sha384-x\"></script>",
+            "<link title=\" integrity=x\" href=\"outside/a.css\">",
+            "<script>let a = '<link href=\"outside/a.css\" integrity=\"x\">';</script>",
+            "a < b",
+        ] {
+            assert_eq!(without_integrity(same), same);
+        }
     }
 
     #[tokio::test]
@@ -560,6 +605,45 @@ mod tests {
             <script src=\"https://kept.example.org/a.js\" integrity='sha384-abc'></script>\
             <script src=../outside/cdn.example.net/2-b.js></script>"
         );
+    }
+
+    /// One address a million times over: read in one go, not for an hour.
+    #[tokio::test]
+    async fn a_stylesheet_of_nothing_but_addresses_is_not_slow() {
+        let start = std::time::Instant::now();
+        let many = "url(a)".repeat(300_000);
+        let get = move |url: url::Url| -> Download<'static> {
+            let css = url.path().ends_with(".css").then(|| many.clone());
+            Box::pin(async move { Some(css.map_or_else(|| b"x".to_vec(), String::into_bytes)) })
+        };
+        let page = br#"<link rel="stylesheet" href="https://cdn.example.net/a.css">"#;
+        let files = vec![("index.html".to_string(), page.to_vec())];
+        let (out, report) = keep_local(files, &[], get).await.unwrap();
+        assert_eq!(report.failed, ["https://cdn.example.net/a.css"]);
+        let css = out
+            .iter()
+            .find(|(path, _)| path.ends_with("a.css"))
+            .unwrap();
+        let css = std::str::from_utf8(&css.1).unwrap();
+        assert_eq!(css.matches("outside/").count(), MOST_REFERENCES);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+    }
+
+    /// Releases stop on a panic, so no upload may cause one (2026-12-15).
+    #[test]
+    fn a_cut_off_or_changed_tag_never_stops_the_change() {
+        let html = "<p>é</p><link title='é > b' integrity=\"sha384-x\"rel=stylesheet href=outside/a.css>\
+            <script src='../outside/é.js' integrity=x></script>";
+        let bytes = html.as_bytes();
+        for at in 0..bytes.len() {
+            let _ = without_integrity(&String::from_utf8_lossy(&bytes[..at]));
+            let _ = without_integrity(&String::from_utf8_lossy(&bytes[at..]));
+            for other in *b"<>/\"'=& \n\0\xff" {
+                let mut changed = bytes.to_vec();
+                changed[at] = other;
+                let _ = without_integrity(&String::from_utf8_lossy(&changed));
+            }
+        }
     }
 
     #[test]

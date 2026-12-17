@@ -45,7 +45,7 @@ pub fn run_nvidia_smi() -> Option<String> {
 /// (a missing program is `NotFound`); `Ok(None)` means it failed, took too
 /// long or said too much. Never waits past `timeout` for a stuck program: a
 /// program that ignores being killed is left for a thread of its own to reap.
-fn run_one(
+pub(crate) fn run_one(
     program: &str,
     args: &[&str],
     timeout: Duration,

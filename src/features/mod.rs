@@ -1,21 +1,22 @@
 //! Optional features, off by default (#301).
 //!
-//! Four extras have a switch in Settings, Optional features: intrusion
+//! Five extras have a switch in Settings, Optional features: intrusion
 //! alerts, Prometheus metrics, publishing from Git and contact forms. One
 //! switch covers the whole hub. Switching a feature off hides it and stops
 //! it doing anything, but keeps its data; switching it on shows it again.
-//! A new install starts with all four off. An install that already used a
-//! feature when this arrived keeps it on (migration 95).
+//! A new install starts with all of them off. An install that already used a
+//! feature when this arrived keeps it on (migrations 95 and 154).
 
 use rusqlite::Connection;
 
 use crate::db::{Db, DbError};
 
-const KEYS: [&str; 4] = [
+const KEYS: [&str; 5] = [
     "feature_security",
     "feature_metrics",
     "feature_git",
     "feature_contact",
+    "feature_visits",
 ];
 
 /// Which optional features are on.
@@ -29,6 +30,8 @@ pub struct Features {
     pub git: bool,
     /// Contact forms and the Messages page.
     pub contact: bool,
+    /// Visit counts: page views, visitors, counted links and funnels.
+    pub visits: bool,
 }
 
 impl Features {
@@ -38,14 +41,16 @@ impl Features {
         metrics: true,
         git: true,
         contact: true,
+        visits: true,
     };
 
-    /// The four switches in one query. A missing or odd value is off.
+    /// The five switches in one query. A missing or odd value is off.
     pub fn read(db: &Connection) -> rusqlite::Result<Self> {
         let mut found = Self::default();
         let mut statement = db.prepare(
             "SELECT key, value FROM settings WHERE key IN
-             ('feature_security', 'feature_metrics', 'feature_git', 'feature_contact')",
+             ('feature_security', 'feature_metrics', 'feature_git', 'feature_contact',
+              'feature_visits')",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -58,6 +63,7 @@ impl Features {
                 "feature_metrics" => found.metrics = on,
                 "feature_git" => found.git = on,
                 "feature_contact" => found.contact = on,
+                "feature_visits" => found.visits = on,
                 _ => {}
             }
         }
@@ -69,9 +75,15 @@ impl Features {
         db.read(Self::read).await
     }
 
-    /// Writes all four. Call inside a transaction.
+    /// Writes all five. Call inside a transaction.
     pub fn write(&self, db: &Connection) -> rusqlite::Result<()> {
-        let values = [self.security, self.metrics, self.git, self.contact];
+        let values = [
+            self.security,
+            self.metrics,
+            self.git,
+            self.contact,
+            self.visits,
+        ];
         for (key, on) in KEYS.into_iter().zip(values) {
             db.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
@@ -92,11 +104,12 @@ pub const LOG_SUBJECT: &str = "optional features";
 pub fn log_words(features: &Features) -> String {
     let word = |on: bool| if on { "on" } else { "off" };
     format!(
-        "intrusion alerts {}, Prometheus metrics {}, publish from Git {}, contact forms {}",
+        "intrusion alerts {}, Prometheus metrics {}, publish from Git {}, contact forms {}, visit counts {}",
         word(features.security),
         word(features.metrics),
         word(features.git),
         word(features.contact),
+        word(features.visits),
     )
 }
 

@@ -8,7 +8,7 @@
 //! limit and a size cap, as for app widgets (J11).
 //!
 //! An account from Jellyfin is linked by the Jellyfin user's **Id**, never by
-//! name (J5, X's f57: linking is never automatic).
+//! name (J5, f57: linking is never automatic).
 
 use std::fmt;
 

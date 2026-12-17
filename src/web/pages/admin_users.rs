@@ -2,29 +2,33 @@
 //! accounts in one table (rank and groups changed in place), adding one,
 //! and deleting one.
 
-use crate::web::confirm::Confirmed;
+use crate::web::confirm::{Confirmed, HighRisk};
 use axum::response::Response;
-use maud::html;
+use maud::{Markup, html};
 
 use crate::auth::{
     ACCESS_DAYS_MAX, AccessAction, AccountChange, AccountId, AccountListing, AdminSession,
-    EmailChange, EmailForRefused, GroupId, GroupInfo, LockReason, MAX_USERNAME_CHARS,
-    MIN_PASSWORD_CHARS, NewAccountOutcome, PasswordResetOutcome, Rank, Role, SecondStep, Service,
+    EmailChange, EmailForRefused, GroupId, GroupInfo, LockReason, MIN_PASSWORD_CHARS,
+    NewAccountOutcome, PasswordResetOutcome, Rank, Role, SecondStep, Service,
 };
+use crate::web::clock::Moment;
 use crate::web::form::FormAnswers;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_INVITES, ADMIN_USER_ACCESS, ADMIN_USER_DELETE, ADMIN_USER_EMAIL, ADMIN_USER_NEW,
-    ADMIN_USER_PASSWORD, ADMIN_USERS, answer, button_with_value, problem_for, redirect,
-    server_error,
+    ADMIN_INVITES, ADMIN_JELLYFIN_IMPORT, ADMIN_PLEX_IMPORT, ADMIN_USER_ACCESS, ADMIN_USER_DELETE,
+    ADMIN_USER_EMAIL, ADMIN_USER_NEW, ADMIN_USER_PASSWORD, ADMIN_USERS, answer, button_with_value,
+    problem_for, redirect, server_error,
 };
 use crate::web::pages::email_links::{LinkSent, send_confirm};
 use crate::web::pages::setup::{form_problems, new_account_problem};
 use crate::web::text::Text;
+use crate::web::ui::hidden_field;
 use crate::web::ui::{
     Checkbox, Choice, InputKind, NoticeKind, Problem, TextField, Ui, checkboxes, choices, notice,
-    page, problem_list, row_box_name, screen_reader_context, submit_button, text_field,
+    page, problem_list, row_box_name, screen_reader_context, secondary_button, submit_button,
+    text_field,
 };
+use crate::web::user_table::{self, Key, PAGE_SIZES, View};
 use crate::web::{Context, Posted, now};
 
 /// The ranks someone can be given in the table, highest first (never
@@ -136,6 +140,22 @@ async fn render_list(who: &AdminSession, context: &Context) -> Response {
         _ => None,
     };
 
+    let imports = import_buttons(&ui, who, context).await;
+    // Search, sort and pages (from Organizr's Manage Users).
+    let view = View::parse(
+        context.query.get("q"),
+        context.query.get("sort"),
+        context.query.get("dir"),
+        context.query.get("page"),
+        context.query.get("per"),
+    );
+    let registered: std::collections::HashMap<i64, i64> = context
+        .state
+        .db
+        .read(user_table::registered_at)
+        .await
+        .unwrap_or_default();
+    let slice = user_table::apply(&accounts, &registered, &view);
     let main = html! {
         (problem_list(&ui, problems))
         (crate::web::ui::page_head(&ui, &ui.t(Text::UsersTitle), crate::web::ui::PageHead::lead(ui.t(Text::UsersIntro)).more(ui.t(Text::UsersIntroMore)).id("users-heading")))
@@ -144,42 +164,163 @@ async fn render_list(who: &AdminSession, context: &Context) -> Response {
             (notice(&ui, kind, text))
         }
         (crate::web::pages::admin::alerts_section(&ui, &alerts))
-        p { a.button href=(ADMIN_INVITES) { (ui.t(Text::InviteSomeoneLink)) } }
-        p { a href=(ADMIN_USER_NEW) { (ui.t(Text::AddUserLink)) } }
-        // A warning, not a hint: it is about trusting someone with the server (#234).
-        (notice(&ui, NoticeKind::Important, Text::CoAdminWarning))
+        div.users-bar {
+            a.button href=(ADMIN_INVITES) { (ui.t(Text::InviteSomeoneLink)) }
+            a.button.button-secondary href=(ADMIN_USER_NEW) { (ui.t(Text::AddUserLink)) }
+            (imports)
+        }
         (access_lists(&ui, &accounts, &in_apps))
+        (search_bar(&ui, &view))
+        @if slice.rows.is_empty() {
+            p { (ui.t(Text::UsersNoMatch)) }
+        } @else {
         (table_box("users-heading", html! {
             table.users.stack {
                 thead {
                     tr {
-                        th scope="col" { (ui.t(Text::ColumnUsername)) }
-                        th scope="col" { (ui.t(Text::ColumnRole)) }
-                        th scope="col" { (ui.t(Text::ColumnGroups)) }
+                        (sort_heading(&ui, &view, Key::Name, Text::ColumnUsername))
+                        (sort_heading(&ui, &view, Key::Role, Text::ColumnRole))
+                        @if !groups.is_empty() {
+                            th scope="col" { (ui.t(Text::ColumnGroups)) }
+                        }
                         th scope="col" { (ui.t(Text::ColumnTwoFactor)) }
-                        th scope="col" { (ui.t(Text::ColumnActions)) }
+                        (sort_heading(&ui, &view, Key::Locked, Text::ColumnTimeLimit))
+                        (sort_heading(&ui, &view, Key::Registered, Text::ColumnRegistered))
+                        th scope="col" { span.visually-hidden { (ui.t(Text::ColumnActions)) } }
                     }
                 }
                 tbody {
-                    @for account in &accounts {
-                        (user_row(&ui, who, account, &groups))
+                    @for account in &slice.rows {
+                        (user_row(&ui, who, account, &groups, registered.get(&account.id.get()).copied()))
                     }
                 }
             }
         }))
-        p { (ui.t(Text::UsersImportHint)) (' ') a href=(crate::web::pages::common::ADMIN_LOGINS) { (ui.t(Text::AdminLoginsLink)) } }
+        (pager(&ui, &view, &slice))
+        }
+        // A warning: it is about trusting someone with the server (#234).
+        p { strong { (ui.t(Text::NoticeImportant)) } (' ') (ui.t(Text::CoAdminWarning)) }
     };
     page(&ui, Text::UsersTitle, !problems.is_empty(), main)
 }
 
+/// The import buttons of Sign-in options, here too. Each shows only for the
+/// owner, and only once that service is connected and can be read; both
+/// post to the same place as there. With neither, a link to Sign-in
+/// options, where they are connected (and which says what is wrong).
+pub(super) async fn import_buttons(ui: &Ui, who: &AdminSession, context: &Context) -> Markup {
+    let owner = crate::web::pages::common::is_owner(context, who.account_id()).await;
+    let jellyfin = owner
+        && matches!(
+            context.state.jellyfin.connection().await,
+            Ok(Some((_, Some(_))))
+        );
+    let plex = owner
+        && context
+            .state
+            .plex
+            .status()
+            .await
+            .is_ok_and(|status| status.has_token && status.server.is_some());
+    html! {
+        @if jellyfin {
+            form method="post" action=(ADMIN_JELLYFIN_IMPORT) data-busy=(ui.t(Text::ImportPeopleAskingJellyfin)) {
+                (secondary_button(ui, Text::JellyfinImportButton, None))
+            }
+        }
+        @if plex {
+            form method="post" action=(ADMIN_PLEX_IMPORT) data-busy=(ui.t(Text::ImportPeopleAskingPlex)) {
+                (secondary_button(ui, Text::PlexImportButton, None))
+            }
+        }
+        @if !jellyfin && !plex {
+            a.button.button-secondary href=(crate::web::pages::common::ADMIN_LOGINS) { (ui.t(Text::UsersImportLink)) }
+        }
+    }
+}
+
+/// The button that opens a row's menu: three dots.
+pub(super) const MENU_DOTS: &str = "⋯";
+
 /// One person's row. A `form` can't wrap a table row, so the row's form
 /// sits in the last cell and the boxes elsewhere in the row join it with
 /// `form="user-7"` (plain HTML, no scripts).
+/// A column heading that sorts by it: first up, then down, then as before.
+fn sort_heading(ui: &Ui, view: &View, key: Key, text: Text) -> Markup {
+    let state = match view.sort {
+        Some((now, true)) if now == key => Some("ascending"),
+        Some((now, false)) if now == key => Some("descending"),
+        _ => None,
+    };
+    html! {
+        th scope="col" aria-sort=[state] {
+            a.sort-link href=(view.link(ADMIN_USERS, view.next_sort(key), 1, view.size)) {
+                (ui.t(text))
+            }
+        }
+    }
+}
+
+/// Search by name or email address, and how many to show on a page. A plain
+/// form that goes by address, so it works without a script.
+fn search_bar(ui: &Ui, view: &View) -> Markup {
+    let cleared = View {
+        search: String::new(),
+        ..view.clone()
+    };
+    html! {
+        form.users-search method="get" action=(ADMIN_USERS) role="search" {
+            @if let Some((key, up)) = view.sort {
+                (hidden_field("sort", key.word()))
+                (hidden_field("dir", if up { "up" } else { "down" }))
+            }
+            label for="users-q" { (ui.t(Text::UsersSearchLabel)) }
+            (' ')
+            input.text-input id="users-q" type="search" name="q" value=(view.search) maxlength="60" autocomplete="off";
+            (' ')
+            label for="users-per" { (ui.t(Text::UsersPerPageLabel)) }
+            (' ')
+            select.text-input id="users-per" name="per" {
+                @for size in PAGE_SIZES {
+                    option value=(size) selected[size == view.size] { (size) }
+                }
+            }
+            (' ')
+            (secondary_button(ui, Text::UsersSearchButton, None))
+            @if !view.search.is_empty() {
+                (' ')
+                a href=(cleared.link(ADMIN_USERS, cleared.sort, 1, cleared.size)) { (ui.t(Text::UsersClearSearch)) }
+            }
+        }
+    }
+}
+
+/// How many are shown, and Previous / Next when there is more than a page.
+fn pager(ui: &Ui, view: &View, slice: &user_table::Slice<'_>) -> Markup {
+    html! {
+        p.users-count { (ui.t(Text::UsersCount { shown: slice.rows.len(), total: slice.total })) }
+        @if slice.pages > 1 {
+            nav.users-pages aria-label=(ui.t(Text::UsersPagesLabel)) {
+                @if slice.page > 1 {
+                    a rel="prev" href=(view.link(ADMIN_USERS, view.sort, slice.page - 1, view.size)) { (ui.t(Text::UsersPagePrevious)) }
+                    (' ')
+                }
+                span { (ui.t(Text::UsersPageOf { page: slice.page, pages: slice.pages })) }
+                @if slice.page < slice.pages {
+                    (' ')
+                    a rel="next" href=(view.link(ADMIN_USERS, view.sort, slice.page + 1, view.size)) { (ui.t(Text::UsersPageNext)) }
+                }
+            }
+        }
+    }
+}
+
 fn user_row(
     ui: &Ui,
     who: &AdminSession,
     account: &AccountListing,
     groups: &[GroupInfo],
+    registered: Option<i64>,
 ) -> maud::Markup {
     let id = account.id.get().to_string();
     let form_id = format!("user-{id}");
@@ -201,9 +342,6 @@ fn user_row(
                 }
                 @if account.must_change_password {
                     br; small { (ui.t(Text::MustChangeBadge)) }
-                }
-                @if let Some(words) = access_row_words(ui, account) {
-                    br; small.access-row { (words) }
                 }
                 @if let Some(email) = &account.email {
                     br; small { (email.address) }
@@ -228,10 +366,8 @@ fn user_row(
                     }
                 }
             }
-            td data-label=(ui.t(Text::ColumnGroups)) {
-                @if groups.is_empty() {
-                    (ui.t(Text::NoneShort))
-                } @else {
+            @if !groups.is_empty() {
+                td data-label=(ui.t(Text::ColumnGroups)) {
                     fieldset.row-boxes {
                         legend.visually-hidden {
                             (row_box_name(ui, Text::ColumnGroups, &account.username))
@@ -248,8 +384,15 @@ fn user_row(
                     }
                 }
             }
-            td data-label=(ui.t(Text::ColumnTwoFactor)) { (ui.t(two_factor)) }
-            td data-label=(ui.t(Text::ColumnActions)) {
+            td.users-fact.users-quiet[account.second_step == SecondStep::NotSetUp] data-label=(ui.t(Text::ColumnTwoFactor)) { (ui.t(two_factor)) }
+            td.users-fact.users-quiet[account.role != Role::Member || (account.locked.is_none() && account.access_until.is_none())]
+                data-label=(ui.t(Text::ColumnTimeLimit)) { (access_row_words(ui, account)) }
+            td.users-fact data-label=(ui.t(Text::ColumnRegistered)) {
+                @if let Some(at) = registered {
+                    (Moment::in_zone(at, &jiff::tz::TimeZone::UTC).shown)
+                }
+            }
+            td.users-actions {
                 // Only a row with something to change has a Save, and it is
                 // a quiet one: a page of rows isn't a page of main buttons
                 // (#201, #234). The Admin's own row has nothing to save.
@@ -262,39 +405,55 @@ fn user_row(
                         }
                     }
                 }
-                // Nobody affects a higher rank (2026-11-15): above any
-                // admin there is only the Admin, whose password is reset on
-                // the server.
-                @if account.id != who.account_id() && !account.owner && account.external.is_none() {
-                    p {
-                        a href=(format!("{}?id={}", ADMIN_USER_PASSWORD, id)) {
-                            (ui.t(Text::NewPasswordLink))
-                            (screen_reader_context(ui, Text::UserActionContext, &account.username))
-                        }
-                    }
-                }
+                // Everything else about them, in a menu (#504): a `details`, so
+                // it needs no script. Your own row has none.
                 @if account.id != who.account_id() {
-                    p {
-                        a href=(format!("{}?id={}", ADMIN_USER_EMAIL, id)) {
-                            (ui.t(Text::SetEmailLink))
-                            (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                    details.users-menu name="users-menu" {
+                        summary title=(ui.t(Text::UsersMenuLabel)) {
+                            span aria-hidden="true" { (MENU_DOTS) }
+                            span.visually-hidden { (row_box_name(ui, Text::UsersMenuLabel, &account.username)) }
                         }
-                    }
-                }
-                // Only members' access can end, and nobody changes their own.
-                @if account.role == Role::Member && account.id != who.account_id() {
-                    p {
-                        a href=(format!("{}?id={}", ADMIN_USER_ACCESS, id)) {
-                            (ui.t(Text::AccessChangeLink))
-                            (screen_reader_context(ui, Text::UserActionContext, &account.username))
-                        }
-                    }
-                }
-                @if !fixed {
-                    p {
-                        a href=(format!("{}?id={}", ADMIN_USER_DELETE, id)) {
-                            (ui.t(Text::DeleteUserLink))
-                            (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                        ul {
+                            // Nobody affects a higher rank (2026-11-15): above any
+                            // admin there is only the Admin, whose password is reset on
+                            // the server.
+                            @if !account.owner && account.external.is_none() {
+                                li {
+                                    a href=(format!("{}?id={}", ADMIN_USER_PASSWORD, id)) {
+                                        (ui.t(Text::NewPasswordLink))
+                                        (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                                    }
+                                }
+                            }
+                            li {
+                                a href=(format!("{}?id={}", crate::web::pages::common::ADMIN_USER_PLACES, id)) {
+                                    (ui.t(Text::AdminUserPlacesHeading))
+                                    (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                                }
+                            }
+                            li {
+                                a href=(format!("{}?id={}", ADMIN_USER_EMAIL, id)) {
+                                    (ui.t(Text::SetEmailLink))
+                                    (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                                }
+                            }
+                            // Only members' access can end, and nobody changes their own.
+                            @if account.role == Role::Member {
+                                li {
+                                    a href=(format!("{}?id={}", ADMIN_USER_ACCESS, id)) {
+                                        (ui.t(Text::AccessChangeLink))
+                                        (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                                    }
+                                }
+                            }
+                            @if !fixed {
+                                li {
+                                    a.users-delete href=(format!("{}?id={}", ADMIN_USER_DELETE, id)) {
+                                        (ui.t(Text::DeleteUserLink))
+                                        (screen_reader_context(ui, Text::UserActionContext, &account.username))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -307,6 +466,24 @@ fn user_row(
 /// the row had no rank box (THE admin, yourself) or the form asks for
 /// anything but the four ranks on offer (a tampered "admin", say).
 pub async fn save_row(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
+    // Making someone a Co-Admin is high risk (#514); saving the row of
+    // someone who already is one isn't.
+    let becomes_co_admin = Rank::from_key(answer(&posted.answers, "rank")) == Some(Rank::CoAdmin)
+        && match account_id_from(answer(&posted.answers, "id")) {
+            None => false,
+            Some(id) => !matches!(
+                posted.context.state.auth.account(&who, id).await,
+                Ok(Some(account)) if account.rank == Rank::CoAdmin
+            ),
+        };
+    let posted = if becomes_co_admin {
+        match crate::web::confirm::high_risk(posted, ADMIN_USERS).await {
+            Err(ask) => return ask,
+            Ok(posted) => posted,
+        }
+    } else {
+        posted
+    };
     let Posted { context, answers } = posted;
     let auth = &context.state.auth;
     let Some(id) = account_id_from(answer(&answers, "id")) else {
@@ -371,11 +548,28 @@ pub async fn new_form(who: AdminSession, context: Context) -> Response {
         Err(error) => return server_error(error),
         Ok(groups) => groups,
     };
-    new_user_page(&Ui::current(), &groups, &FormAnswers::default(), &[])
+    let spaces = crate::auth::SpacesAllowed::for_new_names(&context.state.jellyfin).await;
+    new_user_page(
+        &Ui::current(),
+        &groups,
+        &FormAnswers::default(),
+        &[],
+        spaces,
+    )
 }
 
 /// `POST /admin/users/new`.
 pub async fn create(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
+    let posted = if rank_from(&posted.answers) == Rank::CoAdmin {
+        match crate::web::confirm::high_risk(posted, crate::web::pages::common::ADMIN_USER_NEW)
+            .await
+        {
+            Err(ask) => return ask,
+            Ok(posted) => posted,
+        }
+    } else {
+        posted
+    };
     let Posted { context, answers } = posted;
     let auth = &context.state.auth;
     let groups = match auth.groups(&who).await {
@@ -385,13 +579,15 @@ pub async fn create(who: AdminSession, Confirmed(posted): Confirmed) -> Response
     let ui = Ui::current();
 
     let password = answer(&answers, "password");
+    let spaces = crate::auth::SpacesAllowed::for_new_names(&context.state.jellyfin).await;
     let problems = form_problems(
         answer(&answers, "username"),
         password,
         answer(&answers, "password_again"),
+        spaces,
     );
     if !problems.is_empty() {
-        return new_user_page(&ui, &groups, &answers, &problems);
+        return new_user_page(&ui, &groups, &answers, &problems, spaces);
     }
     let rank = rank_from(&answers);
     let outcome = auth
@@ -402,6 +598,7 @@ pub async fn create(who: AdminSession, Confirmed(posted): Confirmed) -> Response
             rank,
             ticked_groups(&answers),
             Some(context.from),
+            spaces,
             now(),
         )
         .await;
@@ -409,7 +606,7 @@ pub async fn create(who: AdminSession, Confirmed(posted): Confirmed) -> Response
         Err(error) => server_error(error),
         Ok(NewAccountOutcome::Created(_)) => redirect("/admin/users?notice=created"),
         Ok(refused) => match new_account_problem(refused) {
-            Some(problem) => new_user_page(&ui, &groups, &answers, &[problem]),
+            Some(problem) => new_user_page(&ui, &groups, &answers, &[problem], spaces),
             None => redirect(ADMIN_USERS),
         },
     }
@@ -420,6 +617,7 @@ fn new_user_page(
     groups: &[GroupInfo],
     answers: &FormAnswers,
     problems: &[Problem],
+    spaces: crate::auth::SpacesAllowed,
 ) -> Response {
     let ticked = ticked_groups(answers);
     let rank = rank_from(answers).key();
@@ -431,7 +629,7 @@ fn new_user_page(
             (text_field(ui, &TextField {
                 name: "username",
                 label: Text::UsernameLabel,
-                hint: Some(Text::UsernameHintNew { max: MAX_USERNAME_CHARS }),
+                hint: Some(super::join::username_hint(spaces)),
                 value: answer(answers, "username"),
                 problem: problem_for(problems, "username"),
                 autocomplete: "off",
@@ -604,7 +802,7 @@ pub async fn confirm_new_password(who: AdminSession, context: Context) -> Respon
 /// `POST /admin/users/password`: makes the password and shows it on this
 /// page, once. It is never put in an address (a redirect or link), where
 /// browsers and proxies keep it.
-pub async fn new_password(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn new_password(who: AdminSession, HighRisk(posted): HighRisk) -> Response {
     let Posted { context, answers } = posted;
     let Some(id) = account_id_from(answer(&answers, "id")) else {
         return redirect("/admin/users?notice=gone");
@@ -706,7 +904,7 @@ fn email_page(
 }
 
 /// `POST /admin/users/email`.
-pub async fn save_email(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn save_email(who: AdminSession, HighRisk(posted): HighRisk) -> Response {
     let Posted { context, answers } = posted;
     let Some(id) = account_id_from(answer(&answers, "id")) else {
         return redirect("/admin/users?notice=gone");
@@ -754,24 +952,24 @@ pub async fn save_email(who: AdminSession, Confirmed(posted): Confirmed) -> Resp
 const SOON_DAYS: i64 = 7;
 const DAY_SECONDS: i64 = 24 * 60 * 60;
 
-/// "Access ends 2026-12-25", "No end" or "Locked" for a member's row; nothing
-/// for an admin, whose access never ends.
-fn access_row_words(ui: &Ui, account: &AccountListing) -> Option<String> {
+/// "Access ends 2026-12-25", "None" or "Locked" for a member's row; "Never
+/// ends" for an admin.
+fn access_row_words(ui: &Ui, account: &AccountListing) -> String {
     if account.role != Role::Member {
-        return None;
+        return ui.t(Text::AccessNeverEndsRow).to_string();
     }
     if account.locked.is_some() {
-        return Some(ui.t(Text::AccessLockedRow).to_string());
+        return ui.t(Text::AccessLockedRow).to_string();
     }
-    Some(match account.access_until {
+    match account.access_until {
         Some(until) => {
             let mut words = ui.t(Text::AccessEndsLabel).to_string();
             words.push(' ');
             words.push_str(&crate::web::clock::day(until, &ui.time_zone));
             words
         }
-        None => ui.t(Text::AccessNoEndRow).to_string(),
-    })
+        None => ui.t(Text::NoneShort).to_string(),
+    }
 }
 
 /// Above the table: who is about to run out, and who has (when and why).
@@ -868,7 +1066,7 @@ pub async fn access_form(who: AdminSession, context: Context) -> Response {
             dt { (ui.t(Text::ColumnUsername)) }
             dd { (account.username) }
             dt { (ui.t(Text::ColumnAccess)) }
-            dd { (access_row_words(&ui, &account).unwrap_or_default()) }
+            dd { (access_row_words(&ui, &account)) }
         }
         p { (ui.t(Text::AccessPageIntro)) }
         form method="post" action=(ADMIN_USER_ACCESS) novalidate {

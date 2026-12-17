@@ -190,12 +190,26 @@ async fn find(context: &Context, ui: &Ui, typed: &str) -> Result<Vec<Group>, Aut
         let pages = SITE_NAV
             .iter()
             .chain(ADMIN_NAV.iter().flat_map(|(_, links)| links.iter()))
-            .filter(|(href, ..)| crate::web::pages::common::shown(&ui.shell.features, href));
-        groups.push(group(
-            Text::SearchGroupSettings,
-            pages
-                .map(|(href, name, _)| Hit {
-                    label: ui.t(*name).into_owned(),
+            .filter(|(href, ..)| {
+                crate::web::pages::common::shown(&ui.shell.features, &ui.shell.ghostship, href)
+            });
+        // Each page is found by its name or by the other words the
+        // settings page knows it by ("stacks" finds Containers), names first.
+        let mut seen: Vec<&str> = Vec::new();
+        let hits: Vec<(Hit, String)> = pages
+            .filter(|(href, ..)| {
+                let first = !seen.contains(href);
+                seen.push(*href);
+                first
+            })
+            .map(|(href, name, _)| {
+                let label = ui.t(*name).into_owned();
+                let also = crate::web::settings_words::extra_words(*name)
+                    .unwrap_or("")
+                    .replace(',', crate::machines::words::SPACE);
+                let found_by = [label.as_str(), also.as_str()].join(crate::machines::words::SPACE);
+                let hit = Hit {
+                    label,
                     detail: if SITE_NAV.iter().any(|(site_page, ..)| site_page == href) {
                         main_site.clone()
                     } else {
@@ -203,10 +217,24 @@ async fn find(context: &Context, ui: &Ui, typed: &str) -> Result<Vec<Group>, Aut
                     },
                     href: (*href).to_string(),
                     new_tab: false,
-                })
-                .collect(),
-            words,
-        ));
+                };
+                (hit, found_by)
+            })
+            .collect();
+        let by_name = |(hit, _): &(Hit, String)| search::rank(&hit.label, words).is_some();
+        let (named, other): (Vec<_>, Vec<_>) = hits.into_iter().partition(by_name);
+        let mut found: Vec<Hit> = search::best(named, words, |(hit, _)| hit.label.as_str())
+            .into_iter()
+            .chain(search::best(other, words, |(_, found_by)| {
+                found_by.as_str()
+            }))
+            .map(|(hit, _)| hit)
+            .collect();
+        found.truncate(search::MAX_PER_GROUP);
+        groups.push(Group {
+            name: Text::SearchGroupSettings,
+            hits: found,
+        });
     }
     if let Asked::Everything(words) = asked
         && let Some(engine) = engines.iter().find(|engine| engine.is_default)

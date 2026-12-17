@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "key": "stock",
+  "name": "Stock price (Yahoo Finance)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "path"
+  },
+  "every": 600,
+  "reads": [
+    {
+      "path": "/v8/finance/chart/{key}?range=1d&interval=1d",
+      "lines": [
+        {
+          "require": [
+            "{chart.result.0.meta.regularMarketPrice}"
+          ],
+          "main": [
+            "price"
+          ],
+          "detail": [
+            "symbol",
+            "previous"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "price": "{chart.result.0.meta.regularMarketPrice|money_in:chart.result.0.meta.currency}",
+    "symbol": "{chart.result.0.meta.symbol}",
+    "previous": "closed at {chart.result.0.meta.chartPreviousClose|money_in:chart.result.0.meta.currency|maybe} the day before"
+  },
+  "actions": []
+}

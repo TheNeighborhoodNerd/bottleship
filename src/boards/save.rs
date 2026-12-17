@@ -77,6 +77,12 @@ pub struct SaveItem {
     /// The item a new one is a copy of: who may see it is copied too.
     #[serde(default)]
     pub copy_of: Option<i64>,
+    /// For a new app card: which of the board apps it opens.
+    #[serde(default)]
+    pub app: Option<i64>,
+    /// For a link card: where it leads.
+    #[serde(default)]
+    pub address: Option<String>,
     pub places: Vec<SavePlace>,
 }
 
@@ -147,8 +153,16 @@ pub enum SaveRefused {
         id: String,
         problems: Vec<OptionRefused>,
     },
-    /// Connected apps are chosen on an item's settings page.
+    /// Choosing connected apps asks for two-factor.
     Connections {
+        id: String,
+    },
+    /// A link card's address isn't one, or another kind was sent one.
+    Address {
+        id: String,
+    },
+    /// An app card's app isn't one of the board apps, or none was chosen.
+    App {
         id: String,
     },
     UnknownLayout {
@@ -188,6 +202,10 @@ pub struct CheckedItem {
     pub content: Option<(String, String, Map<String, Value>)>,
     /// A new item's original, on this board and of the same kind.
     pub copy_of: Option<i64>,
+    /// A new app card's app.
+    pub app: Option<i64>,
+    /// A link card's address, when it is to be written.
+    pub address: Option<String>,
     pub parent: Ref,
     /// One place per layout of the board.
     pub places: Vec<(i64, Rect)>,
@@ -370,10 +388,9 @@ pub fn check(save: &SaveBoard, existing: &Existing) -> Result<Checked, Vec<SaveR
                     None
                 }
                 Some(definition) => {
-                    if matches!(item.id, Ref::New(_)) && !definition.addable_on_the_board() {
-                        // Like the no-JavaScript forms: step 9's kinds keep
-                        // things outside their options, so they are added
-                        // on the admin page.
+                    if matches!(item.id, Ref::New(_)) && !definition.addable_in_edit_mode() {
+                        // Step 9's other kinds keep things outside their
+                        // options, so they are added on the admin page.
                         refused.push(SaveRefused::UnknownKind { kind: kind.clone() });
                     }
                     if let Ref::Old(number) = item.id
@@ -409,6 +426,28 @@ pub fn check(save: &SaveBoard, existing: &Existing) -> Result<Checked, Vec<SaveR
                 None
             }
         };
+        let is_new = matches!(item.id, Ref::New(_));
+        let kind = item.kind.as_deref().unwrap_or("");
+        let address = match &item.address {
+            None => None,
+            Some(address) => {
+                let checked = crate::dashboards::check_address(address).ok();
+                if kind != "link" || checked.is_none() {
+                    refused.push(SaveRefused::Address { id: show(&item.id) });
+                }
+                checked
+            }
+        };
+        if is_new && kind == "link" && address.is_none() && item.copy_of.is_none() {
+            refused.push(SaveRefused::Address { id: show(&item.id) });
+        }
+        let app_fits = match item.app {
+            Some(_) => is_new && kind == "app" && item.copy_of.is_none(),
+            None => !is_new || kind != "app" || item.copy_of.is_some(),
+        };
+        if !app_fits {
+            refused.push(SaveRefused::App { id: show(&item.id) });
+        }
         if let Some((parent, places)) = places_of(
             &item.id,
             &item.places,
@@ -420,6 +459,8 @@ pub fn check(save: &SaveBoard, existing: &Existing) -> Result<Checked, Vec<SaveR
                 id: item.id.clone(),
                 content,
                 copy_of: item.copy_of,
+                app: item.app,
+                address,
                 parent,
                 places,
             });
@@ -795,14 +836,16 @@ mod tests {
         let refused = check(
             &save(json!({
                 "board": 3, "changes": 41, "tabs": [{"id": 12, "name": "Home"}], "containers": [],
-                "items": [{"id": "n1", "kind": "app", "title": "", "options": {},
+                "items": [{"id": "n1", "kind": "machine", "title": "", "options": {},
                            "places": [place(6, json!(12), 0, 0, 1, 1), place(7, json!(12), 0, 0, 1, 1)]}]
             }))?,
             &existing(),
         )
         .err()
         .ok_or("refused")?;
-        assert!(refused.contains(&SaveRefused::UnknownKind { kind: "app".into() }));
+        assert!(refused.contains(&SaveRefused::UnknownKind {
+            kind: "machine".into()
+        }));
         Ok(())
     }
 

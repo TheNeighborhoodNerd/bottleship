@@ -42,6 +42,8 @@ pub fn read(reader: Reader, text: &str) -> Option<Value> {
         Reader::Rss => feed(&xml(text)?),
         Reader::Calendar => calendar(text),
         Reader::Metrics => metrics(text),
+        // Never read from text: the websocket gives its answer directly.
+        Reader::Warrior => None,
     }
 }
 
@@ -204,6 +206,35 @@ fn feed_date(text: &str) -> String {
     parsed.map(|at| at.to_string()).unwrap_or_default()
 }
 
+/// The most letters of a summary that are read: a tile shows a line or two,
+/// and some feeds hold whole articles.
+const MOST_SUMMARY: usize = 4_000;
+
+/// A feed's summary as plain words: its HTML tags gone, its codes as the
+/// letters they mean, and every gap one space.
+fn plain(html: &str) -> String {
+    let mut words = String::new();
+    let mut in_tag = false;
+    let mut letters = html.chars().take(MOST_SUMMARY).peekable();
+    while let Some(letter) = letters.next() {
+        // "Temp < 5 today" is no tag.
+        let opens = letters
+            .peek()
+            .is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?'));
+        match letter {
+            '<' if opens => {
+                in_tag = true;
+                words.push(' ');
+            }
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            _ => words.push(letter),
+        }
+    }
+    let words = crate::homepage::unescaped(&words);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// RSS 2.0 (`rss.channel.item`) or Atom (`feed.entry`) as rows.
 fn feed(document: &Value) -> Option<Value> {
     let mut rows = Vec::new();
@@ -218,7 +249,7 @@ fn feed(document: &Value) -> Option<Value> {
             );
             row.insert(
                 "summary".into(),
-                Value::String(text_of(item.get("description"))),
+                Value::String(plain(&text_of(item.get("description")))),
             );
             rows.push(Value::Object(row));
         }
@@ -237,9 +268,9 @@ fn feed(document: &Value) -> Option<Value> {
             row.insert("published".into(), Value::String(feed_date(&date)));
             row.insert(
                 "summary".into(),
-                Value::String(text_of(
+                Value::String(plain(&text_of(
                     entry.get("summary").or_else(|| entry.get("content")),
-                )),
+                ))),
             );
             rows.push(Value::Object(row));
         }
@@ -515,7 +546,11 @@ mod tests {
         let rows = read(Reader::Rss, rss).unwrap();
         assert_eq!(rows[0]["title"], "One");
         assert_eq!(rows[0]["published"], "2026-11-18T07:00:00Z");
-        assert_eq!(rows[0]["summary"], "<b>Hi</b>");
+        assert_eq!(rows[0]["summary"], "Hi");
+        assert_eq!(
+            plain("<p>Temp < 5 today</p><br/>a &lt;b&gt;<!-- x --> c"),
+            "Temp < 5 today a <b> c"
+        );
         assert_eq!(rows[1]["published"], "");
         let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>E</title><link href="https://b/e"/><updated>2026-11-18T08:00:00Z</updated></entry></feed>"#;
         let rows = read(Reader::Rss, atom).unwrap();

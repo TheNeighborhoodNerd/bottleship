@@ -3,7 +3,7 @@
    (scripts/build_glitter_sets.py): hot pink to violet with an airbrushed
    rainbow and soft bokeh light, a mirror ball drawn as real facets that flash
    and throw slow light beams, butterflies (a flock of them since #478), a
-   unicorn that throws up a rainbow when poked, lens-flare sparkles and a little falling glitter. Glitter-flecked top bar over a thin holographic
+   unicorn that throws up a rainbow when poked, lens-flare sparkles and a little falling glitter. Sparkling top bar over a thin holographic
    line, a frosted menu, white cards with a slowly turning holographic edge,
    glossy pill buttons with a glint, a gold count badge. Script type only for
    the site name and the big headings.
@@ -230,6 +230,12 @@
 }
 .unicorn-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 @media (max-width: 64rem) { .unicorn-button { display: none; } }
+/* Pages fill the width (desktop first), so the page keeps a gutter on the
+   right for the unicorn while it shows (shell.js sets has-unicorn). */
+html.has-unicorn main,
+html.has-unicorn:not(.a11y-contrast) :is(.page-body > main, .settings-layout main) {
+  padding-inline-end: calc(var(--unicorn-h) + var(--unicorn-right) + var(--s3));
+}
 body:has(.board, .board-frame) .unicorn-button { display: none; }
 html.a11y-contrast .unicorn-button { display: none; }
 @media (prefers-contrast: more), (forced-colors: active) { .unicorn-button { display: none; } }
@@ -320,7 +326,6 @@ html.a11y-contrast .unicorn-button { display: none; }
 @media not (prefers-contrast: more) {
 html:not(.a11y-contrast) {
   --glitter-holo: var(--scene-holo-a), var(--scene-holo-b), var(--scene-holo-c), var(--scene-holo-d), var(--scene-holo-a);
-  --glitter-noise: url(/static/scenes/glitter-1-noise.svg);
   --glitter-star: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
   --glitter-shadow: color-mix(in srgb, var(--scene-shadow) 24%, transparent);
 
@@ -330,13 +335,24 @@ html:not(.a11y-contrast) {
   }
   & h3 { font-family: var(--font-body); }
 
-  /* The top bar: glitter-flecked, over a thin holographic line. */
+  /* The top bar: sparkles, one set still and one twinkling behind the
+     words, over a thin holographic line. */
   & .site-header {
     color: var(--scene-bar-ink);
-    background: var(--glitter-noise), linear-gradient(180deg, var(--scene-bar-hi), var(--scene-bar));
+    background: url(/static/scenes/glitter-4-bar-a.svg) left center / auto 3.5rem repeat-x,
+      linear-gradient(180deg, var(--scene-bar-hi), var(--scene-bar));
     border-block-end: 0;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+  & .site-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: url(/static/scenes/glitter-4-bar-b.svg) 19rem center / auto 3.5rem repeat-x;
+    animation: glitter-twinkle 4s ease-in-out infinite;
+    pointer-events: none;
   }
   & .site-header::after {
     content: "";
@@ -405,7 +421,7 @@ html:not(.a11y-contrast) {
   & .settings-menu a[aria-current],
   & .tabs a[aria-current] {
     color: var(--button-text);
-    background: var(--glitter-noise), linear-gradient(90deg, var(--button), var(--scene-btn-hi));
+    background: linear-gradient(90deg, var(--button), var(--scene-btn-hi));
     box-shadow: 0 6px 18px var(--glitter-shadow), inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
     filter: none;
   }
@@ -507,7 +523,7 @@ html:not(.a11y-contrast) {
     border-radius: 999px;
     font-weight: 800;
     color: var(--button-text);
-    background: var(--glitter-noise), linear-gradient(180deg, var(--scene-btn-hi), var(--button) 80%);
+    background: linear-gradient(180deg, var(--scene-btn-hi), var(--button) 80%);
     box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 45%, transparent), inset 0 -3px 0 color-mix(in srgb, #000 15%, transparent), 0 8px 22px var(--glitter-shadow);
   }
   & .button::after {
@@ -536,7 +552,7 @@ html:not(.a11y-contrast) {
   /* The count badge: gold, as the mockup's "Update ready". */
   & .count {
     color: var(--scene-gold-ink);
-    background: var(--glitter-noise), linear-gradient(135deg, var(--scene-gold-hi), var(--scene-gold));
+    background: linear-gradient(135deg, var(--scene-gold-hi), var(--scene-gold));
     box-shadow: 0 0 0 2px var(--surface), 0 4px 10px var(--glitter-shadow);
   }
   & .sidebar a[aria-current] .count { box-shadow: none; }
@@ -558,6 +574,19 @@ html:not(.a11y-contrast) {
     margin-inline: clamp(2rem, 4vw, 3.5rem) auto;
     max-inline-size: min(52rem, calc(100vw - var(--side-w) - 20rem));
   }
+  /* A dashboard needs the whole width. Its boxes are cards themselves, so
+     the sheet goes and the scene shows between them; only the bar on top,
+     with its words straight on the page, keeps a card. */
+  html:not(.a11y-contrast) .on-board .page-body > main {
+    margin-inline: 0; max-inline-size: none; padding: 1.5rem;
+    border: 0; background: none; box-shadow: none; animation: none;
+  }
+  html:not(.a11y-contrast) .on-board .board-head {
+    padding: 0.25rem 0.75rem; border-radius: 1.25rem; background: var(--surface);
+  }
+  /* An owner can make a board's boxes see-through: what is behind the words
+     is blurred then, so a butterfly only tints them. */
+  html:not(.a11y-contrast) .on-board .board-grid > .tile { backdrop-filter: blur(0.75rem); }
 }
 
 /* Phones: the card fills the width with a little scene showing round it. */
@@ -575,3 +604,8 @@ html:not(.a11y-contrast) {
 @media (max-width: 48rem) and ((prefers-contrast: more) or (forced-colors: active)) {
   html .page-body > main, html .settings-layout main { margin: 0 auto; padding: 1.5rem var(--s4) 4rem; }
 }
+
+/* Settings parts stay framed cards in this look (#524 task 5): the lighter
+   heading-over-a-line style would leave the frame's art with no padding. */
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) { padding: var(--s5); }
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) > h2 { padding-block-end: 0; border-block-end: 0; }

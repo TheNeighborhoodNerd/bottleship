@@ -7,10 +7,12 @@
 //! when a visitor who may see the item asks.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Cursor;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
+use image::{ImageFormat, ImageReader, Limits};
 
 /// The longest path kept.
 pub const MAX_PATH_BYTES: usize = 512;
@@ -91,12 +93,7 @@ pub fn key(connection: i64, address: &str, path: &str) -> String {
     mac.update(address.as_bytes());
     mac.update(&[0]);
     mac.update(path.as_bytes());
-    mac.finalize()
-        .into_bytes()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::auth::hex(&mac.finalize().into_bytes()[..8])
 }
 
 /// Where a picture is served on a board: its board, its item and its key.
@@ -122,75 +119,30 @@ pub fn key_ok(text: &str) -> bool {
 /// The most pixels a picture may have on a side.
 pub const MAX_SIDE: u32 = 4096;
 
-/// The picture's type, judged by its bytes only (never by what the app
-/// says): JPEG, PNG or WebP, and only when its size can be read and is at
-/// most [`MAX_SIDE`] a side. Anything else, SVG and GIF included, is `None`.
-pub fn kind_of(bytes: &[u8]) -> Option<&'static str> {
-    let kind = crate::content::picture_kind(bytes)
-        .filter(|kind| matches!(*kind, "image/jpeg" | "image/png" | "image/webp"))?;
-    let (width, height) = size_of(kind, bytes)?;
-    (width >= 1 && height >= 1 && width <= MAX_SIDE && height <= MAX_SIDE).then_some(kind)
-}
+/// The most memory reading one picture's header may take.
+const MAX_HEADER_MEMORY: u64 = 4 * 1024 * 1024;
 
-/// Width and height as the file's header says.
-fn size_of(kind: &str, bytes: &[u8]) -> Option<(u32, u32)> {
-    let be16 = |at: usize| {
-        Some(u32::from(u16::from_be_bytes(
-            bytes.get(at..at + 2)?.try_into().ok()?,
-        )))
+/// The picture's type, judged by its bytes only (never by what the app
+/// says): JPEG, PNG or WebP, and only when its header can be read and it is
+/// at most [`MAX_SIDE`] a side. Anything else, SVG and GIF included, is
+/// `None`.
+pub fn kind_of(bytes: &[u8]) -> Option<&'static str> {
+    let kind = crate::content::picture_kind(bytes)?;
+    let format = match kind {
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/png" => ImageFormat::Png,
+        "image/webp" => ImageFormat::WebP,
+        _ => return None,
     };
-    let le16 = |at: usize| {
-        Some(u32::from(u16::from_le_bytes(
-            bytes.get(at..at + 2)?.try_into().ok()?,
-        )))
-    };
-    let be32 = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
-    let le24 = |at: usize| {
-        let three = bytes.get(at..at + 3)?;
-        Some(u32::from(three[0]) | (u32::from(three[1]) << 8) | (u32::from(three[2]) << 16))
-    };
-    match kind {
-        // The first chunk is IHDR: width and height, four bytes each.
-        "image/png" => {
-            if bytes.get(12..16) != Some(&b"IHDR"[..]) {
-                return None;
-            }
-            Some((be32(16)?, be32(20)?))
-        }
-        "image/webp" => match bytes.get(12..16)? {
-            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
-            b"VP8L" => {
-                let bits = u32::from_le_bytes(bytes.get(21..25)?.try_into().ok()?);
-                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
-            }
-            b"VP8 " => Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff)),
-            _ => None,
-        },
-        // JPEG: walk the markers to the first frame header (SOF0 to SOF15,
-        // not DHT, JPG or DAC).
-        _ => {
-            let mut at = 2;
-            while at + 9 < bytes.len() {
-                if bytes[at] != 0xff {
-                    return None;
-                }
-                let marker = bytes[at + 1];
-                if marker == 0xff {
-                    at += 1;
-                    continue;
-                }
-                let length = usize::try_from(be16(at + 2)?).ok()?;
-                if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
-                    return Some((be16(at + 7)?, be16(at + 5)?));
-                }
-                if length < 2 {
-                    return None;
-                }
-                at += 2 + length;
-            }
-            None
-        }
-    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_HEADER_MEMORY);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    // The header only: the picture itself is never decoded here.
+    let (width, height) = reader.into_dimensions().ok()?;
+    (width >= 1 && height >= 1 && width <= MAX_SIDE && height <= MAX_SIDE).then_some(kind)
 }
 
 /// How long a kept picture is used.
@@ -382,6 +334,7 @@ pub async fn fetch_new(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -448,33 +401,58 @@ mod tests {
         }
     }
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-        bytes.extend(width.to_be_bytes());
-        bytes.extend(height.to_be_bytes());
-        bytes.extend([8, 2, 0, 0, 0]);
-        bytes
+    fn drawn(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image::RgbImage::new(width, height)
+            .write_to(&mut out, format)
+            .unwrap();
+        out.into_inner()
     }
 
-    fn jpeg(width: u16, height: u16) -> Vec<u8> {
-        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46];
-        bytes.extend([0xff, 0xc0, 0x00, 0x11, 0x08]);
-        bytes.extend(height.to_be_bytes());
-        bytes.extend(width.to_be_bytes());
-        bytes.extend([3; 12]);
-        bytes
-    }
+    /// A lossy WebP, 96 by 144, from a common picture program.
+    const LOSSY: &[u8] = b"RIFFN\x00\x00\x00WEBPVP8 B\x00\x00\x00\xf0\x05\x00\x9d\x01*`\x00\
+        \x90\x00?\xcd\xe6\xf0s?\xb83,\xa0\xa8\x03\xf09\x89in\xe1t\x90\x00ck\xa9\xbd\xc4^X\x06\
+        \xba\x9b\xdcE\xe5\x80k\xa9\xbd\xc4^X\x06\xba\x9b\xd1\x00\x00\xfe\xfd\xef@\x00\x00\
+        \x00\x00\x00";
 
     #[test]
     fn only_jpeg_png_and_webp_by_their_bytes_and_not_too_big() {
-        assert_eq!(kind_of(&png(96, 144)), Some("image/png"));
-        assert_eq!(kind_of(&jpeg(96, 144)), Some("image/jpeg"));
-        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0".to_vec();
-        webp.extend([95, 0, 0, 143, 0, 0]);
-        assert_eq!(kind_of(&webp), Some("image/webp"));
-        // Too many pixels for a browser to be made to open.
-        assert_eq!(kind_of(&png(50_000, 50_000)), None);
-        assert_eq!(kind_of(&jpeg(96, 60_000)), None);
+        for (format, kind) in [
+            (ImageFormat::Png, "image/png"),
+            (ImageFormat::Jpeg, "image/jpeg"),
+            (ImageFormat::WebP, "image/webp"),
+        ] {
+            assert_eq!(kind_of(&drawn(96, 144, format)), Some(kind));
+            assert_eq!(kind_of(&drawn(MAX_SIDE, 1, format)), Some(kind));
+            // Too many pixels for a browser to be made to open.
+            assert_eq!(kind_of(&drawn(MAX_SIDE + 1, 1, format)), None);
+            assert_eq!(kind_of(&drawn(1, MAX_SIDE + 1, format)), None);
+        }
+        assert_eq!(kind_of(LOSSY), Some("image/webp"));
+        // A JPEG that says it is far larger than what it holds.
+        let mut huge = drawn(96, 144, ImageFormat::Jpeg);
+        let frame = huge.windows(2).position(|two| two == [0xff, 0xc0]).unwrap();
+        huge[frame + 5..frame + 7].copy_from_slice(&60_000_u16.to_be_bytes());
+        assert_eq!(kind_of(&huge), None);
+    }
+
+    #[test]
+    fn a_picture_cut_off_or_changed_anywhere_never_stops_the_reading() {
+        let mut whole: Vec<Vec<u8>> = [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP]
+            .into_iter()
+            .map(|format| drawn(8, 8, format))
+            .collect();
+        whole.push(LOSSY.to_vec());
+        for picture in whole {
+            for at in 0..picture.len() {
+                let _ = kind_of(&picture[..at]);
+                for with in [0x00, 0x01, 0x7f, 0xff] {
+                    let mut changed = picture.clone();
+                    changed[at] = with;
+                    let _ = kind_of(&changed);
+                }
+            }
+        }
         for bad in [
             &b"<svg xmlns='http://www.w3.org/2000/svg'/>"[..],
             b"<html><script>alert(1)</script>",

@@ -33,6 +33,9 @@ LABEL org.opencontainers.image.title="Ghostship: the Bottleship agent" \
 COPY --from=build /src/target/release/ghostship /usr/local/bin/ghostship
 # Its keys live here, readable by Ghostship only.
 COPY --from=build --chown=nonroot:nonroot /empty-data /data
+# Licences and credits travel with the program (it follows Scanopy's code, AGPL).
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ghostship/
+COPY licenses /usr/share/doc/ghostship/licenses
 
 ENV GHOSTSHIP_DATA=/data
 VOLUME /data

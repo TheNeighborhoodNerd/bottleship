@@ -37,7 +37,7 @@ impl Outcome {
 fn signs_in_reads_only(sign_in: &SignIn) -> bool {
     matches!(
         sign_in,
-        SignIn::Query { .. } | SignIn::Place | SignIn::PostField { .. }
+        SignIn::Query { .. } | SignIn::Place | SignIn::Path | SignIn::PostField { .. }
     )
 }
 

@@ -188,6 +188,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -285,6 +286,19 @@ impl Server {
     }
 
     async fn post(&self, browser: &mut Browser, path: &str, form: &str) -> Answer {
+        // As if a passkey had just confirmed it's them (#514;
+        // tests/high_risk.rs tests the asking).
+        if ["/admin/plugins/install", "/admin/plugins/on"].contains(&path) {
+            self.db
+                .call(|db| {
+                    db.execute(
+                        "UPDATE sessions SET passkey_proof_at = CAST(strftime('%s', 'now') AS INTEGER)",
+                        [],
+                    )
+                })
+                .await
+                .unwrap();
+        }
         let host = self.home_or_online();
         self.send(
             browser,
@@ -1269,9 +1283,9 @@ async fn the_look_page_loads_its_live_accent_help() {
     let page = server.get(&mut admin, "/admin/look").await;
     assert!(page.body.contains("<script src=\"/static/look.js\" defer>"));
     assert!(
-        // Default's light grey side, then its dark side (#478).
+        // Default's grey light side, then its dark side (#478; darker grey 12-14).
         page.body
-            .contains("data-grounds=\"#b7bac2,#c5c8d0;#09090c,#14141b\""),
+            .contains("data-grounds=\"#9aa0ac,#a7adb8;#0b0c14,#13151f\""),
         "{}",
         page.body
     );
@@ -1541,11 +1555,11 @@ async fn an_empty_list_says_where_to_start() {
     for (path, how) in [
         (
             "/admin/redirects",
-            r##"under <a href="#redirect-add">Add a redirect</a> below"##,
+            r##"under <a href="#redirect-add">Add a redirect</a>."##,
         ),
         (
             "/admin/collections",
-            r##"under <a href="#table-new">Add a table</a> below"##,
+            r##"under <a href="#table-new">Add a table</a>."##,
         ),
         ("/admin/messages", "when someone sends a contact form"),
     ] {
@@ -1590,13 +1604,13 @@ async fn plugins_need_an_admin_with_two_factor_and_a_code_is_only_its_admins() {
     for (path, title, reason) in [
         (
             "/admin/machines/logs?machine=1",
-            "<h1>Machines</h1>",
+            "<h1>Hosts</h1>",
             "restart their services",
         ),
         (
             "/admin/containers",
             "<h1>Containers</h1>",
-            "what runs on each machine",
+            "what runs on each host",
         ),
     ] {
         let page = server.get(&mut sam, path).await;
@@ -2022,6 +2036,42 @@ async fn themes_keep_their_place_and_each_has_its_own_apply_and_picture() {
     );
 }
 
+/// Starship waits for 0.0.5 (2026-12-14): it is not on the Look page's
+/// list, but a site already on it keeps it, sees it there and can save.
+#[tokio::test]
+async fn a_held_back_theme_is_off_the_list_but_a_site_on_it_keeps_it() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    an_hour_later(&server).await;
+    let before = server.get(&mut admin, "/admin/look").await;
+    assert!(before.body.contains("id=\"theme-paper\""));
+    assert!(!before.body.contains("id=\"theme-starship\""));
+
+    let starship = [
+        Part::Text("theme", "starship"),
+        Part::Text("accent", ""),
+        Part::Text("font", "theme"),
+        Part::Text("corners", "theme"),
+    ];
+    let applied = server
+        .upload(&mut admin, "/admin/look/apply", &starship)
+        .await;
+    assert_eq!(
+        applied.location(),
+        "/admin/look?notice=applied",
+        "{}",
+        applied.body
+    );
+    assert_eq!(server.auth.look().await.unwrap().theme, "starship");
+    let on_it = server.get(&mut admin, "/admin/look").await;
+    assert!(on_it.body.contains("id=\"theme-starship\""));
+    // Saving again keeps it.
+    let again = server
+        .upload(&mut admin, "/admin/look/apply", &starship)
+        .await;
+    assert_eq!(again.location(), "/admin/look?notice=applied");
+}
+
 #[tokio::test]
 async fn the_look_page_picks_a_colour_set_with_its_own_theme() {
     let server = Server::new().await;
@@ -2194,7 +2244,7 @@ async fn an_unreadable_theme_is_served_as_standard_and_its_plugin_can_be_removed
     // (#478).
     assert!(page.body.contains("mode-form"));
     let sheet = server.get(&mut admin, "/static/theme.css?v=1").await;
-    assert!(sheet.body.contains("--background: #09090c;"));
+    assert!(sheet.body.contains("--background: #0b0c14;"));
     // Listed on the Plugins page, and removable.
     let page = server.get(&mut admin, "/admin/plugins").await;
     assert!(page.body.contains("<code>oldie</code>"), "{}", page.body);

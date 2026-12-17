@@ -12,13 +12,14 @@ use maud::{Markup, html};
 use crate::auth::{Event, ImportReport, TwoStepAdminSession};
 use crate::jellyfin::{self, JellyfinError};
 use crate::web::pages::common::{
-    ADMIN_JELLYFIN, ADMIN_JELLYFIN_CHECK, ADMIN_JELLYFIN_FORGET, ADMIN_JELLYFIN_IMPORT,
-    ADMIN_LOGINS, ADMIN_USERS, answer, is_owner, owner_only, problem_for, redirect, server_error,
+    ADMIN_IMPORT_PEOPLE, ADMIN_JELLYFIN, ADMIN_JELLYFIN_CHECK, ADMIN_JELLYFIN_FORGET,
+    ADMIN_JELLYFIN_IMPORT, ADMIN_LOGINS, ADMIN_USERS, answer, is_owner, owner_only, problem_for,
+    redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    Brand, InputKind, NoticeKind, Problem, TextField, Ui, brand_button, labelled_value, notice,
-    submit_button, text_field,
+    Brand, InputKind, NoticeKind, Problem, TextField, Ui, brand_button, danger_button,
+    labelled_value, notice, secondary_button, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -31,7 +32,6 @@ pub(crate) struct Shown<'a> {
     pub message: Option<(NoticeKind, Text)>,
     pub checked: Option<Result<jellyfin::ServerInfo, JellyfinError>>,
     pub problems: &'a [Problem],
-    pub report: Option<&'a ImportReport>,
 }
 
 /// Notices for this section on the Sign-in options page (`?notice=jellyfin_…`).
@@ -52,7 +52,6 @@ pub(crate) async fn section(
         message,
         checked,
         problems,
-        report,
     } = shown;
     let jellyfin = &context.state.jellyfin;
     let (address, has_key) = match (jellyfin.saved_address().await, jellyfin.connection().await) {
@@ -66,7 +65,7 @@ pub(crate) async fn section(
     };
     let ui = Ui::current();
     Ok(html! {
-        h2 #jellyfin { (ui.t(Text::JellyfinTitle)) }
+        (crate::web::ui::section(&ui, "jellyfin", Text::JellyfinTitle, None, html! {
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
@@ -82,9 +81,6 @@ pub(crate) async fn section(
                 (crate::web::ui::server_answer(&ui, &error.to_string()))
             }
             None => {}
-        }
-        @if let Some(report) = report {
-            (report_section(&ui, report))
         }
         form method="post" action=(ADMIN_JELLYFIN) novalidate {
             (text_field(&ui, &TextField {
@@ -103,26 +99,27 @@ pub(crate) async fn section(
                 value: "",
                 problem: problem_for(problems, "api_key"),
                 autocomplete: "off",
-                input: InputKind::Password,
+                input: InputKind::secret(has_key),
             }))
             (submit_button(&ui, Text::JellyfinSaveButton))
         }
         @if address.is_some() {
             h3 { (ui.t(Text::JellyfinCheckHeading)) }
             form method="post" action=(ADMIN_JELLYFIN_CHECK) {
-                (submit_button(&ui, Text::JellyfinCheckButton))
+                (secondary_button(&ui, Text::JellyfinCheckButton, None))
             }
             h3 { (ui.t(Text::JellyfinImportHeading)) }
             p { (ui.t(Text::JellyfinImportIntro)) }
-            form method="post" action=(ADMIN_JELLYFIN_IMPORT) {
+            form method="post" action=(ADMIN_JELLYFIN_IMPORT) data-busy=(ui.t(Text::ImportPeopleAskingJellyfin)) {
                 (brand_button(&ui, Brand::Jellyfin, Text::JellyfinImportButton))
             }
             h3 { (ui.t(Text::JellyfinForgetHeading)) }
             p { (ui.t(Text::JellyfinForgetIntro)) }
             form method="post" action=(ADMIN_JELLYFIN_FORGET) {
-                (submit_button(&ui, Text::JellyfinForgetButton))
+                (danger_button(&ui, Text::JellyfinForgetButton))
             }
         }
+        }))
     })
 }
 
@@ -132,13 +129,11 @@ async fn render(
     message: Option<(NoticeKind, Text)>,
     checked: Option<Result<jellyfin::ServerInfo, JellyfinError>>,
     problems: &[Problem],
-    report: Option<&ImportReport>,
 ) -> Response {
     let shown = Shown {
         message,
         checked,
         problems,
-        report,
     };
     super::admin_logins::render_page(
         context,
@@ -163,7 +158,7 @@ fn names(ui: &Ui, label: Text, list: &[String]) -> Markup {
     }
 }
 
-fn report_section(ui: &Ui, report: &ImportReport) -> Markup {
+pub(super) fn report_section(ui: &Ui, report: &ImportReport) -> Markup {
     html! {
         h3 #import-heading { (ui.t(Text::JellyfinReportHeading)) }
         (labelled_value(ui, Text::JellyfinReportAdded, &report.added.len().to_string()))
@@ -201,7 +196,7 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
                 field: "address",
                 text: Text::JellyfinAddressProblem,
             }];
-            render(&context, None, None, &problems, None).await
+            render(&context, None, None, &problems).await
         }
         Err(error) => {
             jellyfin::log_failure(&error);
@@ -221,10 +216,11 @@ pub async fn check(who: TwoStepAdminSession, posted: Posted) -> Response {
         Ok(None) => return redirect(JELLYFIN_PLACE),
         Err(error) => Err(error),
     };
-    render(&context, None, Some(checked), &[], None).await
+    render(&context, None, Some(checked), &[]).await
 }
 
-/// `POST /admin/jellyfin/import` (f54).
+/// `POST /admin/jellyfin/import`: works out what it would do and asks first (see
+/// `admin_import_people`) (f54).
 pub async fn import(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_LOGINS);
@@ -238,15 +234,15 @@ pub async fn import(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
     };
     let users = match users {
         Ok(users) => users,
-        Err(error) => return render(&context, None, Some(Err(error)), &[], None).await,
+        Err(error) => return render(&context, None, Some(Err(error)), &[]).await,
     };
     match context
         .state
         .auth
-        .import_jellyfin(&who.as_admin(), &users, context.from, now())
+        .plan_jellyfin_import(&who.as_admin(), &users, now())
         .await
     {
-        Ok(report) => render(&context, None, None, &[], Some(&report)).await,
+        Ok(()) => redirect(ADMIN_IMPORT_PEOPLE),
         Err(error) => server_error(error),
     }
 }

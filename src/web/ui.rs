@@ -339,6 +339,8 @@ pub fn page_with_meta(
     let settings_area = ui.shell.who == crate::web::shell::Who::Admin
         && crate::web::shell::is_in(ui, crate::web::pages::common::ADMIN_HOME)
         && !crate::web::shell::own_admin_page(ui);
+    // A board gets the room: the menu beside it is icons only.
+    let on_a_board = here_path == crate::web::pages::common::DASHBOARD;
     // `tabindex="-1"` lets the skip link move focus here.
     let content = html! {
         main #main tabindex="-1" {
@@ -352,6 +354,11 @@ pub fn page_with_meta(
                 meta charset="utf-8";
                 // Never stops people zooming in.
                 meta name="viewport" content="width=device-width, initial-scale=1";
+                // Dark Reader (a browser extension) repaints every colour: QR codes
+                // no camera reads, no painting in Gothic, pale words on white.
+                // Bottleship has dark looks of its own, so it says no, the way
+                // Dark Reader offers sites.
+                meta name="darkreader-lock";
                 title { (full_title) }
                 // The theme's colours, Bottleship's own rules, then the admin's
                 // CSS last so it can change anything.
@@ -388,7 +395,7 @@ pub fn page_with_meta(
                     meta name="twitter:card" content="summary";
                 }
             }
-            body.public[ui.public_page && !ui.plain_look].with-sidebar[signed_in].is-folded[signed_in && ui.shell.folded].in-settings[settings_area] {
+            body.public[ui.public_page && !ui.plain_look].with-sidebar[signed_in].has-top-tabs[crate::web::shell::has_top_tabs(ui)].is-folded[signed_in && (ui.shell.folded || on_a_board)].in-settings[settings_area].on-board[on_a_board] {
                 // The first thing a keyboard reaches, so nobody has to tab
                 // through the header on every page.
                 // A fun theme's scene (step 26): empty layers its CSS draws on.
@@ -397,6 +404,7 @@ pub fn page_with_meta(
                 }
                 a.skip-link href="#main" { (ui.t(Text::SkipToContent)) }
                 (crate::web::shell::top_bar(ui))
+                (crate::web::shell::top_tabs(ui))
                 (crate::web::shell::sidebar(ui))
                 // The banners sit inside the page body, so the fixed sidebar
                 // never covers them.
@@ -432,12 +440,25 @@ pub fn page_with_meta(
                     } @else {
                         (content)
                     }
+                    (footer(ui))
                 }
             }
         }
     };
     let html = crate::web::site_scope::carry_in_page(&markup.into_string(), ui.shell.site);
     Html(html).into_response()
+}
+
+/// The line under every page: a link to the privacy notice, so it is never
+/// more than one click away (privacy decision 6).
+pub fn footer(ui: &Ui) -> Markup {
+    html! {
+        footer.site-footer {
+            nav aria-label=(ui.t(Text::FooterLabel)) {
+                a href=(crate::web::pages::common::PRIVACY) { (ui.t(Text::FooterPrivacy)) }
+            }
+        }
+    }
 }
 
 /// A page with no menu or top bar around it: the sign-in box over a page
@@ -459,6 +480,7 @@ pub fn bare_page(ui: &Ui, title: &str, body_class: &str, body: Markup) -> Respon
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="darkreader-lock";
                 title { (browser_title(ui, title, false, ui.here.split('?').next() == Some("/"))) }
                 link rel="stylesheet" href=(ui.theme_link());
                 link rel="stylesheet" href=(STYLESHEET_PATH);
@@ -519,11 +541,33 @@ pub enum InputKind {
     Code,
     /// Shown as dots, and never autocorrected.
     Password,
+    /// A [`InputKind::Password`] box for a password or key that is already
+    /// saved. The saved one is never sent back to the browser, so the empty
+    /// box shows [`SAVED_SECRET_SHOWN`] instead of looking as if nothing is
+    /// saved. Leaving it empty keeps the saved one.
+    SavedPassword,
     /// A code made of digits. Phones show the number keypad.
     Digits,
     /// A date and time, picked in the browser's own date box (or typed as
     /// `2026-11-20 18:00` where the browser has none).
     DateTime,
+}
+
+/// What an empty box for a saved password or key shows (2026-12-06:
+/// "it should show ************* not a blank space"). Only a stand-in: the
+/// box's value stays empty, so it is never sent as the password.
+pub const SAVED_SECRET_SHOWN: &str = "*************";
+
+impl InputKind {
+    /// [`InputKind::SavedPassword`] when one is saved, else
+    /// [`InputKind::Password`].
+    pub fn secret(saved: bool) -> Self {
+        if saved {
+            Self::SavedPassword
+        } else {
+            Self::Password
+        }
+    }
 }
 
 /// A one-line text box.
@@ -571,13 +615,14 @@ pub fn text_field_hinted(ui: &Ui, field: &TextField<'_>, hint: Option<String>) -
             }
             input.text-input
                 type=(match field.input {
-                    InputKind::Password => "password",
+                    InputKind::Password | InputKind::SavedPassword => "password",
                     InputKind::DateTime => "datetime-local",
                     _ => "text",
                 })
                 id=(field.name)
                 name=(field.name)
                 value=(field.value)
+                placeholder=[(field.input == InputKind::SavedPassword).then_some(SAVED_SECRET_SHOWN)]
                 autocomplete=(field.autocomplete)
                 inputmode=[(field.input == InputKind::Digits).then_some("numeric")]
                 autocapitalize=[(field.input != InputKind::Text).then_some("off")]
@@ -816,6 +861,47 @@ pub fn grouped_checkboxes(
     }
 }
 
+/// [`grouped_checkboxes`], each group folded under its name and how many of
+/// its boxes are ticked (kept right while ticking by `shell.js`).
+pub fn folded_checkboxes(
+    ui: &Ui,
+    id_prefix: &str,
+    name: &'static str,
+    legend: Text,
+    groups: &[(String, Vec<Checkbox>)],
+) -> Markup {
+    let mut index = 0usize;
+    html! {
+        fieldset.field.grouped-choices {
+            legend.label { (ui.t(legend)) }
+            div.folded-groups {
+                @for (heading, boxes) in groups.iter().filter(|(_, boxes)| !boxes.is_empty()) {
+                    details.folded-group {
+                        summary {
+                            span { (heading) }
+                            (' ')
+                            span.folded-count {
+                                span data-ticked { (boxes.iter().filter(|item| item.checked).count()) }
+                                (' ') (ui.t(Text::CountOf)) (' ') (boxes.len())
+                            }
+                        }
+                        div.choices {
+                            @for item in boxes {
+                                @let id = { index += 1; format!("{id_prefix}-{index}") };
+                                div.choice {
+                                    input type="checkbox" id=(id) name=(name) value=(item.value)
+                                        checked[item.checked];
+                                    label for=(id) { (item.label) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A drop-down list of names, grouped by the part before the first `/`
 /// (`America/New_York` goes under "America"), so a keyboard user can jump
 /// by typing a name's first letters. Names without a `/` come first.
@@ -872,6 +958,37 @@ pub fn grouped_select(ui: &Ui, field: &GroupedSelect<'_>) -> Markup {
     }
 }
 
+/// The select of [`grouped_select`] alone (the settings rows draw the label
+/// and hint themselves; `aria-describedby` points at the row's hint).
+pub fn grouped_select_bare(name: &str, options: &[String], chosen: &str) -> Markup {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut lone = Vec::new();
+    for option in options {
+        match option.split_once('/') {
+            None => lone.push(option.as_str()),
+            Some((group, _)) => match groups.last_mut() {
+                Some((last, list)) if *last == group => list.push(option),
+                _ => groups.push((group, vec![option])),
+            },
+        }
+    }
+    let hint_id = format!("{name}-hint");
+    html! {
+        select.text-input.grouped-select id=(name) name=(name) aria-describedby=(hint_id) {
+            @for zone in &lone {
+                option value=(zone) selected[*zone == chosen] { (zone) }
+            }
+            @for (group, list) in &groups {
+                optgroup label=(group) {
+                    @for zone in list {
+                        option value=(zone) selected[*zone == chosen] { (zone) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// One thing to fix, linked to the field it is about.
 #[derive(Debug, Clone, Copy)]
 pub struct Problem {
@@ -887,7 +1004,7 @@ pub struct Problem {
 pub fn problem_list(ui: &Ui, problems: &[Problem]) -> Markup {
     html! {
         @if !problems.is_empty() {
-            div.problem-list aria-labelledby="problem-list-heading" {
+            div.problem-list role="group" aria-labelledby="problem-list-heading" {
                 h2 #problem-list-heading { (ui.t(Text::ProblemsHeading)) }
                 ul {
                     @for problem in problems {
@@ -1155,22 +1272,6 @@ pub fn tabs(ui: &Ui, label: Text, all: &[(&str, Text)], current: &str) -> Markup
                     }
                 }
             }
-        }
-    }
-}
-
-/// A settings section shown as what it is set to now, with Change to open
-/// its form (design critique 2026-11-28, finding 5: forms open on every
-/// visit made pages long). A `details`, so it needs no script; `open` when
-/// the form has a problem to show, so nothing that needs fixing is hidden.
-pub fn change_fold(ui: &Ui, now: Markup, open: bool, form: Markup) -> Markup {
-    html! {
-        details.change-fold open[open] {
-            summary {
-                span.change-now { (now) }
-                span.change-word { (ui.t(Text::ChangeFoldWord)) }
-            }
-            (form)
         }
     }
 }
@@ -1526,6 +1627,34 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_secret_shows_stars_but_never_sends_them() {
+        let ui = Ui::default();
+        let field = |saved| {
+            text_field(
+                &ui,
+                &TextField {
+                    name: "api_key",
+                    label: Text::JellyfinKeyLabel,
+                    hint: None,
+                    value: "",
+                    problem: None,
+                    autocomplete: "off",
+                    input: InputKind::secret(saved),
+                },
+            )
+            .into_string()
+        };
+        let saved = field(true);
+        assert!(saved.contains(r#"type="password""#), "{saved}");
+        assert!(saved.contains(r#"placeholder="*************""#), "{saved}");
+        // The stars are only shown: the value sent stays empty.
+        assert!(saved.contains(r#"value="""#), "{saved}");
+        let unsaved = field(false);
+        assert!(unsaved.contains(r#"type="password""#), "{unsaved}");
+        assert!(!unsaved.contains("placeholder"), "{unsaved}");
+    }
+
+    #[test]
     fn bracketed_words_become_the_link_and_the_rest_stays_text() {
         let ui = Ui::default();
         let html = linked(&ui, Text::IntegrationsPluginHint, "/admin/plugins").into_string();
@@ -1606,7 +1735,7 @@ mod tests {
                 id: Some("look-heading"),
                 lead: Some(html! { "Colours and type." }),
                 more: Some(html! { "Themes come from packages." }),
-                see_also: Some((Text::AdminBrandingLink, "/admin/branding")),
+                see_also: Some((Text::BrandingTitle, "/admin/branding")),
             },
         )
         .into_string();
@@ -1697,6 +1826,24 @@ mod tests {
         assert!(!svg.contains("style="));
         // The secret is drawn, never written into the picture as text.
         assert!(!svg.contains("JBSWY3DPEHPK3PXP"));
+    }
+
+    /// Dark Reader made the two-factor QR code unreadable and broke the
+    /// themes' backgrounds (found in 0.0.3).
+    #[tokio::test]
+    async fn every_page_asks_dark_reader_to_leave_it_alone() {
+        let ui = Ui::default();
+        for response in [
+            page(&ui, Text::SetUpStep1Heading, false, html! {}),
+            bare_page(&ui, "Sign in", "", html! {}),
+        ] {
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            let body = String::from_utf8(bytes.to_vec()).unwrap();
+            let head = body.split("</head>").next().unwrap();
+            assert!(head.contains("<meta name=\"darkreader-lock\">"), "{head}");
+        }
     }
 
     #[test]

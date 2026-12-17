@@ -1,33 +1,102 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 6 64 32" width="64" height="32" role="img" aria-label="Bottleship">
-  <!-- The website's mark (bottleship.tech, mark.svg), held still: the app's Less motion setting can't reach into a picture. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="46 288 1162 668" width="1162" height="668" role="img" aria-labelledby="title">
+  <!-- The mark from bottleship.tech (mark.svg), the outline written out twice instead of reused: the app serves its pictures with no references. -->
+  <title id="title">Bottleship</title>
   <defs>
-    <clipPath id="c-bs"><path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z"/></clipPath>
-    <linearGradient id="f-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a46ff" stop-opacity=".42"/><stop offset=".55" stop-color="#0022f0" stop-opacity=".26"/><stop offset="1" stop-color="#000066" stop-opacity=".5"/></linearGradient>
-    <linearGradient id="e-bs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9aabff"/><stop offset=".6" stop-color="#3f5cff"/><stop offset="1" stop-color="#6a4dff"/></linearGradient>
-    <linearGradient id="sl-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#cdd3f2"/></linearGradient>
-    <linearGradient id="st-bs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1f3fa"/><stop offset=".55" stop-color="#a9b0c4"/><stop offset="1" stop-color="#6b7290"/></linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#00cffb"/><stop offset=".025" stop-color="#008cff"/>
+      <stop offset=".32" stop-color="#0096ff"/><stop offset=".66" stop-color="#0047ff"/>
+      <stop offset=".95" stop-color="#007bff"/><stop offset="1" stop-color="#004ffc"/>
+    </linearGradient>
+    <radialGradient id="shine" cx=".12" cy=".1" r=".27">
+      <stop stop-color="#fff"/><stop offset=".24" stop-color="#12dfff" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#008cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#002198"/><stop offset=".09" stop-color="#000e58"/>
+      <stop offset=".58" stop-color="#000936"/><stop offset=".92" stop-color="#000d49"/>
+      <stop offset="1" stop-color="#002bbd"/>
+    </linearGradient>
+    <linearGradient id="reflection" gradientUnits="userSpaceOnUse" x1="141" y1="341" x2="420" y2="426">
+      <stop stop-color="#fff"/><stop offset=".35" stop-color="#008cff" stop-opacity=".83"/>
+      <stop offset="1" stop-color="#064cff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="neck" x2="0" y2="1">
+      <stop stop-color="#008bff"/><stop offset=".06" stop-color="#0036f9"/>
+      <stop offset=".13" stop-color="#00c7ff"/><stop offset=".22" stop-color="#004eff"/>
+      <stop offset=".68" stop-color="#001485"/><stop offset=".87" stop-color="#008cff"/>
+      <stop offset=".94" stop-color="#0034ed"/><stop offset="1" stop-color="#001275"/>
+    </linearGradient>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".25" stop-color="#fafafa"/>
+      <stop offset=".55" stop-color="#c4c5ca"/><stop offset=".89" stop-color="#777a84"/>
+      <stop offset="1" stop-color="#a1a4ac"/>
+    </linearGradient>
+    <linearGradient id="groove">
+      <stop stop-color="#141421" stop-opacity=".4"/><stop offset=".38" stop-color="#141421" stop-opacity=".17"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="flag" x2=".3" y2="1">
+      <stop stop-color="#ff63cb"/><stop offset=".5" stop-color="#ff04ad"/>
+      <stop offset="1" stop-color="#bd007f"/>
+    </linearGradient>
+    <linearGradient id="canvas" x1=".18" x2=".04" y2="1">
+      <stop offset=".36" stop-color="#fff"/><stop offset=".67" stop-color="#f7f9ff"/>
+      <stop offset=".87" stop-color="#c6d1e9"/><stop offset="1" stop-color="#899ac3"/>
+    </linearGradient>
+    <linearGradient id="topsail" x2="0" y2="1">
+      <stop stop-color="#c3cce1"/><stop offset=".18" stop-color="#fff"/>
+      <stop offset=".67" stop-color="#fafbff"/><stop offset="1" stop-color="#a3b2d3"/>
+    </linearGradient>
+    <linearGradient id="spar">
+      <stop stop-color="#acb6cc"/><stop offset=".35" stop-color="#fff"/>
+      <stop offset=".7" stop-color="#fff"/><stop offset="1" stop-color="#b2b4be"/>
+    </linearGradient>
+    <linearGradient id="hull" x1=".54" x2=".56" y2="1">
+      <stop offset=".28" stop-color="#fff"/><stop offset=".66" stop-color="#fff"/>
+      <stop offset=".86" stop-color="#dae4f7"/><stop offset="1" stop-color="#889bbe"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#08dfff"/><stop offset=".45" stop-color="#009eff"/>
+      <stop offset="1" stop-color="#0051fe"/>
+    </linearGradient>
   </defs>
-  <path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z" fill="url(#f-bs)"/>
-  <g clip-path="url(#c-bs)">
-    <path d="M0 29.4q4-1.3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0V44H0Z" fill="#0022f0" opacity=".6"/>
-    <path d="M0 31.2q4-1.1 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0V44H0Z" fill="#000066" opacity=".8"/>
+  <g id="bottle">
+    <path fill="url(#rim)" d="M244 291H706C866 291 892 500 1038 510V714C909 716 862 953 708 953H242C132 953 49 864 49 752V486C49 379 135 291 244 291Z"/>
+    <path fill="url(#shine)" d="M244 291H706C866 291 892 500 1038 510V714C909 716 862 953 708 953H242C132 953 49 864 49 752V486C49 379 135 291 244 291Z"/>
+    <path fill="url(#glass)" stroke="#053acf" stroke-width="3" d="M244 314H706C850 314 879 527 1038 531V694C892 695 853 929 708 929H242C145 929 72 850 72 752V486C72 390 150 314 244 314Z"/>
+    <path fill="url(#reflection)" d="M93 479Q101 350 244 334H513V373H270Q144 373 93 479Z"/>
+    <path fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" d="M118 354Q147 322 207 309"/>
+    <rect fill="url(#silver)" x="1072" y="510" width="134" height="191" rx="32"/>
+    <rect fill="url(#groove)" x="1118" y="516" width="13" height="180" rx="6"/>
+    <rect fill="url(#groove)" x="1158" y="516" width="13" height="180" rx="6"/>
+    <rect fill="url(#neck)" stroke="#003cd7" stroke-width="3" x="1024" y="496" width="56" height="230" rx="17"/>
   </g>
-  <g transform="translate(4.6 12.4) scale(.72)">
-    <g>
-      <path d="M10 18.4V2.6M20 18.4V.8M30 18.4V1.8M39.4 17.2 46.4 13.6" stroke="#eef0f8" stroke-width=".65" fill="none" stroke-linecap="round"/>
-      <g fill="url(#sl-bs)">
-        <path d="M8.4 3.4H11.6L12.3 6.8Q10 8 7.7 6.8Z"/><path d="M7.9 7.6H12.1L12.9 11.6Q10 12.8 7.1 11.6Z"/><path d="M7.5 12.4H12.5L13.4 16.8Q10 18 6.6 16.8Z"/>
-        <path d="M18.1 1.6H21.9L22.6 5.4Q20 6.6 17.4 5.4Z"/><path d="M17.6 6.2H22.4L23.2 10.8Q20 12 16.8 10.8Z"/><path d="M17.1 11.6H22.9L23.8 16.8Q20 18 16.2 16.8Z"/>
-        <path d="M28.3 2.6H31.7L32.4 6.2Q30 7.4 27.6 6.2Z"/><path d="M27.8 7H32.2L33 11.4Q30 12.6 27 11.4Z"/><path d="M27.3 12.2H32.7L33.6 16.8Q30 18 26.4 16.8Z"/>
-        <path d="M32 3.2L45.6 14L37.2 14.8Z"/>
-      </g>
-      <path d="M1.2 18.2H36.6Q39.6 18 41.2 16.4L39.6 21.4Q38.6 23.6 35.2 23.8H6Q2.6 23.6 1.8 21Z" fill="#c9cff0"/>
-      <path d="M20 .8l3.4.7-3.4.7Z" fill="#e535c8"/>
+  <g id="privateer">
+    <path fill="url(#flag)" d="M484 385C523 355 525 396 564 369Q586 354 624 369V408C570 378 559 429 517 394Q497 380 484 385Z"/>
+    <g fill="none" stroke="#f6f9ff" stroke-linecap="round">
+      <path stroke-width="8" d="M312 504L425 435"/>
+      <path stroke-width="13" d="M737 764L956 679"/>
+    </g>
+    <rect x="418" y="420" width="17" height="388" rx="8.5" fill="url(#spar)"/>
+    <rect x="617" y="348" width="18" height="460" rx="9" fill="url(#spar)" transform="rotate(1.5 625 348)"/>
+    <path fill="url(#canvas)" d="M310 494Q318 609 189 725Q297 694 418 764V572Z"/>
+    <path fill="url(#canvas)" d="M433 498Q518 644 436 773Q536 704 758 745Z"/>
+    <path fill="url(#canvas)" d="M697 539Q769 629 765 722Q834 674 932 685Z"/>
+    <path fill="url(#topsail)" d="M525 457H708Q738 489 729 535H515Q549 496 525 457Z"/>
+    <g stroke="url(#topsail)" stroke-linecap="round" stroke-width="11">
+      <path d="M519 449H716V462H519Z M514 530H732V543H514Z" stroke="none" fill="url(#topsail)"/>
+      <path d="M304 490L437 581"/>
+    </g>
+    <rect x="611" y="409" width="29" height="16" rx="6" fill="url(#topsail)"/>
+    <path fill="url(#hull)" d="M153 729L304 748C315 775 328 789 418 792Q660 804 829 727L747 848Q477 891 211 851L160 783Z"/>
+    <g stroke-width="15" stroke-linecap="round" fill="none">
+      <path d="M157 783Q553 854 823 735" stroke="#94a3c3"/>
+      <path d="M164 779Q554 847 820 731" stroke="#fff"/>
+      <path d="M154 728L302 747" stroke="#fff"/>
+    </g>
+    <g fill="#000a35" transform="rotate(6 182 748)">
+      <rect x="182" y="748" width="22" height="25" rx="3"/><rect x="222" y="748" width="22" height="25" rx="3"/><rect x="263" y="748" width="22" height="25" rx="3"/>
     </g>
   </g>
-  <path d="M8 8H32C39.4 8 42.6 18.6 50 18.6H57.6V25.4H50C42.6 25.4 39.4 36 32 36H8C4.7 36 2 33.3 2 30V14C2 10.7 4.7 8 8 8Z" fill="none" stroke="url(#e-bs)" stroke-width="1.6" stroke-linejoin="round"/>
-  <rect x="55.8" y="16.6" width="1.8" height="10.8" rx=".6" fill="#3f5cff"/>
-  <rect x="57.6" y="17.6" width="5.2" height="8.8" rx="1.2" fill="url(#st-bs)"/>
-  <path d="M59.3 18v8M61.1 18v8" stroke="#6b7290" stroke-opacity=".6" stroke-width=".45"/>
-  <path d="M7 11.2h14" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.3" stroke-linecap="round"/>
+  <path id="wave" fill="url(#sea)" d="M113 848C215 813 260 887 383 850S555 894 682 851Q761 822 842 846L822 867C706 834 690 907 510 878S365 905 225 872Q165 853 128 868Z"/>
 </svg>

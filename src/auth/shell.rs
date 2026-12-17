@@ -50,10 +50,22 @@ impl ViewMode {
 }
 
 /// One person's view choices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ViewPrefs {
     pub mode: ViewMode,
     pub folded: bool,
+    /// Pages and subdomains in the top bar (on until the person turns it off).
+    pub top_tabs: bool,
+}
+
+impl Default for ViewPrefs {
+    fn default() -> Self {
+        Self {
+            mode: ViewMode::default(),
+            folded: false,
+            top_tabs: true,
+        }
+    }
 }
 
 /// Why a tagline was not taken.
@@ -89,14 +101,19 @@ impl Auth {
     /// One person's view choices (`auto`, not folded, until they choose).
     pub async fn view_prefs(&self, account: AccountId) -> Result<ViewPrefs, AuthError> {
         self.read(move |db, _| {
-            let found: Option<(String, i64)> = db
-                .prepare("SELECT view_mode, sidebar_folded FROM accounts WHERE id = ?1")?
-                .query_row([account.get()], |row| Ok((row.get(0)?, row.get(1)?)))
+            let found: Option<(String, i64, i64)> = db
+                .prepare(
+                    "SELECT view_mode, sidebar_folded, pages_in_top FROM accounts WHERE id = ?1",
+                )?
+                .query_row([account.get()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
                 .optional()?;
             Ok(
-                found.map_or_else(ViewPrefs::default, |(mode, folded)| ViewPrefs {
+                found.map_or_else(ViewPrefs::default, |(mode, folded, top)| ViewPrefs {
                     mode: ViewMode::from_word(&mode).unwrap_or_default(),
                     folded: folded == 1,
+                    top_tabs: top == 1,
                 }),
             )
         })
@@ -110,18 +127,22 @@ impl Auth {
         account: AccountId,
     ) -> Result<Option<(String, ViewPrefs)>, AuthError> {
         self.read(move |db, _| {
-            let found: Option<(String, String, i64)> = db
-                .prepare("SELECT username, view_mode, sidebar_folded FROM accounts WHERE id = ?1")?
+            let found: Option<(String, String, i64, i64)> = db
+                .prepare(
+                    "SELECT username, view_mode, sidebar_folded, pages_in_top \
+                     FROM accounts WHERE id = ?1",
+                )?
                 .query_row([account.get()], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
                 })
                 .optional()?;
-            Ok(found.map(|(name, mode, folded)| {
+            Ok(found.map(|(name, mode, folded, top)| {
                 (
                     name,
                     ViewPrefs {
                         mode: ViewMode::from_word(&mode).unwrap_or_default(),
                         folded: folded == 1,
+                        top_tabs: top == 1,
                     },
                 )
             }))
@@ -135,6 +156,7 @@ impl Auth {
         account: AccountId,
         mode: Option<ViewMode>,
         folded: Option<bool>,
+        top_tabs: Option<bool>,
     ) -> Result<(), AuthError> {
         self.run(move |db, _| {
             if let Some(mode) = mode {
@@ -147,6 +169,12 @@ impl Auth {
                 db.execute(
                     "UPDATE accounts SET sidebar_folded = ?1 WHERE id = ?2",
                     (i64::from(folded), account.get()),
+                )?;
+            }
+            if let Some(top_tabs) = top_tabs {
+                db.execute(
+                    "UPDATE accounts SET pages_in_top = ?1 WHERE id = ?2",
+                    (i64::from(top_tabs), account.get()),
                 )?;
             }
             Ok(())

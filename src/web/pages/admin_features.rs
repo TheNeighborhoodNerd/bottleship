@@ -2,15 +2,13 @@
 //! until needed. Two-factor admins only; one form; one activity log line.
 
 use axum::response::Response;
-use maud::{Markup, html};
+use maud::html;
 
 use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
 use crate::features::{self, Features};
-use crate::web::pages::common::{ADMIN_FEATURES, redirect, server_error};
+use crate::web::pages::common::{ADMIN_SETTINGS, redirect, server_error};
 use crate::web::text::Text;
-use crate::web::ui::{
-    CheckboxField, NoticeKind, Ui, checkbox_field, notice, page, page_head, submit_button,
-};
+use crate::web::ui::{PageHead, Ui, hidden_field, page, page_head, submit_button, two_factor_gate};
 use crate::web::{Context, Posted, now};
 
 /// What a switched-off admin page says, with a link to the switches. For an
@@ -19,9 +17,31 @@ pub fn switched_off() -> Response {
     let ui = Ui::current();
     let main = html! {
         h1 { (ui.t(Text::FeaturesOffTitle)) }
-        p { (crate::web::ui::linked(&ui, Text::FeaturesOffBody, ADMIN_FEATURES)) }
+        p { (crate::web::ui::linked(&ui, Text::FeaturesOffBody, &[ADMIN_SETTINGS, "#extras"].concat())) }
     };
     page(&ui, Text::FeaturesOffTitle, false, main)
+}
+
+/// What the Visitors, Map and funnels pages say while visit counts are off,
+/// with the switch right there.
+pub fn visits_off(context: &Context) -> Response {
+    let ui = Ui::current();
+    let can_change = matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_)));
+    let main = html! {
+        (page_head(&ui, &ui.t(Text::AdminVisitsLink), PageHead::lead(ui.t(Text::VisitsOffNote))))
+        @if can_change {
+            // General's form, with this one switch on it.
+            form method="post" action=(ADMIN_SETTINGS) {
+                (hidden_field("shown", "visits"))
+                (hidden_field("visits", "on"))
+                (hidden_field("back", "visits"))
+                (submit_button(&ui, Text::VisitsTurnOn))
+            }
+        } @else {
+            (two_factor_gate(&ui, Text::GeneralExtrasLocked))
+        }
+    };
+    page(&ui, Text::AdminVisitsLink, false, main)
 }
 
 /// For an admin page of an optional feature: `Some(answer)` when the
@@ -35,57 +55,13 @@ pub async fn off(context: &Context, pick: fn(&Features) -> bool) -> Option<Respo
     }
 }
 
-fn boxes(ui: &Ui, on: &Features) -> Markup {
-    let rows = [
-        (
-            "security",
-            Text::FeaturesSecurityLabel,
-            Text::FeaturesSecurityHint,
-            on.security,
-        ),
-        (
-            "metrics",
-            Text::FeaturesMetricsLabel,
-            Text::FeaturesMetricsHint,
-            on.metrics,
-        ),
-        ("git", Text::FeaturesGitLabel, Text::FeaturesGitHint, on.git),
-        (
-            "contact",
-            Text::FeaturesContactLabel,
-            Text::FeaturesContactHint,
-            on.contact,
-        ),
-    ];
-    html! {
-        fieldset {
-            legend { (ui.t(Text::FeaturesLegend)) }
-            @for (name, label, hint, checked) in rows {
-                (checkbox_field(ui, &CheckboxField { name, label, hint: Some(hint), checked }))
-            }
-        }
-    }
+/// `GET /admin/features`: the switches moved to General (#524 task 3).
+pub async fn show(_who: TwoStepAdminSession, _context: Context) -> Response {
+    redirect(&[ADMIN_SETTINGS, "#extras"].concat())
 }
 
-/// `GET /admin/features`.
-pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
-    let on = match Features::load(&context.state.db).await {
-        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-        Ok(on) => on,
-    };
-    let ui = Ui::current();
-    let saved = context.query.get("notice") == Some("saved");
-    let main = html! {
-        (page_head(&ui, &ui.t(Text::FeaturesTitle), crate::web::ui::PageHead::lead(ui.t(Text::FeaturesIntro))))
-        @if saved {
-            (notice(&ui, NoticeKind::Done, Text::FeaturesSaved))
-        }
-        form method="post" action=(ADMIN_FEATURES) novalidate {
-            (boxes(&ui, &on))
-            (submit_button(&ui, Text::FeaturesSave))
-        }
-    };
-    page(&ui, Text::FeaturesTitle, false, main)
+fn is_on(answer: Option<&str>) -> bool {
+    matches!(answer, Some("1" | "on"))
 }
 
 /// `POST /admin/features`: saves the four switches in one go and logs one
@@ -93,11 +69,25 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
 pub async fn save(who: TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let chosen = Features {
-        security: answers.get("security") == Some("1"),
-        metrics: answers.get("metrics") == Some("1"),
-        git: answers.get("git") == Some("1"),
-        contact: answers.get("contact") == Some("1"),
+        security: is_on(answers.get("security")),
+        metrics: is_on(answers.get("metrics")),
+        git: is_on(answers.get("git")),
+        contact: is_on(answers.get("contact")),
+        visits: is_on(answers.get("visits")),
     };
+    match store(&context, &who, chosen).await {
+        Err(error) => server_error(error),
+        Ok(()) => redirect(&[ADMIN_SETTINGS, "?notice=saved#extras"].concat()),
+    }
+}
+
+/// Keeps the switches and logs one line, if any changed. General's one Save
+/// uses this too.
+pub(crate) async fn store(
+    context: &Context,
+    who: &TwoStepAdminSession,
+    chosen: Features,
+) -> Result<(), crate::auth::AuthError> {
     let (from, at) = (context.from, now());
     let admin = who.as_admin();
     let done = context
@@ -122,8 +112,9 @@ pub async fn save(who: TwoStepAdminSession, posted: Posted) -> Response {
             db.commit()
         })
         .await;
-    match done {
-        Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(()) => redirect(&[ADMIN_FEATURES, "?notice=saved"].concat()),
+    // The counter follows the switch at once, with no restart.
+    if done.is_ok() {
+        context.state.visits.set_on(chosen.visits);
     }
+    done.map_err(crate::auth::AuthError::Db)
 }

@@ -75,7 +75,7 @@ pub fn palette_css(manifest: &Manifest) -> String {
 
 /// The theme `key` names, built-in or an installed package: its manifest and
 /// whether it brings its own font. An unknown or broken one is Default.
-async fn resolve_theme(context: &Context, key: &str) -> (Manifest, bool) {
+pub(crate) async fn resolve_theme(context: &Context, key: &str) -> (Manifest, bool) {
     if let Some(built_in) = builtin::get(key) {
         return (built_in.clone(), false);
     }
@@ -280,11 +280,7 @@ async fn font_answer(file: String, context: Context) -> Response {
 fn picture_tag(bytes: &[u8]) -> String {
     use sha2::Digest;
     let hash = sha2::Sha256::digest(bytes);
-    let short: String = hash
-        .iter()
-        .take(12)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let short = crate::auth::hex(&hash[..12]);
     ["\"", &short, "\""].concat()
 }
 

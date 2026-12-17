@@ -61,13 +61,67 @@ impl Service {
     pub fn empty(&self) -> Text {
         match self.0.as_str() {
             "jellyfin" | "plex" | "tracearr" => Text::WidgetNothingPlaying,
-            "pihole" | "adguardhome" | "bazarr" | "prowlarr" | "qbittorrent" | "transmission"
-            | "seerr" | "openwrt" | "unifi" | "unifi-os" | "kapowarr" | "listenarr" | "komga"
-            | "stash" | "audiobookshelf" | "vaultwarden" | "nzbget" | "immich" | "nextcloud"
-            | "nextcloud-info" | "peertube" | "invoiceninja" | "synapse" | "tuwunel"
-            | "weather" | "airquality" | "grimoire" | "logchef" | "stalwart" | "stalwart-lock"
-            | "warpgate" | "proxmox" | "homeassistant" | "forgejo" | "matomo" | "ollama"
-            | "worldmonitor" | "glances" | "netdata" | "geometrikks" => Text::WidgetNoCounts,
+            "pihole"
+            | "adguardhome"
+            | "bazarr"
+            | "prowlarr"
+            | "qbittorrent"
+            | "transmission"
+            | "seerr"
+            | "openwrt"
+            | "unifi"
+            | "unifi-os"
+            | "kapowarr"
+            | "listenarr"
+            | "komga"
+            | "stash"
+            | "audiobookshelf"
+            | "vaultwarden"
+            | "nzbget"
+            | "immich"
+            | "nextcloud"
+            | "nextcloud-info"
+            | "peertube"
+            | "invoiceninja"
+            | "synapse"
+            | "tuwunel"
+            | "weather"
+            | "airquality"
+            | "grimoire"
+            | "logchef"
+            | "stalwart"
+            | "stalwart-lock"
+            | "warpgate"
+            | "proxmox"
+            | "homeassistant"
+            | "forgejo"
+            | "matomo"
+            | "ollama"
+            | "worldmonitor"
+            | "glances"
+            | "netdata"
+            | "geometrikks"
+            | "speedtest-tracker"
+            | "paperless-ngx"
+            | "traefik"
+            | "wud"
+            | "gluetun"
+            | "coolify"
+            | "sabnzbd"
+            | "peanut"
+            | "llamacpp"
+            | "opnsense"
+            | "pfsense"
+            | "tdarr"
+            | "patchmon"
+            | "thingport"
+            | "umami"
+            | "wazuh"
+            | "minecraft"
+            | "stock"
+            | "releases"
+            | "timetable"
+            | "archiveteam-warrior" => Text::WidgetNoCounts,
             "sonarr" | "radarr" | "lidarr" | "whisparr" | "whisparr3" | "sportarr"
             | "bookshelf" => Text::WidgetNothingComingSoon,
             _ => Text::WidgetNothingToShow,
@@ -138,6 +192,12 @@ pub struct Line {
     /// The picture's key on pages, made once the line's connection is known
     /// (never stored; see [`crate::boards::line_pictures::key`]).
     pub picture_key: Option<String>,
+    /// Where the line leads on the app: a path from the integration, made
+    /// whole (the connection's address in front) when read. That address is
+    /// the app's home address, so the link is for admins only (decided
+    /// 2026-12-15, a review): [`Line::for_everyone`] takes it out, and
+    /// everyone who isn't an admin sees the line without it.
+    pub link: Option<String>,
     /// What the line is about, as a two-letter code (a country, for the
     /// Visitor map's map; GeoMetrikks part 3). Only `A`–`Z`, two of them.
     pub code: Option<String>,
@@ -171,6 +231,7 @@ impl Line {
             total: false,
             picture: None,
             picture_key: None,
+            link: None,
             code: None,
             source: String::new(),
             shared: None,
@@ -215,6 +276,8 @@ impl Line {
     /// The line for someone who isn't an admin (#396): what only admins see
     /// is taken out here, before any page or answer is made from it.
     pub fn for_everyone(mut self) -> Self {
+        // The link is the app's home address (see `link`).
+        self.link = None;
         if let Some(shared) = self.shared.take() {
             if let Some(main) = shared.main {
                 self.main = main;
@@ -249,6 +312,12 @@ impl Line {
     /// The same line with a picture, if `path` is one that may be fetched.
     pub fn with_picture(mut self, path: Option<String>) -> Self {
         self.picture = path.filter(|path| crate::boards::line_pictures::path_ok(path));
+        self
+    }
+
+    /// The same line with a link path, if it is one that may be opened.
+    pub fn with_link(mut self, path: Option<String>) -> Self {
+        self.link = path.filter(|path| crate::boards::line_pictures::path_ok(path));
         self
     }
 
@@ -406,7 +475,7 @@ pub fn to_stored_up_to(lines: &[Line], most: usize) -> String {
                 .collect();
             json!({ "main": line.main, "sub": line.sub, "at": line.at,
                     "look": line.look.key(), "bar": bar,
-                    "cells": cells, "total": line.total, "picture": line.picture,
+                    "cells": cells, "total": line.total, "picture": line.picture, "link": line.link,
                     "code": line.code,
                     "shared": line.shared.as_ref().map(|shared| json!({
                         "main": shared.main, "sub": shared.sub, "hidden_cells": shared.hidden_cells })) })
@@ -476,6 +545,7 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
                         .and_then(Value::as_str)
                         .map(str::to_string),
                 )
+                .with_link(line.get("link").and_then(Value::as_str).map(str::to_string))
                 .with_code(line.get("code").and_then(Value::as_str).map(str::to_string))
                 .shared_as_stored(line.get("shared")),
             )
@@ -488,13 +558,17 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
 /// moment hasn't passed (with an hour's grace, for something just started),
 /// at most three per cell. A [`Look::Past`] line stays: its moment is
 /// when it happened.
-pub fn showing(lines: &[Line], height: u8, now: i64) -> Vec<Line> {
+/// Most lines a widget draws. A card shows all of them and scrolls (parity
+/// with Homarr, which never cuts a list at its height).
+pub const MAX_SHOWN: usize = 50;
+
+pub fn showing(lines: &[Line], _height: u8, now: i64) -> Vec<Line> {
     lines
         .iter()
         .filter(|line| {
             line.look == Look::Past || line.at.is_none_or(|at| at.saturating_add(3600) > now)
         })
-        .take(3 * usize::from(height.max(1)))
+        .take(MAX_SHOWN)
         .cloned()
         .collect()
 }
@@ -648,12 +722,28 @@ pub async fn fetch_connections(dashboards: &Dashboards, now: i64) {
     }
 }
 
-/// Runs for as long as Bottleship does: straight away, then every [`EVERY`].
+static READ_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Reads soon, not at the next beat: an imported board's weather, or any
+/// item that was just given an app, shows at once. Asked for more often, the
+/// reads still go out one round at a time.
+pub fn read_soon() {
+    READ_WAKE.notify_one();
+}
+
+/// How long an early round waits for the save that asked for it to commit.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// Runs for as long as Bottleship does: straight away, then every [`EVERY`],
+/// and soon after [`read_soon`].
 pub async fn keep_fetching(dashboards: Dashboards) {
     loop {
         fetch_all(&dashboards, crate::web::now()).await;
         fetch_connections(&dashboards, crate::web::now()).await;
-        sleep(EVERY).await;
+        tokio::select! {
+            () = sleep(EVERY) => {}
+            () = READ_WAKE.notified() => sleep(SETTLE).await,
+        }
     }
 }
 
@@ -739,7 +829,12 @@ mod tests {
             .into_iter()
             .map(|l| l.main)
             .collect();
-        assert_eq!(shown, ["just started", "tomorrow", "no date"]);
+        // Every line that is still current shows, whatever the height: the
+        // card scrolls.
+        assert_eq!(
+            shown,
+            ["just started", "tomorrow", "no date", "five", "six"]
+        );
         assert_eq!(showing(&lines, 2, now).len(), 5);
     }
 

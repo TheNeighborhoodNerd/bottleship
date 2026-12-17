@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "key": "vaultwarden",
+  "name": "Vaultwarden",
+  "description": "Password manager that works with the Bitwarden apps.",
+  "category": "passwords",
+  "integration": "vaultwarden",
+  "note": "Browsers allow the Bitwarden web vault only over HTTPS: give it an address through Caddy before using it. Turn sign-ups off once your own account is made.",
+  "fields": [
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "8222",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "signups",
+      "label": "Let new people sign up",
+      "kind": "choice",
+      "default": "true",
+      "required": true,
+      "help": "Choose false once everyone has an account.",
+      "options": [
+        "true",
+        "false"
+      ]
+    }
+  ],
+  "quadlet": {
+    "vaultwarden.container": "[Unit]\nDescription=Vaultwarden\n\n[Container]\nImage=docker.io/vaultwarden/server:latest\nContainerName={{stack}}\nPublishPort={{port}}:80\nEnvironment=SIGNUPS_ALLOWED={{signups}}\nVolume=vaultwarden-data.volume:/data\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "vaultwarden-data.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  vaultwarden:\n    image: docker.io/vaultwarden/server:latest\n    restart: unless-stopped\n    environment:\n      SIGNUPS_ALLOWED: {{signups}}\n    ports:\n      - target: 80\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: data\n        target: /data\nvolumes:\n  data: {}\n"
+}

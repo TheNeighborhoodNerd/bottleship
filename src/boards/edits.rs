@@ -138,11 +138,22 @@ fn first_free_everywhere(
         .iter()
         .filter_map(|layout| {
             let columns = columns_of(shape, section, layout.id)?;
+            // A kind's usual size is for ten columns; a finer layout takes
+            // more cells to look the same (board-edit.js does the same).
+            let scaled = |n: u16| {
+                if layout.columns > 10 {
+                    u16::try_from((u32::from(n) * u32::from(layout.columns) + 5) / 10)
+                        .unwrap_or(n)
+                        .max(1)
+                } else {
+                    n
+                }
+            };
             let rect = grid::first_free(
                 &taken(shape, section, layout.id),
                 columns,
-                w.clamp(1, columns.max(1)),
-                h.clamp(1, grid::MAX_CELLS),
+                scaled(w).clamp(1, columns.max(1)),
+                scaled(h).clamp(1, grid::MAX_CELLS),
                 None,
             )?;
             Some(rect_to_save(layout.id, parent.clone(), rect))
@@ -220,6 +231,8 @@ pub fn save_for(
             title: None,
             options: None,
             copy_of: None,
+            app: None,
+            address: None,
             places,
         });
     }
@@ -260,6 +273,8 @@ pub fn save_for(
                 title: Some(title.clone()),
                 options: Some(serde_json::json!({})),
                 copy_of: None,
+                app: None,
+                address: None,
                 places: first_free_everywhere(
                     shape,
                     first_tab,

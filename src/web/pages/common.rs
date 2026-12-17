@@ -29,11 +29,16 @@ pub const SIGN_IN_SET_UP: &str = "/login/set-up";
 /// Passkeys (step 39): each ceremony's two steps, and removing one.
 pub const SIGN_IN_PASSKEY_START: &str = "/login/passkey/start";
 pub const SIGN_IN_PASSKEY_FINISH: &str = "/login/passkey/finish";
+/// Passkey autofill: signing in with a passkey the browser offers on the
+/// username field, with no name typed first.
+pub const SIGN_IN_PASSKEY_ANY_START: &str = "/login/passkey/any/start";
+pub const SIGN_IN_PASSKEY_ANY_FINISH: &str = "/login/passkey/any/finish";
 pub const ACCOUNT_PASSKEYS_START: &str = "/account/passkeys/start";
 pub const ACCOUNT_PASSKEYS_FINISH: &str = "/account/passkeys/finish";
 pub const ACCOUNT_PASSKEYS_REMOVE: &str = "/account/passkeys/remove";
 pub const CONFIRM_PASSKEY_START: &str = "/confirm/passkey/start";
 pub const CONFIRM_PASSKEY_FINISH: &str = "/confirm/passkey/finish";
+pub const CONFIRM_PASSKEY_HIGH_RISK: &str = "/confirm/passkey/finish-high-risk";
 pub const SIGN_OUT: &str = "/logout";
 /// The menu of websites a visitor may open.
 pub const SITES_MENU: &str = "/sites";
@@ -70,7 +75,11 @@ pub const ACCOUNT_LOOK: &str = "/account/look";
 pub const ACCOUNT_COLOURS: &str = "/account/colours";
 /// A person's own menu (#324): one change a post.
 pub const ACCOUNT_MENU: &str = "/account/menu";
-/// Settings, Your menu: each admin's own menu (#324; 2026-11-26: in Settings).
+/// Where a person lands after signing in (their own choice).
+pub const ACCOUNT_START_PAGE: &str = "/account/start-page";
+/// A group's start page (admins).
+pub const ADMIN_GROUP_START_PAGE: &str = "/admin/users/groups/start-page";
+/// Settings, Menubar: each admin's own menu (#324; 2026-11-26: in Settings).
 pub const ADMIN_MENU: &str = "/admin/menu";
 pub const SIGN_OUT_ONE: &str = "/account/sign-out-one";
 pub const SIGN_OUT_EVERYWHERE: &str = "/account/sign-out-everywhere";
@@ -100,6 +109,8 @@ pub const ADMIN_PLEX_BACK: &str = "/admin/plex/back";
 pub const ADMIN_PLEX_SERVER: &str = "/admin/plex/server";
 pub const ADMIN_PLEX_CHECK: &str = "/admin/plex/check";
 pub const ADMIN_PLEX_IMPORT: &str = "/admin/plex/import";
+/// Where an import of people is confirmed and watched.
+pub const ADMIN_IMPORT_PEOPLE: &str = "/admin/logins/import";
 pub const ADMIN_PLEX_FORGET: &str = "/admin/plex/forget";
 pub const ADMIN_JELLYFIN: &str = "/admin/jellyfin";
 pub const ADMIN_JELLYFIN_CHECK: &str = "/admin/jellyfin/check";
@@ -125,6 +136,7 @@ pub const ADMIN_LOOK_APPLY: &str = "/admin/look/apply";
 /// Puts back the look from before the last Apply.
 pub const ADMIN_LOOK_UNDO: &str = "/admin/look/undo";
 pub const ADMIN_COLLECTIONS: &str = "/admin/collections";
+pub const ADMIN_COLLECTIONS_READY: &str = "/admin/collections/ready";
 pub const ADMIN_COLLECTION: &str = "/admin/collection";
 pub const ADMIN_COLLECTION_SAVE: &str = "/admin/collection/save";
 pub const ADMIN_COLLECTION_FIELD_ADD: &str = "/admin/collection/field/add";
@@ -133,6 +145,13 @@ pub const ADMIN_COLLECTION_DELETE: &str = "/admin/collection/delete";
 /// A collection's rows, for admins and the editors it names: `?c=<slug>`.
 pub const COLLECTION: &str = "/collection";
 pub const COLLECTION_ROW: &str = "/collection/row";
+/// A table as a CSV file.
+pub const COLLECTION_EXPORT: &str = "/collection/export";
+/// Rows from a CSV file, by an admin.
+pub const ADMIN_COLLECTION_IMPORT: &str = "/admin/collection/import";
+pub const ADMIN_COLLECTION_NOTICE: &str = "/admin/collection/notice";
+/// Where a donation site posts a notice (job 7, part B).
+pub const NOTICE_PREFIX: &str = "/notice/";
 pub const COLLECTION_ROW_ADD: &str = "/collection/row/add";
 pub const COLLECTION_ROW_SAVE: &str = "/collection/row/save";
 pub const COLLECTION_ROW_DELETE: &str = "/collection/row/delete";
@@ -150,7 +169,18 @@ pub const ADMIN_PLUGINS_UNSIGNED: &str = "/admin/plugins/unsigned";
 pub const CONTACT: &str = "/contact";
 /// Admin tokens (step 34).
 pub const ADMIN_TOKENS: &str = "/admin/tokens";
-/// Import from Homepage, Homarr or Organizr (steps 42, 45f).
+/// Settings → Server → Import (#481): moving from Organizr, Homepage or
+/// Homarr. The same page as [`ADMIN_HOMEPAGE_IMPORT`], where its form sends.
+pub const ADMIN_IMPORT: &str = "/admin/import";
+/// The Import page's other parts: stacks, container alerts, device names.
+pub const ADMIN_IMPORT_STACKS: &str = "/admin/import/stacks";
+pub const ADMIN_IMPORT_STACKS_OPEN: &str = "/admin/import/stacks/open";
+pub const ADMIN_IMPORT_ALERTS: &str = "/admin/import/alerts";
+pub const ADMIN_IMPORT_ALERTS_CONFIRM: &str = "/admin/import/alerts/confirm";
+pub const ADMIN_IMPORT_DEVICES: &str = "/admin/import/devices";
+pub const ADMIN_IMPORT_DEVICES_CONFIRM: &str = "/admin/import/devices/confirm";
+/// Import from Homepage, Homarr or Organizr (steps 42, 45f). Still answers,
+/// for old links; the menu leads to [`ADMIN_IMPORT`].
 pub const ADMIN_HOMEPAGE_IMPORT: &str = "/admin/dashboards/import";
 /// Homarr's own database, read by the same import page (#261).
 pub const ADMIN_HOMARR_IMPORT_CONFIRM: &str = "/admin/dashboards/import/homarr";
@@ -164,18 +194,111 @@ pub const ADMIN_MONITOR: &str = "/admin/monitor";
 pub const ADMIN_MONITOR_CHECK: &str = "/admin/monitor/check";
 pub const ADMIN_MONITOR_ITEM: &str = "/admin/monitor/item";
 pub const ADMIN_MONITOR_ALERTS: &str = "/admin/monitor/alerts";
+pub const ADMIN_MONITOR_PAUSE: &str = "/admin/monitor/pause";
+pub const ADMIN_MONITOR_DELETE: &str = "/admin/monitor/delete";
+pub const ADMIN_MONITOR_BULK: &str = "/admin/monitor/bulk";
+pub const ADMIN_MONITOR_BULK_DELETE: &str = "/admin/monitor/bulk-delete";
+pub const ADMIN_MONITOR_MAINTENANCE: &str = "/admin/monitor/maintenance";
+pub const ADMIN_MONITOR_MAINTENANCE_DELETE: &str = "/admin/monitor/maintenance/delete";
+pub const ADMIN_MONITOR_GROUP: &str = "/admin/monitor/group";
+pub const ADMIN_MONITOR_ORGANISE: &str = "/admin/monitor/organise";
 pub const ADMIN_MACHINES: &str = "/admin/machines";
 /// The machines view for admins (#323), and one machine in it.
 pub const MACHINES: &str = "/machines";
 pub const MACHINES_ONE: &str = "/machines/one";
+/// One container's own page (containers C1).
+pub const MACHINES_CONTAINER: &str = "/machines/container";
+/// A container's log as a text file (containers C1 task 7).
+pub const MACHINES_CONTAINER_LOGS_TXT: &str = "/machines/container/logs.txt";
+/// Several containers' logs in one list, and its zip (C6 Task 6, Dozzle's merged view).
+pub const MACHINES_LOGS_MERGED: &str = "/machines/logs";
+pub const MACHINES_LOGS_MERGED_ZIP: &str = "/machines/logs.zip";
+/// One machine's images, volumes and networks (containers C1 task 8).
+pub const MACHINES_STORAGE: &str = "/machines/storage";
+/// Removes unused images, networks or volumes on a machine.
+pub const ADMIN_MACHINES_PRUNE: &str = "/admin/machines/prune";
+/// Asks a machine to check for newer images now (containers C2 task 12).
+pub const ADMIN_MACHINES_CHECK_UPDATES: &str = "/admin/machines/check-updates";
+/// Adds or removes a registry login kept on a machine (C2 task 12).
+pub const ADMIN_MACHINES_REGISTRY_ADD: &str = "/admin/machines/registry-add";
+pub const ADMIN_MACHINES_REGISTRY_REMOVE: &str = "/admin/machines/registry-remove";
+/// Several containers, one action (C2 task 13), and the run's page.
+pub const ADMIN_MACHINES_BULK: &str = "/admin/machines/bulk";
+pub const MACHINES_BULK: &str = "/machines/bulk";
+/// A machine's update window, and cancelling a queued update (C2 task 14).
+pub const ADMIN_MACHINES_WINDOW: &str = "/admin/machines/window";
+pub const ADMIN_MACHINES_QUEUE_CANCEL: &str = "/admin/machines/queue-cancel";
+pub const MACHINES_USAGE: &str = "/machines/usage";
 pub const ADMIN_MACHINE: &str = "/admin/machine";
+/// Containers C3: one stack's page (two-step).
+pub const ADMIN_STACK: &str = "/admin/stack";
+/// Containers C3: a new stack on a machine (two-step).
+pub const ADMIN_STACK_NEW: &str = "/admin/stack/new";
+/// Containers C3: deploy, start, stop, restart, undo or remove a stack.
+pub const ADMIN_STACK_ACT: &str = "/admin/stack/act";
+/// Containers C3: the editor (GET), and making a draft from it (POST).
+pub const ADMIN_STACK_EDIT: &str = "/admin/stack/edit";
+/// Containers C3: a draft's changes before they are written.
+pub const ADMIN_STACK_REVIEW: &str = "/admin/stack/review";
+/// Containers C3: writing a draft.
+pub const ADMIN_STACK_WRITE: &str = "/admin/stack/write";
+/// Containers C3: a compose stack as quadlets (Podman).
+pub const ADMIN_STACK_CONVERT: &str = "/admin/stack/convert";
+/// C5 Task 13.
+pub const ADMIN_STACK_COPY: &str = "/admin/stack/copy";
+/// Containers C3: a draft adding the SELinux label to one mount.
+pub const ADMIN_STACK_FIX_Z: &str = "/admin/stack/fix-z";
+/// Containers C4: setting a stack's Git source up (POST, two-step).
+pub const ADMIN_STACK_GIT: &str = "/admin/stack/git";
+/// Containers C4: the waiting version from Git, fetched for review.
+pub const ADMIN_STACK_GIT_REVIEW: &str = "/admin/stack/git/review";
+/// Containers C4: approving and deploying a version from Git.
+pub const ADMIN_STACK_GIT_APPROVE: &str = "/admin/stack/git/approve";
+/// Containers C4: looking for a new version now.
+pub const ADMIN_STACK_GIT_CHECK: &str = "/admin/stack/git/check";
+/// Containers C4: no longer deploying from Git.
+pub const ADMIN_STACK_GIT_REMOVE: &str = "/admin/stack/git/remove";
+/// Containers C4: a Git host's webhook for a stack (public, signed).
+pub const STACK_HOOK: &str = "/hooks/stack/{id}";
+/// Containers C4: app templates for a machine, and filling one in.
+pub const ADMIN_TEMPLATES: &str = "/admin/templates";
+pub const ADMIN_TEMPLATES_USE: &str = "/admin/templates/use";
+/// C5 Task 14: an admin's own templates.
+pub const ADMIN_TEMPLATES_CUSTOM: &str = "/admin/templates/custom";
+pub const ADMIN_STACK_TEMPLATE: &str = "/admin/stack/template";
 pub const ADMIN_MACHINES_CODE: &str = "/admin/machines/code";
 pub const ADMIN_MACHINES_REMOVE: &str = "/admin/machines/remove";
+/// "Not now" on Overview's "Pair a host" card (stage 3).
+pub const ADMIN_MACHINES_CARD_HIDE: &str = "/admin/machines/card/hide";
 pub const ADMIN_MACHINES_ACTION: &str = "/admin/machines/action";
+/// Rename or remove a container (C5 Task 2).
+pub const ADMIN_MACHINES_CHANGE: &str = "/admin/machines/change";
+/// Start, stop, restart or remove a pod (C5 Task 2b).
+pub const ADMIN_MACHINES_POD: &str = "/admin/machines/pod";
+/// Make an empty pod through the engine (C5 Task 2b).
+pub const ADMIN_MACHINES_POD_CREATE: &str = "/admin/machines/pod/create";
+/// Make a volume or a network (C5 Task 10).
+pub const ADMIN_MACHINES_STORAGE_CREATE: &str = "/admin/machines/storage/create";
+/// C5 Task 9: images.
+pub const ADMIN_MACHINES_IMAGE: &str = "/admin/machines/image";
+pub const ADMIN_MACHINES_IMAGE_SEARCH: &str = "/admin/machines/image/search";
+pub const ADMIN_MACHINES_IMAGE_EXPORT: &str = "/admin/machines/image/export";
+pub const ADMIN_MACHINES_IMAGE_UPLOAD: &str = "/admin/machines/image/upload";
+pub const ADMIN_MACHINES_IMAGE_IMPORT: &str = "/admin/machines/image/import";
+/// A container's console (C5 Task 8): the form and page, and its socket.
+pub const ADMIN_MACHINES_CONSOLE: &str = "/admin/machines/console";
+pub const ADMIN_MACHINES_CONSOLE_SOCKET: &str = "/admin/machines/console/socket";
+/// Add, Duplicate and Edit a container (C5 Task 4).
+pub const ADMIN_MACHINES_CONTAINER_NEW: &str = "/admin/machines/container/new";
+/// Make a container again from its own settings (C5 Task 4).
+pub const ADMIN_MACHINES_RECREATE: &str = "/admin/machines/recreate";
+/// Show one hidden value of a container (C5 Task 7).
+pub const ADMIN_MACHINES_REVEAL: &str = "/admin/machines/reveal";
 /// Start, stop or restart a system service on a machine (step 49d-2).
 pub const ADMIN_MACHINES_UNIT: &str = "/admin/machines/unit";
 pub const ADMIN_MACHINES_ALLOW: &str = "/admin/machines/allow";
 pub const ADMIN_MACHINES_WATCHER: &str = "/admin/machines/watcher";
+pub const ADMIN_MACHINES_REACH: &str = "/admin/machines/reach";
 pub const ADMIN_MACHINES_LIMITS: &str = "/admin/machines/limits";
 pub const ADMIN_MACHINES_STAND_IN: &str = "/admin/machines/ship-down.html";
 /// Host watch: mark a finding expected (step 51c).
@@ -185,6 +308,10 @@ pub const ADMIN_MACHINES_LOGS_LINES: &str = "/admin/machines/logs/lines";
 pub const GHOSTSHIP_PAIR: &str = "/ghostship/pair";
 pub const GHOSTSHIP_CONNECT: &str = "/ghostship/connect";
 pub const ADMIN_UPTIME_SAVE: &str = "/admin/uptime/save";
+pub const ADMIN_NETWORK_DIAGRAM: &str = "/admin/network/diagram";
+/// The diagram as a downloadable SVG picture.
+pub const ADMIN_NETWORK_DIAGRAM_SVG: &str = "/admin/network-map/diagram.svg";
+pub const ADMIN_NETWORK_RACKS: &str = "/admin/network/racks";
 /// One check's settings, and Add a check (design critique 2026-11-28).
 pub const ADMIN_UPTIME_CHECK: &str = "/admin/uptime/check";
 pub const ADMIN_UPTIME_NEW: &str = "/admin/uptime/new";
@@ -193,6 +320,10 @@ pub const ADMIN_UPTIME_HEARTBEAT_MAKE: &str = "/admin/uptime/heartbeats/make";
 pub const ADMIN_UPTIME_HEARTBEAT_REMOVE: &str = "/admin/uptime/heartbeats/remove";
 pub const ADMIN_UPTIME_CHECK_ADD: &str = "/admin/uptime/checks/add";
 pub const ADMIN_UPTIME_CHECK_REMOVE: &str = "/admin/uptime/checks/remove";
+/// Add a web page check, and try an address without saving it (#521).
+pub const ADMIN_UPTIME_WEB_ADD: &str = "/admin/uptime/web/add";
+pub const ADMIN_UPTIME_EDIT: &str = "/admin/uptime/edit";
+pub const ADMIN_UPTIME_WEB_TEST: &str = "/admin/uptime/web/test";
 /// Import checks from Uptime Kuma (#486): the upload form and the review.
 pub const ADMIN_UPTIME_IMPORT: &str = "/admin/uptime/import";
 /// Saves a reviewed Kuma import (two-step, "Confirm it's you").
@@ -207,10 +338,19 @@ pub const ADMIN_CLOUDFLARE: &str = "/admin/cloudflare";
 pub const ADMIN_NETWORK: &str = "/admin/network";
 /// The network map. Not a settings page.
 pub const ADMIN_NETWORK_MAP: &str = "/admin/network-map";
+/// The drawn map's live traffic numbers (JSON, admins only).
+pub const ADMIN_NETWORK_TRAFFIC: &str = "/admin/network-traffic";
 /// Wake a device (step 52).
 pub const ADMIN_NETWORK_WAKE: &str = "/admin/network/wake";
 /// The container map (step 51).
 pub const ADMIN_CONTAINERS: &str = "/admin/containers";
+/// Container alert rules (C6, from the Dozzle study).
+pub const ADMIN_CONTAINER_ALERTS: &str = "/admin/containers/alerts";
+pub const ADMIN_CONTAINER_ALERTS_SAVE: &str = "/admin/containers/alerts/save";
+/// Containers C4: the two scheduled jobs per machine (GET, POST).
+pub const ADMIN_CONTAINER_JOBS: &str = "/admin/containers/jobs";
+/// Settings > Containers: the Grafana address template (containers C1).
+pub const ADMIN_CONTAINERS_GRAFANA: &str = "/admin/containers/grafana";
 /// The containers view any admin may open (#323).
 pub const CONTAINERS: &str = "/containers";
 /// Each person's notifications (#323).
@@ -219,18 +359,44 @@ pub const CONTAINERS: &str = "/containers";
 pub const NOTIFICATIONS: &str = "/alerts";
 pub const NOTIFICATIONS_DELETE: &str = "/alerts/delete";
 pub const NOTIFICATIONS_DELETE_READ: &str = "/alerts/delete-read";
+/// The bell's "Mark all read" (UI overhaul A1).
+pub const NOTIFICATIONS_READ_ALL: &str = "/alerts/read-all";
 pub const NOTIFICATIONS_OLD: &str = "/notifications";
 /// Report to Admin and Report to Dev (#468), for everyone signed in.
 pub const REPORT: &str = "/report";
+pub const REPORT_ONE: &str = "/reports/one";
+pub const REPORT_ANSWER: &str = "/reports/reply";
+/// A report's picture: `POST` adds one (member), `GET ?id=` shows one.
+pub const REPORT_IMAGE: &str = "/report/image";
+/// The same picture for an admin (any report).
+pub const ADMIN_REPORTS_IMAGE: &str = "/admin/reports/image";
 /// Settings → Reports: what people sent to the admins.
 pub const ADMIN_REPORTS: &str = "/admin/reports";
+pub const ADMIN_REPORTS_KEEP: &str = "/admin/reports/keep";
+pub const ADMIN_REPORTS_DELETE_ASK: &str = "/admin/reports/delete-ask";
 pub const ADMIN_REPORTS_REPLY: &str = "/admin/reports/reply";
 pub const ADMIN_REPORTS_STATUS: &str = "/admin/reports/status";
 pub const ADMIN_REPORTS_DELETE: &str = "/admin/reports/delete";
 pub const ADMIN_REPORTS_DEV: &str = "/admin/reports/dev";
+pub const ADMIN_REPORTS_EMAIL: &str = "/admin/reports/email";
+pub const ADMIN_REPORTS_EMAIL_CLEAR: &str = "/admin/reports/email-clear";
+pub const REPORT_EMAIL: &str = "/report/email";
+pub const ADMIN_REPORTS_FORGE_CONNECT: &str = "/admin/reports/forge/connect";
+pub const ADMIN_REPORTS_FORGE_CHOICES: &str = "/admin/reports/forge/choices";
+pub const ADMIN_REPORTS_FORGE_DISCONNECT: &str = "/admin/reports/forge/disconnect";
+pub const ADMIN_REPORTS_FORGE_PREVIEW: &str = "/admin/reports/forge/preview";
+pub const ADMIN_REPORTS_FORGE_SEND: &str = "/admin/reports/forge/send";
+pub const ADMIN_REPORTS_NOTE: &str = "/admin/reports/note";
+pub const ADMIN_REPORTS_ASSIGN: &str = "/admin/reports/assign";
+pub const ADMIN_REPORTS_URGENT: &str = "/admin/reports/urgent";
 pub const ADMIN_NETWORK_DEVICE: &str = "/admin/network/device";
 pub const ADMIN_NETWORK_FORGET: &str = "/admin/network/forget";
 pub const ADMIN_NETWORK_GONE: &str = "/admin/network/gone";
+/// Network history: how long it is kept (POST), forget it all (POST), and the
+/// map's history answer (GET, JSON).
+pub const ADMIN_NETWORK_HISTORY_DAYS: &str = "/admin/network/history";
+pub const ADMIN_NETWORK_HISTORY_FORGET: &str = "/admin/network/history/forget";
+pub const ADMIN_NETWORK_HISTORY: &str = "/admin/network-history";
 pub const ADMIN_SECURITY: &str = "/admin/security";
 pub const ADMIN_SECURITY_FLOOR: &str = "/admin/security/floor";
 pub const ADMIN_SECURITY_MUTE: &str = "/admin/security/mute";
@@ -282,6 +448,8 @@ pub const HOME_BACKDROPS_PREFIX: &str = "/home-backdrops/";
 pub const ADMIN_OUTSIDE_KEEP_LOCAL: &str = "/admin/outside/keep-local";
 pub const ADMIN_LANDING: &str = "/admin/landing";
 pub const ADMIN_LANDING_GROUPS: &str = "/admin/landing/groups";
+pub const ADMIN_LANDING_HTML: &str = "/admin/landing/html";
+pub const ADMIN_LANDING_AI_RULES: &str = "/admin/landing/ai-rules";
 pub const ADMIN_LANDING_BACKDROPS: &str = "/admin/landing/backdrops";
 pub const DASHBOARD: &str = "/dashboard";
 /// Makes a board someone's own home, or goes back to the usual one.
@@ -300,6 +468,8 @@ pub const ADMIN_BOARD_SAVE: &str = "/admin/board/save";
 pub const ADMIN_BOARD_ITEM: &str = "/admin/board/item";
 /// Step 48 (64b): one change from the board's no-JavaScript forms.
 pub const ADMIN_BOARD_EDIT: &str = "/admin/board/edit";
+/// One card as edit mode would show it, and its settings (`admin_board_card`).
+pub const ADMIN_BOARD_CARD: &str = "/admin/board/card";
 /// Asks before removing an item without JavaScript.
 pub const ADMIN_BOARD_REMOVE: &str = "/admin/board/remove";
 /// Search, as a page and as the dialog's JSON (step 48, 64g).
@@ -317,7 +487,11 @@ pub const ADMIN_DASHBOARDS: &str = "/admin/dashboards";
 /// Apps every board can show (step 48, 64c).
 pub const ADMIN_BOARD_APPS: &str = "/admin/board-apps";
 pub const ADMIN_BOARD_APPS_DELETE: &str = "/admin/board-apps/delete";
+pub const ADMIN_BOARD_APPS_TEST: &str = "/admin/board-apps/test";
 pub const ADMIN_DASHBOARD_DELETE: &str = "/admin/dashboards/delete";
+/// Asks for every connected item to be read again now.
+pub const ADMIN_BOARD_REFRESH: &str = "/admin/dashboards/refresh";
+
 /// What an item's apps can be asked to do (step s64).
 pub const ADMIN_BOARD_ACTIONS: &str = "/admin/dashboards/actions";
 pub const ADMIN_DASHBOARD: &str = "/admin/dashboard";
@@ -335,6 +509,7 @@ pub const ADMIN_TILE_RULE_DELETE: &str = "/admin/dashboard/tile/rule/delete";
 pub const ADMIN_TILE_ICON_PICK: &str = "/admin/dashboard/tile/icon/pick";
 pub const ADMIN_TILE_ICON_UPLOAD: &str = "/admin/dashboard/tile/icon/upload";
 pub const ADMIN_TILE_ICON_ADDRESS: &str = "/admin/dashboard/tile/icon/address";
+pub const ADMIN_TILE_ICON_WEBSITE: &str = "/admin/dashboard/tile/icon/website";
 /// A tile's icon, for anyone who may see the tile.
 pub const TILE_ICON: &str = "/dashboard/tile-icon";
 /// A line's picture on a board item (widget faces, part 4).
@@ -353,6 +528,7 @@ pub const ADMIN_SETTINGS_UPDATES: &str = "/admin/settings/updates";
 pub const ADMIN_SETTINGS_UPDATES_CHECK: &str = "/admin/settings/updates/check";
 pub const ADMIN_UPDATES_HIDE: &str = "/admin/updates/hide";
 pub const ADMIN_ANNOUNCEMENTS: &str = "/admin/announcements";
+pub const ADMIN_ANNOUNCEMENTS_MASTODON: &str = "/admin/announcements/mastodon";
 pub const ADMIN_ANNOUNCEMENTS_END: &str = "/admin/announcements/end";
 pub const ADMIN_ANNOUNCEMENTS_DELETE: &str = "/admin/announcements/delete";
 pub const ADMIN_MAINTENANCE: &str = "/admin/maintenance";
@@ -360,6 +536,18 @@ pub const ADMIN_FEATURES: &str = "/admin/features";
 pub const ADMIN_MAINTENANCE_SITE: &str = "/admin/maintenance/site";
 pub const ADMIN_MAINTENANCE_OFF: &str = "/admin/maintenance/off";
 pub const ADMIN_VISITS: &str = "/admin/visits";
+/// The privacy notice (job 8), and what saves an OK and the admin's part.
+pub const PRIVACY: &str = "/privacy";
+pub const PRIVACY_OK: &str = "/privacy/ok";
+pub const PRIVACY_CHOICE: &str = "/privacy/choice";
+pub const PRIVACY_APP: &str = "/admin/privacy/app";
+pub const ACCOUNT_PLACES: &str = "/account/places";
+pub const ADMIN_USER_PLACES: &str = "/admin/users/places";
+pub const PRIVACY_ADMIN: &str = "/admin/privacy";
+pub const ADMIN_VISITS_FUNNELS: &str = "/admin/visits/funnels";
+/// Counted links (job 7): `/go/<name>`.
+pub const GO_PREFIX: &str = "/go/";
+pub const ADMIN_MAP: &str = "/admin/map";
 pub const ADMIN_SIGN_IN_MESSAGE: &str = "/admin/settings/sign-in-message";
 pub const ADMIN_SETTINGS_LOGO: &str = "/admin/settings/logo";
 pub const ADMIN_SETTINGS_LOGO_REMOVE: &str = "/admin/settings/logo/remove";
@@ -370,6 +558,11 @@ pub const ACCOUNT_DATA: &str = "/account/data";
 pub const ACCOUNT_DELETE: &str = "/account/delete";
 pub const ADMIN_ACTIVITY: &str = "/admin/activity";
 pub const ADMIN_CADDY: &str = "/admin/caddy";
+pub const ADMIN_CADDY_FOUND: &str = "/admin/caddy/found";
+pub const ADMIN_CADDYFILE: &str = "/admin/caddy/file";
+pub const ADMIN_CADDYFILE_TEXT: &str = "/admin/caddy/file/text";
+pub const ADMIN_CADDYFILE_PREVIEW: &str = "/admin/caddy/file/preview";
+pub const ADMIN_CADDYFILE_SAVE: &str = "/admin/caddy/file/save";
 pub const ADMIN_CADDY_ADMIN_HOME_ONLY: &str = "/admin/caddy/admin-home-only";
 pub const ADMIN_CADDY_STRICT_LIMITS: &str = "/admin/caddy/strict-limits";
 /// The access log for GeoMetrikks, on or off (GeoMetrikks part 2).
@@ -405,13 +598,19 @@ pub const ADMIN_CADDY_SELF_TEST: &str = "/admin/caddy/self-test";
 pub const ADMIN_CADDY_PIHOLE: &str = "/admin/caddy/pihole";
 /// App connections (step 29).
 pub const ADMIN_CONNECTIONS: &str = "/admin/connections";
+/// The Apps page's tab of apps seen running on the hosts.
+pub const ADMIN_CONNECTIONS_FOUND: &str = "/admin/connections?tab=found";
 /// Integrations (step 31).
 pub const ADMIN_INTEGRATIONS: &str = "/admin/integrations";
 pub const ADMIN_INTEGRATIONS_SWITCH: &str = "/admin/integrations/switch";
+pub const ADMIN_CUSTOM_API: &str = "/admin/integrations/custom";
+pub const ADMIN_CUSTOM_API_REMOVE: &str = "/admin/integrations/custom/remove";
 pub const ADMIN_CONNECTIONS_EDIT: &str = "/admin/connections/edit";
 pub const ADMIN_CONNECTIONS_SAVE: &str = "/admin/connections/save";
 pub const ADMIN_CONNECTIONS_REMOVE: &str = "/admin/connections/remove";
 pub const ADMIN_CONNECTIONS_CHECK: &str = "/admin/connections/check";
+pub const ADMIN_FOUND_HIDE: &str = "/admin/connections/hide";
+pub const ADMIN_FOUND_UNHIDE: &str = "/admin/connections/unhide";
 pub const ADMIN_CADDY_PIHOLE_SEND: &str = "/admin/caddy/pihole/send";
 pub const ADMIN_CADDY_PIHOLE_REMOVE: &str = "/admin/caddy/pihole/remove";
 /// The self-tests on the Caddy page.
@@ -459,12 +658,33 @@ pub fn with_status(status: StatusCode, response: Response) -> Response {
 ///
 /// Returns the cookie to set.
 pub async fn start_session(
-    state: &AppState,
+    context: &crate::web::Context,
     done: &LoggedIn,
     previous: Option<&SessionToken>,
+    way: crate::privacy::places::Way,
 ) -> Result<String, AuthError> {
+    let state = &context.state;
     if let Some(previous) = previous {
         state.auth.log_out(previous.as_str()).await?;
+    }
+    // Where this sign-in came from, for the person's own page (privacy
+    // decision 9). A failed note never stops the sign-in.
+    let seen = crate::privacy::places::Seen {
+        device: crate::visits::device_name(&context.agent),
+        app: way.word(),
+        country: state.visits.country_of(context.from),
+    };
+    let (account, from, at) = (
+        done.session.account_id().get(),
+        context.from,
+        crate::web::now(),
+    );
+    if let Err(error) = state
+        .db
+        .call(move |db| crate::privacy::places::note(db, account, from, &seen, at))
+        .await
+    {
+        crate::web::log_problem(&AuthError::Db(error));
     }
     let exposure = state.auth.exposure().await?;
     Ok(session_cookie(exposure, &done.token))
@@ -519,7 +739,10 @@ pub fn report_from(here: &str) -> String {
 
 /// Where the old "settings" address leads: the Settings overview.
 pub const SETTINGS: &str = "/settings";
+/// A tab of Appearance since 2026-12-14; the address stays.
 pub const ADMIN_BRANDING: &str = "/admin/branding";
+/// The Theme Template tab of Appearance: coming in 0.0.5.
+pub const ADMIN_LOOK_TEMPLATE: &str = "/admin/look/template";
 pub const ADMIN_BRANDING_ICON: &str = "/admin/branding/icon";
 pub const ADMIN_BRANDING_ICON_REMOVE: &str = "/admin/branding/icon/remove";
 pub const ADMIN_SETTINGS_ICONS: &str = "/admin/settings/icons";
@@ -527,6 +750,10 @@ pub const ADMIN_SETTINGS_ICONS: &str = "/admin/settings/icons";
 pub const ADMIN_SETTINGS_WHATS_NEW: &str = "/admin/settings/whats-new";
 /// Every version's "What's new" notes (#491).
 pub const WHATS_NEW: &str = "/whats-new";
+/// The welcome guide a new member sees after joining.
+pub const WELCOME: &str = "/welcome";
+/// Where an admin writes it.
+pub const ADMIN_WELCOME: &str = "/admin/welcome";
 /// **Got it** in the "What's new" window.
 pub const WHATS_NEW_SEEN: &str = "/account/whats-new/seen";
 /// A person's own "What's new" switch.
@@ -541,6 +768,7 @@ pub const ADMIN_SIDEBAR_ICON: &str = "/admin/pages/menu/icon";
 pub const ADMIN_SIDEBAR_ICON_PICK: &str = "/admin/pages/menu/icon/pick";
 pub const ADMIN_SIDEBAR_ICON_UPLOAD: &str = "/admin/pages/menu/icon/upload";
 pub const ADMIN_SIDEBAR_ICON_ADDRESS: &str = "/admin/pages/menu/icon/address";
+pub const ADMIN_SIDEBAR_ICON_WEBSITE: &str = "/admin/pages/menu/icon/website";
 /// A library icon's picture to look at while choosing, then `<name>`. Admins only.
 pub const ADMIN_ICON_PREVIEW: &str = "/admin/icon-preview/";
 /// A kept icon's address is this, then `selfhst/<name>` or `upload/<number>`.
@@ -563,7 +791,6 @@ pub const SITE_NAV: &[AdminLink] = &[
         "layout-dashboard",
     ),
     (ADMIN_PAGES, Text::AdminPagesLink, "file-text"),
-    (ADMIN_BRANDING, Text::AdminBrandingLink, "image"),
     (ADMIN_LOOK, Text::AdminLookLink, "palette"),
     (
         ADMIN_ANNOUNCEMENTS,
@@ -597,10 +824,9 @@ pub const ADMIN_NAV: &[(Text, &[AdminLink])] = &[
     (
         Text::AdminGroupPeople,
         &[
-            // Users has tabs: Users, Groups and Page access.
+            // Users has tabs: Users, Groups, Page access and Invites.
             (ADMIN_USERS, Text::AdminUsersLink, "users"),
             (ADMIN_REPORTS, Text::AdminReportsLink, "ticket"),
-            (ADMIN_INVITES, Text::AdminInvitesLink, "user-plus"),
             (ADMIN_APP_ACCESS, Text::AdminAppAccessLink, "lock"),
             // Sign-in options holds Jellyfin and Plex too.
             (ADMIN_LOGINS, Text::AdminLoginsLink, "key-round"),
@@ -612,17 +838,15 @@ pub const ADMIN_NAV: &[(Text, &[AdminLink])] = &[
             (ADMIN_CADDY, Text::AdminCaddyLink, "server"),
             (ADMIN_CLOUDFLARE, Text::AdminCloudflareLink, "globe"),
             (ADMIN_NETWORK, Text::AdminNetworkLink, "network"),
-            (ADMIN_CONNECTIONS, Text::AdminConnectionsLink, "link"),
+            (ADMIN_CONNECTIONS, Text::AdminConnectionsLink, "layout-grid"),
             (ADMIN_UPTIME, Text::AdminUptimeLink, "activity"),
             (ADMIN_MACHINES, Text::AdminMachinesLink, "cpu"),
             (ADMIN_CONTAINERS, Text::AdminContainersLink, "box"),
             (ADMIN_SECURITY, Text::AdminSecurityLink, "shield-check"),
-            (
-                ADMIN_INTEGRATIONS,
-                Text::AdminIntegrationsLink,
-                "layout-grid",
-            ),
             (ADMIN_MAIL, Text::AdminMailLink, "mail"),
+            // Moving from Organizr and the like (#481, 2026-12-06: Organizr
+            // has no dashboard, so this isn't under Dashboards).
+            (ADMIN_IMPORT, Text::AdminImportLink, "download"),
         ],
     ),
     (
@@ -639,7 +863,6 @@ pub const ADMIN_NAV: &[(Text, &[AdminLink])] = &[
             (ADMIN_ACTIVITY, Text::AdminActivityLink, "history"),
             (ADMIN_VISITS, Text::AdminVisitsLink, "chart-column"),
             (ADMIN_MAINTENANCE, Text::AdminMaintenanceLink, "wrench"),
-            (ADMIN_FEATURES, Text::AdminFeaturesLink, "check"),
         ],
     ),
 ];
@@ -652,7 +875,6 @@ pub fn setting_hint(link: Text) -> Option<Text> {
         Text::AdminLandingLink => Text::SettingsHintLanding,
         Text::AdminDashboardsLink => Text::SettingsHintDashboards,
         Text::AdminPagesLink => Text::SettingsHintPages,
-        Text::AdminBrandingLink => Text::SettingsHintBranding,
         Text::AdminLookLink => Text::SettingsHintLook,
         Text::AdminAnnouncementsLink => Text::SettingsHintNotices,
         Text::AdminRedirectsLink => Text::SettingsHintRedirects,
@@ -661,7 +883,6 @@ pub fn setting_hint(link: Text) -> Option<Text> {
         Text::AdminSearchLink => Text::SettingsHintSearch,
         Text::AdminUsersLink => Text::SettingsHintUsers,
         Text::AdminReportsLink => Text::SettingsHintReports,
-        Text::AdminInvitesLink => Text::SettingsHintInvites,
         Text::AdminAppAccessLink => Text::SettingsHintAppAccess,
         Text::AdminLoginsLink => Text::SettingsHintLogins,
         Text::AdminCaddyLink => Text::SettingsHintProxy,
@@ -672,8 +893,8 @@ pub fn setting_hint(link: Text) -> Option<Text> {
         Text::AdminMachinesLink => Text::SettingsHintMachines,
         Text::AdminContainersLink => Text::SettingsHintContainers,
         Text::AdminSecurityLink => Text::SettingsHintSecurity,
-        Text::AdminIntegrationsLink => Text::SettingsHintIntegrations,
         Text::AdminMailLink => Text::SettingsHintMail,
+        Text::AdminImportLink => Text::SettingsHintImport,
         Text::AdminSettingsLink => Text::SettingsHintGeneral,
         Text::AdminMenuLink => Text::SettingsHintMenu,
         Text::AdminPluginsLink => Text::SettingsHintPlugins,
@@ -689,10 +910,17 @@ pub fn setting_hint(link: Text) -> Option<Text> {
 }
 
 /// Whether the settings link to `path` is shown: the pages of an optional
-/// feature that is switched off are hidden (#301).
-pub fn shown(features: &crate::features::Features, path: &str) -> bool {
+/// feature that is switched off are hidden (#301), and so are pages only a
+/// paired machine's Ghostship fills until one allows them (stage 3).
+/// Settings → Hosts always shows: it is where pairing happens.
+pub fn shown(
+    features: &crate::features::Features,
+    ghostship: &crate::machines::reach::GhostshipReach,
+    path: &str,
+) -> bool {
     match path {
         ADMIN_SECURITY => features.security,
+        ADMIN_CONTAINERS => ghostship.allows("containers"),
         ADMIN_MESSAGES => features.contact,
         _ => true,
     }

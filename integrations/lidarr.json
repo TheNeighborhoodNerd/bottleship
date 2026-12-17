@@ -3,6 +3,16 @@
   "key": "lidarr",
   "name": "Lidarr",
   "version": "1.1.0",
+  "find": {
+    "images": [
+      "linuxserver/lidarr",
+      "lscr.io/linuxserver/lidarr",
+      "ghcr.io/linuxserver/lidarr",
+      "ghcr.io/hotio/lidarr"
+    ],
+    "port": 8686,
+    "key_hint": "In Lidarr: Settings, General"
+  },
   "needs_key": true,
   "sign_in": {
     "style": "header",

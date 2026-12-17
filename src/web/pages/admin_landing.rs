@@ -16,7 +16,8 @@ use crate::home::{Audience, Choice, TileGroup};
 use crate::sites::SiteId;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_LANDING, ADMIN_LANDING_GROUPS, ADMIN_PAGES, answer, problem_for, redirect, server_error,
+    ADMIN_LANDING, ADMIN_LANDING_AI_RULES, ADMIN_LANDING_GROUPS, ADMIN_LANDING_HTML, answer,
+    problem_for, redirect, server_error,
 };
 use crate::web::pages::home::{Resolved, reach_of, resolve};
 use crate::web::shell::Reach;
@@ -298,13 +299,161 @@ async fn render_with(
         }
         }))
         (group_homes_section(&ui, &groups, &boards))
-        // Your own HTML at `/` is a page now (#464).
-        (crate::web::ui::section(&ui, "own-home", Text::OwnHomeHeading, None, html! {
-            p { (crate::web::ui::linked(&ui, Text::OwnHomeIsAPage, ADMIN_PAGES)) }
-        }))
+        (build_your_own(&ui, context.query.get("notice")))
         (backdrops_section(&ui, &backdrops, context.query.get("notice") == Some("backdrops")))
     };
     page(&ui, Text::LandingTitle, !problems.is_empty(), main)
+}
+
+/// "Build your own", right on the Homepage page (#524 task 7): upload your
+/// own HTML (it is made a full-screen page and chosen for the audience in
+/// one go) and the rules to give an AI that writes it.
+fn build_your_own(ui: &Ui, said: Option<&str>) -> Markup {
+    html! {
+        (crate::web::ui::section(ui, "build-your-own", Text::LandingBuildHeading, Some(html! { (ui.t(Text::LandingBuildIntro)) }), html! {
+            @match said {
+                Some("html_made") => (notice(ui, NoticeKind::Done, Text::LandingHtmlMade)),
+                Some("html_refused") => (notice(ui, NoticeKind::Important, Text::LandingHtmlRefused)),
+                Some("html_missing") => (notice(ui, NoticeKind::Important, Text::LandingHtmlMissing)),
+                _ => {}
+            }
+            form method="post" action=(ADMIN_LANDING_HTML) enctype="multipart/form-data" novalidate {
+                div.field {
+                    label.label for="landing_html_for" { (ui.t(Text::LandingHtmlFor)) }
+                    select.text-input id="landing_html_for" name="audience" {
+                        @for audience in Audience::ALL {
+                            option value=(audience.field()) { (ui.t(audience_label(audience))) }
+                        }
+                    }
+                }
+                div.field {
+                    label.label for="landing_html_file" { (ui.t(Text::LandingHtmlFile)) }
+                    p.hint #landing_html_file-hint { (ui.t(Text::LandingHtmlFileHint)) }
+                    input.text-input type="file" id="landing_html_file" name="html_file" accept=".html,.htm,.zip" aria-describedby="landing_html_file-hint";
+                }
+                (submit_button(ui, Text::LandingHtmlButton))
+            }
+            h3 { (ui.t(Text::LandingAiHeading)) }
+            p.hint { (ui.t(Text::LandingAiHint)) }
+            textarea.text-input readonly rows="6" id="landing_ai_rules" aria-label=(ui.t(Text::LandingAiHeading)) { (crate::sites::ai_help::RULES) }
+            p { a.button.button-secondary href=(ADMIN_LANDING_AI_RULES) download { (ui.t(Text::LandingAiDownload)) } }
+        }))
+    }
+}
+
+/// `GET /admin/landing/ai-rules`: the rule sheet, as `AGENTS.md`.
+pub async fn ai_rules(_who: AdminSession) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+    use axum::response::IntoResponse;
+    (
+        [
+            (CONTENT_TYPE, crate::sites::ai_help::RULES_TYPE.to_string()),
+            (
+                CONTENT_DISPOSITION,
+                crate::sites::ai_help::rules_disposition(),
+            ),
+            (CACHE_CONTROL, "no-store".to_string()),
+        ],
+        crate::sites::ai_help::RULES,
+    )
+        .into_response()
+}
+
+/// `POST /admin/landing/html`: your own HTML (a file or a zip with
+/// `index.html`) becomes a full-screen page open to everyone, and is chosen
+/// as Home for the audience asked for, in one step.
+pub async fn upload_html(who: AdminSession, uploaded: crate::web::UploadedSite) -> Response {
+    use crate::access::Access;
+    use crate::content::{Layout, PageForm, SaveOutcome};
+    let crate::web::UploadedSite {
+        context,
+        answers,
+        file,
+    } = uploaded;
+    let back = |word: &str| redirect(&crate::home::build_your_own_address(word));
+    let Some(audience) = Audience::ALL
+        .into_iter()
+        .find(|audience| audience.field() == answer(&answers, "audience"))
+    else {
+        return back("html_missing");
+    };
+    let Some(upload) = file else {
+        return back("html_missing");
+    };
+    let title = Ui::current().t(Text::LandingHtmlPageTitle).into_owned();
+    let pages = context.pages();
+    let mut made = None;
+    let base = crate::content::slugify(&title);
+    for attempt in 1..=20 {
+        let slug = if attempt == 1 || base.is_empty() {
+            String::new()
+        } else {
+            format!("{base}-{attempt}")
+        };
+        let form = PageForm {
+            title: title.clone(),
+            slug,
+            body: String::new(),
+            layout: Layout::Plain,
+            draft: false,
+            access: Access::Everyone,
+            description: String::new(),
+        };
+        match pages.create(&who, form, false, context.from, now()).await {
+            Err(error) => return server_error(error),
+            Ok(SaveOutcome::Saved(id)) => {
+                made = Some(id);
+                break;
+            }
+            Ok(SaveOutcome::SlugTaken) => continue,
+            Ok(SaveOutcome::Refused(_) | SaveOutcome::Gone) => return back("html_refused"),
+        }
+    }
+    let Some(id) = made else {
+        return back("html_refused");
+    };
+    match context
+        .sites()
+        .upload_page_html(&who, id.get(), title, upload, context.from, now())
+        .await
+    {
+        Err(error) => return server_error(error),
+        Ok(crate::sites::pages::PageUploadOutcome::Uploaded(_)) => {}
+        Ok(_) => return back("html_refused"),
+    }
+    // Shown full screen, with nothing of Bottleship around it.
+    match pages
+        .set_html(&who, id, true, false, context.from, now())
+        .await
+    {
+        Err(error) => return server_error(error),
+        Ok(false) => return back("html_refused"),
+        Ok(true) => {}
+    }
+    // Choose it for that audience, leaving the others as they are.
+    let site = context
+        .state
+        .auth
+        .in_site(crate::web::ui::Ui::chosen_site());
+    let mut settings = match site.home_settings().await {
+        Err(error) => return server_error(error),
+        Ok(settings) => settings,
+    };
+    let word = Choice::Page(id.get()).word();
+    match audience {
+        Audience::Visitors => settings.visitors = word,
+        Audience::Users => settings.users = word,
+        Audience::PowerUsers => settings.power_users = word,
+        Audience::SuperUsers => settings.super_users = word,
+        Audience::Admins => settings.admins = word,
+    }
+    match site
+        .set_home_settings(&who, settings, context.from, now())
+        .await
+    {
+        Err(error) => server_error(error),
+        Ok(()) => back("html_made"),
+    }
 }
 
 /// What the backdrops section shows (#461).

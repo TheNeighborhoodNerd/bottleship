@@ -20,7 +20,8 @@ use crate::auth::AdminSession;
 use crate::integrations::devices::{Kind, Now};
 use crate::network::{self, Listed};
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_MAP, server_error,
+    ADMIN_CONNECTIONS, ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_HISTORY,
+    ADMIN_NETWORK_MAP, ADMIN_NETWORK_TRAFFIC, server_error,
 };
 use crate::web::shell::icon;
 use crate::web::text::Text;
@@ -56,7 +57,7 @@ impl Filter {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::All => "all",
             Self::Online => "online",
@@ -78,7 +79,7 @@ impl Filter {
         }
     }
 
-    fn keeps(self, device: &Listed, at: i64) -> bool {
+    pub(crate) fn keeps(self, device: &Listed, at: i64) -> bool {
         match self {
             Self::All => true,
             Self::Online => is_online(device, at),
@@ -183,7 +184,7 @@ pub fn shown_name(device: &Listed) -> &str {
         .unwrap_or(&device.mac)
 }
 
-fn kind_icon(kind: Option<Kind>) -> &'static str {
+pub(crate) fn kind_icon(kind: Option<Kind>) -> &'static str {
     match kind {
         Some(Kind::Router) => "router",
         Some(Kind::Switch) => "network",
@@ -193,7 +194,7 @@ fn kind_icon(kind: Option<Kind>) -> &'static str {
     }
 }
 
-fn device_link(device: &Listed) -> String {
+pub(crate) fn device_link(device: &Listed) -> String {
     [ADMIN_NETWORK_DEVICE, "?mac=", &device.mac].concat()
 }
 
@@ -307,21 +308,34 @@ fn node(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Map,
+    /// Reserved beside Map (UI overhaul N4): not set up yet, and says so.
+    Analytics,
     Clients,
     Gear,
+    Diagram,
+    Racks,
+    Workloads,
 }
 
-const TABS: [(Tab, Text); 3] = [
+const TABS: [(Tab, Text); 7] = [
     (Tab::Map, Text::NetworkTabMap),
+    (Tab::Analytics, Text::NetworkTabAnalytics),
     (Tab::Clients, Text::NetworkTabClients),
     (Tab::Gear, Text::NetworkTabGear),
+    (Tab::Diagram, Text::NetworkTabDiagram),
+    (Tab::Racks, Text::NetworkTabRacks),
+    (Tab::Workloads, Text::NetworkTabWorkloads),
 ];
 
 impl Tab {
     fn parse(word: &str) -> Self {
         match word {
+            "analytics" => Self::Analytics,
             "clients" => Self::Clients,
             "gear" => Self::Gear,
+            "diagram" => Self::Diagram,
+            "racks" => Self::Racks,
+            "workloads" => Self::Workloads,
             _ => Self::Map,
         }
     }
@@ -329,16 +343,24 @@ impl Tab {
     fn link(self) -> &'static str {
         match self {
             Self::Map => ADMIN_NETWORK_MAP,
+            Self::Analytics => "/admin/network-map?tab=analytics",
             Self::Clients => "/admin/network-map?tab=clients",
             Self::Gear => "/admin/network-map?tab=gear",
+            Self::Diagram => "/admin/network-map?tab=diagram",
+            Self::Racks => "/admin/network-map?tab=racks",
+            Self::Workloads => "/admin/network-map?tab=workloads",
         }
     }
 
     fn word(self) -> &'static str {
         match self {
             Self::Map => "map",
+            Self::Analytics => "analytics",
             Self::Clients => "clients",
             Self::Gear => "gear",
+            Self::Diagram => "diagram",
+            Self::Racks => "racks",
+            Self::Workloads => "workloads",
         }
     }
 
@@ -346,6 +368,7 @@ impl Tab {
     fn filters(self) -> &'static [Filter] {
         match self {
             Self::Gear => &[Filter::All, Filter::Online, Filter::Offline],
+            Self::Analytics | Self::Diagram | Self::Racks | Self::Workloads => &[],
             _ => &[
                 Filter::All,
                 Filter::Online,
@@ -403,6 +426,15 @@ fn link(tab: Tab, filter: Filter, words: &str, sort: Sort) -> String {
 }
 
 /// A rate now, in words: `12.4 MB/s`.
+/// "IoT, VLAN 20": the network a device is on, as its source names it.
+pub fn network_words(ui: &Ui, now: &Now) -> Markup {
+    html! {
+        @if let Some(name) = &now.network { bdi { (name) } }
+        @if let (Some(_), Some(_)) = (&now.network, now.vlan) { (',') (' ') }
+        @if let Some(vlan) = now.vlan { (ui.t_with(Text::NetworkVlanValue, &vlan.to_string())) }
+    }
+}
+
 fn rate(bytes: i64) -> String {
     let shown = crate::integrations::template::size(bytes as f64).unwrap_or_default();
     [shown.as_str(), "/s"].concat()
@@ -554,6 +586,10 @@ fn clients_tab(
                                     } @else if let Some(port) = device.now.port {
                                         br; span.net-sub { (ui.t_with(Text::NetworkPortValue, &port.to_string())) }
                                     }
+                                    // The network (VLAN) it is on, when the source says (Scanopy L3).
+                                    @if device.now.network.is_some() || device.now.vlan.is_some() {
+                                        br; span.net-sub { (network_words(ui, &device.now)) }
+                                    }
                                 }
                                 td { @if let Some(signal) = device.signal { (ui.t_with(Text::NetworkSignalValue, &signal.to_string())) } }
                                 td { @if let Some(experience) = device.now.experience { (ui.t_with(Text::NetworkExperienceValue, &experience.to_string())) } }
@@ -626,6 +662,253 @@ fn gear_tab(ui: &Ui, devices: &[Listed], tree: &Tree<'_>, filter: Filter, at: i6
 }
 
 /// `GET /admin/network-map?tab=clients&show=online&sort=signal&q=…`.
+/// The most devices the drawn map carries; a household has a few dozen, and
+/// a page can't be asked to draw thousands. The list below has them all.
+pub const GRAPH_MAX_DEVICES: usize = 300;
+
+fn kind_word(kind: Option<Kind>) -> &'static str {
+    match kind {
+        Some(Kind::Router) => "router",
+        Some(Kind::Switch) => "switch",
+        Some(Kind::AccessPoint) => "ap",
+        Some(Kind::Wireless) => "wireless",
+        Some(Kind::Wired) => "wired",
+        None => "unknown",
+    }
+}
+
+/// The drawn map's devices as JSON, for `network-graph.js` (the drawing is
+/// laid out in the browser so a branch can fold). One node per device, each
+/// with the node it hangs from (`null`: the internet), how it joins (cable
+/// or Wi-Fi), whether it is online and its rates now. Never carries more
+/// than the page already shows an admin. `<` is escaped so the data can sit
+/// in a `<script>` element without ever closing it.
+pub fn graph_json(
+    devices: &[Listed],
+    tree: &Tree<'_>,
+    at: i64,
+    unknown_name: &str,
+    keep: &dyn Fn(&Listed) -> bool,
+) -> String {
+    use serde_json::{Value, json};
+    let node = |device: &Listed, parent: Option<&str>, wifi: bool| -> Value {
+        json!({
+            "id": device.mac,
+            "name": shown_name(device),
+            "kind": kind_word(device.kind),
+            "parent": parent,
+            "wifi": wifi,
+            "ssid": device.now.wifi,
+            "signal": device.signal,
+            "online": is_online(device, at),
+            "new": !device.known,
+            "href": device_link(device),
+            "down": device.now.down,
+            "up": device.now.up,
+        })
+    };
+    let mut nodes: Vec<Value> = Vec::new();
+    // Infrastructure first (the tree's `under` lists give the order), then
+    // the devices on each piece, up to the limit.
+    fn walk<'a>(
+        tree: &Tree<'a>,
+        device: &'a Listed,
+        parent: Option<&str>,
+        depth: usize,
+        out: &mut Vec<&'a Listed>,
+        parents: &mut Vec<Option<String>>,
+    ) {
+        if depth > 10 {
+            return;
+        }
+        out.push(device);
+        parents.push(parent.map(str::to_string));
+        for below in tree.under.get(device.mac.as_str()).into_iter().flatten() {
+            walk(tree, below, Some(&device.mac), depth + 1, out, parents);
+        }
+    }
+    let mut infra: Vec<&Listed> = Vec::new();
+    let mut infra_parent: Vec<Option<String>> = Vec::new();
+    for root in &tree.roots {
+        walk(tree, root, None, 0, &mut infra, &mut infra_parent);
+    }
+    for (device, parent) in infra.iter().zip(&infra_parent) {
+        let wifi = device.now.wireless_link == Some(true);
+        nodes.push(node(device, parent.as_deref(), wifi));
+    }
+    let mut room = GRAPH_MAX_DEVICES.saturating_sub(nodes.len());
+    for device in &infra {
+        for client in tree.on.get(device.mac.as_str()).into_iter().flatten() {
+            if room == 0 {
+                break;
+            }
+            room -= 1;
+            let wifi =
+                client.kind == Some(Kind::Wireless) || device.kind == Some(Kind::AccessPoint);
+            nodes.push(node(client, Some(&device.mac), wifi));
+        }
+    }
+    if !tree.loose.is_empty() && room > 0 {
+        nodes.push(json!({
+            "id": "loose", "name": unknown_name, "kind": "unknown", "parent": null,
+            "wifi": false, "ssid": null, "signal": null, "online": true, "new": false,
+            "href": null, "down": null, "up": null,
+        }));
+        for device in tree.loose.iter().take(room) {
+            nodes.push(node(
+                device,
+                Some("loose"),
+                device.kind == Some(Kind::Wireless),
+            ));
+        }
+    }
+    // The page's filter (online, offline, wired, ...) applies here too: what
+    // matches stays, with the gear above it so the tree stays joined.
+    let by_mac: HashMap<&str, &Listed> = devices.iter().map(|d| (d.mac.as_str(), d)).collect();
+    let parents: HashMap<String, Option<String>> = nodes
+        .iter()
+        .filter_map(|n| {
+            let id = n["id"].as_str()?.to_string();
+            Some((id, n["parent"].as_str().map(str::to_string)))
+        })
+        .collect();
+    let mut kept: HashSet<String> = HashSet::new();
+    for id in parents.keys() {
+        if by_mac.get(id.as_str()).is_some_and(|d| keep(d)) {
+            let mut at = Some(id.clone());
+            while let Some(here) = at {
+                if !kept.insert(here.clone()) {
+                    break;
+                }
+                at = parents.get(&here).cloned().flatten();
+            }
+        }
+    }
+    nodes.retain(|n| n["id"].as_str().is_some_and(|id| kept.contains(id)));
+    json!({ "nodes": nodes })
+        .to_string()
+        .replace('<', "\\u003c")
+}
+
+/// The drawn map's live numbers: what each device is moving now, as JSON
+/// (`{"rates": {"<address>": [down, up]}}`, bytes a second). Read from the
+/// sources themselves, shared for a few seconds, never kept.
+pub async fn traffic(_who: AdminSession, context: Context) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+    use axum::response::IntoResponse;
+    let connections = context.state.connections();
+    let rates = network::live::now(&connections, &context.state.db).await;
+    let rates: serde_json::Map<String, serde_json::Value> = rates
+        .into_iter()
+        .map(|(mac, (down, up))| (mac, serde_json::json!([down, up])))
+        .collect();
+    (
+        [
+            (CONTENT_TYPE, "application/json"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        serde_json::json!({ "rates": rates }).to_string(),
+    )
+        .into_response()
+}
+
+/// The drawn map's past, as JSON. `from` and `to` (seconds; the last day by
+/// default, never more than the days kept) give the window; `at` also asks
+/// how the network was then: who was away and what each link carried.
+/// `{"days": 0}` alone when history is off.
+pub async fn history(_who: AdminSession, context: Context) -> Response {
+    use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+    use axum::response::IntoResponse;
+    let at = now();
+    let number = |key: &str| {
+        context
+            .query
+            .get(key)
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    };
+    let to = number("to").unwrap_or(at).clamp(0, at);
+    let from = number("from").unwrap_or(to - 86_400).clamp(0, to);
+    let asked = number("at");
+    let bucket = number("bucket").unwrap_or(0).clamp(0, 86_400);
+    let found = context
+        .state
+        .db
+        .read(move |db| {
+            let days = network::history::days(db)?;
+            if days == 0 {
+                return Ok(serde_json::json!({ "days": 0 }));
+            }
+            // Never earlier than the days kept, and never backwards: any
+            // window asked for is cut to fit rather than refused.
+            let cut = at - days * 86_400;
+            let to = to.max(cut);
+            let from = from.max(cut).min(to);
+            let events: Vec<_> = network::history::events(db, from, to)?
+                .into_iter()
+                .map(|e| serde_json::json!([e.at, e.mac, e.online]))
+                .collect();
+            // A week or a month is asked for in buckets (the average of each,
+            // with its highest) so it stays a few hundred points; a day or
+            // less comes as the readings themselves.
+            let series: Vec<_> = if bucket >= network::history::STEP {
+                network::history::internet_series_bucketed(db, from, to, bucket)?
+                    .into_iter()
+                    .map(|(at, down, up, top_down, top_up)| {
+                        serde_json::json!([at, down, up, top_down, top_up])
+                    })
+                    .collect()
+            } else {
+                network::history::internet_series(db, from, to)?
+                    .into_iter()
+                    .map(|(at, down, up)| serde_json::json!([at, down, up]))
+                    .collect()
+            };
+            let then = match asked {
+                Some(when) => {
+                    let then = network::history::then(db, when.max(from).min(to))?;
+                    let rates: serde_json::Map<String, serde_json::Value> = then
+                        .rates
+                        .into_iter()
+                        .map(|(mac, (down, up))| (mac, serde_json::json!([down, up])))
+                        .collect();
+                    Some(serde_json::json!({ "away": then.away, "rates": rates, "reading": then.reading }))
+                }
+                None => None,
+            };
+            // The ping check the latency line follows (none: no such line).
+            let latency = if bucket > 0 {
+                network::history::latency(db, from, to, bucket)?.map(|l| {
+                    serde_json::json!({
+                        "host": l.host,
+                        "points": l.points.iter()
+                            .map(|(at, avg, top, lost)| serde_json::json!([at, avg, top, lost]))
+                            .collect::<Vec<_>>(),
+                    })
+                })
+            } else {
+                None
+            };
+            Ok(serde_json::json!({
+                "days": days, "now": at, "from": from, "to": to,
+                "step": network::history::STEP,
+                "events": events, "series": series, "then": then,
+                "latency": latency,
+            }))
+        })
+        .await;
+    match found {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(body) => (
+            [
+                (CONTENT_TYPE, "application/json"),
+                (CACHE_CONTROL, "no-store"),
+            ],
+            body.to_string(),
+        )
+            .into_response(),
+    }
+}
+
 pub async fn show(_who: AdminSession, context: Context) -> Response {
     let filter = Filter::parse(context.query.get("show").unwrap_or("all"));
     let tab = Tab::parse(context.query.get("tab").unwrap_or_default());
@@ -638,6 +921,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .take(60)
         .collect::<String>();
     let sort = Sort::parse(context.query.get("sort").unwrap_or_default());
+    let group = crate::web::pages::network_groups::GroupBy::parse(
+        context.query.get("group").unwrap_or_default(),
+    );
     let found = context
         .state
         .db
@@ -646,12 +932,37 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 network::list(db, None)?,
                 network::sources(db)?,
                 network::full(db)?,
+                network::diagram::list(db)?,
+                network::racks::list(db)?,
+                network::ports::all(db, now())?,
+                // Workloads: each machine with its latest reading.
+                if tab == Tab::Workloads {
+                    crate::machines::list(db)?
+                        .into_iter()
+                        .map(|machine| {
+                            let reading = crate::machines::latest(db, &machine.id)?;
+                            Ok((machine, reading))
+                        })
+                        .collect::<rusqlite::Result<Vec<_>>>()?
+                } else {
+                    Vec::new()
+                },
             ))
         })
         .await;
-    let (devices, sources, full) = match found {
+    let (devices, sources, full, spots, (rack_list, mounts), ports, workloads) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(found) => found,
+    };
+    // Workloads: the guests of each Proxmox connection, asked only here.
+    let guests = if tab == Tab::Workloads {
+        crate::web::pages::network_workloads::guests(
+            &context.state.connections(),
+            &context.state.db,
+        )
+        .await
+    } else {
+        Vec::new()
     };
     let at = now();
     let tree = tree(&devices);
@@ -666,6 +977,15 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .iter()
         .filter(|d| d.kind == Some(Kind::Wired))
         .count();
+    // How many each filter shows, for the map's side panel (N1).
+    let count_of = |choice: Filter| match choice {
+        Filter::All => devices.len(),
+        Filter::Online => online,
+        Filter::New => new,
+        Filter::Offline => devices.len().saturating_sub(online),
+        Filter::Wired => wired,
+        Filter::Wireless => wireless,
+    };
     let loose: Vec<&Listed> = tree
         .loose
         .iter()
@@ -673,12 +993,33 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .filter(|d| filter.keeps(d, at))
         .collect();
     let ui = Ui::current();
+    // Where the facts come from: under the summary, or at the foot of the
+    // map's side panel.
+    let sources_line = html! {
+        @for (n, source) in sources.iter().enumerate() {
+            @if n > 0 { (ui.t(Text::LinkSeparator)) }
+            strong { (source.name) } (' ')
+            @match (&source.problem, source.last_look) {
+                (Some(problem), _) => { (ui.t(problem.text())) }
+                (None, Some(look)) => { (ui.t_with(Text::NetworkLookedAgo, &crate::uptime::duration_words(at - look))) }
+                (None, None) => { (ui.t(Text::NetworkSourceNotYet)) }
+            }
+        }
+    };
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::NetworkMapTitle), crate::web::ui::PageHead::lead(ui.t(Text::NetworkMapIntro))))
+        @match context.query.get("notice") {
+            Some("saved") => (notice(&ui, NoticeKind::Done, Text::NetworkSavedNotice)),
+            Some("forgotten") => (notice(&ui, NoticeKind::Done, Text::NetworkForgottenNotice)),
+            _ => {}
+        }
         @if full {
             (notice(&ui, NoticeKind::Important, Text::NetworkFullNotice))
         }
-        @if devices.is_empty() {
+        @if tab == Tab::Analytics {
+            (crate::web::ui::tabs(&ui, Text::NetworkTabsLabel, &TABS.map(|(tab, words)| (tab.link(), words)), tab.link()))
+            (crate::web::ui::empty_state(&ui, Text::NetworkAnalyticsNone, Text::NetworkAnalyticsHow, Some(ADMIN_NETWORK)))
+        } @else if devices.is_empty() && tab != Tab::Racks && tab != Tab::Workloads {
             @if sources.is_empty() {
                 (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some(ADMIN_CONNECTIONS)))
             } @else {
@@ -708,17 +1049,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 div { dt { (ui.t(Text::NetworkCountWireless)) } dd { (wireless) } }
             }
             @if !sources.is_empty() {
-                p.net-sources {
-                    @for (n, source) in sources.iter().enumerate() {
-                        @if n > 0 { (ui.t(Text::LinkSeparator)) }
-                        strong { (source.name) } (' ')
-                        @match (&source.problem, source.last_look) {
-                            (Some(problem), _) => { (ui.t(problem.text())) }
-                            (None, Some(look)) => { (ui.t_with(Text::NetworkLookedAgo, &crate::uptime::duration_words(at - look))) }
-                            (None, None) => { (ui.t(Text::NetworkSourceNotYet)) }
-                        }
-                    }
-                }
+                p.net-sources { (sources_line) }
             }
             (crate::web::ui::tabs(&ui, Text::NetworkTabsLabel, &TABS.map(|(tab, words)| (tab.link(), words)), tab.link()))
             nav.net-filters aria-label=(ui.t(Text::NetworkFiltersLabel)) {
@@ -734,6 +1065,108 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 }
             }
             @if tab == Tab::Map {
+                (crate::web::pages::network_groups::bar(&ui, group, filter))
+            }
+            @if tab == Tab::Map && group != crate::web::pages::network_groups::GroupBy::Uplink {
+                (crate::web::pages::network_groups::grouped(&ui, &devices, &spots, &ports, group, filter, at))
+            }
+            @if tab == Tab::Map && group == crate::web::pages::network_groups::GroupBy::Uplink {
+            // The drawn map (Network plan, 2026-12-12): laid out by
+            // `network-graph.js`, which shows it; without the script the
+            // list below is the map.
+            div.net-graph hidden data-net-graph data-live=(ADMIN_NETWORK_TRAFFIC)
+                data-history=(ADMIN_NETWORK_HISTORY) data-settings=(ADMIN_NETWORK)
+                data-down=(ui.t(Text::NetworkRateDown)) data-up=(ui.t(Text::NetworkRateUp))
+                data-fold=(ui.t(Text::NetworkGraphFold)) data-unfold=(ui.t(Text::NetworkGraphUnfold))
+                data-offline=(ui.t(Text::NetworkGraphOffline)) data-internet=(ui.t(Text::NetworkInternet))
+                data-no-rates=(ui.t(Text::NetworkGraphNoRates))
+                data-events=(ui.t(Text::NetworkGraphEvents)) data-live-word=(ui.t(Text::NetworkGraphLive))
+                data-went=(ui.t(Text::NetworkGraphWentAway)) data-came=(ui.t(Text::NetworkGraphCameBack))
+                data-off=(ui.t(Text::NetworkGraphHistoryOff)) data-none=(ui.t(Text::NetworkGraphHistoryNone))
+                data-viewing=(ui.t(Text::NetworkGraphViewing)) data-nobody=(ui.t(Text::NetworkGraphNobodyUsing))
+                data-settings-word=(ui.t(Text::NetworkGraphSettingsLink)) {
+                div.net-graph-stage {
+                    svg.net-graph-svg data-net-svg role="group" aria-label=(ui.t(Text::NetworkGraphLabel)) {}
+                    div.net-use data-net-use hidden {
+                        p.net-use-title { (ui.t(Text::NetworkGraphThroughput)) }
+                        p.net-use-now { span.net-dn data-net-use-down {} span.net-up data-net-use-up {} }
+                        svg.net-spark data-net-spark preserveAspectRatio="none" aria-hidden="true" {}
+                    }
+                    div.net-graph-ctl {
+                        button.net-ib type="button" data-zoom="in" aria-label=(ui.t(Text::NetworkGraphZoomIn)) { "+" }
+                        button.net-ib type="button" data-zoom="out" aria-label=(ui.t(Text::NetworkGraphZoomOut)) { "\u{2212}" }
+                        button.net-ib type="button" data-zoom="fit" aria-label=(ui.t(Text::NetworkGraphFit)) { "\u{2922}" }
+                    }
+                }
+                // N1: a small panel on the right with the map's switches, the
+                // Internet summary (network-graph.js moves it here), what to
+                // show with counts, how to group, and where the facts come
+                // from. While the drawn map shows, the page's own copies of
+                // these are hidden (CSS), so each is on the page once.
+                aside.net-side aria-label=(ui.t(Text::NetworkSideLabel)) {
+                    div.net-side-switches {
+                        label.net-switch { span { (ui.t(Text::NetworkGraphTraffic)) } input type="checkbox" data-net-traffic; }
+                        label.net-switch { span { (ui.t(Text::NetworkGraphMotion)) } input type="checkbox" data-net-motion checked; }
+                        p.net-graph-note data-net-note hidden role="status" {}
+                    }
+                    div.net-side-inet data-net-side-inet {}
+                    details.net-side-group open {
+                        summary { (ui.t(Text::NetworkSideShow)) }
+                        ul.net-side-list {
+                            @for choice in tab.filters() {
+                                li {
+                                    a href=(link(tab, *choice, &words, sort))
+                                        aria-current=[(*choice == filter).then_some("page")] {
+                                        span { (ui.t(choice.text())) }
+                                        span.net-side-n { (count_of(*choice)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    details.net-side-group open {
+                        summary { (ui.t(Text::NetworkGroupBy)) }
+                        (crate::web::pages::network_groups::side_list(&ui, group, filter))
+                    }
+                    @if strip.gear > 0 {
+                        p.net-side-row { span { (ui.t(Text::NetworkGearOnline)) } span.net-side-n { (strip.gear_online) "/" (strip.gear) } }
+                    }
+                    @if !sources.is_empty() {
+                        p.net-side-foot { (sources_line) }
+                    }
+                }
+                div.net-hist data-net-hist {
+                    div.net-hist-head {
+                        strong { (ui.t(Text::NetworkGraphTimeTitle)) }
+                        span.net-hist-count data-net-hist-count {}
+                        span.net-hist-view data-net-hist-view hidden {}
+                        button.net-pill-btn type="button" data-net-live hidden { (ui.t(Text::NetworkGraphBackLive)) }
+                    }
+                    div.net-chart data-net-chart hidden
+                        data-label=(ui.t(Text::NetworkGraphChartLabel))
+                        data-r1=(ui.t(Text::NetworkGraphRangeHour)) data-r2=(ui.t(Text::NetworkGraphRangeDay))
+                        data-r3=(ui.t(Text::NetworkGraphRangeWeek)) data-r4=(ui.t(Text::NetworkGraphRangeMonth))
+                        data-avg=(ui.t(Text::NetworkGraphAverage)) data-peak=(ui.t(Text::NetworkGraphPeak))
+                        data-panel=(ui.t(Text::NetworkGraphPanelTitle)) data-through=(ui.t(Text::NetworkGraphPanelThroughput))
+                        data-latency=(ui.t(Text::NetworkGraphLatency)) data-latency-to=(ui.t(Text::NetworkGraphLatencyTo))
+                        data-loss=(ui.t(Text::NetworkGraphPacketLoss)) data-no-latency=(ui.t(Text::NetworkGraphNoLatency))
+                        data-ok=(ui.t(Text::NetworkGraphLegendOnline)) data-slow=(ui.t(Text::NetworkGraphLegendSlow))
+                        data-off=(ui.t(Text::NetworkGraphLegendOffline)) data-percent=(ui.t(Text::NetworkGraphPercent)) {}
+                    div.net-hist-bar data-net-hist-bar tabindex="0" role="slider" aria-label=(ui.t(Text::NetworkGraphHistoryBar)) aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden {
+                        svg.net-hist-svg data-net-hist-svg preserveAspectRatio="none" aria-hidden="true" {}
+                    }
+                    p.net-hist-read data-net-hist-read role="status" {}
+                }
+                section.net-top data-net-top hidden aria-labelledby="net-top-title" {
+                    h3 #net-top-title { (ui.t(Text::NetworkGraphTopUsers)) }
+                    ol.net-top-list data-net-top-list {}
+                }
+                script type="application/json" data-net-graph-data {
+                    (maud::PreEscaped(graph_json(&devices, &tree, at, &ui.t(Text::NetworkPlaceUnknown), &|d| filter.keeps(d, at))))
+                }
+            }
+            details.net-list-view open {
+            summary { (ui.t(Text::NetworkGraphListView)) }
             // What the lines and the grey mean, in words beside each sample.
             ul.net-legend {
                 li { span.net-legend-line aria-hidden="true" {} (ui.t(Text::NetworkLegendCable)) }
@@ -767,11 +1200,21 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 }
             }
             }
+            }
             @if tab == Tab::Clients {
                 (clients_tab(&ui, &devices, filter, &words, sort, at))
             }
             @if tab == Tab::Gear {
                 (gear_tab(&ui, &devices, &tree, filter, at))
+            }
+            @if tab == Tab::Diagram {
+                (crate::web::pages::network_diagram::tab(&ui, &devices, &spots, at))
+            }
+            @if tab == Tab::Workloads {
+                (crate::web::pages::network_workloads::tab(&ui, &workloads, &guests))
+            }
+            @if tab == Tab::Racks {
+                (crate::web::pages::network_racks::tab(&ui, &devices, &rack_list, &mounts, context.query.get("rack_notice"), at))
             }
             p.hint { (ui.t(Text::NetworkPrivateAddressHint)) }
             // The side panel (Network plan, part 4): its words, and the
@@ -779,6 +1222,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             div hidden data-net-panel-close=(ui.t(Text::NetworkPanelClose))
                 data-net-panel-full=(ui.t(Text::NetworkPanelFull)) {}
             script src=(crate::web::assets::NETWORK_PANEL_SCRIPT_PATH) defer {}
+            @if tab == Tab::Map && group == crate::web::pages::network_groups::GroupBy::Uplink {
+                script src=(crate::web::assets::NETWORK_GRAPH_SCRIPT_PATH) defer {}
+            }
         }
         p { a href=(ADMIN_NETWORK) { (ui.t(Text::NetworkManageLink)) } }
     };
@@ -787,6 +1233,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     fn device(mac: &str, kind: Option<Kind>, uplink: Option<&str>) -> Listed {
@@ -805,6 +1252,7 @@ mod tests {
             signal: None,
             maker: None,
             maker_by: None,
+            announced: Vec::new(),
             sources: Vec::new(),
             now: Default::default(),
         }
@@ -871,5 +1319,99 @@ mod tests {
         assert!(Filter::Offline.keeps(&gone, at) && Filter::New.keeps(&gone, at));
         assert!(!Filter::New.keeps(&seen, at));
         assert_eq!(Filter::parse("<x>"), Filter::All);
+    }
+
+    fn graph(devices: &[Listed]) -> serde_json::Value {
+        let tree = tree(devices);
+        serde_json::from_str(&graph_json(devices, &tree, 0, "nowhere", &|_| true)).unwrap()
+    }
+
+    fn node<'a>(json: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+        json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_drawn_map_follows_the_page_filter_and_keeps_the_gear_above() {
+        let devices = vec![
+            device("gw", Some(Kind::Router), None),
+            device("sw", Some(Kind::Switch), Some("gw")),
+            device("phone", Some(Kind::Wireless), Some("sw")),
+            device("box", Some(Kind::Wired), Some("sw")),
+            device("stray", Some(Kind::Wired), None),
+        ];
+        let tree = tree(&devices);
+        let only_phone = |d: &Listed| d.mac == "phone";
+        let json: serde_json::Value =
+            serde_json::from_str(&graph_json(&devices, &tree, 0, "nowhere", &only_phone)).unwrap();
+        let ids: Vec<&str> = json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n["id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        assert!(ids.contains(&"phone") && ids.contains(&"sw") && ids.contains(&"gw"));
+        assert!(!ids.contains(&"box") && !ids.contains(&"stray") && !ids.contains(&"loose"));
+    }
+
+    #[test]
+    fn the_drawn_map_hangs_each_device_from_what_it_connects_through() {
+        let devices = vec![
+            device("gw", Some(Kind::Router), None),
+            device("sw", Some(Kind::Switch), Some("gw")),
+            device("phone", Some(Kind::Wireless), Some("sw")),
+            device("box", Some(Kind::Wired), Some("sw")),
+            device("stray", Some(Kind::Wired), None),
+        ];
+        let json = graph(&devices);
+        assert!(node(&json, "gw")["parent"].is_null());
+        assert_eq!(node(&json, "sw")["parent"], "gw");
+        assert_eq!(node(&json, "phone")["parent"], "sw");
+        // Wi-Fi is a wireless device's link; a cable device's is a cable.
+        assert_eq!(node(&json, "phone")["wifi"], true);
+        assert_eq!(node(&json, "box")["wifi"], false);
+        // What no uplink places hangs from one group, not from the gateway.
+        assert_eq!(node(&json, "stray")["parent"], "loose");
+        assert_eq!(node(&json, "loose")["name"], "nowhere");
+    }
+
+    #[test]
+    fn the_drawn_map_carries_each_rate_and_never_a_made_up_one() {
+        let mut gateway = device("gw", Some(Kind::Router), None);
+        gateway.now.down = Some(2048);
+        gateway.now.up = Some(512);
+        let quiet = device("box", Some(Kind::Wired), Some("gw"));
+        let json = graph(&[gateway, quiet]);
+        assert_eq!(node(&json, "gw")["down"], 2048);
+        assert_eq!(node(&json, "gw")["up"], 512);
+        assert!(node(&json, "box")["down"].is_null());
+    }
+
+    #[test]
+    fn the_drawn_map_data_can_never_close_its_script_element() {
+        let mut gateway = device("gw", Some(Kind::Router), None);
+        gateway.name = Some("</script><b>x".to_string());
+        let tree = tree(std::slice::from_ref(&gateway));
+        let raw = graph_json(std::slice::from_ref(&gateway), &tree, 0, "nowhere", &|_| {
+            true
+        });
+        assert!(!raw.contains('<'));
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(node(&json, "gw")["name"], "</script><b>x");
+    }
+
+    #[test]
+    fn the_drawn_map_stops_at_its_limit() {
+        let mut devices = vec![device("gw", Some(Kind::Router), None)];
+        for n in 0..GRAPH_MAX_DEVICES + 50 {
+            devices.push(device(&format!("c{n:04}"), Some(Kind::Wired), Some("gw")));
+        }
+        let json = graph(&devices);
+        assert_eq!(json["nodes"].as_array().unwrap().len(), GRAPH_MAX_DEVICES);
     }
 }

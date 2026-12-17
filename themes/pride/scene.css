@@ -704,3 +704,8 @@ body.with-sidebar.is-folded { --pride-side: var(--rail-w); }
   75% { background-position: 0 0, 0 0, 0 0, 80px 0, 0 0; }
 }
 @keyframes pride-neon { 0%, 92%, 96%, 100% { opacity: 1; } 94% { opacity: 0.75; } }
+
+/* Settings parts stay framed cards in this look (#524 task 5): the lighter
+   heading-over-a-line style would leave the frame's art with no padding. */
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) { padding: var(--s5); }
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) > h2 { padding-block-end: 0; border-block-end: 0; }

@@ -24,6 +24,7 @@ fn shown(main: &str, cells: &[(&str, &str)], look: Look, total: bool) -> ShownLi
         when: None,
         sub: String::new(),
         picture: None,
+        link: None,
         code: None,
     }
 }
@@ -94,4 +95,26 @@ fn a_totals_own_column_is_a_header_and_a_line_without_cells_is_a_note() {
         html.contains("<tr class=\"widget-table-note\"><td colspan=\"4\">paused</td></tr>"),
         "{html}"
     );
+}
+
+#[test]
+fn the_month_face_is_a_table_of_weeks_with_events_in_their_days() {
+    use crate::web::month::month;
+    let now: i64 = 1_797_000_000;
+    let day = now - now.rem_euclid(86_400);
+    let events = [
+        (day + 3600, "alpha".to_string()),
+        (day + 7200, "beta".to_string()),
+        (day + 86_400 * 3, "gamma".to_string()),
+    ];
+    let grid = month(now, &jiff::tz::TimeZone::UTC, &events, true);
+    let html = view_markup(WidgetView::Month(Box::new(grid), Vec::new())).into_string();
+    assert!(html.contains("<table class=\"month-grid\">"), "{html}");
+    assert!(html.contains("<th scope=\"col\">Mon</th>"));
+    assert!(html.contains("month-day month-today month-busy"));
+    assert!(html.contains("<li>alpha</li>") && html.contains("<li>gamma</li>"));
+    // One preview file for the picture rig, when asked for.
+    if let Ok(path) = std::env::var("MONTH_PREVIEW") {
+        std::fs::write(path, html).expect("write the preview");
+    }
 }

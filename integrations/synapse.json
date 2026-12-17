@@ -2,7 +2,7 @@
   "format": 1,
   "key": "synapse",
   "name": "Matrix (Synapse)",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "needs_key": true,
   "sign_in": {
     "style": "bearer"
@@ -22,11 +22,43 @@
           "needed": true
         }
       ]
+    },
+    {
+      "path": "/_synapse/admin/v1/rooms?limit=1",
+      "lines": [
+        {
+          "main": [
+            "rooms"
+          ],
+          "detail": [
+            "rooms_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/_synapse/admin/v1/server_version",
+      "lines": [
+        {
+          "main": [
+            "server_version"
+          ],
+          "detail": [
+            "version_label"
+          ],
+          "look": "plain"
+        }
+      ]
     }
   ],
   "words": {
     "total": "{total|count|grouped}",
-    "total_label": "Accounts"
+    "total_label": "Accounts",
+    "rooms": "{total_rooms|count|grouped}",
+    "rooms_label": "Rooms",
+    "server_version": "{server_version}",
+    "version_label": "Synapse version"
   },
   "actions": [],
   "accounts": {

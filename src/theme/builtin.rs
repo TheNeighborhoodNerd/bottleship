@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use super::manifest::Manifest;
 
-const SOURCES: [&str; 13] = [
+const SOURCES: [&str; 14] = [
     include_str!("../../themes/standard/theme.json"),
     include_str!("../../themes/paper/theme.json"),
     include_str!("../../themes/harbour/theme.json"),
@@ -21,6 +21,7 @@ const SOURCES: [&str; 13] = [
     include_str!("../../themes/pride/theme.json"),
     include_str!("../../themes/disability-pride/theme.json"),
     include_str!("../../themes/autistic-pride/theme.json"),
+    include_str!("../../themes/starship/theme.json"),
 ];
 
 /// The eight plain colour themes folded into Plain (#470, 2026-12-04):
@@ -38,6 +39,17 @@ pub fn retired(key: &str) -> Option<(&'static str, &'static str)> {
         .iter()
         .find(|old| **old == key)
         .map(|old| (super::scene::PLAIN, *old))
+}
+/// Built-in themes kept but not offered for now. A site already on one
+/// keeps it, and still sees it on the Look page; nobody else finds it in
+/// the list. Starship waits for 0.0.5 (2026-12-14: its pictures don't
+/// fit the new frame yet).
+pub const HELD_BACK: [&str; 1] = ["starship"];
+
+/// Whether built-in theme `key` is on the Look page's list for a site whose
+/// current theme is `live`.
+pub fn listed(key: &str, live: &str) -> bool {
+    key == live || !HELD_BACK.contains(&key)
 }
 const HIGH_CONTRAST: &str = include_str!("../../themes/high-contrast/theme.json");
 
@@ -236,6 +248,7 @@ mod tests {
                 "pride",
                 "disability-pride",
                 "autistic-pride",
+                "starship",
             ]
         );
         assert_eq!(standard().key, "standard");
@@ -260,6 +273,16 @@ mod tests {
             let share = super::super::contrast::luminance(ground).unwrap();
             assert!(share <= brightest, "{ground} is {share:.3}");
         }
+    }
+
+    #[test]
+    fn a_held_back_theme_is_kept_and_listed_only_where_it_is_in_use() {
+        for key in HELD_BACK {
+            assert!(get(key).is_some() && is_reserved(key), "{key}");
+            assert!(!listed(key, STANDARD), "{key}");
+            assert!(listed(key, key), "{key}");
+        }
+        assert!(listed("paper", STANDARD) && listed(STANDARD, "starship"));
     }
 
     #[test]

@@ -488,6 +488,7 @@ mod tests {
                 expect: Some("ok".into()),
             }),
             timing: Default::default(),
+            exact: false,
         };
         let (up, ms) = crate::uptime::check(&target).await;
         assert!(up);

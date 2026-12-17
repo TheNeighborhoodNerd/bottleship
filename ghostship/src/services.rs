@@ -4,13 +4,46 @@
 //! ([`SERVICE_PORTS`]) on the devices in its own neighbour table inside that
 //! subnet: connect only, nothing sent. Never a range, never another port.
 //! The result is kept here and sent only when Bottleship asks.
+//!
+//! On port 22 alone it also reads what the server says first, still sending
+//! nothing: SSH servers open with an identification line (RFC 4253 4.2,
+//! like `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5`), which names the
+//! software and often the system. Only that line is kept
+//! ([`ghostship_proto::services::ssh_greeting`]), and it goes to Bottleship
+//! only after `GreetingsWanted`. Unlike Scanopy's SSH probe, a server that
+//! closes at once is not tried again, so a busy server is asked once a day.
+//!
+//! With the host's own `identify` word too (off unless the host adds it),
+//! each open app port in [`APP_QUESTIONS`] is asked one plain GET for a fixed
+//! path, and the answer is matched against that app's text here: only "this
+//! port answered as its app" goes to Bottleship (after `IdentifyWanted`),
+//! never the answer. Scanopy asks every web port many paths; this asks one
+//! question per known app port, once a day, over plain HTTP only.
+//!
+//! # Source
+//!
+//! Reading what an SSH server says first (its identification line) follows
+//! Scanopy's SSH probe.
+//! Scanopy: <https://github.com/scanopy/scanopy>, 0.20.5, read at commit
+//! `0b6e79d`; copyright (C) 2025 mayanayza (as its LICENSE.md names it); GNU
+//! Affero General Public License v3, AGPL-3.0-only (its `backend/Cargo.toml`
+//! says "AGPL-3.0-only OR LicenseRef-Scanopy-Commercial"; the commercial
+//! licence is a separate one we do not use). The licence text is
+//! `licenses/AGPL-3.0-scanopy.txt`; the credit is in THIRD-PARTY-NOTICES.md.
+//! Changes from Scanopy: only the identification line is kept, never a banner
+//! before it; one try, not Scanopy's retries (a server that closes at once is
+//! not tried again, so a busy server is asked once a day).
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ghostship_proto::Neighbour;
-use ghostship_proto::services::{Answered, MAX_CHECKED, SERVICE_PORTS, ServicesReport};
+use ghostship_proto::services::{
+    Answered, MAX_ANSWER, MAX_CHECKED, MAX_GREETING, SERVICE_PORTS, ServicesReport, answers_as_app,
+    app_request, ssh_greeting,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// First check this long after start, then once a day.
 const FIRST_SECONDS: u64 = 600;
@@ -21,6 +54,10 @@ const TRY_MILLIS: u64 = 1000;
 const AT_ONCE: usize = 20;
 const PER_SECOND: u64 = 20;
 const RUN_SECONDS: u64 = 600;
+/// How long to wait for an SSH server's first line once connected.
+const GREETING_MILLIS: u64 = 2000;
+/// How long an app port has to answer its one question.
+const ANSWER_MILLIS: u64 = 3000;
 
 /// The last run: when, and what answered.
 static LAST: Mutex<Option<(i64, Vec<Answered>)>> = Mutex::new(None);
@@ -60,9 +97,59 @@ pub fn targets(neighbours: &[Neighbour], subnets: &[(Ipv4Addr, u8)]) -> Vec<(Str
     out
 }
 
+/// The first line an SSH server sends, read until a line end, at most
+/// [`MAX_GREETING`] bytes, within [`GREETING_MILLIS`].
+async fn read_greeting(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut bytes = Vec::with_capacity(MAX_GREETING);
+    let reading = async {
+        let mut chunk = [0u8; MAX_GREETING];
+        while bytes.len() < MAX_GREETING && !bytes.contains(&b'\n') {
+            let room = MAX_GREETING - bytes.len();
+            match stream.read(&mut chunk[..room]).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => bytes.extend_from_slice(&chunk[..read]),
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(GREETING_MILLIS), reading).await;
+    ssh_greeting(&bytes)
+}
+
+/// Asks an open app port its one question ([`app_request`]) and reads at
+/// most [`MAX_ANSWER`] bytes within [`ANSWER_MILLIS`]: whether it answered as
+/// its app. Nothing of the answer is kept.
+async fn answers_as(stream: &mut tokio::net::TcpStream, ip: Ipv4Addr, port: u16) -> bool {
+    let Some(request) = app_request(&ip.to_string(), port) else {
+        return false;
+    };
+    let asking = async {
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut answer = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 4096];
+        while answer.len() < MAX_ANSWER {
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => answer.extend_from_slice(&chunk[..n.min(MAX_ANSWER - answer.len())]),
+            }
+            if answers_as_app(port, &answer) {
+                return Some(true);
+            }
+        }
+        Some(answers_as_app(port, &answer))
+    };
+    tokio::time::timeout(Duration::from_millis(ANSWER_MILLIS), asking)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
 /// One run: every listed port on every target, paced, within the limit.
-pub async fn run(targets: Vec<(String, Ipv4Addr)>) -> Vec<Answered> {
+/// `identify`: also ask open app ports their one question.
+pub async fn run(targets: Vec<(String, Ipv4Addr)>, identify: bool) -> Vec<Answered> {
     let found: Arc<Mutex<Vec<(usize, u16)>>> = Arc::default();
+    let greetings: Arc<Mutex<Vec<(usize, String)>>> = Arc::default();
+    let identified: Arc<Mutex<Vec<(usize, u16)>>> = Arc::default();
     let places = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
     let pause = Duration::from_millis(1000 / PER_SECOND);
     let work = async {
@@ -72,7 +159,12 @@ pub async fn run(targets: Vec<(String, Ipv4Addr)>) -> Vec<Answered> {
                 let Ok(place) = Arc::clone(&places).acquire_owned().await else {
                     return;
                 };
-                let (found, ip) = (Arc::clone(&found), *ip);
+                let (found, greetings, identified, ip) = (
+                    Arc::clone(&found),
+                    Arc::clone(&greetings),
+                    Arc::clone(&identified),
+                    *ip,
+                );
                 tries.spawn(async move {
                     let _place = place;
                     let tried = tokio::time::timeout(
@@ -80,10 +172,23 @@ pub async fn run(targets: Vec<(String, Ipv4Addr)>) -> Vec<Answered> {
                         tokio::net::TcpStream::connect((ip, port)),
                     )
                     .await;
-                    if matches!(tried, Ok(Ok(_)))
-                        && let Ok(mut found) = found.lock()
-                    {
+                    let Ok(Ok(mut stream)) = tried else {
+                        return;
+                    };
+                    if let Ok(mut found) = found.lock() {
                         found.push((index, port));
+                    }
+                    if port == 22
+                        && let Some(line) = read_greeting(&mut stream).await
+                        && let Ok(mut greetings) = greetings.lock()
+                    {
+                        greetings.push((index, line));
+                    }
+                    if identify
+                        && answers_as(&mut stream, ip, port).await
+                        && let Ok(mut identified) = identified.lock()
+                    {
+                        identified.push((index, port));
                     }
                 });
                 tokio::time::sleep(pause).await;
@@ -93,6 +198,8 @@ pub async fn run(targets: Vec<(String, Ipv4Addr)>) -> Vec<Answered> {
     };
     let _ = tokio::time::timeout(Duration::from_secs(RUN_SECONDS), work).await;
     let found = found.lock().map(|f| f.clone()).unwrap_or_default();
+    let greetings = greetings.lock().map(|g| g.clone()).unwrap_or_default();
+    let identified = identified.lock().map(|i| i.clone()).unwrap_or_default();
     targets
         .iter()
         .enumerate()
@@ -104,10 +211,23 @@ pub async fn run(targets: Vec<(String, Ipv4Addr)>) -> Vec<Answered> {
                 .collect();
             ports.sort_unstable();
             ports.dedup();
+            let ssh = greetings
+                .iter()
+                .find(|(at, _)| *at == index)
+                .map(|(_, line)| line.clone());
+            let mut apps: Vec<u16> = identified
+                .iter()
+                .filter(|(at, port)| *at == index && ports.contains(port))
+                .map(|(_, port)| *port)
+                .collect();
+            apps.sort_unstable();
+            apps.dedup();
             (!ports.is_empty()).then(|| Answered {
                 mac: mac.clone(),
                 ip: ip.to_string(),
                 ports,
+                ssh,
+                identified: apps,
             })
         })
         .collect()
@@ -130,17 +250,44 @@ pub async fn keep_checking(settings: crate::config::Settings) {
             continue;
         }
         let neighbours = crate::neighbours::read(&settings.proc_dir);
-        let found = run(targets(&neighbours, &settings.subnets)).await;
+        let found = run(
+            targets(&neighbours, &settings.subnets),
+            settings.allows("identify"),
+        )
+        .await;
         if let Ok(mut last) = LAST.lock() {
             *last = Some((crate::link::now(), found));
         }
     }
 }
 
-/// The answer to an ask: the last run, if any.
-pub fn report(id: u64, now: i64) -> ServicesReport {
+/// Drops the SSH lines unless Bottleship reads them.
+fn keep_greetings(found: &mut [Answered], wanted: bool) {
+    if !wanted {
+        for answered in found {
+            answered.ssh = None;
+        }
+    }
+}
+
+/// Drops which ports answered as their app unless Bottleship reads them and
+/// the host still allows `identify`.
+fn keep_identified(found: &mut [Answered], wanted: bool) {
+    if !wanted {
+        for answered in found {
+            answered.identified.clear();
+        }
+    }
+}
+
+/// The answer to an ask: the last run, if any. SSH lines only when
+/// Bottleship said it reads them; identified app ports only when it said so
+/// and the host allows `identify`.
+pub fn report(id: u64, now: i64, greetings_wanted: bool, identify_wanted: bool) -> ServicesReport {
     let last = LAST.lock().ok().and_then(|last| last.clone());
-    let (checked_at, found) = last.unwrap_or_default();
+    let (checked_at, mut found) = last.unwrap_or_default();
+    keep_greetings(&mut found, greetings_wanted);
+    keep_identified(&mut found, identify_wanted);
     ServicesReport {
         id,
         at: now,
@@ -158,8 +305,7 @@ mod tests {
         Neighbour {
             mac: mac.into(),
             ip: ip.into(),
-            ptr: None,
-            mdns: None,
+            ..Neighbour::default()
         }
     }
 
@@ -210,7 +356,11 @@ mod tests {
                 }
             })
         });
-        let found = run(vec![("02:00:00:00:00:01".into(), Ipv4Addr::LOCALHOST)]).await;
+        let found = run(
+            vec![("02:00:00:00:00:01".into(), Ipv4Addr::LOCALHOST)],
+            false,
+        )
+        .await;
         if let Some(accepting) = accepting {
             accepting.abort();
         }
@@ -224,10 +374,98 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_ssh_line_is_read_and_kept_only_when_wanted() {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = tokio::spawn(async move {
+            for said in [
+                b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5\r\n".as_slice(),
+                b"Welcome\r\n",
+                b"",
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                // In two pieces, as a slow server would.
+                let (first, rest) = said.split_at(said.len() / 2);
+                stream.write_all(first).await.unwrap();
+                stream.write_all(rest).await.unwrap();
+            }
+        });
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            lines.push(read_greeting(&mut stream).await);
+        }
+        serving.await.unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                Some("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5".to_string()),
+                None,
+                None
+            ]
+        );
+        let mut found = vec![Answered {
+            mac: "02:00:00:00:00:01".into(),
+            ip: "10.0.0.2".into(),
+            ports: vec![22],
+            ssh: lines[0].clone(),
+            identified: Vec::new(),
+        }];
+        keep_greetings(&mut found, true);
+        assert!(found[0].ssh.is_some());
+        keep_greetings(&mut found, false);
+        assert_eq!(found[0].ssh, None);
+    }
+
+    #[tokio::test]
+    async fn an_app_port_is_asked_once_and_only_its_app_matches() {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in [
+                b"HTTP/1.1 200 OK\r\n\r\n{\"ProductName\":\"Jellyfin Server\"}".as_slice(),
+                b"HTTP/1.1 200 OK\r\n\r\n<title>Something else</title>",
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = vec![0u8; 512];
+                let n = stream.read(&mut request).await.unwrap();
+                asked.push(String::from_utf8_lossy(&request[..n]).into_owned());
+                stream.write_all(answer).await.unwrap();
+            }
+            asked
+        });
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            // The question is chosen by the app port (8096: Jellyfin).
+            answers.push(answers_as(&mut stream, Ipv4Addr::LOCALHOST, 8096).await);
+        }
+        let asked = serving.await.unwrap();
+        assert_eq!(answers, vec![true, false]);
+        assert!(asked[0].starts_with("GET /System/Info/Public HTTP/1.1\r\n"));
+        let mut found = vec![Answered {
+            mac: "02:00:00:00:00:01".into(),
+            ip: "10.0.0.2".into(),
+            ports: vec![8096],
+            ssh: None,
+            identified: vec![8096],
+        }];
+        keep_identified(&mut found, true);
+        assert_eq!(found[0].identified, vec![8096]);
+        keep_identified(&mut found, false);
+        assert!(found[0].identified.is_empty());
+    }
+
     #[test]
     fn nothing_is_answered_before_a_run() {
         // `run` alone never fills the answer; only the daily task does.
-        let report = report(7, 100);
+        let report = report(7, 100, true, true);
         assert_eq!((report.id, report.checked_at), (7, 0));
         assert!(report.found.is_empty());
     }
@@ -236,6 +474,8 @@ mod tests {
     fn not_allowed_without_the_word_a_subnet_or_a_pairing() {
         let data = tempfile::tempdir().unwrap();
         let mut settings = crate::config::Settings {
+            stack_bind_roots: Vec::new(),
+            stacks_host: Vec::new(),
             bottleship: String::new(),
             allowed: vec!["devices".into(), "services".into()],
             data: data.path().to_path_buf(),
@@ -250,10 +490,15 @@ mod tests {
             ssh_file: None,
             drives_file: None,
             updates_file: None,
+            autoupdate_file: None,
+            registry_auth: Vec::new(),
+            registry_hosts: Vec::new(),
             heartbeat: None,
             suricata_eve: None,
             units: Vec::new(),
             checks: Vec::new(),
+            stacks: Vec::new(),
+            compose_stacks: None,
         };
         // Not paired.
         assert!(!allowed_now(&settings));

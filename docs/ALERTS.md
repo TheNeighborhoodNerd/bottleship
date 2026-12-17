@@ -12,10 +12,33 @@ Paste an address the way you'd give it to Apprise:
 | ntfy | `ntfys://ntfy.sh/your-topic`, or with a token `ntfys://tk_…@ntfy.example.com/topic` (`ntfy://` for plain http at home) |
 | Gotify | `gotifys://gotify.example.com/APP-TOKEN` (`gotify://` at home) |
 | Discord | the channel's webhook address, `https://discord.com/api/webhooks/…`, or `discord://id/token` |
+| Matrix | `matrixs://ACCESS-TOKEN@matrix.example.org/!roomid:example.org` (`matrix://` for plain http at home). See below. |
 | Email | `mailto:you@example.com` (needs email set up, Settings → Email) |
+| Slack | the incoming webhook's address, `https://hooks.slack.com/services/A/B/C`, or `slack://A/B/C` |
+| Any webhook | `jsons://example.com/path`, with a bearer token `jsons://TOKEN@example.com/path` (`json://` for plain http, only to a home address). Bottleship posts `{"title", "message", "source": "bottleship"}`. |
 
 Bottleship sends them itself; nothing else is installed. Tokens are kept locked and never shown
 again. Each place shows when it was last sent to, and any problem.
+
+### Alerts in a Matrix room
+
+Make a bot account on your Matrix server (Synapse or Tuwunel), join it to the room, and take
+its access token. In Element the room's id is under **Room settings → Advanced** (it starts with
+`!`); an alias such as `#room:example.org` is not accepted because it can be moved to another
+room later. Then paste `matrixs://TOKEN@your.server/!roomid:example.org`.
+
+- **Send a test** works before you rely on it. The alert arrives as plain text. It mentions no
+  one, whatever its words say (`@room` included).
+- **Encrypted rooms are refused**, with that reason on the page. Bottleship can't encrypt messages
+  yet, so they would arrive unprotected. It looks again before every send, because a room can be
+  encrypted later.
+- If the bot isn't in the room, or the token is wrong, or the server says to slow down, the page
+  says so in those words. A send that is tried again keeps one transaction number, so the room
+  never shows the same alert twice.
+- Plain `matrix://` is only accepted for a server on your home network. Never put the token in a
+  message; it is kept locked like the others and never shown again.
+- Ghostship's own watching of Bottleship (when Bottleship itself is down) can't use a Matrix
+  room; give it one of the other places as well.
 
 ## What is alerted
 
@@ -48,3 +71,28 @@ long attack doesn't flood your phone. Machine warnings, number rules and app ale
 going down or coming back) are told once each time they happen instead, because they already
 wait before telling; app alerts are limited per check (see above). Each place gets at most 20
 of these an hour (30 for sign-in and Co-Admin alerts), then one note that more are held back.
+
+## Container alerts (rules you write)
+
+**Containers → Alerts** (admins only) holds rules about containers, as in Dozzle. Each one is
+checked on the machine by Ghostship, so only matches cross the network. Three kinds:
+
+- **Log lines**: a line contains some words, or matches a regular expression; optionally only
+  errors, or only stderr. A stack trace counts as one entry with its line.
+- **Processor or memory**: above a percent for most (80 %) of a window of 15 s to 5 min,
+  sampled every 5 seconds. Processor can pass 100 % (each core is 100).
+- **Stops**: stopped, out of memory, restarted, unhealthy, or updated. Exit codes are named by
+  signal (137 is SIGKILL).
+
+A rule watches containers by name, image, label, stack or host, or every container. A wait
+(0 s to 6 h) holds the alert back until the trouble has lasted that long. Each rule sends at most
+10 alerts an hour; the page says when a rule's hour is used up. Log words that look like secrets
+are hidden.
+
+Container alerts go to every place with **Container alert** ticked. "Try it on the last 2 hours"
+shows what a log rule would have caught (up to 10 containers, the newest 500 lines of each).
+
+Ghostship never reads the logs of a container labelled `ghostship.deny=logs`, nor of
+Bottleship's, Ghostship's or Caddy's own containers unless they are labelled
+`ghostship.allow=logs`.
+

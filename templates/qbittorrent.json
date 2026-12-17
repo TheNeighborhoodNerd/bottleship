@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "key": "qbittorrent",
+  "name": "qBittorrent",
+  "description": "Download app with a web page.",
+  "category": "downloads",
+  "integration": "qbittorrent",
+  "note": "Its first password is written in the container's logs: open the stack's logs once, sign in and change it.",
+  "fields": [
+    {
+      "key": "downloads",
+      "label": "Downloads folder",
+      "kind": "folder",
+      "default": "/srv/media/downloads",
+      "required": true
+    },
+    {
+      "key": "port",
+      "label": "Web page port",
+      "kind": "port",
+      "default": "8080",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "torrent_port",
+      "label": "Port for other downloaders",
+      "kind": "port",
+      "default": "6881",
+      "required": true,
+      "help": "Open it on your router for faster downloads (optional)."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "qbittorrent.container": "[Unit]\nDescription=qBittorrent\n\n[Container]\nImage=lscr.io/linuxserver/qbittorrent:latest\nContainerName={{stack}}\nPublishPort={{port}}:8080\nPublishPort={{torrent_port}}:6881\nPublishPort={{torrent_port}}:6881/udp\nEnvironment=PUID={{puid}}\nEnvironment=PGID={{pgid}}\nEnvironment=TZ={{timezone}}\nEnvironment=WEBUI_PORT=8080\nVolume=qbittorrent-config.volume:/config\nVolume={{downloads}}:/downloads{{label_shared}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "qbittorrent-config.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  qbittorrent:\n    image: lscr.io/linuxserver/qbittorrent:latest\n    restart: unless-stopped\n    environment:\n      PUID: {{puid}}\n      PGID: {{pgid}}\n      TZ: {{timezone}}\n      WEBUI_PORT: \"8080\"\n    ports:\n      - target: 8080\n        published: {{port}}\n      - target: 6881\n        published: {{torrent_port}}\n      - target: 6881\n        published: {{torrent_port}}\n        protocol: udp\n    volumes:\n      - type: volume\n        source: config\n        target: /config\n      - type: bind\n        source: {{downloads}}\n        target: /downloads\nvolumes:\n  config: {}\n"
+}

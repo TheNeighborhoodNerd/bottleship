@@ -9,7 +9,7 @@ use maud::{Markup, html};
 use crate::dashboards::{Imported, TileRefused};
 use crate::web::pages::admin_dashboards::tile_problems;
 use crate::web::pages::admin_homepage::{NotAdded, Sorted, skipped_text};
-use crate::web::pages::common::{ADMIN_DASHBOARD, ADMIN_HOMEPAGE_IMPORT, with_status};
+use crate::web::pages::common::{ADMIN_DASHBOARD, ADMIN_IMPORT, ADMIN_SIDEBAR, with_status};
 use crate::web::pages::dashboards::dashboard_url;
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Ui, notice, notice_with, page, screen_reader_context};
@@ -70,11 +70,44 @@ pub(super) fn result(ui: &Ui, made: &Imported, sorted: &Sorted<'_>) -> Response 
                 (screen_reader_context(ui, Text::ForName, name))
             } }
         }
-        @if !sorted.not_added.is_empty() {
+        (left_over(ui, sorted))
+    };
+    page(ui, Text::ImportDoneTitle, false, main)
+}
+
+/// What an import into the menu did (#481).
+pub(super) fn menu_result(ui: &Ui, added: usize, sorted: &Sorted<'_>) -> Response {
+    let menu = ui.t(Text::ImportMenuName);
+    let main = html! {
+        h1 { (ui.t(Text::ImportDoneTitle)) }
+        @if added > 0 {
+            (notice_with(ui, NoticeKind::Done, Text::ImportAdded { count: added }, &menu))
+            p { a href=(ADMIN_SIDEBAR) { (ui.t(Text::ImportArrangeMenuLink)) } }
+        } @else {
+            (notice(ui, NoticeKind::Important, Text::ImportNothingAdded))
+        }
+        (left_over(ui, sorted))
+    };
+    page(ui, Text::ImportDoneTitle, false, main)
+}
+
+/// The menu had no room for the apps: nothing was added.
+pub(super) fn menu_full(ui: &Ui) -> Response {
+    nothing_saved(ui, Text::ImportMenuFull)
+}
+
+/// What wasn't added and why, headings refused, and names not checked yet;
+/// then the way back to the Import page.
+fn left_over(ui: &Ui, sorted: &Sorted<'_>) -> Markup {
+    html! {
+        @if !sorted.not_added.is_empty() || !sorted.not_menu.is_empty() {
             h2 { (ui.t(Text::ImportNotAddedHeading)) }
             ul {
                 @for (name, why) in &sorted.not_added {
                     (line(ui, name, reason(ui, why)))
+                }
+                @for name in &sorted.not_menu {
+                    (line(ui, name, html! { (ui.t(Text::ImportNotForMenu)) }))
                 }
             }
         }
@@ -96,20 +129,19 @@ pub(super) fn result(ui: &Ui, made: &Imported, sorted: &Sorted<'_>) -> Response 
                 }
             }
         }
-        p { a href=(ADMIN_HOMEPAGE_IMPORT) { (ui.t(Text::HomepageImportTitle)) } }
-    };
-    page(ui, Text::ImportDoneTitle, false, main)
+        p { a href=(ADMIN_IMPORT) { (ui.t(Text::ImportPageTitle)) } }
+    }
 }
 
 /// A page saying nothing was saved, with the way back to the upload form.
 /// Its browser-tab title says there is a problem.
 fn nothing_saved(ui: &Ui, why: Text) -> Response {
     let main = html! {
-        h1 { (ui.t(Text::HomepageImportTitle)) }
+        h1 { (ui.t(Text::ImportPageTitle)) }
         (notice(ui, NoticeKind::Important, why))
-        p { a href=(ADMIN_HOMEPAGE_IMPORT) { (ui.t(Text::HomepageImportTitle)) } }
+        p { a href=(ADMIN_IMPORT) { (ui.t(Text::ImportPageTitle)) } }
     };
-    page(ui, Text::HomepageImportTitle, true, main)
+    page(ui, Text::ImportPageTitle, true, main)
 }
 
 /// The chosen dashboard was deleted after the list was shown.

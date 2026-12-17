@@ -8,18 +8,20 @@ use crate::announcements::{
     Announcement, Audience, Kind, MAX_AT_ONCE, MAX_DAYS_AHEAD, MAX_MESSAGE_CHARS, NewAnnouncement,
     Refused, Stage,
 };
-use crate::auth::{AdminSession, Event, GroupInfo};
+use crate::auth::{AdminSession, AuthError, Event, GroupInfo, TwoStepAdminSession};
+use crate::mastodon::Trouble;
 use crate::web::clock::{Moment, parse_local};
 use crate::web::form::FormAnswers;
 use crate::web::pages::admin_users::{group_boxes, ticked_groups};
 use crate::web::pages::common::{
-    ADMIN_ANNOUNCEMENTS, ADMIN_ANNOUNCEMENTS_DELETE, ADMIN_ANNOUNCEMENTS_END, answer,
-    button_with_value, problem_for, redirect, server_error,
+    ADMIN_ANNOUNCEMENTS, ADMIN_ANNOUNCEMENTS_DELETE, ADMIN_ANNOUNCEMENTS_END,
+    ADMIN_ANNOUNCEMENTS_MASTODON, answer, button_with_value, problem_for, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    Choice, InputKind, NoticeKind, Problem, TextField, Ui, checkboxes, choices, comma_list,
-    field_problem, labelled_value, notice, page, problem_list, spaced, submit_button, text_field,
+    CheckboxField, Choice, InputKind, NoticeKind, Problem, TextField, Ui, checkbox_field,
+    checkboxes, choices, comma_list, field_problem, hidden_field, labelled_value, notice, page,
+    problem_list, spaced, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -32,6 +34,8 @@ struct Form {
     start: String,
     end: String,
     groups_ticked: Vec<crate::auth::GroupId>,
+    /// "Also post to Mastodon": never kept for the next time.
+    mastodon: bool,
 }
 
 impl Form {
@@ -43,14 +47,26 @@ impl Form {
             start: answer(answers, "start").to_string(),
             end: answer(answers, "end").to_string(),
             groups_ticked: ticked_groups(answers),
+            mastodon: answer(answers, "mastodon") == "1",
         }
     }
 }
 
 /// `GET /admin/announcements`.
 pub async fn show(who: AdminSession, context: Context) -> Response {
-    let message = match context.query.get("notice") {
+    let notice = context.query.get("notice");
+    // What went wrong with Mastodon is one of a few fixed words, never text
+    // taken from the address.
+    let trouble = notice
+        .and_then(|notice| notice.strip_prefix("post_"))
+        .and_then(Trouble::from_code);
+    let message = match notice {
         Some("made") => Some(Text::AnnouncementMadeNotice),
+        Some("posted") => Some(Text::AnnouncementMadeAndPostedNotice),
+        Some("mastodon_saved") => Some(Text::MastodonSavedNotice),
+        Some("mastodon_removed") => Some(Text::MastodonRemovedNotice),
+        Some("owner_only") => Some(Text::OwnerOnlyNotice),
+        Some(_) if trouble.is_some() => trouble.map(trouble_text),
         Some("ended") => Some(Text::AnnouncementEndedNotice),
         Some("deleted") => Some(Text::AnnouncementDeletedNotice),
         _ => None,
@@ -72,6 +88,13 @@ async fn render(
         (Err(error), _) | (_, Err(error)) => return server_error(error),
         (Ok(all), Ok(groups)) => (all, groups),
     };
+    let mastodon_at = context
+        .state
+        .db
+        .read(crate::mastodon::shown)
+        .await
+        .ok()
+        .flatten();
     let ui = Ui::current();
     let main = html! {
         (problem_list(&ui, problems))
@@ -91,8 +114,9 @@ async fn render(
             }
         }))
         (crate::web::ui::section(&ui, "announcement-new", Text::AnnouncementNewHeading, None, html! {
-            (new_form(&ui, form, &groups, problems))
+            (new_form(&ui, form, &groups, problems, mastodon_at.is_some()))
         }))
+        (crate::web::ui::section(&ui, "mastodon", Text::MastodonHeading, None, mastodon_section(&ui, mastodon_at.as_deref(), problems)))
     };
     page(&ui, Text::AnnouncementsTitle, !problems.is_empty(), main)
 }
@@ -146,7 +170,55 @@ fn announcement_row(ui: &Ui, announcement: &Announcement, groups: &[GroupInfo]) 
     }
 }
 
-fn new_form(ui: &Ui, form: &Form, groups: &[GroupInfo], problems: &[Problem]) -> Markup {
+fn trouble_text(trouble: Trouble) -> Text {
+    match trouble {
+        Trouble::Key => Text::AnnouncementPostKey,
+        Trouble::SlowDown => Text::AnnouncementPostSlow,
+        Trouble::TooLong => Text::AnnouncementPostLong,
+        Trouble::Unreachable => Text::AnnouncementPostDown,
+        Trouble::Other => Text::AnnouncementPostOther,
+    }
+}
+
+fn mastodon_section(ui: &Ui, saved: Option<&str>, problems: &[Problem]) -> Markup {
+    html! {
+        p { (ui.t(Text::MastodonIntro)) }
+        @if let Some(address) = saved {
+            (labelled_value(ui, Text::MastodonSetUp, address))
+            (button_with_value(ui, ADMIN_ANNOUNCEMENTS_MASTODON, "do", "remove", Text::MastodonRemoveButton, None))
+        }
+        form method="post" action=(ADMIN_ANNOUNCEMENTS_MASTODON) novalidate {
+            (hidden_field("do", "save"))
+            (text_field(ui, &TextField {
+                name: "address",
+                label: Text::MastodonAddressLabel,
+                hint: Some(Text::MastodonAddressHint),
+                value: saved.unwrap_or(""),
+                problem: problem_for(problems, "address"),
+                autocomplete: "off",
+                input: InputKind::Text,
+            }))
+            (text_field(ui, &TextField {
+                name: "token",
+                label: Text::MastodonKeyLabel,
+                hint: Some(Text::MastodonKeyHint),
+                value: "",
+                problem: problem_for(problems, "token"),
+                autocomplete: "off",
+                input: if saved.is_some() { InputKind::SavedPassword } else { InputKind::Password },
+            }))
+            (submit_button(ui, Text::MastodonSaveButton))
+        }
+    }
+}
+
+fn new_form(
+    ui: &Ui,
+    form: &Form,
+    groups: &[GroupInfo],
+    problems: &[Problem],
+    mastodon_set_up: bool,
+) -> Markup {
     let kind = if form.kind == "warning" {
         "warning"
     } else {
@@ -212,6 +284,17 @@ fn new_form(ui: &Ui, form: &Form, groups: &[GroupInfo], problems: &[Problem]) ->
                 autocomplete: "off",
                 input: InputKind::DateTime,
             }))
+            @if mastodon_set_up {
+                @if let Some(problem) = problem_for(problems, "mastodon") {
+                    (field_problem(ui, Some("mastodon-problem"), problem))
+                }
+                (checkbox_field(ui, &CheckboxField {
+                    name: "mastodon",
+                    label: Text::AnnouncementMastodonTick,
+                    hint: Some(Text::AnnouncementMastodonHint),
+                    checked: form.mastodon,
+                }))
+            }
             (submit_button(ui, Text::AnnouncementPostButton))
         }
     }
@@ -267,6 +350,13 @@ pub async fn add(who: AdminSession, posted: Posted) -> Response {
         starts_at: start,
         ends_at: end,
     };
+    // A post on Mastodon is public: never for a notice only some can see.
+    if form.mastodon && !matches!(new.audience, Audience::Everyone) {
+        problems.push(Problem {
+            field: "mastodon",
+            text: Text::AnnouncementMastodonNotPublic,
+        });
+    }
     // A date that couldn't be read is already a problem; it isn't also
     // reported as missing.
     let bad_end = problems.iter().any(|problem| problem.field == "end");
@@ -280,7 +370,11 @@ pub async fn add(who: AdminSession, posted: Posted) -> Response {
     if problems.is_empty() {
         match context.announcements().add(&who, new, at).await {
             Err(error) => return server_error(error),
-            Ok(Ok((_, message))) => {
+            Ok(Ok((number, message))) => {
+                let mut notice = "made".to_string();
+                if form.mastodon {
+                    notice = post_on_mastodon(&who, &context, number, &message, at).await;
+                }
                 if let Err(error) = context
                     .state
                     .auth
@@ -295,7 +389,10 @@ pub async fn add(who: AdminSession, posted: Posted) -> Response {
                 {
                     crate::mail::log_not_logged(&error);
                 }
-                return redirect("/admin/announcements?notice=made");
+                return redirect(&crate::mastodon::words::with_notice(
+                    ADMIN_ANNOUNCEMENTS,
+                    &notice,
+                ));
             }
             Ok(Err(refused)) => {
                 problems.extend(
@@ -394,4 +491,114 @@ pub async fn delete(who: AdminSession, posted: Posted) -> Response {
             redirect("/admin/announcements?notice=deleted")
         }
     }
+}
+
+/// Posts the notice on Mastodon (the box was ticked) and logs how it went.
+/// The notice is up whatever happens. Gives the page's `notice` word.
+async fn post_on_mastodon(
+    who: &AdminSession,
+    context: &Context,
+    number: i64,
+    message: &str,
+    at: i64,
+) -> String {
+    let sealer = context.state.auth.git_sealer();
+    let poster = context
+        .state
+        .db
+        .read(move |db| crate::mastodon::opened(db, &sealer))
+        .await
+        .ok()
+        .flatten();
+    let result = match poster {
+        None => Err(Trouble::Key),
+        Some(poster) => crate::mastodon::post(&poster, message, &number.to_string()).await,
+    };
+    let (event, after, notice) = match result {
+        Ok(_) => (
+            Event::MastodonPosted,
+            message.to_string(),
+            "posted".to_string(),
+        ),
+        Err(trouble) => (
+            Event::MastodonPostFailed,
+            crate::mastodon::words::code_and_message(trouble.code(), message),
+            format!("post_{}", trouble.code()),
+        ),
+    };
+    if let Err(error) = context
+        .state
+        .auth
+        .log_admin_change(who, event, Some(after), context.from, at)
+        .await
+    {
+        crate::mail::log_not_logged(&error);
+    }
+    notice
+}
+
+/// `POST /admin/announcements/mastodon`: save or forget the server and key.
+/// The Admin only, with two-step, like the Forgejo connection: the key posts
+/// as the Admin's account (security review, 2026-12-14).
+pub async fn mastodon(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    if !crate::web::pages::common::is_owner(&context, who.account_id()).await {
+        return crate::web::pages::common::owner_only(ADMIN_ANNOUNCEMENTS);
+    }
+    let who = who.as_admin();
+    let at = now();
+    let what = if answer(&answers, "do") == "remove" {
+        if let Err(error) = context
+            .state
+            .db
+            .call(|db| crate::mastodon::remove(db))
+            .await
+        {
+            return server_error(AuthError::Db(error));
+        }
+        ("mastodon_removed", "removed".to_string())
+    } else {
+        let mut problems = Vec::new();
+        let base = crate::mastodon::clean_address(answer(&answers, "address"));
+        if base.is_none() {
+            problems.push(Problem {
+                field: "address",
+                text: Text::MastodonAddressProblem,
+            });
+        }
+        let token = answer(&answers, "token").trim().to_string();
+        if token.is_empty() {
+            problems.push(Problem {
+                field: "token",
+                text: Text::MastodonKeyMissing,
+            });
+        }
+        let Some(base) = base.filter(|_| problems.is_empty()) else {
+            return render(&who, &context, &Form::default(), None, &problems).await;
+        };
+        let (sealer, shown) = (context.state.auth.git_sealer(), base.clone());
+        match context
+            .state
+            .db
+            .call(move |db| crate::mastodon::save(db, &sealer, &shown, &token, at))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return server_error(AuthError::Random),
+            Err(error) => return server_error(AuthError::Db(error)),
+        }
+        ("mastodon_saved", crate::mastodon::words::set_to(&base))
+    };
+    if let Err(error) = context
+        .state
+        .auth
+        .log_admin_change(&who, Event::MastodonChanged, Some(what.1), context.from, at)
+        .await
+    {
+        crate::mail::log_not_logged(&error);
+    }
+    redirect(&crate::mastodon::words::with_notice(
+        ADMIN_ANNOUNCEMENTS,
+        what.0,
+    ))
 }

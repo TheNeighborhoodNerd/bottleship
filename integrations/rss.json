@@ -18,6 +18,9 @@
           "main": [
             "title"
           ],
+          "detail": [
+            "summary"
+          ],
           "moment": "published",
           "look": "past"
         }
@@ -27,7 +30,8 @@
     }
   ],
   "words": {
-    "title": "{title}"
+    "title": "{title}",
+    "summary": "{summary|string}"
   },
   "actions": []
 }

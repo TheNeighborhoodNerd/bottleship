@@ -101,7 +101,7 @@ impl GroupName {
             GroupName::Kind(None) => "kind:".to_string(),
             // Hex, so a place's commas and spaces can't break a link.
             GroupName::Place(Some(place)) => {
-                let hex: String = place.bytes().map(|byte| format!("{byte:02x}")).collect();
+                let hex = crate::auth::hex(place.as_bytes());
                 ["place:", &hex].concat()
             }
             GroupName::Place(None) => "place:".to_string(),
@@ -390,6 +390,7 @@ mod tests {
             signal: None,
             maker: None,
             maker_by: None,
+            announced: Vec::new(),
             sources: Vec::new(),
             now: Default::default(),
         }

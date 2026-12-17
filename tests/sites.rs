@@ -183,6 +183,7 @@ impl Server {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -256,7 +257,37 @@ impl Server {
             .await
     }
 
+    /// As if a passkey had just confirmed it's them, for one high-risk change
+    /// (#514; tests/high_risk.rs tests the asking).
+    async fn proves_it(&self) {
+        self.db
+            .call(|db| {
+                db.execute(
+                    // Not a browser that signed in long ago.
+                    "UPDATE sessions SET passkey_proof_at = CAST(strftime('%s', 'now') AS INTEGER)
+                      WHERE created_at > CAST(strftime('%s', 'now') AS INTEGER) - 600",
+                    [],
+                )
+            })
+            .await
+            .unwrap();
+    }
+
     async fn post(&self, browser: &mut Browser, path: &str, form: &str) -> Answer {
+        let high_risk = [
+            "/admin/tokens",
+            "/admin/backups/download",
+            "/admin/caddy/online",
+            "/admin/caddy/new-key",
+            "/admin/plugins/install",
+            "/admin/plugins/on",
+            "/admin/plugins/unsigned",
+            "/admin/users/email",
+            "/admin/users/password",
+        ];
+        if high_risk.contains(&path) || form.contains("rank=co_admin") {
+            self.proves_it().await;
+        }
         self.send(
             browser,
             Method::POST,
@@ -2653,7 +2684,7 @@ async fn app_widgets_show_an_apps_news_and_never_its_key() {
 
     // A wrong key: the admin is told why; visitors keep the last news.
     // Both tiles share Sonarr's app connection (step 29), so its key is
-    // changed on the App connections page.
+    // changed on the Apps page.
     let saved = server
         .post(
             &mut admin,
@@ -3269,7 +3300,7 @@ async fn a_server_health_tile_shows_a_machine_only_to_whom_the_admin_allows() {
     )
     .await;
     assert!(
-        refused.body.contains("Choose a machine for this tile"),
+        refused.body.contains("Choose a host for this tile"),
         "{}",
         refused.body
     );
@@ -3491,7 +3522,7 @@ async fn a_server_health_tile_shows_a_machine_only_to_whom_the_admin_allows() {
         .await;
     // A wide tile shows full disks and heat, never which containers are in
     // trouble nor the watchdog's findings. An admins-only tile shows
-    // containers in trouble; the watchdog stays on the Machines page.
+    // containers in trouble; the watchdog stays on the Hosts page.
     let page = server
         .get(&mut robin, BOTTLESHIP, &format!("/dashboard?id={family}"))
         .await;
@@ -3571,7 +3602,7 @@ async fn a_server_health_tile_shows_a_machine_only_to_whom_the_admin_allows() {
     let page = server
         .get(&mut robin, BOTTLESHIP, &format!("/dashboard?id={family}"))
         .await;
-    assert!(page.body.contains("This machine is no longer here."));
+    assert!(page.body.contains("This host is no longer here."));
     assert!(!page.body.contains("91 %"));
     let refused = server
         .post(
@@ -3581,7 +3612,7 @@ async fn a_server_health_tile_shows_a_machine_only_to_whom_the_admin_allows() {
         )
         .await;
     assert!(
-        refused.body.contains("Choose a machine for this tile"),
+        refused.body.contains("Choose a host for this tile"),
         "{}",
         refused.body
     );
@@ -3703,10 +3734,8 @@ fn board_state(page: &str) -> serde_json::Value {
     serde_json::from_str(&raw).expect("state is JSON")
 }
 
-/// 2026-11-26: boards should "look and act identical" to Homarr's. In
-/// edit mode the board stays as it is: the view mode's buttons and "Make
-/// this my home" go, one pencil saves and stops editing, the how-to sits
-/// behind "?", and a saved board comes back with a toast instead of a line
+/// The new editor (2026-12-11). In edit mode the view's buttons and "Make
+/// this my home" go, one button saves and stops editing, and a saved board comes back with a toast instead of a line
 /// above the board. The save is posted for real to the save endpoint, and
 /// only an admin gets edit mode: a member and a signed-out visitor get the
 /// plain board, and edit mode keeps the forms for people without JavaScript.
@@ -3725,7 +3754,7 @@ async fn edit_mode_shows_its_tools_to_admins_only_and_a_save_comes_back_with_a_t
     let view = server
         .get(&mut admin, BOTTLESHIP, &format!("/dashboard?id={family}"))
         .await;
-    assert!(view.body.contains("edit=1"), "the pencil opens edit mode");
+    assert!(view.body.contains("edit=1"), "a button opens edit mode");
     assert!(!view.body.contains("data-board-save"), "{}", view.body);
     assert!(!view.body.contains("data-toast"), "{}", view.body);
 
@@ -3739,8 +3768,7 @@ async fn edit_mode_shows_its_tools_to_admins_only_and_a_save_comes_back_with_a_t
     let body = &edit.body;
     assert!(body.contains("data-board-controls"), "{body}");
     assert!(body.contains("data-board-save"), "{body}");
-    assert!(body.contains("Save and stop editing"), "{body}");
-    assert!(body.contains("board-edit-help-menu"), "{body}");
+    assert!(body.contains("Save board"), "{body}");
     assert!(!body.contains("role=\"toolbar\""), "{body}");
     assert!(!body.contains("Make this my home"), "{body}");
     assert!(
@@ -3829,12 +3857,12 @@ async fn edit_mode_shows_its_tools_to_admins_only_and_a_save_comes_back_with_a_t
     assert!(!outside.body.contains("Edit without JavaScript"));
 }
 
-/// The editor itself (static/board-edit.js and its styles): no toolbar row,
-/// no help paragraph, no browser confirm for unsaved changes, and no dashed
-/// outlines on the cards; the card's menu button only shows when the card
-/// is pointed at or focused, so it never takes room from the name.
+/// The editor itself (static/board-edit.js and its styles): no dashed
+/// outlines on the cards (only empty cells have them), and a card's menu
+/// button only shows when the card is pointed at or focused, so it never
+/// takes room from the name.
 #[test]
-fn the_editor_draws_nothing_over_or_above_the_board() {
+fn the_editor_draws_nothing_over_the_cards() {
     let root = env!("CARGO_MANIFEST_DIR");
     let script = std::fs::read_to_string(format!("{root}/static/board-edit.js")).unwrap();
     assert!(
@@ -4634,6 +4662,34 @@ async fn items_show_connected_apps_only_as_an_admin_with_two_factor_chose() {
         "{}",
         refused.body
     );
+    // Nor in edit mode, on a new card.
+    let edit = server
+        .get(&mut admin, BOTTLESHIP, &format!("{path}&edit=1"))
+        .await;
+    let state = board_state(&edit.body);
+    let tab = state["tabs"][0]["id"].clone();
+    let places: Vec<serde_json::Value> = state["layouts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|layout| serde_json::json!({"layout": layout["id"], "parent": tab, "x": 0, "y": 4, "w": 2, "h": 2}))
+        .collect();
+    let save = serde_json::json!({
+        "board": board.parse::<i64>().unwrap(), "changes": state["changes"],
+        "tabs": [{"id": tab, "name": "Home"}], "containers": [],
+        "items": [{"id": "n1", "kind": "calendar", "title": "Next",
+                   "options": {"connections": [1]}, "places": places}]
+    })
+    .to_string();
+    let refused = server
+        .upload(
+            &mut admin,
+            "/admin/board/save",
+            &[Part::File("board", "board.json", save.as_bytes())],
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(refused.body.contains("two-step"), "{}", refused.body);
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
     let page = server
         .get(
@@ -4717,8 +4773,8 @@ async fn items_show_connected_apps_only_as_an_admin_with_two_factor_chose() {
         changed.body
     );
 
-    // Edit mode: a copy of it is admins-only too; a new item, or a "copy" of
-    // another kind, can't bring connections along.
+    // Edit mode: a copy of it is admins-only too; a "copy" of another kind
+    // can't bring connections along.
     let note = add_item(&server, &mut admin, &board, "note").await;
     let edit = server
         .get(&mut admin, BOTTLESHIP, &format!("{path}&edit=1"))
@@ -4747,7 +4803,6 @@ async fn items_show_connected_apps_only_as_an_admin_with_two_factor_chose() {
         .to_string()
     };
     for bad in [
-        serde_json::Value::Null,
         serde_json::json!(note.parse::<i64>().unwrap()),
         serde_json::json!(9999),
     ] {
@@ -4777,13 +4832,203 @@ async fn items_show_connected_apps_only_as_an_admin_with_two_factor_chose() {
     assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
     let page = server.get(&mut admin, BOTTLESHIP, &path).await;
     assert!(page.body.contains(">Copy<"), "{}", page.body);
-    assert_eq!(page.body.matches("Dentist").count(), 2, "{}", page.body);
+    // Once in the month grid and once in the list below it.
+    assert_eq!(page.body.matches("Dentist").count(), 4, "{}", page.body);
     let page = server.get(&mut robin, BOTTLESHIP, &path).await;
     assert!(
         !page.body.contains(">Copy<") && !page.body.contains("Dentist"),
         "{}",
         page.body
     );
+
+    // A new card with a private app, added on the board by an admin with
+    // two-factor: the members don't see it either.
+    let changes = changes.as_i64().unwrap() + 1;
+    let save = serde_json::json!({
+        "board": board.parse::<i64>().unwrap(), "changes": changes,
+        "tabs": [{"id": tab, "name": "Home"}], "containers": [],
+        "items": [
+            {"id": tile.parse::<i64>().unwrap(), "places": places(0)},
+            {"id": "n1", "kind": "calendar", "title": "Fresh",
+             "options": {"connections": [2]}, "places": places(4)},
+        ]
+    })
+    .to_string();
+    let saved = server
+        .upload(
+            &mut admin,
+            "/admin/board/save",
+            &[Part::File("board", "board.json", save.as_bytes())],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
+    let page = server.get(&mut admin, BOTTLESHIP, &path).await;
+    assert!(page.body.contains(">Fresh<"), "{}", page.body);
+    let page = server.get(&mut robin, BOTTLESHIP, &path).await;
+    assert!(
+        !page.body.contains(">Fresh<") && !page.body.contains("Dentist"),
+        "{}",
+        page.body
+    );
+}
+
+/// The new board editor (2026-12-11): a card being set up is drawn by
+/// Bottleship with the settings typed so far, for admins only, and nothing
+/// is saved by asking.
+#[tokio::test]
+async fn a_card_being_set_up_is_shown_to_admins_and_saves_nothing() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    let board = add_dashboard(&server, &mut admin, "Family").await;
+    let note = add_item(&server, &mut admin, &board, "note").await;
+    let ask =
+        format!("board={board}&kind=note&typed=1&card_title=Hello&o_content=%3Cb%3EBold%3C%2Fb%3E");
+
+    let refused = server.post(&mut robin, "/admin/board/card", &ask).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    let answer = |body: &str| -> serde_json::Value { serde_json::from_str(body).unwrap() };
+    let shown = server.post(&mut admin, "/admin/board/card", &ask).await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+    let card = answer(&shown.body);
+    let face = card["face"].as_str().unwrap();
+    assert!(face.contains("Hello"), "{face}");
+    assert!(
+        !face.contains("<b>"),
+        "what was typed is never markup: {face}"
+    );
+
+    // Opening a card that is there brings its form.
+    let opened = server
+        .post(
+            &mut admin,
+            "/admin/board/card",
+            &format!("board={board}&kind=note&id={note}&options=%7B%7D"),
+        )
+        .await;
+    let form = answer(&opened.body)["form"].as_str().unwrap().to_string();
+    assert!(form.contains("name=\"o_content\""), "{form}");
+
+    // Something wrong is said, and another kind or board is no card at all.
+    let wrong = server
+        .post(
+            &mut admin,
+            "/admin/board/card",
+            &format!("board={board}&kind=link&typed=1&add=1&card_address=javascript%3Aalert(1)"),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    for nothing in [
+        "board=9999&kind=note".to_string(),
+        format!("board={board}&kind=rootkit"),
+        format!("board={board}&kind=clock&id={note}"),
+    ] {
+        let missing = server.post(&mut admin, "/admin/board/card", &nothing).await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{nothing}");
+    }
+    let page = server
+        .get(&mut admin, BOTTLESHIP, &format!("/dashboard?id={board}"))
+        .await;
+    assert!(!page.body.contains("Hello"), "{}", page.body);
+}
+
+/// App and link cards are added on the board too: an app from the board
+/// apps, a link with its address, and neither with anything else.
+#[tokio::test]
+async fn apps_and_links_are_added_on_the_board() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Family").await;
+    let path = format!("/dashboard?id={board}");
+    // A new app, as the app card's form adds it.
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/board/card",
+            &format!("board={board}&kind=app&typed=1&add=1&card_app=new&card_title=Films&card_address=http%3A%2F%2Ffilms.lan%2F&o_openIn=newTab&o_descriptionDisplayMode=hidden&o_layout=column"),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    let card: serde_json::Value = serde_json::from_str(&added.body).unwrap();
+    let app = card["app"].as_i64().expect("the app's number");
+
+    let edit = server
+        .get(&mut admin, BOTTLESHIP, &format!("{path}&edit=1"))
+        .await;
+    let state = board_state(&edit.body);
+    let tab = state["tabs"][0]["id"].clone();
+    let layouts: Vec<serde_json::Value> = state["layouts"].as_array().unwrap().clone();
+    let item = |id: &str, kind: &str, y: u16, more: serde_json::Value| {
+        let places: Vec<serde_json::Value> = layouts
+            .iter()
+            .map(|layout| serde_json::json!({"layout": layout["id"], "parent": tab, "x": 0, "y": y, "w": 1, "h": 1}))
+            .collect();
+        let mut item = serde_json::json!({
+            "id": id, "kind": kind, "title": "Wiki", "options": {}, "places": places,
+        });
+        for (key, value) in more.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        item
+    };
+    let save = |items: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "board": board.parse::<i64>().unwrap(), "changes": state["changes"],
+            "tabs": [{"id": tab, "name": "Home"}], "containers": [], "items": items,
+        })
+        .to_string()
+    };
+    for bad in [
+        item("n1", "app", 0, serde_json::json!({})),
+        item("n1", "app", 0, serde_json::json!({"app": 9999})),
+        item("n1", "clock", 0, serde_json::json!({"app": app})),
+        item("n1", "link", 0, serde_json::json!({})),
+        item(
+            "n1",
+            "link",
+            0,
+            serde_json::json!({"address": "javascript:alert(1)"}),
+        ),
+        item(
+            "n1",
+            "clock",
+            0,
+            serde_json::json!({"address": "http://wiki.lan/"}),
+        ),
+        item("n1", "machine", 0, serde_json::json!({})),
+    ] {
+        let body = save(vec![bad.clone()]);
+        let refused = server
+            .upload(
+                &mut admin,
+                "/admin/board/save",
+                &[Part::File("board", "board.json", body.as_bytes())],
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let body = save(vec![
+        item("n1", "app", 0, serde_json::json!({"app": app})),
+        item(
+            "n2",
+            "link",
+            1,
+            serde_json::json!({"address": "http://wiki.lan/"}),
+        ),
+    ]);
+    let saved = server
+        .upload(
+            &mut admin,
+            "/admin/board/save",
+            &[Part::File("board", "board.json", body.as_bytes())],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
+    let page = server.get(&mut admin, BOTTLESHIP, &path).await;
+    for there in ["Films", "http://films.lan/", "Wiki", "http://wiki.lan/"] {
+        assert!(page.body.contains(there), "{there}: {}", page.body);
+    }
 }
 
 /// Step 48 (64g): search finds only what the person may open, as a page and
@@ -5436,6 +5681,7 @@ async fn other_databases_and_odd_boards_do_no_harm() {
         )
         .await;
     assert!(
+        // Only the clock: the unknown kind is left out, not made a note.
         done.body.contains("Items: 1. New apps: 0."),
         "{}",
         done.body
@@ -7724,18 +7970,20 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
         "{}",
         monitor.body
     );
-    assert!(monitor.body.contains("Checked "), "{}", monitor.body);
     assert!(monitor.body.contains("Check everything now"));
     assert!(!monitor.body.contains("settings-layout"), "not in Settings");
     // Uptime Kuma parity U1: the heartbeat bar, the response line, search,
     // filters and a detail page with the ups and downs.
-    assert!(
-        monitor.body.contains("class=\"beat-bar\""),
+    // The pulse (2026-12-11): one line for everything and one per check,
+    // each with its words for screen readers.
+    assert_eq!(
+        monitor.body.matches("<svg class=\"pulse-line\"").count(),
+        2,
         "{}",
         monitor.body
     );
-    assert!(monitor.body.contains("Answered: 1/1 of the last checks"));
-    assert!(monitor.body.contains("class=\"monitor-spark\""));
+    assert!(monitor.body.contains("1 of the last 1 checks answered"));
+    assert!(monitor.body.contains("Everything is up"));
     assert!(monitor.body.contains("name=\"q\""));
     let found = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?q=sonarr")
@@ -7748,7 +7996,11 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
     let down = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?show=down")
         .await;
-    assert!(!down.body.contains("class=\"beat-bar\""), "Sonarr is up");
+    assert_eq!(
+        down.body.matches("<svg class=\"pulse-line\"").count(),
+        1,
+        "only the line for everything: Sonarr is up"
+    );
     let detail = server
         .get(
             &mut admin,
@@ -7761,15 +8013,37 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
         .await;
     assert_eq!(detail.status, StatusCode::OK);
     assert!(
-        detail.body.contains("Up and down, last two days"),
+        detail.body.contains("Up and down, last week"),
         "{}",
         detail.body
     );
     assert!(!detail.body.contains("settings-layout"));
+    // The list stays beside it, with this check marked as the open one.
+    assert!(detail.body.contains("monitor-side"), "{}", detail.body);
+    assert!(
+        detail.body.contains("aria-current=\"page\" href")
+            || detail.body.contains("href=\"/admin/monitor?address=")
+    );
+    assert!(detail.body.contains("Checked "), "{}", detail.body);
+    assert!(detail.body.contains("class=\"monitor-spark\""));
+    // The same results as bars, each with its time and answer in words.
+    assert!(detail.body.contains("Last 1 checks"), "{}", detail.body);
+    assert!(detail.body.contains("1 passed · 0 missed"));
+    assert!(detail.body.contains("class=\"beat-up\""), "{}", detail.body);
+    assert!(detail.body.contains("Missed checks, last 24 hours:"));
     let unknown = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor/item?address=nope")
         .await;
-    assert_eq!(unknown.location(), "/admin/monitor");
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    // Opening a check keeps the search and the filter.
+    let kept = server
+        .get(&mut admin, BOTTLESHIP, "/admin/monitor?q=sonarr&show=up")
+        .await;
+    assert!(
+        kept.body.contains("&amp;show=up&amp;q=sonarr"),
+        "{}",
+        kept.body
+    );
     assert!(page.body.contains("settings-layout"), "Settings, Uptime is");
     let mut member = server.member(&mut admin, "kim", None).await;
     let refused = server.get(&mut member, BOTTLESHIP, "/admin/monitor").await;
@@ -7834,6 +8108,13 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
         shown.body
     );
     assert!(!shown.body.contains("127.0.0.1"), "{}", shown.body);
+    // The week's stretches of being down are listed, by name, never by address.
+    assert!(
+        shown.body.contains("Previous incidents")
+            && (shown.body.contains("Shows: down for") || shown.body.contains("Shows: still down")),
+        "{}",
+        shown.body
+    );
     // Signed-in only: a visitor is sent to sign in.
     server
         .post(
@@ -8058,7 +8339,7 @@ async fn a_monitors_alert_places_are_chosen_on_its_page_by_admins_with_two_facto
 async fn homepage_apps_are_reviewed_then_added_under_their_groups() {
     let server = Server::new().await;
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
-    let services = b"- Media:\n    - Jellyfin:\n        href: http://jellyfin.lan:8096\n        icon: jellyfin.png\n    - Plex:\n        href: http://plex.lan:32400\n- Tools:\n    - Wiki:\n        href: http://wiki.lan\n    - Notes:\n        description: no link\n";
+    let services = b"- Media:\n    - Jellyfin:\n        href: http://jellyfin.lan:8096\n        icon: jellyfin.png\n        description: Films and shows\n    - Plex:\n        href: http://plex.lan:32400\n- Tools:\n    - Wiki:\n        href: http://wiki.lan\n    - Notes:\n        description: no link\n";
     let read = server
         .upload(
             &mut admin,
@@ -8119,11 +8400,25 @@ async fn homepage_apps_are_reviewed_then_added_under_their_groups() {
     assert_eq!(
         titles,
         [
-            ("note", "Media"),
+            ("heading", "Media"),
             ("app", "Jellyfin"),
-            ("note", "Tools"),
+            ("heading", "Tools"),
             ("app", "Wiki")
         ]
+    );
+    // Its one-line description came across with the app (#528).
+    let described: Vec<(String, String)> = server
+        .db
+        .read(|db| {
+            db.prepare("SELECT name, description FROM board_apps ORDER BY id")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    assert!(
+        described.contains(&("Jellyfin".to_string(), "Films and shows".to_string())),
+        "{described:?}"
     );
     // The ticket works once.
     let again = server
@@ -8133,7 +8428,7 @@ async fn homepage_apps_are_reviewed_then_added_under_their_groups() {
             &format!("ticket={ticket}&dashboard=new"),
         )
         .await;
-    assert_eq!(again.location(), "/admin/dashboards/import?notice=expired");
+    assert_eq!(again.location(), "/admin/import?notice=expired");
     assert_eq!(tiles().await, 4);
     // Not a services file: said so.
     let wrong = server
@@ -8267,9 +8562,9 @@ async fn organizr_tabs_are_reviewed_then_added_under_their_categories() {
     assert_eq!(
         titles,
         [
-            ("note", "Media"),
+            ("heading", "Media"),
             ("app", "Jellyfin"),
-            ("note", "Network"),
+            ("heading", "Network"),
             ("app", "Pi-hole")
         ]
     );
@@ -8290,6 +8585,198 @@ async fn organizr_tabs_are_reviewed_then_added_under_their_categories() {
         .await
         .unwrap();
     assert_eq!(access, ["admins", "admins"]);
+}
+
+async fn menu_links(server: &Server) -> Vec<(String, String, String)> {
+    server
+        .db
+        .read(|db| {
+            db.prepare(
+                "SELECT label, url, visibility FROM sidebar_items
+                 WHERE kind = 'link' ORDER BY position, id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+        })
+        .await
+        .unwrap()
+}
+
+// #481 (2026-12-06): "Organizr doesn't have a dashboard. I think we need
+// an 'Import' entry under Server."
+#[tokio::test]
+async fn import_is_under_server_with_the_apps_upload() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let settings = server.get(&mut admin, BOTTLESHIP, "/admin").await;
+    assert!(
+        settings.body.contains("href=\"/admin/import\""),
+        "{}",
+        settings.body
+    );
+    let page = server.get(&mut admin, BOTTLESHIP, "/admin/import").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    // Users are here too, as well as under Users (2026-12-14). Nothing is
+    // connected yet, so their button leads to where that is done.
+    // (Only the page itself: the settings menu beside it lists everything.)
+    let main = page.body.split("<main").nth(1).unwrap_or_default();
+    assert!(main.contains("href=\"/admin/logins\""), "{main}");
+    for words in [
+        "Apps and tabs",
+        "Users from Jellyfin or Plex",
+        "href=\"/admin/uptime/import\"",
+        "action=\"/admin/import/stacks\"",
+        "action=\"/admin/import/alerts\"",
+        "action=\"/admin/import/devices\"",
+        "action=\"/admin/dashboards/import\"",
+        "What isn't brought over",
+    ] {
+        assert!(page.body.contains(words), "{words}: {}", page.body);
+    }
+    // The old address still answers, and Dashboards still points here.
+    let old = server
+        .get(&mut admin, BOTTLESHIP, "/admin/dashboards/import")
+        .await;
+    assert_eq!(old.status, StatusCode::OK, "{}", old.body);
+    let dashboards = server
+        .get(&mut admin, BOTTLESHIP, "/admin/dashboards")
+        .await;
+    assert!(
+        dashboards.body.contains("href=\"/admin/import\""),
+        "{}",
+        dashboards.body
+    );
+}
+
+#[tokio::test]
+async fn organizr_tabs_go_to_the_menu_by_default_with_their_access() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let tabs = include_bytes!("data/organizr-tabs.json");
+    let read = server
+        .upload(
+            &mut admin,
+            "/admin/dashboards/import",
+            &[Part::File("services", "tabs.json", tabs)],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert!(
+        read.body
+            .contains("<option value=\"menu\" selected>The menu</option>"),
+        "Organizr starts on the menu: {}",
+        read.body
+    );
+    assert!(menu_links(&server).await.is_empty(), "nothing saved yet");
+    let done = server
+        .post(
+            &mut admin,
+            "/admin/dashboards/import/confirm",
+            &format!(
+                "ticket={}&add=0&add=3&dashboard=menu",
+                ticket_in(&read.body)
+            ),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    for words in [
+        "Added 2 apps to the menu.",
+        "href=\"/admin/pages/menu\"",
+        "<strong>Sonarr</strong>: You left it out",
+    ] {
+        assert!(done.body.contains(words), "{words}: {}", done.body);
+    }
+    let links = menu_links(&server).await;
+    let links: Vec<(&str, &str)> = links
+        .iter()
+        .map(|(label, _, visibility)| (label.as_str(), visibility.as_str()))
+        .collect();
+    // In the file's order; Organizr's Co-Admin tabs stay admins only.
+    assert_eq!(links, [("Jellyfin", "admins"), ("Pi-hole", "admins")]);
+    assert!(tile_titles(&server).await.is_empty(), "no dashboard tiles");
+    let dashboards: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM dashboards", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(dashboards, 0, "no dashboard made");
+}
+
+/// Homarr's refresh button: an admin's post goes back to the board; a
+/// visitor's is not taken.
+#[tokio::test]
+async fn refresh_is_for_admins_and_goes_back_to_the_board() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let done = server
+        .post(&mut admin, "/admin/dashboards/refresh", "board=1")
+        .await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+    let mut visitor = Browser::default();
+    let refused = server
+        .post(&mut visitor, "/admin/dashboards/refresh", "board=1")
+        .await;
+    assert_ne!(refused.status, StatusCode::SEE_OTHER);
+}
+
+/// Bottleship's own items (machines, containers, status checks, alerts)
+/// start for admins only when added from the board editor.
+#[tokio::test]
+async fn a_new_machines_item_starts_for_admins_only() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let family = add_dashboard(&server, &mut admin, "Family").await;
+    let edit_page = format!("/dashboard?id={family}&edit=1");
+    let state = board_state(&server.get(&mut admin, BOTTLESHIP, &edit_page).await.body);
+    let tab = state["tabs"][0]["id"].as_i64().unwrap();
+    let changes = state["changes"].as_i64().unwrap();
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/board/edit",
+            &format!("do=item&board={family}&changes={changes}&tab={tab}&kind=machines&title=Mine"),
+        )
+        .await;
+    assert!(
+        added.location().starts_with("/admin/board/item?id="),
+        "{}",
+        added.location()
+    );
+    let seen: String = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT visibility FROM tiles WHERE kind = 'machines'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen, "admins");
+}
+
+#[tokio::test]
+async fn homepage_apps_still_start_on_a_new_dashboard() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let services = b"- Media:\n    - Jellyfin:\n        href: http://jellyfin.lan:8096\n";
+    let read = server
+        .upload(
+            &mut admin,
+            "/admin/dashboards/import",
+            &[Part::File("services", "services.yaml", services)],
+        )
+        .await;
+    assert!(
+        read.body.contains("<option value=\"new\" selected>"),
+        "{}",
+        read.body
+    );
+    assert!(
+        read.body
+            .contains("<option value=\"menu\">The menu</option>")
+    );
 }
 
 #[tokio::test]
@@ -8327,7 +8814,7 @@ async fn homarr_files_import_without_their_secrets() {
         done.body
     );
     let titles = tile_titles(&server).await;
-    assert!(titles.iter().any(|(k, t)| k == "note" && t == "Media"));
+    assert!(titles.iter().any(|(k, t)| k == "heading" && t == "Media"));
     assert!(
         !titles.iter().any(|(_, t)| t.is_empty()),
         "no empty headings"
@@ -8357,7 +8844,7 @@ async fn homarr_files_import_without_their_secrets() {
         )
         .await;
     assert!(read.body.contains("Apps found in Homarr"), "{}", read.body);
-    let notes = |titles: &[(String, String)]| titles.iter().filter(|(k, _)| k == "note").count();
+    let notes = |titles: &[(String, String)]| titles.iter().filter(|(k, _)| k == "heading").count();
     let before = tile_titles(&server).await;
     let done = server
         .post(
@@ -8476,7 +8963,7 @@ async fn an_import_ends_on_a_page_saying_what_was_added_and_what_was_not() {
     assert_eq!(
         tile_titles(&server).await,
         [
-            ("note".to_string(), "Media".to_string()),
+            ("heading".to_string(), "Media".to_string()),
             ("app".to_string(), "Jellyfin".to_string())
         ]
     );
@@ -8584,7 +9071,7 @@ async fn confirming_with_nothing_ticked_shows_the_list_again_and_keeps_the_ticke
     );
     assert!(tile_titles(&server).await.is_empty());
     let again = confirm_import(&server, &mut admin, &form).await;
-    assert_eq!(again.location(), "/admin/dashboards/import?notice=expired");
+    assert_eq!(again.location(), "/admin/import?notice=expired");
 }
 
 async fn tick_import(server: &Server, admin: &mut Browser, form: &str) -> Answer {
@@ -8652,7 +9139,7 @@ async fn tick_all_and_untick_all_work_without_scripts_and_keep_the_ticket() {
     assert!(done.body.contains("Added 1 app to Mine."), "{}", done.body);
     let form = format!("ticket={ticket}&tick=all");
     let used = tick_import(&server, &mut admin, &form).await;
-    assert_eq!(used.location(), "/admin/dashboards/import?notice=expired");
+    assert_eq!(used.location(), "/admin/import?notice=expired");
     // Admins only.
     let mut robin = server.member(&mut admin, "Robin", None).await;
     let refused = tick_import(&server, &mut robin, &form).await;
@@ -8701,12 +9188,9 @@ async fn another_admins_ticket_cannot_be_ticked_or_confirmed() {
     let read = upload_services(&server, &mut sam, services).await;
     let form = format!("ticket={}&add=0&dashboard=new", ticket_in(&read.body));
     let ticked = tick_import(&server, &mut robin, &format!("{form}&tick=all")).await;
-    assert_eq!(ticked.location(), "/admin/dashboards/import?notice=expired");
+    assert_eq!(ticked.location(), "/admin/import?notice=expired");
     let refused = confirm_import(&server, &mut robin, &form).await;
-    assert_eq!(
-        refused.location(),
-        "/admin/dashboards/import?notice=expired"
-    );
+    assert_eq!(refused.location(), "/admin/import?notice=expired");
     assert!(tile_titles(&server).await.is_empty());
     // And it is still its owner's to use.
     let done = confirm_import(&server, &mut sam, &form).await;
@@ -9136,6 +9620,9 @@ async fn status_checks_list_first_with_one_add_button_and_a_page_per_check() {
         "{}",
         dns.body
     );
+    assert!(dns.body.contains("name=\"record\""), "{}", dns.body);
+    assert!(dns.body.contains("name=\"wanted\""), "{}", dns.body);
+    assert!(!tcp.body.contains("name=\"record\""));
     let beat = server
         .get(&mut admin, BOTTLESHIP, "/admin/uptime/new?kind=heartbeat")
         .await;
@@ -9170,6 +9657,39 @@ async fn status_checks_list_first_with_one_add_button_and_a_page_per_check() {
         refused.location(),
         "/admin/uptime/new?kind=dns&notice=check-refused"
     );
+    for bad in ["record=SOA&wanted=", "record=A&wanted=nas"] {
+        let refused = server
+            .post(
+                &mut admin,
+                "/admin/uptime/checks/add",
+                &format!("name=Bad&kind=dns&host=nas&port=&lookup=example.org&{bad}"),
+            )
+            .await;
+        assert_eq!(
+            refused.location(),
+            "/admin/uptime/new?kind=dns&notice=check-refused",
+            "{bad}"
+        );
+    }
+    // Its mail records, with what the answer should contain; its own page
+    // opens by that address.
+    let mail = server
+        .post(
+            &mut admin,
+            "/admin/uptime/checks/add",
+            "name=Mail&kind=dns&host=192.168.104.2&port=&lookup=example.org&record=MX&wanted=mail.example.org",
+        )
+        .await;
+    assert_eq!(mail.location(), "/admin/uptime?notice=check-added#checks");
+    let own = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            "/admin/uptime/check?address=dns%3A//192.168.104.2%3A53/example.org%3Frecord%3DMX%26has%3Dmail.example.org",
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.body);
+    assert!(own.body.contains("Mail"), "{}", own.body);
     // A check added shows in the list at once, before its first round.
     let added = server
         .post(
@@ -9583,7 +10103,25 @@ async fn the_container_map_is_for_two_step_admins_and_shows_the_way_in() {
         .await
         .unwrap();
 
-    let page = server.get(&mut sam, BOTTLESHIP, "/admin/containers").await;
+    // Settings, Containers has settings only (2026-12-14): the map is one
+    // host's page, a link away.
+    let settings = server.get(&mut sam, BOTTLESHIP, "/admin/containers").await;
+    assert_eq!(settings.status, StatusCode::OK, "{}", settings.body);
+    assert!(
+        settings
+            .body
+            .contains(&format!("/admin/containers?machine={id}")),
+        "{}",
+        settings.body
+    );
+    assert!(!settings.body.contains("0123456789ab"), "{}", settings.body);
+    let page = server
+        .get(
+            &mut sam,
+            BOTTLESHIP,
+            &format!("/admin/containers?machine={id}"),
+        )
+        .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let body = &page.body;
     // Grouped: the compose project and the quadlet's pod.
@@ -9608,7 +10146,7 @@ async fn the_container_map_is_for_two_step_admins_and_shows_the_way_in() {
             &format!("/admin/containers?machine={id}"),
         )
         .await;
-    assert!(one.body.contains("All machines"));
+    assert!(one.body.contains("All hosts"));
     let machine = server
         .get(&mut sam, BOTTLESHIP, &format!("/admin/machine?id={id}"))
         .await;
@@ -9661,6 +10199,7 @@ async fn waking_a_device_needs_a_two_step_admin_and_a_machine_that_may() {
                 signal: None,
                 maker: None,
                 name_from: None,
+                announced: Vec::new(),
                 now: Default::default(),
             };
             bottleship::network::record(db, &source, &[device], at)?;
@@ -9815,7 +10354,7 @@ async fn an_open_doors_warning_says_what_suricata_saw_on_that_port() {
     let body = &page.body;
     assert!(
         body.contains(
-            "Suricata flagged 2 alerts aimed at port 8989, as seen by this machine's Suricata, in the last 30 days, from 2 devices."
+            "Suricata flagged 2 alerts aimed at port 8989, as seen by this host's Suricata, in the last 30 days, from 2 devices."
         ),
         "{body}"
     );
@@ -9836,9 +10375,8 @@ async fn an_open_doors_warning_says_what_suricata_saw_on_that_port() {
         .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(
-        page.body
-            .contains("Suricata isn&#39;t watching this machine")
-            || page.body.contains("Suricata isn't watching this machine"),
+        page.body.contains("Suricata isn&#39;t watching this host")
+            || page.body.contains("Suricata isn't watching this host"),
         "{}",
         page.body
     );
@@ -10192,6 +10730,18 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
             )
             .await;
         assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+        // Three ways to run apps, each with its own steps (#520): root
+        // Podman has a user and a rule of its own, and reads the quadlet folder.
+        for part in [
+            "How do your apps run?",
+            "sudo podman ps",
+            "User=61500:61500",
+            "GHOSTSHIP_QUADLETS=/quadlets",
+            "SocketGroup=ghostship",
+            "With Docker",
+        ] {
+            assert!(added.body.contains(part), "{part}: {}", added.body);
+        }
     }
     let id_of = |name: &'static str| {
         let db = server.db.clone();
@@ -10227,6 +10777,10 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
             "/admin/machines/limits",
             format!("id={vault}&disk_warning=70&disk_critical=80"),
         ),
+        (
+            "/admin/machines/reach",
+            format!("id={vault}&reach=192.168.1.20"),
+        ),
         // #208: the watcher is the Admin's choice, on any machine.
         ("/admin/machines/watcher", format!("id={spare}&on=1")),
     ] {
@@ -10237,18 +10791,53 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
             "{path}"
         );
     }
-    let logs = server
+    // The old logs address sends on to the container page's Logs tab, which refuses. The
+    // page needs a paired machine that reported the container (an unpaired one only offers
+    // pairing, to everyone), so the Admin's machine pairs and reports "web" first.
+    let paired = vault.clone();
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "UPDATE machines SET ghostship_key = randomblob(32), paired_at = ?2, last_seen = ?2,
+                 allowed = 'containers,logs', containers = ?3 WHERE id = ?1",
+                (
+                    paired,
+                    now(),
+                    r#"[{"name":"web","image":"nginx","state":"running","status":"Up","health":null,"ports":[]}]"#,
+                ),
+            )
+        })
+        .await
+        .unwrap();
+    let moved = server
         .get(
             &mut robin,
             BOTTLESHIP,
             &format!("/admin/machines/logs?id={vault}&container=web"),
         )
         .await;
+    let tab = moved.location().to_owned();
+    assert!(tab.contains("tab=logs"), "{tab}");
+    let logs = server.get(&mut robin, BOTTLESHIP, &tab).await;
     assert!(
         logs.body.contains("Only the Admin can read the logs"),
         "{}",
         logs.body
     );
+    // Back to unpaired, as the rest of this test expects.
+    let unpaired = vault.clone();
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "UPDATE machines SET ghostship_key = NULL, paired_at = NULL, last_seen = NULL,
+                 allowed = '', containers = NULL WHERE id = ?1",
+                [unpaired],
+            )
+        })
+        .await
+        .unwrap();
     let shown = server
         .get(
             &mut robin,
@@ -10257,7 +10846,7 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         )
         .await;
     assert!(
-        shown.body.contains("The Admin added this machine"),
+        shown.body.contains("The Admin added this host"),
         "{}",
         shown.body
     );
@@ -10314,7 +10903,7 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         told,
         vec![
             "Robin made a new pairing code for Spare".to_string(),
-            "Robin removed the machine Spare".to_string(),
+            "Robin removed the host Spare".to_string(),
         ]
     );
 
@@ -10323,6 +10912,46 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         .post(&mut sam, "/admin/machines/remove", &format!("id={vault}"))
         .await;
     assert_eq!(removed.location(), "/admin/machines?notice=removed");
+}
+
+/// Stage 3: removing the last paired machine hides its pages again, and
+/// Settings → Hosts says so once, and that nothing was deleted.
+#[tokio::test]
+async fn removing_the_last_paired_machine_says_nothing_was_deleted() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            for (id, name) in [("machine-0001", "Box one"), ("machine-0002", "Box two")] {
+                db.execute(
+                    "INSERT INTO machines (id, name, made_at, paired_at, ghostship_key, allowed)
+                     VALUES (?1, ?2, 1, 1, randomblob(32), 'stats')",
+                    (id, name),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let removed = server
+        .post(&mut sam, "/admin/machines/remove", "id=machine-0001")
+        .await;
+    assert_eq!(removed.location(), "/admin/machines?notice=removed");
+    let removed = server
+        .post(&mut sam, "/admin/machines/remove", "id=machine-0002")
+        .await;
+    assert_eq!(removed.location(), "/admin/machines?notice=last_removed");
+    let page = server
+        .get(&mut sam, BOTTLESHIP, "/admin/machines?notice=last_removed")
+        .await;
+    assert!(
+        page.body
+            .contains("Host pages are hidden until a host is paired again. Nothing was deleted.")
+    );
+    assert!(page.body.contains("Manage your hosts and containers"));
+    let home = server.get(&mut sam, BOTTLESHIP, "/").await;
+    assert!(!home.body.contains("href=\"/machines\""));
 }
 
 /// #128: making an account or a token, changing someone's email and
@@ -10731,7 +11360,10 @@ async fn the_optional_features_page_is_for_two_step_admins_and_logs_one_line() {
     let mut password_only = server.password_only_admin(&mut sam).await;
     let mut robin = server.member(&mut sam, "Robin", None).await;
 
-    let page = server.get(&mut sam, BOTTLESHIP, "/admin/features").await;
+    // The switches live on General now; the old address leads there (#524).
+    let old = server.get(&mut sam, BOTTLESHIP, "/admin/features").await;
+    assert_eq!(old.location(), "/admin/settings#extras");
+    let page = server.get(&mut sam, BOTTLESHIP, "/admin/settings").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     for words in [
         "Intrusion alerts",
@@ -10742,8 +11374,18 @@ async fn the_optional_features_page_is_for_two_step_admins_and_logs_one_line() {
         assert!(page.body.contains(words), "{words}");
     }
     assert!(
-        page.body.contains("href=\"/admin/features\""),
-        "in the menu"
+        !page.body.contains("href=\"/admin/features\""),
+        "not in the menu any more"
+    );
+    // A password-only admin sees the switches locked, with the reason.
+    let locked = server
+        .get(&mut password_only, BOTTLESHIP, "/admin/settings")
+        .await;
+    assert!(
+        locked.body.contains("needs a two-step sign-in")
+            && locked.body.contains("Intrusion alerts"),
+        "{}",
+        locked.body
     );
     for who in [&mut robin, &mut password_only] {
         let refused = server.get(who, BOTTLESHIP, "/admin/features").await;
@@ -10756,7 +11398,7 @@ async fn the_optional_features_page_is_for_two_step_admins_and_logs_one_line() {
             )
             .await;
         assert!(
-            !refused.moves_on() || refused.location() != "/admin/features?notice=saved",
+            !refused.moves_on() || refused.location() != "/admin/settings?notice=saved#extras",
             "{}",
             refused.body
         );
@@ -10772,7 +11414,7 @@ async fn the_optional_features_page_is_for_two_step_admins_and_logs_one_line() {
     let saved = server.post(&mut sam, "/admin/features", "metrics=1").await;
     assert_eq!(
         saved.location(),
-        "/admin/features?notice=saved",
+        "/admin/settings?notice=saved#extras",
         "{}",
         saved.body
     );
@@ -10788,6 +11430,7 @@ async fn the_optional_features_page_is_for_two_step_admins_and_logs_one_line() {
             metrics: true,
             git: false,
             contact: false,
+            visits: false,
         }
     );
     // Saving the same again logs nothing more.
@@ -10852,7 +11495,7 @@ async fn a_co_admins_change_to_the_optional_features_tells_the_admin() {
     let saved = server.post(&mut kit, "/admin/features", "git=1").await;
     assert_eq!(
         saved.location(),
-        "/admin/features?notice=saved",
+        "/admin/settings?notice=saved#extras",
         "{}",
         saved.body
     );
@@ -10889,6 +11532,68 @@ async fn a_co_admins_change_to_the_optional_features_tells_the_admin() {
 }
 
 #[tokio::test]
+async fn forgejo_for_reports_is_connected_only_by_the_admin_and_checks_the_address() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin", None).await;
+    // Not connected: the page says so and offers the form to the Admin.
+    let page = server.get(&mut sam, BOTTLESHIP, "/admin/reports").await;
+    assert!(
+        page.body.contains("Not connected") && page.body.contains("name=\"repository\""),
+        "{}",
+        page.body
+    );
+    // A bad address, a plain http address that isn't at home: told why, nothing saved.
+    for (form, notice) in [
+        ("repository=not+an+address&token=x", "forge_bad_address"),
+        (
+            "repository=http%3A%2F%2Fgit.example.com%2Fclub%2Fhelp&token=x",
+            "forge_needs_https",
+        ),
+    ] {
+        let sent = server
+            .post(&mut sam, "/admin/reports/forge/connect", form)
+            .await;
+        assert_eq!(
+            sent.location(),
+            format!("/admin/reports?notice={notice}#report-forge"),
+            "{}",
+            sent.body
+        );
+    }
+    let kept: i64 = server
+        .db
+        .read(|db| db.query_row("SELECT COUNT(*) FROM report_forge", [], |r| r.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+    // A member can't use any of it.
+    for path in [
+        "/admin/reports/forge/connect",
+        "/admin/reports/forge/choices",
+        "/admin/reports/forge/disconnect",
+        "/admin/reports/forge/send",
+    ] {
+        let refused = server
+            .post(
+                &mut robin,
+                path,
+                "repository=https%3A%2F%2Fgit.example.com%2Fa%2Fb&token=x",
+            )
+            .await;
+        assert_ne!(refused.status, StatusCode::SEE_OTHER, "{path}");
+    }
+    // Sending with nothing connected says so.
+    let sent = server
+        .post(&mut sam, "/admin/reports/forge/send", "id=1")
+        .await;
+    assert_eq!(
+        sent.location(),
+        "/admin/reports?notice=forge_not_connected#report-forge"
+    );
+}
+
+#[tokio::test]
 async fn with_intrusion_alerts_off_the_security_page_is_hidden() {
     let server = Server::new().await;
     let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
@@ -10898,7 +11603,7 @@ async fn with_intrusion_alerts_off_the_security_page_is_hidden() {
     let page = server.get(&mut sam, BOTTLESHIP, "/admin/security").await;
     assert!(page.body.contains("This is switched off."), "{}", page.body);
     assert!(
-        page.body.contains("href=\"/admin/features\""),
+        page.body.contains("href=\"/admin/settings#extras\""),
         "{}",
         page.body
     );
@@ -11954,4 +12659,1002 @@ async fn a_co_admins_kuma_import_is_told_to_the_admin() {
         .post(&mut sam, "/admin/uptime/import/confirm", &sams)
         .await;
     assert!(done.body.contains("Added 0 apps"), "{}", done.body);
+}
+
+/// #521 task 2: the Web page kind of Add a check is a real form, with Test.
+#[tokio::test]
+async fn a_web_page_check_is_added_from_one_form_and_can_be_tried_first() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    // The kind opens on an address box with Test and Add.
+    let form = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime/new?kind=web")
+        .await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("action=\"/admin/uptime/web/add\""));
+    assert!(form.body.contains("name=\"address\""), "{}", form.body);
+    assert!(form.body.contains("formaction=\"/admin/uptime/web/test\""));
+
+    // A refused form keeps what was typed and says what is wrong; nothing is saved.
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            "name=Status+page&address=ftp%3A%2F%2Fexample.com%2Fstatus",
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
+    assert!(refused.body.contains("value=\"Status page\""));
+    assert!(refused.body.contains("ftp://example.com/status"));
+    assert!(
+        refused.body.contains("isn&#39;t a web address")
+            || refused.body.contains("isn't a web address")
+    );
+    assert!(
+        refused.body.contains("id=\"address-problem\"") || refused.body.contains("address-problem")
+    );
+
+    // A link-local address is refused at once.
+    let blocked = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/test",
+            "name=Meta&address=http%3A%2F%2F169.254.169.254%2Flatest",
+        )
+        .await;
+    assert!(
+        blocked.body.contains("never asks that address"),
+        "{}",
+        blocked.body
+    );
+
+    // Test saves nothing, even when it answers: a throwaway server.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buffer = vec![0; 2048];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    let tried = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/test",
+            &format!("name=Local&address=http%3A%2F%2F127.0.0.1%3A{port}%2Fstatus%3Fx%3D1"),
+        )
+        .await;
+    assert_eq!(tried.status, StatusCode::OK, "{}", tried.body);
+    assert!(tried.body.contains("It answered"), "{}", tried.body);
+    assert!(tried.body.contains("Nothing was saved"));
+    assert!(tried.body.contains("value=\"Local\""));
+    let list = server.get(&mut admin, BOTTLESHIP, "/admin/uptime").await;
+    assert!(!list.body.contains("127.0.0.1"), "a test saves nothing");
+
+    // Saving stores it; the list shows it before its first round.
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            "name=Status+page&address=https%3A%2F%2Fexample.com%2Fstatus%3Fx%3D1",
+        )
+        .await;
+    assert_eq!(added.location(), "/admin/uptime?notice=check-added#checks");
+    let list = server.get(&mut admin, BOTTLESHIP, "/admin/uptime").await;
+    assert!(list.body.contains("Status page"), "{}", list.body);
+    // The same address again says where it is kept.
+    let again = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            "name=Other&address=https%3A%2F%2Fexample.com%2Fstatus%3Fx%3D1",
+        )
+        .await;
+    assert!(again.body.contains("already checked"), "{}", again.body);
+
+    // The eleventh test in a minute is refused.
+    let mut last = String::new();
+    for _ in 0..11 {
+        last = server
+            .post(
+                &mut admin,
+                "/admin/uptime/web/test",
+                "name=x&address=ftp%3A%2F%2Fx",
+            )
+            .await
+            .body;
+    }
+    assert!(last.contains("more than 10 tests"), "{last}");
+
+    // A visitor who isn't signed in can do neither.
+    let mut visitor = Browser::default();
+    for path in ["/admin/uptime/web/add", "/admin/uptime/web/test"] {
+        let answer = server
+            .post(
+                &mut visitor,
+                path,
+                "name=x&address=https%3A%2F%2Fexample.org%2F",
+            )
+            .await;
+        assert_ne!(answer.status, StatusCode::OK, "{path}");
+        assert!(!answer.body.contains("example.org"), "{path}");
+    }
+}
+
+/// #521 task 4: a check made here can be paused, cloned and deleted; one
+/// that belongs to an app can only be paused.
+#[tokio::test]
+async fn a_check_can_be_paused_resumed_cloned_and_deleted() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0; 2048];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        }
+    });
+    let address = format!("http://127.0.0.1:{port}/status");
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            &format!("name=Status+page&address={}", encoded(&address)),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    bottleship::uptime::check_all(&server.db, false, bottleship::web::now()).await;
+    let page = format!("/admin/monitor?address={}", encoded(&address));
+    let open = server.get(&mut admin, BOTTLESHIP, &page).await;
+    assert_eq!(open.status, StatusCode::OK, "{}", open.body);
+    for word in [">Pause<", ">Edit<", ">Clone<", ">Delete<"] {
+        assert!(open.body.contains(word), "{word}: {}", open.body);
+    }
+    // Pausing shows "Resume" afterwards.
+    let paused = server
+        .post(
+            &mut admin,
+            "/admin/monitor/pause",
+            &format!("address={}&pause=1", encoded(&address)),
+        )
+        .await;
+    assert!(
+        paused.location().ends_with("&notice=paused"),
+        "{}",
+        paused.body
+    );
+    let shown = server.get(&mut admin, BOTTLESHIP, paused.location()).await;
+    assert!(shown.body.contains(">Resume<"), "{}", shown.body);
+    assert!(shown.body.contains("Paused. It is not checked"));
+    let resumed = server
+        .post(
+            &mut admin,
+            "/admin/monitor/pause",
+            &format!("address={}&pause=0", encoded(&address)),
+        )
+        .await;
+    assert!(resumed.location().ends_with("&notice=resumed"));
+    // Clone opens the form with the name and no address, and saves nothing.
+    let clone = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            "/admin/uptime/new?kind=web&name=Status+page",
+        )
+        .await;
+    assert!(
+        clone.body.contains("value=\"Status page\""),
+        "{}",
+        clone.body
+    );
+    assert!(!clone.body.contains("127.0.0.1"));
+    // Delete asks first, then removes the check with its history.
+    let ask = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/monitor/delete?address={}", encoded(&address)),
+        )
+        .await;
+    assert!(ask.body.contains("Delete this check?"), "{}", ask.body);
+    let gone = server
+        .post(
+            &mut admin,
+            "/admin/monitor/delete",
+            &format!("address={}", encoded(&address)),
+        )
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=deleted");
+    let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(!after.body.contains("Status page"), "{}", after.body);
+    // An address nobody made here can't be deleted this way.
+    let kept = server
+        .post(
+            &mut admin,
+            "/admin/monitor/delete",
+            "address=http%3A%2F%2Fapp.lan",
+        )
+        .await;
+    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+    // A visitor can do none of it.
+    let mut visitor = Browser::default();
+    for path in ["/admin/monitor/pause", "/admin/monitor/delete"] {
+        let answer = server.post(&mut visitor, path, "address=x&pause=1").await;
+        assert_ne!(answer.status, StatusCode::SEE_OTHER, "{path}");
+    }
+}
+
+/// #521 (tick boxes): several checks are paused, resumed and deleted at
+/// once, deleting asks first, and nothing happens with nothing ticked.
+#[tokio::test]
+async fn several_checks_can_be_paused_resumed_and_deleted_at_once() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let mut addresses = Vec::new();
+    for name in ["Alpha", "Beta", "Gamma"] {
+        let address = format!("http://{}.lan/", name.to_lowercase());
+        let added = server
+            .post(
+                &mut admin,
+                "/admin/uptime/web/add",
+                &format!("name={name}&address={}", encoded(&address)),
+            )
+            .await;
+        assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+        addresses.push(address);
+    }
+    bottleship::uptime::check_all(&server.db, false, bottleship::web::now()).await;
+    // Every row has a box, and the list has the three buttons.
+    let list = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    for word in [
+        "name=\"address\"",
+        "Pause selected",
+        "Resume selected",
+        "Delete selected",
+    ] {
+        assert!(list.body.contains(word), "{word}: {}", list.body);
+    }
+    // Nothing ticked: no change, and it says so.
+    let none = server
+        .post(&mut admin, "/admin/monitor/bulk", "do=pause")
+        .await;
+    assert_eq!(none.location(), "/admin/monitor?notice=bulk-none");
+    // Pause two of the three.
+    let two = format!(
+        "do=pause&address={}&address={}",
+        encoded(&addresses[0]),
+        encoded(&addresses[1])
+    );
+    let paused = server.post(&mut admin, "/admin/monitor/bulk", &two).await;
+    assert_eq!(paused.location(), "/admin/monitor?notice=bulk-paused");
+    let monitors = server
+        .db
+        .read(|db| bottleship::uptime::monitors(db, bottleship::web::now()))
+        .await
+        .unwrap();
+    let skipped: Vec<(&str, bool)> = monitors.iter().map(|m| (m.name.as_str(), m.skip)).collect();
+    assert!(skipped.contains(&("Alpha", true)) && skipped.contains(&("Beta", true)));
+    assert!(skipped.contains(&("Gamma", false)), "{skipped:?}");
+    // Resume them.
+    let resumed = server
+        .post(
+            &mut admin,
+            "/admin/monitor/bulk",
+            &two.replace("do=pause", "do=resume"),
+        )
+        .await;
+    assert_eq!(resumed.location(), "/admin/monitor?notice=bulk-resumed");
+    // Delete asks first and names the checks, then removes only those.
+    let ask = server
+        .post(
+            &mut admin,
+            "/admin/monitor/bulk",
+            &two.replace("do=pause", "do=delete"),
+        )
+        .await;
+    assert_eq!(ask.status, StatusCode::OK, "{}", ask.body);
+    for word in ["Delete these checks?", "Alpha", "Beta"] {
+        assert!(ask.body.contains(word), "{word}: {}", ask.body);
+    }
+    assert!(!ask.body.contains("Gamma"));
+    let still = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(still.body.contains("Alpha"), "asking must not delete");
+    let gone = server
+        .post(
+            &mut admin,
+            "/admin/monitor/bulk-delete",
+            &format!(
+                "address={}&address={}",
+                encoded(&addresses[0]),
+                encoded(&addresses[1])
+            ),
+        )
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=bulk-deleted");
+    let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(after.body.contains("Gamma"), "{}", after.body);
+    assert!(!after.body.contains(">Alpha<") && !after.body.contains(">Beta<"));
+    // A visitor can do none of it.
+    let mut visitor = Browser::default();
+    for path in ["/admin/monitor/bulk", "/admin/monitor/bulk-delete"] {
+        let answer = server.post(&mut visitor, path, "do=pause&address=x").await;
+        assert_ne!(answer.status, StatusCode::SEE_OTHER, "{path}");
+    }
+}
+
+/// #521 task 5: groups and tags are made and set from the open check's
+/// page, filter the list and are deleted without losing a check.
+#[tokio::test]
+async fn checks_can_be_grouped_and_tagged() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0; 2048];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        }
+    });
+    let mut addresses = Vec::new();
+    for name in ["First", "Second"] {
+        let address = format!("http://127.0.0.1:{port}/{}", name.to_lowercase());
+        server
+            .post(
+                &mut admin,
+                "/admin/uptime/web/add",
+                &format!("name={name}&address={}", encoded(&address)),
+            )
+            .await;
+        addresses.push(address);
+    }
+    bottleship::uptime::check_all(&server.db, false, bottleship::web::now()).await;
+    let first = &addresses[0];
+    // A new group and a new tag, made and set in one go.
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/monitor/group",
+            &format!(
+                "address={}&group=&new_group=Media&new_tag=Web&new_tag_colour=teal",
+                encoded(first)
+            ),
+        )
+        .await;
+    assert!(
+        saved.location().ends_with("&notice=organised"),
+        "{}",
+        saved.body
+    );
+    let list = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(list.body.contains("monitor-group-head"), "{}", list.body);
+    assert!(
+        list.body.contains("class=\"monitor-tag tag-teal\""),
+        "{}",
+        list.body
+    );
+    // A made-up colour and a repeated name are refused, and nothing changes.
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/monitor/group",
+            &format!("address={}&group=&new_group=media", encoded(&addresses[1])),
+        )
+        .await;
+    assert!(refused.location().ends_with("&notice=group-refused"));
+    let bad = server
+        .post(
+            &mut admin,
+            "/admin/monitor/group",
+            &format!(
+                "address={}&group=&new_tag=Odd&new_tag_colour=plaid",
+                encoded(&addresses[1])
+            ),
+        )
+        .await;
+    assert!(bad.location().ends_with("&notice=tag-refused"));
+    // Filtering by the tag keeps only the first check.
+    let tagged = server
+        .get(&mut admin, BOTTLESHIP, "/admin/monitor?tag=1")
+        .await;
+    assert!(tagged.body.contains(">First<"), "{}", tagged.body);
+    assert!(!tagged.body.contains(">Second<"), "{}", tagged.body);
+    // Deleting the group keeps both checks.
+    let gone = server
+        .post(&mut admin, "/admin/monitor/organise", "group=1")
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=label-deleted");
+    let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(after.body.contains(">First<") && after.body.contains(">Second<"));
+    assert!(!after.body.contains("monitor-group-head"));
+    // A member can do none of it.
+    let mut member = server.member(&mut admin, "kim", None).await;
+    let no = server
+        .post(&mut member, "/admin/monitor/organise", "tag=1")
+        .await;
+    assert_ne!(no.status, StatusCode::SEE_OTHER);
+}
+
+/// #521 task 6: a check in a maintenance time is not asked and is said to be
+/// in maintenance, on the monitor page and the public status page; when the
+/// time is deleted it is asked again.
+#[tokio::test]
+async fn a_check_in_maintenance_is_not_asked_and_the_status_page_says_so() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0; 2048];
+            let _ = stream.read(&mut buffer).await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        }
+    });
+    let address = format!("http://127.0.0.1:{port}/status");
+    server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            &format!("name=Shows&address={}", encoded(&address)),
+        )
+        .await;
+    let now = bottleship::web::now();
+    bottleship::uptime::check_all(&server.db, false, now).await;
+    server
+        .post(
+            &mut admin,
+            "/admin/uptime/save",
+            &format!("address={}&name=Shows&on_status=1", encoded(&address)),
+        )
+        .await;
+    server
+        .post(&mut admin, "/admin/uptime/status", "show=everyone&message=")
+        .await;
+    let checks = || {
+        let db = server.db.clone();
+        async move {
+            db.read(|db| {
+                db.query_row("SELECT count(*) FROM uptime_checks", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let before = checks().await;
+    // A refused form (no check chosen) saves nothing.
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/monitor/maintenance",
+            "name=Disks&kind=weekly&day=0&at=03%3A00&length=60",
+        )
+        .await;
+    assert_eq!(
+        refused.location(),
+        "/admin/monitor/maintenance?notice=refused"
+    );
+    // Every day, all day: on now, whatever the time.
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/monitor/maintenance",
+            &format!(
+                "name=Disks&kind=weekly&day=0&day=1&day=2&day=3&day=4&day=5&day=6&at=00%3A00&length=10080&check={}",
+                encoded(&address)
+            ),
+        )
+        .await;
+    assert_eq!(added.location(), "/admin/monitor/maintenance?notice=added");
+    let page = server
+        .get(&mut admin, BOTTLESHIP, "/admin/monitor/maintenance")
+        .await;
+    assert!(page.body.contains("On now"), "{}", page.body);
+    // Not asked during it.
+    bottleship::uptime::check_all(&server.db, false, now + 120).await;
+    assert_eq!(
+        checks().await,
+        before,
+        "a check in maintenance is not asked"
+    );
+    let monitor = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(monitor.body.contains(">Maintenance<"), "{}", monitor.body);
+    let public = server
+        .get(&mut Browser::default(), BOTTLESHIP, "/status")
+        .await;
+    assert!(public.body.contains(">Maintenance<"), "{}", public.body);
+    // Deleting it asks again.
+    let gone = server
+        .post(&mut admin, "/admin/monitor/maintenance/delete", "id=1")
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor/maintenance?notice=deleted");
+    bottleship::uptime::check_all(&server.db, false, now + 180).await;
+    assert!(checks().await > before);
+    let public = server
+        .get(&mut Browser::default(), BOTTLESHIP, "/status")
+        .await;
+    assert!(!public.body.contains(">Maintenance<"), "{}", public.body);
+    // A visitor can add nothing.
+    let mut visitor = Browser::default();
+    let no = server
+        .post(&mut visitor, "/admin/monitor/maintenance", "name=x")
+        .await;
+    assert_ne!(no.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn an_admin_makes_a_custom_api_and_a_bad_form_says_why() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    // A path with a host in it is refused, and says why.
+    let bad = server
+        .post(
+            &mut admin,
+            "/admin/integrations/custom",
+            "name=Stats&sign_in=none&path=%2F%2Fevil.example%2Fx&label0=Users&path0=data.users&how0=text",
+        )
+        .await;
+    assert!(bad.body.contains("must start with a slash"), "{}", bad.body);
+    // A good one is kept and listed on its page and with the integrations.
+    let made = server
+        .post(
+            &mut admin,
+            "/admin/integrations/custom",
+            "name=Stats&sign_in=bearer&path=%2Fapi%2Fstats&label0=Users&path0=data.users&how0=thousands",
+        )
+        .await;
+    assert_eq!(made.location(), "/admin/integrations/custom?notice=made");
+    let page = server
+        .get(&mut admin, BOTTLESHIP, "/admin/integrations/custom")
+        .await;
+    assert!(page.body.contains("custom-stats"), "{}", page.body);
+    let list = server
+        .get(&mut admin, BOTTLESHIP, "/admin/integrations")
+        .await;
+    assert!(list.body.contains("Made here"), "{}", list.body);
+}
+
+#[tokio::test]
+async fn a_custom_api_widget_shows_its_values_and_never_its_key() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const KEY: &str = "tok-4f9a1c27d0e84b5aa9c3";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = std::sync::Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buffer = vec![0; 8192];
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+            let body = r#"{"data": {"users": 12345}}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    server
+        .post(
+            &mut admin,
+            "/admin/dashboards",
+            &format!("id={board}&name=Home&access=signed_in"),
+        )
+        .await;
+    let made = server
+        .post(
+            &mut admin,
+            "/admin/integrations/custom",
+            "name=Stats&sign_in=bearer&path=%2Fapi%2Fstats&label0=Users&path0=data.users&how0=thousands",
+        )
+        .await;
+    assert_eq!(made.location(), "/admin/integrations/custom?notice=made");
+    let form = format!(
+        "kind=widget&title=My+stats&address=https%3A%2F%2Fstats.example.com&service=custom-stats&access=same&fetch_from={}&secret={KEY}",
+        encoded(&app)
+    );
+    let added = add_tile(&server, &mut admin, &board, &form).await;
+    assert!(
+        // An admin-made API starts admins-only, like a private app.
+        added.location().ends_with("notice=tile_added_private"),
+        "{}",
+        added.body
+    );
+    let dashboards =
+        bottleship::dashboards::Dashboards::new(server.db.clone(), server.auth.widget_sealer());
+    bottleship::widgets::fetch_all(&dashboards, now()).await;
+    let requests = seen.lock().unwrap().clone();
+    assert!(
+        requests.iter().any(|r| r.starts_with("GET /api/stats ")
+            && r.to_ascii_lowercase()
+                .contains(&format!("authorization: bearer {KEY}"))),
+        "{requests:?}"
+    );
+    let url = format!("/dashboard?id={board}");
+    let page = server.get(&mut admin, BOTTLESHIP, &url).await;
+    assert!(page.body.contains("Users: 12,345"), "{}", page.body);
+    assert!(!page.body.contains(KEY) && !page.body.contains("127.0.0.1"));
+    let theirs = server.get(&mut robin, BOTTLESHIP, &url).await;
+    assert!(!theirs.body.contains("12,345") && !theirs.body.contains(KEY));
+}
+
+/// Stage 3: the pickers offer machine items only once a machine is paired,
+/// and Containers once one allows containers. Items already on a board are
+/// left as they are.
+#[tokio::test]
+async fn machine_tiles_offered_only_once_paired() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    let kinds = |body: &str| -> Vec<String> {
+        let start = body.find("data-board-state=\"").unwrap() + 18;
+        let end = start + body[start..].find("\" ").unwrap();
+        let json = body[start..end]
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&");
+        let state: serde_json::Value = serde_json::from_str(&json).unwrap();
+        state["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let url = format!("/dashboard?id={board}&edit=1");
+    let legacy = format!("/admin/dashboard?id={board}");
+    let page = server.get(&mut admin, BOTTLESHIP, &url).await;
+    let before = kinds(&page.body);
+    assert!(before.contains(&"clock".to_string()), "{before:?}");
+    for kind in ["machines", "containers"] {
+        assert!(!before.contains(&kind.to_string()), "{kind}");
+        assert!(
+            !page.body.contains(&format!("option value=\"{kind}\"")),
+            "{kind}"
+        );
+    }
+    let form = server.get(&mut admin, BOTTLESHIP, &legacy).await;
+    assert!(!form.body.contains("id=\"kind-machine\""), "{}", form.body);
+
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO machines (id, name, made_at, paired_at, ghostship_key, allowed)
+                 VALUES ('machine-0001', 'Box', 1, 1, randomblob(32), 'stats')",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let after = kinds(&server.get(&mut admin, BOTTLESHIP, &url).await.body);
+    assert!(after.contains(&"machines".to_string()), "{after:?}");
+    assert!(!after.contains(&"containers".to_string()));
+    let form = server.get(&mut admin, BOTTLESHIP, &legacy).await;
+    assert!(form.body.contains("id=\"kind-machine\""));
+    server
+        .db
+        .call(|db| db.execute("UPDATE machines SET allowed = 'stats,containers'", []))
+        .await
+        .unwrap();
+    let after = kinds(&server.get(&mut admin, BOTTLESHIP, &url).await.body);
+    assert!(after.contains(&"containers".to_string()), "{after:?}");
+}
+
+#[tokio::test]
+async fn the_picker_says_which_widgets_still_need_a_connection() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    let kinds = |body: &str| -> Vec<(String, bool)> {
+        let start = body.find("data-board-state=\"").unwrap() + 18;
+        let end = start
+            + body[start..]
+                .find('"')
+                .map_or(0, |_| body[start..].find("\" ").unwrap());
+        let json = body[start..end]
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&");
+        let state: serde_json::Value = serde_json::from_str(&json).unwrap();
+        state["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                (
+                    k["kind"].as_str().unwrap().to_string(),
+                    k["needs"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let url = format!("/dashboard?id={board}&edit=1");
+    let before = kinds(&server.get(&mut admin, BOTTLESHIP, &url).await.body);
+    assert!(before.contains(&("weather".to_string(), true)));
+    assert!(before.contains(&("clock".to_string(), false)));
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO app_connections (name, kind, address, created_at) VALUES ('Weather', 'weather', 'https://api.open-meteo.com', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let after = kinds(&server.get(&mut admin, BOTTLESHIP, &url).await.body);
+    assert!(after.contains(&("weather".to_string(), false)));
+    assert!(after.contains(&("airquality".to_string(), true)));
+}
+
+#[tokio::test]
+async fn choosing_how_long_reports_are_kept_needs_two_step_and_is_written_down() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let saved = server
+        .post(&mut admin, "/admin/reports/keep", "keep=90")
+        .await;
+    assert_eq!(saved.location(), "/admin/reports?notice=keep#report-keep");
+    let logged: i64 = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM activity WHERE subject = 'reports:keep' AND after = '90'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(logged, 1);
+}
+
+/// #521 audit, task 2: the Add a check page opens on Web page with an
+/// address box, and each kind is chosen with a plain link (the kind list needs no script), so it works
+/// with JavaScript off.
+#[tokio::test]
+async fn the_add_page_opens_on_web_page_and_each_kind_is_a_plain_link() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let new = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime/new")
+        .await;
+    assert_eq!(new.status, StatusCode::OK);
+    assert!(new.body.contains("name=\"address\""), "{}", new.body);
+    assert!(new.body.contains("action=\"/admin/uptime/web/add\""));
+    // The chosen kind is marked, and the others are links that need no script.
+    assert!(
+        new.body
+            .contains("href=\"/admin/uptime/new?kind=web\" aria-current=\"true\""),
+        "{}",
+        new.body
+    );
+    for kind in ["tcp", "dns", "ping", "heartbeat"] {
+        let href = format!("<a class=\"uptime-kind\" href=\"/admin/uptime/new?kind={kind}\">");
+        assert!(new.body.contains(&href), "{kind}: {}", new.body);
+    }
+    // A kind that isn't there opens on nothing rather than on a wrong form.
+    let ping = server
+        .get(&mut admin, BOTTLESHIP, "/admin/uptime/new?kind=ping")
+        .await;
+    assert!(!ping.body.contains("action=\"/admin/uptime/web/add\""));
+}
+
+/// #521 audit, review focus 4: a check that comes from an app is paused,
+/// never cloned or deleted, and its page says where it comes from.
+#[tokio::test]
+async fn a_check_from_an_app_offers_pause_not_delete() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let address = "http://app.example.com:8080";
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO monitors (address, name, seen_at) VALUES (?1, 'Sonarr', 1)",
+                [address],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let open = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/monitor?address={}", encoded(address)),
+        )
+        .await;
+    assert_eq!(open.status, StatusCode::OK, "{}", open.body);
+    for word in [">Pause<", ">Edit<"] {
+        assert!(open.body.contains(word), "{word}");
+    }
+    for word in [">Clone<", ">Delete<"] {
+        assert!(!open.body.contains(word), "{word} must not be offered");
+    }
+    let edit = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/uptime/check?address={}", encoded(address)),
+        )
+        .await;
+    assert!(
+        edit.body.contains("comes from"),
+        "Edit says where it comes from: {}",
+        edit.body
+    );
+    assert!(!edit.body.contains("name=\"from\""), "no address box");
+    // Delete is refused whatever is posted.
+    let kept = server
+        .post(
+            &mut admin,
+            "/admin/monitor/delete",
+            &format!("address={}", encoded(address)),
+        )
+        .await;
+    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+}
+
+/// #521 audit, review focus 3: editing a web check's address keeps its
+/// history and group; a refused address changes nothing.
+#[tokio::test]
+async fn editing_a_web_checks_address_keeps_its_history_and_group() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let old = "https://status.example.com/health";
+    let new = "https://status.example.com/ready";
+    let added = server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            &format!("name=Health&address={}", encoded(old)),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let id = server.db.read(bottleship::uptime::web::list).await.unwrap()[0].id;
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO monitors (address, name, seen_at, up) VALUES (?1, 'Health', 1, 1)",
+                [old],
+            )?;
+            db.execute(
+                "INSERT INTO uptime_checks (address, at, up, ms) VALUES (?1, 5, 1, 7)",
+                [old],
+            )?;
+            let group = bottleship::uptime::groups::add_group(db, "Core")?;
+            if let Ok(group) = group {
+                bottleship::uptime::groups::assign(db, old, Some(group), &[])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // The Edit page for a web check has the address box.
+    let edit = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/uptime/edit?address={}", encoded(old)),
+        )
+        .await;
+    assert_eq!(edit.status, StatusCode::OK, "{}", edit.body);
+    assert!(edit.body.contains("action=\"/admin/uptime/edit\""));
+    // A refused address changes nothing and says why.
+    let bad = server
+        .post(
+            &mut admin,
+            "/admin/uptime/edit",
+            &format!("id={id}&from={}&address=ftp%3A%2F%2Fx", encoded(old)),
+        )
+        .await;
+    assert!(
+        bad.location().ends_with("&notice=address-bad"),
+        "{}",
+        bad.body
+    );
+    // A good one moves everything with it.
+    let moved = server
+        .post(
+            &mut admin,
+            "/admin/uptime/edit",
+            &format!("id={id}&from={}&address={}", encoded(old), encoded(new)),
+        )
+        .await;
+    assert!(
+        moved.location().ends_with("&notice=address-changed"),
+        "{}",
+        moved.body
+    );
+    let (checks, group, web) = server
+        .db
+        .read(move |db| {
+            let count = |sql: &str, address: &str| -> rusqlite::Result<i64> {
+                db.query_row(sql, [address], |row| row.get(0))
+            };
+            Ok((
+                count("SELECT count(*) FROM uptime_checks WHERE address = ?1", new)?,
+                count(
+                    "SELECT count(*) FROM check_group_members WHERE address = ?1",
+                    new,
+                )?,
+                count("SELECT count(*) FROM web_checks WHERE address = ?1", new)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!((checks, group, web), (1, 1, 1));
+    // Nothing is left under the old address, and a visitor can't do this.
+    let list = server.get(&mut admin, BOTTLESHIP, "/admin/uptime").await;
+    assert!(!list.body.contains("/health"), "{}", list.body);
+    let mut visitor = Browser::default();
+    let refused = server
+        .post(
+            &mut visitor,
+            "/admin/uptime/edit",
+            &format!("id={id}&from=x&address={}", encoded(old)),
+        )
+        .await;
+    assert_ne!(refused.status, StatusCode::SEE_OTHER);
+}
+
+/// #521 audit, task 3: on the Monitor page down checks come first and
+/// paused ones last, and a paused check says so in words.
+#[tokio::test]
+async fn the_monitor_list_puts_down_checks_first_and_paused_ones_last() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO monitors (address, name, up, skip, seen_at) VALUES
+                   ('http://a.example.com', 'Alpha', 1, 0, 1),
+                   ('http://m.example.com', 'Mike', NULL, 1, 1),
+                   ('http://z.example.com', 'Zulu', 0, 0, 1);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let page = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let at = |name: &str| page.body.find(&format!(">{name}<")).unwrap_or(usize::MAX);
+    assert!(at("Zulu") < at("Alpha"), "down first");
+    assert!(at("Alpha") < at("Mike"), "paused last");
+    assert!(page.body.contains(">Paused<"), "{}", page.body);
+    assert!(page.body.contains(">Down<"));
 }

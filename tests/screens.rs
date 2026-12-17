@@ -45,6 +45,7 @@ async fn fetch_from(address: &str, path: &str) -> Answer {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db: db.clone(),
         auth,
         home_networks: Vec::new().into(),
@@ -242,6 +243,10 @@ async fn fields_without_problems_are_not_marked_invalid() {
 #[tokio::test]
 async fn the_problem_list_links_to_each_field() {
     let page = fetch(WITH_PROBLEMS).await.body;
+    assert!(
+        page.contains("class=\"problem-list\" role=\"group\" aria-labelledby="),
+        "a screen reader reads its name when it gets the focus (#432)"
+    );
     let list = page.find("There is a problem").unwrap();
     let heading = page.find("<h1").unwrap();
     assert!(list < heading, "the list comes before everything else");
@@ -374,6 +379,123 @@ async fn the_stylesheet_is_served() {
     assert!(answer.body.contains(":focus-visible"));
 }
 
+/// No screen is written with an inline `style` (the browser rules refuse
+/// it): every bar, fill and colour is a class in the stylesheet. This reads
+/// the source of every page and every shared part, so a screen that no other
+/// test opens is covered too. The pieces that only talk about `style=` are
+/// left out: comments, a test's own words, and the file that tests how
+/// foreign HTML is cleaned.
+#[test]
+fn no_screen_is_written_with_an_inline_style() {
+    fn walk(folder: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let name = path.display().to_string();
+            // Foreign HTML (an uploaded page) is cleaned by this one; and
+            // "the ship is down" is one line Caddy itself answers with when
+            // Bottleship can't be asked for a stylesheet (a Caddyfile has no
+            // room for a style block's braces).
+            if name.ends_with("src/sites/outside.rs") || name.ends_with("src/maintenance.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (number, line) in source.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let says_style = code.contains(" style=");
+                let a_test_says_so = line.contains("assert!(") || line.contains("assert_eq!(");
+                if says_style && !a_test_says_so {
+                    found.push(format!("{name}:{}: {}", number + 1, line.trim()));
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    assert!(
+        found.is_empty(),
+        "use a class in static/bottleship.css, not style=:\n{}",
+        found.join("\n")
+    );
+}
+
+/// Colours come from the theme's tokens (`var(--done)`), never typed into a
+/// rule: a typed colour ignores every theme and the "good is blue" rule.
+/// Allowed: a token's own definition (`--name: #hex`), and the two plain
+/// backgrounds behind other people's content (a framed page is drawn on
+/// white, a video on black), the app-letter fallback, and the see-through
+/// greys of an embedded table.
+#[test]
+fn the_stylesheet_types_no_colour_into_a_rule() {
+    let css = include_str!("../static/bottleship.css");
+    let mut found = Vec::new();
+    let mut in_comment = false;
+    for (number, line) in css.lines().enumerate() {
+        let mut code = String::new();
+        let mut rest = line;
+        loop {
+            if in_comment {
+                match rest.find("*/") {
+                    Some(end) => {
+                        rest = &rest[end + 2..];
+                        in_comment = false;
+                    }
+                    None => break,
+                }
+            } else {
+                match rest.find("/*") {
+                    Some(start) => {
+                        code.push_str(&rest[..start]);
+                        rest = &rest[start + 2..];
+                        in_comment = true;
+                    }
+                    None => {
+                        code.push_str(rest);
+                        break;
+                    }
+                }
+            }
+        }
+        let code = code.trim();
+        if code.starts_with("--") || code.is_empty() {
+            continue;
+        }
+        let typed = code.match_indices('#').any(|(at, _)| {
+            let digits = code[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_hexdigit)
+                .count();
+            matches!(digits, 3 | 4 | 6 | 8)
+                && !code[at + 1 + digits..].starts_with(|c: char| c.is_ascii_alphanumeric())
+        });
+        let allowed = [
+            "background: #fff;",
+            "background: #000;",
+            "var(--app-letter, #ffffff)",
+            // A table drawn inside someone else's page has none of our
+            // tokens, so its borders fall back to a see-through grey; and
+            // "no edge" is a see-through nothing.
+            "var(--border, #8886)",
+            "0 0 #0000",
+        ]
+        .iter()
+        .any(|ok| code.contains(ok));
+        if typed && !allowed {
+            found.push(format!("static/bottleship.css:{}: {code}", number + 1));
+        }
+    }
+    assert!(found.is_empty(), "use a theme token:\n{}", found.join("\n"));
+}
+
 #[test]
 fn the_stylesheet_respects_the_visitors_settings() {
     let css = include_str!("../static/bottleship.css");
@@ -397,7 +519,8 @@ fn the_stylesheet_respects_the_visitors_settings() {
     // Focus is never hidden, except on `main`, which only the skip link
     // focuses and which would otherwise draw a ring round the whole page,
     // and the What's new window's title (#491), which only its script
-    // focuses, so a screen reader starts there.
+    // focuses, so a screen reader starts there. The same for a form's
+    // outcome (#432): its script focuses it, and it isn't something to press.
     let hidden: Vec<&str> = css
         .split('}')
         .filter(|rule| rule.contains("outline: none") || rule.contains("outline: 0;"))
@@ -415,6 +538,7 @@ fn the_stylesheet_respects_the_visitors_settings() {
         hidden,
         vec![
             "main:focus,\nmain:focus-visible",
+            ".problem-list:focus,\n.notice[tabindex=\"-1\"]:focus",
             ".whats-new #whats-new-title:focus,\n.whats-new #whats-new-title:focus-visible"
         ]
     );
@@ -451,10 +575,25 @@ fn screens_never_say_website() {
 
 #[test]
 fn screens_contain_no_words_typed_straight_in() {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/web/pages");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
+    // Pages may keep parts in a folder of their own (`pages/admin_container_alerts/`):
+    // every file under the folder is read, folders included.
+    let mut folders = vec![std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/web/pages"
+    ))];
+    let mut files = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    for path in files {
         let source = std::fs::read_to_string(&path).unwrap();
         for (number, line) in source.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
@@ -480,4 +619,33 @@ fn screens_contain_no_words_typed_straight_in() {
 /// Any other `<script` still fails them.
 fn without_shell_script(html: &str) -> String {
     html.replacen("<script src=\"/static/shell.js\" defer></script>", "", 1)
+}
+
+#[test]
+fn no_page_has_a_change_fold() {
+    // #524: a setting is its own control; no "Change" link folds it away.
+    fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs" || e == "css") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text.contains("change_fold") || text.contains("change-fold") {
+                    found.push(path.display().to_string());
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(std::path::Path::new("src"), &mut found);
+    walk(std::path::Path::new("static"), &mut found);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn no_page_text_says_your_own_home() {
+    // #524 task 7: the go-to-Pages sentence and its heading are gone.
+    let text = std::fs::read_to_string("src/web/text.rs").unwrap();
+    assert!(!text.contains("Your own Home"));
 }

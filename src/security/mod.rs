@@ -698,7 +698,7 @@ fn machine_took_one(machine: &str, now: i64) -> i64 {
 
 /// Said with a machine's last intrusion alert this hour.
 const MACHINE_HELD_NOTE: &str =
-    " More from this machine are held back until the hour is over (they are on the page).";
+    " More from this host are held back until the hour is over (they are on the page).";
 
 /// Counts one intrusion alert against the hour, if there is room. Like the
 /// number rules' hour: the clock stepping back keeps the count.

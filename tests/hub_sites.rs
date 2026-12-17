@@ -134,6 +134,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -413,6 +414,7 @@ impl Server {
                 bottleship::auth::Rank::CoAdmin,
                 Vec::new(),
                 None,
+                bottleship::auth::SpacesAllowed::No,
                 now(),
             )
             .await
@@ -516,7 +518,7 @@ async fn one_site_shows_its_name_and_a_plus_and_nothing_to_fold() {
     assert!(!page.body.contains("class=\"site-for\""));
     assert!(
         page.body
-            .contains("<title>Look \u{2013} Bottleship</title>"),
+            .contains("<title>Appearance \u{2013} Bottleship</title>"),
         "{}",
         page.body
     );
@@ -526,20 +528,14 @@ async fn one_site_shows_its_name_and_a_plus_and_nothing_to_fold() {
 async fn several_sites_fold_and_the_chosen_one_is_open() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
-    let cats = server
-        .add_site(
-            &mut admin,
-            "All Cats Are Beautiful",
-            "acorn.example",
-        )
-        .await;
-    assert_eq!((punch, cats), (2, 3));
+    let acorn = server.add_site(&mut admin, "Acorn", "acorn.example").await;
+    assert_eq!((orchard, acorn), (2, 3));
 
     let page = server
-        .get(&mut admin, &format!("/admin/look?site={punch}"))
+        .get(&mut admin, &format!("/admin/look?site={orchard}"))
         .await;
     let menu = menu_of(&page.body);
     let groups = groups_of(menu);
@@ -581,7 +577,7 @@ async fn several_sites_fold_and_the_chosen_one_is_open() {
     );
     assert!(
         page.body
-            .contains("<title>Look \u{2013} Orchard \u{2013} Bottleship</title>"),
+            .contains("<title>Appearance \u{2013} Orchard \u{2013} Bottleship</title>"),
         "{}",
         page.body
     );
@@ -595,7 +591,7 @@ async fn a_folded_group_is_remembered_for_that_admin_only() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
     let mut kit = server.co_admin(&admin, "Kit").await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     // Opened by Sam, so it stays open on a page for the main site.
@@ -603,7 +599,7 @@ async fn a_folded_group_is_remembered_for_that_admin_only() {
         .post(
             &mut admin,
             "/admin/sites/fold",
-            &format!("site={punch}&open=1"),
+            &format!("site={orchard}&open=1"),
         )
         .await;
     assert_eq!(saved.status, StatusCode::NO_CONTENT);
@@ -624,7 +620,7 @@ async fn a_folded_group_is_remembered_for_that_admin_only() {
         .post(
             &mut admin,
             "/admin/sites/fold",
-            &format!("site={punch}&open=0"),
+            &format!("site={orchard}&open=0"),
         )
         .await;
     let page = server.get(&mut admin, "/admin/look").await;
@@ -681,16 +677,16 @@ async fn an_unknown_or_missing_site_means_the_main_site_never_an_error() {
 async fn editing_a_second_sites_look_leaves_the_first_alone() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     // The form keeps the site, and so does the redirect after it.
     let look = server
-        .get(&mut admin, &format!("/admin/look?site={punch}"))
+        .get(&mut admin, &format!("/admin/look?site={orchard}"))
         .await;
     assert!(
         look.body
-            .contains(&format!("action=\"/admin/look/apply?site={punch}\"")),
+            .contains(&format!("action=\"/admin/look/apply?site={orchard}\"")),
         "{}",
         look.body
     );
@@ -705,7 +701,7 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
     let applied = server
         .upload(
             &mut admin,
-            &format!("/admin/look/apply?site={punch}"),
+            &format!("/admin/look/apply?site={orchard}"),
             &[
                 Part::Text("theme", &theme),
                 Part::Text("accent", "#7a3a00"),
@@ -716,7 +712,7 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
         .await;
     assert_eq!(applied.status, StatusCode::SEE_OTHER, "{}", applied.body);
     assert!(
-        applied.location().contains(&format!("site={punch}")),
+        applied.location().contains(&format!("site={orchard}")),
         "{}",
         applied.location()
     );
@@ -734,7 +730,7 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
     assert!(
         themes
             .iter()
-            .any(|(site, found)| *site == punch && *found == theme),
+            .any(|(site, found)| *site == orchard && *found == theme),
         "{themes:?}"
     );
     assert!(
@@ -749,7 +745,7 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
     assert_eq!(
         server
             .auth
-            .in_site(bottleship::hub_site::HubSiteId(punch))
+            .in_site(bottleship::hub_site::HubSiteId(orchard))
             .look()
             .await
             .unwrap()
@@ -762,7 +758,7 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
 async fn pages_and_the_rest_belong_to_the_chosen_site() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     // The same page name works on both sites.
@@ -770,12 +766,12 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     let made = server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=About",
         )
         .await;
     assert!(
-        made.location().contains(&format!("site={punch}")),
+        made.location().contains(&format!("site={orchard}")),
         "{}",
         made.location()
     );
@@ -794,13 +790,13 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     // The list for a site shows only its own; a page of another site is not
     // found through this one (the by-id rule).
     let list = server
-        .get(&mut admin, &format!("/admin/pages?site={punch}"))
+        .get(&mut admin, &format!("/admin/pages?site={orchard}"))
         .await;
     assert!(list.body.contains("About"));
     let other = server
         .get(
             &mut admin,
-            &format!("/admin/page?id={main_page}&site={punch}"),
+            &format!("/admin/page?id={main_page}&site={orchard}"),
         )
         .await;
     assert_ne!(other.status, StatusCode::OK, "{}", other.body);
@@ -808,7 +804,7 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     let done = server
         .post(
             &mut admin,
-            &format!("/admin/redirects?site={punch}"),
+            &format!("/admin/redirects?site={orchard}"),
             "place=bottleship&from=/old&to=/new&kind=permanent",
         )
         .await;
@@ -828,7 +824,7 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     let board = server
         .post(
             &mut admin,
-            &format!("/admin/dashboards?site={punch}"),
+            &format!("/admin/dashboards?site={orchard}"),
             "add=1&name=Lab",
         )
         .await;
@@ -843,8 +839,8 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     let branded = server
         .post(
             &mut admin,
-            &format!("/admin/branding?site={punch}"),
-            "site_name=Punch&tagline=Hello",
+            &format!("/admin/branding?site={orchard}"),
+            "site_name=Orchard&tagline=Hello",
         )
         .await;
     assert_eq!(branded.status, StatusCode::SEE_OTHER, "{}", branded.body);
@@ -857,7 +853,7 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
         })
         .await
         .unwrap();
-    assert_eq!(names.last(), Some(&(2, "Punch".to_string())));
+    assert_eq!(names.last(), Some(&(2, "Orchard".to_string())));
     assert!(
         names
             .iter()
@@ -867,7 +863,7 @@ async fn pages_and_the_rest_belong_to_the_chosen_site() {
     // The menu's name for it follows.
     assert_eq!(
         server
-            .count("SELECT COUNT(*) FROM hub_sites WHERE name = 'Punch'")
+            .count("SELECT COUNT(*) FROM hub_sites WHERE name = 'Orchard'")
             .await,
         1
     );
@@ -1206,7 +1202,7 @@ async fn adding_and_removing_need_the_same_origin_and_confirming_it_is_you() {
 async fn removing_a_site_deletes_only_its_own_rows_after_listing_them() {
     let server = Server::new().await;
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     // Things on both sites.
@@ -1214,14 +1210,14 @@ async fn removing_a_site_deletes_only_its_own_rows_after_listing_them() {
     server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Theirs",
         )
         .await;
     server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Theirs+two",
         )
         .await;
@@ -1231,14 +1227,14 @@ async fn removing_a_site_deletes_only_its_own_rows_after_listing_them() {
     server
         .post(
             &mut admin,
-            &format!("/admin/dashboards?site={punch}"),
+            &format!("/admin/dashboards?site={orchard}"),
             "add=1&name=Theirs",
         )
         .await;
     server
         .post(
             &mut admin,
-            &format!("/admin/redirects?site={punch}"),
+            &format!("/admin/redirects?site={orchard}"),
             "place=bottleship&from=/a&to=/b&kind=permanent",
         )
         .await;
@@ -1264,7 +1260,7 @@ async fn removing_a_site_deletes_only_its_own_rows_after_listing_them() {
         .await;
 
     let ask = server
-        .get(&mut admin, &format!("/admin/site/remove?site={punch}"))
+        .get(&mut admin, &format!("/admin/site/remove?site={orchard}"))
         .await;
     assert_eq!(ask.status, StatusCode::OK);
     for line in [
@@ -1287,7 +1283,11 @@ async fn removing_a_site_deletes_only_its_own_rows_after_listing_them() {
     assert_eq!(server.count("SELECT COUNT(*) FROM hub_sites").await, 2);
     // Removing: everything of the site goes; the main site's rows stay.
     let done = server
-        .post(&mut admin, &format!("/admin/site/remove?site={punch}"), "")
+        .post(
+            &mut admin,
+            &format!("/admin/site/remove?site={orchard}"),
+            "",
+        )
         .await;
     assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
     for table in [
@@ -1397,11 +1397,15 @@ async fn the_overview_lists_each_site_as_a_card_with_its_status() {
 async fn removing_a_site_needs_two_factor_because_its_apps_go_too() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     let refused = server
-        .post(&mut admin, &format!("/admin/site/remove?site={punch}"), "")
+        .post(
+            &mut admin,
+            &format!("/admin/site/remove?site={orchard}"),
+            "",
+        )
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert_eq!(server.count("SELECT COUNT(*) FROM hub_sites").await, 2);
@@ -1411,7 +1415,7 @@ async fn removing_a_site_needs_two_factor_because_its_apps_go_too() {
 async fn saving_the_homepage_on_a_second_site_leaves_the_main_sites_alone() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     server
@@ -1423,7 +1427,7 @@ async fn saving_the_homepage_on_a_second_site_leaves_the_main_sites_alone() {
     server
         .post(
             &mut admin,
-            &format!("/admin/dashboards?site={punch}"),
+            &format!("/admin/dashboards?site={orchard}"),
             "add=1&name=Theirs",
         )
         .await;
@@ -1433,7 +1437,7 @@ async fn saving_the_homepage_on_a_second_site_leaves_the_main_sites_alone() {
     let saved = server
         .post(
             &mut admin,
-            &format!("/admin/landing?site={punch}"),
+            &format!("/admin/landing?site={orchard}"),
             &format!("home_welcome=Hello+there&home_admins=dashboard:{main_board}&home_users=dashboard:{their_board}"),
         )
         .await;
@@ -1485,14 +1489,14 @@ async fn saving_the_homepage_on_a_second_site_leaves_the_main_sites_alone() {
 async fn viewing_a_second_sites_menu_page_fills_only_its_own_items() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     server.make_page(&mut admin, "blank", "Mine").await;
     server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Theirs",
         )
         .await;
@@ -1505,7 +1509,7 @@ async fn viewing_a_second_sites_menu_page_fills_only_its_own_items() {
         .await
         .unwrap();
     let page = server
-        .get(&mut admin, &format!("/admin/pages/menu?site={punch}"))
+        .get(&mut admin, &format!("/admin/pages/menu?site={orchard}"))
         .await;
     assert_eq!(page.status, StatusCode::OK);
     let items: Vec<(i64, i64)> = server
@@ -1527,7 +1531,7 @@ async fn viewing_a_second_sites_menu_page_fills_only_its_own_items() {
 async fn a_tile_of_another_site_is_not_found_through_this_one() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     server
@@ -1547,7 +1551,7 @@ async fn a_tile_of_another_site_is_not_found_through_this_one() {
         || bottleship::dashboards::Dashboards::new(server.db.clone(), server.auth.widget_sealer());
     assert!(boards().tile_title(&who, tile).await.unwrap().is_some());
     assert!(boards().tile_kind(&who, tile).await.unwrap().is_some());
-    let other = boards().in_site(bottleship::hub_site::HubSiteId(punch));
+    let other = boards().in_site(bottleship::hub_site::HubSiteId(orchard));
     assert!(other.tile_title(&who, tile).await.unwrap().is_none());
     assert!(other.tile_kind(&who, tile).await.unwrap().is_none());
     let set = other
@@ -1567,14 +1571,14 @@ async fn a_tile_of_another_site_is_not_found_through_this_one() {
 async fn branding_cannot_give_a_site_a_name_another_site_has() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     for name in ["Bottleship", "bottleship"] {
         let refused = server
             .post(
                 &mut admin,
-                &format!("/admin/branding?site={punch}"),
+                &format!("/admin/branding?site={orchard}"),
                 &format!("site_name={name}&tagline="),
             )
             .await;
@@ -1594,14 +1598,14 @@ async fn branding_cannot_give_a_site_a_name_another_site_has() {
     let renamed = server
         .post(
             &mut admin,
-            &format!("/admin/branding?site={punch}"),
-            "site_name=Punch&tagline=",
+            &format!("/admin/branding?site={orchard}"),
+            "site_name=Orchard&tagline=",
         )
         .await;
     assert_eq!(renamed.status, StatusCode::SEE_OTHER, "{}", renamed.body);
     assert_eq!(
         server
-            .count("SELECT COUNT(*) FROM hub_sites WHERE name = 'Punch'")
+            .count("SELECT COUNT(*) FROM hub_sites WHERE name = 'Orchard'")
             .await,
         1
     );
@@ -1666,19 +1670,19 @@ async fn only_a_sites_own_pages_read_the_site_number() {
 
 // ----- step 48c: each site answers at its own domain ------------------------
 
-const PUNCH: &str = "orchard.example";
+const ORCHARD: &str = "orchard.example";
 
 /// Two sites, each with a public page called About (different words), and
 /// Bottleship online at example.com.
 async fn two_sites_online() -> (Server, Browser, i64) {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server.add_site(&mut admin, "Orchard", PUNCH).await;
+    let orchard = server.add_site(&mut admin, "Orchard", ORCHARD).await;
     server.make_page(&mut admin, "blank", "About").await;
     let made = server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=About",
         )
         .await;
@@ -1687,7 +1691,7 @@ async fn two_sites_online() -> (Server, Browser, i64) {
     let done = server
         .post(
             &mut admin,
-            &format!("/admin/redirects?site={punch}"),
+            &format!("/admin/redirects?site={orchard}"),
             "place=bottleship&from=/old&to=/new&kind=permanent",
         )
         .await;
@@ -1697,11 +1701,11 @@ async fn two_sites_online() -> (Server, Browser, i64) {
         .call(|db| {
             db.execute(
                 "UPDATE pages SET visibility = 'everyone', draft = 0,
-                     title = CASE hub_site_id WHEN 1 THEN 'Main about' ELSE 'Punch about' END",
+                     title = CASE hub_site_id WHEN 1 THEN 'Main about' ELSE 'Orchard about' END",
                 [],
             )?;
             db.execute(
-                "UPDATE hub_site_settings SET value = 'Punch Club'
+                "UPDATE hub_site_settings SET value = 'Orchard Club'
                  WHERE hub_site_id = 2 AND key = 'site_name'",
                 [],
             )?;
@@ -1710,7 +1714,7 @@ async fn two_sites_online() -> (Server, Browser, i64) {
         .await
         .unwrap();
     server.go_online().await;
-    (server, admin, punch)
+    (server, admin, orchard)
 }
 
 async fn slug_of(server: &Server, site: i64) -> String {
@@ -1729,31 +1733,31 @@ async fn slug_of(server: &Server, site: i64) -> String {
 
 #[tokio::test]
 async fn each_domain_shows_its_own_sites_pages_and_name() {
-    let (server, _admin, punch) = two_sites_online().await;
+    let (server, _admin, orchard) = two_sites_online().await;
     let main_slug = slug_of(&server, 1).await;
-    let punch_slug = slug_of(&server, punch).await;
+    let orchard_slug = slug_of(&server, orchard).await;
     let mut visitor = Browser::default();
     let there = server
-        .get_at(&mut visitor, PUNCH, &format!("/p/{punch_slug}"))
+        .get_at(&mut visitor, ORCHARD, &format!("/p/{orchard_slug}"))
         .await;
     assert_eq!(there.status, StatusCode::OK, "{}", there.body);
-    assert!(there.body.contains("Punch about"), "{}", there.body);
-    assert!(there.body.contains("Punch Club"), "{}", there.body);
+    assert!(there.body.contains("Orchard about"), "{}", there.body);
+    assert!(there.body.contains("Orchard Club"), "{}", there.body);
     assert!(!there.body.contains("Main about"));
     // Its homepage wears its own name too.
-    let front = server.get_at(&mut visitor, PUNCH, "/").await;
+    let front = server.get_at(&mut visitor, ORCHARD, "/").await;
     assert_eq!(
         front.status,
         StatusCode::OK,
         "{:?}",
         front.headers.get("location")
     );
-    assert!(front.body.contains("Punch Club"), "{}", front.body);
+    assert!(front.body.contains("Orchard Club"), "{}", front.body);
     // The main site's page is not found through the other domain, and the
     // other way round.
-    if main_slug != punch_slug {
+    if main_slug != orchard_slug {
         let crossed = server
-            .get_at(&mut visitor, PUNCH, &format!("/p/{main_slug}"))
+            .get_at(&mut visitor, ORCHARD, &format!("/p/{main_slug}"))
             .await;
         assert_eq!(crossed.status, StatusCode::NOT_FOUND, "{}", crossed.body);
     }
@@ -1762,10 +1766,10 @@ async fn each_domain_shows_its_own_sites_pages_and_name() {
         .await;
     assert_eq!(main.status, StatusCode::OK, "{}", main.body);
     assert!(main.body.contains("Main about"));
-    assert!(!main.body.contains("Punch Club"));
-    if main_slug != punch_slug {
+    assert!(!main.body.contains("Orchard Club"));
+    if main_slug != orchard_slug {
         let crossed = server
-            .get_at(&mut visitor, ONLINE, &format!("/p/{punch_slug}"))
+            .get_at(&mut visitor, ONLINE, &format!("/p/{orchard_slug}"))
             .await;
         assert_eq!(crossed.status, StatusCode::NOT_FOUND);
     }
@@ -1775,10 +1779,10 @@ async fn each_domain_shows_its_own_sites_pages_and_name() {
 async fn an_unknown_name_is_refused_online_and_home_is_always_the_main_site() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server.add_site(&mut admin, "Orchard", PUNCH).await;
+    let orchard = server.add_site(&mut admin, "Orchard", ORCHARD).await;
     // At home, by any name, it is the main site, as before.
     let mut visitor = Browser::default();
-    let home = server.get_at(&mut visitor, PUNCH, "/").await;
+    let home = server.get_at(&mut visitor, ORCHARD, "/").await;
     assert_ne!(home.status, StatusCode::MISDIRECTED_REQUEST);
     assert!(!home.body.contains("Orchard"), "{}", home.body);
     server.go_online().await;
@@ -1789,27 +1793,27 @@ async fn an_unknown_name_is_refused_online_and_home_is_always_the_main_site() {
         let answer = server.get_at(&mut visitor, near, "/").await;
         assert_eq!(answer.status, StatusCode::MISDIRECTED_REQUEST, "{near}");
     }
-    let known = server.get_at(&mut visitor, PUNCH, "/").await;
+    let known = server.get_at(&mut visitor, ORCHARD, "/").await;
     assert_ne!(
         known.status,
         StatusCode::MISDIRECTED_REQUEST,
         "{}",
         known.body
     );
-    let _ = punch;
+    let _ = orchard;
 }
 
 #[tokio::test]
 async fn signing_in_accounts_and_settings_are_only_on_the_main_domain() {
-    let (server, admin, _punch) = two_sites_online().await;
+    let (server, admin, _orchard) = two_sites_online().await;
     // Even a browser that sends the admin's sign-in cookie to the other
     // domain gets nothing from it there.
     let mut leaked = Browser::default();
     if let Some(cookie) = admin.cookies.get(BOTTLESHIP) {
-        leaked.cookies.insert(PUNCH.to_string(), cookie.clone());
+        leaked.cookies.insert(ORCHARD.to_string(), cookie.clone());
     }
     // Signing in there starts the hop through the main domain (48d).
-    let hop = server.get_at(&mut leaked, PUNCH, "/login").await;
+    let hop = server.get_at(&mut leaked, ORCHARD, "/login").await;
     assert_eq!(hop.status, StatusCode::SEE_OTHER);
     assert!(
         hop.location()
@@ -1818,7 +1822,7 @@ async fn signing_in_accounts_and_settings_are_only_on_the_main_domain() {
         hop.location()
     );
     for path in ["/account", "/admin", "/admin/look", "/join", "/sites"] {
-        let answer = server.get_at(&mut leaked, PUNCH, path).await;
+        let answer = server.get_at(&mut leaked, ORCHARD, path).await;
         assert_eq!(
             answer.status,
             StatusCode::SEE_OTHER,
@@ -1837,14 +1841,14 @@ async fn signing_in_accounts_and_settings_are_only_on_the_main_domain() {
         "/api/sites/blog/upload",
         "/email/confirm",
     ] {
-        let answer = server.get_at(&mut leaked, PUNCH, path).await;
+        let answer = server.get_at(&mut leaked, ORCHARD, path).await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
     }
     let posted = server
         .send(
             &mut leaked,
             Method::POST,
-            PUNCH,
+            ORCHARD,
             "/login",
             &[
                 ("content-type", "application/x-www-form-urlencoded"),
@@ -1855,16 +1859,16 @@ async fn signing_in_accounts_and_settings_are_only_on_the_main_domain() {
         .await;
     assert_eq!(posted.status, StatusCode::NOT_FOUND);
     // The homepage there is for visitors: no admin frame.
-    let home = server.get_at(&mut leaked, PUNCH, "/").await;
+    let home = server.get_at(&mut leaked, ORCHARD, "/").await;
     assert!(!home.body.contains("settings-menu"), "{}", home.body);
 }
 
 #[tokio::test]
 async fn robots_and_the_sitemap_name_the_sites_own_domain() {
-    let (server, _admin, punch) = two_sites_online().await;
-    let punch_slug = slug_of(&server, punch).await;
+    let (server, _admin, orchard) = two_sites_online().await;
+    let orchard_slug = slug_of(&server, orchard).await;
     let mut visitor = Browser::default();
-    let robots = server.get_at(&mut visitor, PUNCH, "/robots.txt").await;
+    let robots = server.get_at(&mut visitor, ORCHARD, "/robots.txt").await;
     assert!(
         robots
             .body
@@ -1873,11 +1877,11 @@ async fn robots_and_the_sitemap_name_the_sites_own_domain() {
         robots.body
     );
     // A forged Host can't change it: the domain is the stored one.
-    let map = server.get_at(&mut visitor, PUNCH, "/sitemap.xml").await;
+    let map = server.get_at(&mut visitor, ORCHARD, "/sitemap.xml").await;
     assert_eq!(map.status, StatusCode::OK, "{}", map.body);
     assert!(
         map.body
-            .contains(&format!("https://orchard.example/p/{punch_slug}")),
+            .contains(&format!("https://orchard.example/p/{orchard_slug}")),
         "{}",
         map.body
     );
@@ -1885,14 +1889,14 @@ async fn robots_and_the_sitemap_name_the_sites_own_domain() {
     assert!(!map.body.contains(ONLINE), "{}", map.body);
     let main_map = server.get_at(&mut visitor, ONLINE, "/sitemap.xml").await;
     assert!(main_map.body.contains("https://example.com/login"));
-    assert!(!main_map.body.contains(PUNCH));
+    assert!(!main_map.body.contains(ORCHARD));
 }
 
 #[tokio::test]
 async fn a_redirect_works_only_on_its_own_sites_domain() {
-    let (server, _admin, _punch) = two_sites_online().await;
+    let (server, _admin, _orchard) = two_sites_online().await;
     let mut visitor = Browser::default();
-    let there = server.get_at(&mut visitor, PUNCH, "/old").await;
+    let there = server.get_at(&mut visitor, ORCHARD, "/old").await;
     assert_eq!(
         there.status,
         StatusCode::MOVED_PERMANENTLY,
@@ -1914,7 +1918,7 @@ fn path_of(link: &str, host: &str) -> String {
 
 /// Two sites online, the second site's page only for signed-in people.
 async fn two_sites_with_a_members_page() -> Server {
-    let (server, _admin, _punch) = two_sites_online().await;
+    let (server, _admin, _orchard) = two_sites_online().await;
     server
         .db
         .call(|db| {
@@ -1933,11 +1937,11 @@ async fn two_sites_with_a_members_page() -> Server {
 async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server.add_site(&mut admin, "Orchard", PUNCH).await;
+    let orchard = server.add_site(&mut admin, "Orchard", ORCHARD).await;
     let made = server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Members",
         )
         .await;
@@ -1955,14 +1959,14 @@ async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
         .await
         .unwrap();
     server.member(&mut admin, "Robin").await;
-    let slug = slug_of(&server, punch).await;
+    let slug = slug_of(&server, orchard).await;
     server.go_online().await;
     let mut robin = server.signed_in("Robin", ROBIN_PASSWORD).await;
     let page = format!("/p/{slug}");
 
     // Not signed in there: the page isn't shown.
     // Not signed in there: sent to sign in, which starts the hop.
-    let before = server.get_at(&mut robin, PUNCH, &page).await;
+    let before = server.get_at(&mut robin, ORCHARD, &page).await;
     assert_eq!(before.status, StatusCode::SEE_OTHER, "{}", before.body);
     assert!(
         before.location().starts_with("/login"),
@@ -1972,7 +1976,7 @@ async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
 
     // 1. Sign in on orchard.example: to the main domain, with a mark.
     let hop = server
-        .get_at(&mut robin, PUNCH, &format!("/login?next={page}"))
+        .get_at(&mut robin, ORCHARD, &format!("/login?next={page}"))
         .await;
     assert_eq!(hop.status, StatusCode::SEE_OTHER, "{}", hop.body);
     assert!(hop.header("set-cookie").contains("bottleship_bind"));
@@ -2007,16 +2011,16 @@ async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
     assert_eq!(given.header("cache-control"), "no-store");
     let refresh = given.header("refresh").to_string();
     let link = refresh.trim_start_matches("0;url=");
-    let swap = path_of(link, PUNCH);
+    let swap = path_of(link, ORCHARD);
     assert!(swap.starts_with("/.bottleship/pass?ticket="), "{swap}");
 
     // Someone else's browser (no value) can't use the ticket.
     let mut thief = Browser::default();
-    let stolen = server.get_at(&mut thief, PUNCH, &swap).await;
+    let stolen = server.get_at(&mut thief, ORCHARD, &swap).await;
     assert_eq!(stolen.status, StatusCode::FORBIDDEN);
 
     // 3. Swapped for this domain's own pass, then on to the page.
-    let swapped = server.get_at(&mut robin, PUNCH, &swap).await;
+    let swapped = server.get_at(&mut robin, ORCHARD, &swap).await;
     assert_eq!(swapped.status, StatusCode::SEE_OTHER, "{}", swapped.body);
     assert_eq!(swapped.location(), page);
     let cookie = swapped.header("set-cookie");
@@ -2028,18 +2032,18 @@ async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
         cookie.contains("HttpOnly") && cookie.contains("Secure"),
         "{cookie}"
     );
-    let shown = server.get_at(&mut robin, PUNCH, &page).await;
+    let shown = server.get_at(&mut robin, ORCHARD, &page).await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
     assert!(shown.body.contains("Members only"));
     // Still no Settings there.
-    let admin_there = server.get_at(&mut robin, PUNCH, "/account").await;
+    let admin_there = server.get_at(&mut robin, ORCHARD, "/account").await;
     assert_eq!(admin_there.status, StatusCode::SEE_OTHER);
 
     // The ticket again: refused, and the pass it gave is cancelled.
-    let again = server.get_at(&mut robin, PUNCH, &swap).await;
+    let again = server.get_at(&mut robin, ORCHARD, &swap).await;
     assert_eq!(again.status, StatusCode::SEE_OTHER);
     assert!(again.location().starts_with("https://example.com/"));
-    let after_replay = server.get_at(&mut robin, PUNCH, &page).await;
+    let after_replay = server.get_at(&mut robin, ORCHARD, &page).await;
     assert_eq!(after_replay.status, StatusCode::SEE_OTHER);
     assert!(after_replay.location().starts_with("/login"));
 }
@@ -2048,12 +2052,12 @@ async fn signing_in_on_another_domain_goes_through_the_main_one_and_back() {
 async fn signing_out_on_the_main_domain_ends_the_pass_on_another() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server.add_site(&mut admin, "Orchard", PUNCH).await;
+    let orchard = server.add_site(&mut admin, "Orchard", ORCHARD).await;
     server.member(&mut admin, "Robin").await;
-    let _ = punch;
+    let _ = orchard;
     server.go_online().await;
     let mut robin = server.signed_in("Robin", ROBIN_PASSWORD).await;
-    let hop = server.get_at(&mut robin, PUNCH, "/login").await;
+    let hop = server.get_at(&mut robin, ORCHARD, "/login").await;
     let enter = path_of(hop.location(), ONLINE);
     let given = server
         .send(
@@ -2065,8 +2069,11 @@ async fn signing_out_on_the_main_domain_ends_the_pass_on_another() {
             Vec::new(),
         )
         .await;
-    let swap = path_of(given.header("refresh").trim_start_matches("0;url="), PUNCH);
-    let swapped = server.get_at(&mut robin, PUNCH, &swap).await;
+    let swap = path_of(
+        given.header("refresh").trim_start_matches("0;url="),
+        ORCHARD,
+    );
+    let swapped = server.get_at(&mut robin, ORCHARD, &swap).await;
     assert!(
         swapped
             .header("set-cookie")
@@ -2121,13 +2128,13 @@ async fn page_access_and_the_not_found_page_are_each_sites_own() {
     // chosen site, not always the main one.
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     let made = server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Lost",
         )
         .await;
@@ -2144,17 +2151,17 @@ async fn page_access_and_the_not_found_page_are_each_sites_own() {
     assert!(!main.body.contains(">Lost<"), "{}", main.body);
     assert!(
         main.body
-            .contains(&format!("/admin/users/access?site={punch}"))
+            .contains(&format!("/admin/users/access?site={orchard}"))
     );
     let theirs = server
-        .get(&mut admin, &format!("/admin/users/access?site={punch}"))
+        .get(&mut admin, &format!("/admin/users/access?site={orchard}"))
         .await;
     assert!(theirs.body.contains("Lost"), "{}", theirs.body);
     // Opened to everyone there, then chosen as that site's not-found page.
     let opened = server
         .post(
             &mut admin,
-            &format!("/admin/users/access?site={punch}"),
+            &format!("/admin/users/access?site={orchard}"),
             &format!("kind=page&id={id}&access=everyone&open_ok=1"),
         )
         .await;
@@ -2166,19 +2173,19 @@ async fn page_access_and_the_not_found_page_are_each_sites_own() {
         1
     );
     let pages = server
-        .get(&mut admin, &format!("/admin/pages?site={punch}"))
+        .get(&mut admin, &format!("/admin/pages?site={orchard}"))
         .await;
     assert!(pages.body.contains("not-found-heading"), "{}", pages.body);
     let chosen = server
         .post(
             &mut admin,
-            &format!("/admin/settings/not-found?site={punch}"),
+            &format!("/admin/settings/not-found?site={orchard}"),
             &format!("not_found_page={id}"),
         )
         .await;
     assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
     assert!(
-        chosen.location().contains(&format!("site={punch}")),
+        chosen.location().contains(&format!("site={orchard}")),
         "{}",
         chosen.location()
     );
@@ -2190,7 +2197,7 @@ async fn page_access_and_the_not_found_page_are_each_sites_own() {
 async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server
+    let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
     server
@@ -2210,7 +2217,7 @@ async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
     let refused = server
         .post(
             &mut admin,
-            &format!("/admin/board/edit?site={punch}"),
+            &format!("/admin/board/edit?site={orchard}"),
             &format!("do=tab&board={main_board}&changes={changes}&name=Intruder"),
         )
         .await;
@@ -2257,7 +2264,7 @@ async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
     let seen = server
         .get(
             &mut admin,
-            &format!("/admin/board/item?id={tile}&site={punch}"),
+            &format!("/admin/board/item?id={tile}&site={orchard}"),
         )
         .await;
     assert_eq!(seen.status, StatusCode::SEE_OTHER, "{}", seen.body);
@@ -2269,7 +2276,7 @@ async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
     let saved = server
         .post(
             &mut admin,
-            &format!("/admin/board/item?site={punch}"),
+            &format!("/admin/board/item?site={orchard}"),
             &format!("id={tile}&title=Hacked"),
         )
         .await;
@@ -2291,14 +2298,14 @@ async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
     let seen = server
         .get(
             &mut admin,
-            &format!("/admin/board/settings?id={main_board}&site={punch}"),
+            &format!("/admin/board/settings?id={main_board}&site={orchard}"),
         )
         .await;
     assert_eq!(seen.status, StatusCode::SEE_OTHER, "{}", seen.body);
     let saved = server
         .post(
             &mut admin,
-            &format!("/admin/board/settings?site={punch}"),
+            &format!("/admin/board/settings?site={orchard}"),
             &format!("id={main_board}&page_title=Hacked&opacity=100"),
         )
         .await;
@@ -2315,10 +2322,10 @@ async fn board_forms_refuse_another_sites_board_and_leave_it_unchanged() {
 /// is (an unknown board there is just not found, not sent to the main site).
 #[tokio::test]
 async fn a_boards_stylesheet_is_answered_on_another_sites_domain() {
-    let (server, _admin, _punch) = two_sites_online().await;
+    let (server, _admin, _orchard) = two_sites_online().await;
     let mut visitor = Browser::default();
     let css = server
-        .get_at(&mut visitor, PUNCH, "/dashboard/board.css?id=9999")
+        .get_at(&mut visitor, ORCHARD, "/dashboard/board.css?id=9999")
         .await;
     assert_eq!(css.status, StatusCode::NOT_FOUND, "{}", css.body);
 }
@@ -2329,11 +2336,11 @@ async fn a_boards_stylesheet_is_answered_on_another_sites_domain() {
 async fn an_ended_members_pass_on_another_site_stops_at_once() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
-    let punch = server.add_site(&mut admin, "Orchard", PUNCH).await;
+    let orchard = server.add_site(&mut admin, "Orchard", ORCHARD).await;
     let made = server
         .post(
             &mut admin,
-            &format!("/admin/pages?site={punch}"),
+            &format!("/admin/pages?site={orchard}"),
             "template=blank&title=Members",
         )
         .await;
@@ -2351,14 +2358,14 @@ async fn an_ended_members_pass_on_another_site_stops_at_once() {
         .await
         .unwrap();
     server.member(&mut admin, "Robin").await;
-    let slug = slug_of(&server, punch).await;
+    let slug = slug_of(&server, orchard).await;
     server.go_online().await;
     let mut robin = server.signed_in("Robin", ROBIN_PASSWORD).await;
     let page = format!("/p/{slug}");
 
     // Through the main domain and back: Robin has this site's own pass.
     let hop = server
-        .get_at(&mut robin, PUNCH, &format!("/login?next={page}"))
+        .get_at(&mut robin, ORCHARD, &format!("/login?next={page}"))
         .await;
     let enter = path_of(hop.location(), ONLINE);
     let given = server
@@ -2371,10 +2378,13 @@ async fn an_ended_members_pass_on_another_site_stops_at_once() {
             Vec::new(),
         )
         .await;
-    let swap = path_of(given.header("refresh").trim_start_matches("0;url="), PUNCH);
-    let swapped = server.get_at(&mut robin, PUNCH, &swap).await;
+    let swap = path_of(
+        given.header("refresh").trim_start_matches("0;url="),
+        ORCHARD,
+    );
+    let swapped = server.get_at(&mut robin, ORCHARD, &swap).await;
     assert_eq!(swapped.status, StatusCode::SEE_OTHER, "{}", swapped.body);
-    let shown = server.get_at(&mut robin, PUNCH, &page).await;
+    let shown = server.get_at(&mut robin, ORCHARD, &page).await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
     assert!(shown.body.contains("Members only"));
 
@@ -2389,7 +2399,7 @@ async fn an_ended_members_pass_on_another_site_stops_at_once() {
         })
         .await
         .unwrap();
-    let shut = server.get_at(&mut robin, PUNCH, &page).await;
+    let shut = server.get_at(&mut robin, ORCHARD, &page).await;
     assert_eq!(shut.status, StatusCode::SEE_OTHER, "{}", shut.body);
     assert!(shut.location().starts_with("/login"), "{}", shut.location());
     // And on the main domain too, where every session of the account is gone.

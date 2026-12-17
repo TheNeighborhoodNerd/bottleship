@@ -116,7 +116,7 @@ async fn render(
                 value: "",
                 problem: crate::web::pages::common::problem_for(problems, "token"),
                 autocomplete: "off",
-                input: InputKind::Password,
+                input: InputKind::secret(stored.token.is_some()),
             }))
             (submit_button(&ui, Text::CloudflareTokenSave))
         }

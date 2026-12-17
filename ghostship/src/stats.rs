@@ -1,8 +1,17 @@
 //! Readings straight from `/proc` and `/sys` (and `statvfs` for disks): a few
 //! small files, read-only. Every reader takes its folder, so tests use made-up
 //! ones.
+//!
+//! `procfs-core` reads what it can here. Its readers for `stat`, `meminfo` and
+//! `net/dev` (and `net/tcp` and `net/arp`, read in `hostwatch` and
+//! `neighbours`) refuse the whole file for one line they can't read, or
+//! one they expect and don't find (checked in 0.18.0), which would hide a
+//! machine's processor, memory or network for a single odd line. Those are read
+//! by hand, skipping such a line.
 
 use std::path::Path;
+
+use procfs_core::{DiskStat, FromRead, LoadAverage, Uptime};
 
 use ghostship_proto::{
     Battery, Disk, DiskRate, Fan, MAX_CORES, MAX_FANS, MAX_POOLS, MAX_RATES, NetworkRate, Pool,
@@ -114,22 +123,14 @@ pub fn memory(proc_dir: &Path) -> (u64, u64) {
 
 /// The three load averages.
 pub fn load(proc_dir: &Path) -> [f32; 3] {
-    let text = std::fs::read_to_string(proc_dir.join("loadavg")).unwrap_or_default();
-    let mut parts = text
-        .split_whitespace()
-        .map(|n| n.parse::<f32>().unwrap_or(0.0));
-    [
-        parts.next().unwrap_or(0.0),
-        parts.next().unwrap_or(0.0),
-        parts.next().unwrap_or(0.0),
-    ]
+    LoadAverage::from_file(proc_dir.join("loadavg"))
+        .map(|load| [load.one, load.five, load.fifteen])
+        .unwrap_or_default()
 }
 
 pub fn uptime(proc_dir: &Path) -> u64 {
-    std::fs::read_to_string(proc_dir.join("uptime"))
-        .ok()
-        .and_then(|text| text.split_whitespace().next().map(str::to_string))
-        .and_then(|first| first.split('.').next().and_then(|whole| whole.parse().ok()))
+    Uptime::from_file(proc_dir.join("uptime"))
+        .map(|up| up.uptime_duration().as_secs())
         .unwrap_or(0)
 }
 
@@ -493,21 +494,18 @@ pub fn disk_counters(proc_dir: &Path, sys_dir: &Path) -> Counters {
     let text = std::fs::read_to_string(proc_dir.join("diskstats")).unwrap_or_default();
     text.lines()
         .filter_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let name = *fields.get(2)?;
+            let disk = DiskStat::from_line(line).ok()?;
             if ["loop", "ram", "zram", "fd", "sr"]
                 .iter()
-                .any(|prefix| name.starts_with(prefix))
-                || !sys_dir.join("block").join(name).exists()
+                .any(|prefix| disk.name.starts_with(prefix))
+                || !sys_dir.join("block").join(&disk.name).exists()
             {
                 return None;
             }
-            let read: u64 = fields.get(5)?.parse().ok()?;
-            let written: u64 = fields.get(9)?.parse().ok()?;
             Some((
-                name.to_string(),
-                read.saturating_mul(512),
-                written.saturating_mul(512),
+                disk.name,
+                disk.sectors_read.saturating_mul(512),
+                disk.sectors_written.saturating_mul(512),
             ))
         })
         .take(MAX_RATES)
@@ -693,6 +691,7 @@ docker0: 7 1 0 0 0 0 0 0 7 1 0 0 0 0 0 0
             "   8  0 sda 1 0 100 1 1 0 200 1 0 1 1
    8  1 sda1 1 0 90 1 1 0 190 1 0 1 1
    7  0 loop0 1 0 5 1 1 0 5 1 0 1 1
+an odd line
  259  0 nvme0n1 1 0 10 1 1 0 20 1 0 1 1
 ",
         );
@@ -726,6 +725,8 @@ docker0: 7 1 0 0 0 0 0 0 7 1 0 0 0 0 0 0
     fn the_second_reading_carries_speeds_and_the_first_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let settings = crate::config::Settings {
+            stack_bind_roots: Vec::new(),
+            stacks_host: Vec::new(),
             bottleship: String::new(),
             allowed: vec!["stats".to_string()],
             data: std::path::PathBuf::new(),
@@ -741,9 +742,14 @@ docker0: 7 1 0 0 0 0 0 0 7 1 0 0 0 0 0 0
             ssh_file: None,
             drives_file: None,
             updates_file: None,
+            autoupdate_file: None,
+            registry_auth: Vec::new(),
+            registry_hosts: Vec::new(),
             heartbeat: None,
             units: Vec::new(),
             checks: Vec::new(),
+            stacks: Vec::new(),
+            compose_stacks: None,
         };
         write(
             &dir.path().join("proc/net/dev"),

@@ -97,10 +97,25 @@ pub enum EventKind {
     /// Someone sent a report to the admins (#468). `subject`: its number,
     /// kind, title and who sent it. Admins only: it holds a person's words.
     ReportNew,
+    /// A container alert rule matched (C6): a log line, processor or memory
+    /// use, or something that happened to a container. `subject`: the
+    /// rule, the container, the machine and what (log words redacted).
+    /// Admins only: a log line can hold anything.
+    ContainerAlert,
+    /// A stack's new version from Git didn't start, so Ghostship put the
+    /// last one back (C4). `subject`: the stack and machine.
+    StackPutBack,
+    /// A stack's new version from Git waits for an admin: it asks for more
+    /// than the approved one, or couldn't be checked (C4). `subject`: the
+    /// stack and machine.
+    StackWaiting,
+    /// A scheduled job (removing unused images, updating in the window)
+    /// didn't work on a machine (C4). `subject`: the job and machine.
+    ContainerJobFailed,
 }
 
 impl EventKind {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 38] = [
         Self::MemberJoined,
         Self::MemberLeft,
         Self::MemberExpired,
@@ -135,6 +150,10 @@ impl EventKind {
         Self::SuricataStopped,
         Self::SuricataBack,
         Self::ReportNew,
+        Self::ContainerAlert,
+        Self::StackPutBack,
+        Self::StackWaiting,
+        Self::ContainerJobFailed,
     ];
 
     /// How it is stored, and the `hear_events` target for it.
@@ -171,6 +190,10 @@ impl EventKind {
             Self::IntrusionAlert => "intrusion_alert",
             Self::SuricataStopped => "suricata_stopped",
             Self::SuricataBack => "suricata_back",
+            Self::ContainerAlert => "container_alert",
+            Self::StackPutBack => "stack_put_back",
+            Self::StackWaiting => "stack_waiting",
+            Self::ContainerJobFailed => "container_job_failed",
             Self::FailedSignIns => "failed_sign_ins",
             Self::BackupStale => "backup_stale",
             Self::ReportNew => "report_new",
@@ -223,7 +246,11 @@ impl EventKind {
             Self::MachineWarning
             | Self::MachineCleared
             | Self::UpdatePutBack
-            | Self::UpdateBroken => EventGroup::Machines,
+            | Self::UpdateBroken
+            | Self::ContainerAlert
+            | Self::StackPutBack
+            | Self::StackWaiting
+            | Self::ContainerJobFailed => EventGroup::Machines,
             Self::DeviceNew | Self::DeviceChanged | Self::DevicePortNew | Self::DeviceGone => {
                 EventGroup::Network
             }

@@ -33,6 +33,11 @@ use hyper::header::{ACCEPT, CONNECTION, HOST, HeaderValue, USER_AGENT};
 use rusqlite::OptionalExtension;
 use tokio::net::TcpStream;
 
+pub mod favicon;
+pub mod mdi;
+mod svg;
+pub mod tone;
+
 use crate::auth::{AdminSession, AuthError};
 use crate::db::Db;
 use crate::sidebar::slug_ok;
@@ -82,6 +87,11 @@ pub enum IconProblem {
     /// Nothing could be fetched from the web address: not on the internet,
     /// no answer, or refused (this machine and the home network never are).
     AddressUnreachable,
+    /// A website's address that can't be read (`http://` or `https://`, a
+    /// name, a port and a plain path).
+    BadWebsite,
+    /// The website gave no icon Bottleship can use (#512).
+    NoWebsiteIcon,
 }
 
 /// Where Bottleship gets a file from the library: a path (`/gh/selfhst/...`)
@@ -434,6 +444,7 @@ impl Icons {
             return Ok(Err(IconProblem::NotUsable));
         }
         let slug = slug.to_string();
+        let (word, picture) = (format!("selfhst:{slug}"), body.clone());
         self.db
             .call(move |db| {
                 db.execute(
@@ -445,6 +456,7 @@ impl Icons {
             })
             .await
             .map_err(AuthError::Db)?;
+        let _ = tokio::task::spawn_blocking(move || tone::look_at(&word, &picture)).await;
         Ok(Ok(()))
     }
 
@@ -459,6 +471,7 @@ impl Icons {
             Some(kind @ ("image/png" | "image/webp")) if bytes.len() <= MAX_ICON_BYTES => kind,
             _ => return Ok(Err(IconProblem::BadUpload)),
         };
+        let picture = bytes.clone();
         let id = self
             .db
             .call(move |db| {
@@ -471,6 +484,8 @@ impl Icons {
             })
             .await
             .map_err(AuthError::Db)?;
+        let word = format!("upload:{id}");
+        let _ = tokio::task::spawn_blocking(move || tone::look_at(&word, &picture)).await;
         Ok(Ok(id))
     }
 
@@ -596,6 +611,17 @@ impl Icons {
     }
 }
 
+/// The selfh.st icons already kept (downloaded once by an admin): a container's `icon`
+/// label (C6, Dozzle's `dev.dozzle.icon`) is drawn only when it names one of these, so a
+/// label never makes Bottleship fetch anything.
+pub fn kept_selfhst(
+    db: &rusqlite::Connection,
+) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let mut statement = db.prepare("SELECT slug FROM icons WHERE source = 'selfhst'")?;
+    let slugs = statement.query_map([], |row| row.get::<_, String>(0))?;
+    slugs.collect()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -647,7 +673,7 @@ mod tests {
         assert!(SELFHST_REF.len() == 40 && SELFHST_REF.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 
-    async fn icons_with(
+    pub(super) async fn icons_with(
         fetch: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
     ) -> (Icons, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -674,7 +700,7 @@ mod tests {
         );
     }
 
-    async fn admin_of(icons: &Icons) -> AdminSession {
+    pub(super) async fn admin_of(icons: &Icons) -> AdminSession {
         let auth =
             crate::auth::Auth::new(icons.db.clone(), crate::auth::SecretKey::random().unwrap());
         auth.create_first_admin("Sam", "correct horse battery", 1_800_000_000)

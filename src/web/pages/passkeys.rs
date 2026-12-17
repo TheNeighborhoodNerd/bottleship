@@ -7,8 +7,8 @@ use maud::{Markup, html};
 
 use super::common::{
     ACCOUNT_PASSKEYS_FINISH, ACCOUNT_PASSKEYS_REMOVE, ACCOUNT_PASSKEYS_START,
-    CONFIRM_PASSKEY_FINISH, CONFIRM_PASSKEY_START, SIGN_IN_PASSKEY_FINISH, SIGN_IN_PASSKEY_START,
-    problem_for,
+    CONFIRM_PASSKEY_START, SIGN_IN_PASSKEY_ANY_FINISH, SIGN_IN_PASSKEY_ANY_START,
+    SIGN_IN_PASSKEY_FINISH, SIGN_IN_PASSKEY_START, problem_for,
 };
 use crate::auth::{MAX_PASSKEYS, PasskeyListed, Ways};
 use crate::web::clock::Moment;
@@ -23,33 +23,48 @@ pub struct SectionView<'a> {
     /// Bottleship's domain when online (passkeys usable), else `None`.
     pub domain: Option<&'a str>,
     pub ways: &'a Ways,
+    /// Two-factor codes are on: adding a passkey asks for one (#514).
+    pub has_codes: bool,
     pub problems: &'a [Problem],
 }
 
 /// The words the script needs, as attributes.
-fn words(ui: &Ui) -> [(&'static str, String); 5] {
+fn words(ui: &Ui) -> [(&'static str, String); 7] {
     [
         ("name", ui.t(Text::PasskeyNameMissing).into_owned()),
         ("username", ui.t(Text::PasskeyUsernameFirst).into_owned()),
         ("cancelled", ui.t(Text::PasskeyCancelled).into_owned()),
         ("failed", ui.t(Text::PasskeyFailed).into_owned()),
         ("working", ui.t(Text::PasskeyWorking).into_owned()),
+        ("registered", ui.t(Text::PasskeyAlreadyAdded).into_owned()),
+        ("site", ui.t(Text::PasskeyWrongSite).into_owned()),
     ]
 }
 
 /// The part the script brings to life: the button (hidden without it), a
 /// line for news, and the "needs a browser that supports passkeys" line.
-fn ceremony(ui: &Ui, mode: &str, start: &str, finish: &str, button: Text) -> Markup {
-    let [name, username, cancelled, failed, working] = words(ui);
+/// `auto`: the two addresses of passkey autofill (sign-in only).
+fn ceremony(
+    ui: &Ui,
+    mode: &str,
+    (start, finish): (&str, &str),
+    auto: Option<(&str, &str)>,
+    button: Text,
+) -> Markup {
+    let [name, username, cancelled, failed, working, registered, site] = words(ui);
     html! {
         div.passkey data-passkey=(mode) data-start=(start) data-finish=(finish)
+            data-auto-start=[auto.map(|(start, _)| start)]
+            data-auto-finish=[auto.map(|(_, finish)| finish)]
             data-word-name=(name.1) data-word-username=(username.1)
             data-word-cancelled=(cancelled.1) data-word-failed=(failed.1)
-            data-word-working=(working.1) {
+            data-word-working=(working.1) data-word-registered=(registered.1)
+            data-word-site=(site.1) {
             p data-passkey-needs { (ui.t(Text::PasskeyNeedsBrowser)) }
             button.button type="button" hidden data-passkey-go { (ui.t(button)) }
             p.notice role="status" hidden data-passkey-status {}
         }
+        script src=(crate::web::assets::SIMPLEWEBAUTHN_SCRIPT_PATH) defer {}
         script src=(crate::web::assets::PASSKEYS_SCRIPT_PATH) defer {}
     }
 }
@@ -117,7 +132,18 @@ pub fn section(ui: &Ui, view: &SectionView<'_>) -> Markup {
                     input: InputKind::Text,
                 }))
                 (proof(ui, view.ways, view.problems, "passkey_proof"))
-                (ceremony(ui, "add", ACCOUNT_PASSKEYS_START, ACCOUNT_PASSKEYS_FINISH, Text::PasskeyAddButton))
+                @if view.has_codes {
+                    (text_field(ui, &TextField {
+                        name: "passkey_code",
+                        label: Text::CodeLabel,
+                        hint: Some(Text::ConfirmCodeHint),
+                        value: "",
+                        problem: None,
+                        autocomplete: "one-time-code",
+                        input: InputKind::Code,
+                    }))
+                }
+                (ceremony(ui, "add", (ACCOUNT_PASSKEYS_START, ACCOUNT_PASSKEYS_FINISH), None, Text::PasskeyAddButton))
             }
         } @else if view.domain.is_some() {
             p { (ui.t(Text::PasskeyFull)) }
@@ -131,20 +157,20 @@ pub fn sign_in_button(ui: &Ui) -> Markup {
     ceremony(
         ui,
         "sign-in",
-        SIGN_IN_PASSKEY_START,
-        SIGN_IN_PASSKEY_FINISH,
+        (SIGN_IN_PASSKEY_START, SIGN_IN_PASSKEY_FINISH),
+        Some((SIGN_IN_PASSKEY_ANY_START, SIGN_IN_PASSKEY_ANY_FINISH)),
         Text::PasskeySignInButton,
     )
 }
 
 /// "Confirm with a passkey", inside the confirm form (it sends the form once
 /// the passkey checks out).
-pub fn confirm_button(ui: &Ui) -> Markup {
+pub fn confirm_button(ui: &Ui, finish: &str) -> Markup {
     ceremony(
         ui,
         "confirm",
-        CONFIRM_PASSKEY_START,
-        CONFIRM_PASSKEY_FINISH,
+        (CONFIRM_PASSKEY_START, finish),
+        None,
         Text::PasskeyConfirmButton,
     )
 }

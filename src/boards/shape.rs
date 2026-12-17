@@ -9,7 +9,7 @@
 //! layout), and that needs one tree. The tables keep a section per place, so
 //! this can change later; reads use Base's.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -319,6 +319,20 @@ pub fn place_new_item(
     w: u16,
     h: u16,
 ) -> rusqlite::Result<()> {
+    place_new_item_after(db, dashboard, tile, (w, h), (w, h), None)
+}
+
+/// The same, but never above or beside `after`'s row: in each layout the
+/// item goes at or below the bottom of that item, so a group's tiles stay
+/// under their heading even where an earlier group left cells free (#527).
+pub fn place_new_item_after(
+    db: &Connection,
+    dashboard: i64,
+    tile: i64,
+    size: (u16, u16),
+    on_phone: (u16, u16),
+    after: Option<i64>,
+) -> rusqlite::Result<()> {
     let shape = read_shape(db, dashboard)?;
     let Some(tab) = shape.tabs.first().map(|tab| tab.id) else {
         return Ok(());
@@ -337,8 +351,28 @@ pub fn place_new_item(
             .filter(|place| place.layout == layout.id && place.parent == tab)
             .map(|place| place.rect)
             .collect();
+        let (w, h) = if layout.columns <= super::MOBILE_COLUMNS {
+            on_phone
+        } else {
+            size
+        };
         let w = w.clamp(1, layout.columns);
         let h = h.clamp(1, grid::MAX_CELLS);
+        let mut taken = taken;
+        if let Some(after) = after
+            && let Some(above) = shape
+                .items
+                .get(&after)
+                .into_iter()
+                .flatten()
+                .find(|place| place.layout == layout.id && place.parent == tab)
+        {
+            // Everything above the heading's bottom edge counts as taken.
+            let bottom = u16::try_from(above.rect.bottom()).unwrap_or(grid::MAX_ROW);
+            if bottom > 0 {
+                taken.push(Rect::new(0, 0, layout.columns, bottom));
+            }
+        }
         let Some(rect) = grid::first_free(&taken, layout.columns, w, h, None) else {
             continue;
         };
@@ -371,9 +405,9 @@ pub fn container_id(section: i64) -> String {
 /// grid has and where each container and visible item sits. Nothing about an
 /// item the viewer may not see is in it. Every value is a number, so nothing
 /// stored can change what the stylesheet does.
-pub fn board_css(shape: &Shape, visible: &HashSet<i64>) -> String {
+pub fn board_css(shape: &Shape, visible: &HashSet<i64>, headings: &HashSet<i64>) -> String {
     let mut css = String::new();
-    for layout in &shape.layouts {
+    for (index, layout) in shape.layouts.iter().enumerate() {
         let mut rules = String::new();
         for tab in &shape.tabs {
             let _ = writeln!(rules, "#{}{{--cols:{}}}", grid_id(tab.id), layout.columns);
@@ -418,10 +452,85 @@ pub fn board_css(shape: &Shape, visible: &HashSet<i64>) -> String {
                 layout.breakpoint
             );
         }
+        if layout.columns <= super::MOBILE_COLUMNS {
+            let rows: String = shape
+                .tabs
+                .iter()
+                .filter_map(|tab| heading_rows(shape, layout.id, tab.id, visible, headings))
+                .collect();
+            let next = shape.layouts.get(index + 1).map(|wider| wider.breakpoint);
+            match next {
+                _ if rows.is_empty() => {}
+                // This layout's only: a wider one has rows of its own.
+                Some(wider) => {
+                    let _ = write!(
+                        css,
+                        "@media not all and (min-width:{wider}px){{\n{rows}}}\n"
+                    );
+                }
+                None => css.push_str(&rows),
+            }
+        }
     }
     // The board's own look last, its custom CSS at the very end.
     css.push_str(&super::look::css(&shape.look));
     css
+}
+
+/// On a phone a cell is wide, so a heading one cell tall had a band of
+/// nothing above it. A row that holds only headings is as tall as a heading
+/// (`--heading-row`); the others stay square. Not while editing, where
+/// things are dragged from square to square. `None` without such a row.
+fn heading_rows(
+    shape: &Shape,
+    layout: i64,
+    tab: i64,
+    visible: &HashSet<i64>,
+    headings: &HashSet<i64>,
+) -> Option<String> {
+    let here = |place: &&Place| place.layout == layout && place.parent == tab;
+    let mut low: BTreeSet<u32> = BTreeSet::new();
+    let mut square: Vec<Rect> = shape
+        .containers
+        .iter()
+        .flat_map(|container| container.places.iter().filter(here))
+        .map(|place| place.rect)
+        .collect();
+    for (tile, places) in shape
+        .items
+        .iter()
+        .filter(|(tile, _)| visible.contains(tile))
+    {
+        for place in places.iter().filter(here) {
+            if headings.contains(tile) && place.rect.h == 1 {
+                low.insert(u32::from(place.rect.y));
+            } else {
+                square.push(place.rect);
+            }
+        }
+    }
+    low.retain(|row| {
+        !square.iter().any(|rect| {
+            let top = u32::from(rect.y);
+            (top..top + u32::from(rect.h)).contains(row)
+        })
+    });
+    let mut rows = String::new();
+    let mut next = 0;
+    for row in &low {
+        if *row > next {
+            let _ = write!(rows, "repeat({},var(--row)) ", row - next);
+        }
+        rows.push_str("var(--heading-row) ");
+        next = row + 1;
+    }
+    (!low.is_empty()).then(|| {
+        format!(
+            ".board:not([data-editing]) #{}{{grid-template-rows:{}}}\n",
+            grid_id(tab),
+            rows.trim_end()
+        )
+    })
 }
 
 fn area(rect: Rect) -> String {
@@ -516,7 +625,7 @@ mod tests {
     fn the_stylesheet_has_a_media_query_per_wider_layout_and_only_visible_items()
     -> Result<(), Box<dyn std::error::Error>> {
         let shape = sample();
-        let css = board_css(&shape, &HashSet::from([7, 8]));
+        let css = board_css(&shape, &HashSet::from([7, 8]), &HashSet::new());
         assert!(
             css.starts_with("#g100{--cols:3}\n#g101{--cols:3}\n#i7{grid-area:1/1/span 1/span 3}\n"),
             "{css}"
@@ -526,7 +635,38 @@ mod tests {
         assert!(css.contains("#i7{grid-area:1/3/span 1/span 2}"));
         assert!(css.contains("#i8{"));
         assert!(!css.contains("#i9"), "a hidden item leaves no trace: {css}");
+        assert!(
+            !css.contains("--heading-row"),
+            "no heading, no low row: {css}"
+        );
         Ok(())
+    }
+
+    #[test]
+    fn a_phone_row_with_only_a_heading_is_low() {
+        let mut shape = sample();
+        let phone = shape.layouts[0].id;
+        let at = |y: u16, h: u16| {
+            vec![Place {
+                layout: phone,
+                parent: 100,
+                rect: Rect::new(0, y, 3, h),
+            }]
+        };
+        shape.containers.clear();
+        shape.items = HashMap::from([(1, at(0, 1)), (2, at(1, 2)), (3, at(3, 1)), (4, at(4, 1))]);
+        let all = HashSet::from([1, 2, 3, 4]);
+        let css = board_css(&shape, &all, &HashSet::from([1, 3]));
+        let low = ".board:not([data-editing]) #g100{grid-template-rows:var(--heading-row) \
+                   repeat(2,var(--row)) var(--heading-row)}\n}\n";
+        assert!(
+            css.contains(&["@media not all and (min-width:768px){\n", low].concat()),
+            "{css}"
+        );
+        // Beside something else it stays a square, and a hidden one says nothing.
+        shape.items.insert(5, at(3, 1));
+        let css = board_css(&shape, &HashSet::from([2, 3, 4, 5]), &HashSet::from([1, 3]));
+        assert!(!css.contains("--heading-row"), "{css}");
     }
 
     #[test]

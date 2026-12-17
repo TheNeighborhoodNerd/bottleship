@@ -1,0 +1,76 @@
+use super::*;
+use crate::machines::bulk::Run;
+
+fn container(name: &str, protected: bool) -> Container {
+    Container {
+        name: name.into(),
+        image: "registry.example.com/app:1".into(),
+        state: "running".into(),
+        status: "Up 2 hours".into(),
+        health: None,
+        ports: Vec::new(),
+        protected,
+        labels: Vec::new(),
+    }
+}
+
+#[test]
+fn protected_containers_have_no_tick_box() {
+    let shown = pick_box(FORM, "machine-1", &container("jellyfin", false), false).into_string();
+    assert!(shown.contains("value=\"machine-1/jellyfin\""), "{shown}");
+    assert!(shown.contains("Select jellyfin"));
+    assert!(shown.contains(&format!("form=\"{FORM}\"")));
+    assert!(!shown.contains("checked"));
+    let protected = pick_box(FORM, "machine-1", &container("ghostship", true), true).into_string();
+    assert!(protected.is_empty());
+    let bad = pick_box(FORM, "machine-1", &container("../x", false), true).into_string();
+    assert!(bad.is_empty());
+}
+
+#[test]
+fn select_all_shown_ticks_the_boxes() {
+    let ticked = pick_box(FORM, "machine-1", &container("web", false), true).into_string();
+    assert!(ticked.contains("checked"));
+    assert_eq!(
+        with_all("/machines?tab=containers&show=running"),
+        "/machines?tab=containers&show=running&all=1"
+    );
+    assert_eq!(with_all("/machines"), "/machines?all=1");
+}
+
+#[test]
+fn the_bar_offers_update_only_when_allowed() {
+    let with = bar("/x?all=1", true, "containers").into_string();
+    assert!(with.contains("value=\"update\""));
+    assert!(with.contains(ADMIN_MACHINES_BULK));
+    let without = bar("/x?all=1", false, "containers").into_string();
+    assert!(!without.contains("value=\"update\""));
+}
+
+#[test]
+fn refusals_show_ghostships_words() {
+    let run = Run {
+        token: "t".into(),
+        action: ContainerAction::Restart,
+        items: vec![
+            (
+                "m".into(),
+                "web".into(),
+                ItemState::Refused("this host doesn't allow \"restart\"".into()),
+            ),
+            ("m".into(), "db".into(), ItemState::Waiting),
+        ],
+        names: [("m".to_string(), "media-box".to_string())]
+            .into_iter()
+            .collect(),
+        started: 0,
+    };
+    let list = run_list(&run).into_string();
+    assert!(list.contains("media-box"));
+    assert!(list.contains(words::BULK_REFUSED));
+    assert!(
+        list.contains("doesn&#39;t allow") || list.contains("doesn't allow"),
+        "{list}"
+    );
+    assert!(list.contains(words::BULK_WAITING));
+}

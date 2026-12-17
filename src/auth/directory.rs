@@ -11,7 +11,7 @@ use std::net::IpAddr;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::activity::{self, ActivityEntry, Event, Record};
+use super::activity::{self, ActivityEntry, ActivityFilter, Event, Record};
 use super::limits;
 use super::service::{AuthError, role_text};
 use super::settings::{
@@ -780,25 +780,31 @@ impl Auth {
         older_than: Option<i64>,
         limit: usize,
     ) -> Result<Vec<ActivityEntry>, AuthError> {
-        self.read(move |db, _| Ok(activity::read(db, older_than, limit, None)?))
-            .await
-    }
-
-    /// Only the failed second-step events (wrong codes, refused passkeys, a
-    /// reached code limit): what the activity page's filter shows (#498).
-    pub async fn activity_failed_second_step(
-        &self,
-        _who: &AdminSession,
-        older_than: Option<i64>,
-        limit: usize,
-    ) -> Result<Vec<ActivityEntry>, AuthError> {
         self.read(move |db, _| {
             Ok(activity::read(
                 db,
                 older_than,
                 limit,
-                Some(&activity::FAILED_SECOND_STEP),
+                &ActivityFilter::default(),
             )?)
+        })
+        .await
+    }
+
+    /// Only the entries the activity page is searched for, and everyone in
+    /// the log (for its list of people).
+    pub async fn activity_found(
+        &self,
+        _who: &AdminSession,
+        older_than: Option<i64>,
+        limit: usize,
+        filter: ActivityFilter,
+    ) -> Result<(Vec<ActivityEntry>, Vec<String>), AuthError> {
+        self.read(move |db, _| {
+            Ok((
+                activity::read(db, older_than, limit, &filter)?,
+                activity::people(db)?,
+            ))
         })
         .await
     }

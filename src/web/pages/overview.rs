@@ -47,11 +47,12 @@ pub struct Boxes {
 /// Why the server box is empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoMachine {
-    /// No machine is paired yet.
-    NonePaired,
+    /// No machine is paired yet: the "Pair a host" card (stage 3), unless
+    /// this admin chose "Not now" (then nothing).
+    NonePaired { card: bool },
     /// Machines are paired but none has reported lately.
     Quiet,
-    /// The session didn't pass a second step, which the Machines page asks for.
+    /// The session didn't pass a second step, which the Hosts page asks for.
     NeedsSecondStep,
 }
 
@@ -67,7 +68,7 @@ pub fn admin_at_home(context: &Context) -> Option<AdminSession> {
     }
 }
 
-/// The Machines page asks for a second step, so its box does too.
+/// The Hosts page asks for a second step, so its box does too.
 fn may_see_machines(context: &Context) -> bool {
     matches!(&context.session, Some(Session::TwoStepAdmin(_)))
 }
@@ -104,6 +105,7 @@ async fn read_boxes(
     if today {
         activity.retain(|entry| entry.at >= midnight);
     }
+    let account = who.account_id().get();
     let (machine, no_machine) = if may_see_machines(context) {
         // "Any paired?" only matters for the empty state (not on Home). A
         // read that fails shows nothing, never setup advice that isn't true.
@@ -112,8 +114,13 @@ async fn read_boxes(
             .db
             .read(move |db| {
                 let machine = overview::first_machine(db, now - overview::FRESH_SECONDS)?;
+                // Paired, not merely added (stage 3); offline still counts.
                 let any = if empty_states && machine.is_none() {
-                    Some(overview::any_machine(db)?)
+                    let paired = crate::machines::reach::any_paired(db)?;
+                    Some((
+                        paired,
+                        paired || crate::machines::card::hidden(db, account)?,
+                    ))
                 } else {
                     None
                 };
@@ -122,8 +129,10 @@ async fn read_boxes(
             .await;
         match read {
             Ok((Some(machine), _)) => (Some(machine), None),
-            Ok((None, Some(true))) => (None, Some(NoMachine::Quiet)),
-            Ok((None, Some(false))) => (None, Some(NoMachine::NonePaired)),
+            Ok((None, Some((true, _)))) => (None, Some(NoMachine::Quiet)),
+            Ok((None, Some((false, hidden)))) => {
+                (None, Some(NoMachine::NonePaired { card: !hidden }))
+            }
             Ok((None, None)) | Err(_) => (None, None),
         }
     } else {
@@ -279,7 +288,8 @@ pub fn draw(ui: &Ui, boxes: &Boxes) -> Markup {
                 }
             } @else {
                 @match boxes.no_machine {
-                    Some(NoMachine::NonePaired) => (empty_box(ui, "home-machine", Text::OverviewServer, ADMIN_MACHINES, Text::OverviewNoMachine, Some((ADMIN_MACHINES, Text::OverviewPairMachine)))),
+                    Some(NoMachine::NonePaired { card: true }) => (crate::web::pages::admin_machines::pair_card(ui, true)),
+                    Some(NoMachine::NonePaired { card: false }) => {}
                     Some(NoMachine::Quiet) => (empty_box(ui, "home-machine", Text::OverviewServer, ADMIN_MACHINES, Text::OverviewMachineQuiet, Some((ADMIN_MACHINES, Text::OverviewSeeMachines)))),
                     Some(NoMachine::NeedsSecondStep) => (empty_box(ui, "home-machine", Text::OverviewServer, ADMIN_MACHINES, Text::OverviewMachineSecondStep, None)),
                     None => {}

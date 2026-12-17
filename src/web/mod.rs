@@ -17,10 +17,14 @@ pub mod form;
 pub mod gate;
 pub mod hosted;
 pub mod hub_pass;
+pub mod logs_bits;
+pub mod month;
 pub mod page_files;
 pub mod pages;
 mod passkeys;
 pub mod plex_cookie;
+#[cfg(test)]
+mod pulse_tests;
 mod ranges;
 mod request;
 mod router;
@@ -28,11 +32,15 @@ mod routes;
 pub(crate) mod running;
 pub mod seo;
 pub mod server;
+pub mod settings_rows;
+pub mod settings_words;
 pub mod shell;
 pub mod site_scope;
 pub mod text;
 pub mod theme;
 pub mod ui;
+pub mod user_table;
+pub mod visits_graph;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -101,6 +109,8 @@ pub struct AppState {
     /// is set. Unused for now: plugins come with the image (#426; deferred,
     /// image-only for now, 2026-12-04, #427).
     pub library: Option<crate::library::Library>,
+    /// How many report pictures are decoded at the same time.
+    pub pictures: crate::reports::images::PictureGate,
 }
 
 impl AppState {
@@ -262,6 +272,30 @@ pub fn with_sandboxed_policy(mut response: Response, policy: &str) -> Response {
     response
 }
 
+/// The content rule of a downloaded picture (a file, never shown as a page):
+/// nothing may load, and its own style block may apply.
+pub const DOWNLOAD_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
+
+/// Gives a downloaded file [`DOWNLOAD_POLICY`] instead of the page rule.
+pub fn with_download_policy(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(DOWNLOAD_POLICY),
+    );
+    response.extensions_mut().insert(OwnPolicy);
+    response
+}
+
+/// [`PAGE_POLICY`] for a container's console (C5 Task 8): xterm.js draws
+/// its colours and cursor through `<style>` elements it makes, so styles
+/// made on the page are allowed there. Scripts stay Bottleship's own files.
+pub fn page_policy_for_console() -> Option<HeaderValue> {
+    HeaderValue::from_str(
+        &PAGE_POLICY.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'"),
+    )
+    .ok()
+}
+
 /// [`PAGE_POLICY`] for a page whose HTML is shown inside the site's menu
 /// (#464): frames from Bottleship's own address only (the page's sandboxed
 /// files under `/p-files/`).
@@ -272,13 +306,24 @@ pub fn page_policy_with_own_frames() -> Option<HeaderValue> {
 /// [`PAGE_POLICY`], with frames from these origins only (a board's frame
 /// items, step 48, 64e). `None` when there are none, or one isn't plain:
 /// the usual policy, which shows no frames, then stays.
-pub fn page_policy_with_frames(origins: &[String]) -> Option<HeaderValue> {
+pub fn page_policy_with_frames(origins: &[String], media: &[String]) -> Option<HeaderValue> {
     let plain =
         |origin: &String| crate::boards::faces::frame_origin(origin).as_ref() == Some(origin);
-    if origins.is_empty() || !origins.iter().all(plain) {
+    if (origins.is_empty() && media.is_empty())
+        || !origins.iter().all(plain)
+        || !media.iter().all(plain)
+    {
         return None;
     }
-    HeaderValue::from_str(&format!("{PAGE_POLICY}; frame-src {}", origins.join(" "))).ok()
+    let mut policy = PAGE_POLICY.to_string();
+    if !origins.is_empty() {
+        policy.push_str(&format!("; frame-src {}", origins.join(" ")));
+    }
+    // Videos on the board load from their own addresses only.
+    if !media.is_empty() {
+        policy.push_str(&format!("; media-src {}", media.join(" ")));
+    }
+    HeaderValue::from_str(&policy).ok()
 }
 
 /// Put on an answer that sets its own content policy (a scene picture's
@@ -405,6 +450,7 @@ pub fn is_script_path(path: &str) -> bool {
         || path.starts_with(SCRIPT_HOOKS_PREFIX)
         || path.starts_with(SCRIPT_GHOSTSHIP_PREFIX)
         || path.starts_with(SCRIPT_HEARTBEAT_PREFIX)
+        || path.starts_with(SCRIPT_NOTICE_PREFIX)
 }
 
 /// Where Ghostship connects (step 44a).
@@ -418,6 +464,10 @@ pub const SCRIPT_HOOKS_PREFIX: &str = "/hooks/";
 /// address is the only key, and `curl -X POST` sends no Origin, so the form
 /// check must not apply.
 pub const SCRIPT_HEARTBEAT_PREFIX: &str = "/heartbeat/";
+/// Where a donation site posts a notice for a table (job 7, part B). The
+/// secret in the address and the site's verification token are the keys; the
+/// site is a server, not a browser, so the form check must not apply.
+pub const SCRIPT_NOTICE_PREFIX: &str = "/notice/";
 
 /// Runs before every page.
 ///
@@ -623,7 +673,19 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     );
     let path = request.uri().path();
     let wants_shell = needs_shell(path);
-    let shell = if wants_shell {
+    // The invite pages are the plain page for everyone, signed in or not
+    // (2026-12-13: an admin who opened one got the whole menu around it).
+    let joining = path == pages::common::JOIN
+        || path
+            .strip_prefix(pages::common::JOIN)
+            .is_some_and(|rest| rest.starts_with('/'));
+    let shell = if joining {
+        shell::Shell {
+            mode: cookie_mode,
+            signed_in_plain: session_seen.is_some(),
+            ..shell::Shell::default()
+        }
+    } else if wants_shell {
         let reach = shell::Reach {
             online: exposure == Exposure::Online,
             host: request
@@ -898,14 +960,15 @@ fn choose_password_first(here: &str, method: &axum::http::Method) -> String {
 /// 2026-11-30, #390: "admin pages only from home" missed them). A test
 /// checks every admin route in the router is covered.
 pub(crate) fn is_admin_path(path: &str) -> bool {
+    // Every page under /machines is an admin page (the list, a machine, a
+    // container's page and logs, storage, bulk changes): the whole prefix,
+    // so a new one can't slip past the home-only gate (f71).
     path == "/admin"
         || path.starts_with("/admin/")
-        || [
-            pages::common::MACHINES,
-            pages::common::MACHINES_ONE,
-            pages::common::CONTAINERS,
-        ]
-        .contains(&path)
+        || path == pages::common::MACHINES
+        || path.starts_with("/machines/")
+        || path == pages::common::CONTAINERS
+        || path.starts_with("/containers/")
 }
 
 fn database_unavailable() -> Response {

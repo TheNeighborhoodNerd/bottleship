@@ -49,7 +49,7 @@ pub fn request(now: i64) -> ToGhostship {
 /// Whether a Hello says its Ghostship understands inventory requests.
 pub fn understood(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(20).any(|word| word == FEATURE_INVENTORY))
+        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == FEATURE_INVENTORY))
 }
 
 /// What the machine runs, cleaned, as kept and shown.
@@ -401,6 +401,7 @@ mod tests {
             arch: "x86_64".into(),
             allowed: vec!["containers".into()],
             features: features.iter().map(|s| (*s).to_string()).collect(),
+            seat: None,
         }
     }
 

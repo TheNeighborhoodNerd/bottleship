@@ -3,8 +3,8 @@
 //!
 //! The service checks the person; Bottleship trusts its answer. The account is
 //! found by the service's own id for the person, never by name (f57: linking
-//! is never automatic), and made the first time if there is none (J1, X),
-//! always as a User (J3, X). From there it is an ordinary sign-in: the same
+//! is never automatic), and made the first time if there is none (J1),
+//! always as a User (J3). From there it is an ordinary sign-in: the same
 //! guessing limits, and two-factor for admins as usual.
 
 use std::collections::HashMap;
@@ -18,9 +18,9 @@ use rusqlite::{Connection, OptionalExtension};
 use super::activity::{self, Event, Record};
 use super::limits::{self, address_subject};
 use super::service::{
-    Auth, AuthError, LoginOutcome, account_by_id, address_wait, check_username, end_all_sessions,
+    Auth, AuthError, LoginOutcome, SpacesAllowed, account_by_id, address_wait, check_username,
     insert_account, name_subject, name_taken, read_exposure, store_pending, store_session,
-    username_key,
+    tidy_spaces, username_key,
 };
 use super::{AccountId, AfterPassword, PasswordChecked, Role, directory::Rank};
 use crate::jellyfin::{self, Jellyfin, JellyfinError};
@@ -168,6 +168,33 @@ pub(super) struct Person {
     pub id: String,
     pub name: String,
     pub disabled: bool,
+    /// The service's own spelling, when Bottleship tidied its spaces
+    /// (Jellyfin: "John  Smith" becomes "John Smith").
+    pub cleaned_from: Option<String>,
+}
+
+impl Person {
+    /// A Jellyfin person, with the spacing of the name tidied the same way
+    /// for the import and the first sign-in.
+    pub(super) fn from_jellyfin(id: String, name: &str, disabled: bool) -> Self {
+        let tidy = tidy_spaces(name);
+        let cleaned_from = (tidy != name).then(|| name.to_string());
+        Self {
+            id,
+            name: tidy,
+            disabled,
+            cleaned_from,
+        }
+    }
+}
+
+/// Only Jellyfin's names may have spaces (2026-12-13).
+pub(super) fn spaces_for(service: Service) -> SpacesAllowed {
+    if service == Service::Jellyfin {
+        SpacesAllowed::SingleBetweenWords
+    } else {
+        SpacesAllowed::No
+    }
 }
 
 /// What came of linking a person from a service to an account.
@@ -267,11 +294,7 @@ impl Auth {
                 return Ok(JellyfinLogin::Unreachable);
             }
         };
-        let person = Person {
-            id: user.id,
-            name: user.name,
-            disabled: user.disabled,
-        };
+        let person = Person::from_jellyfin(user.id, &user.name, user.disabled);
         self.run(move |db, _| {
             refund(db, charged)?;
             Ok(
@@ -299,7 +322,7 @@ fn sign_in_person(
     let id = match account_for(db, service.key(), &person.id)? {
         Some(id) => id,
         None => {
-            if check_username(&person.name).is_err() {
+            if check_username(&person.name, spaces_for(service)).is_err() {
                 return Ok(Linked::BadName);
             }
             if name_taken(db, &person.name)? {
@@ -418,158 +441,6 @@ pub(super) fn make_account(
         Record::new(Event::AccountCreated, Some(id), from).subject(name),
     )?;
     Ok(id)
-}
-
-/// What importing a service's people did (f54, f55, J6). Names are sorted.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ImportReport {
-    /// Made as Users, linked to their id at the service.
-    pub added: Vec<String>,
-    /// Already in Bottleship (linked earlier): left as they are.
-    pub already: usize,
-    /// A Bottleship account that isn't from the service has the name: never
-    /// linked.
-    pub name_taken: Vec<String>,
-    /// Disabled at the service (Jellyfin only): not added (they couldn't
-    /// sign in). Linked accounts that are disabled now are signed out.
-    pub disabled: Vec<String>,
-    /// The service's name for them breaks Bottleship's rules: not added.
-    pub bad_name: Vec<String>,
-    /// Bottleship accounts from the service whose person is gone (deleted at
-    /// Jellyfin, or no longer shared with by Plex): kept, signed out, for an
-    /// admin to delete if they want.
-    pub gone: Vec<String>,
-}
-
-impl Auth {
-    /// Imports Jellyfin's users (f54): adds the ones not in Bottleship yet, as
-    /// Users. Changes nothing about accounts already there and deletes
-    /// nothing; no password is copied, ever.
-    pub async fn import_jellyfin(
-        &self,
-        who: &super::AdminSession,
-        users: &[crate::jellyfin::JellyfinUser],
-        from: IpAddr,
-        now: i64,
-    ) -> Result<ImportReport, AuthError> {
-        let people = users
-            .iter()
-            .map(|user| Person {
-                id: user.id.clone(),
-                name: user.name.clone(),
-                disabled: user.disabled,
-            })
-            .collect();
-        self.import_people(who, Service::Jellyfin, people, from, now)
-            .await
-    }
-
-    /// Imports the people a Plex server is shared with (f55): as for
-    /// Jellyfin. Accounts from Plex that are no longer shared with are
-    /// signed out and listed as gone.
-    pub async fn import_plex(
-        &self,
-        who: &super::AdminSession,
-        users: &[plex::PlexUser],
-        from: IpAddr,
-        now: i64,
-    ) -> Result<ImportReport, AuthError> {
-        let people = users
-            .iter()
-            .map(|user| Person {
-                id: user.id.to_string(),
-                name: user.username.clone(),
-                disabled: false,
-            })
-            .collect();
-        self.import_people(who, Service::Plex, people, from, now)
-            .await
-    }
-
-    async fn import_people(
-        &self,
-        who: &super::AdminSession,
-        service: Service,
-        people: Vec<Person>,
-        from: IpAddr,
-        now: i64,
-    ) -> Result<ImportReport, AuthError> {
-        let actor = who.account_id();
-        self.run(move |db, _| {
-            let mut report = ImportReport::default();
-            for person in &people {
-                if let Some(id) = account_for(db, service.key(), &person.id)? {
-                    report.already += 1;
-                    if person.disabled {
-                        // Disabled at the service since: their browsers go too.
-                        end_all_sessions(db, id.get())?;
-                    }
-                } else if person.disabled {
-                    report.disabled.push(person.name.clone());
-                } else if check_username(&person.name).is_err() {
-                    report.bad_name.push(person.name.clone());
-                } else if name_taken(db, &person.name)? {
-                    report.name_taken.push(person.name.clone());
-                } else {
-                    make_account(
-                        db,
-                        service,
-                        service.key(),
-                        &person.id,
-                        &person.name,
-                        Some(from),
-                        now,
-                    )?;
-                    report.added.push(person.name.clone());
-                }
-            }
-            let known: Vec<&str> = people.iter().map(|person| person.id.as_str()).collect();
-            let linked: Vec<(String, String)> = db
-                .prepare(
-                    "SELECT a.username, l.subject FROM account_logins l
-                     JOIN accounts a ON a.id = l.account_id WHERE l.service = ?1",
-                )?
-                .query_map([service.key()], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let gone: Vec<(String, String)> = linked
-                .into_iter()
-                .filter(|(_, id)| !known.contains(&id.as_str()))
-                .collect();
-            for (_, external_id) in &gone {
-                // Gone from the service: kept, but signed out everywhere.
-                if let Some(id) = account_for(db, service.key(), external_id)? {
-                    end_all_sessions(db, id.get())?;
-                }
-            }
-            report.gone = gone.into_iter().map(|(name, _)| name).collect();
-            for list in [
-                &mut report.added,
-                &mut report.name_taken,
-                &mut report.disabled,
-                &mut report.bad_name,
-                &mut report.gone,
-            ] {
-                list.sort();
-            }
-            let counts = format!(
-                "{} added, {} already here, {} not linked (name taken)",
-                report.added.len(),
-                report.already,
-                report.name_taken.len()
-            );
-            let event = match service {
-                Service::Jellyfin => Event::JellyfinImported,
-                Service::Plex | Service::Provider => Event::PlexImported,
-            };
-            activity::record(
-                db,
-                now,
-                Record::new(event, Some(actor), Some(from)).change("", &counts),
-            )?;
-            Ok(report)
-        })
-        .await
-    }
 }
 
 /// What finishing a Plex sign-in came to.
@@ -705,6 +576,7 @@ impl Auth {
             id: user.id.to_string(),
             name: user.username,
             disabled: false,
+            cleaned_from: None,
         };
         self.run(move |db, _| {
             Ok(

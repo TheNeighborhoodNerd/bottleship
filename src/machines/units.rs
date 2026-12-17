@@ -22,7 +22,7 @@ use super::{clean, words};
 /// end the connection on a message it doesn't know).
 pub fn understood(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(20).any(|word| word == FEATURE_UNITS))
+        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == FEATURE_UNITS))
 }
 
 /// Sent once a session, after the Hello.

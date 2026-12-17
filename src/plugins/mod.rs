@@ -658,7 +658,7 @@ fn read_code(data: Vec<u8>) -> Result<Vec<u8>, PluginRefused> {
 
 /// Event kinds a code plugin may not hear: they name admins, addresses or
 /// security warnings, which a plugin could republish (review S6).
-pub const PRIVATE_EVENTS: [crate::events::EventKind; 20] = [
+pub const PRIVATE_EVENTS: [crate::events::EventKind; 24] = [
     crate::events::EventKind::AdminSignIn,
     crate::events::EventKind::FailedSignIns,
     crate::events::EventKind::CoAdminAction,
@@ -678,6 +678,12 @@ pub const PRIVATE_EVENTS: [crate::events::EventKind; 20] = [
     // Widgets' numbers, which may be on admin-only tiles (step 49c).
     crate::events::EventKind::NumberAlert,
     crate::events::EventKind::NumberCleared,
+    // Container alert rules (C6): their words can quote a log line.
+    crate::events::EventKind::ContainerAlert,
+    // Stacks from Git (C4): they name a machine's stacks.
+    crate::events::EventKind::StackPutBack,
+    crate::events::EventKind::StackWaiting,
+    crate::events::EventKind::ContainerJobFailed,
     // Suricata's alerts and health (step 50b): admins only, everywhere.
     crate::events::EventKind::IntrusionAlert,
     crate::events::EventKind::SuricataStopped,

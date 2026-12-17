@@ -508,6 +508,8 @@ mod tests {
     #[test]
     fn the_watchdog_sees_what_skips_the_gate() {
         let c = |name: &str, image: &str, ports: &[&str]| ghostship_proto::Container {
+            protected: false,
+            labels: Vec::new(),
             name: name.into(),
             image: image.into(),
             state: "running".into(),
@@ -669,6 +671,8 @@ mod tests {
     #[test]
     fn container_trouble_is_news_only_when_it_is() {
         let c = |state: &str, status: &str, health: Option<&str>| ghostship_proto::Container {
+            protected: false,
+            labels: Vec::new(),
             name: "sonarr".into(),
             image: "x".into(),
             state: state.into(),
@@ -709,6 +713,10 @@ mod tests {
                 .is_none(),
             "stopped cleanly"
         );
+        // keep=true (Dozzle's label): stopped on purpose, not news.
+        let mut kept = crashed.clone();
+        kept.labels = vec![("keep".into(), "true".into())];
+        assert!(container_trouble(Some(&running), &kept, false).is_none());
         assert_eq!(exit_code("Exited (1) 3 hours ago"), Some(1));
         assert_eq!(exit_code("Up 2 hours"), None);
     }

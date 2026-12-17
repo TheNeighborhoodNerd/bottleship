@@ -1,0 +1,1 @@
+{"data": {"id": 42, "service": "faster", "ping": 12.3, "download": 97500000, "upload": 12000000, "download_bits": 780000000, "upload_bits": 96000000, "download_bits_humanized": "780.00 Mbps", "upload_bits_humanized": "96.00 Mbps", "healthy": true, "status": "completed", "created_at": "2026-12-11T10:00:00.000000Z"}}

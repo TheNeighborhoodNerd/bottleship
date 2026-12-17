@@ -160,6 +160,21 @@ where
         }
     }
 
+    /// A form with a small file in it for anyone fully logged in (a picture
+    /// sent with a report). The request may be up to `max_bytes` long.
+    pub fn member_upload_with<H, M, T>(self, path: &str, handler: H, max_bytes: usize) -> Self
+    where
+        H: Handler<(M, UserSession, T), S>,
+        M: 'static,
+        T: 'static,
+    {
+        Self {
+            router: self
+                .router
+                .route(path, post(handler).layer(DefaultBodyLimit::max(max_bytes))),
+        }
+    }
+
     /// A form only an admin may send. The handler's first argument must be an
     /// [`AdminSession`], and it takes one more argument after it (the form).
     pub fn admin_post_with<H, M, T>(self, path: &str, handler: H) -> Self
@@ -277,6 +292,21 @@ where
     {
         Self {
             router: self.router.route(path, get(handler)),
+        }
+    }
+
+    /// [`Routes::two_step_admin_post_with`] with its own body limit, larger
+    /// than the usual form's.
+    pub fn two_step_admin_post_limited<H, M, T>(self, path: &str, handler: H, max: usize) -> Self
+    where
+        H: Handler<(M, TwoStepAdminSession, T), S>,
+        M: 'static,
+        T: 'static,
+    {
+        Self {
+            router: self
+                .router
+                .route(path, post(handler).layer(DefaultBodyLimit::max(max))),
         }
     }
 

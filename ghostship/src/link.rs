@@ -1,6 +1,7 @@
 //! The connection to Bottleship: pairing, and the long-lived channel that
 //! carries readings out and Bottleship's requests in.
 
+use std::path::Path;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -135,14 +136,23 @@ fn shown(text: &str) -> String {
 }
 
 pub fn hostname(settings: &Settings) -> String {
-    std::env::var("GHOSTSHIP_NAME")
-        .ok()
-        .filter(|name| !name.trim().is_empty())
-        .or_else(|| {
-            std::fs::read_to_string(settings.proc_dir.join("sys/kernel/hostname"))
-                .ok()
-                .map(|name| name.trim().to_string())
-        })
+    named(
+        std::env::var("GHOSTSHIP_NAME").ok(),
+        &settings.disks_dir.join("system"),
+        &settings.proc_dir,
+    )
+}
+
+/// The name the host gave, else the machine's own, read through its root
+/// folder: in a container, the running system's name is the container's id.
+/// That one last, for a Ghostship that isn't in a container.
+fn named(given: Option<String>, system_root: &Path, proc_dir: &Path) -> String {
+    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).ok();
+    let tidy = |text: String| Some(text.trim().to_string()).filter(|name| !name.is_empty());
+    given
+        .and_then(tidy)
+        .or_else(|| read(system_root.join("etc/hostname")).and_then(tidy))
+        .or_else(|| read(proc_dir.join("sys/kernel/hostname")).and_then(tidy))
         .unwrap_or_else(|| "this machine".to_string())
         .chars()
         .filter(|c| !c.is_control())
@@ -179,6 +189,14 @@ pub async fn pair(settings: &Settings, typed: &str) -> Result<(Paired, String), 
     }
     let code = PairingCode::parse(typed).ok_or_else(|| {
         refused("That isn't a pairing code: it looks like XXXX-XXXX-XXXX-XXXX.".to_string())
+    })?;
+    // Before the code is sent: it works once, and keys that can't be saved
+    // would waste it (#513).
+    Paired::can_save(&settings.state_file()).map_err(|error| {
+        refused(format!(
+            "The keys couldn't be saved in {}: {error}. The code still works.",
+            settings.data.display()
+        ))
     })?;
     let keys = ghostship_proto::Keypair::generate().map_err(|e| refused(e.to_string()))?;
     let intro = GhostshipIntro {
@@ -306,6 +324,23 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     } else {
         None
     };
+    // C3: which machine and account, for grouping several rootless
+    // Ghostships on one machine. The engine says whether it is rootless.
+    let rootless = match &docker {
+        Some(docker) => {
+            tokio::time::timeout(Duration::from_secs(3), crate::stacks::engine_says(docker))
+                .await
+                .is_ok_and(|says| says.rootless)
+        }
+        None => false,
+    };
+    let seat = crate::seat::seat(
+        &settings.disks_dir.join("system"),
+        crate::config::effective_uid(
+            &std::fs::read_to_string("/proc/self/status").unwrap_or_default(),
+        ),
+        rootless,
+    );
     let hello = FromGhostship::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: hostname(settings),
@@ -321,8 +356,40 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
             ghostship_proto::services::FEATURE_SERVICES.to_string(),
             ghostship_proto::services::FEATURE_WAKE.to_string(),
             ghostship_proto::FEATURE_NAMES.to_string(),
+            ghostship_proto::kinds::FEATURE_KINDS.to_string(),
+            ghostship_proto::services::FEATURE_GREETINGS.to_string(),
+            ghostship_proto::services::FEATURE_IDENTIFY.to_string(),
+            ghostship_proto::lldp::FEATURE_LLDP.to_string(),
             ghostship_proto::units::FEATURE_UNITS.to_string(),
+            ghostship_proto::inspect::FEATURE_INSPECT.to_string(),
+            ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT.to_string(),
+            ghostship_proto::processes::FEATURE_PROCESSES.to_string(),
+            ghostship_proto::reveal::FEATURE_REVEAL.to_string(),
+            ghostship_proto::podman::FEATURE_POD_CREATE.to_string(),
+            ghostship_proto::create::FEATURE_CREATE.to_string(),
+            ghostship_proto::terminal::FEATURE_CONSOLE.to_string(),
+            ghostship_proto::engine_info::FEATURE_ENGINE_INFO.to_string(),
+            ghostship_proto::storage_create::FEATURE_STORAGE_CREATE.to_string(),
+            ghostship_proto::events::FEATURE_EVENTS.to_string(),
+            ghostship_proto::images::FEATURE_IMAGES.to_string(),
+            ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES.to_string(),
+            ghostship_proto::inspect::FEATURE_CONTAINER_STATS.to_string(),
+            ghostship_proto::storage::FEATURE_STORAGE.to_string(),
+            ghostship_proto::storage::FEATURE_PRUNE.to_string(),
+            ghostship_proto::logs::FEATURE_LOG_SEARCH.to_string(),
+            ghostship_proto::logs::FEATURE_LOG_REGEX.to_string(),
+            ghostship_proto::logs::FEATURE_LOG_COUNTS.to_string(),
+            ghostship_proto::storage::FEATURE_CONTAINER_SIZES.to_string(),
+            ghostship_proto::podman::FEATURE_PODS.to_string(),
+            ghostship_proto::alerts::FEATURE_ALERT_RULES.to_string(),
+            ghostship_proto::updates::FEATURE_UPDATE_CHECK.to_string(),
+            ghostship_proto::registries::FEATURE_REGISTRIES.to_string(),
+            ghostship_proto::stacks::FEATURE_STACKS.to_string(),
+            ghostship_proto::stacks::FEATURE_STACK_FILES.to_string(),
+            ghostship_proto::stacks::FEATURE_COMPOSE_DEPLOY.to_string(),
+            ghostship_proto::FEATURE_MORE_ACTIONS.to_string(),
         ],
+        seat,
     };
     let mut cpu = crate::stats::Before::default();
     // #81: the machine's own addresses go out only when Ghostship is on the
@@ -332,16 +399,29 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // Step 52: device names go out only after this session's NamesWanted
     // (an older Bottleship refuses them).
     let mut names_wanted = false;
+    // Device kinds (Scanopy port): likewise, only after KindsWanted.
+    let mut kinds_wanted = false;
+    // SSH greetings (Scanopy port): likewise, only after GreetingsWanted.
+    let mut greetings_wanted = false;
+    // Identified app ports (Scanopy port, P3b): likewise, after IdentifyWanted.
+    let mut identify_wanted = false;
     // Step 49d-2: system services go out only after this session's
     // UnitsWanted (an older Bottleship refuses the message).
     let mut units_wanted = false;
+    // C2: update reports go out only after UpdatesWanted; each report once.
+    let mut updates_wanted = false;
+    let mut report_sent: u64 = 0;
     let mut last_containers: Option<(i64, Vec<ghostship_proto::Container>)> = None;
+    // Why the list couldn't be read, and when that was last sent (#520).
+    let mut last_problem: Option<(i64, String)> = None;
     // The first reading after two seconds, so its CPU share covers some time.
     let mut stats_timer = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(2),
         Duration::from_secs(STATS_SECONDS),
     );
     let mut containers_timer = tokio::time::interval(Duration::from_secs(CONTAINERS_SECONDS));
+    // An engine that hangs takes longer than a round: the missed ones are not made up for.
+    containers_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The network's devices (step 44): read every 10 minutes, swept hourly.
     let mut devices_timer = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(20),
@@ -384,6 +464,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     });
     let mut clock = ghostship_proto::SessionClock::default();
     let own_id = crate::containers::own_id();
+    // C6: the log and event alert rules this connection applies (stopped with it).
+    // Kept to start them again when what the machine allows changes.
+    let mut alert_rules: Option<ghostship_engine::logwatch::Watching> = None;
+    let mut alert_rules_sent: Option<ghostship_proto::alerts::WatchRules> = None;
     // Actions run beside the loop (a container's stop can take minutes) and
     // answer through here, so pings and readings keep flowing meanwhile.
     // Update outcomes from an earlier session come through here too.
@@ -403,10 +487,18 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         Duration::from_secs(AWAY_RETRY_SECONDS),
     );
     let running = std::sync::Arc::new(tokio::sync::Semaphore::new(ACTIONS_AT_ONCE));
+    // C3: at most 6 systemd reloads a minute for stack changes.
+    let reloads = std::sync::Arc::new(tokio::sync::Mutex::new(
+        ghostship_engine::stacks_deploy::ReloadLimit::default(),
+    ));
     // Log reads have places of their own: reading never blocks an action.
     let reading = std::sync::Arc::new(tokio::sync::Semaphore::new(LOGS_AT_ONCE));
     // One inventory at a time (step 51): another asked meanwhile is ignored.
     let gathering = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    // Stacks are listed one at a time too, with a place of their own:
+    // Bottleship asks for them in the same tick as the inventory, so
+    // sharing its place answered "busy" every time on a slow engine.
+    let listing_stacks = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     // Host watch (step 51c): one at a time too, and each container asked
     // about privileged mode once.
     let watching_host = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
@@ -416,6 +508,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // At most one service check answer a minute (step 52): asking never
     // starts a check.
     let mut last_services: Option<std::time::Instant> = None;
+    let mut last_lldp: Option<std::time::Instant> = None;
 
     // The answer to a request with an id.
     macro_rules! answer {
@@ -458,7 +551,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 // Their IPv6 addresses too (step 52, f151).
                 crate::neighbours6::add_to(&mut devices);
                 // Names only once Bottleship said, this session, that it reads them.
-                crate::names::attach_if(&mut devices, names_wanted);
+                crate::names::attach_if(&mut devices, names_wanted, kinds_wanted);
                 // Too big for one message: cut until it fits.
                 let sealed = loop {
                     match channel.seal(&FromGhostship::Devices { at: now(), devices: devices.clone() }) {
@@ -475,9 +568,23 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     }
                 }
             }
-            _ = containers_timer.tick(), if docker.is_some() && current.allows("containers") => {
-                if let Some(docker) = &docker {
-                    match crate::containers::list(docker).await {
+            _ = containers_timer.tick(), if current.allows("containers") => {
+                // The socket may have been missing when Ghostship started, or
+                // gone since (Podman's socket stopped): every round asks for it
+                // again, so it is found as soon as it is back.
+                let mut cannot_reach: Option<String> = None;
+                if docker.is_none() {
+                    match crate::containers::connect(&settings.socket) {
+                        Ok(found) => docker = Some(found),
+                        Err(why) => cannot_reach = Some(why),
+                    }
+                }
+                {
+                    let listed = match &docker {
+                        Some(docker) => crate::containers::list(docker).await,
+                        None => Err(cannot_reach.unwrap_or_default()),
+                    };
+                    match listed {
                         Ok(mut containers) => {
                             // Quadlets Bottleship stopped have no container (systemd
                             // removes it): listed as stopped, so they can be started.
@@ -491,7 +598,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 // A list too big for one message is cut to fit.
                                 let mut sent = containers.clone();
                                 let sealed = loop {
-                                    match channel.seal(&FromGhostship::Containers { at, containers: sent.clone() }) {
+                                    match channel.seal(&FromGhostship::Containers { at, containers: sent.clone(), problem: None }) {
                                         Ok(sealed) => break Some(sealed),
                                         Err(_) if !sent.is_empty() => sent.truncate(sent.len() / 2),
                                         Err(_) => break None,
@@ -505,8 +612,30 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 }
                                 last_containers = Some((at, containers));
                             }
+                            last_problem = None;
                         }
-                        Err(why) => eprintln!("{why}"),
+                        Err(why) => {
+                            eprintln!("{why}");
+                            // Say so, sending the last good list so an older
+                            // Bottleship doesn't take it for an empty machine.
+                            let at = now();
+                            let due = match &last_problem {
+                                Some((sent_at, sent)) => *sent != why || at - sent_at >= CONTAINERS_EVERY_SECONDS,
+                                None => true,
+                            };
+                            if due {
+                                let kept = last_containers.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
+                                let message = FromGhostship::Containers { at, containers: kept, problem: Some(why.chars().take(300).collect()) };
+                                if let Ok(sealed) = channel.seal(&message) {
+                                    match tokio::time::timeout(Duration::from_secs(10), socket.send(Message::Binary(sealed.into()))).await {
+                                        Ok(Ok(())) => {}
+                                        Ok(Err(error)) => return lost(error.to_string()),
+                                        Err(_) => return lost("Bottleship stopped reading".to_string()),
+                                    }
+                                }
+                                last_problem = Some((at, why));
+                            }
+                        }
                     }
                 }
             }
@@ -551,6 +680,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                     }
                 }
+                // The newest update report, once, when Bottleship keeps them.
+                if updates_wanted && current.allowed.iter().any(|word| word == "update")
+                    && let Some((number, report)) = crate::update_check::latest()
+                        && number != report_sent {
+                            report_sent = number;
+                            send!(FromGhostship::UpdateReport(report));
+                        }
                 // Bottleship pings every 45 seconds: two missed, it's gone.
                 if heard.elapsed() > Duration::from_secs(120) {
                     let _ = socket.close(None).await;
@@ -595,7 +731,33 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         }
                         last_services = Some(std::time::Instant::now());
-                        send!(FromGhostship::Services(crate::services::report(asked.id, now())));
+                        send!(FromGhostship::Services(crate::services::report(
+                            asked.id,
+                            now(),
+                            greetings_wanted,
+                            identify_wanted && settings.allows("identify"),
+                        )));
+                    }
+                    ToGhostship::LldpAsk(asked) => {
+                        // At most once a minute, and only with the host's word.
+                        if last_lldp.is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+                            || !crate::lldp::allowed(settings)
+                        {
+                            continue;
+                        }
+                        last_lldp = Some(std::time::Instant::now());
+                        let heard = tokio::task::spawn_blocking(crate::lldp::read)
+                            .await
+                            .ok()
+                            .flatten();
+                        // lldpd not there or not understood: no answer.
+                        if let Some(neighbours) = heard {
+                            send!(FromGhostship::Lldp(ghostship_proto::lldp::LldpReport {
+                                id: asked.id,
+                                at: now(),
+                                neighbours,
+                            }));
+                        }
                     }
                     ToGhostship::Wake(asked) => {
                         let allowed = state_now!().allowed(settings);
@@ -606,8 +768,181 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let woke = crate::wake::wake(&settings.subnets, &asked.mac, now()).await;
                         answer!(asked.id, woke);
                     }
+                    ToGhostship::WatchRules(rules) => {
+                        // Decided from what the machine allows now; the old rules stop first.
+                        drop(alert_rules.take());
+                        let allowed = state_now!().allowed(settings);
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        if let Some(docker) = docker.clone() {
+                            alert_rules = ghostship_engine::logwatch::start(docker, &rules, &allowed, own_id.clone(), finished_tx.clone());
+                        }
+                        alert_rules_sent = Some(rules.clone());
+                        eprintln!(
+                            "Bottleship sent {} log, {} event and {} usage alert rules: {}",
+                            rules.logs.len(),
+                            rules.events.len(),
+                            rules.metrics.len(),
+                            if alert_rules.is_some() { "watching" } else { "nothing this machine allows to watch" }
+                        );
+                    }
                     ToGhostship::NamesWanted(_) => names_wanted = true,
+                    ToGhostship::KindsWanted(_) => kinds_wanted = true,
+                    ToGhostship::GreetingsWanted(_) => greetings_wanted = true,
+                    ToGhostship::IdentifyWanted(_) => identify_wanted = true,
                     ToGhostship::UnitsWanted(_) => units_wanted = true,
+                    ToGhostship::TerminalOpen(asked) => {
+                        // C5 Task 8: decided from the saved state as it is
+                        // now; opening waits on the engine beside the loop.
+                        let id = asked.id;
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == ghostship_proto::terminal::WORD) {
+                            answer!(id, Err::<String, String>("this machine doesn't allow \"console\"".to_string()));
+                            continue;
+                        }
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Some(docker) = docker.clone() else {
+                            answer!(id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, own_id) = (finished_tx.clone(), own_id.clone());
+                        tokio::spawn(async move {
+                            let opening = crate::consoles::open(&docker, &allowed, &own_id, asked);
+                            let opened = tokio::time::timeout(Duration::from_secs(30), opening)
+                                .await
+                                .unwrap_or_else(|_| Err("the container engine didn't answer in time".to_string()));
+                            let (ok, message) = match opened {
+                                Ok(message) => (true, message),
+                                Err(message) => (false, message),
+                            };
+                            let _ = finished_tx.send(FromGhostship::Result { id, ok, message }).await;
+                        });
+                    }
+                    ToGhostship::TerminalInput(typed) => crate::consoles::input(&typed),
+                    ToGhostship::TerminalResize(resize) => {
+                        crate::consoles::resize(&resize.session, resize.rows, resize.cols);
+                    }
+                    ToGhostship::TerminalClose(close) => crate::consoles::close(&close.session),
+                    ToGhostship::UpdatesWanted(_) => {
+                        updates_wanted = true;
+                        // The newest report goes out at the next tick.
+                        report_sent = 0;
+                    }
+                    ToGhostship::RegistriesWanted(_) => {
+                        let allowed = state_now!().allowed(settings);
+                        if allowed.iter().any(|word| word == "registries") {
+                            send!(crate::registries::report(&current, now()));
+                        }
+                    }
+                    ToGhostship::RegistryLogin(asked) => {
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == "registries") {
+                            answer!(asked.id, Err::<String, String>("this machine doesn't allow \"registries\"".to_string()));
+                            continue;
+                        }
+                        // Like the allow list: only within the minutes a code
+                        // from the authenticator opened.
+                        if !state_now!().unlocked(now()) {
+                            answer!(asked.id, Err::<String, String>(crate::config::LOCKED.to_string()));
+                            continue;
+                        }
+                        let (finished_tx, settings) = (finished_tx.clone(), current.clone());
+                        tokio::spawn(async move {
+                            let done = crate::registries::login(&settings, &asked, now()).await;
+                            let (ok, message) = match done {
+                                Ok(said) => (true, said),
+                                Err(why) => (false, why),
+                            };
+                            let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok, message }).await;
+                            let _ = finished_tx.send(crate::registries::report(&settings, now())).await;
+                        });
+                    }
+                    ToGhostship::RegistryForget(asked) => {
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == "registries") {
+                            answer!(asked.id, Err::<String, String>("this machine doesn't allow \"registries\"".to_string()));
+                            continue;
+                        }
+                        // Like the allow list: only within the minutes a code
+                        // from the authenticator opened.
+                        if !state_now!().unlocked(now()) {
+                            answer!(asked.id, Err::<String, String>(crate::config::LOCKED.to_string()));
+                            continue;
+                        }
+                        answer!(asked.id, crate::registries::forget(&current, &asked.registry));
+                        send!(crate::registries::report(&current, now()));
+                    }
+                    ToGhostship::CheckUpdates(asked) => {
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == "update") {
+                            answer!(asked.id, Err::<String, String>("this machine doesn't allow \"update\"".to_string()));
+                            continue;
+                        }
+                        if let Err(why) = crate::update_check::take_turn(now()) {
+                            answer!(asked.id, Err::<String, String>(why));
+                            continue;
+                        }
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Some(docker) = docker.clone() else {
+                            answer!(asked.id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            continue;
+                        };
+                        let settings = current.clone();
+                        tokio::spawn(async move {
+                            crate::update_check::check_and_keep(&docker, &settings).await;
+                        });
+                        answer!(asked.id, Ok::<String, String>("checking for newer images".to_string()));
+                    }
+                    asked @ (ToGhostship::Inspect(_)
+                    | ToGhostship::RawInspect(_)
+                    | ToGhostship::Processes(_)
+                    | ToGhostship::Reveal(_)
+                    | ToGhostship::PodCreate(_)
+                    | ToGhostship::ContainerStats(_)
+                    | ToGhostship::Storage(_)
+                    | ToGhostship::Prune(_)
+                    | ToGhostship::LogsRange(_)
+                    | ToGhostship::Pods(_)
+                    | ToGhostship::PodAction(_)
+                    | ToGhostship::ContainerChange(_)
+                    | ToGhostship::EngineInfo(_)
+                    | ToGhostship::StorageCreate(_)
+                    | ToGhostship::Events(_)) => {
+                        // C1 and C5: decided from the saved state as it is
+                        // now, worked out beside the loop, one or two at a
+                        // time (they share the log readers' places).
+                        let Some(id) = asked.id() else { continue };
+                        let allowed = state_now!().allowed(settings);
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Some(docker) = docker.clone() else {
+                            answer!(id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            continue;
+                        };
+                        let Ok(place) = std::sync::Arc::clone(&reading).try_acquire_owned() else {
+                            answer!(id, Err::<String, String>("this machine is busy reading its containers: try again shortly".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, own_id, settings) = (finished_tx.clone(), own_id.clone(), current.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let work = crate::engine_answers::answer(&docker, &settings, &allowed, &own_id, asked);
+                            let answers = tokio::time::timeout(Duration::from_secs(crate::engine_answers::TIME_LIMIT_SECONDS), work)
+                                .await
+                                .unwrap_or_else(|_| vec![FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() }]);
+                            for answer in answers {
+                                if finished_tx.send(answer).await.is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
                     ToGhostship::UnitAction(asked) => {
                         // Decided here, from the saved state as it is now.
                         let allowed = state_now!().allowed(settings);
@@ -648,6 +983,95 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     }
                     // Step 50: this Bottleship knows Suricata's messages;
                     // Suricata's lines held back from a summary go now.
+                    // C3: the stacks list, with "containers"; never any text.
+                    ToGhostship::StacksAsk(asked) => {
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == "containers") {
+                            answer!(asked.id, Err::<String, String>("this machine doesn't allow \"containers\"".to_string()));
+                            continue;
+                        }
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Ok(place) = std::sync::Arc::clone(&listing_stacks).try_acquire_owned() else {
+                            answer!(asked.id, Err::<String, String>("busy reading this machine; try again in a moment".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, settings, docker) = (finished_tx.clone(), current.clone(), docker.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let (engine, selinux, stacks, cut) = match tokio::time::timeout(
+                                Duration::from_secs(INVENTORY_SECONDS),
+                                crate::stacks::summaries(&settings, &allowed, docker.as_ref()),
+                            )
+                            .await
+                            {
+                                Ok(found) => found,
+                                Err(_) => {
+                                    eprintln!("The stacks took too long to read.");
+                                    (ghostship_proto::stacks::Engine::Unknown, None, Vec::new(), true)
+                                }
+                            };
+                            for mut page in ghostship_proto::stacks::stacks_pages(asked.id, now(), engine, selinux, stacks, cut) {
+                                page.bind_roots.clone_from(&settings.stack_bind_roots);
+                                if finished_tx.send(FromGhostship::Stacks(page)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        });
+                    }
+                    // A stack's files in full: only with "stack_read", which
+                    // only the host's own GHOSTSHIP_ALLOW can give.
+                    ToGhostship::StackRead(asked) => {
+                        let allowed = state_now!().allowed(settings);
+                        match crate::stacks::read(&current, &allowed, &asked.place) {
+                            Ok(files) => {
+                                for page in ghostship_proto::stacks::files_pages(asked.id, files) {
+                                    send!(FromGhostship::StackFiles(page));
+                                }
+                            }
+                            Err(why) => answer!(asked.id, Err::<String, String>(why)),
+                        }
+                    }
+                    // Writing and acting on a stack: one at a time with the
+                    // actions, checked against the allow list as it is now.
+                    asked @ (ToGhostship::StackWrite(_) | ToGhostship::StackAct(_)) => {
+                        let id = asked.id().unwrap_or(0);
+                        let allowed = state_now!().allowed(settings);
+                        let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
+                            send!(FromGhostship::StackDone(ghostship_proto::stacks::StackDone {
+                                id,
+                                ok: false,
+                                message: "this machine is busy; try again in a moment".to_string(),
+                                watched: Vec::new(),
+                                summary: None,
+                                output: Vec::new(),
+                            }));
+                            continue;
+                        };
+                        if docker.is_none() && allowed.iter().any(|word| word == "containers") {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let (finished_tx, settings, reloads, docker) =
+                            (finished_tx.clone(), current.clone(), std::sync::Arc::clone(&reloads), docker.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let answer = tokio::time::timeout(
+                                Duration::from_secs(crate::stack_change::STACK_SECONDS),
+                                crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked),
+                            )
+                            .await
+                            .unwrap_or_else(|_| ghostship_proto::stacks::StackDone {
+                                id,
+                                ok: false,
+                                message: "the stack change took too long; check the machine".to_string(),
+                                watched: Vec::new(),
+                                summary: None,
+                                output: Vec::new(),
+                            });
+                            let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
+                        });
+                    }
                     ToGhostship::SecurityWanted(_) => {
                         crate::away::want_security();
                         if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
@@ -746,14 +1170,163 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             Err(why) => eprintln!("Bottleship's watcher settings were refused: {why}"),
                         }
                     }
+                    asked @ (ToGhostship::ContainerCreate(_) | ToGhostship::Recreate(_)) => {
+                        // C5 Task 4: like an update, answered once it starts
+                        // and run to its end; the outcome follows as Updated.
+                        let Some(id) = asked.id() else { continue };
+                        let allowed = state_now!().allowed(settings);
+                        if !allowed.iter().any(|word| word == ghostship_proto::create::WORD) {
+                            answer!(id, Err::<String, String>(format!("this machine doesn't allow \"{}\"", ghostship_proto::create::WORD)));
+                            continue;
+                        }
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Some(docker) = docker.clone() else {
+                            answer!(id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            continue;
+                        };
+                        let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
+                            answer!(id, Err::<String, String>("this machine is busy with other actions: try again shortly".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, own_id, current_settings) = (finished_tx.clone(), own_id.clone(), settings.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let data = current_settings.data.clone();
+                            let (name, started) = match &asked {
+                                ToGhostship::ContainerCreate(made) => (made.spec.name.clone(), ghostship_proto::create::refusal(&made.spec, &allowed, &current_settings.stack_bind_roots)),
+                                ToGhostship::Recreate(again) => (again.container.clone(), None),
+                                _ => return,
+                            };
+                            if let Some(why) = started {
+                                let _ = finished_tx.send(FromGhostship::Result { id, ok: false, message: why }).await;
+                                return;
+                            }
+                            let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: format!("making {name}: this can take a few minutes; the outcome goes in the activity log") }).await;
+                            let (outcome, message) = match asked {
+                                ToGhostship::ContainerCreate(made) => {
+                                    let login = crate::registries::docker_login_for(&current_settings, &made.spec.image);
+                                    match ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref()).await {
+                                        Ok(said) => (ghostship_proto::UpdateOutcome::Updated, said),
+                                        Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}")),
+                                    }
+                                }
+                                ToGhostship::Recreate(again) => {
+                                    let target = match crate::containers::find(&docker, &again.container).await {
+                                        Ok(target) => target,
+                                        Err(why) => {
+                                            let _ = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome: ghostship_proto::UpdateOutcome::NotUpdated, message: why }).await;
+                                            return;
+                                        }
+                                    };
+                                    let refused = if ghostship_engine::containers::is_protected(&target, &own_id) {
+                                        Some(format!("{} is protected", target.name))
+                                    } else if crate::update::is_busy(&target) {
+                                        Some(format!("{} is busy with another action", target.name))
+                                    } else {
+                                        None
+                                    };
+                                    match refused {
+                                        Some(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made again: {why}")),
+                                        None => {
+                                            let login = crate::registries::docker_login(&current_settings, &target);
+                                            let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref()).await;
+                                            match done {
+                                                crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again")),
+                                                other => other.report(&name),
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => return,
+                            };
+                            eprintln!("Making {name}: {}", message.chars().take(200).collect::<String>());
+                            let told = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome, message: message.clone() }).await;
+                            if !told {
+                                crate::away::note_update(&data, &name, outcome, &message, now());
+                            }
+                        });
+                    }
+                    ToGhostship::Templates(asked) => {
+                        // C5 Task 14: small files in the data folder, beside the loop.
+                        let id = asked.id;
+                        let allowed = state_now!().allowed(settings);
+                        let word = ghostship_proto::custom_templates::WORD;
+                        let refused = if allowed.iter().any(|given| given == word) {
+                            ghostship_proto::custom_templates::problem(&asked.act).map(str::to_string)
+                        } else {
+                            Some(format!("this machine doesn't allow \"{word}\""))
+                        };
+                        if let Some(why) = refused {
+                            answer!(id, Err::<String, String>(why));
+                            continue;
+                        }
+                        let (finished_tx, data) = (finished_tx.clone(), settings.data.clone());
+                        tokio::spawn(async move {
+                            let work = tokio::task::spawn_blocking(move || crate::engine_answers::templates(&data, asked));
+                            let answer = work.await.unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the templates couldn't be read".to_string() });
+                            let _ = finished_tx.send(answer).await;
+                        });
+                    }
+                    ToGhostship::Images(asked) => {
+                        // C5 Task 9: checked here; a pull is answered once it
+                        // starts (its outcome follows as Updated), the rest
+                        // beside the loop, saving and loading for up to 10
+                        // minutes.
+                        let id = asked.id;
+                        let allowed = state_now!().allowed(settings);
+                        let refused = ghostship_engine::images::refusal(&allowed)
+                            .or_else(|| ghostship_proto::images::problem(&asked.act).map(str::to_string));
+                        if let Some(why) = refused {
+                            answer!(id, Err::<String, String>(why));
+                            continue;
+                        }
+                        if docker.is_none() {
+                            docker = crate::containers::connect(&settings.socket).ok();
+                        }
+                        let Some(docker) = docker.clone() else {
+                            answer!(id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, own_id, current_settings) = (finished_tx.clone(), own_id.clone(), settings.clone());
+                        if let ghostship_proto::images::ImageAct::Pull { image } = asked.act {
+                            let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
+                                answer!(id, Err::<String, String>("this machine is busy with other actions: try again shortly".to_string()));
+                                continue;
+                            };
+                            answer!(id, Ok::<String, String>(format!("downloading {image}")));
+                            tokio::spawn(async move {
+                                let _place = place;
+                                let login = crate::registries::docker_login_for(&current_settings, &image);
+                                let (outcome, message) = match ghostship_engine::create::pull(&docker, &image, login.as_ref()).await {
+                                    Ok(()) => (ghostship_proto::UpdateOutcome::Updated, format!("downloaded {image}")),
+                                    Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{image} wasn't downloaded: {why}")),
+                                };
+                                let name = ghostship_proto::images::OUTCOME_NAME;
+                                let told = crate::away::send_now(FromGhostship::Updated { container: name.to_string(), outcome, message: message.clone() }).await;
+                                if !told {
+                                    crate::away::note_update(&current_settings.data, name, outcome, &message, now());
+                                }
+                            });
+                            continue;
+                        }
+                        tokio::spawn(async move {
+                            let work = crate::engine_answers::images(&docker, &current_settings, &own_id, asked);
+                            let answer = tokio::time::timeout(Duration::from_secs(600), work)
+                                .await
+                                .unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() });
+                            let _ = finished_tx.send(answer).await;
+                        });
+                    }
                     ToGhostship::Action(asked) => {
                         // Decided here, from the saved state as it is now.
                         let state = state_now!();
                         let allowed = state.allowed(settings);
                         // Not allowed: refused before the socket is touched
                         // (Bottleship learns nothing about what is there).
-                        if !allowed.iter().any(|word| word == asked.action.word()) {
-                            answer!(asked.id, Err::<String, String>(format!("this machine doesn't allow \"{}\"", asked.action.word())));
+                        if !allowed.iter().any(|word| word == asked.action.allow_word()) {
+                            answer!(asked.id, Err::<String, String>(format!("this machine doesn't allow \"{}\"", asked.action.allow_word())));
                             continue;
                         }
                         if docker.is_none() {
@@ -769,6 +1342,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         };
                         let (finished_tx, own_id) = (finished_tx.clone(), own_id.clone());
                         let (systemd, data) = (settings.systemd.clone(), settings.data.clone());
+                        let socket = std::path::PathBuf::from(&settings.socket);
+                        let login_settings = settings.clone();
                         if asked.action == ghostship_proto::ContainerAction::Update {
                             // Answered once it has started; the outcome follows.
                             tokio::spawn(async move {
@@ -785,7 +1360,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         let bus = crate::systemd::for_quadlet(systemd.as_deref(), &target.name).await?;
                                         crate::systemd::unit_for(&bus, &target.name, &target.labels).await?;
                                     }
-                                    if let Some(why) = crate::update::refusal(&docker, &target).await? {
+                                    let login = crate::registries::docker_login(&login_settings, &target);
+                                    if let Some(why) = crate::update::refusal(&docker, &target, login.as_ref()).await? {
                                         return Err(why);
                                     }
                                     Ok(target)
@@ -805,7 +1381,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok: true, message: format!("updating {}: this can take a few minutes; the outcome goes in the activity log", target.name) }).await;
                                 // Not bounded as a whole: once the old container is touched,
                                 // every step runs to its end (each has its own limit).
-                                let done = crate::update::update(&docker, &target, systemd.as_deref(), &data).await;
+                                let login = crate::registries::docker_login(&login_settings, &target);
+                                let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref()).await;
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
                                 // Through whichever session is open now; with none, kept
@@ -832,11 +1409,19 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let Some(_claim) = crate::update::Claim::take(&target) else {
                                     return Err(format!("{} is busy (being updated, or another action): try again shortly", target.name));
                                 };
-                                if crate::containers::is_quadlet(&target) {
+                                use ghostship_proto::ContainerAction;
+                                // C5: the health check is Podman's own call;
+                                // pausing is the engine's even for a quadlet
+                                // (systemd has no pause and doesn't fight it).
+                                if asked.action == ContainerAction::HealthCheck {
+                                    return crate::containers::health_check(&socket, &target).await;
+                                }
+                                let by_systemd = !matches!(asked.action, ContainerAction::Pause | ContainerAction::Resume);
+                                if by_systemd && crate::containers::is_quadlet(&target) {
                                     let bus = crate::systemd::for_quadlet(systemd.as_deref(), &target.name).await?;
                                     let unit = crate::systemd::unit_for(&bus, &target.name, &target.labels).await?.unit;
                                     crate::systemd::act(&bus, &unit, asked.action).await.map_err(|e| e.to_string())?;
-                                    if asked.action == ghostship_proto::ContainerAction::Stop {
+                                    if matches!(asked.action, ContainerAction::Stop | ContainerAction::Kill) {
                                         crate::systemd::remember_stopped(&data, &target, &unit);
                                     } else {
                                         crate::systemd::forget_stopped(&data, &target.name);
@@ -926,6 +1511,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 docker = crate::containers::connect(&settings.socket).ok();
                             }
                             eprintln!("Bottleship changed what this machine allows: {}", current.allowed.join(", "));
+                            // Open consoles were opened under the old list.
+                            crate::consoles::close_all();
+                            // The alert rules start again under the new allow list.
+                            drop(alert_rules.take());
+                            if let (Some(rules), Some(docker)) = (&alert_rules_sent, docker.clone()) {
+                                alert_rules = ghostship_engine::logwatch::start(docker, rules, &current.allowed, own_id.clone(), finished_tx.clone());
+                            }
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
                         send!(FromGhostship::Allowed { allowed: current.allowed.clone(), unlocked_until });
@@ -989,6 +1581,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_hosts_own_name_comes_before_the_containers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, proc_dir) = (dir.path().join("root"), dir.path().join("proc"));
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir_all(proc_dir.join("sys/kernel")).unwrap();
+        std::fs::write(proc_dir.join("sys/kernel/hostname"), "c843cc81c5a5\n").unwrap();
+        assert_eq!(named(None, &root, &proc_dir), "c843cc81c5a5");
+        std::fs::write(root.join("etc/hostname"), "media-server\n").unwrap();
+        assert_eq!(named(None, &root, &proc_dir), "media-server");
+        assert_eq!(named(Some(" ".into()), &root, &proc_dir), "media-server");
+        assert_eq!(named(Some("Attic".into()), &root, &proc_dir), "Attic");
+        assert_eq!(named(None, dir.path(), dir.path()), "this machine");
+    }
+
+    #[test]
     fn addresses_become_websocket_addresses() {
         assert_eq!(
             ws_url("http://192.168.1.10:8585", "pair").unwrap(),
@@ -1003,6 +1610,8 @@ mod tests {
 
     fn settings_for(bottleship: &str, data: &std::path::Path) -> Settings {
         Settings {
+            stack_bind_roots: Vec::new(),
+            stacks_host: Vec::new(),
             bottleship: bottleship.to_string(),
             allowed: Vec::new(),
             data: data.to_path_buf(),
@@ -1018,9 +1627,14 @@ mod tests {
             ssh_file: None,
             drives_file: None,
             updates_file: None,
+            autoupdate_file: None,
+            registry_auth: Vec::new(),
+            registry_hosts: Vec::new(),
             heartbeat: None,
             units: Vec::new(),
             checks: Vec::new(),
+            stacks: Vec::new(),
+            compose_stacks: None,
         }
     }
 
@@ -1047,6 +1661,23 @@ mod tests {
             Err(PairFailed::Unreachable(_))
         ));
         assert!(Paired::load(&nobody.state_file()).is_none());
+    }
+
+    /// The code works once, so it isn't spent on keys that can't be saved.
+    #[tokio::test]
+    async fn pairing_with_an_unwritable_folder_keeps_the_code() {
+        let folder = tempfile::tempdir().unwrap();
+        // A file where the data folder should be: nobody can write there,
+        // not even root.
+        let data = folder.path().join("data");
+        std::fs::write(&data, "").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bottleship = format!("http://{}", listener.local_addr().unwrap());
+        let refused = pair(&settings_for(&bottleship, &data), "ABCD-EFGH-JKMN-PQRS").await;
+        assert!(matches!(refused, Err(PairFailed::Refused(why)) if why.contains("still works")));
+        let nobody_called =
+            tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+        assert!(nobody_called.is_err());
     }
 
     /// `ghostship qr` shows the secret saved at pairing, under this

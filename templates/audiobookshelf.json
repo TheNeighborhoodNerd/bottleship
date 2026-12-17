@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "key": "audiobookshelf",
+  "name": "Audiobookshelf",
+  "description": "Audiobooks and podcasts, with progress kept across devices.",
+  "category": "media",
+  "integration": "audiobookshelf",
+  "note": "The first account made on its page becomes the admin: open it straight after deploying.",
+  "fields": [
+    {
+      "key": "audiobooks",
+      "label": "Audiobooks folder",
+      "kind": "folder",
+      "default": "/srv/media/audiobooks",
+      "required": true
+    },
+    {
+      "key": "podcasts",
+      "label": "Podcasts folder",
+      "kind": "folder",
+      "default": "/srv/media/podcasts",
+      "required": true
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "13378",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "audiobookshelf.container": "[Unit]\nDescription=Audiobookshelf\n\n[Container]\nImage=ghcr.io/advplyr/audiobookshelf:latest\nContainerName={{stack}}\nPublishPort={{port}}:80\nEnvironment=TZ={{timezone}}\nVolume=audiobookshelf-config.volume:/config\nVolume=audiobookshelf-metadata.volume:/metadata\nVolume={{audiobooks}}:/audiobooks{{label_shared}}\nVolume={{podcasts}}:/podcasts{{label_shared}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "audiobookshelf-config.volume": "[Volume]\n",
+    "audiobookshelf-metadata.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  audiobookshelf:\n    image: ghcr.io/advplyr/audiobookshelf:latest\n    restart: unless-stopped\n    environment:\n      TZ: {{timezone}}\n    ports:\n      - target: 80\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\n      - type: volume\n        source: metadata\n        target: /metadata\n      - type: bind\n        source: {{audiobooks}}\n        target: /audiobooks\n      - type: bind\n        source: {{podcasts}}\n        target: /podcasts\nvolumes:\n  config: {}\n  metadata: {}\n"
+}

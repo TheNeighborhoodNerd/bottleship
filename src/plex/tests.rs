@@ -498,3 +498,19 @@ async fn client_id_and_waiting_read_without_waiting_on_the_writer() {
     slow_write.await.unwrap().unwrap();
     result.expect("plex reads waited for the writer");
 }
+
+#[tokio::test]
+async fn a_place_bottleship_never_reads_from_is_refused_before_connecting() {
+    // A link-local address (cloud metadata): refused by the shared check, so
+    // nothing is sent and nothing waits for a connection.
+    let started = std::time::Instant::now();
+    let refused = client("http://169.254.169.254:80")
+        .call("GET", "/api/v2/user", "id", None, 1024)
+        .await;
+    assert!(
+        matches!(&refused, Err(PlexError::Unreachable(why)) if why.contains("not allowed")),
+        "{:?}",
+        refused.err()
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+}

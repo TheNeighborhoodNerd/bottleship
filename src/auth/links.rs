@@ -17,8 +17,8 @@ use super::external::{
     Service, account_for, add_link, is_no_password, make_account, provider_key, sign_in_account,
 };
 use super::service::{
-    Auth, AuthError, LoginOutcome, account_row_by_id, address_wait, charge_failures,
-    check_username, name_taken, refund_failures,
+    Auth, AuthError, LoginOutcome, SpacesAllowed, account_row_by_id, address_wait, charge_failures,
+    check_code, check_username, name_taken, refund_failures,
 };
 use super::{AccountId, UserSession, limits, password, secrets};
 use crate::jellyfin::{self, Jellyfin, JellyfinError};
@@ -83,6 +83,18 @@ pub enum Proof {
     /// No Bottleship password, and the last sign-in is over 10 minutes old.
     SignInAgain,
 }
+
+/// What a two-factor code typed before a high-risk change came to (#514).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeProof {
+    Proved,
+    WrongCode,
+    TooManyTries { wait_seconds: i64 },
+}
+
+/// How long a passkey counts for the high-risk change it was used for: long
+/// enough for the form to be sent again, no longer.
+pub const PASSKEY_PROOF_SECONDS: i64 = 30;
 
 /// What adding a way in came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,7 +277,7 @@ impl Auth {
                                 .map(|(name, _)| name.to_string())
                         })
                         .unwrap_or_default();
-                    if check_username(&name).is_err() {
+                    if check_username(&name, SpacesAllowed::No).is_err() {
                         return Ok(ProviderLogin::BadName);
                     }
                     if name_taken(db, &name)? {
@@ -373,6 +385,117 @@ impl Auth {
             .await?;
         }
         Ok(proof)
+    }
+
+    /// Whether this account has two-factor codes switched on.
+    pub async fn has_codes(&self, account: AccountId) -> Result<bool, AuthError> {
+        self.read(move |db, _| {
+            Ok(db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM second_steps
+                                WHERE account_id = ?1 AND confirmed_at IS NOT NULL)",
+                [account.get()],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+    }
+
+    /// Checks a two-factor code (or recovery code) before a high-risk change
+    /// (#514). A code works once. Wrong ones share sign-in's count, so this
+    /// is no second place to guess at.
+    pub async fn confirm_with_code(
+        &self,
+        account: AccountId,
+        typed: &str,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<CodeProof, AuthError> {
+        let typed = typed.to_string();
+        self.run(move |db, key| {
+            if let Some(wait_seconds) = address_wait(db, from, now)? {
+                return Ok(CodeProof::TooManyTries { wait_seconds });
+            }
+            let subject = limits::code_subject(account.get());
+            if let Some(wait_seconds) = limits::code_wait(db, &subject, now)? {
+                return Ok(CodeProof::TooManyTries { wait_seconds });
+            }
+            if check_code(db, key, account, &typed, now, true)?.is_some() {
+                limits::clear(db, &subject)?;
+                return Ok(CodeProof::Proved);
+            }
+            for counted in [limits::address_subject(from), subject.clone()] {
+                limits::record_aimed_failure(db, &counted, Some(account.get()), now)?;
+            }
+            let mut events = vec![Event::WrongCode];
+            if limits::code_misses(db, &subject, now)? == limits::CODES_BEFORE_EMAIL {
+                events.push(Event::CodeLimitReached);
+            }
+            for event in events {
+                activity::record(db, now, Record::new(event, Some(account), Some(from)))?;
+            }
+            Ok(CodeProof::WrongCode)
+        })
+        .await
+    }
+
+    /// Whether this browser's sign-in passed a second step in the last 10
+    /// minutes. For an account with passkeys and no codes, that was a passkey.
+    pub async fn passkey_sign_in_lately(
+        &self,
+        account: AccountId,
+        token: &str,
+        now: i64,
+    ) -> Result<bool, AuthError> {
+        let hash = secrets::fingerprint(token);
+        self.read(move |db, _| {
+            Ok(db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM sessions
+                                WHERE token_hash = ?1 AND account_id = ?2
+                                  AND passed_second_step = 1 AND created_at > ?3)",
+                (&hash, account.get(), now - FRESH_SIGN_IN_SECONDS),
+                |row| row.get(0),
+            )?)
+        })
+        .await
+    }
+
+    /// A passkey just confirmed it's them, for one high-risk change (#514).
+    pub async fn note_passkey_proof(
+        &self,
+        account: AccountId,
+        token: &str,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let hash = secrets::fingerprint(token);
+        self.run(move |db, _| {
+            db.execute(
+                "UPDATE sessions SET passkey_proof_at = ?1
+                 WHERE token_hash = ?2 AND account_id = ?3",
+                (now, &hash, account.get()),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Uses up this browser's passkey proof for a high-risk change (#514):
+    /// true once, and only within [`PASSKEY_PROOF_SECONDS`].
+    pub async fn use_passkey_proof(
+        &self,
+        account: AccountId,
+        token: &str,
+        now: i64,
+    ) -> Result<bool, AuthError> {
+        let hash = secrets::fingerprint(token);
+        self.run(move |db, _| {
+            let used = db.execute(
+                "UPDATE sessions SET passkey_proof_at = NULL
+                 WHERE token_hash = ?1 AND account_id = ?2 AND passkey_proof_at > ?3",
+                (&hash, account.get(), now - PASSKEY_PROOF_SECONDS),
+            )?;
+            Ok(used == 1)
+        })
+        .await
     }
 
     async fn prove_account(

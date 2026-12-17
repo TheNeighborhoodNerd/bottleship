@@ -744,6 +744,312 @@ const MIGRATIONS: &[Migration] = &[
         name: "whats_new",
         sql: include_str!("../migrations/0126_whats_new.sql"),
     },
+    // High-risk changes ask for a code or passkey every time (#514).
+    Migration {
+        version: 127,
+        name: "passkey_proof",
+        sql: include_str!("../migrations/0127_passkey_proof.sql"),
+    },
+    // Sites already in the owner's Caddy (#515).
+    Migration {
+        version: 128,
+        name: "found_in_caddy",
+        sql: include_str!("../migrations/0128_found_in_caddy.sql"),
+    },
+    // Earlier Caddyfiles, for undo (#515).
+    Migration {
+        version: 129,
+        name: "caddyfile_backups",
+        sql: include_str!("../migrations/0129_caddyfile_backups.sql"),
+    },
+    // Web page checks (#521).
+    Migration {
+        version: 130,
+        name: "web_checks",
+        sql: include_str!("../migrations/0130_web_checks.sql"),
+    },
+    // Groups and tags for status checks (#521).
+    Migration {
+        version: 131,
+        name: "check_groups",
+        sql: include_str!("../migrations/0131_check_groups.sql"),
+    },
+    // Maintenance times for status checks (#521).
+    Migration {
+        version: 132,
+        name: "maintenance",
+        sql: include_str!("../migrations/0132_maintenance.sql"),
+    },
+    // Why containers can't be read (#520).
+    Migration {
+        version: 133,
+        name: "containers_problem",
+        sql: include_str!("../migrations/0133_containers_problem.sql"),
+    },
+    // What each container used, by the hour and by the day (#519).
+    Migration {
+        version: 134,
+        name: "container_usage_history",
+        sql: include_str!("../migrations/0134_container_usage_history.sql"),
+    },
+    // Posting announcements on Mastodon too (#525).
+    Migration {
+        version: 135,
+        name: "mastodon_poster",
+        sql: include_str!("../migrations/0135_mastodon_poster.sql"),
+    },
+    // My diagram on the Network page.
+    Migration {
+        version: 136,
+        name: "network_diagram",
+        sql: include_str!("../migrations/0136_network_diagram.sql"),
+    },
+    Migration {
+        version: 137,
+        name: "found_apps_hidden",
+        sql: include_str!("../migrations/0137_found_apps_hidden.sql"),
+    },
+    // Matrix rooms as alert places (#526).
+    Migration {
+        version: 138,
+        name: "matrix_alerts",
+        sql: include_str!("../migrations/0138_matrix_alerts.sql"),
+    },
+    Migration {
+        version: 139,
+        name: "reports_redesign",
+        sql: include_str!("../migrations/0139_reports_redesign.sql"),
+    },
+    Migration {
+        version: 140,
+        name: "table_choices",
+        sql: include_str!("../migrations/0140_table_choices.sql"),
+    },
+    Migration {
+        version: 141,
+        name: "welcome_steps",
+        sql: include_str!("../migrations/0141_welcome_steps.sql"),
+    },
+    Migration {
+        version: 142,
+        name: "machine_reach",
+        sql: include_str!("../migrations/0142_machine_reach.sql"),
+    },
+    Migration {
+        version: 143,
+        name: "board_app_home_address",
+        sql: include_str!("../migrations/0143_board_app_home_address.sql"),
+    },
+    Migration {
+        version: 144,
+        name: "network_racks",
+        sql: include_str!("../migrations/0144_network_racks.sql"),
+    },
+    Migration {
+        version: 145,
+        name: "visit_funnels",
+        sql: include_str!("../migrations/0145_visit_funnels.sql"),
+    },
+    Migration {
+        version: 146,
+        name: "collection_notices",
+        sql: include_str!("../migrations/0146_collection_notices.sql"),
+    },
+    Migration {
+        version: 147,
+        name: "privacy_acks",
+        sql: include_str!("../migrations/0147_privacy_acks.sql"),
+    },
+    Migration {
+        version: 148,
+        name: "report_outbox",
+        sql: include_str!("../migrations/0148_report_outbox.sql"),
+    },
+    Migration {
+        version: 149,
+        name: "report_forge",
+        sql: include_str!("../migrations/0149_report_forge.sql"),
+    },
+    Migration {
+        version: 150,
+        name: "report_images",
+        sql: include_str!("../migrations/0150_report_images.sql"),
+    },
+    Migration {
+        version: 151,
+        name: "custom_integrations",
+        sql: include_str!("../migrations/0151_custom_integrations.sql"),
+    },
+    Migration {
+        version: 152,
+        name: "pages_in_top",
+        sql: include_str!("../migrations/0152_pages_in_top.sql"),
+    },
+    // Network history: days to keep, events and link readings (Network plan).
+    Migration {
+        version: 153,
+        name: "network_history",
+        sql: include_str!("../migrations/0153_network_history.sql"),
+    },
+    // Before joining: an about text and rules to agree to (Task 19).
+    Migration {
+        version: 154,
+        name: "join_rules",
+        sql: include_str!("../migrations/0154_join_rules.sql"),
+    },
+    // Welcome steps for the members given one app (Task 20).
+    Migration {
+        version: 155,
+        name: "welcome_step_app",
+        sql: include_str!("../migrations/0155_welcome_step_app.sql"),
+    },
+    // A start page per group or person (Task 21).
+    Migration {
+        version: 156,
+        name: "start_pages",
+        sql: include_str!("../migrations/0156_start_pages.sql"),
+    },
+    // Diagram devices get a type, and links a label (Network plan).
+    Migration {
+        version: 157,
+        name: "diagram_types_and_labels",
+        sql: include_str!("../migrations/0157_diagram_types_and_labels.sql"),
+    },
+    // Visit counts get a switch, off for a new install (privacy decision 1).
+    Migration {
+        version: 158,
+        name: "visits_switch",
+        sql: include_str!("../migrations/0158_visits_switch.sql"),
+    },
+    // A member's Yes or No thanks (privacy decisions 3 and 6).
+    Migration {
+        version: 159,
+        name: "privacy_choices",
+        sql: include_str!("../migrations/0159_privacy_choices.sql"),
+    },
+    // Members' sign-in places: 30 days in full, 365 days the country.
+    Migration {
+        version: 160,
+        name: "member_places",
+        sql: include_str!("../migrations/0160_member_places.sql"),
+    },
+    // "Members don't use this" marks on the privacy notice.
+    Migration {
+        version: 161,
+        name: "privacy_app_marks",
+        sql: include_str!("../migrations/0161_privacy_app_marks.sql"),
+    },
+    // Unique visitors: one estimate a day, nothing about anyone.
+    Migration {
+        version: 162,
+        name: "visits_unique",
+        sql: include_str!("../migrations/0162_visits_unique.sql"),
+    },
+    Migration {
+        version: 163,
+        name: "device_announced",
+        sql: include_str!("../migrations/0163_device_announced.sql"),
+    },
+    Migration {
+        version: 164,
+        name: "ssh_greeting",
+        sql: include_str!("../migrations/0164_ssh_greeting.sql"),
+    },
+    // The feature words each machine's Ghostship says it has.
+    Migration {
+        version: 165,
+        name: "machine_features",
+        sql: include_str!("../migrations/0165_machine_features.sql"),
+    },
+    // Admins who put the "Pair a host" card away.
+    Migration {
+        version: 166,
+        name: "ghostship_card",
+        sql: include_str!("../migrations/0166_ghostship_card.sql"),
+    },
+    // Room for the 64-word allow list (the 300-character column would cut it).
+    Migration {
+        version: 167,
+        name: "allow_words_room",
+        sql: include_str!("../migrations/0167_allow_words_room.sql"),
+    },
+    Migration {
+        version: 168,
+        name: "machine_lldp",
+        sql: include_str!("../migrations/0168_machine_lldp.sql"),
+    },
+    // Container alert rules (C6, from the Dozzle study).
+    Migration {
+        version: 169,
+        name: "container_alert_rules",
+        sql: include_str!("../migrations/0169_container_alert_rules.sql"),
+    },
+    // Slack and plain JSON webhooks as places for alerts.
+    Migration {
+        version: 170,
+        name: "slack_webhook_alerts",
+        sql: include_str!("../migrations/0170_slack_webhook_alerts.sql"),
+    },
+    // Which app ports answered as their app (Scanopy port, P3b).
+    Migration {
+        version: 171,
+        name: "port_identified",
+        sql: include_str!("../migrations/0171_port_identified.sql"),
+    },
+    // Containers C2: the newest update report from each machine.
+    Migration {
+        version: 172,
+        name: "container_updates",
+        sql: include_str!("../migrations/0172_container_updates.sql"),
+    },
+    // Containers C2: an update window per machine, and its queue.
+    Migration {
+        version: 173,
+        name: "update_windows",
+        sql: include_str!("../migrations/0173_update_windows.sql"),
+    },
+    // Containers C3: which machine and account each Ghostship runs as.
+    Migration {
+        version: 174,
+        name: "machine_seats",
+        sql: include_str!("../migrations/0174_machine_seats.sql"),
+    },
+    // Containers C3: each machine's stacks (never file text), and notes.
+    Migration {
+        version: 175,
+        name: "stacks",
+        sql: include_str!("../migrations/0175_stacks.sql"),
+    },
+    // Stacks security review: the folders a stack may mount.
+    Migration {
+        version: 176,
+        name: "stack_bind_roots",
+        sql: include_str!("../migrations/0176_stack_bind_roots.sql"),
+    },
+    // Containers C4: redeploying a stack from Git, and its two alerts.
+    Migration {
+        version: 177,
+        name: "stack_git",
+        sql: include_str!("../migrations/0177_stack_git.sql"),
+    },
+    // Containers C4: two scheduled jobs in the update window, and their alert.
+    Migration {
+        version: 178,
+        name: "container_jobs",
+        sql: include_str!("../migrations/0178_container_jobs.sql"),
+    },
+    // DNS checks of more than addresses (0.0.4, task 23).
+    Migration {
+        version: 179,
+        name: "dns_records",
+        sql: include_str!("../migrations/0179_dns_records.sql"),
+    },
+    // The Status page with many checks (0.0.4, #521).
+    Migration {
+        version: 180,
+        name: "uptime_index",
+        sql: include_str!("../migrations/0180_uptime_index.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -1055,6 +1361,7 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
     let path = database_path.clone();
     let (connection, readers) = tokio::task::spawn_blocking(move || {
         prepare_data_dir(&folder)?;
+        start_from_template(&database_path);
         let mut connection = connect(&database_path).map_err(DbError::Open)?;
         migrate(&mut connection)?;
         // Opened after the layout is up to date, and after WAL is on.
@@ -1122,7 +1429,63 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
 /// the note that it was applied are saved together, so a crash can't leave a
 /// change half done.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<(), DbError> {
+    if cfg!(debug_assertions)
+        && is_empty_memory(connection)
+        && let Some(template) = migrated_template()
+    {
+        let mut data = template.as_slice();
+        // A failed copy leaves the database empty, so the full migration runs below.
+        let _ =
+            connection.deserialize_read_exact(rusqlite::MAIN_DB, &mut data, template.len(), false);
+    }
+    // On a copy, this only checks that every migration is there.
     migrate_with(connection, MIGRATIONS)
+}
+
+/// A database with every migration applied, made once per process, for
+/// test and development builds only (`debug_assertions`). Replaying all
+/// migrations takes over a second, and the tests make thousands of fresh
+/// databases; copying this one takes a millisecond. Release builds never
+/// use it: they always migrate step by step.
+fn migrated_template() -> Option<&'static Vec<u8>> {
+    static TEMPLATE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    TEMPLATE
+        .get_or_init(|| {
+            let mut connection = Connection::open_in_memory().ok()?;
+            connection.pragma_update(None, "foreign_keys", "ON").ok()?;
+            connection
+                .pragma_update(None, "temp_store", "MEMORY")
+                .ok()?;
+            migrate_with(&mut connection, MIGRATIONS).ok()?;
+            let data = connection.serialize(rusqlite::MAIN_DB).ok()?;
+            Some(data.to_vec())
+        })
+        .as_ref()
+}
+
+/// True for a brand-new in-memory database with nothing in it yet.
+fn is_empty_memory(connection: &Connection) -> bool {
+    let in_memory = connection.path().is_none_or(str::is_empty);
+    in_memory
+        && connection
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .is_ok_and(|count| count == 0)
+}
+
+/// Writes the migrated template as a new database file, in test and
+/// development builds only; see [`migrated_template`]. Leaves nothing
+/// behind if it fails, so the normal migration runs instead.
+fn start_from_template(path: &Path) {
+    if !cfg!(debug_assertions) || path.exists() {
+        return;
+    }
+    if let Some(template) = migrated_template()
+        && std::fs::write(path, template).is_err()
+    {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Migrates only up to `version`, for tests of a later migration.
@@ -1287,6 +1650,96 @@ mod tests {
         };
         assert_eq!(result(1)?, None);
         assert!(result(2)?.is_some());
+        Ok(())
+    }
+
+    /// #518: reports and their replies survive the rebuild, `seen` becomes
+    /// `open`, a done report gets a finish time, and a deleted number is
+    /// never given to a new report.
+    #[test]
+    fn the_reports_rebuild_keeps_every_report_and_reply() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut connection = Connection::open_in_memory()?;
+        migrate_to(&mut connection, 129)?;
+        connection.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at) VALUES
+                 (1, 'Sam', 'sam', 'x', 'admin', 0), (2, 'Robin', 'robin', 'x', 'member', 0);
+             INSERT INTO reports (id, account_id, kind, title, body, page, version, status, created_at, updated_at) VALUES
+                 (1, 2, 'problem', 'One', 'a', '/', '0.0.3', 'new', 10, 10),
+                 (2, 2, 'request', 'Two', 'b', '/', '0.0.3', 'seen', 20, 21),
+                 (3, 2, 'problem', 'Three', 'c', '/', '0.0.3', 'done', 30, 35);
+             INSERT INTO report_replies (report_id, account_id, body, created_at) VALUES
+                 (2, 1, 'Looking', 22), (3, 1, 'Fixed', 34);",
+        )?;
+        migrate(&mut connection)?;
+        let statuses: Vec<(i64, String, Option<i64>)> = connection
+            .prepare("SELECT id, status, finished_at FROM reports ORDER BY id")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            statuses,
+            vec![
+                (1, "new".to_string(), None),
+                (2, "open".to_string(), None),
+                (3, "done".to_string(), Some(35)),
+            ]
+        );
+        let replies: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM report_replies WHERE side = 'admin' AND entry = 'reply'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(replies, 2);
+        // The replies still point at their reports: deleting one takes its replies.
+        connection.execute("PRAGMA foreign_keys = ON", [])?;
+        connection.execute("DELETE FROM reports WHERE id = 3", [])?;
+        let left: i64 =
+            connection.query_row("SELECT COUNT(*) FROM report_replies", [], |row| row.get(0))?;
+        assert_eq!(left, 1);
+        // Number 3 is gone for good: the next report is 4.
+        connection.execute(
+            "INSERT INTO reports (account_id, kind, title, body, page, version, created_at, updated_at)
+             VALUES (2, 'question', 'Four', '', '/', '0.0.3', 40, 40)",
+            [],
+        )?;
+        let next: i64 =
+            connection.query_row("SELECT MAX(id) FROM reports", [], |row| row.get(0))?;
+        assert_eq!(next, 4);
+        Ok(())
+    }
+
+    /// The allow list column is made again with room for 64 words (0167):
+    /// what was stored is kept, and a list past the old 300 characters fits.
+    #[test]
+    fn allow_words_room_migration_keeps_lists() -> Result<(), Box<dyn std::error::Error>> {
+        let mut connection = Connection::open_in_memory()?;
+        migrate_to(&mut connection, 166)?;
+        connection.execute(
+            "INSERT INTO machines (id, name, made_at, allowed) VALUES ('machine-m', 'Box', 0, 'stats,containers')",
+            [],
+        )?;
+        migrate(&mut connection)?;
+        let kept: String = connection.query_row(
+            "SELECT allowed FROM machines WHERE id = 'machine-m'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(kept, "stats,containers");
+        let long = vec!["word"; 300].join(",");
+        assert!(long.len() > 300 && long.len() <= 2000);
+        connection.execute(
+            "UPDATE machines SET allowed = ?1 WHERE id = 'machine-m'",
+            [&long],
+        )?;
+        let too_long = "w".repeat(2001);
+        assert!(
+            connection
+                .execute(
+                    "UPDATE machines SET allowed = ?1 WHERE id = 'machine-m'",
+                    [&too_long]
+                )
+                .is_err()
+        );
         Ok(())
     }
 
@@ -1679,6 +2132,78 @@ mod tests {
         )?;
         assert_eq!(size, 5);
         assert_eq!(data.as_deref(), Some(&b"hello"[..]));
+        Ok(())
+    }
+
+    /// #526: the alert places table is made again to allow Matrix; places
+    /// that were there, and the per-monitor choices that point at them, stay.
+    #[test]
+    fn alert_places_survive_the_table_being_made_again_for_matrix()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let version = MIGRATIONS
+            .iter()
+            .find(|m| m.name == "matrix_alerts")
+            .map(|m| m.version)
+            .ok_or("no matrix_alerts migration")?;
+        let mut connection = Connection::open_in_memory()?;
+        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        for migration in MIGRATIONS.iter().filter(|m| m.version < version) {
+            connection.execute_batch(migration.sql)?;
+        }
+        connection.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL,
+                 applied_at TEXT NOT NULL DEFAULT 'then') STRICT;",
+        )?;
+        for migration in MIGRATIONS.iter().filter(|m| m.version < version) {
+            connection.execute(
+                "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
+                (migration.version, migration.name),
+            )?;
+        }
+        connection.execute_batch(
+            "INSERT INTO alert_destinations (id, service, shown, sealed, kinds, made_at, last_problem)
+                 VALUES (7, 'ntfy', 'http://ntfy.lan/home', x'0a0b', 'app_down', 5, 'answered 500');
+             INSERT INTO monitors (address, name, seen_at) VALUES ('https://a.lan/', 'A', 0);
+             INSERT INTO monitor_alert_places (address, destination_id) VALUES ('https://a.lan/', 7);",
+        )?;
+        migrate(&mut connection)?;
+        let kept: (String, Vec<u8>, String, Option<String>) = connection.query_row(
+            "SELECT shown, sealed, kinds, last_problem FROM alert_destinations WHERE id = 7",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(
+            kept,
+            (
+                "http://ntfy.lan/home".to_string(),
+                vec![0x0a, 0x0b],
+                "app_down".to_string(),
+                Some("answered 500".to_string())
+            )
+        );
+        let chosen: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM monitor_alert_places WHERE destination_id = 7",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(chosen, 1);
+        // Matrix is now allowed; a made-up service still is not.
+        connection.execute(
+            "INSERT INTO alert_destinations (service, shown, sealed, made_at) VALUES ('matrix', 'x', x'', 1)",
+            [],
+        )?;
+        assert!(connection
+            .execute(
+                "INSERT INTO alert_destinations (service, shown, sealed, made_at) VALUES ('pigeon', 'x', x'', 1)",
+                [],
+            )
+            .is_err());
+        let broken: i64 =
+            connection.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        assert_eq!(broken, 0);
         Ok(())
     }
 
@@ -2216,6 +2741,15 @@ mod tests {
     /// at a table that does, so a site's things can't leak into another
     /// site's. Adding a table means deciding which it is.
     const HUB_WIDE_TABLES: &[&str] = &[
+        // Admins who put the "Pair a host" card away (stage 3).
+        "ghostship_card_hidden",
+        // Integrations an admin made on the "Make your own" form.
+        "custom_integrations",
+        "mastodon_poster",
+        // The welcome guide new members see after an invite (from Wizarr).
+        "caddy_found",
+        "found_hidden",
+        "caddyfile_backups",
         "account_logins",
         "accounts",
         // Each person's own menu, like the account it belongs to (#324).
@@ -2261,6 +2795,8 @@ mod tests {
         "invite_uses",
         "invites",
         "jellyfin_settings",
+        "join_agreements",
+        "join_rules",
         "login_failures",
         "login_providers",
         "login_waits",
@@ -2268,9 +2804,25 @@ mod tests {
         "machine_conditions",
         "machine_inventory",
         "machine_limits",
+        "machine_lldp",
         "machine_stats",
         "machine_stats_daily",
+        "container_alert_hits",
+        "container_alert_hour",
+        "container_alert_rules",
+        "container_hours",
+        "container_days",
         "machine_units",
+        // A machine's updates, update window and its queue (C2), its stacks,
+        // their notes and Git sources (C3, C4) and its scheduled jobs (C4):
+        // machines belong to the whole hub, like the tables above.
+        "container_updates",
+        "queued_updates",
+        "update_windows",
+        "machine_stacks",
+        "stack_notes",
+        "stack_git",
+        "container_jobs",
         "machines",
         "mail_settings",
         "maintenance",
@@ -2278,8 +2830,11 @@ mod tests {
         "monitor_alert_places",
         "monitors",
         "network_devices",
+        "network_diagram",
+        "network_events",
         "network_layouts",
         "network_ports",
+        "network_samples",
         "network_seen",
         "network_settings",
         "network_sources",
@@ -2305,12 +2860,42 @@ mod tests {
         "sessions",
         "settings",
         "site_blobs",
+        "start_pages",
         "suricata_health",
         "theme_packages",
         "uptime_checks",
         "uptime_days",
         "visits_daily",
         "visits_details",
+        "visits_unique",
+        "network_racks",
+        "network_rack_mounts",
+        "collection_notices",
+        // What each person said OK to in the privacy notice (job 8).
+        "privacy_acks",
+        "privacy_choices",
+        "member_places",
+        "privacy_app_marks",
+        // Reports by email (#518 task 4).
+        "report_outbox",
+        "report_member_email",
+        // Reports sent to Forgejo (#518 task 5).
+        "report_forge",
+        "report_issues",
+        // Pictures sent with a report (#518 task 6).
+        "report_images",
+        "visit_links",
+        "visit_link_days",
+        "visit_funnels",
+        "web_checks",
+        // Status checks are the hub's, like web_checks: their groups, tags and
+        // maintenance times (#521).
+        "check_groups",
+        "check_tags",
+        "check_group_members",
+        "check_tag_members",
+        "check_maintenance",
+        "check_maintenance_targets",
     ];
 
     #[test]

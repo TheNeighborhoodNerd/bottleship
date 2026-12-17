@@ -10,6 +10,7 @@ use axum::response::Response;
 use maud::html;
 
 use crate::auth::{RemoveOutcome, SetUpConfirm, SetUpDetails, SetUpStart, UserSession};
+use crate::web::confirm::HighRisk;
 use crate::web::pages::account;
 use crate::web::pages::common::{
     ACCOUNT, HOME, SIGN_IN, TWO_FACTOR_CONFIRM, answer, redirect, server_error, start_session,
@@ -164,6 +165,17 @@ pub fn account_wait_text(wait_seconds: i64) -> Text {
 /// `POST /account/two-factor/start`: makes a key and shows it, after proof
 /// that it is really the account holder asking.
 pub async fn start(who: UserSession, posted: Posted) -> Response {
+    // Codes for an account that so far only has a passkey: the passkey must
+    // agree (#514), or a stolen password could add its own way past it.
+    let posted = match crate::web::confirm::if_it_has_a_second_step(
+        posted,
+        crate::web::pages::common::TWO_FACTOR_START,
+    )
+    .await
+    {
+        Err(ask) => return ask,
+        Ok(posted) => posted,
+    };
     let Posted { context, answers } = posted;
     if let Err(response) = super::other_logins::proved(
         &who,
@@ -217,7 +229,14 @@ pub async fn confirm(who: UserSession, posted: Posted) -> Response {
             }) => {
                 // `confirm_second_step` already deleted the old session token in
                 // the same transaction, so pass `None` for `previous`.
-                return match start_session(&context.state, &result, None).await {
+                return match start_session(
+                    &context,
+                    &result,
+                    None,
+                    crate::privacy::places::Way::Password,
+                )
+                .await
+                {
                     Ok(cookie) => with_cookie(recovery_page(&recovery_codes, ""), &cookie),
                     Err(error) => server_error(error),
                 };
@@ -254,7 +273,9 @@ async fn again(context: &crate::web::Context, who: &UserSession, problem: Text) 
 
 /// `POST /account/two-factor/remove`: switches two-factor off, after asking
 /// for the password again. Being signed in isn't enough.
-pub async fn remove(who: UserSession, posted: Posted) -> Response {
+/// High risk too (#514): else a stolen password could swap the codes for new
+/// ones and then pass every other check.
+pub async fn remove(who: UserSession, HighRisk(posted): HighRisk) -> Response {
     let Posted { context, answers } = posted;
     let password = answer(&answers, "remove_password");
     let outcome = context

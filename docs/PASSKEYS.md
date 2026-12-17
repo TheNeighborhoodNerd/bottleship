@@ -20,7 +20,7 @@ On **Your account**, under **Passkeys**:
 1. Give it a name you'll recognise, like "My phone" or "Office key".
 2. Type your password (accounts that sign in through Jellyfin, Plex or another service instead
    need a sign-in in the last 10 minutes).
-3. Choose **Add a passkey** and follow your browser or phone.
+3. Choose **Add passkey** and follow your browser or phone.
 
 An account can have up to ten. Each shows when it was added and last used.
 

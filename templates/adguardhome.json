@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "key": "adguardhome",
+  "name": "AdGuard Home",
+  "description": "Blocks ads and trackers for every device on your network.",
+  "category": "network",
+  "note": "Open the setup port once and choose port 80 for its web page there. Rootless Podman can't use ports under 1024 unless the machine allows it, so DNS on 53 may need the rootful form.",
+  "fields": [
+    {
+      "key": "dns_port",
+      "label": "DNS port",
+      "kind": "port",
+      "default": "53",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "setup_port",
+      "label": "Setup port",
+      "kind": "port",
+      "default": "3000",
+      "required": true,
+      "help": "Used once, for AdGuard Home's own setup."
+    },
+    {
+      "key": "web_port",
+      "label": "Web page port",
+      "kind": "port",
+      "default": "8053",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    }
+  ],
+  "quadlet": {
+    "adguardhome.container": "[Unit]\nDescription=AdGuard Home\n\n[Container]\nImage=docker.io/adguard/adguardhome:latest\nContainerName={{stack}}\nPublishPort={{dns_port}}:53\nPublishPort={{dns_port}}:53/udp\nPublishPort={{setup_port}}:3000\nPublishPort={{web_port}}:80\nVolume=adguardhome-work.volume:/opt/adguardhome/work\nVolume=adguardhome-conf.volume:/opt/adguardhome/conf\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "adguardhome-work.volume": "[Volume]\n",
+    "adguardhome-conf.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  adguardhome:\n    image: docker.io/adguard/adguardhome:latest\n    restart: unless-stopped\n    ports:\n      - target: 53\n        published: {{dns_port}}\n      - target: 53\n        published: {{dns_port}}\n        protocol: udp\n      - target: 3000\n        published: {{setup_port}}\n      - target: 80\n        published: {{web_port}}\n    volumes:\n      - type: volume\n        source: work\n        target: /opt/adguardhome/work\n      - type: volume\n        source: conf\n        target: /opt/adguardhome/conf\nvolumes:\n  work: {}\n  conf: {}\n"
+}

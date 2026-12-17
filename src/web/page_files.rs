@@ -108,6 +108,21 @@ pub async fn sign_in_place(
     crate::home::templates::sign_in_box(&String::from_utf8_lossy(&bytes))
 }
 
+/// An own HTML page with its `<bottleship-block>` tags filled in (only
+/// tables open to everyone are drawn), or the same bytes when it has none or
+/// isn't text.
+async fn with_tables(state: &crate::web::AppState, bytes: Vec<u8>) -> Vec<u8> {
+    let Ok(html) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    if !html.to_ascii_lowercase().contains("<bottleship-block") {
+        return bytes;
+    }
+    crate::web::hosted::fill_table_tags(state, html, &crate::access::Viewer::Anonymous, None)
+        .await
+        .into_bytes()
+}
+
 pub async fn full_screen(context: &Context, secret: &str) -> Option<Response> {
     let found = match context
         .state
@@ -132,6 +147,11 @@ pub async fn full_screen(context: &Context, secret: &str) -> Option<Response> {
         }
     } else {
         None
+    };
+    // The page's table tags are filled here too, as in its other files.
+    let bytes = match bytes {
+        Some(bytes) => Some(with_tables(&context.state, bytes).await),
+        None => None,
     };
     let response = match bytes {
         Some(bytes) => (
@@ -226,7 +246,10 @@ pub async fn files(
             raw.trim_start_matches('/')
         )),
         Some(Found::File(file)) => {
-            crate::web::hosted::file_answer(StatusCode::OK, &file, &headers).await
+            match crate::web::hosted::with_table_tags(&context.state, &file, uri.query()).await {
+                Some(filled) => filled,
+                None => crate::web::hosted::file_answer(StatusCode::OK, &file, &headers).await,
+            }
         }
     };
     // As for the own Home's files (#140): the page's own requests come from
@@ -253,7 +276,7 @@ pub async fn files(
 }
 
 /// The largest HTML answer given "click to load" placeholders; a bigger one
-/// is sent as it is (its embeds still only load from allowed sites).
+/// is not sent (an error), so no embed is let through unchanged.
 const MAX_PLACEHOLDER_BYTES: usize = 8 * 1024 * 1024;
 
 /// "Click to load" (#464): an HTML answer from a place with `allowed`
@@ -274,13 +297,28 @@ pub async fn with_click_to_load(response: Response, allowed: &[String]) -> Respo
     };
     let ui = crate::web::ui::Ui::current();
     let (load, note) = (ui.t(Text::EmbedLoad), ui.t(Text::EmbedNote));
-    let words = crate::sites::outside::EmbedWords {
-        load: &load,
-        note: &note,
+    let allowed = allowed.to_vec();
+    // Reading a page takes a while for a big one: not on the thread that
+    // answers everyone else.
+    let read = tokio::task::spawn_blocking(move || {
+        let words = crate::sites::outside::EmbedWords {
+            load: &load,
+            note: &note,
+        };
+        let changed = match std::str::from_utf8(&bytes) {
+            Ok(html) => crate::sites::outside::click_to_load(html, &allowed, &words),
+            Err(_) => Ok(None),
+        };
+        (changed, bytes)
+    })
+    .await;
+    let Ok((changed, bytes)) = read else {
+        return server_error(crate::auth::AuthError::Interrupted);
     };
-    let changed = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|html| crate::sites::outside::click_to_load(html, allowed, &words));
+    // A page too tangled to be read, with a frame in it: not sent.
+    let Ok(changed) = changed else {
+        return server_error(crate::auth::AuthError::Interrupted);
+    };
     let body = match changed {
         Some(html) => {
             parts.headers.remove(header::CONTENT_LENGTH);

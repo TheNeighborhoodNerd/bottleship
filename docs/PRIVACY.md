@@ -23,7 +23,7 @@ check it fits how you run your site, and add who people can ask.
 
 Bottleship counts visits for the site's own admins, without cookies and without keeping
 anyone's address. It never sends visitor data to anyone, has no adverts, and the project never
-receives any of it. (Agreed with X on 2026-12-03, #460: admins knowing how their own site is
+receives any of it. (Agreed on 2026-12-03, #460: admins knowing how their own site is
 used is fine; collecting visitors' data to sell or share is not.)
 
 **Requests that try to get around Caddy (step 28).** For the admins' warnings,
@@ -43,7 +43,13 @@ emailed to the admins with a confirmed address.
 **Reports (#468).** When someone uses **Report to Admin**, Bottleship keeps what they typed (a
 kind, a title and a description), the page they were on and Bottleship's version, all shown on
 the form before sending, plus the admins' replies. Only the admins and the person who sent it can
-read it. It is kept until an admin deletes it, and deleting the account deletes its reports.
+read it. A report is a conversation: the member's answers are kept with it, and the admins can
+add **team notes**, an owner and an urgent mark that the member never sees (not on the page, not
+in alerts). Someone else's report number gives the same "not found" as one that doesn't exist.
+It is kept until an admin deletes it, and deleting the account deletes its reports.
+**Email (#518).** With email set up, each new report and each answer is emailed to the admins' confirmed addresses, in full: the title, what was typed, who sent it, and a link. A member can tick **Email me when a report of mine is answered or finished** (off until they choose); then the answer's words go to their confirmed address. An admin can switch either off in Settings → Reports. Private notes are never emailed. An email that can't be sent is tried again and dropped after a day.
+**Forgejo (#518).** An admin can send a report to a Forgejo repository as an issue, after reading exactly what will be posted. The report's words go into the issue inside a code block; the sender's name is left out unless an admin ticks it; nothing private (team notes, assignee) is sent. Sending by themselves is only allowed for a private repository. The access token is kept sealed with the key file and never shown again. Forgejo's own comments are not copied back to the member.
+**Pictures on reports (#518).** A member can add up to three pictures (PNG, JPEG or WebP, 5 MB each) to their own report. Each is decoded and drawn again as a new PNG before it is saved, so hidden details such as where a photo was taken are gone. Only the sender and admins can open them; they are never sent to Forgejo or by email, and they are deleted with the report.
 **Report to Dev** sends nothing from Bottleship: it opens the project's public tracker, with only
 Bottleship's version filled in.
 
@@ -62,6 +68,17 @@ signed-in visitor is a scramble of the same number and their account number.
 The scrambles are never written down. Only daily totals per page are stored, and
 deleted after 13 months. Robots are not counted. See
 [Running your site](RUNNING.md).
+
+**Unique visitors (0.0.4).** Each day Bottleship also keeps one estimate of how many different
+visitors came to the whole site. Each counted visit becomes a code: a keyed scramble (HMAC-SHA256)
+of the visitor's address (for IPv6, the /64) and browser name, or of a member's account number,
+under a random key that is kept only in memory and replaced every midnight. The code goes into a
+small HyperLogLog counter (at most 12 KB, usually within 2%) and is then dropped: no list of codes
+or addresses is kept, and the key is never written down. At midnight only the day's number is
+saved, and deleted after 13 months. Below 5 the page says "fewer than 5". Days can't be added up,
+because nobody is followed from one day to the next. A day when Bottleship restarted or the switch
+changed is marked partial. It follows the Visit counts switch and members' Yes or No thanks below,
+like every other visit count.
 
 **Where visitors come from (#460).** For each place (Bottleship's own pages, each subdomain it
 hosts, each app behind its sign-in), Bottleship also counts each visitor once a day by how they
@@ -134,7 +151,7 @@ history like any other. Turning `hostwatch` off forgets all of it.
 readings and warnings, read from what Bottleship already keeps; nothing new is collected or
 sent anywhere. It starts **admins only**. Containers in trouble show only on admins-only tiles,
 and the watchdog's findings never show on a tile. A Co-Admin can't change who sees a tile of
-the Admin's machine (but changing someone's groups or rank changes what they see, as anywhere). See [Ghostship](GHOSTSHIP.md#a-server-health-tile-on-a-dashboard).
+the Admin's machine (but changing someone's groups or rank changes what they see, as anywhere). See [Ghostship](GHOSTSHIP.md#a-host-health-tile-on-a-dashboard).
 
 **Tiles for more apps (step 45i).** These tiles keep only their latest lines, like every tile.
 Matomo tiles show visit counts per site, never visitors, but the view token Matomo hands out
@@ -194,6 +211,19 @@ pollutants and pollen, as its board items ask), sending only the same rounded pl
 own address every 15 minutes. That site sees your server's address and that it is
 Bottleship asking, and nothing about who reads the tile.
 
+**Stock, game server, release and timetable apps.** Each is a connection you add on
+purpose, and nothing is asked until you do. A stock connection asks Yahoo Finance
+(query1.finance.yahoo.com) for its symbol **every 10 minutes**; a Minecraft connection
+asks mcsrvstat.us (api.mcsrvstat.us) for the server's name **every 2 minutes**; a
+release connection asks GitHub (api.github.com) for the repository's newest release
+**every hour**; a timetable connection asks search.ch for the stop's departures
+**every minute**. Each service sees the symbol, server, repository or stop you typed,
+your server's internet address, and that Bottleship is asking
+(`User-Agent: Bottleship`); none sees anything about who reads the tile. The Yahoo
+address isn't an official interface and may stop working.
+
+**Archive Team Warrior.** A Warrior connection listens to your own Warrior's web page for 2.5 seconds every 30 seconds. It never leaves your network: only the address you gave is asked.
+
 ## The cookies Bottleship sets
 
 Online, names start with `__Host-` or `__Secure-` so browsers only accept them
@@ -235,7 +265,7 @@ On the account page, everyone can:
 - **Download my data:** one JSON file with their name, rank, groups, account
   date, email and whether it is confirmed, ways to sign in (service names
   only), whether two-factor is on, the times their browsers signed in, the
-  activity log entries about them, and the date of the invite they joined with.
+  activity log entries about them, the reports they sent and the answers to them (not the team's notes, who it was handed to, or anyone else's reports; pictures by size only), and the date of the invite they joined with.
   It never has password hashes, two-factor secrets, recovery codes, or sign-in
   tokens. It does not have their ids at Jellyfin, Plex or a sign-in service, or
   admin alerts. An activity entry made by an admin about them has the admin's
@@ -252,3 +282,17 @@ On the account page, everyone can:
 
 Both need proof first: the Bottleship password, or, with none, a sign-in in the last
 10 minutes. The first Admin's account can't be deleted.
+
+## The privacy notice and what you can set (round 2)
+
+The page at `/privacy` is written from what is switched on; nobody edits its sentences. For admins:
+
+**Visit counts.** Settings, General, Visit counts is one switch for page counts, breakdowns, counted links, funnels and the Map. It starts **off** on a new install, so a new site counts nothing until you decide to. An install that already counted keeps counting after the upgrade. While it is off, counted links (`/go/...`) still send people on, they just count nothing, so printed links never break. Turning it on shows it on the notice, and members are asked to read it again.
+
+**Yes and No thanks.** Visitors without an account are counted as before (no address or code is kept), so they get no pop-up. A signed-in member's views are counted only after they answer **Yes**, on the privacy page or on their account page under Your choices. The two buttons look the same and neither is chosen first. Until a member answers, nothing about them is counted. They can change their answer at any time. Each answer keeps the member, the notice they saw, the date and the choice.
+
+**Members' devices and places.** Every sign-in to an account (a password, a passkey, Plex, Jellyfin or another sign-in service) keeps the address, device and way in for 30 days, then only the country for 365 days. Failed sign-ins keep nothing. Each person sees their own on **Your devices and places**; admins see anyone's from the user list menu. On the privacy page you can make either time shorter (never longer than 30 and 365 days); shortening asks nobody again.
+
+**Other apps.** An app that is connected, or found running on a paired machine by its exact image name, adds what it keeps about people (what, why, for how long, whether members have an account there). A member sees the apps they have an account in; an admin sees all of them. You cannot delete those sentences. If members really do not use an app, press **Members don't use this** and say why: a line with your reason is added under the app's sentences, and the activity log records it. If something runs that Bottleship has no sheet for, the notice says "This server runs other apps that may keep their own records. Ask the admin." Sheets exist only for apps researched so far (see docs/plans/reference/2026-12-app-data-sheets.md).
+
+This can't catch an app on a machine Bottleship never sees, or an admin who lies on purpose. It makes honesty the default, and makes lying take effort and leave a record.

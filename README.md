@@ -78,7 +78,7 @@ Bottleship's screens and guides use three names (2026-12-03):
   [integrations](docs/INTEGRATIONS.md) for more than 40 apps and services.
 - A [homepage](docs/HOMEPAGE.md) for each kind of person, search with Ctrl or Cmd and K,
   and built-in [themes](docs/THEMES.md), including high contrast.
-- [Import](docs/IMPORT.md) your apps from Homepage, Homarr or Organizr.
+- [Import](docs/IMPORT.md) your apps, users, status checks, stacks, alerts and device names from other apps.
 
 | Harbour theme | Pirate theme, Ghost ship colours |
 |---|---|
@@ -131,7 +131,7 @@ Bottleship's screens and guides use three names (2026-12-03):
 - [Plugins](docs/PLUGINS.md), from the library inside Bottleship or uploaded as files,
   and an [API](docs/API.md) with limited-power tokens.
 
-Some features are off on a new install. Turn them on in **Settings → Optional features**:
+Some features are off on a new install. Turn them on in **Settings → General → Optional features**:
 intrusion alerts, Prometheus metrics, [publishing from Git](docs/PUBLISHING.md) and
 contact forms.
 

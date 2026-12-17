@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ghostship_proto::services::{
-    MAX_CHECKED, SERVICE_PORTS, ServicesAsk, ServicesReport, is_service_port,
+    MAX_CHECKED, SERVICE_PORTS, ServicesAsk, ServicesReport, app_question, is_service_port,
+    ssh_greeting,
 };
 use ghostship_proto::{KEY_LEN, ToGhostship};
 use rusqlite::{Connection, OptionalExtension};
@@ -126,6 +127,8 @@ pub fn record(
         transaction.commit()?;
         return Ok(true);
     }
+    // Answered as its app: only from a machine whose host allows `identify`.
+    let identifies = allowed.split(',').any(|w| w == "identify");
     // When the ports were seen: the check's own time, never later than now.
     let seen_at = report.checked_at.clamp(0, now);
     if seen_at == 0 {
@@ -190,11 +193,21 @@ pub fn record(
                     );
                 }
             }
+            // The SSH line, checked again here: port 22 only.
+            let greeting = (*port == 22)
+                .then_some(answered.ssh.as_deref())
+                .flatten()
+                .and_then(|line| ssh_greeting(format!("{line}\n").as_bytes()));
+            // Only a port that has a question, said by an allowed machine.
+            let identified =
+                identifies && app_question(*port).is_some() && answered.identified.contains(port);
             transaction.execute(
-                "INSERT INTO network_ports (mac, machine, port, first_seen, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?4)
-                 ON CONFLICT (mac, port, machine) DO UPDATE SET last_seen = excluded.last_seen",
-                (&mac, machine, i64::from(*port), seen_at),
+                "INSERT INTO network_ports (mac, machine, port, first_seen, last_seen, greeting, identified)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+                 ON CONFLICT (mac, port, machine) DO UPDATE SET
+                    last_seen = excluded.last_seen, greeting = excluded.greeting,
+                    identified = excluded.identified",
+                (&mac, machine, i64::from(*port), seen_at, greeting, identified),
             )?;
         }
     }
@@ -264,6 +277,67 @@ pub fn of(db: &Connection, mac: &str, now: i64) -> rusqlite::Result<Vec<u16>> {
     .query_map((mac, now - FORGET_SECONDS), |row| row.get::<_, i64>(0))?
     .map(|port| port.map(|p| u16::try_from(p).unwrap_or(0)))
     .collect()
+}
+
+/// The ports that answered as their app in the last week, by any machine.
+pub fn identified(db: &Connection, mac: &str, now: i64) -> rusqlite::Result<Vec<u16>> {
+    db.prepare(
+        "SELECT DISTINCT port FROM network_ports
+         WHERE mac = ?1 AND identified = 1 AND last_seen >= ?2 ORDER BY port",
+    )?
+    .query_map((mac, now - FORGET_SECONDS), |row| row.get::<_, i64>(0))?
+    .map(|port| port.map(|p| u16::try_from(p).unwrap_or(0)))
+    .collect()
+}
+
+/// Every device's ports seen in the last week, by any machine, in order,
+/// each with whether it answered as its app: for the grouped map.
+pub fn all(
+    db: &Connection,
+    now: i64,
+) -> rusqlite::Result<std::collections::HashMap<String, Vec<(u16, bool)>>> {
+    let mut found: std::collections::HashMap<String, Vec<(u16, bool)>> =
+        std::collections::HashMap::new();
+    let mut statement = db.prepare(
+        "SELECT mac, port, MAX(identified) FROM network_ports
+         WHERE last_seen >= ?1 GROUP BY mac, port ORDER BY mac, port",
+    )?;
+    let rows = statement.query_map([now - FORGET_SECONDS], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)? == 1,
+        ))
+    })?;
+    for row in rows {
+        let (mac, port, identified) = row?;
+        if let Ok(port) = u16::try_from(port) {
+            found.entry(mac).or_default().push((port, identified));
+        }
+    }
+    Ok(found)
+}
+
+/// Forgets which ports answered as their app (the host no longer allows
+/// `identify`).
+pub fn forget_identified(db: &Connection, machine: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE network_ports SET identified = 0 WHERE machine = ?1",
+        [machine],
+    )?;
+    Ok(())
+}
+
+/// The newest SSH line a device's port 22 gave in the last week, if any.
+pub fn ssh_line(db: &Connection, mac: &str, now: i64) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT greeting FROM network_ports
+         WHERE mac = ?1 AND port = 22 AND greeting IS NOT NULL AND last_seen >= ?2
+         ORDER BY last_seen DESC LIMIT 1",
+        (mac, now - FORGET_SECONDS),
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// The machines that may wake a device: those allowing `wake` whose own
@@ -350,6 +424,7 @@ mod tests {
                 signal: None,
                 maker: None,
                 name_from: None,
+                announced: Vec::new(),
                 now: Default::default(),
             })
             .collect();
@@ -368,6 +443,8 @@ mod tests {
                     mac: mac.into(),
                     ip: "192.168.1.40".into(),
                     ports,
+                    ssh: None,
+                    identified: Vec::new(),
                 })
                 .collect(),
         }
@@ -385,6 +462,48 @@ mod tests {
         assert_eq!(of(&db, "02:00:00:00:00:01", 300).unwrap(), vec![22, 8096]);
         assert!(of(&db, "02:00:00:00:00:99", 300).unwrap().is_empty());
         assert_eq!(port_name(8096), Some("Jellyfin"));
+    }
+
+    #[test]
+    fn only_a_plain_ssh_line_on_port_22_is_kept() {
+        let mut db = db();
+        let (id, key) = machine(&mut db, "devices,services", &["02:00:00:00:00:01"]);
+        let mut said = report(vec![("02:00:00:00:00:01", vec![22, 8096])]);
+        said.found[0].ssh = Some("SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.1".into());
+        assert!(record(&db, &id, &key, &said, 100).unwrap());
+        assert_eq!(
+            ssh_line(&db, "02:00:00:00:00:01", 300).unwrap().as_deref(),
+            Some("SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.1")
+        );
+        let stored: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM network_ports WHERE greeting IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 1);
+        // A line that isn't plain is dropped, and the old one with it.
+        said.found[0].ssh = Some("SSH-2.0-<script>\u{1b}".into());
+        assert!(record(&db, &id, &key, &said, 200).unwrap());
+        assert_eq!(ssh_line(&db, "02:00:00:00:00:01", 300).unwrap(), None);
+    }
+
+    #[test]
+    fn an_app_is_recognised_only_from_a_machine_allowing_identify() {
+        let mut db = db();
+        let mac = "02:00:00:00:00:01";
+        let (id, key) = machine(&mut db, "devices,services", &[mac]);
+        // 22 has no question and 8989 wasn't found open: neither is kept.
+        let mut said = report(vec![(mac, vec![22, 8096])]);
+        said.found[0].identified = vec![22, 8096, 8989];
+        assert!(record(&db, &id, &key, &said, 100).unwrap());
+        assert!(identified(&db, mac, 300).unwrap().is_empty());
+        let (id, key) = machine(&mut db, "devices,services,identify", &[mac]);
+        assert!(record(&db, &id, &key, &said, 100).unwrap());
+        assert_eq!(identified(&db, mac, 300).unwrap(), vec![8096]);
+        forget_identified(&db, &id).unwrap();
+        assert!(identified(&db, mac, 300).unwrap().is_empty());
     }
 
     fn alerts(db: &Connection, kind: &str) -> Vec<String> {

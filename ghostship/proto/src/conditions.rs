@@ -177,7 +177,8 @@ pub fn container_trouble(
     {
         return Some(Trouble::Unhealthy);
     }
-    if now.state == "exited" {
+    // `keep=true` (C6 Task 9): stopped on purpose, so stopping isn't news.
+    if now.state == "exited" && !crate::labels::kept(&now.labels) {
         let code = exit_code(&now.status).filter(|code| *code != 0)?;
         // Only one that was running stopped (or one already noted): a
         // container someone stopped, or that never ran, isn't news.

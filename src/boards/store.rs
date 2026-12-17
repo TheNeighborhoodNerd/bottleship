@@ -64,6 +64,9 @@ pub fn read_existing(db: &Connection, dashboard: i64) -> rusqlite::Result<Option
     }))
 }
 
+/// What an app or link card opens: address, picture, board app.
+type Opens = (String, Option<String>, Option<i64>);
+
 /// A notebook's words are its tile's body (as step 9's form keeps them), not
 /// an option: takes them out of the options about to be stored.
 fn take_content(options: &serde_json::Map<String, Value>) -> (String, Option<String>) {
@@ -88,7 +91,12 @@ pub fn put_content(kind: &str, options: &mut serde_json::Map<String, Value>, bod
 /// Writes a checked save: tabs, containers and items as listed (new ones
 /// made), the rest removed, every place replaced, and the board's change
 /// counter moved on. Call inside the transaction that read [`Existing`].
-pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Result<()> {
+/// Answers the number each item has now.
+pub fn apply(
+    db: &Connection,
+    dashboard: i64,
+    checked: &Checked,
+) -> rusqlite::Result<HashMap<Ref, i64>> {
     // Sections (tabs and containers) and items are numbered in different
     // tables, so each has its own list.
     let mut ids: HashMap<Ref, i64> = HashMap::new();
@@ -120,6 +128,8 @@ pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Re
     }
     // Who may see each copy's original, before any original is removed.
     let mut access_of: HashMap<i64, (String, String, Vec<i64>)> = HashMap::new();
+    // And what a copied app or link card opens, with its picture.
+    let mut opens_of: HashMap<i64, Opens> = HashMap::new();
     for original in checked.items.iter().filter_map(|item| item.copy_of) {
         let (visibility, min_rank) = db.query_row(
             "SELECT visibility, min_rank FROM tiles WHERE id = ?1 AND dashboard_id = ?2",
@@ -131,6 +141,14 @@ pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Re
             .query_map([original], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         access_of.insert(original, (visibility, min_rank, groups));
+        opens_of.insert(
+            original,
+            db.query_row(
+                "SELECT address, icon, board_app_id FROM tiles WHERE id = ?1",
+                [original],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?,
+        );
     }
     for &tile in &checked.removed_items {
         db.execute(
@@ -158,6 +176,13 @@ pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Re
                          WHERE id = ?3 AND dashboard_id = ?4",
                     params![title, options, number, dashboard, content],
                 )?;
+                if let Some(address) = &item.address {
+                    db.execute(
+                        "UPDATE tiles SET address = ?1
+                          WHERE id = ?2 AND dashboard_id = ?3 AND kind = 'link'",
+                        params![address, number, dashboard],
+                    )?;
+                }
                 *number
             }
             (Ref::Old(number), None) => *number,
@@ -177,6 +202,32 @@ pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Re
                     ],
                 )?;
                 let number = db.last_insert_rowid();
+                if matches!(kind.as_str(), "app" | "link")
+                    && let Some((address, icon, app)) =
+                        item.copy_of.and_then(|original| opens_of.get(&original))
+                {
+                    db.execute(
+                        "UPDATE tiles SET address = ?1, icon = ?2, board_app_id = ?3
+                          WHERE id = ?4",
+                        params![address, icon, app, number],
+                    )?;
+                }
+                if let Some(address) = &item.address {
+                    db.execute(
+                        "UPDATE tiles SET address = ?1 WHERE id = ?2",
+                        params![address, number],
+                    )?;
+                }
+                // The app's own name, address and picture; [`missing_apps`]
+                // has checked it is one of this site's.
+                if let Some(app) = item.app {
+                    db.execute(
+                        "UPDATE tiles SET board_app_id = a.id, title = a.name,
+                                address = a.address, icon = a.icon
+                           FROM board_apps a WHERE a.id = ?1 AND tiles.id = ?2",
+                        params![app, number],
+                    )?;
+                }
                 if let Some((visibility, min_rank, groups)) =
                     item.copy_of.and_then(|original| access_of.get(&original))
                 {
@@ -255,24 +306,65 @@ pub fn apply(db: &Connection, dashboard: i64, checked: &Checked) -> rusqlite::Re
         "UPDATE dashboards SET changes = changes + 1 WHERE id = ?1",
         [dashboard],
     )?;
-    Ok(())
+    Ok(item_ids)
+}
+
+/// The new app cards of a checked save whose app isn't one of the board
+/// apps of this board's site.
+pub fn missing_apps(
+    db: &Connection,
+    site: HubSiteId,
+    checked: &Checked,
+) -> rusqlite::Result<Vec<Ref>> {
+    let mut missing = Vec::new();
+    for item in &checked.items {
+        let Some(app) = item.app else { continue };
+        let there = db
+            .query_row(
+                "SELECT 1 FROM board_apps WHERE id = ?1 AND hub_site_id = ?2",
+                (app, site),
+                |_| Ok(()),
+            )
+            .optional()?;
+        if there.is_none() {
+            missing.push(item.id.clone());
+        }
+    }
+    Ok(missing)
+}
+
+/// What checking the connections a save would newly show found.
+#[derive(Debug, Default)]
+pub struct NewConnections {
+    pub refused: Vec<(Ref, super::widgets::OptionRefused)>,
+    /// Items that now show something kept to admins unless an admin says
+    /// otherwise.
+    pub private: Vec<Ref>,
 }
 
 /// The items of a checked save that would show connections their stored
-/// selves (or the items they copy) don't: those are chosen on an item's
-/// settings page, which asks for two-factor.
+/// selves (or the items they copy) don't, checked exactly as an item's
+/// settings page checks them: the admin needs two-factor, and each must be
+/// an app this kind shows.
 pub fn new_connections(
     db: &Connection,
     dashboard: i64,
     checked: &Checked,
-) -> rusqlite::Result<Vec<Ref>> {
-    let mut refused = Vec::new();
+    two_step: bool,
+) -> rusqlite::Result<NewConnections> {
+    use super::reads::NewChoice;
+    let mut found = NewConnections::default();
     for item in &checked.items {
-        let Some((_, _, options)) = &item.content else {
+        let Some((kind, _, options)) = &item.content else {
             continue;
         };
         let chosen = super::reads::chosen(options);
         if chosen.is_empty() {
+            // Bottleship's own items show what only admins should see: a
+            // new one starts for admins only, and an admin can open it up.
+            if super::reads::local_starts_private(kind) && matches!(item.id, Ref::New(_)) {
+                found.private.push(item.id.clone());
+            }
             continue;
         }
         let stored = match (&item.id, item.copy_of) {
@@ -293,11 +385,17 @@ pub fn new_connections(
             Some(Ok(Value::Object(options))) => super::reads::chosen(&options),
             _ => Vec::new(),
         };
-        if chosen.iter().any(|id| !before.contains(id)) {
-            refused.push(item.id.clone());
+        // The check knows every kind by now.
+        let Some(definition) = super::widgets::definition(kind) else {
+            continue;
+        };
+        match super::reads::check_new(db, definition, options, &before, two_step)? {
+            NewChoice::Refused(refused) => found.refused.push((item.id.clone(), refused)),
+            NewChoice::Fine { private: true } => found.private.push(item.id.clone()),
+            NewChoice::Fine { private: false } => {}
         }
     }
-    Ok(refused)
+    Ok(found)
 }
 
 /// One item's settings, for its settings page: its board, kind, title and

@@ -223,7 +223,7 @@
 :root body {
   text-shadow: 0 0 1px var(--background), 0 0 2px var(--background), 0 0 4px var(--background), 0 0 8px var(--background);
 }
-:root body :is(.site-header, .sidebar, .notice, .banner, .tile, .home-tile, .admin-group, .empty-state, .account-menu, .local-badge, .key, .recovery-codes, .config-text, table, dl, details, .text-input, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .settings-menu a[aria-current], .home-intro, .home-welcome) {
+:root body :is(.site-header, .sidebar, .notice, .banner, .tile, .home-tile, .admin-group, .empty-state, .account-menu, .local-badge, .key, .recovery-codes, .config-text, table, dl, details, .text-input, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .settings-menu a[aria-current], main a[aria-current], .home-intro, .home-welcome) {
   text-shadow: none;
 }
 
@@ -571,3 +571,8 @@ html.a11y-contrast .account-menu summary::before { background: transparent; colo
   :root :is(.home-intro, .banner, .site-header, .home-tagline)::after { display: none; }
   :root .account-menu summary::before { background: transparent; color: var(--text); }
 }
+
+/* Settings parts stay framed cards in this look (#524 task 5): the lighter
+   heading-over-a-line style would leave the frame's art with no padding. */
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) { padding: var(--s5); }
+:root:not(.a11y-contrast) main section.card.part:not(:has(.button-danger)) > h2 { padding-block-end: 0; border-block-end: 0; }

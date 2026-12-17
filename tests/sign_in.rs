@@ -83,6 +83,7 @@ struct Site {
     /// Once set, requests arrive the way Caddy passes them on: from Caddy's
     /// address, with Bottleship's key, over https, for example.com.
     through_caddy: std::sync::Mutex<Option<String>>,
+    visits: bottleship::visits::Visits,
     _folder: TempDir,
 }
 
@@ -110,6 +111,8 @@ impl Site {
         auth.issue_setup_code(now(), Some(SETUP_CODE.to_string()))
             .await
             .unwrap();
+        let visits = bottleship::visits::Visits::new();
+        visits.set_on(true);
         let caddy = bottleship::caddy::Caddy::new(db.clone(), paths);
         let app = router(AppState {
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
@@ -121,12 +124,13 @@ impl Site {
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
             plex: bottleship::plex::Plex::new(db.clone(), auth.plex_sealer()),
             oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
-            visits: bottleship::visits::Visits::new(),
+            visits: visits.clone(),
             updates: bottleship::updates::Updates::new(db.clone()),
             icons: bottleship::icons::Icons::new(db.clone()),
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -137,6 +141,7 @@ impl Site {
             caddy,
             db,
             through_caddy: std::sync::Mutex::new(None),
+            visits,
             _folder: folder,
         }
     }
@@ -518,7 +523,7 @@ async fn set_up_problems_are_explained_and_nothing_is_made() {
                 "setup_code=TEST-CODE-0000-ABCD&username=Sam+Smith&password={0}&password_again={0}",
                 encoded(PASSWORD)
             ),
-            "Username can't contain spaces",
+            "Spaces work only when Bottleship is connected to Jellyfin.",
         ),
     ] {
         let answer = site.post(&mut browser, "/setup", &form).await;
@@ -1653,6 +1658,7 @@ async fn turning_off_two_factor_asks_for_the_password_again() {
     assert!(page.body.contains("Two-factor is on."));
     assert!(page.body.contains("action=\"/account/two-factor/remove\""));
 
+    proves_it(&site).await;
     let wrong = site
         .post(
             &mut browser,
@@ -1664,6 +1670,7 @@ async fn turning_off_two_factor_asks_for_the_password_again() {
     assert!(wrong.body.contains("That password is not right"));
     assert!(title(&wrong.body).starts_with("Error:"));
 
+    proves_it(&site).await;
     let right = site
         .post(
             &mut browser,
@@ -1776,6 +1783,7 @@ async fn an_admin_cannot_turn_two_factor_off_once_bottleship_is_online() {
     assert!(!cookie.contains("Domain"));
 
     // The page explains why two-factor can't be turned off, and it stays on.
+    proves_it(&site).await;
     let refused = site
         .post(
             &mut online,
@@ -2225,6 +2233,7 @@ impl FakeCaddy {
         let paths = bottleship::caddy::CaddyPaths {
             folder: bottleship_dir,
             caddyfile: caddyfile_path,
+            edit: false,
             admin: bottleship::caddy::AdminAddress::Unix(socket),
             upstream: "localhost:8585".to_string(),
             access_log: bottleship::config::DEFAULT_CADDY_ACCESS_LOG.to_string(),
@@ -2244,6 +2253,122 @@ impl FakeCaddy {
 const CADDYFILE: &str = "{\n\temail me@example.com\n}\nimport FOLDER/*.caddy\n\njellyfin.example.com {\n\treverse_proxy localhost:8096\n}\n";
 const CADDY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 const CADDY_NO: &str = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 52\r\n\r\n{\"error\":\"bottleship.caddy:3: unrecognized directive\"}";
+
+/// As if a passkey had just confirmed it's Sam, for one high-risk change
+/// (#514).
+async fn proves_it(site: &Site) {
+    site.db
+        .call(|db| {
+            db.execute(
+                "UPDATE sessions SET passkey_proof_at = CAST(strftime('%s', 'now') AS INTEGER)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// #513: `bottleship caddy-connect`, as the setup script runs it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "what the bottleship command on the server calls"
+)]
+async fn connect_from_shell(
+    site: &Site,
+    caddy: &FakeCaddy,
+    domain: &str,
+) -> Result<bottleship::caddy::SendOutcome, bottleship::caddy::DomainRefused> {
+    bottleship::caddy::Caddy::new(site.db.clone(), caddy.paths.clone())
+        .connect_from_server_shell(domain, true, now())
+        .await
+        .unwrap()
+}
+
+async fn setting(site: &Site, key: &'static str) -> Option<String> {
+    site.db
+        .call(move |db| {
+            db.prepare("SELECT value FROM settings WHERE key = ?1")?
+                .query_map([key], |row| row.get(0))?
+                .next()
+                .transpose()
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn caddy_connect_sends_and_is_logged() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let site = Site::fresh_with(caddy.paths.clone()).await;
+    let sent = connect_from_shell(&site, &caddy, "Ship.Example.com").await;
+    assert_eq!(sent, Ok(bottleship::caddy::SendOutcome::Sent));
+    assert!(caddy.snippet().unwrap().contains("ship.example.com"));
+    assert_eq!(caddy.received.lock().unwrap().len(), 1);
+    assert_eq!(
+        setting(&site, "caddy_front_proxy").await.as_deref(),
+        Some("1")
+    );
+    let logged: Vec<(String, Option<i64>)> = site
+        .db
+        .call(|db| {
+            db.prepare("SELECT event, actor_id FROM activity ORDER BY id")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(logged.len(), 3, "{logged:?}");
+    assert!(logged.iter().all(|(_, who)| who.is_none()));
+    // Going online is left to the person.
+    assert_ne!(setting(&site, "exposure").await.as_deref(), Some("online"));
+}
+
+#[tokio::test]
+async fn caddy_connect_refused_while_online() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let site = Site::fresh_with(caddy.paths.clone()).await;
+    site.db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('exposure', 'online')
+                 ON CONFLICT (key) DO UPDATE SET value = 'online'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let refused = connect_from_shell(&site, &caddy, "ship.example.com").await;
+    assert_eq!(refused, Err(bottleship::caddy::DomainRefused::WhileOnline));
+    assert!(caddy.snippet().is_none());
+}
+
+#[tokio::test]
+async fn caddy_connect_puts_the_old_file_back_when_caddy_refuses() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_NO);
+    let site = Site::fresh_with(caddy.paths.clone()).await;
+    std::fs::write(caddy.paths.folder.join("bottleship.caddy"), "# old").unwrap();
+    let refused = connect_from_shell(&site, &caddy, "ship.example.com").await;
+    assert!(matches!(
+        refused,
+        Ok(bottleship::caddy::SendOutcome::Caddy(_))
+    ));
+    assert_eq!(caddy.snippet().as_deref(), Some("# old"));
+}
+
+#[tokio::test]
+async fn has_admin_needs_two_factor() {
+    let site = Site::fresh().await;
+    let has = async || site.auth.has_admin_with_two_factor().await.unwrap();
+    assert!(!has().await);
+    site.auth
+        .create_first_admin("Sam", PASSWORD, now())
+        .await
+        .unwrap();
+    assert!(!has().await);
+    let mut browser = site.sam().await;
+    turn_on_two_factor(&site, &mut browser).await;
+    assert!(has().await);
+}
 
 /// Sam with two-factor, on a site using `caddy`, with example.com chosen.
 async fn caddy_site(caddy: &FakeCaddy) -> (Site, Browser) {
@@ -2327,6 +2452,7 @@ async fn write_only_has_caddy_check_the_file_without_reloading() {
     let page = site.get(&mut browser, "/admin/caddy?notice=written").await;
     assert!(page.body.contains("Restart Caddy now"), "{}", page.body);
     // Not "sent": going online waits for a visit through the restarted Caddy.
+    proves_it(&site).await;
     let online = site.post(&mut browser, "/admin/caddy/online", "").await;
     assert!(online.body.contains("restarted Caddy"), "{}", online.body);
     assert!(!online.body.contains("<h1>Bottleship is online</h1>"));
@@ -2397,6 +2523,7 @@ async fn a_co_admin_can_send_to_caddy_and_the_admin_is_told() {
 
     // The key, and the rest of the proxy, are still the Admin's.
     for path in ["/admin/caddy/new-key", "/admin/caddy/offline"] {
+        proves_it(&site).await;
         let refused = site.post(&mut lee, path, "").await;
         assert_eq!(
             refused.location(),
@@ -2450,6 +2577,44 @@ async fn nothing_is_written_without_the_import_line() {
     let (site, mut browser) = caddy_site(&caddy).await;
     let answer = site.post(&mut browser, "/admin/caddy/send", "").await;
     assert!(answer.body.contains("find this line"), "{}", answer.body);
+    assert_eq!(caddy.snippet(), None);
+    assert!(caddy.received.lock().unwrap().is_empty());
+}
+
+/// #513: the setup command is offered until Caddy is connected.
+#[tokio::test]
+async fn the_proxy_page_offers_the_setup_command_until_connected() {
+    let command = "bottleship setup-script &gt; setup.sh";
+    let caddy = FakeCaddy::start("jellyfin.example.com {\n}\n", CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let page = site.get(&mut browser, "/admin/caddy").await;
+    assert!(page.body.contains(command), "{}", page.body);
+    assert!(page.body.contains("Set it up by hand"));
+    // The steps are still there, for doing it by hand.
+    assert!(page.body.contains("action=\"/admin/caddy/send\""));
+
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let page = site.get(&mut browser, "/admin/caddy").await;
+    assert!(!page.body.contains(command), "{}", page.body);
+    assert!(page.body.contains("action=\"/admin/caddy/send\""));
+}
+
+/// #513: Caddy would refuse two sites at one address, so it says which.
+#[tokio::test]
+async fn send_says_when_the_address_is_taken() {
+    let caddy = FakeCaddy::start(
+        "import FOLDER/*.caddy\nexample.com {\n\treverse_proxy localhost:9000\n}\n",
+        CADDY_OK,
+    );
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let answer = site.post(&mut browser, "/admin/caddy/send", "").await;
+    assert!(
+        answer.body.contains("already has a site"),
+        "{}",
+        answer.body
+    );
+    assert!(answer.body.contains("example.com → localhost:9000"));
     assert_eq!(caddy.snippet(), None);
     assert!(caddy.received.lock().unwrap().is_empty());
 }
@@ -2518,12 +2683,13 @@ async fn nginx_and_traefik_settings_hold_the_key_on_their_own_page() {
 }
 
 #[tokio::test]
-async fn the_domain_must_be_a_public_name() {
+async fn the_domain_must_be_a_name() {
     let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
     let (site, mut browser) = caddy_site(&caddy).await;
     for (typed, words) in [
-        ("bottleship.lan", "only works on your home network"),
         ("example.com+%7B", "letters, numbers, dots and hyphens"),
+        ("192.168.1.5", "not a number"),
+        ("bottleship", "with a dot in it"),
         ("", "Enter a web address"),
     ] {
         let answer = site
@@ -2536,6 +2702,34 @@ async fn the_domain_must_be_a_public_name() {
         assert_eq!(answer.status, StatusCode::OK, "{typed}");
         assert!(answer.body.contains(words), "{typed}: {}", answer.body);
     }
+}
+
+/// Bottleship's own address may be a home name (`bottleship.lan`) for someone
+/// who serves it with Caddy's own certificates and a home DNS. It is saved
+/// with a warning, not refused, and the same name stays refused for a hosted
+/// website, which Caddy would have to get a certificate for.
+#[tokio::test]
+async fn a_home_name_for_bottleship_is_saved_with_a_warning() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let saved = site
+        .post(&mut browser, "/admin/caddy/domain", "domain=Bottleship.LAN")
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(saved.location(), "/admin/caddy?notice=domain_saved_home");
+    let page = site.get(&mut browser, saved.location()).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("only works on your home network"));
+    assert!(page.body.contains("Never forward it from your router"));
+    // It is what Bottleship's file is written for.
+    let sent = site.post(&mut browser, "/admin/caddy/send", "").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    assert!(caddy.snippet().unwrap().contains("\nbottleship.lan {\n"));
+    // A public name still gets the plain notice.
+    let public = site
+        .post(&mut browser, "/admin/caddy/domain", "domain=example.org")
+        .await;
+    assert_eq!(public.location(), "/admin/caddy?notice=domain_saved");
 }
 
 #[tokio::test]
@@ -3169,6 +3363,17 @@ async fn an_app_in_maintenance_says_back_soon_to_users_and_lets_admins_through()
     assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
     let sams_pass = app_pass_of(&site, &key, &mut sam, address).await;
     let robins_pass = app_pass_of(&site, &key, &mut robin, address).await;
+    // Both members have said Yes to being counted.
+    let ids = site
+        .db
+        .read(|db| {
+            db.prepare("SELECT id FROM accounts")?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .unwrap();
+    site.visits.load_counted(ids);
     for pass in [&sams_pass, &robins_pass] {
         let open = ask_gate(&site, &key, address, "203.0.113.9", Some(pass)).await;
         assert_eq!(open.status, StatusCode::OK, "{}", open.body);
@@ -3257,9 +3462,13 @@ async fn an_app_in_maintenance_says_back_soon_to_users_and_lets_admins_through()
     let visits = site.get(&mut sam, "/admin/visits").await;
     assert_eq!(visits.status, StatusCode::OK, "{}", visits.body);
     assert!(
-        visits
-            .body
-            .contains("App tv.example.com /</th><td>2</td><td>2</td><td>0</td>"),
+        visits.body.contains("App tv.example.com")
+            && visits
+                .body
+                .contains("<span class=\"visit-number\">2</span>")
+            && visits
+                .body
+                .contains("fp=app%3Atv.example.com&amp;fq=%2F\">/</a></th><td>2</td>"),
         "{}",
         visits.body
     );
@@ -3820,7 +4029,12 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
     assert_eq!(away.status, StatusCode::FORBIDDEN);
     assert!(away.body.contains("home network"));
     // The admins' views outside /admin too (#390).
-    for path in ["/machines", "/machines/one?id=x", "/containers"] {
+    for path in [
+        "/machines",
+        "/machines/one?id=x",
+        "/machines/usage",
+        "/containers",
+    ] {
         let away = site
             .raw(
                 "127.0.0.1:40000",
@@ -3878,6 +4092,7 @@ async fn a_new_key_goes_to_caddy_and_the_old_one_works_for_two_minutes() {
     assert!(page.body.contains("action=\"/admin/caddy/new-key\""));
 
     let asked_at = now();
+    proves_it(&site).await;
     let made = site
         .post(&mut browser, "/admin/caddy/new-key", "how=reload")
         .await;
@@ -3906,6 +4121,7 @@ async fn a_new_key_caddy_refuses_puts_the_old_key_back() {
     let caddy = FakeCaddy::start(CADDYFILE, CADDY_NO);
     let (site, mut browser) = caddy_site(&caddy).await;
     let old = site.caddy.proxy_key().await.unwrap().unwrap();
+    proves_it(&site).await;
     let refused = site
         .post(&mut browser, "/admin/caddy/new-key", "how=reload")
         .await;
@@ -3924,6 +4140,7 @@ async fn a_new_key_written_for_a_restart_keeps_the_old_one_an_hour() {
     let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
     let (site, mut browser) = caddy_site(&caddy).await;
     let old = site.caddy.proxy_key().await.unwrap().unwrap();
+    proves_it(&site).await;
     let made = site
         .post(&mut browser, "/admin/caddy/new-key", "how=write")
         .await;
@@ -4690,4 +4907,553 @@ async fn strict_account_limits_can_be_turned_on() {
     // Off again.
     site.post(&mut sam, "/admin/caddy/strict-limits", "").await;
     assert!(!site.caddy.strict_account_limits().await.unwrap());
+}
+
+// ----- changing the Caddyfile (#515) -----------------------------------------
+
+const CADDY_ADAPTS: &str = "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"result\":{}}";
+
+/// The code of the change a preview page is about.
+fn draft_code(page: &Answer) -> String {
+    page.body
+        .split("name=\"code\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no preview: {}", page.body))
+        .to_string()
+}
+
+async fn preview(site: &Site, browser: &mut Browser, form: &str) -> Answer {
+    // The password every time: it shows some of the file.
+    let form = format!("{form}&confirm_it_is_you={}", encoded(PASSWORD));
+    site.post(browser, "/admin/caddy/file/preview", &form).await
+}
+
+/// Asks for a change, proves it's Sam, and saves.
+async fn change(site: &Site, browser: &mut Browser, form: &str) -> Answer {
+    let shown = preview(site, browser, form).await;
+    let code = draft_code(&shown);
+    proves_it(site).await;
+    site.post(
+        browser,
+        "/admin/caddy/file/save",
+        &format!("code={code}&how=reload"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_caddyfile_is_only_changed_where_the_server_allows_it() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_ADAPTS);
+    let before = std::fs::read_to_string(&caddy.paths.caddyfile).unwrap();
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let page = site.get(&mut browser, "/admin/caddy/file").await;
+    assert!(
+        page.body.contains("BOTTLESHIP_CADDYFILE_EDIT=off"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("jellyfin.example.com"));
+    for (path, form) in [
+        ("/admin/caddy/file/text", ""),
+        (
+            "/admin/caddy/file/preview",
+            "change=remove&address=jellyfin.example.com",
+        ),
+        ("/admin/caddy/file/preview", "change=text&text=hi"),
+    ] {
+        let form = format!("{form}&confirm_it_is_you={}", encoded(PASSWORD));
+        let refused = site.post(&mut browser, path, &form).await;
+        assert!(
+            refused.body.contains("only reads your Caddyfile"),
+            "{path}: {}",
+            refused.body
+        );
+        assert!(!refused.body.contains("name=\"code\""), "{path}");
+        assert!(!refused.body.contains("localhost:8096"), "{path}");
+    }
+    proves_it(&site).await;
+    site.post(&mut browser, "/admin/caddy/file/save", "code=x")
+        .await;
+    assert_eq!(
+        std::fs::read_to_string(&caddy.paths.caddyfile).unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn a_caddyfile_change_is_shown_confirmed_saved_and_undone() {
+    let mut caddy = FakeCaddy::start(CADDYFILE, CADDY_ADAPTS);
+    caddy.paths.edit = true;
+    let file = caddy.paths.caddyfile.clone();
+    let there = || std::fs::read_to_string(&file).unwrap();
+    let before = there();
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let form = "change=upstream&address=jellyfin.example.com&to=localhost%3A9999";
+
+    // Signed in a moment ago isn't enough to see any of the file.
+    for (path, form) in [
+        ("/admin/caddy/file/preview", form),
+        ("/admin/caddy/file/text", ""),
+    ] {
+        let asked = site.post(&mut browser, path, form).await;
+        assert!(asked.body.contains("name=\"confirm_it_is_you\""), "{path}");
+        assert!(!asked.body.contains("localhost:8096"), "{path}");
+    }
+    let shown = preview(&site, &mut browser, form).await;
+    assert!(
+        shown
+            .body
+            .contains("<del>- \treverse_proxy localhost:8096</del>"),
+        "{}",
+        shown.body
+    );
+    assert!(
+        shown
+            .body
+            .contains("<ins>+ \treverse_proxy localhost:9999</ins>")
+    );
+    assert_eq!(there(), before, "only shown");
+    let save = format!("code={}&how=reload", draft_code(&shown));
+
+    // Two-factor, every time.
+    let asked = site
+        .post(&mut browser, "/admin/caddy/file/save", &save)
+        .await;
+    assert!(
+        asked.body.contains("name=\"confirm_code\""),
+        "{}",
+        asked.body
+    );
+    assert_eq!(there(), before);
+    proves_it(&site).await;
+    let saved = site
+        .post(&mut browser, "/admin/caddy/file/save", &save)
+        .await;
+    assert_eq!(saved.location(), "/admin/caddy/file?notice=saved");
+    let after = before.replace("localhost:8096", "localhost:9999");
+    assert_eq!(there(), after);
+    assert!(
+        caddy
+            .received
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .starts_with("POST /load"),
+        "Caddy has it"
+    );
+    // A change is saved once.
+    proves_it(&site).await;
+    let again = site
+        .post(&mut browser, "/admin/caddy/file/save", &save)
+        .await;
+    assert!(again.body.contains("waited too long"), "{}", again.body);
+
+    let back = change(&site, &mut browser, "change=restore&id=1").await;
+    assert_eq!(back.location(), "/admin/caddy/file?notice=saved");
+    assert_eq!(there(), before);
+}
+
+#[tokio::test]
+async fn a_site_goes_behind_the_sign_in_once_caddy_has_it() {
+    let mut caddy = FakeCaddy::start(CADDYFILE, CADDY_ADAPTS);
+    caddy.paths.edit = true;
+    let file = caddy.paths.caddyfile.clone();
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let form = "change=gate&address=jellyfin.example.com";
+    let early = preview(&site, &mut browser, form).await;
+    assert!(
+        early.body.contains("sign-in isn't in Caddy yet"),
+        "{}",
+        early.body
+    );
+    let sent = site.post(&mut browser, "/admin/caddy/send", "").await;
+    assert_eq!(sent.location(), "/admin/caddy?notice=sent", "{}", sent.body);
+    let gated = change(&site, &mut browser, form).await;
+    assert_eq!(gated.location(), "/admin/caddy/file?notice=saved");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("jellyfin.example.com {\n\timport bottleship_gate\n"));
+}
+
+#[tokio::test]
+async fn edits_made_elsewhere_are_never_written_over() {
+    let mut caddy = FakeCaddy::start(CADDYFILE, CADDY_ADAPTS);
+    caddy.paths.edit = true;
+    let file = caddy.paths.caddyfile.clone();
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let opened = site
+        .post(
+            &mut browser,
+            "/admin/caddy/file/text",
+            &format!("confirm_it_is_you={}", encoded(PASSWORD)),
+        )
+        .await;
+    let mark = opened
+        .body
+        .split("name=\"mark\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_string();
+    let shown = preview(
+        &site,
+        &mut browser,
+        "change=remove&address=jellyfin.example.com",
+    )
+    .await;
+    let code = draft_code(&shown);
+
+    let theirs = "theirs.example.com {\n}\n";
+    std::fs::write(&file, theirs).unwrap();
+    proves_it(&site).await;
+    let refused = site
+        .post(
+            &mut browser,
+            "/admin/caddy/file/save",
+            &format!("code={code}"),
+        )
+        .await;
+    assert!(
+        refused.body.contains("changed while you were looking"),
+        "{}",
+        refused.body
+    );
+    // What was typed in the text box isn't lost.
+    let typed = preview(
+        &site,
+        &mut browser,
+        &format!("change=text&mark={mark}&text=mine.example.com"),
+    )
+    .await;
+    assert!(typed.body.contains("changed while you were looking"));
+    assert!(
+        typed.body.contains("mine.example.com</textarea>"),
+        "{}",
+        typed.body
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    let kept: i64 = site
+        .db
+        .read(|db| {
+            db.query_row("SELECT count(*) FROM caddyfile_backups", [], |row| {
+                row.get(0)
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        kept, 0,
+        "nothing was saved, so there is nothing to go back to"
+    );
+}
+
+#[tokio::test]
+async fn a_site_never_points_at_caddys_own_controls() {
+    let mut caddy = FakeCaddy::start(CADDYFILE, CADDY_ADAPTS);
+    caddy.paths.edit = true;
+    let (site, mut browser) = caddy_site(&caddy).await;
+    for to in [
+        "localhost:2019",
+        "localhost%3A1%0A%7D%0Aevil.com+%7B",
+        "a+b",
+        "",
+    ] {
+        for form in [
+            format!("change=add&new_address=new.example.com&to={to}"),
+            format!("change=upstream&address=jellyfin.example.com&to={to}"),
+        ] {
+            let refused = preview(&site, &mut browser, &form).await;
+            assert!(!refused.body.contains("name=\"code\""), "{form}");
+        }
+    }
+    for address in ["a.com+%7B", "a.com%0Ab.com", "", "*"] {
+        let form = format!("change=add&new_address={address}&to=localhost:1");
+        let refused = preview(&site, &mut browser, &form).await;
+        assert!(!refused.body.contains("name=\"code\""), "{form}");
+    }
+}
+
+#[tokio::test]
+async fn sites_in_caddy_are_added_once_for_admins_only() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    // This pretend Caddy runs nothing.
+    assert!(site.caddy.add_found(now()).await.unwrap().is_empty());
+    let mut paths = caddy.paths.clone();
+    paths.admin = bottleship::caddy::AdminAddress::Unix("/nowhere/admin.sock".into());
+    let alone = bottleship::caddy::Caddy::new(site.db.clone(), paths);
+    assert_eq!(
+        alone.add_found(now()).await.unwrap(),
+        ["jellyfin.example.com"]
+    );
+    let page = site.get(&mut browser, "/admin/pages/subdomains").await;
+    assert!(page.body.contains("Jellyfin"), "{}", page.body);
+    let (shown_to, found): (String, bool) = site
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT visibility, found_in_caddy FROM apps WHERE address = 'jellyfin.example.com'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!((shown_to.as_str(), found), ("admins", true));
+
+    // Removed, it stays removed.
+    site.db
+        .call(|db| db.execute("DELETE FROM apps", []))
+        .await
+        .unwrap();
+    assert!(alone.add_found(now()).await.unwrap().is_empty());
+
+    // Off, nothing is added.
+    let off = site.post(&mut browser, "/admin/caddy/found", "").await;
+    assert_eq!(off.status, StatusCode::SEE_OTHER);
+    site.db
+        .call(|db| db.execute("DELETE FROM caddy_found", []))
+        .await
+        .unwrap();
+    assert!(alone.add_found(now()).await.unwrap().is_empty());
+}
+
+/// A real Caddy, with nothing on the usual ports. For the tests that need
+/// one: `cargo test --test sign_in real_caddy -- --ignored`.
+struct RealCaddy {
+    _folder: TempDir,
+    paths: bottleship::caddy::CaddyPaths,
+    process: std::process::Child,
+    port: u16,
+}
+
+impl Drop for RealCaddy {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+impl RealCaddy {
+    async fn start(sites: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let port = free_port();
+        let socket = folder.path().join("admin.sock");
+        let file = folder.path().join("Caddyfile");
+        let dir = folder.path().join("bottleship");
+        std::fs::create_dir(&dir).unwrap();
+        let text = format!(
+            "# Mine\n\n{{\n  admin unix/{}\n  http_port {port}\n  https_port {}\n  auto_https off\n}}\n{sites}",
+            socket.display(),
+            free_port()
+        )
+        .replace("PORT", &port.to_string());
+        std::fs::write(&file, text).unwrap();
+        let process = std::process::Command::new("caddy")
+            .args(["run", "--adapter", "caddyfile", "--config"])
+            .arg(&file)
+            .env("XDG_DATA_HOME", folder.path())
+            .env("XDG_CONFIG_HOME", folder.path())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let paths = bottleship::caddy::CaddyPaths {
+            folder: dir,
+            caddyfile: file,
+            edit: true,
+            admin: bottleship::caddy::AdminAddress::Unix(socket),
+            ..Default::default()
+        };
+        let mut caddy = Self {
+            _folder: folder,
+            paths,
+            process,
+            port,
+        };
+        for _ in 0..100 {
+            if bottleship::caddy::admin::ping(&caddy.paths.admin)
+                .await
+                .is_ok()
+            {
+                return caddy;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = caddy.process.kill();
+        panic!("Caddy didn't start");
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(&self.paths.caddyfile).unwrap()
+    }
+
+    /// What a visitor to this site gets.
+    fn visit(&self, host: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(
+            stream,
+            "GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    async fn site(&self) -> (Site, Browser) {
+        let site = Site::fresh_with(self.paths.clone()).await;
+        site.auth
+            .create_first_admin("Sam", PASSWORD, now())
+            .await
+            .unwrap();
+        let mut browser = site.sam().await;
+        turn_on_two_factor(&site, &mut browser).await;
+        (site, browser)
+    }
+}
+
+const SITES: &str = "# Films\nhttp://sonarr.example.com:PORT {\n  respond   \"sonarr here\"\n}\n# More films\nhttp://radarr.example.com:PORT {\nrespond \"radarr here\" # hello\n}\n(note) {\nheader X-Note yes\n}\nhttp://a.example.com:PORT {\nimport note\nrespond \"a   here\"\n}\nhttp://*.example.com:PORT {\nrespond \"anything\"\n}\n";
+
+#[tokio::test]
+#[ignore = "needs Caddy installed"]
+async fn real_caddy_reformats_and_organizes() {
+    let caddy = RealCaddy::start(SITES).await;
+    let (site, mut browser) = caddy.site().await;
+    let works = || {
+        assert!(caddy.visit("sonarr.example.com").contains("sonarr here"));
+        assert!(caddy.visit("radarr.example.com").contains("radarr here"));
+        assert!(caddy.visit("a.example.com").contains("a   here"));
+        assert!(caddy.visit("a.example.com").contains("X-Note: yes"));
+        assert!(caddy.visit("other.example.com").contains("anything"));
+    };
+    works();
+    let done = change(&site, &mut browser, "change=reformat").await;
+    assert_eq!(done.location(), "/admin/caddy/file?notice=saved");
+    works();
+    // Caddy's own formatter has nothing left to do.
+    let formatted = std::process::Command::new("caddy")
+        .arg("fmt")
+        .arg(&caddy.paths.caddyfile)
+        .output()
+        .unwrap();
+    // But for the blank line before the options, which stays as it was.
+    assert_eq!(
+        String::from_utf8_lossy(&formatted.stdout),
+        caddy.text().replace("# Mine\n\n{", "# Mine\n{")
+    );
+
+    let shown = preview(&site, &mut browser, "change=organize").await;
+    assert!(!shown.body.contains("stay in the order"), "{}", shown.body);
+    let done = change(&site, &mut browser, "change=organize").await;
+    assert_eq!(done.location(), "/admin/caddy/file?notice=saved");
+    works();
+    let text = caddy.text();
+    let at = |part: &str| {
+        text.find(part)
+            .unwrap_or_else(|| panic!("no {part}: {text}"))
+    };
+    assert!(at("# Mine") < at("admin unix") && at("admin unix") < at("(note)"));
+    assert!(at("(note)") < at("http://a.example.com"));
+    assert!(
+        at("# More films\nhttp://radarr") < at("# Films\nhttp://sonarr"),
+        "{text}"
+    );
+    let again = preview(&site, &mut browser, "change=organize").await;
+    assert!(again.body.contains("Nothing to change"), "{}", again.body);
+}
+
+#[tokio::test]
+#[ignore = "needs Caddy installed"]
+async fn real_caddy_is_never_broken_by_a_change() {
+    let caddy = RealCaddy::start(SITES).await;
+    let (site, mut browser) = caddy.site().await;
+    let before = caddy.text();
+    let mut typed = async |text: &str| {
+        let mut form = form_urlencoded::Serializer::new(String::new());
+        form.append_pair("change", "text");
+        form.append_pair("mark", &bottleship::caddy::edit::mark(&caddy.text()));
+        form.append_pair("text", text);
+        preview(&site, &mut browser, &form.finish()).await
+    };
+    // What Caddy can't read.
+    let bad = typed(&format!("{before}\nb.example.com {{\n\tnonsense\n}}\n")).await;
+    assert!(bad.body.contains("Caddy can"), "{}", bad.body);
+    assert!(bad.body.contains("nonsense"), "Caddy's words, and the text");
+    assert!(!bad.body.contains("name=\"code\""));
+    // Losing the way to undo.
+    for text in [
+        before.replace("admin unix/", "admin unix//elsewhere"),
+        before.replace("  admin unix/", "  admin off\n  # "),
+    ] {
+        let lost = typed(&text).await;
+        assert!(lost.body.contains("reaches Caddy"), "{}", lost.body);
+    }
+
+    // What Caddy can read but not run: a port something else has.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let clash =
+        format!("{before}\nhttp://127.0.0.1:{port} {{\n\tbind 127.0.0.1\n\trespond hi\n}}\n");
+    let shown = typed(&clash).await;
+    let code = draft_code(&shown);
+    proves_it(&site).await;
+    let refused = site
+        .post(
+            &mut browser,
+            "/admin/caddy/file/save",
+            &format!("code={code}"),
+        )
+        .await;
+    assert!(
+        refused.body.contains("so your Caddyfile is unchanged"),
+        "{}",
+        refused.body
+    );
+    assert_eq!(caddy.text(), before, "put back");
+    assert!(caddy.visit("sonarr.example.com").contains("sonarr here"));
+}
+
+#[tokio::test]
+#[ignore = "needs Caddy installed"]
+async fn real_caddy_sites_are_found_added_and_removed() {
+    let caddy = RealCaddy::start(
+        "http://tv.example.com:PORT {\n\treverse_proxy localhost:1\n}\nhttp://*.example.org:PORT {\n\t@one host one.example.org\n\thandle @one {\n\t\treverse_proxy localhost:1\n\t}\n\thandle {\n\t\tabort\n\t}\n}\nhttp://files.example.com:PORT {\n\troot * /tmp\n\tfile_server\n}\n",
+    )
+    .await;
+    let (site, mut browser) = caddy.site().await;
+    let mut found = site.caddy.add_found(now()).await.unwrap();
+    found.sort();
+    assert_eq!(
+        found,
+        ["files.example.com", "one.example.org", "tv.example.com"]
+    );
+
+    let added = change(
+        &site,
+        &mut browser,
+        "change=add&new_address=new.example.com&to=localhost:2",
+    )
+    .await;
+    assert_eq!(added.location(), "/admin/caddy/file?notice=saved");
+    assert!(
+        caddy
+            .text()
+            .ends_with("\n\nnew.example.com {\n\treverse_proxy localhost:2\n}\n")
+    );
+    let removed = change(&site, &mut browser, "change=remove&address=new.example.com").await;
+    assert_eq!(removed.location(), "/admin/caddy/file?notice=saved");
+    assert!(!caddy.text().contains("new.example.com"));
+    let import = change(&site, &mut browser, "change=import").await;
+    assert_eq!(import.location(), "/admin/caddy/file?notice=saved");
+    assert!(caddy.text().contains(&caddy.paths.import_line()));
 }

@@ -214,9 +214,12 @@ impl Shape {
                 && field.key.len() <= MAX_KEY_CHARS
                 && field.key != "percent";
             let kind = FieldKind::from_key(&field.kind);
-            let (Some(kind), true, true) =
-                (kind, key_ok, plain_text(&field.label, MAX_LABEL_CHARS))
-            else {
+            // A program's table can't carry the choices of a choice field yet.
+            let (Some(kind), true, true) = (
+                kind.filter(|kind| *kind != FieldKind::Choice),
+                key_ok,
+                plain_text(&field.label, MAX_LABEL_CHARS),
+            ) else {
                 return Err(ShapeRefused::BadField);
             };
             if fields.iter().any(|known| known.key == field.key) {
@@ -226,6 +229,8 @@ impl Shape {
                 key: field.key,
                 label: field.label,
                 kind,
+                options: Vec::new(),
+                required: false,
             });
         }
         let kind_of = |key: &str| fields.iter().find(|field| field.key == key).map(|f| f.kind);

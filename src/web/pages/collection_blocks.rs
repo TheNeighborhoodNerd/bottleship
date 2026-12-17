@@ -53,8 +53,44 @@ pub fn block_from(
 }
 
 /// Draws every collection `body` shows that `viewer` may see.
-pub async fn draw_for_page(state: &AppState, ui: &Ui, body: &str, viewer: &Viewer) -> Drawn {
+pub async fn draw_for_page(
+    state: &AppState,
+    ui: &Ui,
+    body: &str,
+    viewer: &Viewer,
+    query: &crate::web::form::FormAnswers,
+) -> Drawn {
     let mut drawn = Drawn::new();
+    // Table views (#523): `{{block events calendar}}`. A table the viewer
+    // may see is drawn; for anyone else nothing is. An admin is told why
+    // when a block names a field the table doesn't have.
+    for (slug, words) in crate::content::body::table_views(body) {
+        let Ok(Some((collection, rows))) = state.collections().with_rows(&slug).await else {
+            continue;
+        };
+        if !collection.visible_to(viewer) {
+            continue;
+        }
+        // A table made from a plugin shows only while that plugin is on.
+        if block_of(state, &collection).await.is_none() {
+            continue;
+        }
+        let spec = crate::collections::embed::Spec::from_words(&words);
+        let month = query
+            .get(&super::collection_embed::month_key(&collection))
+            .map(str::to_string);
+        drawn.insert(
+            table_view_key(&slug, &words),
+            super::collection_embed::draw(
+                ui,
+                &collection,
+                &rows,
+                &spec,
+                month.as_deref(),
+                matches!(viewer, Viewer::Admin),
+            ),
+        );
+    }
     for slug in crate::content::body::collections(body) {
         let found = match state.collections().with_rows(&slug).await {
             Err(error) => {
@@ -94,6 +130,12 @@ pub async fn draw_for_page(state: &AppState, ui: &Ui, body: &str, viewer: &Viewe
         }
     }
     drawn
+}
+
+/// Where a table view is kept among the drawn blocks (a colon, like the
+/// others, so no table's slug can be it).
+pub fn table_view_key(slug: &str, words: &str) -> String {
+    ["view:", slug, ":", words].concat()
 }
 
 /// Where a plugin block is kept among the drawn blocks (apart from
@@ -164,13 +206,13 @@ pub fn draw(
             } @else {
                 @match block {
                     Block::Progress(progress) => (draw_progress(ui, collection, rows, progress)),
-                    Block::List(list) => (draw_list(ui, collection, rows, list)),
+                    Block::List(list) => (draw_list(ui, collection, crate::collections::most_rows(rows), list)),
                     Block::Value(value) => p.bs-value {
                         @if let Some(first) = rows.first() {
                             (value_markup(ui, collection, first, &value.field))
                         }
                     },
-                    Block::Cards(cards) => (draw_cards(ui, collection, rows, cards)),
+                    Block::Cards(cards) => (draw_cards(ui, collection, crate::collections::most_rows(rows), cards)),
                 }
             }
         }

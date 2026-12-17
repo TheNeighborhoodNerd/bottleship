@@ -1,6 +1,6 @@
 # Uptime and the status page
 
-**Settings → Uptime** lists every address Bottleship checks: each app tile, each app connection,
+**Settings → Status checks** lists every address Bottleship checks: each app tile, each app connection,
 and each subdomain once Bottleship is online. Every minute it asks each for its front page:
 
 - **Up**: any answer below 500 within ten seconds. **Down**: no answer, a time-out, or an error
@@ -10,6 +10,82 @@ and each subdomain once Bottleship is online. Every minute it asks each for its 
   average answer time, and the last 90 days as a strip. Tile lights on dashboards come from the
   same checks. An address can be left out ("Don't check this address").
 - Each check is kept a week; a daily summary 90 days.
+
+## The Monitor page: your checks, side by side
+
+**Status → Monitor** (an admin page) is the everyday view. Your checks are listed on the left,
+and the one you choose opens on the right. On a phone the list comes first, and a chosen check
+takes the whole screen with a link back.
+
+- Each row has the check's light and word (Up, Down, Paused, Maintenance), its name, how much of
+  the last day it answered, and a small pulse line of its latest checks. Down checks come first
+  and paused ones last. Opening a check keeps your search, the Up, Down and Paused filter and the
+  tag you picked.
+- With nothing chosen the right side shows the counts, the last round, **Check everything now**
+  and one pulse line for everything.
+- A check's own page has its numbers, a big pulse line, the answer time graph, the 90 days, when
+  it went up or down, and who is told (see **Settings → Alerts**).
+- The heartbeat is real: every beat is one saved result. A sharp beat answered, a lower one
+  answered slowly, a tiny bump missed and is tried again, and a flat line is down. In the list
+  the last 48 results play again and again, with a break in the line where they start over; a
+  check that is down stands still. With less motion asked for, nothing moves.
+- Under the line on a check's own page are the same results as bars: solid answered, stripes
+  rising missed, stripes falling down. Hover one, or Tab to them and use the arrow keys, to
+  read the time and the answer. Time up, downtime and missed checks are for the last 24 hours;
+  time with no results counts as neither up nor down.
+- The colours are the theme's own. A theme can set `--beat-up`, `--beat-slow`, `--beat-retry`,
+  `--beat-down`, `--beat-glow` and `--beat-grid` on `:root` to have others.
+
+### Adding a check
+
+**Add a check** opens on **Web page**. Choose another kind (Port, DNS, Ping or Heartbeat) from the
+links above the form, which work without JavaScript, then fill in the fields for it. After you
+save a check, open it and choose **Edit** to set how often it is asked, how many tries before it
+is down, the time limit, the codes, upside down and who is told.
+
+- **Web page**: any address, asked exactly (`https://example.com/status?x=1` is asked as typed,
+  not its front page). Bottleship never asks a link-local address, its own port or Caddy's admin
+  port. Up is any answer below 500, unless you set the page, word, codes or time limit on the
+  check's settings. An address another check already holds is not added twice: the form says so.
+- **Test** shows what Bottleship gets and saves nothing. At most ten tests a minute for each admin.
+  The form is filled in again with the result, so it works without JavaScript.
+
+### Pause, Edit, Clone and Delete
+
+On an open check:
+
+- **Pause** stops asking it and sends no alerts; **Resume** asks it again at the next round.
+- **Edit** opens the check's settings (how often, tries, time limit, codes, upside down, tell
+  again). On a web page check it also has the address: change it and the check's history, alerts,
+  group and tags come with it. An address another check already asks is refused. A check that
+  comes from an app or a site says where it comes from, and only its timing and alerts change.
+- **Clone** opens the Add a check form with the kind and the name filled in and no address. It
+  saves nothing until you add it.
+- **Delete** asks first, then removes the check, its history and its alert choices. A check that
+  comes from an app or a site can't be deleted here (the app or site owns it): pause it instead.
+
+Tick boxes on the list pause, resume or delete several checks at once; deleting asks first.
+Pausing, deleting and changing an address need two-factor and go in the activity log.
+
+### Groups and tags
+
+Open a check and choose **Group and tags**. A check has one group and any tags. Make a new group
+or tag in the same form; tags take one of the theme's colours, and always show their name too.
+
+- Groups are shown in the list with their own light: a group is down when any check in it is.
+- Click a tag above the list to show only the checks with it.
+- Deleting a group or a tag never deletes a check.
+- The Uptime Kuma import turns Kuma's groups into groups here.
+
+### Maintenance times
+
+**Status → Monitor → Maintenance times.** Choose a one-off time (a start and an end) or a weekly
+one (days, a start time and a length in minutes), then the checks, or whole groups, it covers.
+Times are in the site's time zone, and a weekly time keeps its clock time when the clocks change.
+
+While one is on, its checks are not asked, send no alerts and are not counted against uptime.
+The Monitor page and the public status page say **Maintenance** for them. When it ends the checks
+are asked again at the next round, and one that is down then is told as usual.
 
 ## An app's own health page
 
@@ -103,7 +179,7 @@ checks** (an admin signed in with two-factor; you are asked to confirm it's you)
   word to find. Bottleship looks for one whole word, in any case, in the first 16 KB, and doesn't
   follow redirects, so a keyword of several words is left out. Several checks on one machine become
   several apps sharing that machine's one check.
-- **TCP port checks**, **DNS checks** (A records) and **ping checks** become TCP, DNS and ping checks.
+- **TCP port checks**, **DNS checks** (A, AAAA, CNAME, MX and TXT records) and **ping checks** become TCP, DNS and ping checks.
 - How often, retries, upside-down mode, the status codes, a time limit you chose, and "tell again
   every" come with each check; one paused in Kuma (or in a paused group) comes in paused. Kuma
   checks every so many seconds and Bottleship every so many minutes, so that is rounded, and said.
@@ -137,7 +213,7 @@ the next ping.
 
 ## Prometheus, if you keep it
 
-First turn on **Prometheus metrics** in **Settings → Optional features**; it is off until you do. While
+First turn on **Prometheus metrics** in **Settings → General**; it is off until you do. While
 it is off, `/metrics` answers "not found" to everyone.
 
 Bottleship doesn't need Prometheus, but if you run one it can read Bottleship's own numbers at
@@ -170,7 +246,11 @@ cached on the way.
 
 ## The status page
 
-At **/status**, off until you switch it on (Settings → Uptime → Status page): for everyone, or only
+At **/status**, off until you switch it on (Settings → Status checks → Status page): for everyone, or only
 for people who are signed in. It shows an optional message, and the apps you ticked "Show on the
 status page", by the names you give them: never their addresses or answer times. Each has an up or
 down light (in words too), its last 30 days, and a 90-day strip.
+
+Under the checks, the page lists the previous incidents of the last 7 days: each stretch a listed
+check was down, newest first, with how long it lasted (or "still down"). Names only, never
+addresses. A listed check in a maintenance time says **Maintenance** instead of Up or Down.

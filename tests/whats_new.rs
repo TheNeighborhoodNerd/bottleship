@@ -77,6 +77,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
             home_networks: Vec::new().into(),
@@ -460,4 +461,20 @@ async fn each_person_can_switch_it_off() {
         )
         .await;
     assert!(server.get(&mut robin, "/").await.body.contains(WINDOW));
+}
+
+/// Got it closes the dialog from a script. Its box for browsers without
+/// scripts must apply to an open dialog only: a closed one is also
+/// `:not(:modal)`, and `display: block` on it kept the window on the page.
+#[test]
+fn a_closed_window_is_not_shown_by_the_no_scripts_box() {
+    let css = include_str!("../static/bottleship.css");
+    assert!(
+        css.contains(".whats-new[open]:not(:modal) {"),
+        "the no-scripts box must be limited to an open dialog"
+    );
+    assert!(
+        !css.contains(".whats-new:not(:modal) {"),
+        "a closed dialog would be shown as a box"
+    );
 }

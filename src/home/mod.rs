@@ -1,6 +1,6 @@
 //! Home: what `/` shows each kind of person (the homepage plan, 2026-11-17).
 //!
-//! X's decision of 2026-11-17 replaces "there is no homepage": `/` is a real
+//! The decision of 2026-11-17 replaces "there is no homepage": `/` is a real
 //! homepage. Settings -> Homepage holds one choice for each kind of person
 //! ([`Audience`]); this module reads those choices ([`Choice`]) and says
 //! which are allowed for whom. Working out the page is done by
@@ -12,6 +12,11 @@ pub mod templates;
 
 use crate::access::Viewer;
 use crate::auth::{HomeSettings, Rank};
+
+/// The Homepage settings address, back at "Build your own" with a notice.
+pub fn build_your_own_address(notice: &str) -> String {
+    format!("/admin/landing?notice={notice}#build-your-own")
+}
 
 /// Who is looking at `/`, as far as Home is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

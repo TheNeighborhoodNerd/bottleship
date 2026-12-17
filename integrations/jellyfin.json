@@ -3,6 +3,17 @@
   "key": "jellyfin",
   "name": "Jellyfin",
   "version": "1.4.0",
+  "find": {
+    "images": [
+      "jellyfin/jellyfin",
+      "linuxserver/jellyfin",
+      "lscr.io/linuxserver/jellyfin",
+      "ghcr.io/linuxserver/jellyfin",
+      "ghcr.io/jellyfin/jellyfin"
+    ],
+    "port": 8096,
+    "key_hint": "In Jellyfin: Dashboard, API Keys"
+  },
   "needs_key": true,
   "sign_in": {
     "style": "header",
@@ -154,6 +165,7 @@
   },
   "actions": [],
   "accounts": {
+    "spaces_in_login": true,
     "create": {
       "method": "POST",
       "path": "/Users/New",
@@ -164,5 +176,21 @@
       "method": "DELETE",
       "path": "/Users/{id}"
     }
+  },
+  "privacy": {
+    "records": [
+      "It logs what each person does, such as signing in or playing something, with their account and the time."
+    ],
+    "why": "So admins can see what happened on the server.",
+    "how_long": "Kept for 30 days unless the admin changed it in the app.",
+    "limit_read": {
+      "path": "/System/Configuration",
+      "field": "ActivityLogRetentionDays"
+    },
+    "member_accounts": true,
+    "evidence": [
+      "2026-12-app-data-sheets#jellyfin-activity-fields",
+      "2026-12-app-data-sheets#jellyfin-activity-days"
+    ]
   }
 }

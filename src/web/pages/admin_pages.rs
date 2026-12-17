@@ -9,7 +9,7 @@ use crate::access::Access;
 use crate::auth::{AdminSession, GroupInfo};
 use crate::content::body::{HEADING_MARK, LIST_MARK, SMALL_HEADING_MARK};
 use crate::content::{
-    Direction, Layout, MAX_BODY_BYTES, MAX_DESCRIPTION_CHARS, MAX_PICTURE_BYTES, MAX_SLUG_CHARS,
+    Layout, MAX_BODY_BYTES, MAX_DESCRIPTION_CHARS, MAX_PICTURE_BYTES, MAX_SLUG_CHARS,
     MAX_TITLE_CHARS, PageForm, PageId, PageInfo, PageRefused, PictureInfo, PictureRefused,
     SaveOutcome,
 };
@@ -23,6 +23,7 @@ use crate::web::pages::common::{
     ADMIN_PAGE, ADMIN_PAGE_DELETE, ADMIN_PAGE_MOVE, ADMIN_PAGE_PICTURE_DELETE, ADMIN_PAGES,
     ADMIN_SETTINGS_NOT_FOUND, answer, button_with_value, problem_for, redirect, server_error,
 };
+use crate::web::pages::row_order;
 use crate::web::pages::site_pages::page_url;
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -228,13 +229,14 @@ async fn render_list(
         }
         @if !pages.is_empty() {
             (table_box("pages-heading", html! {
-                table {
+                table.users.ordered {
                     thead {
                         tr {
+                            (row_order::heading(&ui))
                             th scope="col" { (ui.t(Text::ColumnTitle)) }
                             th scope="col" { (ui.t(Text::ColumnLayout)) }
                             th scope="col" { (ui.t(Text::ColumnWhoCanSee)) }
-                            th scope="col" { (ui.t(Text::ColumnActions)) }
+                            th scope="col" { span.visually-hidden { (ui.t(Text::ColumnActions)) } }
                         }
                     }
                     tbody {
@@ -244,6 +246,7 @@ async fn render_list(
                     }
                 }
             }))
+            (row_order::script(&ui))
         } @else {
             (crate::web::ui::empty_state(&ui, Text::AdminPagesNone, Text::AdminPagesNoneHow, Some("#new-page")))
         }
@@ -322,39 +325,36 @@ async fn render_list(
 
 fn page_row(ui: &Ui, entry: &PageInfo, first: bool, last: bool) -> Markup {
     let id = entry.id.get().to_string();
+    // Only the layout's name here: what it does is said where it is chosen.
+    let layout = ui.t(layout_name(entry.layout));
+    let layout = layout.split(':').next().unwrap_or_default();
     html! {
         tr {
-            th scope="row" {
-                a href=(page_url(&entry.slug)) { (entry.title) }
-                br; small { (page_url(&entry.slug)) }
-                @if entry.draft { br; small { (ui.t(Text::DraftBadge)) } }
+            (row_order::cell(ui, &row_order::Place {
+                action: ADMIN_PAGE_MOVE,
+                id: &id,
+                also: None,
+                name: &entry.title,
+                first,
+                last,
+            }))
+            th.cell-wrap scope="row" {
+                a href=(page_url(&entry.slug)) { (entry.title) } (' ')
+                small { (page_url(&entry.slug)) }
+                @if entry.draft { (' ') small { (ui.t(Text::DraftBadge)) } }
             }
-            td { (ui.t(layout_name(entry.layout))) }
+            td { (layout) }
             td { (ui.t(access_short(&entry.access))) }
-            td {
-                p { a href=(format!("{}?id={id}", ADMIN_PAGE)) {
-                    (ui.t(Text::EditPageLink))
+            td.users-actions {
+                a.button.button-secondary href=(format!("{}?id={id}", ADMIN_PAGE)) {
+                    (ui.t(Text::EditRowLink))
                     (screen_reader_context(ui, Text::ForName, &entry.title))
-                } }
-                form method="post" action=(ADMIN_PAGE_MOVE) {
-                    (hidden_field("id", &id))
-                    @if !first {
-                        button.button.button-secondary type="submit" name="direction" value="up" {
-                            (ui.t(Text::MoveUpButton))
-                            (screen_reader_context(ui, Text::ForName, &entry.title))
-                        }
-                    }
-                    @if !last {
-                        button.button.button-secondary type="submit" name="direction" value="down" {
-                            (ui.t(Text::MoveDownButton))
-                            (screen_reader_context(ui, Text::ForName, &entry.title))
-                        }
-                    }
                 }
-                p { a href=(format!("{}?id={id}", ADMIN_PAGE_DELETE)) {
+                (' ')
+                a.button.button-secondary href=(format!("{}?id={id}", ADMIN_PAGE_DELETE)) {
                     (ui.t(Text::DeletePageLink))
                     (screen_reader_context(ui, Text::ForName, &entry.title))
-                } }
+                }
             }
         }
     }
@@ -526,14 +526,12 @@ pub async fn move_page(who: AdminSession, posted: Posted) -> Response {
     let Some(id) = page_id_from(answer(&answers, "id")) else {
         return gone();
     };
-    let direction = match answer(&answers, "direction") {
-        "up" => Direction::Up,
-        "down" => Direction::Down,
-        _ => return redirect(ADMIN_PAGES),
+    let Some(step) = row_order::step(&answers) else {
+        return redirect(ADMIN_PAGES);
     };
-    match context.pages().move_page(&who, id, direction).await {
+    match context.pages().move_page(&who, id, step).await {
         Err(error) => server_error(error),
-        Ok(true) => redirect(ADMIN_PAGES),
+        Ok(true) => row_order::saved(&answers, ADMIN_PAGES),
         Ok(false) => gone(),
     }
 }

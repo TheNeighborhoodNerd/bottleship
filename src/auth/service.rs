@@ -111,8 +111,35 @@ impl From<HashError> for AuthError {
 pub enum UsernameRefused {
     Empty,
     TooLong,
-    /// Spaces and invisible characters aren't allowed.
+    /// Invisible characters, other space characters, or spaces in the wrong
+    /// places (at the ends, or two in a row).
     BadCharacters,
+    /// The name's only problem is ordinary spaces, and they work only when
+    /// Bottleship is connected to Jellyfin.
+    SpacesNotAllowed,
+}
+
+/// Whether a new username may have spaces (2026-12-13): only when
+/// Bottleship is connected to Jellyfin, whose "your name is your name" rule
+/// gives people names like "John Smith". Two values, not a bool, so each
+/// caller says what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpacesAllowed {
+    /// No spaces at all (setup, Plex, sign-in providers, no Jellyfin).
+    No,
+    /// One ordinary space at a time, only between other characters.
+    SingleBetweenWords,
+}
+
+impl SpacesAllowed {
+    /// The answer for names made by hand (the join page, Add user):
+    /// spaces only while Jellyfin is connected.
+    pub async fn for_new_names(jellyfin: &crate::jellyfin::Jellyfin) -> Self {
+        match jellyfin.connection().await {
+            Ok(Some(_)) => Self::SingleBetweenWords,
+            _ => Self::No,
+        }
+    }
 }
 
 /// What [`Auth::reset_password_from_server_shell`] did.
@@ -332,6 +359,8 @@ struct NewAccount<'a> {
     /// The admin who made it; `None` for the first admin.
     made_by: Option<AccountId>,
     from: Option<IpAddr>,
+    /// Whether the name may have spaces (see [`SpacesAllowed`]).
+    spaces: SpacesAllowed,
 }
 
 /// The doorway to everything about accounts and logging in.
@@ -346,6 +375,7 @@ pub struct Auth {
     /// Places for tries waiting on another service's answer, per address
     /// (see `external::AskingPlace`).
     pub(super) asking: super::external::Asking,
+    pub(super) imports: super::importing::Imports,
     /// The site being shown or edited: the main site unless [`Auth::in_site`].
     pub(super) site: Option<crate::hub_site::HubSiteId>,
     /// `BOTTLESHIP_SECOND_STEP` (#412).
@@ -440,6 +470,7 @@ impl Auth {
             key: Arc::new(key),
             hashing: Arc::new(tokio::sync::Semaphore::new(SIMULTANEOUS_HASHES)),
             asking: super::external::Asking::default(),
+            imports: super::importing::Imports::default(),
             site: None,
             second_step_rule: super::SecondStepRule::Required,
         }
@@ -676,6 +707,7 @@ impl Auth {
                 groups: Vec::new(),
                 made_by: None,
                 from: None,
+                spaces: SpacesAllowed::No,
             },
             now,
             true,
@@ -696,8 +728,17 @@ impl Auth {
             Role::Admin => Rank::CoAdmin,
             Role::Member => Rank::User,
         };
-        self.create_account_in_groups(who, username, password, rank, Vec::new(), None, now)
-            .await
+        self.create_account_in_groups(
+            who,
+            username,
+            password,
+            rank,
+            Vec::new(),
+            None,
+            SpacesAllowed::No,
+            now,
+        )
+        .await
     }
 
     /// Creates another account and puts it in `groups`, all at once. Only an
@@ -714,6 +755,7 @@ impl Auth {
         rank: Rank,
         groups: Vec<GroupId>,
         from: Option<IpAddr>,
+        spaces: SpacesAllowed,
         now: i64,
     ) -> Result<NewAccountOutcome, AuthError> {
         // Nobody is made the Admin: there is one, who installed Bottleship.
@@ -742,6 +784,7 @@ impl Auth {
                 groups,
                 made_by: Some(who.account_id()),
                 from,
+                spaces,
             },
             now,
             false,
@@ -763,9 +806,10 @@ impl Auth {
             groups,
             made_by,
             from,
+            spaces,
         } = new;
         let username = username.trim().to_string();
-        if let Err(refused) = check_username(&username) {
+        if let Err(refused) = check_username(&username, spaces) {
             return Ok(NewAccountOutcome::UsernameRefused(refused));
         }
         if let Err(refused) = password::check_new_password(&username, password) {
@@ -2053,8 +2097,8 @@ impl Auth {
 
 mod helpers;
 pub(crate) use helpers::downgrade_without_second_step;
-pub use helpers::new_account_problems;
 pub(super) use helpers::*;
+pub use helpers::{login_form, new_account_problems};
 
 #[cfg(test)]
 mod tests;

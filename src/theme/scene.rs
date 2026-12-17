@@ -149,6 +149,7 @@ const SCENES: &[Scene] = &[
     super::scenes::pride::SCENE,
     super::scenes::disability_pride::SCENE,
     super::scenes::autistic_pride::SCENE,
+    super::scenes::starship::SCENE,
 ];
 
 /// The scene of built-in theme `key`, if it has one.
@@ -333,6 +334,28 @@ mod tests {
             for moving in ["animat", "<style", "<set", "<script"] {
                 assert!(!text.contains(moving), "{moving}");
             }
+        }
+    }
+
+    #[test]
+    fn starships_only_movement_is_a_slow_colour_drift() {
+        // Red alert included, nothing flashes: one keyframe set, a hue
+        // change of a few degrees over 90 seconds, no stepped timing.
+        let css = scene("starship").unwrap().css;
+        assert_eq!(css.matches("@keyframes").count(), 1);
+        assert!(css.contains(
+            "@keyframes starship-drift { from { filter: hue-rotate(0deg); } to { filter: hue-rotate(-9deg); } }"
+        ));
+        assert!(!css.contains("steps("));
+        for line in css.lines().filter(|line| line.contains("animation:")) {
+            assert!(
+                line.contains("starship-drift 90s ease-in-out infinite"),
+                "{line}"
+            );
+        }
+        for (_, bytes) in scene("starship").unwrap().art {
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(!text.contains("animat"));
         }
     }
 

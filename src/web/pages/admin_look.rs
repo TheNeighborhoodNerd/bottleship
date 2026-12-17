@@ -2,7 +2,7 @@
 //! 9): one look for every Bottleship page, chosen without writing CSS.
 //!
 //! The owner picks a theme, an accent colour, a font, the corners and a
-//! background picture, and "Apply" makes it live at once. X's decision,
+//! background picture, and "Apply" makes it live at once. The decision,
 //! 2026-11-20: the old Preview, draft, sample page, "Use this" and discard
 //! steps made applying a theme too complicated. The safety net instead is
 //! Undo: the look before the last Apply is kept, and one button puts it back.
@@ -292,6 +292,38 @@ pub async fn old_address(_who: AdminSession) -> Response {
     redirect(ADMIN_LOOK)
 }
 
+/// The tabs at the top of Appearance: the theme, the branding, and the theme
+/// template. `current` is the address of the tab being shown.
+pub fn look_tabs(ui: &Ui, current: &str) -> Markup {
+    crate::web::ui::tabs(
+        ui,
+        Text::LookTabsLabel,
+        &[
+            (ADMIN_LOOK, Text::LookTabTheme),
+            (
+                crate::web::pages::common::ADMIN_BRANDING,
+                Text::BrandingTitle,
+            ),
+            (
+                crate::web::pages::common::ADMIN_LOOK_TEMPLATE,
+                Text::LookTabTemplate,
+            ),
+        ],
+        current,
+    )
+}
+
+/// `GET /admin/look/template`: only says when it comes (2026-12-14).
+pub async fn template(_who: AdminSession, _context: Context) -> Response {
+    let ui = Ui::current();
+    let main = html! {
+        h1 { (ui.t(Text::LookTitle)) }
+        (look_tabs(&ui, crate::web::pages::common::ADMIN_LOOK_TEMPLATE))
+        p { (ui.t(Text::LookTemplateSoon)) }
+    };
+    page(&ui, Text::LookTabTemplate, false, main)
+}
+
 /// `GET /admin/look`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
@@ -340,8 +372,8 @@ pub(super) async fn render(
     let ui = Ui::current();
     let main = html! {
         (problem_list(&ui, problems))
-        // Branding and Look overlap; each points to the other (2026-11-20).
-        (crate::web::ui::page_head(&ui, &ui.t(Text::LookTitle), crate::web::ui::PageHead::lead(ui.t(Text::LookIntro)).more(ui.t(Text::LookIntroMore)).see_also(Text::LookSeeAlso, crate::web::pages::common::ADMIN_BRANDING)))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::LookTitle), crate::web::ui::PageHead::lead(ui.t(Text::LookIntro)).more(ui.t(Text::LookIntroMore))))
+        (look_tabs(&ui, ADMIN_LOOK))
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
@@ -515,9 +547,11 @@ fn look_form(
                     img.theme-picture.theme-picture-large src=(crate::theme::previews::address(preview)) alt=""
                         width="1000" height="600" decoding="async";
                 }
-                // Every theme in its own place, whichever is in use (#442).
+                // Every theme in its own place, whichever is in use (#442),
+                // but for one held back for later (Starship until 0.0.5)
+                // unless the site is on it.
                 div.theme-grid {
-                    @for offer in offers {
+                    @for offer in offers.iter().filter(|offer| offer.package.is_some() || builtin::listed(&offer.manifest.key, &form.theme)) {
                         (theme_card(offer, form))
                     }
                 }

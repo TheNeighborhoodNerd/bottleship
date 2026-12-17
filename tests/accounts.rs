@@ -209,7 +209,7 @@ async fn weak_passwords_and_odd_usernames_are_refused() {
         auth.create_first_admin("sam smith", PASSWORD, NOW)
             .await
             .unwrap(),
-        NewAccountOutcome::UsernameRefused(UsernameRefused::BadCharacters)
+        NewAccountOutcome::UsernameRefused(UsernameRefused::SpacesNotAllowed)
     );
     assert_eq!(
         auth.create_first_admin(&"s".repeat(65), PASSWORD, NOW)
@@ -320,7 +320,7 @@ async fn five_wrong_tries_stop_that_address_but_not_the_real_owner_elsewhere() {
     let limit = limits().per_address;
     assert_eq!(
         limit.tries, 5,
-        "X's rule: 5 wrong guesses bans that address"
+        "the rule: 5 wrong guesses bans that address"
     );
 
     for attempt in 0..limit.tries {
@@ -1713,7 +1713,11 @@ fn temporary_passwords_differ_and_have_no_look_alike_characters() {
         assert_eq!(password.chars().count(), 20);
         assert!(!password.contains(['0', 'O', '1', 'l', 'I']), "{password}");
         assert_eq!(
-            bottleship::auth::new_account_problems("Robin", password),
+            bottleship::auth::new_account_problems(
+                "Robin",
+                password,
+                bottleship::auth::SpacesAllowed::No,
+            ),
             (None, None)
         );
     }

@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "key": "pfsense",
+  "name": "pfSense",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "x-api-key"
+  },
+  "reads": [
+    {
+      "path": "/api/v2/system/version",
+      "lines": [
+        {
+          "require": [
+            "{data.version}"
+          ],
+          "main": [
+            "version"
+          ],
+          "detail": [
+            "version_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v2/status/system",
+      "lines": [
+        {
+          "require": [
+            "{data.cpu_usage}"
+          ],
+          "main": [
+            "cpu"
+          ],
+          "detail": [
+            "cpu_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{data.mem_usage}"
+          ],
+          "main": [
+            "mem"
+          ],
+          "detail": [
+            "mem_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "version": "{data.version}",
+    "version_label": "Version",
+    "cpu": "{data.cpu_usage|count}%",
+    "cpu_label": "Processor",
+    "mem": "{data.mem_usage|count}%",
+    "mem_label": "Memory"
+  },
+  "actions": []
+}

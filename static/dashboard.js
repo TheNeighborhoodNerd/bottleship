@@ -18,6 +18,24 @@
 (function () {
   document.documentElement.classList.add("js");
 
+  // ----- a picture that can't be had -------------------------------------
+  // An app's picture that fails to load (the icon was taken away) is
+  // replaced by its first letter on its colour, as an app with none has.
+  // Load errors don't bubble, so this listens on the way down.
+  const lettered = (img) => {
+    if (!(img instanceof HTMLImageElement) || !img.classList.contains("tile-icon") || !img.dataset.letter) return;
+    const letter = document.createElement("span");
+    letter.className = "item-icon letter-icon tint-" + (img.dataset.tint || "");
+    letter.setAttribute("aria-hidden", "true");
+    letter.textContent = img.dataset.letter;
+    img.replaceWith(letter);
+  };
+  document.addEventListener("error", (event) => lettered(event.target), true);
+  // One that failed before this script was running.
+  for (const img of document.querySelectorAll("img.tile-icon")) {
+    if (img.complete && img.naturalWidth === 0) lettered(img);
+  }
+
   // ----- edit mode shortcut (step 48) -------------------------------------
   // Ctrl/Cmd+E opens edit mode, as in Homarr. Only admins' pages have the
   // link it follows.
@@ -231,6 +249,34 @@
     const word = up === true ? "up" : up === false ? "down" : "unknown";
     element.className = "status status-" + word;
     element.textContent = board.dataset["word" + word.charAt(0).toUpperCase() + word.slice(1)] || word;
+    element.title = element.textContent;
+  }
+  // Times in a widget come drawn as "2026-12-14 00:16 UTC" (readable without
+  // script); here they become what a person says: "3 hours ago", "tomorrow",
+  // or the date in their own zone, with the exact time on hover.
+  function localTimes(root) {
+    const lang = document.documentElement.lang || undefined;
+    let relative;
+    let dated;
+    try {
+      relative = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+      dated = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
+    } catch (e) {
+      return;
+    }
+    const units = [["day", 86400], ["hour", 3600], ["minute", 60]];
+    for (const time of root.querySelectorAll("time.widget-when[datetime]")) {
+      const at = new Date(time.getAttribute("datetime"));
+      if (Number.isNaN(at.getTime())) continue;
+      const seconds = (at.getTime() - Date.now()) / 1000;
+      let text = dated.format(at);
+      if (Math.abs(seconds) < 7 * 86400) {
+        const [unit, size] = units.find(([, size]) => Math.abs(seconds) >= size) || ["minute", 60];
+        text = relative.format(Math.round(seconds / size), unit);
+      }
+      time.title = dated.format(at);
+      time.textContent = text;
+    }
   }
   // The same shape the page draws: a note, or a list of lines.
   function drawWidget(box, widget) {
@@ -241,6 +287,7 @@
       if (box.drawnHtml !== widget.html) {
         box.innerHTML = widget.html;
         box.drawnHtml = widget.html;
+        localTimes(box);
       }
       return;
     }
@@ -304,6 +351,7 @@
       // Offline for a moment: try again next time.
     }
   }
+  localTimes(board);
   if (statusUrl) setInterval(refresh, 30000);
 
   // ----- editing: drag to move, drag the corner to resize ---------------

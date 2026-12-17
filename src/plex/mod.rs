@@ -205,7 +205,17 @@ impl Client {
             .ok_or(PlexError::BadValue)?;
         let base = self.base.clone();
         let asked = async move {
-            let tcp = TcpStream::connect((base.host.as_str(), base.port))
+            // Through the shared address check, like every other call out:
+            // a place Bottleship never reads from is refused before connecting.
+            let places = fetch::vet(&base.host, base.port)
+                .await
+                .map_err(|error| match error {
+                    fetch::FetchError::NotAllowed => {
+                        PlexError::Unreachable("that address is not allowed".to_string())
+                    }
+                    other => PlexError::Unreachable(other.to_string()),
+                })?;
+            let tcp = TcpStream::connect(&places[..])
                 .await
                 .map_err(|error| unreachable_error(&error))?;
             let answer = if base.tls {

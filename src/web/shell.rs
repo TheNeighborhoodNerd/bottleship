@@ -18,15 +18,16 @@ use maud::{Markup, html};
 use crate::access::{Viewer, may_see};
 use crate::auth::{AuthError, Exposure, Session, ViewMode};
 use crate::hub_site::{HubSite, HubSiteId};
+use crate::machines::reach::GhostshipReach;
 use crate::sidebar::personal::{MenuChoice, MenuItem, PersonalMenu};
 use crate::sidebar::{Candidate, Entry, Icon, Kind, Sidebar, assemble};
 use crate::web::AppState;
 use crate::web::assets::{BRAND_ICON_PATH, SPRITE_PATH};
 use crate::web::pages::common::{
     ACCOUNT, ACCOUNT_COLOURS, ADMIN_HOME, ADMIN_HUB_SITE, ADMIN_HUB_SITE_FOLD, ADMIN_HUB_SITE_NEW,
-    ADMIN_MONITOR, ADMIN_NAV, ADMIN_NETWORK_MAP, ADMIN_SECURITY, CONTAINERS, DASHBOARD, DASHBOARDS,
-    HOME, MACHINES, NOTIFICATIONS, SEARCH, SEARCH_JSON, SIGN_OUT, SITE_NAV, STATUS, current, shown,
-    sign_in_then,
+    ADMIN_MONITOR, ADMIN_NAV, ADMIN_NETWORK_MAP, ADMIN_SECURITY, DASHBOARD, DASHBOARDS, HOME,
+    MACHINES, NOTIFICATIONS, NOTIFICATIONS_READ_ALL, SEARCH, SEARCH_JSON, SIGN_OUT, SITE_NAV,
+    STATUS, current, shown, sign_in_then,
 };
 use crate::web::pages::view::ACCOUNT_VIEW;
 use crate::web::text::Text;
@@ -51,6 +52,8 @@ pub struct Shell {
     pub username: Arc<str>,
     pub mode: ViewMode,
     pub folded: bool,
+    /// Pages and subdomains in the top bar, as this person chose (on by default).
+    pub top_tabs: bool,
     /// This person's quick-access pages (#324), in their order: every item
     /// that leads somewhere for them, shown or not. The same in every theme.
     pub menu: Arc<[MenuEntry]>,
@@ -59,6 +62,12 @@ pub struct Shell {
     pub unread: i64,
     /// Notifications not read yet (#323), for everyone signed in.
     pub notifications_unread: i64,
+    /// The newest notifications, for the bell's drop-down (A1, UI overhaul).
+    pub bell: Arc<[crate::notifications::Notification]>,
+    /// Status checks that are down (admins only): Status turns red with the count.
+    pub monitors_down: usize,
+    /// Reports assigned to this admin and not finished (#518), for the menu.
+    pub reports_mine: i64,
     /// The site whose settings this admin page shows (step 48a): the one in
     /// `?site=`, or the main site when that is missing or unknown.
     pub site: HubSiteId,
@@ -66,9 +75,13 @@ pub struct Shell {
     pub sites: Arc<[MenuSite]>,
     /// Which optional features are on (#301), read once per request.
     pub features: crate::features::Features,
-    /// At least one machine is added (admins; always true for members, who
-    /// are never offered Ghostship's pages).
-    pub machines: bool,
+    /// What paired machines let Bottleship show (stage 3), read once per
+    /// request: admins only; members get [`GhostshipReach::ALL`], as they are
+    /// never offered Ghostship's pages.
+    pub ghostship: GhostshipReach,
+    /// Someone is signed in, but this page is drawn without the frame (the
+    /// invite pages): the top bar must not offer them "Sign in".
+    pub signed_in_plain: bool,
 }
 
 /// One item of a person's own menu, with where it leads for them.
@@ -76,12 +89,8 @@ pub struct Shell {
 pub struct MenuEntry {
     pub item: MenuItem,
     pub href: &'static str,
-    /// In the sidebar (the person may hide it on Account → Your menu).
+    /// In the sidebar (the person may hide it under Menubar).
     pub shown: bool,
-    /// Its page only fills through Ghostship and no machine is added yet:
-    /// drawn greyed, saying why (2026-11-28). It still leads to its page,
-    /// whose empty state links to Settings → Machines.
-    pub waits_for_ghostship: bool,
 }
 
 /// What decides where a menu item leads.
@@ -93,36 +102,32 @@ pub struct MenuContext {
     pub dashboards: bool,
     /// Which optional features are on (#301), for items that need one.
     pub features: crate::features::Features,
-    /// At least one machine is added, so Ghostship can fill its pages.
-    pub machines: bool,
-}
-
-/// Whether an item's page is filled only by a machine's Ghostship.
-pub fn needs_ghostship(item: MenuItem) -> bool {
-    matches!(
-        item,
-        MenuItem::Machines | MenuItem::Containers | MenuItem::Security
-    )
+    /// What paired machines let Bottleship show: Ghostship's pages stay
+    /// out of the menu until a machine gives them (2026-12-12).
+    pub ghostship: GhostshipReach,
 }
 
 /// Where `item` leads for this person, or `None` if nowhere: then it isn't
 /// drawn or offered. Each item's address is chosen here from the role and
-/// what is on. Everything but Home and Dashboards is admin only
+/// what is on. Everything but Dashboards is admin only
 /// (2026-11-28): members get no host, machine or uptime pages from the
 /// menu. The page's own guard
 /// still decides; this only keeps the menu from offering a closed door.
 pub fn menu_target(item: MenuItem, at: &MenuContext) -> Option<&'static str> {
     let admin = at.who == Who::Admin;
     match item {
-        MenuItem::Home => Some(HOME),
         MenuItem::Dashboards => (admin || at.dashboards).then_some(DASHBOARDS),
         // Admin only (2026-11-28): members see uptime only where an admin
         // puts it on a page, never from the menu.
         MenuItem::Status => admin.then_some(ADMIN_MONITOR),
         MenuItem::Network => admin.then_some(ADMIN_NETWORK_MAP),
-        MenuItem::Machines => admin.then_some(MACHINES),
-        MenuItem::Containers => admin.then_some(CONTAINERS),
-        MenuItem::Security => (admin && at.features.security).then_some(ADMIN_SECURITY),
+        // 2026-12-12: "features that depend on ghost ship shouldn't show
+        // up until you link them". Choices are filtered, never rewritten, so
+        // a saved place comes back with the first paired machine.
+        MenuItem::Machines => (admin && at.ghostship.paired).then_some(MACHINES),
+        // Its page is filled only by Suricata, through Ghostship.
+        MenuItem::Security => (admin && at.features.security && at.ghostship.allows("suricata"))
+            .then_some(ADMIN_SECURITY),
     }
 }
 
@@ -136,7 +141,6 @@ pub fn menu_entries(choices: &[MenuChoice], at: &MenuContext) -> Vec<MenuEntry> 
                 item: choice.item,
                 href,
                 shown: choice.shown,
-                waits_for_ghostship: !at.machines && needs_ghostship(choice.item),
             })
         })
         .collect()
@@ -145,12 +149,10 @@ pub fn menu_entries(choices: &[MenuChoice], at: &MenuContext) -> Vec<MenuEntry> 
 /// An item's words.
 pub fn menu_label(item: MenuItem) -> Text {
     match item {
-        MenuItem::Home => Text::NavHome,
         MenuItem::Dashboards => Text::NavDashboards,
         MenuItem::Status => Text::NavStatus,
         MenuItem::Network => Text::NavNetwork,
         MenuItem::Machines => Text::NavMachines,
-        MenuItem::Containers => Text::NavContainers,
         MenuItem::Security => Text::NavSecurity,
     }
 }
@@ -158,12 +160,10 @@ pub fn menu_label(item: MenuItem) -> Text {
 /// An item's icon in the sprite.
 pub fn menu_icon(item: MenuItem) -> &'static str {
     match item {
-        MenuItem::Home => "house",
         MenuItem::Dashboards => "layout-dashboard",
         MenuItem::Status => "activity",
         MenuItem::Network => "network",
         MenuItem::Machines => "server",
-        MenuItem::Containers => "box",
         MenuItem::Security => "shield-check",
     }
 }
@@ -233,7 +233,10 @@ pub async fn candidates(
 ) -> Result<Vec<Candidate>, AuthError> {
     let mut found = Vec::new();
     for page in state.pages().in_site(site).menu(viewer).await? {
-        if !page.draft {
+        // A full-screen HTML page is a landing page (Sign in, Welcome): it
+        // has no menu of its own to come back from, so it is never offered
+        // in the menu or the top strip. Sign-in lives under the account.
+        if !page.draft && !(page.html && !page.framed) {
             found.push(Candidate {
                 kind: Kind::Page,
                 target: page.id.get(),
@@ -307,19 +310,22 @@ pub async fn build(
         .load(session.account_id(), who == Who::Admin)
         .await?;
     // Only admins are offered Ghostship's pages, so only they need to know.
-    let machines = who != Who::Admin
-        || state
+    let ghostship = if who == Who::Admin {
+        state
             .db
-            .read(crate::overview::any_machine)
+            .read(crate::machines::reach::read)
             .await
-            .map_err(AuthError::Db)?;
+            .map_err(AuthError::Db)?
+    } else {
+        GhostshipReach::ALL
+    };
     let menu = menu_entries(
         &choices,
         &MenuContext {
             who,
             dashboards,
             features,
-            machines,
+            ghostship,
         },
     );
     let unread = if who == Who::Admin && features.contact {
@@ -335,6 +341,29 @@ pub async fn build(
         .read(move |db| crate::notifications::unread_count(db, account, admin))
         .await
         .map_err(AuthError::Db)?;
+    let bell = state
+        .db
+        .read(move |db| crate::notifications::latest(db, account, admin, BELL_ROWS))
+        .await
+        .map_err(AuthError::Db)?;
+    let monitors_down = if who == Who::Admin {
+        state
+            .db
+            .read(crate::uptime::down_count)
+            .await
+            .map_err(AuthError::Db)?
+    } else {
+        0
+    };
+    let reports_mine = if who == Who::Admin {
+        state
+            .db
+            .read(move |db| crate::reports::inbox::mine_count(db, account))
+            .await
+            .map_err(AuthError::Db)?
+    } else {
+        0
+    };
     let (site, sites) = if who == Who::Admin {
         let all = state.hub_sites().list().await?;
         let chosen = crate::hub_site::chosen(&all, asked_site);
@@ -358,15 +387,20 @@ pub async fn build(
         who,
         unread,
         notifications_unread,
+        bell: bell.into(),
+        monitors_down,
+        reports_mine,
         site,
         sites: sites.into(),
         features,
-        machines,
+        ghostship,
         username: username.into(),
         mode: prefs.mode,
         folded: prefs.folded,
+        top_tabs: prefs.top_tabs,
         menu: menu.into(),
         items: assemble(&found, &rows, &viewer).into(),
+        signed_in_plain: false,
     })
 }
 
@@ -382,14 +416,21 @@ pub fn icon(name: &str) -> Markup {
 
 /// An item's picture: a built-in icon, or a kept picture.
 pub fn item_icon(icon_of: &Icon) -> Markup {
-    match icon_of {
-        Icon::Ui(name) => icon(name),
-        Icon::Selfhst(slug) => html! {
-            img.item-icon src=(format!("/icon/selfhst/{slug}")) alt="" width="20" height="20";
-        },
-        Icon::Upload(id) => html! {
-            img.item-icon src=(format!("/icon/upload/{id}")) alt="" width="20" height="20";
-        },
+    let source = match icon_of {
+        Icon::Ui(name) => return icon(name),
+        Icon::Selfhst(slug) => format!("/icon/selfhst/{slug}"),
+        Icon::Upload(id) => format!("/icon/upload/{id}"),
+    };
+    html! {
+        // Too dark for a dark page: with its light copy, as on a dashboard.
+        @if crate::icons::tone::is_dark(&icon_of.word()) {
+            span.item-icon.two-tone {
+                img src=(source) alt="" width="20" height="20";
+                img src=([source.as_str(), "?tone=light"].concat()) alt="" width="20" height="20";
+            }
+        } @else {
+            img.item-icon src=(source) alt="" width="20" height="20";
+        }
     }
 }
 
@@ -445,37 +486,16 @@ fn mode_icon(mode: ViewMode) -> &'static str {
 pub fn top_bar(ui: &Ui) -> Markup {
     let shell = &ui.shell;
     let next = next_mode(shell.mode);
-    let fold_to = if shell.folded { "0" } else { "1" };
     html! {
         header.site-header {
             @if shell.signed_in() {
                 a.icon-button.menu-open href="#sidebar" aria-label=(ui.t(Text::ShellOpenMenu)) {
                     (icon("menu"))
                 }
-                form.fold-form method="post" action=(ACCOUNT_VIEW) novalidate {
-                    input type="hidden" name="fold" value=(fold_to);
-                    input type="hidden" name="back" value=(&*ui.here);
-                    button.icon-button type="submit"
-                        aria-label=(ui.t(if shell.folded { Text::ShellUnfoldMenu } else { Text::ShellFoldMenu }))
-                        data-other-label=(ui.t(if shell.folded { Text::ShellFoldMenu } else { Text::ShellUnfoldMenu })) {
-                        (icon("panel-left"))
-                    }
-                }
             }
-            a.brand href=(HOME) {
-                @if let Some(version) = ui.logo_version {
-                    // A wide logo replaces the icon and the name.
-                    img.site-logo src=(format!("{}?v={}", LOGO_PATH, version)) alt=(ui.site_name);
-                } @else {
-                    (brand_picture(ui))
-                    // Bottleship's own name is its logo, in the brand's letters
-                    // (BRAND.md); an owner's own name keeps the theme's.
-                    span.site-name.wordmark[&*ui.site_name == crate::auth::DEFAULT_SITE_NAME] { (ui.site_name) }
-                    @if !ui.tagline.is_empty() {
-                        span.tagline { (ui.tagline) }
-                    }
-                }
-            }
+            // With the menu open on a wide screen, the logo is drawn at the
+            // menu's top instead (G2) and CSS hides this copy.
+            (brand_link(ui))
             @if ui.home_network_only {
                 p.local-badge { (ui.t(Text::HomeNetworkBadge)) }
             }
@@ -512,6 +532,7 @@ pub fn top_bar(ui: &Ui) -> Markup {
                     }
                 }
                 @if shell.signed_in() {
+                    (bell(ui))
                     details.account-menu {
                         summary aria-label=(ui.t_with(Text::ShellAccountMenu, &shell.username)) {
                             (icon("user"))
@@ -534,7 +555,7 @@ pub fn top_bar(ui: &Ui) -> Markup {
                             }
                         }
                     }
-                } @else {
+                } @else if !ui.shell.signed_in_plain {
                     a.button.button-secondary href=(sign_in_then(&ui.here)) { (ui.t(Text::NavSignIn)) }
                 }
             }
@@ -624,8 +645,117 @@ fn colour_menu(ui: &Ui) -> Markup {
     }
 }
 
+/// How many alerts the bell's drop-down shows.
+pub const BELL_ROWS: usize = 8;
+
+/// The site's logo and name, linking Home: in the top bar, and at the top of
+/// the open menu on wide screens (G2). CSS shows one of the two.
+fn brand_link(ui: &Ui) -> Markup {
+    html! {
+        a.brand href=(HOME) {
+            @if let Some(version) = ui.logo_version {
+                // A wide logo replaces the icon and the name.
+                img.site-logo src=(format!("{}?v={}", LOGO_PATH, version)) alt=(ui.site_name);
+            } @else {
+                (brand_picture(ui))
+                // Bottleship's own name is its logo, in the brand's letters
+                // (BRAND.md); an owner's own name keeps the theme's.
+                span.site-name.wordmark[&*ui.site_name == crate::auth::DEFAULT_SITE_NAME] { (ui.site_name) }
+                @if !ui.tagline.is_empty() {
+                    span.tagline { (ui.tagline) }
+                }
+            }
+        }
+    }
+}
+
+/// The button that folds the menu to icons and opens it again, in the menu's
+/// top corner beside the logo (G2). On a board the menu is always folded
+/// when the page opens; there shell.js opens and folds it without saving.
+fn fold_form(ui: &Ui) -> Markup {
+    let folded = ui.shell.folded || is_here(ui, crate::web::pages::common::DASHBOARD);
+    html! {
+        form.fold-form method="post" action=(ACCOUNT_VIEW) novalidate {
+            input type="hidden" name="fold" value=(if ui.shell.folded { "0" } else { "1" });
+            input type="hidden" name="back" value=(&*ui.here);
+            button.icon-button type="submit"
+                aria-label=(ui.t(if folded { Text::ShellUnfoldMenu } else { Text::ShellFoldMenu }))
+                data-other-label=(ui.t(if folded { Text::ShellFoldMenu } else { Text::ShellUnfoldMenu })) {
+                (icon("panel-left"))
+            }
+        }
+    }
+}
+
+/// The bell by the account button (A1): the count of unread alerts, and a
+/// drop-down of the newest ones, the same title grouped into one line. It
+/// is only a look: opening it marks nothing read; the Alerts page does.
+fn bell(ui: &Ui) -> Markup {
+    let shell = &ui.shell;
+    let unread = shell.notifications_unread;
+    // Grouped by title, newest first, keeping the order they came in.
+    let mut groups: Vec<(&crate::notifications::Notification, usize)> = Vec::new();
+    for row in shell.bell.iter() {
+        match groups
+            .iter_mut()
+            .find(|(first, _)| first.title == row.title)
+        {
+            Some((_, times)) => *times += 1,
+            None => groups.push((row, 1)),
+        }
+    }
+    html! {
+        details.bell-menu {
+            summary.icon-button aria-label=(if unread > 0 { ui.t(Text::BellUnread { count: unread }) } else { ui.t(Text::BellLabel) }) {
+                (icon("bell"))
+                @if unread > 0 {
+                    span.bell-count aria-hidden="true" { (unread) }
+                    span.visually-hidden { ", " (ui.t(Text::NotificationsUnread { count: unread })) }
+                }
+            }
+            div.bell-panel {
+                div.bell-head {
+                    strong { (ui.t(Text::BellLabel)) }
+                    @if unread > 0 {
+                        form method="post" action=(NOTIFICATIONS_READ_ALL) {
+                            input type="hidden" name="back" value=(&*ui.here);
+                            button.bell-read type="submit" { (ui.t(Text::BellMarkAllRead)) }
+                        }
+                    }
+                }
+                @if groups.is_empty() {
+                    p.bell-none { (ui.t(Text::BellNone)) }
+                } @else {
+                    ul.bell-list {
+                        @for (row, times) in &groups {
+                            @let when = crate::web::clock::Moment::in_zone(row.created_at, &ui.time_zone);
+                            // Open: the page the alert is about, when it is
+                            // one on this server; else the Alerts page.
+                            @let open = crate::web::pages::common::next_page(&row.link).unwrap_or_else(|| NOTIFICATIONS.to_string());
+                            li class=[row.unread.then_some("bell-new")] {
+                                a href=(open) {
+                                    span.bell-title {
+                                        (row.title)
+                                        @if *times > 1 { " " span.bell-times { (ui.t(Text::BellTimes { count: *times })) } }
+                                    }
+                                    time.bell-when datetime=(when.machine) { (when.shown) }
+                                    span.bell-body { (row.body) }
+                                }
+                            }
+                        }
+                    }
+                }
+                p.bell-foot {
+                    small { (ui.t(Text::BellReadNote)) }
+                    a.button.button-secondary href=(NOTIFICATIONS) { (ui.t(Text::BellSeeAll)) }
+                }
+            }
+        }
+    }
+}
+
 /// The picture beside the name: the admin's icon, or Bottleship's own mark
-/// (wider than it is tall).
+/// (the mark from the website, 1162 by 668).
 fn brand_picture(ui: &Ui) -> Markup {
     html! {
         @match ui.icon_version {
@@ -633,7 +763,7 @@ fn brand_picture(ui: &Ui) -> Markup {
                 img.brand-icon src=(format!("{FAVICON_PATH}?v={version}")) alt="" width="28" height="28";
             }
             None => {
-                img.brand-icon.brand-mark src=(BRAND_ICON_PATH) alt="" width="44" height="22";
+                img.brand-icon.brand-mark src=(BRAND_ICON_PATH) alt="" width="49" height="28";
             }
         }
     }
@@ -655,14 +785,32 @@ fn side_link(
     external: bool,
     cut: bool,
 ) -> Markup {
-    html! {
-        li {
-            a href=(href) title=(label) aria-current=[here.then_some("page")]
-                rel=[external.then_some(NEW_TAB_REL)] {
-                (picture)
-                span.label { (side_words(label, cut)) }
-            }
+    side_link_in(href, label, picture, here, external, cut, false)
+}
+
+/// [`side_link`], optionally for the phone drawer only (`drawer_only`): the
+/// item is also in the top bar's strip, and CSS shows only one copy.
+fn side_link_in(
+    href: &str,
+    label: &str,
+    picture: Markup,
+    here: bool,
+    external: bool,
+    cut: bool,
+    drawer_only: bool,
+) -> Markup {
+    let link = html! {
+        a href=(href) title=(label) aria-current=[here.then_some("page")]
+            rel=[external.then_some(NEW_TAB_REL)] {
+            (picture)
+            span.label { (side_words(label, cut)) }
         }
+    };
+    // A plain `li`: a class toggle left off would still print `class=""`.
+    if drawer_only {
+        html! { li.drawer-only { (link) } }
+    } else {
+        html! { li { (link) } }
     }
 }
 
@@ -696,24 +844,7 @@ fn side_words(words: &str, cut: bool) -> Markup {
     }
 }
 
-/// A menu item whose page waits for a machine's Ghostship: drawn like any
-/// other item (no dimming or slanted words since 2026-12-03, because Ghostship
-/// is optional), with the reason in its tooltip and read out after its name.
-fn waiting_link(ui: &Ui, entry: &MenuEntry) -> Markup {
-    let label = ui.t(menu_label(entry.item));
-    let why = ui.t(Text::NavNeedsGhostship);
-    html! {
-        li {
-            a.side-waits href=(entry.href) title=([label.as_ref(), ", ", why.as_ref()].concat())
-                aria-current=[menu_item_here(ui, entry).then_some("page")] {
-                (icon(menu_icon(entry.item)))
-                span.label { (side_words(&label, cuts_menu(ui))) span.visually-hidden { (", ") (why) } }
-            }
-        }
-    }
-}
-
-/// The sidebar: the person's own menu (Home, Dashboards, Status…), a
+/// The sidebar: the person's own menu (Dashboards, Status…), a
 /// divider, the apps, sites and pages, then Settings at the bottom for
 /// admins.
 pub fn sidebar(ui: &Ui) -> Markup {
@@ -730,17 +861,23 @@ pub fn sidebar(ui: &Ui) -> Markup {
     let on_settings =
         shell.who == Who::Admin && is_in(ui, ADMIN_HOME) && !on_menu_item && !own_admin_page(ui);
     let cut = cuts_menu(ui);
+    let strip = strip_items(ui);
     html! {
         nav #sidebar.sidebar aria-label=(ui.t(Text::NavLabel)) {
             a.icon-button.drawer-close href="#main" aria-label=(ui.t(Text::ShellCloseMenu)) {
                 (icon("x"))
             }
+            // G2: the logo at the menu's top, the fold button in its corner.
+            div.side-head {
+                (brand_link(ui))
+                (fold_form(ui))
+            }
             // The person's own menu (#324): the same items in every theme.
             @if shell.menu.iter().any(|entry| entry.shown) {
                 ul.side-main {
                     @for entry in shell.menu.iter().filter(|entry| entry.shown) {
-                        @if entry.waits_for_ghostship {
-                            (waiting_link(ui, entry))
+                        @if entry.item == MenuItem::Status && shell.monitors_down > 0 {
+                            (status_link(ui, entry, cut))
                         } @else {
                             (side_link(entry.href, &ui.t(menu_label(entry.item)), icon(menu_icon(entry.item)), menu_item_here(ui, entry), false, cut))
                         }
@@ -748,28 +885,31 @@ pub fn sidebar(ui: &Ui) -> Markup {
                 }
             }
             @if !shell.items.is_empty() {
+                // With the strip on, its items are drawn here too, for the
+                // phone drawer only (`.drawer-only`: hidden from wide
+                // screens, as the strip is from phones). With nothing else
+                // here, the heading and the list are drawer-only as well.
+                @let in_strip = |entry: &Entry| strip.is_some() && is_strip_kind(entry.kind);
+                @let only_drawer = shell.items.iter().all(&in_strip);
+                // Same order as the strip: what stays in the menu first, then
+                // pages, then subdomains.
+                @let drawn: Vec<&Entry> = match &strip {
+                    Some(strip) => shell.items.iter().filter(|entry| !is_strip_kind(entry.kind)).chain(strip.iter().copied()).collect(),
+                    None => shell.items.iter().collect(),
+                };
                 @if is_default(ui) {
-                    p.side-group #side-services { (ui.t(Text::NavServices)) }
+                    p.side-group.drawer-only[only_drawer] #side-services { (ui.t(Text::NavServices)) }
                 }
-                ul.side-items aria-labelledby=[is_default(ui).then_some("side-services")] {
-                    @for entry in shell.items.iter() {
-                        (side_link(&entry.href, &entry.label, named_icon(ui, entry.kind, &entry.label, &entry.icon), is_here(ui, &entry.href), entry.external, cut))
+                ul.side-items.drawer-only[only_drawer] aria-labelledby=[is_default(ui).then_some("side-services")] {
+                    @for entry in drawn.iter().copied() {
+                        (side_link_in(&entry.href, &entry.label, named_icon(ui, entry.kind, &entry.label, &entry.icon), is_here(ui, &entry.href), entry.external, cut, in_strip(entry)))
                     }
                 }
             }
             // Choosing what the menu holds is a setting, not a menu item
             // (2026-11-26): admins find it in Settings, members on Account.
+            // Alerts moved to the bell by the account button (A1).
             ul.side-bottom {
-                li {
-                    a href=(NOTIFICATIONS) title=(ui.t(Text::NotificationsLink)) aria-current=[is_in(ui, NOTIFICATIONS).then_some("page")] {
-                        (icon("bell"))
-                        span.label { (side_words(&ui.t(Text::NotificationsLink), cut)) }
-                        @if shell.notifications_unread > 0 {
-                            span.count aria-hidden="true" { (shell.notifications_unread) }
-                            span.visually-hidden { ", " (ui.t(Text::NotificationsUnread { count: shell.notifications_unread })) }
-                        }
-                    }
-                }
                 @if shell.who == Who::Admin {
                     (side_link(ADMIN_HOME, &ui.t(Text::NavSettings), icon("settings"), on_settings, false, cut))
                 }
@@ -779,11 +919,139 @@ pub fn sidebar(ui: &Ui) -> Markup {
     }
 }
 
-/// Whether a menu item's page is the one shown. Home is also `/home`, and
-/// Dashboards covers each dashboard.
+/// Status while checks are down: its icon turns red and the number of
+/// checks down sits beside it, so it does the old alert count's job.
+fn status_link(ui: &Ui, entry: &MenuEntry, cut: bool) -> Markup {
+    let label = ui.t(menu_label(entry.item));
+    let down = ui.shell.monitors_down;
+    html! {
+        li {
+            a.status-down href=(entry.href) title=(label) aria-current=[menu_item_here(ui, entry).then_some("page")] {
+                (icon(menu_icon(entry.item)))
+                span.label { (side_words(&label, cut)) }
+                span.count.count-problem aria-hidden="true" { (down) }
+                span.visually-hidden { ", " (ui.t(Text::NavStatusDown { count: down })) }
+            }
+        }
+    }
+}
+
+/// How many pages and subdomains the top bar's strip shows as tabs; the rest
+/// are under More. Decided on the server so it needs no script and can be
+/// tested (the mockup overflowed at 8 at 1280 px).
+pub const TOP_TABS: usize = 6;
+
+/// Pages, then subdomains (sites, apps and links): what the strip holds.
+/// Dashboards stay in the left menu, under Dashboards.
+fn is_strip_kind(kind: Kind) -> bool {
+    !matches!(kind, Kind::Dashboard)
+}
+
+fn is_page(kind: Kind) -> bool {
+    matches!(kind, Kind::Page)
+}
+
+/// What the strip holds for this person: `None` when it is off, in another
+/// theme, or they have nothing to put in it.
+fn strip_items(ui: &Ui) -> Option<Vec<&Entry>> {
+    let shell = &ui.shell;
+    if !shell.signed_in() || !shell.top_tabs || !is_default(ui) {
+        return None;
+    }
+    let mut items: Vec<&Entry> = shell
+        .items
+        .iter()
+        .filter(|entry| is_strip_kind(entry.kind))
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    // Pages first, then subdomains, each in the order the sidebar gives.
+    items.sort_by_key(|entry| !is_page(entry.kind));
+    Some(items)
+}
+
+/// Whether the page draws the strip (the body gets `has-top-tabs`).
+pub fn has_top_tabs(ui: &Ui) -> bool {
+    strip_items(ui).is_some()
+}
+
+/// Splits the strip's items into the tabs and what goes under More. The
+/// current item is always a tab: past the cap, it takes the last slot and the
+/// item it displaces leads More.
+fn split_tabs<'a>(items: &[&'a Entry], current: Option<usize>) -> (Vec<&'a Entry>, Vec<&'a Entry>) {
+    if items.len() <= TOP_TABS {
+        return (items.to_vec(), Vec::new());
+    }
+    let mut tabs: Vec<&Entry> = items[..TOP_TABS].to_vec();
+    let mut more: Vec<&Entry> = items[TOP_TABS..].to_vec();
+    if let Some(at) = current.filter(|at| *at >= TOP_TABS) {
+        let displaced = tabs.pop();
+        tabs.push(items[at]);
+        more.retain(|entry| !std::ptr::eq(*entry, items[at]));
+        if let Some(displaced) = displaced {
+            more.insert(0, displaced);
+        }
+    }
+    (tabs, more)
+}
+
+/// The strip of pages and subdomains under the top bar (Default theme, wide
+/// screens). Works with no script: More is a `<details>`.
+pub fn top_tabs(ui: &Ui) -> Markup {
+    let Some(items) = strip_items(ui) else {
+        return html! {};
+    };
+    let current = items.iter().position(|entry| is_here(ui, &entry.href));
+    let (tabs, more) = split_tabs(&items, current);
+    let tab = |entry: &Entry| {
+        let here = is_here(ui, &entry.href);
+        html! {
+            li {
+                a.top-tab href=(entry.href) title=(entry.label) aria-current=[here.then_some("page")]
+                    rel=[entry.external.then_some(NEW_TAB_REL)] {
+                    (named_icon(ui, entry.kind, &entry.label, &entry.icon))
+                    span.label { (entry.label) }
+                }
+            }
+        }
+    };
+    let group = |heading: Text, of_pages: bool| {
+        let list: Vec<&&Entry> = more
+            .iter()
+            .filter(|entry| is_page(entry.kind) == of_pages)
+            .collect();
+        html! {
+            @if !list.is_empty() {
+                p.more-group { (ui.t(heading)) }
+                ul { @for entry in list { (tab(entry)) } }
+            }
+        }
+    };
+    html! {
+        nav.top-tabs aria-label=(ui.t(Text::NavTopLabel)) {
+            ul.tab-row {
+                @for entry in tabs.iter() { (tab(entry)) }
+                @if !more.is_empty() {
+                    li.tab-more {
+                        details.more {
+                            summary.top-tab { (icon("ellipsis")) span.label { (ui.t(Text::NavTopMore)) } }
+                            div.more-panel {
+                                (group(Text::NavTopPages, true))
+                                (group(Text::NavTopSubdomains, false))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a menu item's page is the one shown. Dashboards covers each
+/// dashboard.
 fn menu_item_here(ui: &Ui, entry: &MenuEntry) -> bool {
     match entry.item {
-        MenuItem::Home => is_here(ui, HOME) || is_here(ui, crate::web::pages::common::HOME_BUILTIN),
         MenuItem::Dashboards => ["/dashboards", DASHBOARD]
             .iter()
             .any(|path| is_here(ui, path)),
@@ -828,10 +1096,28 @@ const ALSO_UNDER: &[(&str, &str)] = &[
         crate::web::pages::common::ADMIN_PAGES,
         crate::web::pages::common::ADMIN_PAGE,
     ),
-    // Groups are part of Accounts.
+    // The other tabs of Apps.
+    (
+        crate::web::pages::common::ADMIN_CONNECTIONS,
+        crate::web::pages::common::ADMIN_BOARD_APPS,
+    ),
+    (
+        crate::web::pages::common::ADMIN_CONNECTIONS,
+        crate::web::pages::common::ADMIN_INTEGRATIONS,
+    ),
+    // Groups and invites are tabs of Users.
+    (
+        crate::web::pages::common::ADMIN_USERS,
+        crate::web::pages::common::ADMIN_INVITES,
+    ),
     (
         crate::web::pages::common::ADMIN_USERS,
         crate::web::pages::common::ADMIN_GROUPS,
+    ),
+    // Branding is a tab of Appearance.
+    (
+        crate::web::pages::common::ADMIN_LOOK,
+        crate::web::pages::common::ADMIN_BRANDING,
     ),
 ];
 
@@ -1019,7 +1305,7 @@ pub fn settings_menu(ui: &Ui) -> Markup {
             @for (group, links) in ADMIN_NAV {
                 p.settings-group { (ui.t(*group)) }
                 ul {
-                    @for (path, text, picture) in links.iter().filter(|(path, ..)| shown(&shell.features, path)) {
+                    @for (path, text, picture) in links.iter().filter(|(path, ..)| shown(&shell.features, &shell.ghostship, path)) {
                         li {
                             a href=(path) aria-current=[settings_current(ui, path).then_some("page")] {
                                 (icon(picture))
@@ -1035,17 +1321,18 @@ pub fn settings_menu(ui: &Ui) -> Markup {
     }
 }
 
-/// A settings link's words. The Tokens link says "Tolkiens" until it's
-/// pointed at or reached with Tab, when it says "Tokens". Its accessible
-/// name is "Tolkiens, Tokens": it holds the word on screen either way, so
-/// someone using voice control can say what they see (WCAG 2.5.3; #201,
-/// decided by Claude 2026-11-23, keeping X's joke).
+/// A settings link's words: its plain name. The tokens link reads "Access
+/// tokens" and shows "Access Tolkiens" while it's pointed at or reached with
+/// Tab. That is a joke and is spelled that way on purpose (2026-12-14):
+/// don't correct it or take it out. Screen readers always hear the plain
+/// name, and both words hold the same space, so nothing moves.
 pub fn link_words(ui: &Ui, text: Text) -> Markup {
     html! {
         @if text == Text::AdminTokensLink {
-            span.swap-joke { (ui.t(text)) }
-            span.swap-sep { ", " }
-            span.swap-real { (ui.t(Text::AdminTokensLinkReal)) }
+            span.swap {
+                span.swap-real { (ui.t(text)) }
+                span.swap-joke aria-hidden="true" { (ui.t(Text::AdminTokensLinkJoke)) }
+            }
         } @else {
             (ui.t(text))
         }
@@ -1056,7 +1343,12 @@ pub fn link_words(ui: &Ui, text: Text) -> Markup {
 /// are none. The number is for the eye; screen readers hear "3 unread".
 pub fn unread_badge(ui: &Ui, path: &str) -> Markup {
     let count = ui.shell.unread;
+    let mine = ui.shell.reports_mine;
     html! {
+        @if path == crate::web::pages::common::ADMIN_REPORTS && mine > 0 {
+            span.count aria-hidden="true" { (mine) }
+            span.visually-hidden { ", " (ui.t(Text::ReportsMineCount { count: mine })) }
+        }
         @if path == crate::web::pages::common::ADMIN_MESSAGES && count > 0 {
             span.count aria-hidden="true" { (count) }
             span.visually-hidden { ", " (ui.t(Text::InboxUnread { count })) }
@@ -1109,7 +1401,7 @@ mod tests {
             who,
             dashboards: false,
             features: crate::features::Features::default(),
-            machines: true,
+            ghostship: GhostshipReach::ALL,
         }
     }
 
@@ -1128,34 +1420,111 @@ mod tests {
         assert_eq!(side_words("Status", false).into_string(), "Status");
     }
 
-    #[test]
-    fn with_no_machine_only_ghostships_pages_wait() {
-        // 2026-11-28: what needs Ghostship is greyed until a machine is
-        // added; everything else in the menu is drawn as usual.
-        let none = MenuContext {
-            machines: false,
-            ..context(Who::Admin)
+    fn reach(paired: bool, allowed: &[&str]) -> GhostshipReach {
+        let machine = crate::machines::Machine {
+            id: "machine-0001".into(),
+            name: "box".into(),
+            paired,
+            hostname: String::new(),
+            version: String::new(),
+            os: String::new(),
+            arch: String::new(),
+            allowed: allowed.iter().map(|word| (*word).to_string()).collect(),
+            made_at: 0,
+            paired_at: None,
+            last_seen: None,
+            containers: Vec::new(),
+            containers_at: None,
+            containers_problem: None,
+            unlocked_until: None,
+            watcher: false,
+            reach: String::new(),
+            features: Vec::new(),
         };
-        let all = crate::sidebar::personal::arrange(&[], true);
-        let entries = menu_entries(&all, &none);
-        assert!(!entries.is_empty());
-        for entry in &entries {
-            assert_eq!(
-                entry.waits_for_ghostship,
-                needs_ghostship(entry.item),
-                "{:?}",
-                entry.item
-            );
+        GhostshipReach::from_machines(&[machine])
+    }
+
+    fn admin_with(ghostship: GhostshipReach) -> MenuContext {
+        MenuContext {
+            ghostship,
+            features: crate::features::Features::ALL,
+            ..context(Who::Admin)
         }
-        assert!(entries.iter().any(|entry| entry.waits_for_ghostship));
-        let paired = menu_entries(&all, &context(Who::Admin));
-        assert!(paired.iter().all(|entry| !entry.waits_for_ghostship));
     }
 
     #[test]
-    fn a_member_is_led_only_to_home_and_shared_dashboards() {
-        // Whatever is on, a member's menu leads only to Home and (once a
-        // board is shared) Dashboards (2026-11-28).
+    fn machines_item_waits_for_a_paired_machine() {
+        // 2026-12-12: nothing greyed, nothing shown until a machine pairs.
+        let none = admin_with(GhostshipReach::default());
+        assert_eq!(menu_target(MenuItem::Machines, &none), None);
+        // Added but never paired counts for nothing.
+        let added = admin_with(reach(false, &["containers"]));
+        assert_eq!(menu_target(MenuItem::Machines, &added), None);
+        let paired = admin_with(reach(true, &["stats"]));
+        assert_eq!(menu_target(MenuItem::Machines, &paired), Some(MACHINES));
+        // Everything else is drawn as before.
+        for item in [MenuItem::Dashboards, MenuItem::Status, MenuItem::Network] {
+            assert!(menu_target(item, &none).is_some(), "{item:?}");
+        }
+    }
+
+    #[test]
+    fn security_item_needs_switch_and_suricata() {
+        let suricata = reach(true, &["suricata"]);
+        assert_eq!(
+            menu_target(MenuItem::Security, &admin_with(suricata)),
+            Some(ADMIN_SECURITY)
+        );
+        assert_eq!(
+            menu_target(MenuItem::Security, &admin_with(reach(true, &["stats"]))),
+            None
+        );
+        let off = MenuContext {
+            features: crate::features::Features::default(),
+            ..admin_with(suricata)
+        };
+        assert_eq!(menu_target(MenuItem::Security, &off), None);
+    }
+
+    #[test]
+    fn settings_machines_link_always_shown() {
+        let features = crate::features::Features::ALL;
+        assert!(shown(
+            &features,
+            &GhostshipReach::default(),
+            crate::web::pages::common::ADMIN_MACHINES
+        ));
+        assert!(shown(
+            &features,
+            &reach(false, &[]),
+            crate::web::pages::common::ADMIN_MACHINES
+        ));
+    }
+
+    #[test]
+    fn settings_containers_link_needs_containers() {
+        let features = crate::features::Features::ALL;
+        assert!(!shown(
+            &features,
+            &GhostshipReach::default(),
+            crate::web::pages::common::ADMIN_CONTAINERS
+        ));
+        assert!(!shown(
+            &features,
+            &reach(true, &["stats"]),
+            crate::web::pages::common::ADMIN_CONTAINERS
+        ));
+        assert!(shown(
+            &features,
+            &reach(true, &["containers"]),
+            crate::web::pages::common::ADMIN_CONTAINERS
+        ));
+    }
+
+    #[test]
+    fn a_member_is_led_only_to_shared_dashboards() {
+        // Whatever is on, a member's menu leads only to Dashboards,
+        // once a board is shared (2026-11-28).
         let everything = MenuContext {
             dashboards: true,
             features: crate::features::Features::ALL,
@@ -1164,7 +1533,6 @@ mod tests {
         for item in MenuItem::ALL {
             let target = menu_target(item, &everything);
             match item {
-                MenuItem::Home => assert_eq!(target, Some(HOME)),
                 MenuItem::Dashboards => assert_eq!(target, Some(DASHBOARDS)),
                 _ => assert_eq!(target, None, "{item:?}"),
             }
@@ -1196,7 +1564,6 @@ mod tests {
         assert_eq!(menu_target(MenuItem::Network, &at), Some(ADMIN_NETWORK_MAP));
         assert_eq!(menu_target(MenuItem::Machines, &at), Some(MACHINES));
         assert_eq!(menu_target(MenuItem::Dashboards, &at), Some(DASHBOARDS));
-        assert_eq!(menu_target(MenuItem::Containers, &at), Some(CONTAINERS));
         // Security leads nowhere while its feature is off.
         assert_eq!(menu_target(MenuItem::Security, &at), None);
         let on = MenuContext {
@@ -1213,9 +1580,13 @@ mod tests {
     fn items_that_lead_nowhere_are_left_out_hidden_ones_kept() {
         let mut menu = crate::sidebar::personal::arrange(&[], false);
         menu[0].shown = false;
-        let entries = menu_entries(&menu, &context(Who::Member));
+        let shared = MenuContext {
+            dashboards: true,
+            ..context(Who::Member)
+        };
+        let entries = menu_entries(&menu, &shared);
         let items: Vec<MenuItem> = entries.iter().map(|entry| entry.item).collect();
-        assert_eq!(items, [MenuItem::Home]);
+        assert_eq!(items, [MenuItem::Dashboards]);
         assert!(!entries[0].shown);
     }
 

@@ -39,7 +39,21 @@ will look broken:
    a sign-in form yourself. Pictures at `/home-backdrops/1` to `/home-backdrops/6` are artwork from
    the owner's media libraries, if the owner chose some; they may be missing, so set a background
    colour too.
-9. **Write the page in the language the owner writes to you in.**
+9. **Showing live data from a table.** If the owner keeps a table in Bottleship (events, opening
+   hours, donations), put it on the page with one tag; Bottleship fills it in when the page is
+   shown, in the site's look, so the page never needs editing when the data changes:
+   `<bottleship-block table="events" view="calendar"></bottleship-block>`.
+   - `table` is the table's address name (lowercase, like `events`). `view` is `list` (the default),
+     `cards`, `calendar` or `chart`. Other attributes are ignored.
+   - Calendar: `from="start"` names the date field to place rows by (the first date field if left out).
+   - Chart: `chart` is `bar` (the default), `line` or `total` (one big number). `label` is the field
+     to group by, and `value` is the number or money field to add up (rows are counted if left out).
+   - Only tables that the owner opened to everyone are shown. For any other table, or one that
+     doesn't exist, the tag is an empty element: don't rely on it showing.
+   - Use the tag as it is, up to 20 per page. Style *around* it with the theme variables (spacing,
+     headings, a width); don't restyle its insides or try to read its contents with script.
+   - Don't copy the data into the page, and don't fetch `/data/…` yourself: the tag is the way.
+10. **Write the page in the language the owner writes to you in.**
 
 When it is ready, upload the HTML file, or the folder as a zip, in Bottleship's page editor. Files
 named `AGENTS.md` with these rules are left out of the upload.

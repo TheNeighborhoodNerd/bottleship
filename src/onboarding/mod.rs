@@ -57,14 +57,25 @@ const RESERVED_NAMES: [&str; 13] = [
 /// A member's name in an app: their Bottleship username in lower case,
 /// only `a-z 0-9 . _ -`, 1 to 32 long, not starting with `.` or `-`, no
 /// `..`, and not reserved. `None` when it doesn't fit: the app isn't
-/// made for them, and the admin is told why (step 45d).
-pub fn app_name(username: &str, reserved: &[String]) -> Option<String> {
-    let name = username.to_lowercase();
+/// made for them, and the admin is told why (step 45d). Single spaces
+/// between words are kept only for apps whose file says `spaces_in_login`
+/// (Jellyfin); other apps get the space-free form, "john_smith".
+pub fn app_name(username: &str, reserved: &[String], spaces_ok: bool) -> Option<String> {
+    let name = if spaces_ok {
+        username.to_lowercase()
+    } else {
+        crate::auth::login_form(username).to_lowercase()
+    };
     let shape = (1..=32).contains(&name.len())
         && name.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'.' | b'_' | b'-')
+                || (spaces_ok && b == b' ')
         })
-        && !name.starts_with(['.', '-'])
+        && !name.starts_with(['.', '-', ' '])
+        && !name.ends_with(' ')
+        && !name.contains("  ")
         && !name.ends_with('.')
         && !name.contains("..");
     let taken = RESERVED_NAMES.contains(&name.as_str())
@@ -105,6 +116,8 @@ pub fn account_maker(db: &Connection, kind: &str) -> rusqlite::Result<Option<Int
         }
         let may = match &item.source {
             Source::BuiltIn => true,
+            // A form-made file has no way to make accounts.
+            Source::Custom => false,
             Source::Plugin(plugin) => allowed(
                 db,
                 &Holder::Plugin(plugin.clone()),
@@ -234,7 +247,8 @@ pub async fn make_account(
     let reserved = accounts
         .map(|accounts| accounts.reserved.as_slice())
         .unwrap_or(&[]);
-    let Some(name) = app_name(username, reserved) else {
+    let spaces_ok = accounts.is_some_and(|accounts| accounts.spaces_in_login);
+    let Some(name) = app_name(username, reserved, spaces_ok) else {
         return Ok(Err(crate::widgets::Problem::NameUnfit.to_stored()));
     };
     let confirmed = email
@@ -243,7 +257,15 @@ pub async fn make_account(
     if accounts.is_some_and(|accounts| accounts.confirmed_email_only) && confirmed.is_none() {
         return Ok(Err(crate::widgets::Problem::EmailNeeded.to_stored()));
     }
-    let email = confirmed.unwrap_or_else(|| [name.as_str(), "@", MADE_UP_EMAIL_DOMAIN].concat());
+    // A made-up address never has a space: "john_smith@members.invalid".
+    let email = confirmed.unwrap_or_else(|| {
+        [
+            crate::auth::login_form(&name).as_str(),
+            "@",
+            MADE_UP_EMAIL_DOMAIN,
+        ]
+        .concat()
+    });
     // `{domain}` only when the connection has one: a file that uses it with
     // none set is refused rather than making `name@`.
     let uses_domain = accounts.is_some_and(|accounts| {
@@ -495,12 +517,23 @@ pub async fn remove_account(
                 .await
                 .map_err(AuthError::Db)?
             };
+            // The name as the app was given it (see `app_name`).
+            let spaces_ok = reach
+                .integration
+                .accounts
+                .as_ref()
+                .is_some_and(|accounts| accounts.spaces_in_login);
+            let name_there = if spaces_ok {
+                made.username.to_lowercase()
+            } else {
+                crate::auth::login_form(&made.username).to_lowercase()
+            };
             crate::integrations::remove_account(
                 &reach.integration,
                 &reach.target,
                 &reach.key,
                 &app_id,
-                &made.username.to_lowercase(),
+                &name_there,
             )
             .await
             .map_err(|problem| problem.to_stored())
@@ -815,9 +848,9 @@ mod tests {
 
     #[test]
     fn names_in_apps_are_lower_case_plain_and_never_reserved() {
-        assert_eq!(app_name("Robin", &[]).as_deref(), Some("robin"));
+        assert_eq!(app_name("Robin", &[], false).as_deref(), Some("robin"));
         assert_eq!(
-            app_name("robin.smith-2_x", &[]).as_deref(),
+            app_name("robin.smith-2_x", &[], false).as_deref(),
             Some("robin.smith-2_x")
         );
         for bad in [
@@ -826,7 +859,6 @@ mod tests {
             "Admin",
             "ROOT",
             "postmaster",
-            "robin smith",
             "robin@home",
             "a/b",
             ".robin",
@@ -838,10 +870,20 @@ mod tests {
             "robin:x",
             "robin%2F",
         ] {
-            assert_eq!(app_name(bad, &[]), None, "{bad}");
+            assert_eq!(app_name(bad, &[], false), None, "{bad}");
         }
-        assert_eq!(app_name(&"x".repeat(33), &[]), None);
-        assert_eq!(app_name("guest", &["Guest".to_string()]), None);
+        assert_eq!(app_name(&"x".repeat(33), &[], false), None);
+        assert_eq!(app_name("guest", &["Guest".to_string()], false), None);
+        // Spaces (Jellyfin names, 2026-12-13): kept only where the app takes
+        // them, otherwise the space-free form.
+        assert_eq!(
+            app_name("John Smith", &[], true).as_deref(),
+            Some("john smith")
+        );
+        assert_eq!(
+            app_name("John Smith", &[], false).as_deref(),
+            Some("john_smith")
+        );
     }
 
     #[test]

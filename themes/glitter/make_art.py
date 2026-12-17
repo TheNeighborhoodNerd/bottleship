@@ -2,7 +2,7 @@
 
 The shapes come from the approved mockup's script
 (an unpublished planning note:
-`disco`, `butterfly`, `flare`, `glitter_noise`). Colours that should follow the
+`disco`, `butterfly`, `flare`). Colours that should follow the
 colour sets are left out: the sparkles and glitter are masks that scene.css
 fills with the set's colours, and the mirror ball's facets are white and plum
 at low opacity over the set's ball colour. No motion lives in these files.
@@ -125,12 +125,40 @@ def specks():
     write("specks", f'<g fill="#000">{"".join(out)}</g>', f"0 0 {w} {h}")
 
 
-def noise():
-    body = ('<filter id="g"><feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="1" seed="7" stitchTiles="stitch"/>'
-            '<feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 9 -5.6"/></filter>'
-            '<rect width="100%" height="100%" filter="url(#g)" fill="#fff"/>')
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160">{body}</svg>\n'
-    path = os.path.join(OUT, f"glitter-{N}-noise.svg")
+# ------------------------------------------------------- the top bar's sparkles
+BAR_W, BAR_H = 640, 56
+TINTS = ["#ffffff", "#ffffff", "#ffd9f2", "#d6f7ff", "#fff3b8"]
+
+
+def bar(name, seed, stars, dots):
+    """One tile of sparkles for the top bar: four-pointed stars, each in its own
+    soft glow, over a little fine dust. The stars keep to the bar's upper and
+    lower edges, clear of the words along its middle, and nothing crosses a
+    tile's ends. Never use a noise filter here: it looks like TV static."""
+    rng = random.Random(seed)
+    defs = "".join(
+        f'<radialGradient id="g{i}"><stop offset="0" stop-color="{c}" stop-opacity=".75"/>'
+        f'<stop offset=".35" stop-color="{c}" stop-opacity=".22"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>'
+        for i, c in enumerate(TINTS))
+    out = []
+    for _ in range(dots):
+        x, y = rng.uniform(4, BAR_W - 4), rng.uniform(3, BAR_H - 3)
+        middle = abs(y - BAR_H / 2) < 13
+        r = rng.uniform(.5, .8) if middle else rng.uniform(.6, 1.3)
+        o = rng.uniform(.2, .4) if middle else rng.uniform(.4, .85)
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{rng.choice(TINTS)}" fill-opacity="{o:.2f}"/>')
+    for n in range(stars):
+        # Spread along the bar, with a wobble so the spacing isn't even.
+        x = (n + .5 + rng.uniform(-.32, .32)) * BAR_W / stars
+        x = min(max(x, 16), BAR_W - 16)
+        s = rng.choice([4.5, 5.5, 7, 9])
+        y = rng.uniform(s + 1, 13) if rng.random() < .5 else rng.uniform(BAR_H - 13, BAR_H - s - 1)
+        i = rng.randrange(len(TINTS))
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{s * 1.15:.1f}" fill="url(#g{i})"/>'
+                   f'<path d="{star(x, y, s, .09)}" fill="#fff"/>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{BAR_W}" height="{BAR_H}" viewBox="0 0 {BAR_W} {BAR_H}">'
+           f'<defs>{defs}</defs>{"".join(out)}</svg>\n')
+    path = os.path.join(OUT, f"glitter-4-bar-{name}.svg")
     with open(path, "w") as f:
         f.write(svg)
     print(path, len(svg.encode()))
@@ -143,4 +171,5 @@ if __name__ == "__main__":
     # butterfly_body() are no longer written.
     sparkle()
     specks()
-    noise()
+    bar("a", 11, 11, 46)
+    bar("b", 29, 9, 22)

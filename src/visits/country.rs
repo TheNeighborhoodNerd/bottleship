@@ -61,6 +61,14 @@ impl Countries {
     }
 }
 
+/// The country's name and code together (`Netherlands (NL)`), or the code.
+pub fn label(code: &str) -> String {
+    match name(code) {
+        Some(name) => format!("{name} ({code})"),
+        None => code.to_string(),
+    }
+}
+
 /// A country's English name from its two-letter code (ISO 3166-1, from
 /// Debian's iso-codes list), for the Visitors page.
 pub fn name(code: &str) -> Option<&'static str> {

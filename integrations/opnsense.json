@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "key": "opnsense",
+  "name": "OPNsense",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/api/diagnostics/system/system_information",
+      "lines": [
+        {
+          "require": [
+            "{versions.0}"
+          ],
+          "main": [
+            "version"
+          ],
+          "detail": [
+            "version_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/diagnostics/system/system_resources",
+      "lines": [
+        {
+          "require": [
+            "{memory.used}"
+          ],
+          "main": [
+            "memory"
+          ],
+          "detail": [
+            "memory_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "version": "{versions.0}",
+    "version_label": "{name}",
+    "memory": "{memory.used|size}",
+    "memory_label": "Memory in use"
+  },
+  "actions": []
+}

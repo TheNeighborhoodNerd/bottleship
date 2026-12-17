@@ -14,13 +14,13 @@ use crate::web::pages::common::{
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, grouped_checkboxes, hidden_field,
+    Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, folded_checkboxes, hidden_field,
     notice, page, problem_list, secondary_button, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
 /// The alerts offered, in the order shown, and those ticked for a new place.
-const OFFERED: [EventKind; 31] = [
+const OFFERED: [EventKind; 35] = [
     EventKind::ReportNew,
     EventKind::CertExpiring,
     EventKind::DomainExpiring,
@@ -38,6 +38,9 @@ const OFFERED: [EventKind; 31] = [
     EventKind::MachineCleared,
     EventKind::UpdatePutBack,
     EventKind::UpdateBroken,
+    EventKind::StackPutBack,
+    EventKind::StackWaiting,
+    EventKind::ContainerJobFailed,
     EventKind::BottleshipDown,
     EventKind::CloudflareProblem,
     EventKind::CloudflareAddress,
@@ -47,13 +50,14 @@ const OFFERED: [EventKind; 31] = [
     EventKind::DeviceGone,
     EventKind::NumberAlert,
     EventKind::NumberCleared,
+    EventKind::ContainerAlert,
     EventKind::HeartbeatLate,
     EventKind::HeartbeatBack,
     EventKind::IntrusionAlert,
     EventKind::SuricataStopped,
     EventKind::SuricataBack,
 ];
-const TICKED_FOR_NEW: [EventKind; 16] = [
+const TICKED_FOR_NEW: [EventKind; 20] = [
     // Someone asked the admins for something (#468).
     EventKind::ReportNew,
     EventKind::CertExpiring,
@@ -66,9 +70,14 @@ const TICKED_FOR_NEW: [EventKind; 16] = [
     EventKind::MachineWarning,
     EventKind::UpdatePutBack,
     EventKind::UpdateBroken,
+    EventKind::StackPutBack,
+    EventKind::StackWaiting,
+    EventKind::ContainerJobFailed,
     // An admin who makes a rule wants to hear it (step 49c).
     EventKind::NumberAlert,
     EventKind::NumberCleared,
+    // An admin who makes a container rule wants to hear it (C6).
+    EventKind::ContainerAlert,
     EventKind::HeartbeatLate,
     // Step 50b: only alerts at or above the Security page's floor (high
     // only by default), so ticked; Suricata coming back isn't.
@@ -125,7 +134,7 @@ fn boxes(ui: &Ui, ticked: &[String]) -> Vec<(String, Vec<Checkbox>)> {
             // Chosen ahead is fine, but say they stay quiet until a machine
             // with Ghostship is added (2026-11-28).
             let mut heading = name;
-            if !ui.shell.machines && GHOSTSHIP_GROUPS.contains(&group) {
+            if !ui.shell.ghostship.paired && GHOSTSHIP_GROUPS.contains(&group) {
                 heading.extend([' ', '(']);
                 heading.push_str(&ui.t(Text::AlertsGroupNeedsGhostship));
                 heading.push(')');
@@ -176,6 +185,8 @@ async fn render(
     let main = html! {
         (problem_list(&ui, problems))
         (crate::web::ui::page_head(&ui, &ui.t(Text::AlertsTitle), crate::web::ui::PageHead::lead(ui.t(Text::AlertsIntro)).more(ui.t(Text::AlertsIntroMore))))
+        // C6: what makes a container alert is set on its own page.
+        p { a href=(super::admin_container_alerts::PAGE) { (crate::machines::words::CONTAINER_ALERT_RULES) } }
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
@@ -188,16 +199,17 @@ async fn render(
         (crate::web::ui::section(&ui, "alerts-add", Text::AlertsAddHeading, None, html! {
             form method="post" action=(ADMIN_ALERTS_SAVE) novalidate {
                 (hidden_field("do", "add"))
+                (service_choice(&ui, service_of(typed)))
                 (text_field(&ui, &TextField {
                     name: "address",
                     label: Text::AlertsAddressLabel,
-                    hint: Some(Text::AlertsAddressHint),
+                    hint: None,
                     value: typed,
                     problem: problem_for(problems, "address"),
                     autocomplete: "off",
                     input: InputKind::Code,
                 }))
-                (grouped_checkboxes(&ui, "kind-new", "kind", Text::AlertsKindsLegend, &boxes(&ui, &new_ticks), Text::NoGroupsToChoose))
+                (folded_checkboxes(&ui, "kind-new", "kind", Text::AlertsKindsLegend, &boxes(&ui, &new_ticks)))
                 (kept_hidden(&ui, &new_ticks))
                 (submit_button(&ui, Text::AlertsAddButton))
             }
@@ -214,6 +226,62 @@ async fn render(
         }))
     };
     page(&ui, Text::AlertsTitle, !problems.is_empty(), main)
+}
+
+/// The services an alert can go to, each with how to write its address.
+const SERVICES: [(&str, Text, Text); 7] = [
+    ("ntfy", Text::AlertsServiceNtfy, Text::AlertsHintNtfy),
+    ("gotify", Text::AlertsServiceGotify, Text::AlertsHintGotify),
+    (
+        "discord",
+        Text::AlertsServiceDiscord,
+        Text::AlertsHintDiscord,
+    ),
+    ("slack", Text::AlertsServiceSlack, Text::AlertsHintSlack),
+    ("matrix", Text::AlertsServiceMatrix, Text::AlertsHintMatrix),
+    ("email", Text::AlertsServiceEmail, Text::AlertsHintEmail),
+    ("json", Text::AlertsServiceJson, Text::AlertsHintJson),
+];
+
+/// Which service an address already typed is for, so a refused one shows
+/// its example again. ntfy when nothing is typed.
+fn service_of(typed: &str) -> &'static str {
+    let starts = |words: &[&str]| words.iter().any(|word| typed.starts_with(word));
+    if starts(&["gotify"]) {
+        "gotify"
+    } else if starts(&["https://discord"]) {
+        "discord"
+    } else if starts(&["https://hooks.slack"]) {
+        "slack"
+    } else if starts(&["matrix"]) {
+        "matrix"
+    } else if starts(&["mailto:"]) || (!typed.contains("://") && typed.contains('@')) {
+        "email"
+    } else if starts(&["json", "http"]) {
+        "json"
+    } else {
+        "ntfy"
+    }
+}
+
+/// First the service, then only that one's example (CSS shows the one
+/// chosen). The choice itself isn't read: the address says where it goes.
+fn service_choice(ui: &Ui, chosen: &str) -> Markup {
+    html! {
+        fieldset.field.alert-service {
+            legend.label { (ui.t(Text::AlertsServiceLegend)) }
+            div.pick {
+                @for (key, name, _) in SERVICES {
+                    @let id = ["service-", key].concat();
+                    input type="radio" id=(id) name="service" value=(key) checked[key == chosen];
+                    label for=(id) { (ui.t(name)) }
+                }
+            }
+            @for (key, _, hint) in SERVICES {
+                p.hint data-service=(key) { (ui.t(hint)) }
+            }
+        }
+    }
 }
 
 /// One place alerts go. A Co-Admin may test it, never change or remove it
@@ -238,7 +306,7 @@ fn place_item(ui: &Ui, place: &alerts::Saved, owner: bool) -> Markup {
                 form method="post" action=(ADMIN_ALERTS_SAVE) {
                     (hidden_field("do", "kinds"))
                     (hidden_field("id", &id))
-                    (grouped_checkboxes(ui, &["kind-", id.as_str()].concat(), "kind", Text::AlertsKindsLegend, &boxes(ui, &place.kinds), Text::NoGroupsToChoose))
+                    (folded_checkboxes(ui, &["kind-", id.as_str()].concat(), "kind", Text::AlertsKindsLegend, &boxes(ui, &place.kinds)))
                     (kept_hidden(ui, &place.kinds))
                     (submit_button(ui, Text::AlertsSaveKindsButton))
                 }

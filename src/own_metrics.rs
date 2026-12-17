@@ -310,6 +310,7 @@ mod tests {
             trusted: None,
             health: None,
             timing: Default::default(),
+            exact: false,
         };
         crate::uptime::record(
             &db,

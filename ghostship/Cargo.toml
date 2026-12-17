@@ -1,14 +1,16 @@
 [package]
 name = "ghostship"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "Ghostship, the Bottleship agent: one per machine, no open port, signed requests only (step 44)."
 
 [dependencies]
-ghostship-proto = { version = "=0.0.3", path = "proto" }
-tokio = { version = "=1.54.1", default-features = false, features = ["fs", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+ghostship-proto = { version = "=0.0.4", path = "proto" }
+# All container engine work (C5 task 1): one library Ghostship imports.
+ghostship-engine = { version = "=0.0.4", path = "engine" }
+tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # The outgoing WebSocket to Bottleship (the same version axum uses there). TLS through rustls
 # with the system's certificate authorities, for a Bottleship behind Caddy's https.
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
@@ -27,6 +29,9 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 bollard = { version = "=0.21.1", default-features = false, features = ["pipe"] }
 serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+# Reads /proc/loadavg, /proc/uptime and each line of /proc/diskstats (src/stats.rs, which says why
+# the other files are read there). Only the text reading: no system calls, no chrono.
+procfs-core = { version = "=0.18.0", default-features = false }
 qrcodegen = { version = "=1.8.0", default-features = false }
 # Reading Docker's and Podman's log times (RFC 3339, any offset). Already in the tree
 # (Bottleship uses it); no time-zone data needed here (step 44c).

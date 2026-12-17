@@ -50,7 +50,8 @@ pub const ART: &[(&str, &[u8])] = &[
     art!("glitter-3-swarm-b.svg"),
     art!("glitter-3-swarm-c.svg"),
     art!("glitter-3-swarm-d.svg"),
-    art!("glitter-1-noise.svg"),
+    art!("glitter-4-bar-a.svg"),
+    art!("glitter-4-bar-b.svg"),
     // The unicorn's frames, one WebP sheet (#478): see the scene's CSS.
     art!("glitter-3-unicorn.webp"),
 ];

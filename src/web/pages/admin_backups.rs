@@ -10,7 +10,7 @@
 //! app keys), and those belong to the Admin's own accounts (2026-11-22,
 //! #192). Co-Admins may still change the schedule.
 
-use crate::web::confirm::Confirmed;
+use crate::web::confirm::{Confirmed, HighRisk};
 use axum::body::{Body, Bytes};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
@@ -142,7 +142,7 @@ pub async fn save_schedule(who: TwoStepAdminSession, Confirmed(posted): Confirme
 }
 
 /// `POST /admin/backups/download`: makes a backup and sends it.
-pub async fn download(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn download(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Response {
     let Posted { context, answers } = posted;
     if !is_owner(&context, who.account_id()).await {
         return owner_only(ADMIN_BACKUPS);
@@ -308,7 +308,7 @@ fn passphrase_section(ui: &Ui, settings: &Settings, problems: &[Problem], owner:
                         value: "",
                         problem: problem_for(problems, "passphrase"),
                         autocomplete: "new-password",
-                        input: InputKind::Password,
+                        input: InputKind::secret(settings.has_passphrase),
                     }))
                     (text_field(ui, &TextField {
                         name: "passphrase_again",
@@ -394,14 +394,7 @@ fn schedule_section(ui: &Ui, view: &View<'_>, problems: &[Problem]) -> Markup {
                     p { (problem) }
                 }
             }
-            // What is saved, with Change (design critique 2026-11-28).
-            (crate::web::ui::change_fold(ui, html! {
-                @if settings.daily {
-                    (ui.t_with(Text::BackupsNowDaily, &shown_time(settings.at_minute)))
-                } @else {
-                    (ui.t(Text::SettingsNowOff))
-                }
-            }, problem_for(problems, "time").is_some(), html! {
+            // The setting itself is the control: no Change link (#524).
             form method="post" action=(ADMIN_BACKUPS_SCHEDULE) novalidate {
                 (choices(ui, "schedule", Text::BackupsScheduleLegend, &[
                     Choice { value: "off", label: Text::BackupsScheduleOff },
@@ -419,7 +412,6 @@ fn schedule_section(ui: &Ui, view: &View<'_>, problems: &[Problem]) -> Markup {
                 (website_files_choice(ui, website_files))
                 (submit_button(ui, Text::SaveBackupScheduleButton))
             }
-            }))
         }))
         (crate::web::ui::section(ui, "kept-heading", Text::BackupsKeptHeading, None, html! {
             @if view.kept.is_empty() {

@@ -154,12 +154,17 @@ fn light_app_rules(light: &Palette) -> String {
     )
 }
 
+/// The colours, then `--on-dark`: 1 on a dark page and 0 on a light one, for
+/// the few things a colour can't say (which copy of a dark logo is shown).
 fn variables(palette: &Palette, indent: &str) -> String {
-    palette
+    let mut vars: String = palette
         .entries()
         .iter()
         .map(|(name, value)| format!("{indent}--{name}: {value};\n"))
-        .collect()
+        .collect();
+    let on_dark = u8::from(contrast::is_dark(palette));
+    vars.push_str(&format!("{indent}--on-dark: {on_dark};\n"));
+    vars
 }
 
 /// The Default theme's own layout: the website's dashboard. Its colours
@@ -381,7 +386,7 @@ fn sky_rules(sky: &builtin::Sky, owner_picture: bool) -> String {
     let phone_x = sky.phone_x;
     let halo = sky.halo;
     let mut css = format!(
-        ":root body::before {{\n  content: \"\";\n  position: fixed;\n  inset: 0;\n  z-index: -1;\n  pointer-events: none;\n  background: url({path}/{file}) 50% 0 / cover no-repeat, var(--background);\n}}\n@media (max-width: 37.5em) {{\n  :root body::before {{ background-position: {phone_x} 0, 0 0; }}\n}}\nhtml.a11y-contrast body::before {{ display: none; }}\n@media (prefers-contrast: more), (forced-colors: active) {{\n  :root body::before {{ display: none; }}\n}}\n:root body {{ text-shadow: 0 0 1px {halo}, 0 0 2px {halo}, 0 0 4px {halo}, 0 0 8px {halo}; }}\n:root body :is(.site-header, .sidebar, .notice, .banner, .tile, .home-tile, .admin-group, .empty-state, .account-menu, .local-badge, .key, .recovery-codes, .config-text, table, dl, details, .text-input, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .settings-menu a[aria-current]) {{ text-shadow: none; }}\nhtml.a11y-contrast body {{ text-shadow: none; }}\n@media (prefers-contrast: more), (forced-colors: active) {{\n  :root body {{ text-shadow: none; }}\n}}\n"
+        ":root body::before {{\n  content: \"\";\n  position: fixed;\n  inset: 0;\n  z-index: -1;\n  pointer-events: none;\n  background: url({path}/{file}) 50% 0 / cover no-repeat, var(--background);\n}}\n@media (max-width: 37.5em) {{\n  :root body::before {{ background-position: {phone_x} 0, 0 0; }}\n}}\nhtml.a11y-contrast body::before {{ display: none; }}\n@media (prefers-contrast: more), (forced-colors: active) {{\n  :root body::before {{ display: none; }}\n}}\n:root body {{ text-shadow: 0 0 1px {halo}, 0 0 2px {halo}, 0 0 4px {halo}, 0 0 8px {halo}; }}\n:root body :is(.site-header, .sidebar, .notice, .banner, .tile, .home-tile, .admin-group, .empty-state, .account-menu, .local-badge, .key, .recovery-codes, .config-text, table, dl, details, .text-input, .button, .button-secondary, .button-danger, .skip-link, a:focus-visible, main > form, .table-wrap, .card, .settings-menu a[aria-current], main a[aria-current]) {{ text-shadow: none; }}\nhtml.a11y-contrast body {{ text-shadow: none; }}\n@media (prefers-contrast: more), (forced-colors: active) {{\n  :root body {{ text-shadow: none; }}\n}}\n"
     );
     if owner_picture {
         css.push_str("body.public::before { display: none; }\n");

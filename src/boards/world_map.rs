@@ -17,17 +17,29 @@ pub struct World {
     pub view_box: &'static str,
     pub shapes: Vec<(&'static str, &'static str)>,
     index: HashMap<&'static str, usize>,
+    /// Each country's label point (Natural Earth's `LABEL_X`, `LABEL_Y`):
+    /// longitude and latitude in degrees. The globe puts its marker there.
+    centres: HashMap<&'static str, (f64, f64)>,
 }
 
 pub static WORLD: LazyLock<World> = LazyLock::new(|| {
     let mut view_box = "0 0 1000 500";
     let mut shapes = Vec::new();
+    let mut centres = HashMap::new();
     for line in DATA.lines().filter(|line| !line.starts_with('#')) {
         let Some((key, value)) = line.split_once('\t') else {
             continue;
         };
         if key == "viewbox" {
             view_box = value;
+        } else if key == "centre" {
+            // `centre<TAB>CODE lon lat`
+            let mut parts = value.split(' ');
+            if let (Some(code), Some(lon), Some(lat)) = (parts.next(), parts.next(), parts.next())
+                && let (Ok(lon), Ok(lat)) = (lon.parse::<f64>(), lat.parse::<f64>())
+            {
+                centres.insert(code, (lon, lat));
+            }
         } else if key.len() == 2 && key.bytes().all(|b| b.is_ascii_uppercase()) {
             shapes.push((key, value));
         }
@@ -41,6 +53,7 @@ pub static WORLD: LazyLock<World> = LazyLock::new(|| {
         view_box,
         shapes,
         index,
+        centres,
     }
 });
 
@@ -49,6 +62,60 @@ impl World {
     pub fn has(&self, code: &str) -> bool {
         self.index.contains_key(code)
     }
+
+    /// Where a country's marker goes on the globe: `(longitude, latitude)`
+    /// in degrees, for a country the map has.
+    pub fn centre(&self, code: &str) -> Option<(f64, f64)> {
+        self.centres.get(code).copied()
+    }
+}
+
+/// Countries with fewer visits than this are left off the globe (the
+/// "fewer than 5" rule: a handful of visits could point at one person).
+/// They stay in the table, as "fewer than 5".
+pub const GLOBE_LEAST_VISITS: i64 = 5;
+
+/// What the globe's script is given for one country.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlobePoint {
+    pub code: &'static str,
+    pub lon: f64,
+    pub lat: f64,
+    pub visits: i64,
+}
+
+/// The countries to plot, busiest first: only those the map has a centre for
+/// and with at least [`GLOBE_LEAST_VISITS`] visits. `counts` is most first.
+pub fn globe_points(counts: &[(String, i64)]) -> Vec<GlobePoint> {
+    counts
+        .iter()
+        .filter(|(_, visits)| *visits >= GLOBE_LEAST_VISITS)
+        .filter_map(|(code, visits)| {
+            let (key, _) = WORLD.shapes.iter().find(|(known, _)| known == code)?;
+            let (lon, lat) = WORLD.centre(key)?;
+            Some(GlobePoint {
+                code: key,
+                lon,
+                lat,
+                visits: *visits,
+            })
+        })
+        .collect()
+}
+
+/// The data block's text: only two-letter codes and numbers, so nothing in
+/// it can end the script element early.
+pub fn globe_json(points: &[GlobePoint]) -> String {
+    let rows: Vec<String> = points
+        .iter()
+        .map(|p| {
+            format!(
+                r#"{{"code":"{}","lat":{:.2},"lon":{:.2},"visits":{}}}"#,
+                p.code, p.lat, p.lon, p.visits
+            )
+        })
+        .collect();
+    format!(r#"{{"countries":[{}]}}"#, rows.join(","))
 }
 
 /// What a country says on hover: its name and its requests.
@@ -72,6 +139,7 @@ pub fn shade(count: u64, most: u64) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
 
     #[test]
@@ -90,6 +158,45 @@ mod tests {
         // An enclave is drawn after the country around it, so it shows.
         let at = |code: &str| WORLD.index[code];
         assert!(at("LS") > at("ZA"));
+    }
+
+    #[test]
+    fn every_country_has_a_centre_inside_the_world() {
+        for (code, _) in &WORLD.shapes {
+            let (lon, lat) = WORLD.centre(code).unwrap_or((999.0, 999.0));
+            assert!(
+                (-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat),
+                "{code}"
+            );
+        }
+        // Natural Earth's own label point: the United States sits over the middle of it.
+        let (lon, lat) = WORLD.centre("US").unwrap();
+        assert!(
+            (-125.0..-70.0).contains(&lon) && (25.0..50.0).contains(&lat),
+            "{lon} {lat}"
+        );
+        assert_eq!(WORLD.centre("ZZ"), None);
+    }
+
+    #[test]
+    fn the_globe_leaves_off_countries_with_fewer_than_five_visits() {
+        let counts = vec![
+            ("US".to_string(), 320),
+            ("DE".to_string(), 5),
+            ("GB".to_string(), 4),
+            ("ZZ".to_string(), 900),
+        ];
+        let points = globe_points(&counts);
+        let codes: Vec<&str> = points.iter().map(|p| p.code).collect();
+        assert_eq!(
+            codes,
+            ["US", "DE"],
+            "GB is too few, ZZ is not a country the map has"
+        );
+        let json = globe_json(&points);
+        assert!(json.starts_with(r#"{"countries":[{"code":"US""#), "{json}");
+        assert!(!json.contains("GB") && !json.contains('<'));
+        assert_eq!(globe_json(&[]), r#"{"countries":[]}"#);
     }
 
     #[test]

@@ -7,14 +7,27 @@
 //! except through [`Hub::send`]; no plugin, code plugin or token can: there is
 //! no capability for it (see `capabilities`).
 
+pub mod alert_rules;
+pub mod alert_rules_form;
+pub mod asks;
+pub mod bulk;
+pub mod card;
 pub mod conditions;
+pub mod consoles;
+pub mod drives;
 pub mod hostwatch;
 pub mod inventory;
 pub mod limits;
+pub mod links;
 pub mod map;
 pub mod range;
+pub mod reach;
+pub mod registries;
 pub mod table;
 pub mod units;
+pub mod update_window;
+pub mod updates;
+pub mod usage;
 pub mod words;
 
 use std::collections::{HashMap, VecDeque};
@@ -54,6 +67,9 @@ const PING_SECONDS: u64 = 45;
 /// The largest WebSocket message accepted.
 pub const MAX_MESSAGE: usize = ghostship_proto::MAX_MESSAGE + 1024;
 const DAY: i64 = 24 * 60 * 60;
+/// The most allow words or feature words read from one hello (Ghostship's
+/// lists grow with the container work, so there is room to spare).
+pub const MAX_WORDS: usize = 64;
 
 /// One machine, as the pages show it.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,11 +87,43 @@ pub struct Machine {
     pub last_seen: Option<i64>,
     pub containers: Vec<Container>,
     pub containers_at: Option<i64>,
+    /// Why Ghostship couldn't read the containers the last time it tried;
+    /// `containers` is then the last good list, and old.
+    pub containers_problem: Option<String>,
     /// Until when its Ghostship lets Bottleship change what it allows.
     pub unlocked_until: Option<i64>,
     /// This machine tells the owner when Bottleship stops answering (step
     /// 44f).
     pub watcher: bool,
+    /// The address the admin gave for reaching this machine's apps (a host
+    /// name or number); empty means its own name.
+    pub reach: String,
+    /// The feature words its Ghostship sent in its last hello (what that
+    /// build can do beyond the first version's); empty for an older one.
+    pub features: Vec<String>,
+}
+
+impl Machine {
+    /// Whether the machine allows `action` and its Ghostship can read it
+    /// (the C5 actions only go to one that lists `more_actions`).
+    pub fn can_act(&self, action: ContainerAction) -> bool {
+        self.allowed.iter().any(|word| word == action.allow_word())
+            && (!action.is_new()
+                || self
+                    .features
+                    .iter()
+                    .any(|feature| feature == ghostship_proto::FEATURE_MORE_ACTIONS))
+    }
+
+    /// Whether the machine allows a rename or remove (`word`) and its
+    /// Ghostship can read the request.
+    pub fn can_change(&self, word: &str) -> bool {
+        self.allowed.iter().any(|allowed| allowed == word)
+            && self
+                .features
+                .iter()
+                .any(|feature| feature == ghostship_proto::FEATURE_MORE_ACTIONS)
+    }
 }
 
 /// One stored reading.
@@ -190,6 +238,26 @@ pub fn add(
     add_by(db, name, None, now)
 }
 
+/// `bottleship machine-add` (#513): like [`add_by`], for nobody signed in.
+pub fn add_from_server_shell(
+    db: &Connection,
+    name: &str,
+    now: i64,
+) -> rusqlite::Result<Result<PairingCode, AddRefused>> {
+    let made = add_by(db, name, None, now)?;
+    if made.is_ok() {
+        crate::auth::record_system_change(
+            db,
+            now,
+            crate::auth::Event::SettingChanged,
+            words::LOG_SUBJECT,
+            ("", name.trim()),
+            None,
+        )?;
+    }
+    Ok(made.map(|(_, code)| code))
+}
+
 /// Adds a machine waiting to pair, made (and so paired) by this admin;
 /// gives its id and pairing code (shown once). Pairing it again later keeps
 /// who made it.
@@ -269,6 +337,27 @@ fn wrong_try(db: &Connection, code_id: &str) -> rusqlite::Result<()> {
 /// Text from a Ghostship, made safe to show: no control characters and no
 /// invisible formatting ones (like right-to-left overrides, which could make
 /// one container's name look like another's).
+/// The most characters of a machine's stored allow list (migration 0167).
+pub const MAX_ALLOWED_CHARS: usize = 2000;
+
+/// Words joined with commas, whole words only: one that would not fit is
+/// left out with those after it, never cut in two (a cut word could read as
+/// another).
+pub fn join_words(words: &[String], most: usize) -> String {
+    let mut joined = String::new();
+    for word in words.iter().filter(|word| !word.is_empty()) {
+        let extra = word.chars().count() + usize::from(!joined.is_empty());
+        if joined.chars().count() + extra > most {
+            break;
+        }
+        if !joined.is_empty() {
+            joined.push(',');
+        }
+        joined.push_str(word);
+    }
+    joined
+}
+
 fn clean(text: &str, most: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control() && !ghostship_proto::invisible(*c))
@@ -315,7 +404,7 @@ fn paired(
     }
     let changed = transaction.execute(
         "UPDATE machines SET ghostship_key = ?2, hostname = ?3, version = ?4, paired_at = ?5,
-                last_seen = NULL, containers = NULL, containers_at = NULL, unlocked_until = NULL,
+                last_seen = NULL, containers = NULL, containers_at = NULL, containers_problem = NULL, unlocked_until = NULL,
                 watcher = 0
           WHERE id = ?1",
         (
@@ -336,6 +425,7 @@ fn paired(
     // (and marked expected) doesn't carry over (step 51c).
     hostwatch::forget(&transaction, machine)?;
     inventory::forget(&transaction, machine)?;
+    crate::stacks::store::forget(&transaction, machine)?;
     crate::network::ports::forget(&transaction, machine)?;
     // In the activity log: which machine, and the host name it gave.
     let name: String = transaction.query_row(
@@ -383,7 +473,8 @@ fn hello(
         os,
         arch,
         allowed,
-        ..
+        features,
+        seat,
     } = message
     else {
         return seen(db, machine, key, now);
@@ -391,12 +482,18 @@ fn hello(
     // Commas separate the words when stored, so none inside one.
     let allowed: Vec<String> = allowed
         .iter()
-        .take(20)
+        .take(MAX_WORDS)
         .map(|word| clean(word, 30).replace(',', ""))
+        .collect();
+    let features: Vec<String> = features
+        .iter()
+        .take(MAX_WORDS)
+        .map(|word| clean(word, 30).replace(',', ""))
+        .filter(|word| !word.is_empty())
         .collect();
     let transaction = db.unchecked_transaction()?;
     let stored = transaction.execute(
-        "UPDATE machines SET version = ?3, hostname = ?4, os = ?5, arch = ?6, allowed = ?7, last_seen = ?8
+        "UPDATE machines SET version = ?3, hostname = ?4, os = ?5, arch = ?6, allowed = ?7, last_seen = ?8, features = ?9
           WHERE id = ?1 AND ghostship_key = ?2",
         (
             machine,
@@ -405,13 +502,19 @@ fn hello(
             clean(hostname, 60),
             clean(os, 100),
             clean(arch, 20),
-            clean(&allowed.join(","), 300),
+            join_words(&allowed, MAX_ALLOWED_CHARS),
             now,
+            join_words(&features, 1000),
         ),
     )? == 1;
     // No longer allowed while it was away: its inventory goes (step 51).
     if stored && !allowed.iter().any(|word| word == "containers") {
         inventory::forget(&transaction, machine)?;
+        crate::stacks::store::forget(&transaction, machine)?;
+    }
+    // C3: which machine and account it runs as (none from an older one).
+    if stored {
+        crate::stacks::store::store_seat(&transaction, machine, seat.as_ref())?;
     }
     // No longer watched: turned on again, it starts from a new baseline.
     if stored && !allowed.iter().any(|word| word == "hostwatch") {
@@ -420,6 +523,14 @@ fn hello(
     // No longer checking services: what it found goes (step 52).
     if stored && !allowed.iter().any(|word| word == "services") {
         crate::network::ports::forget(&transaction, machine)?;
+    }
+    // No longer reading lldpd: where it was plugged in goes (Scanopy P5).
+    if stored && !allowed.iter().any(|word| word == "lldp") {
+        transaction.execute("DELETE FROM machine_lldp WHERE machine = ?1", [machine])?;
+    }
+    // No longer asking app ports: which app answered goes (Scanopy P3b).
+    if stored && !allowed.iter().any(|word| word == "identify") {
+        crate::network::ports::forget_identified(&transaction, machine)?;
     }
     // No longer reading services: what it reported goes (step 49d-2).
     if stored && !allowed.iter().any(|word| word == "units") {
@@ -495,7 +606,7 @@ fn take_devices(machine: &str) -> bool {
 /// it may be sent [`ToGhostship::NamesWanted`].
 pub fn names_understood(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(20).any(|word| word == ghostship_proto::FEATURE_NAMES))
+        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_NAMES))
 }
 
 /// The name a machine found for a device, and how (step 52): the one the
@@ -563,6 +674,13 @@ fn record_devices(
             Some(std::net::IpAddr::V4(ip)) if sweeps && ip.is_private() => names_for(neighbour),
             _ => (None, None),
         };
+        // Kinds likewise come only from a sweep, and only known words.
+        let announced = match ips {
+            Some(std::net::IpAddr::V4(ip)) if sweeps && ip.is_private() => {
+                ghostship_proto::kinds::clean_kinds(&neighbour.kinds)
+            }
+            _ => Vec::new(),
+        };
         crate::integrations::devices::merge(
             &mut devices,
             crate::integrations::devices::Device {
@@ -574,6 +692,7 @@ fn record_devices(
                 signal: None,
                 maker: None,
                 name_from,
+                announced,
                 now: Default::default(),
             },
         );
@@ -640,7 +759,7 @@ const MAX_ADDRESSES: usize = 6;
 /// connection on a message it doesn't know).
 fn security_wanted(hello: &FromGhostship, now: i64) -> Option<ToGhostship> {
     let listed = matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(20).any(|word| word == ghostship_proto::FEATURE_SECURITY));
+        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_SECURITY));
     listed.then_some(ToGhostship::SecurityWanted(Ping { at: now }))
 }
 
@@ -1274,6 +1393,7 @@ fn record_stats(
                 .map_or(0, |updates| i64::from(updates.security.min(updates.count).min(100_000))),
         ],
     )?;
+    usage::add(db, machine, now, &container_usage)?;
     // Its own addresses (#81), kept only when they change.
     let addresses: String = stats
         .addresses
@@ -1398,6 +1518,34 @@ pub fn made_by_owner(db: &Connection, machine: &str) -> rusqlite::Result<Option<
 
 /// Makes a machine the watcher (and no other), or stops it watching. The
 /// machines whose watching changed, to tell them.
+/// The longest address kept for reaching a machine's apps.
+pub const MAX_REACH: usize = 253;
+
+/// Whether `text` is a host name or number an app's address may start with:
+/// letters, digits, dots and hyphens, or an IPv4 number. Nothing else (no
+/// scheme, port, path, space or colon).
+pub fn reach_ok(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_REACH
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+        && !text.starts_with(['.', '-'])
+}
+
+/// Keeps the address to reach a machine's apps (empty: forget it). False when
+/// it isn't one, or the machine is gone.
+pub fn set_reach(db: &Connection, machine: &str, reach: &str) -> rusqlite::Result<bool> {
+    let reach = reach.trim().to_lowercase();
+    if !reach.is_empty() && !reach_ok(&reach) {
+        return Ok(false);
+    }
+    Ok(db.execute(
+        "UPDATE machines SET reach = ?2 WHERE id = ?1",
+        (machine, reach),
+    )? == 1)
+}
+
 pub fn set_watcher(db: &Connection, machine: &str, on: bool) -> rusqlite::Result<Vec<String>> {
     let mut changed: Vec<String> = db
         .prepare("SELECT id FROM machines WHERE watcher = 1 AND id != ?1")?
@@ -1483,7 +1631,13 @@ pub fn watch_request(
             Some(crate::alerts::Destination::Discord { id, token }) => {
                 WatchTo::Discord { id, token }
             }
-            Some(crate::alerts::Destination::Email { .. }) | None => continue,
+            Some(
+                crate::alerts::Destination::Email { .. }
+                | crate::alerts::Destination::Matrix { .. }
+                | crate::alerts::Destination::Slack { .. }
+                | crate::alerts::Destination::Webhook { .. },
+            )
+            | None => continue,
         };
         // What the watcher would refuse (a service under a sub-path, say)
         // is left out, rather than the whole copy refused.
@@ -1846,6 +2000,22 @@ fn check_readings(
     transaction.commit()
 }
 
+/// Ghostship couldn't read its containers: the last good list stays (marked
+/// old by its time) and the page says why (#520).
+fn record_container_problem(
+    db: &Connection,
+    machine: &str,
+    key: &[u8; KEY_LEN],
+    why: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    Ok(db.execute(
+        "UPDATE machines SET containers_problem = ?3, last_seen = ?4
+          WHERE id = ?1 AND ghostship_key = ?2",
+        (machine, key.as_slice(), clean(why, 300), now),
+    )? == 1)
+}
+
 fn record_containers(
     db: &Connection,
     machine: &str,
@@ -1868,6 +2038,8 @@ fn record_containers(
         .iter()
         .take(200)
         .map(|c| Container {
+            protected: false,
+            labels: Vec::new(),
             name: clean(&c.name, 100),
             image: clean(&c.image, 200),
             state: clean(&c.state, 20),
@@ -1877,7 +2049,8 @@ fn record_containers(
         })
         .collect();
     let stored = transaction.execute(
-        "UPDATE machines SET containers = ?3, containers_at = ?4, last_seen = ?4
+        "UPDATE machines SET containers = ?3, containers_at = ?4, last_seen = ?4,
+                containers_problem = NULL
           WHERE id = ?1 AND ghostship_key = ?2",
         (
             machine,
@@ -1959,7 +2132,7 @@ fn record_allowed(
 ) -> rusqlite::Result<bool> {
     let allowed: Vec<String> = allowed
         .iter()
-        .take(20)
+        .take(MAX_WORDS)
         .map(|word| clean(word, 30).replace(',', ""))
         .collect();
     let transaction = db.unchecked_transaction()?;
@@ -1969,7 +2142,7 @@ fn record_allowed(
         (
             machine,
             key.as_slice(),
-            clean(&allowed.join(","), 300),
+            join_words(&allowed, MAX_ALLOWED_CHARS),
             unlocked_until,
             now,
         ),
@@ -1978,6 +2151,7 @@ fn record_allowed(
     // inventory go (step 51).
     if stored && !allowed.iter().any(|word| word == "containers") {
         inventory::forget(&transaction, machine)?;
+        crate::stacks::store::forget(&transaction, machine)?;
     }
     if stored && !allowed.iter().any(|word| word == "hostwatch") {
         host_watch_off(&transaction, machine, now)?;
@@ -1985,6 +2159,14 @@ fn record_allowed(
     // No longer checking services: what it found goes (step 52).
     if stored && !allowed.iter().any(|word| word == "services") {
         crate::network::ports::forget(&transaction, machine)?;
+    }
+    // No longer reading lldpd: where it was plugged in goes (Scanopy P5).
+    if stored && !allowed.iter().any(|word| word == "lldp") {
+        transaction.execute("DELETE FROM machine_lldp WHERE machine = ?1", [machine])?;
+    }
+    // No longer asking app ports: which app answered goes (Scanopy P3b).
+    if stored && !allowed.iter().any(|word| word == "identify") {
+        crate::network::ports::forget_identified(&transaction, machine)?;
     }
     if stored && !allowed.iter().any(|word| word == "units") {
         units::forget(&transaction, machine)?;
@@ -1996,6 +2178,7 @@ fn record_allowed(
 fn machine_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Machine> {
     let allowed: String = row.get(7)?;
     let containers: Option<String> = row.get(11)?;
+    let features: String = row.get(17)?;
     Ok(Machine {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -2018,10 +2201,17 @@ fn machine_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Machine> {
         containers_at: row.get(12)?,
         unlocked_until: row.get(13)?,
         watcher: row.get(14)?,
+        containers_problem: row.get(15)?,
+        reach: row.get(16)?,
+        features: features
+            .split(',')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect(),
     })
 }
 
-const MACHINE_COLUMNS: &str = "id, name, ghostship_key, hostname, version, os, arch, allowed, made_at, paired_at, last_seen, containers, containers_at, unlocked_until, watcher";
+const MACHINE_COLUMNS: &str = "id, name, ghostship_key, hostname, version, os, arch, allowed, made_at, paired_at, last_seen, containers, containers_at, unlocked_until, watcher, containers_problem, reach, features";
 
 pub fn list(db: &Connection) -> rusqlite::Result<Vec<Machine>> {
     db.prepare(&format!(
@@ -2111,15 +2301,97 @@ pub fn readings_thinned(
     since: i64,
     bucket: i64,
 ) -> rusqlite::Result<Vec<Reading>> {
+    readings_between(db, machine, since, i64::MAX, bucket)
+}
+
+/// What a graph shows for each stretch of time it is thinned to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pick {
+    /// The stretch's average: a steady line (the usual).
+    #[default]
+    Average,
+    /// The stretch's highest: a short spike still shows.
+    Highest,
+}
+
+impl Pick {
+    pub fn key(self) -> &'static str {
+        match self {
+            Pick::Average => "average",
+            Pick::Highest => "highest",
+        }
+    }
+
+    /// Anything not understood is the average.
+    pub fn from_key(key: &str) -> Self {
+        if key == "highest" {
+            Pick::Highest
+        } else {
+            Pick::Average
+        }
+    }
+}
+
+/// [`readings_between`] with each stretch's processor, memory and load
+/// replaced by that stretch's average or highest, instead of whichever
+/// reading came first (which lost short spikes). The rest of each reading
+/// (disks, temperatures) stays as that first reading had it.
+pub fn readings_picked(
+    db: &Connection,
+    machine: &str,
+    since: i64,
+    until: i64,
+    bucket: i64,
+    pick: Pick,
+) -> rusqlite::Result<Vec<Reading>> {
+    let mut readings = readings_between(db, machine, since, until, bucket)?;
+    let bucket = bucket.max(1);
+    if bucket == 1 {
+        return Ok(readings);
+    }
+    let (cpu, memory, load) = match pick {
+        Pick::Average => ("AVG(cpu)", "AVG(memory_used)", "AVG(load1)"),
+        Pick::Highest => ("MAX(cpu)", "MAX(memory_used)", "MAX(load1)"),
+    };
+    let rows: HashMap<i64, (f64, i64, f64)> = db
+        .prepare(&format!(
+            "SELECT at / ?3, {cpu}, CAST({memory} AS INTEGER), {load} FROM machine_stats
+              WHERE machine_id = ?1 AND at >= ?2 AND at <= ?4 GROUP BY at / ?3"
+        ))?
+        .query_map((machine, since, bucket, until), |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for reading in &mut readings {
+        if let Some((cpu, memory, load)) = rows.get(&(reading.at / bucket)) {
+            reading.cpu = *cpu;
+            reading.memory_used = *memory;
+            reading.load1 = *load;
+        }
+    }
+    Ok(readings)
+}
+
+/// Like [`readings_thinned`], but only up to `until` (a window the viewer
+/// picked).
+pub fn readings_between(
+    db: &Connection,
+    machine: &str,
+    since: i64,
+    until: i64,
+    bucket: i64,
+) -> rusqlite::Result<Vec<Reading>> {
     let bucket = bucket.max(1);
     let at: Vec<i64> = db
         .prepare(
-            "SELECT MIN(at) FROM machine_stats WHERE machine_id = ?1 AND at >= ?2
+            "SELECT MIN(at) FROM machine_stats WHERE machine_id = ?1 AND at >= ?2 AND at <= ?4
               GROUP BY at / ?3
              UNION
-             SELECT MAX(at) FROM machine_stats WHERE machine_id = ?1 AND at >= ?2",
+             SELECT MAX(at) FROM machine_stats WHERE machine_id = ?1 AND at >= ?2 AND at <= ?4",
         )?
-        .query_map((machine, since, bucket), |row| row.get::<_, Option<i64>>(0))?
+        .query_map((machine, since, bucket, until), |row| {
+            row.get::<_, Option<i64>>(0)
+        })?
         .filter_map(Result::transpose)
         .collect::<rusqlite::Result<_>>()?;
     if at.is_empty() {
@@ -2169,7 +2441,10 @@ pub fn remove(db: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
         })
         .optional()?;
     if name.is_some() {
+        // Its update rows go with it (ON DELETE CASCADE); its registry list
+        // is only in memory.
         db.execute("DELETE FROM machines WHERE id = ?1", [id])?;
+        registries::forget(id);
     }
     Ok(name)
 }
@@ -2269,6 +2544,7 @@ pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
         "DELETE FROM machine_stats_daily WHERE day < ?1",
         [now - SUMMARY_DAYS * DAY],
     )?;
+    usage::tidy(db, now)?;
     db.execute("DELETE FROM machine_codes WHERE expires_at <= ?1", [now])?;
     // Step 50b: Suricata's alerts past 30 days become counts, for every
     // machine (not only those that still report).

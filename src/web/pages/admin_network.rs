@@ -1,5 +1,5 @@
-//! Settings → Network (step 44): the devices on the home network, from the
-//! routers and controllers Bottleship is connected to. Admins only: names
+//! Settings → Network (step 44), and the page of one device on the home
+//! network, from the routers and controllers Bottleship is connected to. Admins only: names
 //! and addresses are household members' data. An admin names a device, puts
 //! it in a place, marks it known, or forgets it.
 
@@ -8,17 +8,17 @@ use maud::{Markup, html};
 
 use crate::auth::{AdminSession, Event, record_admin_change};
 use crate::integrations::devices::Kind;
-use crate::network::{self, Listed, NameSource};
+use crate::network::{self, NameSource};
 use crate::web::clock::Moment;
 use crate::web::pages::common::{
     ADMIN_CONNECTIONS, ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_FORGET,
-    ADMIN_NETWORK_GONE, ADMIN_NETWORK_MAP, ADMIN_NETWORK_WAKE, ADMIN_UPTIME_NEW, answer, redirect,
-    server_error,
+    ADMIN_NETWORK_GONE, ADMIN_NETWORK_HISTORY_DAYS, ADMIN_NETWORK_HISTORY_FORGET,
+    ADMIN_NETWORK_MAP, ADMIN_NETWORK_WAKE, ADMIN_UPTIME_NEW, answer, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, checkboxes, hidden_field, notice,
-    page, problem_list, secondary_button, submit_button, text_field,
+    Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, checkboxes, danger_button,
+    hidden_field, notice, page, problem_list, secondary_button, submit_button, text_field,
 };
 use crate::web::{Context, Posted, now};
 
@@ -37,17 +37,18 @@ pub(crate) fn when(ui: &Ui, at: i64) -> Markup {
     html! { time datetime=(moment.machine) { (moment.shown) } }
 }
 
-/// `GET /admin/network`: the devices to name, place or forget. The map
-/// is its own page ([`super::network_map`]).
+/// `GET /admin/network`: where the devices come from, what Bottleship says
+/// about them and how long it remembers. The devices themselves are on
+/// Network in the main menu ([`super::network_map`]).
 pub async fn show(_who: AdminSession, context: Context) -> Response {
     let answered = context
         .query
         .get("answer")
         .and_then(crate::machines::take_answer);
     let message = match context.query.get("notice") {
-        Some("saved") => Some((NoticeKind::Done, Text::NetworkSavedNotice)),
-        Some("forgotten") => Some((NoticeKind::Done, Text::NetworkForgottenNotice)),
         Some("gone") => Some((NoticeKind::Done, Text::NetworkGoneSavedNotice)),
+        Some("history") => Some((NoticeKind::Done, Text::NetworkHistorySavedNotice)),
+        Some("history-forgotten") => Some((NoticeKind::Done, Text::NetworkHistoryForgottenNotice)),
         _ => None,
     };
     let found = context
@@ -55,14 +56,14 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .db
         .read(move |db| {
             Ok((
-                network::list(db, None)?,
                 network::sources(db)?,
                 network::full(db)?,
                 network::gone_days(db)?,
+                network::history::days(db)?,
             ))
         })
         .await;
-    let (devices, sources, full, gone_days) = match found {
+    let (sources, full, gone_days, history_days) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(found) => found,
     };
@@ -78,6 +79,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         @if full {
             (notice(&ui, NoticeKind::Important, Text::NetworkFullNotice))
         }
+        p { a.button.button-secondary href=(ADMIN_NETWORK_MAP) { (ui.t(Text::NetworkOpenMapLink)) } }
         (crate::web::ui::section(&ui, "network-sources", Text::NetworkSourcesHeading, None, html! {
         @if sources.is_empty() {
             p {
@@ -104,96 +106,26 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             div.field {
                 label.label for="gone-days" { (ui.t(Text::NetworkGoneLabel)) }
                 p.hint #gone-days-hint { (ui.t(Text::NetworkGoneHint)) }
-                input.text-input type="text" #gone-days name="days" inputmode="numeric" pattern="[0-9]{1,2}" maxlength="2" aria-describedby="gone-days-hint" value=(gone_days);
+                input.text-input.short-input type="text" #gone-days name="days" inputmode="numeric" pattern="[0-9]{1,2}" maxlength="2" aria-describedby="gone-days-hint" value=(gone_days);
             }
             (submit_button(&ui, Text::NetworkGoneSave))
         }
         }))
-        (crate::web::ui::section(&ui, "network-devices", Text::NetworkDevicesHeading, None, html! {
-        @if devices.is_empty() {
-            (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some("#network-sources")))
-        } @else {
-            p { a href=(ADMIN_NETWORK_MAP) { (ui.t(Text::NetworkOpenMapLink)) } }
-            p.hint { (ui.t(Text::NetworkPrivateAddressHint)) }
-            div.table-wrap tabindex="0" role="region" aria-label=(ui.t(Text::NetworkDevicesHeading)) {
-                table {
-                    thead { tr {
-                        th scope="col" { (ui.t(Text::NetworkColName)) }
-                        th scope="col" { (ui.t(Text::NetworkColAddresses)) }
-                        th scope="col" { (ui.t(Text::NetworkColKind)) }
-                        th scope="col" { (ui.t(Text::NetworkMaker)) }
-                        th scope="col" { (ui.t(Text::NetworkColUplink)) }
-                        th scope="col" { (ui.t(Text::NetworkColPlace)) }
-                        th scope="col" { (ui.t(Text::NetworkColLastSeen)) }
-                    } }
-                    tbody {
-                        @for device in &devices {
-                            (row(&ui, device, &devices))
-                        }
-                    }
-                }
+        (crate::web::ui::section(&ui, "network-history", Text::NetworkHistoryHeading, None, html! {
+        form method="post" action=(ADMIN_NETWORK_HISTORY_DAYS) {
+            div.field {
+                label.label for="history-days" { (ui.t(Text::NetworkHistoryLabel)) }
+                p.hint #history-days-hint { (ui.t(Text::NetworkHistoryHint)) }
+                input.text-input.short-input type="text" #history-days name="days" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3" aria-describedby="history-days-hint" value=(history_days);
             }
+            (submit_button(&ui, Text::NetworkHistorySave))
+        }
+        form method="post" action=(ADMIN_NETWORK_HISTORY_FORGET) {
+            (danger_button(&ui, Text::NetworkHistoryForget))
         }
         }))
     };
     page(&ui, Text::NetworkTitle, false, main)
-}
-
-pub(crate) fn row(ui: &Ui, device: &Listed, all: &[Listed]) -> Markup {
-    // What it connects through, for those who can't see the map.
-    let uplink = device.uplink.as_deref().map(|mac| {
-        all.iter()
-            .find(|other| other.mac == mac)
-            .and_then(Listed::shown_name)
-            .unwrap_or(mac)
-            .to_string()
-    });
-    let link = [ADMIN_NETWORK_DEVICE, "?mac=", &device.mac].concat();
-    html! {
-        tr {
-            th scope="row" {
-                a href=(link) {
-                    @match device.shown_name() {
-                        Some(name) => { bdi { (name) } }
-                        None => { (ui.t(Text::NetworkUnnamed)) }
-                    }
-                }
-                @if !device.known {
-                    (' ') strong { (ui.t(Text::NetworkNewMark)) }
-                }
-                @if device.name.is_none() && let Some(by) = &device.reported_by {
-                    br;
-                    small {
-                        @match by {
-                            NameSource::Source(source) => { bdi { (source) } }
-                            NameSource::Container(_) => { (ui.t(Text::NetworkNameShortContainer)) }
-                            NameSource::Mdns(_) => { (ui.t(Text::NetworkNameShortMdns)) }
-                            NameSource::Ptr(_) => { (ui.t(Text::NetworkNameShortPtr)) }
-                        }
-                    }
-                }
-                br;
-                code { (device.mac) }
-            }
-            td {
-                @for (index, ip) in device.ips.iter().enumerate() {
-                    @if index > 0 { br; }
-                    code { (ip) }
-                }
-            }
-            td { @if let Some(kind) = device.kind { (ui.t(kind_text(kind))) } }
-            td {
-                @if device.private_address() {
-                    (ui.t(Text::NetworkMakerPrivateShort))
-                } @else if let Some(maker) = &device.maker {
-                    bdi { (maker) }
-                }
-            }
-            td { @if let Some(uplink) = &uplink { bdi { (uplink) } } }
-            td { @if let Some(place) = &device.place { bdi { (place) } } }
-            td { (when(ui, device.last_seen)) }
-        }
-    }
 }
 
 /// `GET /admin/network/device?mac=…`.
@@ -221,41 +153,45 @@ async fn render_device(
                 network::ports::of(db, &only, now())?,
                 network::ports::wakers(db, &only)?,
                 network::ports::checkers(db)?,
+                network::ports::ssh_line(db, &only, now())?,
+                network::ports::identified(db, &only, now())?,
             ))
         })
         .await;
-    let (device, ports, wakers) = match found {
+    let (device, ports, wakers, ssh_line, recognised) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-        Ok((found, ports, wakers, checkers)) => match found.into_iter().next() {
-            Some(device) => {
-                // The machines' latest service checks, for next time (each
-                // answers from what it has, at most once a minute). This is
-                // a GET, so it must stay two-step only: a plain admin
-                // session (or a link someone was sent) never makes machines
-                // work (audit 2026-11-30, #390).
-                if matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_))) {
-                    let hub = crate::machines::Hub::new(context.state.db.clone());
-                    for machine in checkers {
-                        if network::ports::may_ask(&machine, now()) {
-                            hub.send(&machine, network::ports::request(now()).1);
+        Ok((found, ports, wakers, checkers, ssh_line, recognised)) => {
+            match found.into_iter().next() {
+                Some(device) => {
+                    // The machines' latest service checks, for next time (each
+                    // answers from what it has, at most once a minute). This is
+                    // a GET, so it must stay two-step only: a plain admin
+                    // session (or a link someone was sent) never makes machines
+                    // work (audit 2026-11-30, #390).
+                    if matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_))) {
+                        let hub = crate::machines::Hub::new(context.state.db.clone());
+                        for machine in checkers {
+                            if network::ports::may_ask(&machine, now()) {
+                                hub.send(&machine, network::ports::request(now()).1);
+                            }
                         }
                     }
+                    (device, ports, wakers, ssh_line, recognised)
                 }
-                (device, ports, wakers)
+                // Gone (or never known): any answer is shown on the list instead.
+                None => {
+                    return match context.query.get("answer").filter(|token| {
+                        token.len() <= 100
+                            && token
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    }) {
+                        Some(token) => redirect(&[ADMIN_NETWORK, "?answer=", token].concat()),
+                        None => redirect(ADMIN_NETWORK),
+                    };
+                }
             }
-            // Gone (or never known): any answer is shown on the list instead.
-            None => {
-                return match context.query.get("answer").filter(|token| {
-                    token.len() <= 100
-                        && token
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                }) {
-                    Some(token) => redirect(&[ADMIN_NETWORK, "?answer=", token].concat()),
-                    None => redirect(ADMIN_NETWORK),
-                };
-            }
-        },
+        }
     };
     let two_step = matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_)));
     let woke = context
@@ -279,7 +215,7 @@ async fn render_device(
         @if let Some((ok, said)) = &woke {
             p.notice.(if *ok { "notice-done" } else { "notice-important" }) role="status" { (said) }
         }
-        p { a href=(ADMIN_NETWORK) { (ui.t(Text::NetworkBack)) } }
+        p { a href=(ADMIN_NETWORK_MAP) { (ui.t(Text::NetworkBack)) } }
         h1 {
             @match device.shown_name() {
                 Some(shown) => { bdi { (shown) } }
@@ -308,6 +244,10 @@ async fn render_device(
                 dt { (ui.t(Text::NetworkColAddresses)) }
                 dd { @for ip in &device.ips { code { (ip) } (' ') } }
             }
+            @if device.now.network.is_some() || device.now.vlan.is_some() {
+                dt { (ui.t(Text::NetworkOnNetwork)) }
+                dd { (super::network_map::network_words(&ui, &device.now)) }
+            }
             @if let Some(kind) = device.kind {
                 dt { (ui.t(Text::NetworkColKind)) }
                 dd { (ui.t(kind_text(kind))) }
@@ -323,6 +263,16 @@ async fn render_device(
                     @match &device.maker_by {
                         Some(source) => { bdi { (source) } }
                         None => { (ui.t(Text::NetworkMakerFromList)) }
+                    }
+                }
+            }
+            @if !device.announced.is_empty() {
+                dt { (ui.t(Text::NetworkAnnounced)) }
+                dd {
+                    ul.kind-pills {
+                        @for word in device.announced.iter().filter_map(|word| announced_text(word)) {
+                            li { (ui.t(word)) }
+                        }
                     }
                 }
             }
@@ -342,6 +292,9 @@ async fn render_device(
                 dd {
                     @for port in &ports {
                         (network::ports::port_name(*port).unwrap_or_default()) (' ') code { (port) }
+                        @if recognised.contains(port) {
+                            (' ') span.port-recognised title=(ui.t(Text::NetworkRecognisedHint)) { (ui.t(Text::NetworkRecognised)) }
+                        }
                         @if let Some(ip) = suggest {
                             (' ') a href=(uptime_link(ip, *port, device.shown_name())) { (ui.t(Text::NetworkSuggestUptime)) }
                             @if let Some(kind) = network::ports::app_kind(*port) {
@@ -351,6 +304,18 @@ async fn render_device(
                         br;
                     }
                     small { (ui.t(Text::NetworkAnswersOnHint)) }
+                }
+            }
+            @if let Some(line) = &ssh_line {
+                dt { (ui.t(Text::NetworkSshSays)) }
+                dd {
+                    @if let Some(found) = network::recog::ssh(line) {
+                        @if let Some(software) = &found.software { bdi { (software) } }
+                        @if let (Some(_), Some(_)) = (&found.software, &found.system) { (' ') (ui.t(Text::NetworkSshOn)) (' ') }
+                        @if let Some(system) = &found.system { bdi { (system) } }
+                        br;
+                    }
+                    small { code { (line) } }
                 }
             }
             dt { (ui.t(Text::NetworkFirstSeen)) }
@@ -479,7 +444,7 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         .await;
     match saved {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(true) => redirect(&[ADMIN_NETWORK, "?notice=saved"].concat()),
+        Ok(true) => redirect(&[ADMIN_NETWORK_MAP, "?notice=saved"].concat()),
         Ok(false) => redirect(ADMIN_NETWORK),
     }
 }
@@ -504,7 +469,7 @@ pub async fn forget(who: AdminSession, posted: Posted) -> Response {
         .await;
     match done {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(()) => redirect(&[ADMIN_NETWORK, "?notice=forgotten"].concat()),
+        Ok(()) => redirect(&[ADMIN_NETWORK_MAP, "?notice=forgotten"].concat()),
     }
 }
 
@@ -531,6 +496,66 @@ pub async fn save_gone(who: AdminSession, posted: Posted) -> Response {
     match done {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
         Ok(()) => redirect(&[ADMIN_NETWORK, "?notice=gone"].concat()),
+    }
+}
+
+/// `POST /admin/network/history`: how many days of network history to keep
+/// (0 to 365; 0 records nothing). Anything else changes nothing.
+pub async fn save_history(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Ok(days) = answer(&answers, "days").trim().parse::<i64>() else {
+        return redirect(ADMIN_NETWORK);
+    };
+    let (from, at) = (context.from, now());
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            let saved =
+                network::history::days(&db)? != days && network::history::set_days(&db, days)?;
+            if saved {
+                log(&db, &who, at, from, &network::history::days_log(days))?;
+            }
+            db.commit()
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(()) => redirect(&[ADMIN_NETWORK, "?notice=history"].concat()),
+    }
+}
+
+/// `POST /admin/network/history/forget`: asks first, then drops all of it.
+pub async fn forget_history(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    if answer(&answers, "sure") != "1" {
+        let ui = Ui::current();
+        let main = html! {
+            h1 { (ui.t(Text::NetworkHistoryForget)) }
+            (notice(&ui, NoticeKind::Important, Text::NetworkHistoryForgetAsk))
+            form method="post" action=(ADMIN_NETWORK_HISTORY_FORGET) {
+                (hidden_field("sure", "1"))
+                (danger_button(&ui, Text::NetworkHistoryForget))
+            }
+            p { a href=(ADMIN_NETWORK) { (ui.t(Text::CancelLink)) } }
+        };
+        return page(&ui, Text::NetworkHistoryForget, false, main);
+    }
+    let (from, at) = (context.from, now());
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            network::history::forget_all(&db)?;
+            log(&db, &who, at, from, network::history::FORGOT_LOG)?;
+            db.commit()
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(()) => redirect(&[ADMIN_NETWORK, "?notice=history-forgotten"].concat()),
     }
 }
 
@@ -637,7 +662,7 @@ fn uptime_link(ip: std::net::IpAddr, port: u16, name: Option<&str>) -> String {
 }
 
 /// Settings → App connections with this app filled in (#74).
-fn app_link(kind: &str, ip: std::net::IpAddr, port: u16, name: Option<&str>) -> String {
+pub(crate) fn app_link(kind: &str, ip: std::net::IpAddr, port: u16, name: Option<&str>) -> String {
     use network::ports::query_value;
     [
         ADMIN_CONNECTIONS,
@@ -652,4 +677,37 @@ fn app_link(kind: &str, ip: std::net::IpAddr, port: u16, name: Option<&str>) -> 
         "#connection-form",
     ]
     .concat()
+}
+
+/// The label for a multicast DNS kinds word, if it is one.
+pub(crate) fn announced_text(word: &str) -> Option<Text> {
+    Some(match word {
+        "printer" => Text::NetworkAnnouncedPrinter,
+        "scanner" => Text::NetworkAnnouncedScanner,
+        "cast" => Text::NetworkAnnouncedCast,
+        "airplay" => Text::NetworkAnnouncedAirplay,
+        "speaker" => Text::NetworkAnnouncedSpeaker,
+        "homekit" => Text::NetworkAnnouncedHomekit,
+        "hue" => Text::NetworkAnnouncedHue,
+        "home_assistant" => Text::NetworkAnnouncedHomeAssistant,
+        "matter" => Text::NetworkAnnouncedMatter,
+        "esphome" => Text::NetworkAnnouncedEsphome,
+        "computer" => Text::NetworkAnnouncedComputer,
+        "apple" => Text::NetworkAnnouncedApple,
+        "files" => Text::NetworkAnnouncedFiles,
+        "screen_sharing" => Text::NetworkAnnouncedScreenSharing,
+        "ssh" => Text::NetworkAnnouncedSsh,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod announced_tests {
+    #[test]
+    fn every_kinds_word_has_a_label() {
+        for word in ghostship_proto::kinds::KINDS {
+            assert!(super::announced_text(word).is_some(), "{word}");
+        }
+        assert!(super::announced_text("<script>").is_none());
+    }
 }

@@ -97,6 +97,12 @@ fn paths_stay_on_the_connections_address() {
     );
     assert_eq!(fill_path("/c?x={seconds:abc}", 0), None);
     assert_eq!(fill_path("/c?x={seconds:+1", 0), None);
+    // A day, for Thingport's featured model and its activity.
+    assert_eq!(
+        fill_path("/f?date={day:0}&from={day:-86400}", 1_800_000_000).as_deref(),
+        Some("/f?date=2027-01-15&from=2027-01-14")
+    );
+    assert!(path_ok("/api/dashboard/featured?date={day:0}"));
 }
 
 /// A one-route pretend app: answers every request with `answer`, and
@@ -1165,7 +1171,7 @@ async fn the_weather_sends_only_the_rounded_place() {
     let lines = run(&weather, &target, Some("52.5234,13.4049"), 0)
         .await
         .unwrap();
-    assert_eq!(lines[0].main, "5 °C");
+    assert_eq!(lines[0].main, "4.9 °C");
     run(&weather, &target, Some("40.71,-74.01,F"), 0)
         .await
         .unwrap();
@@ -2340,5 +2346,311 @@ fn a_pictures_path_is_only_ever_a_plain_path_on_the_app() {
                 .all_reads()
                 .any(|read| read.lines.iter().any(|line| line.picture.is_some()))
         );
+    }
+}
+
+#[test]
+fn an_image_is_one_name_whatever_its_tag_digest_or_start() {
+    for image in [
+        "docker.io/linuxserver/sonarr:latest",
+        "linuxserver/sonarr@sha256:abc123",
+        "LinuxServer/Sonarr",
+        "docker.io/linuxserver/sonarr:4.0@sha256:abc",
+    ] {
+        assert_eq!(image_name(image), "linuxserver/sonarr", "{image}");
+    }
+    assert_eq!(image_name("reg:5000/a/b:1"), "reg:5000/a/b");
+    assert_eq!(image_name("docker.io/library/nginx"), "nginx");
+    assert_eq!(image_name("nginx:1.27"), "nginx");
+}
+
+#[test]
+fn built_in_files_list_their_images_once_and_exactly() {
+    let mut seen: Vec<String> = Vec::new();
+    for (key, _) in BUILT_IN {
+        let Some(find) = built_in(key).and_then(|integration| integration.find) else {
+            continue;
+        };
+        assert!(find.images.len() <= MAX_FIND_IMAGES, "{key}");
+        for image in find.images {
+            assert_eq!(
+                image_name(&image),
+                image,
+                "{key}: {image} isn't written as a name"
+            );
+            assert!(!seen.contains(&image), "{image} is listed twice");
+            seen.push(image);
+        }
+    }
+    assert!(seen.len() > 10);
+}
+
+#[test]
+fn the_ports_the_network_page_knows_agree_with_the_files() {
+    for (port, kind) in [
+        (8096, "jellyfin"),
+        (8989, "sonarr"),
+        (7878, "radarr"),
+        (9696, "prowlarr"),
+        (32400, "plex"),
+        (2283, "immich"),
+        (8686, "lidarr"),
+        (5055, "seerr"),
+    ] {
+        assert_eq!(crate::network::ports::app_kind(port), Some(kind));
+        let find = built_in(kind).and_then(|integration| integration.find);
+        assert_eq!(find.and_then(|find| find.port), Some(port), "{kind}");
+    }
+}
+
+#[test]
+fn a_plugin_may_say_how_to_find_its_app_but_not_with_a_sloppy_name() {
+    let base = |find: &str| -> Vec<u8> {
+        let mut text = std::fs::read_to_string("integrations/sonarr.json").unwrap();
+        let start = text.find("  \"find\"").unwrap();
+        let end = text[start..].find("},\n").unwrap() + start + 3;
+        text.replace_range(start..end, find);
+        text.into_bytes()
+    };
+    let good = base("  \"find\": {\"images\": [\"me/app\"], \"port\": 80},\n");
+    assert!(read(&good).is_ok());
+    let sloppy = base("  \"find\": {\"images\": [\"Me/App:latest\"]},\n");
+    assert!(read(&sloppy).is_err());
+    let none = base("");
+    assert!(read(&none).unwrap().find.is_none());
+}
+
+fn custom_target(address: &str) -> Target {
+    Target {
+        address: crate::fetch::AppAddress::parse_connection(address).unwrap(),
+        trusted: None,
+    }
+}
+
+#[tokio::test]
+async fn a_custom_api_shows_its_values_and_sends_the_key_as_asked() {
+    use crate::integrations::custom::{How, SignIn, Spec, Value1, build};
+    let (address, seen) = recording_app(
+        r#"{"data": {"users": 12345, "disk": {"used": 5368709120}, "name": "Home"}}"#,
+    )
+    .await;
+    let spec = Spec {
+        name: "My Stats".into(),
+        sign_in: SignIn::Bearer,
+        sign_in_name: String::new(),
+        path: "/api/stats".into(),
+        rows: String::new(),
+        values: vec![
+            Value1 {
+                label: "Users".into(),
+                path: "data.users".into(),
+                how: How::Thousands,
+            },
+            Value1 {
+                label: "Disk".into(),
+                path: "data.disk.used".into(),
+                how: How::Size,
+            },
+            Value1 {
+                label: "Name".into(),
+                path: "data.name".into(),
+                how: How::Text,
+            },
+            // Not in the answer: left out, the rest still show.
+            Value1 {
+                label: "Gone".into(),
+                path: "data.nothing".into(),
+                how: How::Text,
+            },
+        ],
+        every: None,
+    };
+    let integration = read(&build(&spec, "custom-my-stats").unwrap()).unwrap();
+    let lines = run(
+        &integration,
+        &custom_target(&address),
+        Some("secret-token-1"),
+        0,
+    )
+    .await
+    .unwrap();
+    let main: Vec<&str> = lines.iter().map(|line| line.main.as_str()).collect();
+    assert_eq!(main, ["Users: 12,345", "Disk: 5.0 GB", "Name: Home"]);
+    let asked = seen.lock().unwrap().join("\n");
+    assert!(asked.starts_with("GET /api/stats HTTP/1.1"), "{asked}");
+    assert!(
+        asked
+            .to_lowercase()
+            .contains("authorization: bearer secret-token-1")
+    );
+}
+
+#[tokio::test]
+async fn a_custom_api_list_makes_a_line_a_row_and_only_a_few() {
+    use crate::integrations::custom::{How, SignIn, Spec, Value1, build};
+    let rows: Vec<String> = (1..=12)
+        .map(|n| format!(r#"{{"name": "Job {n}", "state": "ok", "took": {n}}}"#))
+        .collect();
+    let answer: &'static str =
+        Box::leak(format!(r#"{{"data": {{"items": [{}]}}}}"#, rows.join(",")).into_boxed_str());
+    let (address, _seen) = recording_app(answer).await;
+    let spec = Spec {
+        name: "Jobs".into(),
+        sign_in: SignIn::None,
+        sign_in_name: String::new(),
+        path: "/jobs".into(),
+        rows: "data.items".into(),
+        values: vec![
+            Value1 {
+                label: "Name".into(),
+                path: "name".into(),
+                how: How::Text,
+            },
+            Value1 {
+                label: "State".into(),
+                path: "state".into(),
+                how: How::Text,
+            },
+            Value1 {
+                label: "Took".into(),
+                path: "took".into(),
+                how: How::Whole,
+            },
+        ],
+        every: Some(60),
+    };
+    let integration = read(&build(&spec, "custom-jobs").unwrap()).unwrap();
+    assert_eq!(integration.every, Some(60));
+    let lines = run(&integration, &custom_target(&address), None, 0)
+        .await
+        .unwrap();
+    assert_eq!(lines.len(), 8);
+    assert_eq!(lines[0].main, "Job 1");
+    assert_eq!(lines[0].sub, "State: ok · Took: 1");
+}
+
+#[tokio::test]
+async fn a_custom_api_that_answers_something_else_says_so_and_shows_nothing_made_up() {
+    use crate::integrations::custom::{How, SignIn, Spec, Value1, build};
+    let spec = Spec {
+        name: "Odd".into(),
+        sign_in: SignIn::None,
+        sign_in_name: String::new(),
+        path: "/x".into(),
+        rows: String::new(),
+        values: vec![Value1 {
+            label: "Users".into(),
+            path: "data.users".into(),
+            how: How::Whole,
+        }],
+        every: None,
+    };
+    let integration = read(&build(&spec, "custom-odd").unwrap()).unwrap();
+    for answer in [
+        r#"{"other": 1}"#,
+        r#"not json"#,
+        r#"[1,2]"#,
+        r#"{"data": {"users": "many"}}"#,
+    ] {
+        let (address, _seen) = recording_app(answer).await;
+        assert!(
+            run(&integration, &custom_target(&address), None, 0)
+                .await
+                .is_err(),
+            "{answer}"
+        );
+    }
+}
+
+fn sheet_file(privacy: Value, find: Option<Value>, reads: bool) -> String {
+    let mut file = serde_json::json!({
+        "format": 1, "key": "x-test", "name": "X", "version": "1",
+        "sign_in": {"style": "none"},
+        "privacy": privacy,
+    });
+    if let Some(find) = find {
+        file["find"] = find;
+    }
+    if reads {
+        file["reads"] = serde_json::json!([{"path": "/a", "lines": [{"main": ["w"]}]}]);
+        file["words"] = serde_json::json!({"w": "{n}"});
+    }
+    file.to_string()
+}
+
+fn good_sheet() -> Value {
+    serde_json::json!({
+        "records": ["It records what each person played."],
+        "why": "To show what was watched.",
+        "how_long": "Kept until the admin deletes it.",
+        "member_accounts": true,
+        "evidence": ["x-test#doc-1"]
+    })
+}
+
+#[test]
+fn a_sheet_with_no_evidence_is_refused() {
+    let mut sheet = good_sheet();
+    assert!(read_any(sheet_file(sheet.clone(), None, true).as_bytes()).is_ok());
+    sheet["evidence"] = serde_json::json!([]);
+    assert!(read_any(sheet_file(sheet.clone(), None, true).as_bytes()).is_err());
+    sheet["evidence"] = serde_json::json!(["no-hash-here"]);
+    assert!(read_any(sheet_file(sheet, None, true).as_bytes()).is_err());
+}
+
+#[test]
+fn a_record_without_a_full_stop_is_refused() {
+    let mut sheet = good_sheet();
+    sheet["records"] = serde_json::json!(["It records what each person played"]);
+    assert!(read_any(sheet_file(sheet, None, true).as_bytes()).is_err());
+    let mut sheet = good_sheet();
+    sheet["records"] = serde_json::json!([]);
+    assert!(read_any(sheet_file(sheet, None, true).as_bytes()).is_err());
+    let mut sheet = good_sheet();
+    sheet["why"] = serde_json::json!("x".repeat(210) + ".");
+    assert!(read_any(sheet_file(sheet, None, true).as_bytes()).is_err());
+}
+
+#[test]
+fn a_recognise_only_file_needs_images_and_a_sheet() {
+    let find = serde_json::json!({"images": ["example/x"]});
+    let only = read_any(sheet_file(good_sheet(), Some(find.clone()), false).as_bytes()).unwrap();
+    assert!(only.recognise_only());
+    // No images, or no sheet, is refused.
+    assert!(read_any(sheet_file(good_sheet(), None, false).as_bytes()).is_err());
+    assert!(
+        read_any(
+            sheet_file(good_sheet(), Some(serde_json::json!({"images": []})), false).as_bytes()
+        )
+        .is_err()
+    );
+    let no_sheet = serde_json::json!({
+        "format": 1, "key": "x-test", "name": "X", "version": "1",
+        "sign_in": {"style": "none"}, "find": find
+    })
+    .to_string();
+    assert!(read_any(no_sheet.as_bytes()).is_err());
+}
+
+#[test]
+fn an_unknown_field_in_a_sheet_is_refused() {
+    let mut sheet = good_sheet();
+    sheet["secret_plan"] = serde_json::json!("x");
+    assert!(read_any(sheet_file(sheet, None, true).as_bytes()).is_err());
+}
+
+#[test]
+fn only_a_built_in_file_may_carry_a_sheet() {
+    // A plugin's or a custom file is read with `read`, which refuses it.
+    assert!(read(sheet_file(good_sheet(), None, true).as_bytes()).is_err());
+}
+
+#[test]
+fn every_shipped_sheet_passes_the_check() {
+    for (key, text) in BUILT_IN {
+        let found = read_any(text.as_bytes()).unwrap();
+        if let Some(sheet) = &found.privacy {
+            assert!(!sheet.evidence.is_empty(), "{key}");
+        }
     }
 }

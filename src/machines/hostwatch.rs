@@ -55,7 +55,7 @@ pub fn short(key: &str) -> String {
     }
     use sha2::Digest;
     let hash = sha2::Sha256::digest(key.as_bytes());
-    let tail: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let tail = crate::auth::hex(&hash[..4]);
     let head: String = key.chars().take(KEY_WHOLE - 9).collect();
     format!("{head}#{tail}")
 }
@@ -64,8 +64,8 @@ pub fn short(key: &str) -> String {
 /// allows it.
 pub fn wanted(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, allowed, .. }
-        if features.iter().take(20).any(|w| w == ghostship_proto::inventory::FEATURE_HOSTWATCH)
-            && allowed.iter().take(20).any(|w| w == "hostwatch"))
+        if features.iter().take(crate::machines::MAX_WORDS).any(|w| w == ghostship_proto::inventory::FEATURE_HOSTWATCH)
+            && allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "hostwatch"))
 }
 
 /// Makes a subject from the rest of its text.
@@ -677,10 +677,7 @@ fn short_value(repo: &str) -> String {
         return repo.to_string();
     }
     use sha2::Digest;
-    sha2::Sha256::digest(repo.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::auth::hex(&sha2::Sha256::digest(repo.as_bytes()))
 }
 
 /// Why "expected" was refused.
@@ -769,6 +766,40 @@ pub fn mark_expected(
         (machine, subject),
     )?;
     Ok(Ok(parsed))
+}
+
+/// Files Bottleship wrote or removed on the machine (a stack write, C3),
+/// known now with their new fingerprints, so host watch doesn't raise its
+/// own alert for a change an admin asked for. An empty fingerprint is a
+/// file removed: forgotten.
+pub fn mark_written(
+    db: &Connection,
+    machine: &str,
+    files: &[ghostship_proto::hostwatch::WatchedFile],
+    by: Option<i64>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    for file in files
+        .iter()
+        .take(ghostship_proto::stacks::MAX_STACK_FILES * 2)
+    {
+        let path = super::clean(&file.path, MAX_KEY);
+        if file.hmac.is_empty() {
+            db.execute(
+                "DELETE FROM host_watch_known WHERE machine_id = ?1 AND kind = 'file' AND key = ?2",
+                (machine, &path),
+            )?;
+        } else {
+            remember(db, machine, "file", &path, &file.hmac, by, now)?;
+        }
+        // Nothing waits to be marked for it any more.
+        let subject = Subject::File(path).text();
+        db.execute(
+            "DELETE FROM host_watch_known WHERE machine_id = ?1 AND kind = 'pending' AND key = ?2",
+            (machine, &subject),
+        )?;
+    }
+    Ok(())
 }
 
 /// Forgets a machine's baseline and known things (its host no longer allows

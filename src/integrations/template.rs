@@ -42,7 +42,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadTemplate(pub String);
 
-const MODIFIERS: [&str; 24] = [
+const MODIFIERS: [&str; 25] = [
     "02",
     "count",
     "grouped",
@@ -62,6 +62,7 @@ const MODIFIERS: [&str; 24] = [
     "money_in",
     "starts",
     "round",
+    "decimal",
     "word",
     "band",
     "not_starts",
@@ -473,6 +474,20 @@ fn placeholder<'a>(inside: &str, context: &Context<'a>) -> Option<String> {
                         .max_by_key(|(at, _)| *at)?
                         .1;
                     owned(Value::String(word.clone()))
+                }),
+            "decimal" => value
+                .as_deref()
+                .and_then(number)
+                .filter(|number| number.abs() <= MOST_ROUNDED)
+                .and_then(|number| {
+                    // One decimal, below zero too; `-0.04` is `0.0`, never "-0.0".
+                    let tenths = (number * 10.0).round() as i64;
+                    owned(Value::String(format!(
+                        "{}{}.{}",
+                        if tenths < 0 { "-" } else { "" },
+                        tenths.abs() / 10,
+                        tenths.abs() % 10
+                    )))
                 }),
             "round" => value
                 .as_deref()

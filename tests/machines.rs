@@ -46,6 +46,7 @@ async fn site_with(key: SecretKey, folder: tempfile::TempDir) -> Site {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        pictures: Default::default(),
         db: db.clone(),
         auth,
         home_networks: Vec::new().into(),
@@ -183,6 +184,7 @@ async fn a_ghostship_pairs_connects_reports_and_is_removed() {
         arch: "aarch64".into(),
         allowed: vec!["stats".into(), "containers".into()],
         features: Vec::new(),
+        seat: None,
     };
     let stats = FromGhostship::Stats(Stats {
         at: 1,
@@ -194,7 +196,10 @@ async fn a_ghostship_pairs_connects_reports_and_is_removed() {
     });
     let containers = FromGhostship::Containers {
         at: 1,
+        problem: None,
         containers: vec![Container {
+            protected: false,
+            labels: Vec::new(),
             name: "jellyfin".into(),
             image: "jellyfin/jellyfin:latest".into(),
             state: "running".into(),
@@ -292,6 +297,23 @@ async fn only_the_paired_key_connects_and_a_reinstall_needs_pairing_again() {
     }
 }
 
+/// #513: `bottleship machine-add`.
+#[tokio::test]
+async fn machine_add_prints_a_code_that_pairs() {
+    let site = site().await;
+    let code = site
+        .db
+        .call(|db| {
+            bottleship::machines::add_from_server_shell(db, " Server ", bottleship::web::now())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let typed = PairingCode::parse(&code.shown()).unwrap();
+    let (_, _, id) = pair(&site, &typed).await.unwrap();
+    assert_eq!(machine(&site, &id).await.name, "Server");
+}
+
 #[tokio::test]
 async fn pairing_is_limited() {
     let _turn = TURN.lock().await;
@@ -318,6 +340,7 @@ async fn a_replayed_connection_start_never_pushes_the_real_ghostship_aside() {
         arch: "aarch64".into(),
         allowed: vec![],
         features: Vec::new(),
+        seat: None,
     };
     // The real Ghostship connects; an eavesdropper records its first message.
     let (started, recorded) = ghostship_proto::session_start(&id, &keys, &bottleship_key).unwrap();
@@ -402,6 +425,7 @@ async fn pairing_again_ends_the_connection_on_the_old_key() {
         arch: "x".into(),
         allowed: vec![],
         features: Vec::new(),
+        seat: None,
     };
     old.send(Message::Binary(channel.seal(&hello).unwrap().into()))
         .await
@@ -496,6 +520,7 @@ async fn connected_with(
         arch: "x".into(),
         allowed: allowed.iter().map(|word| (*word).to_string()).collect(),
         features: features.iter().map(|word| (*word).to_string()).collect(),
+        seat: None,
     };
     socket
         .send(Message::Binary(channel.seal(&hello).unwrap().into()))
@@ -611,7 +636,7 @@ async fn log_lines_come_back_for_the_one_asking_and_nothing_is_kept() {
     let refused = FromGhostship::Result {
         id: asked.id,
         ok: false,
-        message: "this machine doesn't allow \"logs\"".into(),
+        message: "this host doesn't allow \"logs\"".into(),
     };
     socket
         .send(Message::Binary(channel.seal(&refused).unwrap().into()))
@@ -824,4 +849,654 @@ async fn units_are_asked_for_once_stored_and_only_with_a_ghostship_that_lists_th
     .await;
     assert!(quiet.is_err());
     asking.abort();
+}
+
+/// The next request that isn't a ping, or `None` within `wait`.
+async fn request_within(
+    socket: &mut Socket,
+    channel: &mut ghostship_proto::Channel,
+    wait: Duration,
+) -> Option<ToGhostship> {
+    tokio::time::timeout(wait, next_request(socket, channel))
+        .await
+        .ok()
+}
+
+#[tokio::test]
+async fn an_older_ghostship_is_never_sent_the_new_requests() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "old", &["inspect", "containers"], &[]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    // Refused at once, without waiting for an answer.
+    let asked = tokio::time::timeout(Duration::from_secs(5), hub.inspect(&id, "web")).await;
+    assert!(matches!(
+        asked,
+        Ok(Err(bottleship::machines::Answer::Refused(_)))
+    ));
+    // Even sent straight to the connection, it is not passed on.
+    assert!(hub.send(
+        &id,
+        ToGhostship::Inspect(ghostship_proto::inspect::InspectRequest {
+            id: 5,
+            at: 0,
+            container: "web".into(),
+        })
+    ));
+    let sent = request_within(&mut socket, &mut channel, Duration::from_secs(1)).await;
+    assert!(!matches!(sent, Some(ToGhostship::Inspect(_))), "{sent:?}");
+}
+
+#[tokio::test]
+async fn details_come_back_cleaned_and_an_unasked_answer_is_dropped() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "new", &["inspect", "containers"], &["inspect"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+
+    // An answer nobody asked for is dropped; the connection stays open.
+    let stray = FromGhostship::Inspected {
+        id: 999_999,
+        details: Box::default(),
+    };
+    socket
+        .send(Message::Binary(channel.seal(&stray).unwrap().into()))
+        .await
+        .unwrap();
+
+    let asking = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move { hub.inspect(&id, "web").await })
+    };
+    let Some(ToGhostship::Inspect(asked)) =
+        request_within(&mut socket, &mut channel, Duration::from_secs(5)).await
+    else {
+        panic!("expected an inspect request")
+    };
+    assert_eq!(asked.container, "web");
+    // A careless Ghostship shows a secret; Bottleship hides it again.
+    let details = ghostship_proto::inspect::ContainerDetails {
+        name: "web".into(),
+        env: vec![ghostship_proto::inspect::EnvVar {
+            name: "TOKEN".into(),
+            value: Some("abc".into()),
+        }],
+        ..Default::default()
+    };
+    let answer = FromGhostship::Inspected {
+        id: asked.id,
+        details: Box::new(details),
+    };
+    socket
+        .send(Message::Binary(channel.seal(&answer).unwrap().into()))
+        .await
+        .unwrap();
+    let got = asking.await.unwrap().unwrap();
+    assert_eq!(got.name, "web");
+    assert_eq!(got.env[0].value, None);
+    assert!(hub.is_connected(&id));
+}
+
+#[tokio::test]
+async fn storage_pages_are_put_together_in_order() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "disks", &["containers"], &["storage"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let asking = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move { hub.storage(&id).await })
+    };
+    let Some(ToGhostship::Storage(asked)) =
+        request_within(&mut socket, &mut channel, Duration::from_secs(5)).await
+    else {
+        panic!("expected a storage request")
+    };
+    let image = |name: &str| ghostship_proto::storage::ImageUse {
+        id: name.into(),
+        tags: vec![format!("example.com/{name}:1")],
+        size: 10,
+        shared_size: None,
+        created: 0,
+        containers: 0,
+        kept: None,
+    };
+    for (page, name) in [(1, "second"), (0, "first")] {
+        let part = FromGhostship::Storage(ghostship_proto::storage::StoragePage {
+            id: asked.id,
+            at: 7,
+            page,
+            pages: 2,
+            truncated: false,
+            part: ghostship_proto::storage::StoragePart::Images(vec![image(name)]),
+        });
+        socket
+            .send(Message::Binary(channel.seal(&part).unwrap().into()))
+            .await
+            .unwrap();
+    }
+    let storage = asking.await.unwrap().unwrap();
+    let names: Vec<&str> = storage
+        .images
+        .iter()
+        .map(|image| image.id.as_str())
+        .collect();
+    assert_eq!(names, ["first", "second"]);
+    // Asked again within the minute: kept, not asked again.
+    let again = tokio::time::timeout(Duration::from_secs(2), hub.storage(&id)).await;
+    assert!(matches!(again, Ok(Ok(_))));
+}
+
+/// Every request sent within `wait`, Pings aside.
+async fn requests_within(
+    socket: &mut Socket,
+    channel: &mut ghostship_proto::Channel,
+    wait: Duration,
+) -> Vec<ToGhostship> {
+    let mut seen = Vec::new();
+    while let Some(request) = request_within(socket, channel, wait).await {
+        seen.push(request);
+    }
+    seen
+}
+
+#[tokio::test]
+async fn update_report_is_asked_once_and_stored() {
+    use ghostship_proto::updates::{UpdateItem, UpdateReport, UpdateSource, UpdateState};
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) = connected_with(
+        &site,
+        "updates",
+        &["update", "registries"],
+        &["update_check", "registries"],
+    )
+    .await;
+    let sent = requests_within(&mut socket, &mut channel, Duration::from_secs(2)).await;
+    let count =
+        |wanted: fn(&ToGhostship) -> bool| sent.iter().filter(|request| wanted(request)).count();
+    assert_eq!(
+        count(|r| matches!(r, ToGhostship::UpdatesWanted(_))),
+        1,
+        "{sent:?}"
+    );
+    assert_eq!(
+        count(|r| matches!(r, ToGhostship::RegistriesWanted(_))),
+        1,
+        "{sent:?}"
+    );
+    let report = FromGhostship::UpdateReport(UpdateReport {
+        at: 50,
+        checked_at: 50,
+        items: vec![UpdateItem {
+            container: "paperless".into(),
+            image: "ghcr.io/example/paperless:2".into(),
+            state: UpdateState::Newer,
+            source: UpdateSource::Registry,
+            can_update: true,
+            why_not: None,
+            quadlet: false,
+            volumes: vec!["paperless_data".into()],
+        }],
+        podman_error: None,
+    });
+    socket
+        .send(Message::Binary(channel.seal(&report).unwrap().into()))
+        .await
+        .unwrap();
+    let mut rows = Vec::new();
+    for _ in 0..50 {
+        rows = site
+            .db
+            .read(bottleship::machines::updates::all)
+            .await
+            .unwrap();
+        if !rows.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].machine_id, id);
+    assert_eq!(rows[0].volumes, ["paperless_data"]);
+}
+
+#[tokio::test]
+async fn an_older_ghostship_is_never_sent_updates_wanted() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (_id, mut socket, mut channel) =
+        connected_with(&site, "older", &["update", "registries"], &[]).await;
+    let sent = requests_within(&mut socket, &mut channel, Duration::from_secs(2)).await;
+    assert!(
+        !sent.iter().any(|request| matches!(
+            request,
+            ToGhostship::UpdatesWanted(_) | ToGhostship::RegistriesWanted(_)
+        )),
+        "{sent:?}"
+    );
+}
+
+/// Every file under `folder`, read whole.
+fn all_bytes(folder: &std::path::Path) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            bytes.extend(all_bytes(&path));
+        } else if let Ok(read) = std::fs::read(&path) {
+            bytes.extend(read);
+        }
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn password_never_stored() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "registry", &["registries"], &["registries"]).await;
+    // Made of parts so no scanner takes it for a real secret.
+    let secret = ["sea", "-lion-", "7731"].concat();
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let asking = {
+        let (hub, id, secret) = (hub.clone(), id.clone(), secret.clone());
+        tokio::spawn(async move {
+            hub.registry_login(&id, None, "ghcr.io".into(), "robot".into(), secret)
+                .await
+        })
+    };
+    let asked = loop {
+        match request_within(&mut socket, &mut channel, Duration::from_secs(5)).await {
+            Some(ToGhostship::RegistryLogin(asked)) => break asked,
+            Some(_) => {}
+            None => panic!("no login request came"),
+        }
+    };
+    assert_eq!(asked.password, secret);
+    assert!(!format!("{asked:?}").contains(&secret));
+    let answer = FromGhostship::Result {
+        id: asked.id,
+        ok: true,
+        message: "login saved for ghcr.io".into(),
+    };
+    socket
+        .send(Message::Binary(channel.seal(&answer).unwrap().into()))
+        .await
+        .unwrap();
+    let came = asking.await.unwrap();
+    assert!(
+        matches!(came, bottleship::machines::Answer::Done(_)),
+        "{came:?}"
+    );
+    let stored = all_bytes(site._folder.path());
+    assert!(
+        !stored
+            .windows(secret.len())
+            .any(|window| window == secret.as_bytes()),
+        "the password is in Bottleship's files"
+    );
+}
+
+#[tokio::test]
+async fn an_update_in_a_run_waits_for_its_outcome() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) = connected_with(&site, "bulk", &["update"], &[]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let waiting = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move {
+            hub.act_and_wait(&id, ghostship_proto::ContainerAction::Update, "web")
+                .await
+        })
+    };
+    let asked = loop {
+        match request_within(&mut socket, &mut channel, Duration::from_secs(5)).await {
+            Some(ToGhostship::Action(asked)) => break asked,
+            Some(_) => {}
+            None => panic!("no action came"),
+        }
+    };
+    assert_eq!(asked.container, "web");
+    let started = FromGhostship::Result {
+        id: asked.id,
+        ok: true,
+        message: "updating web".into(),
+    };
+    socket
+        .send(Message::Binary(channel.seal(&started).unwrap().into()))
+        .await
+        .unwrap();
+    // Started is not finished: the run still waits.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished());
+    let ended = FromGhostship::Updated {
+        container: "web".into(),
+        outcome: ghostship_proto::UpdateOutcome::PutBack,
+        message: "the new version didn't start; the old one is back".into(),
+    };
+    socket
+        .send(Message::Binary(channel.seal(&ended).unwrap().into()))
+        .await
+        .unwrap();
+    let came = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        came,
+        bottleship::machines::Answer::Refused(
+            "the new version didn't start; the old one is back".into()
+        )
+    );
+}
+
+#[tokio::test]
+async fn log_search_pages_are_put_together_in_order_and_cleaned() {
+    use ghostship_proto::LogLine;
+    use ghostship_proto::logs::LogsPage;
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "logs", &["containers", "logs"], &["log_search"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let asking = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move {
+            hub.logs_range(
+                &id,
+                bottleship::machines::asks::LogsAsk {
+                    container: "jellyfin".into(),
+                    since_ns: 1_000,
+                    until_ns: 9_000,
+                    contains: "disk".into(),
+                    most: 200,
+                    regex: false,
+                    bars: 0,
+                },
+            )
+            .await
+        })
+    };
+    let Some(ToGhostship::LogsRange(asked)) =
+        request_within(&mut socket, &mut channel, Duration::from_secs(5)).await
+    else {
+        panic!("expected a log search request")
+    };
+    assert_eq!(
+        (
+            asked.container.as_str(),
+            asked.contains.as_str(),
+            asked.since_ns,
+            asked.most
+        ),
+        ("jellyfin", "disk", 1_000, 200)
+    );
+    let secret = ["k3y", "-of-", "9921"].concat();
+    let line = |at_ns: i64, text: String| LogLine {
+        at_ns,
+        error_stream: false,
+        text,
+    };
+    // The last page first: Bottleship waits for all and keeps their order.
+    let pages = [
+        LogsPage {
+            id: asked.id,
+            page: 1,
+            last: true,
+            scanned: 40,
+            cut: true,
+            oldest_ns: Some(1_500),
+            lines: vec![line(
+                3_000,
+                format!("GET /cover?api_key={secret} disk full"),
+            )],
+            counts: None,
+        },
+        LogsPage {
+            id: asked.id,
+            page: 0,
+            last: false,
+            scanned: 20,
+            cut: false,
+            oldest_ns: None,
+            lines: vec![line(2_000, "disk check started".into())],
+            counts: None,
+        },
+    ];
+    for page in pages {
+        socket
+            .send(Message::Binary(
+                channel.seal(&FromGhostship::LogsPage(page)).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+    }
+    let found = asking.await.unwrap().unwrap();
+    let texts: Vec<&str> = found.lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0], "disk check started");
+    assert!(texts[1].contains("disk full"));
+    assert!(!texts[1].contains(&secret), "{texts:?}");
+    assert!(found.cut);
+    assert_eq!(found.oldest_ns, Some(1_500));
+}
+
+// ------------------------------------------------------------ C3 stacks
+
+fn quadlet_place(name: &str) -> ghostship_proto::stacks::StackPlace {
+    ghostship_proto::stacks::StackPlace {
+        kind: ghostship_proto::stacks::StackKind::Quadlet,
+        role: ghostship_proto::stacks::FolderRole::Stacks,
+        folder: 0,
+        name: name.into(),
+    }
+}
+
+fn stack_summary(name: &str) -> ghostship_proto::stacks::StackSummary {
+    ghostship_proto::stacks::StackSummary {
+        place: quadlet_place(name),
+        writable: true,
+        protected: false,
+        previous: false,
+        files: vec![ghostship_proto::stacks::StackFileInfo {
+            name: "web.container".into(),
+            kind: "container".into(),
+            hmac: "cd".repeat(32),
+            bytes: 30,
+        }],
+        units: Vec::new(),
+        containers: Vec::new(),
+        warnings: Vec::new(),
+    }
+}
+
+async fn send(
+    socket: &mut Socket,
+    channel: &mut ghostship_proto::Channel,
+    message: &FromGhostship,
+) {
+    socket
+        .send(Message::Binary(channel.seal(message).unwrap().into()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn stacks_are_asked_only_from_a_ghostship_that_lists_them() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    // An older Ghostship: never asked, and a write is refused unsent.
+    let (old, mut old_socket, mut old_channel) =
+        connected_with(&site, "old stacks", &["containers", "stack_write"], &[]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let write = bottleship::machines::asks::StackWrite {
+        place: quadlet_place("media"),
+        files: Vec::new(),
+        remove: Vec::new(),
+        expect: Vec::new(),
+        deploy: false,
+        put_back_on_failure: false,
+    };
+    let refused =
+        tokio::time::timeout(Duration::from_secs(5), hub.stack_write(&old, write, None)).await;
+    assert!(matches!(
+        refused,
+        Ok(Err(bottleship::machines::Answer::Refused(_)))
+    ));
+    let sent = requests_within(&mut old_socket, &mut old_channel, Duration::from_secs(6)).await;
+    assert!(
+        !sent.iter().any(|request| matches!(
+            request,
+            ToGhostship::StacksAsk(_) | ToGhostship::StackWrite(_)
+        )),
+        "{sent:?}"
+    );
+
+    // One that lists them is asked with the inventory; the answer is kept.
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "new stacks", &["containers"], &["stacks"]).await;
+    let asked = loop {
+        match request_within(&mut socket, &mut channel, Duration::from_secs(10)).await {
+            Some(ToGhostship::StacksAsk(asked)) => break asked,
+            Some(_) => {}
+            None => panic!("no stacks request came"),
+        }
+    };
+    let page = FromGhostship::Stacks(ghostship_proto::stacks::StacksPage {
+        id: asked.id,
+        at: 1,
+        page: 0,
+        pages: 1,
+        truncated: false,
+        engine: ghostship_proto::stacks::Engine::Podman,
+        selinux: Some(false),
+        stacks: vec![stack_summary("media")],
+        bind_roots: Vec::new(),
+    });
+    send(&mut socket, &mut channel, &page).await;
+    let mut kept = None;
+    for _ in 0..50 {
+        kept = hub.stacks(&id).await.ok();
+        if kept.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let kept = kept.expect("the stacks were kept");
+    assert_eq!(kept.stacks[0].place.name, "media");
+}
+
+#[tokio::test]
+async fn stack_files_go_to_the_asker_and_are_never_stored() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "files", &["containers", "stack_read"], &["stacks"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let asking = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move { hub.stack_files(&id, &quadlet_place("media")).await })
+    };
+    let asked = loop {
+        match request_within(&mut socket, &mut channel, Duration::from_secs(5)).await {
+            Some(ToGhostship::StackRead(asked)) => break asked,
+            Some(_) => {}
+            None => panic!("no read request came"),
+        }
+    };
+    // Invented text, made of parts so it is easy to look for.
+    let text = ["[Container]\nImage=example.com/", "pelican-", "4410", "\n"].concat();
+    for page in ghostship_proto::stacks::files_pages(
+        asked.id,
+        vec![ghostship_proto::stacks::StackFile {
+            name: "web.container".into(),
+            text: text.clone(),
+        }],
+    ) {
+        send(&mut socket, &mut channel, &FromGhostship::StackFiles(page)).await;
+    }
+    let files = asking.await.unwrap().unwrap();
+    assert_eq!(files[0].text, text);
+    let marker = ["pelican-", "4410"].concat();
+    let stored = all_bytes(site._folder.path());
+    assert!(
+        !stored
+            .windows(marker.len())
+            .any(|window| window == marker.as_bytes()),
+        "a stack's text is in Bottleship's files"
+    );
+}
+
+#[tokio::test]
+async fn written_files_are_marked_known_for_host_watch() {
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) = connected_with(
+        &site,
+        "writes",
+        &["containers", "stack_write"],
+        &["stacks", "stack_files"],
+    )
+    .await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let asking = {
+        let (hub, id) = (hub.clone(), id.clone());
+        tokio::spawn(async move {
+            hub.stack_act(
+                &id,
+                &quadlet_place("media"),
+                ghostship_proto::stacks::StackAction::Deploy,
+                Vec::new(),
+                None,
+            )
+            .await
+        })
+    };
+    let asked = loop {
+        match request_within(&mut socket, &mut channel, Duration::from_secs(5)).await {
+            Some(ToGhostship::StackAct(asked)) => break asked,
+            Some(_) => {}
+            None => panic!("no stack request came"),
+        }
+    };
+    let done = FromGhostship::StackDone(ghostship_proto::stacks::StackDone {
+        id: asked.id,
+        ok: true,
+        message: "Deployed media.".into(),
+        watched: vec![
+            ghostship_proto::hostwatch::WatchedFile {
+                path: "quadlets/4/media/web.container".into(),
+                hmac: "ab".repeat(32),
+            },
+            ghostship_proto::hostwatch::WatchedFile {
+                path: "quadlets/4/media/db.container".into(),
+                hmac: "ef".repeat(32),
+            },
+        ],
+        summary: Some(stack_summary("media")),
+        output: vec!["Started web.service".into()],
+    });
+    send(&mut socket, &mut channel, &done).await;
+    let answer = asking.await.unwrap().unwrap();
+    assert!(answer.ok);
+    let known: i64 = {
+        let id = id.clone();
+        site.db
+            .read(move |db| {
+                db.query_row(
+                    "SELECT count(*) FROM host_watch_known WHERE machine_id = ?1 AND kind = 'file'",
+                    [&id],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(known, 2);
 }

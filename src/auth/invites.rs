@@ -29,8 +29,8 @@ use super::directory::{GroupId, Rank, put_in_groups};
 use super::limits::{self, invite_name_subject, invite_subject};
 use super::password::{self, PasswordRefused};
 use super::service::{
-    Auth, AuthError, LoggedIn, UsernameRefused, account_by_id, check_username, insert_account,
-    name_taken, read_exposure, role_text, store_session,
+    Auth, AuthError, LoggedIn, SpacesAllowed, UsernameRefused, account_by_id, check_username,
+    insert_account, name_taken, read_exposure, role_text, store_session,
 };
 use super::{AdminSession, AfterPassword, PasswordChecked, Role, secrets};
 
@@ -157,6 +157,9 @@ pub enum JoinOutcome {
     NameTaken,
     UsernameRefused(UsernameRefused),
     PasswordRefused(PasswordRefused),
+    /// The server has rules to agree to, and the box wasn't ticked for the
+    /// version that is current now. Nothing was made or used up.
+    RulesNotAgreed,
     TooManyTries {
         wait_seconds: i64,
     },
@@ -529,6 +532,51 @@ impl Auth {
         from: IpAddr,
         now: i64,
     ) -> Result<JoinOutcome, AuthError> {
+        self.join_agreeing(code, username, password, None, from, now)
+            .await
+    }
+
+    /// [`Self::join_with_invite`] for a person who ticked the rules: `agreed`
+    /// is the version of the rules they ticked (`None`: no tick). When the
+    /// server has rules, no account is made without the current version, and
+    /// the agreement is kept in the same transaction as the account.
+    pub async fn join_agreeing(
+        &self,
+        code: &str,
+        username: &str,
+        password: &str,
+        agreed: Option<i64>,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<JoinOutcome, AuthError> {
+        self.join_with_spaces(
+            code,
+            username,
+            password,
+            agreed,
+            SpacesAllowed::No,
+            from,
+            now,
+        )
+        .await
+    }
+
+    /// [`Self::join_agreeing`], where `spaces` says whether the new name may
+    /// have spaces (the join page asks [`SpacesAllowed::for_new_names`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a separate thing the person typed or the page knows"
+    )]
+    pub async fn join_with_spaces(
+        &self,
+        code: &str,
+        username: &str,
+        password: &str,
+        agreed: Option<i64>,
+        spaces: SpacesAllowed,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<JoinOutcome, AuthError> {
         let Some(code) = normalise_code(code) else {
             return Ok(JoinOutcome::NotValid);
         };
@@ -568,11 +616,18 @@ impl Auth {
             Usable::No => return Ok(JoinOutcome::NotValid),
             Usable::Wait(wait_seconds) => return Ok(JoinOutcome::TooManyTries { wait_seconds }),
         }
-        if let Err(refused) = check_username(&username) {
+        if let Err(refused) = check_username(&username, spaces) {
             return Ok(JoinOutcome::UsernameRefused(refused));
         }
         if let Err(refused) = password::check_new_password(&username, password) {
             return Ok(JoinOutcome::PasswordRefused(refused));
+        }
+        // Rules before the slow hash (checked again inside the transaction).
+        let early = self
+            .read(move |db, _| Ok(crate::welcome_rules::get(db)?))
+            .await?;
+        if !crate::welcome_rules::agreed_ok(&early, agreed) {
+            return Ok(JoinOutcome::RulesNotAgreed);
         }
         let password = password.to_string();
         let hash = self
@@ -593,9 +648,18 @@ impl Auth {
                 limits::record_failure(db, &invite_name_subject(from), now)?;
                 return Ok(JoinOutcome::NameTaken);
             }
+            // Read inside this transaction, so rules changed a moment ago
+            // are the ones checked, and no account exists without the tick.
+            let rules = crate::welcome_rules::get(db)?;
+            if !crate::welcome_rules::agreed_ok(&rules, agreed) {
+                return Ok(JoinOutcome::RulesNotAgreed);
+            }
             let invite = opened.id;
             let rank = Rank::User;
             let id = insert_account(db, &username, &hash, Role::Member, rank.member_key(), now)?;
+            if rules.needs_agreement() {
+                crate::welcome_rules::agree(db, id.get(), rules.version, now)?;
+            }
             // The end is counted from joining (as Wizarr does), not from when
             // the link was made. No warning email at once for a short stay.
             access_ends::put_end(

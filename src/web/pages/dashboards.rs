@@ -19,13 +19,15 @@ use crate::web::Context;
 use crate::web::clock::Moment;
 use crate::web::now;
 use crate::web::pages::common::{
-    ADMIN_BOARD_ITEM, ADMIN_BOARD_SAVE, ADMIN_BOARD_SETTINGS, ADMIN_BOARD_TASK, ADMIN_DASHBOARD,
-    ADMIN_TILE_SIZE, ADMIN_TILES_ARRANGE, DASHBOARD, DASHBOARD_CSS, DASHBOARD_STATUS, DASHBOARDS,
-    TILE_ICON, redirect, server_error, sign_in_then, with_status,
+    ADMIN_BOARD_CARD, ADMIN_BOARD_ITEM, ADMIN_BOARD_REFRESH, ADMIN_BOARD_SAVE,
+    ADMIN_BOARD_SETTINGS, ADMIN_BOARD_TASK, ADMIN_DASHBOARD, ADMIN_TILE_SIZE, ADMIN_TILES_ARRANGE,
+    DASHBOARD, DASHBOARD_CSS, DASHBOARD_STATUS, DASHBOARDS, TILE_ICON, redirect, server_error,
+    sign_in_then, with_status,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
-    BOARD_EDIT_SCRIPT_PATH, DASHBOARD_SCRIPT_PATH, NEW_TAB_REL, Ui, page, screen_reader_context,
+    BOARD_EDIT_SCRIPT_PATH, DASHBOARD_SCRIPT_PATH, NEW_TAB_REL, Ui, hidden_field, page,
+    screen_reader_context,
 };
 use serde_json::{Value, json};
 
@@ -144,8 +146,8 @@ pub async fn show(context: Context) -> Response {
         Ok(None) => return not_found(),
         Ok(Some(dashboard)) => dashboard,
     };
-    // The other boards this visitor may see, for the switcher (#326).
-    let others: Vec<(DashboardId, String)> = match context
+    // The boards this visitor may see, for the switcher (#326).
+    let boards: Vec<(DashboardId, String)> = match context
         .state
         .dashboards()
         .menu(&viewer, context.at_home)
@@ -154,7 +156,6 @@ pub async fn show(context: Context) -> Response {
         Err(error) => return server_error(error),
         Ok(boards) => boards
             .into_iter()
-            .filter(|board| board.id != id)
             .map(|board| (board.id, board.name))
             .collect(),
     };
@@ -177,6 +178,14 @@ pub async fn show(context: Context) -> Response {
     // Edit mode (step 48, 64b): admins only; anyone else just sees the board.
     let editing = is_admin(context.session.as_ref())
         && context.query.get("edit").is_some_and(|edit| edit == "1");
+    let connected = if editing {
+        match context.state.dashboards().connected_kinds().await {
+            Err(error) => return server_error(error),
+            Ok(kinds) => kinds,
+        }
+    } else {
+        Vec::new()
+    };
     let showing = Showing {
         admin: is_admin(context.session.as_ref()),
         editing,
@@ -201,7 +210,16 @@ pub async fn show(context: Context) -> Response {
         // tools as small buttons, nothing between them and the board.
         div.board-head {
             h1.visually-hidden { (heading) }
-            @if !others.is_empty() && !editing {
+            @if boards.len() > 1 && boards.len() <= BOARD_PILLS && !editing {
+                // A few boards: one press each.
+                nav.board-pills aria-label=(ui.t(Text::BoardsLabel)) {
+                    ul {
+                        @for (board, name) in &boards {
+                            li { a href=(dashboard_url(*board)) aria-current=[(*board == id).then_some("page")] { (name) } }
+                        }
+                    }
+                }
+            } @else if boards.len() > 1 && !editing {
                 details.board-switch {
                     summary title=(ui.t(Text::BoardSwitchLabel)) {
                         span.board-name { (heading) }
@@ -209,7 +227,7 @@ pub async fn show(context: Context) -> Response {
                         span.visually-hidden { (ui.t(Text::BoardSwitchLabel)) }
                     }
                     ul {
-                        @for (other, name) in &others {
+                        @for (other, name) in boards.iter().filter(|(board, _)| *board != id) {
                             li { a href=(dashboard_url(*other)) { (name) } }
                         }
                         li.board-switch-all { a href=([DASHBOARDS, "?all=1"].concat()) { (ui.t(Text::BoardSwitchAll)) } }
@@ -219,40 +237,32 @@ pub async fn show(context: Context) -> Response {
                 p.board-name aria-hidden="true" { (heading) }
             }
             @if !editing {
+                (light_key(&ui, &dashboard.tiles))
                 div.board-tools {
                     // Other sites' domains take no forms but the contact page's.
                     @if let Some(own) = own_home && Ui::chosen_site() == crate::hub_site::HubSiteId::MAIN {
                         (home_button(&ui, id, own == Some(id)))
                     }
                     @if is_admin(context.session.as_ref()) {
-                        a.icon-button href=(format!("{}&edit=1", dashboard_url(id))) title=(ui.t(Text::BoardEditModeLink)) {
-                            (crate::web::shell::icon("pencil")) span.visually-hidden { (ui.t(Text::BoardEditModeLink)) }
-                        }
                         a.icon-button href=(format!("{}?id={}", ADMIN_BOARD_SETTINGS, id.get())) title=(ui.t(Text::BoardSettingsLink)) {
                             (crate::web::shell::icon("settings")) span.visually-hidden { (ui.t(Text::BoardSettingsLink)) }
                         }
                         a.icon-button href=(format!("{}?id={}", ADMIN_DASHBOARD, id.get())) title=(ui.t(Text::EditDashboardLink)) {
                             (crate::web::shell::icon("lock")) span.visually-hidden { (ui.t(Text::EditDashboardLink)) }
                         }
+                        a.button.button-secondary href=(edit_url(&context, id)) {
+                            (crate::web::shell::icon("pencil")) (ui.t(Text::BoardEditStart))
+                        }
                     }
                 }
             }
-            // Edit mode keeps the board as it is (2026-11-26: "look and
-            // act identical" to Homarr): no toolbar row and no help
-            // paragraph, only a few tools where the pencil was. The same
-            // pencil saves and stops editing; "+" (added by the script)
-            // adds; "?" holds the how-to; each card has a short keyboard hint.
+            // Editing: Undo, Add widget and Discard (the script's) and one
+            // button that saves; everything else is on the board itself
+            // (2026-12-11, the new editor).
             @if editing {
                 div.board-edit-controls role="group" aria-label=(ui.t(Text::BoardEditToolsLabel)) data-board-controls {
-                    details.board-edit-help-menu {
-                        summary.icon-button aria-label=(ui.t(Text::BoardEditHelpLabel)) title=(ui.t(Text::BoardEditHelpLabel)) {
-                            span aria-hidden="true" { "?" }
-                        }
-                        p.board-edit-how #board-how-to { (ui.t(Text::BoardEditHowTo)) }
-                    }
-                    a.icon-button.board-edit-toggle href=(dashboard_url(id)) data-board-save
-                        aria-label=(ui.t(Text::BoardEditDone)) title=(ui.t(Text::BoardEditDone)) {
-                        (crate::web::shell::icon("pencil"))
+                    a.button href=(dashboard_url(id)) data-board-save title=(ui.t(Text::BoardEditDone)) {
+                        (ui.t(Text::BoardEditSaveBoard))
                     }
                 }
             }
@@ -271,14 +281,21 @@ pub async fn show(context: Context) -> Response {
             Some("home_usual") => (crate::web::ui::notice(&ui, crate::web::ui::NoticeKind::Done, Text::HomeBoardUsualNotice)),
             _ => (Markup::default()),
         }
-        @if dashboard.tiles.is_empty() {
-            // Edit mode hides it once a card is added (board-edit.js).
-            p.board-empty { (ui.t(Text::DashboardNoTiles)) }
+        @if dashboard.tiles.is_empty() && shape.containers.is_empty() && !editing {
+            @if showing.admin {
+                div.board-empty {
+                    h2 { (ui.t(Text::BoardEmptyTitle)) }
+                    p { (ui.t(Text::BoardEmptyHow)) }
+                    a.button href=(edit_url(&context, id)) { (ui.t(Text::BoardEditStart)) }
+                }
+            } @else {
+                p.board-empty { (ui.t(Text::DashboardNoTiles)) }
+            }
         }
         @if on_the_old_page {
             (board(&ui, &dashboard, None))
         } @else {
-            (grid_board(&ui, &dashboard, &shape, chosen_tab(&context, &shape), showing))
+            (grid_board(&ui, &dashboard, &shape, chosen_tab(&context, &shape), showing, &connected))
             @if editing {
                 noscript {
                     (crate::web::pages::admin_board_edit::forms(
@@ -298,7 +315,10 @@ pub async fn show(context: Context) -> Response {
     // Only the pages this visitor's own frames name may load in one.
     if showing.frames()
         && !on_the_old_page
-        && let Some(policy) = crate::web::page_policy_with_frames(&frame_origins(&dashboard))
+        && let Some(policy) = crate::web::page_policy_with_frames(
+            &frame_origins(&dashboard),
+            &video_origins(&dashboard),
+        )
     {
         response
             .headers_mut()
@@ -318,6 +338,21 @@ fn frame_origins(dashboard: &Dashboard) -> Vec<String> {
             && origins.len() < faces::MAX_FRAME_ORIGINS
         {
             origins.push(frame.origin);
+        }
+    }
+    origins
+}
+
+/// Where this board's videos load from, for the items this visitor may see.
+fn video_origins(dashboard: &Dashboard) -> Vec<String> {
+    let mut origins: Vec<String> = Vec::new();
+    for tile in &dashboard.tiles {
+        if tile.kind == TileKind::Video
+            && let Some(video) = faces::video(&tile.options)
+            && !origins.contains(&video.origin)
+            && origins.len() < faces::MAX_FRAME_ORIGINS
+        {
+            origins.push(video.origin);
         }
     }
     origins
@@ -369,6 +404,7 @@ pub fn grid_board(
     shape: &Shape,
     tab: i64,
     showing: Showing,
+    connected: &[String],
 ) -> Markup {
     let editing = showing.editing;
     let id = dashboard.id.get();
@@ -414,11 +450,13 @@ pub fn grid_board(
             data-word-down=(ui.t(Text::StatusDown))
             data-word-unknown=(ui.t(Text::StatusUnknown))
             data-editing[editing]
-            data-board-state=[editing.then(|| edit_state(dashboard, shape).to_string())]
+            data-board-state=[editing.then(|| edit_state(dashboard, shape, connected).to_string())]
             data-board-words=[editing.then(|| edit_words(ui).to_string())]
             data-save-url=[editing.then_some(ADMIN_BOARD_SAVE)]
             data-item-url=[editing.then_some(ADMIN_BOARD_ITEM)]
-            data-leave-url=[editing.then(|| dashboard_url(dashboard.id))] {
+            data-card-url=[editing.then_some(ADMIN_BOARD_CARD)]
+            data-leave-url=[editing.then(|| dashboard_url(dashboard.id))]
+            data-connections-url=[editing.then_some(crate::web::pages::common::ADMIN_CONNECTIONS)] {
             @if editing {
                 // Every tab, so the editor can move things between them.
                 @for board_tab in &shape.tabs {
@@ -443,7 +481,7 @@ pub fn grid_board(
 /// The board as edit mode starts from: layouts, tabs, containers and items
 /// with their places by layout, the change counter, and the kinds that can
 /// be added from the board itself.
-fn edit_state(dashboard: &Dashboard, shape: &Shape) -> Value {
+fn edit_state(dashboard: &Dashboard, shape: &Shape, connected: &[String]) -> Value {
     let places = |places: &[shape::Place]| -> Value {
         let mut by_layout = serde_json::Map::new();
         for place in places {
@@ -492,18 +530,29 @@ fn edit_state(dashboard: &Dashboard, shape: &Shape) -> Value {
             json!({
                 "id": id, "kind": tile.kind.key(), "title": tile.title,
                 "options": tile.options,
+                "address": (tile.kind == TileKind::Link).then_some(tile.address.as_str()),
                 "places": shape.items.get(&id).map_or(json!({}), |list| places(list)),
             })
         })
         .collect();
     let kinds: Vec<Value> = crate::boards::widgets::DEFINITIONS
         .iter()
-        .filter(|definition| definition.addable_on_the_board())
+        .filter(|definition| {
+            definition.addable_in_edit_mode()
+                && definition.offered_with(&Ui::current().shell.ghostship)
+        })
         .map(|definition| {
             json!({
                 "kind": definition.kind, "name": definition.name,
                 "description": definition.description,
                 "w": definition.width, "h": definition.height,
+                // Reads an app, and none of the apps it reads is connected yet.
+                "needs": !definition.integrations.is_empty()
+                    && !definition.integrations.iter().any(|key| connected.iter().any(|kind| kind == key)),
+                // The services it can show, for the picker's filter.
+                "services": definition.integrations.iter().filter_map(|key| {
+                    crate::integrations::built_in(key).map(|found| json!({"key": key, "name": found.name}))
+                }).collect::<Vec<Value>>(),
             })
         })
         .collect();
@@ -519,7 +568,22 @@ fn edit_words(ui: &Ui) -> Value {
     let mut words = serde_json::Map::new();
     for (key, text) in [
         ("save", Text::BoardEditSave),
-        ("cancel", Text::BoardEditCancel),
+        ("undo", Text::BoardEditUndo),
+        ("redo", Text::BoardEditRedo),
+        ("add_widget", Text::BoardEditAddWidget),
+        ("more", Text::BoardEditMore),
+        ("add_here", Text::BoardEditAddHere),
+        ("add_any", Text::BoardEditAddAny),
+        ("cell", Text::BoardEditCell),
+        ("change", Text::BoardEditChange),
+        ("finished", Text::BoardEditFinished),
+        ("back", Text::BoardEditBack),
+        ("undone", Text::BoardEditUndone),
+        ("redone", Text::BoardEditRedone),
+        ("removed", Text::BoardEditRemoved),
+        ("width", Text::BoardEditWidth),
+        ("height", Text::BoardEditHeight),
+        ("not_loaded", Text::BoardEditNotLoaded),
         ("add", Text::BoardEditAdd),
         ("add_tab", Text::BoardEditAddTab),
         ("rename_tab", Text::BoardEditRenameTab),
@@ -531,9 +595,8 @@ fn edit_words(ui: &Ui) -> Value {
         ("tab_removed", Text::BoardEditTabRemoved),
         ("tab_tools", Text::BoardEditTabTools),
         ("add_container", Text::BoardEditAddContainer),
-        ("layout", Text::BoardEditLayout),
+        ("new_connection", Text::BoardEditNewConnection),
         ("remove", Text::BoardEditRemove),
-        ("remove_ask", Text::BoardEditRemoveAsk),
         ("duplicate", Text::BoardEditDuplicate),
         ("move_to", Text::BoardEditMoveTo),
         ("how_to", Text::BoardEditHowTo),
@@ -541,7 +604,6 @@ fn edit_words(ui: &Ui) -> Value {
         ("leave", Text::BoardEditLeave),
         ("placed", Text::BoardEditPlaced),
         ("unsaved", Text::BoardEditUnsaved),
-        ("add_menu", Text::BoardEditAddMenu),
         ("arrange_for", Text::BoardEditArrangeFor),
         ("discard", Text::BoardEditDiscard),
         ("keep", Text::BoardEditKeep),
@@ -552,7 +614,6 @@ fn edit_words(ui: &Ui) -> Value {
         ("container", Text::BoardEditContainer),
         ("collapsible", Text::BoardEditCollapsible),
         ("full", Text::BoardEditFull),
-        ("choose", Text::BoardEditChoose),
         ("close", Text::BoardEditClose),
         ("picked", Text::BoardEditPicked),
         ("dropped", Text::BoardEditDropped),
@@ -561,6 +622,9 @@ fn edit_words(ui: &Ui) -> Value {
         ("settings", Text::BoardItemSettingsLink),
         ("menu", Text::BoardEditMenu),
         ("search", Text::BoardEditSearch),
+        ("service", Text::BoardEditService),
+        ("any_service", Text::BoardEditAnyService),
+        ("needs_connection", Text::BoardEditNeedsConnection),
         ("no_match", Text::BoardEditNoMatch),
         ("group_basics", Text::BoardEditGroupBasics),
         ("group_info", Text::BoardEditGroupInfo),
@@ -643,6 +707,21 @@ impl Drawing<'_> {
                 }
             }
         }
+    }
+}
+
+/// The most boards shown side by side above the board; more go in a list.
+const BOARD_PILLS: usize = 5;
+
+/// Edit mode for the tab being looked at.
+fn edit_url(context: &Context, id: DashboardId) -> String {
+    let tab = context
+        .query
+        .get("tab")
+        .filter(|tab| tab.parse::<i64>().is_ok());
+    match tab {
+        Some(tab) => format!("{}&edit=1&tab={tab}", dashboard_url(id)),
+        None => format!("{}&edit=1", dashboard_url(id)),
     }
 }
 
@@ -736,13 +815,19 @@ pub async fn board_css(context: Context) -> Response {
         Ok(shape) => shape,
     };
     let visible: HashSet<i64> = dashboard.tiles.iter().map(|tile| tile.id.get()).collect();
+    let headings: HashSet<i64> = dashboard
+        .tiles
+        .iter()
+        .filter(|tile| tile.kind == TileKind::Heading)
+        .map(|tile| tile.id.get())
+        .collect();
     (
         [
             (CONTENT_TYPE, faces::CSS_CONTENT_TYPE),
             // Who may see which item changes with the visitor.
             (CACHE_CONTROL, faces::PER_VISITOR_CACHE),
         ],
-        shape::board_css(&shape, &visible),
+        shape::board_css(&shape, &visible, &headings),
     )
         .into_response()
 }
@@ -847,33 +932,114 @@ fn tile_icon_markup(tile: &Tile, dashboard: i64) -> Markup {
         }
         None => html! {},
         Some(crate::sidebar::Icon::Ui(name)) => crate::web::shell::icon(name),
-        Some(kept) => html! {
-            img.item-icon.tile-icon
-                src=([TILE_ICON, "?id=", &dashboard.to_string(), "&tile=", &tile.id.get().to_string(), "&icon=", &kept.word()].concat())
-                alt="" width="20" height="20" loading="lazy";
-        },
+        Some(kept) => {
+            let letter: String = tile
+                .title
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().collect())
+                .unwrap_or_default();
+            let hue = crate::theme::app_colours::hue_for(&tile.title);
+            let word = kept.word();
+            let source = [
+                TILE_ICON,
+                "?id=",
+                &dashboard.to_string(),
+                "&tile=",
+                &tile.id.get().to_string(),
+                "&icon=",
+                &word,
+            ]
+            .concat();
+            // A logo too dark for a dark page has a light copy on top of it,
+            // and `--on-dark` says which is seen.
+            if crate::icons::tone::is_dark(&word) {
+                return html! {
+                    span.item-icon.tile-icon.two-tone {
+                        img src=(source) alt="" width="20" height="20" loading="lazy";
+                        img src=([source.as_str(), "&tone=light"].concat()) alt="" width="20" height="20" loading="lazy";
+                    }
+                };
+            }
+            html! {
+                // `data-letter` and `data-tint`: what `dashboard.js` shows in
+                // its place if the picture can't be had (an icon taken away).
+                img.item-icon.tile-icon
+                    src=(source)
+                    data-letter=(letter) data-tint=(hue.key)
+                    alt="" width="20" height="20" loading="lazy";
+            }
+        }
     }
+}
+
+/// A card's inside, as edit mode shows it: for a card being set up.
+pub(crate) fn card_face(ui: &Ui, tile: &Tile, dashboard: DashboardId) -> Markup {
+    let showing = Showing {
+        admin: true,
+        editing: true,
+        frames_on: false,
+        acts: false,
+    };
+    tile_face(ui, tile, dashboard.get(), showing)
 }
 
 /// What a tile shows.
 fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
     match tile.kind {
-        TileKind::App | TileKind::Link => html! {
-            h2.tile-title {
-                // The name in full, for a card too small to show it.
-                a href=(tile.address) target="_blank" rel=(NEW_TAB_REL) title=(tile.title) {
-                    (tile_icon_markup(tile, dashboard))
-                    (tile.title)
-                    (screen_reader_context(ui, Text::OpensInNewTab, ""))
+        TileKind::App | TileKind::Link => {
+            let face = faces::app_face(&tile.options);
+            // An app's description is its shared app's (kept in the tile's
+            // body when read); a link's is its own option (#528).
+            let described = if tile.kind == TileKind::App {
+                tile.body.as_str()
+            } else {
+                tile.options
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+            };
+            let described = described.lines().next().unwrap_or("").trim();
+            let shown = !described.is_empty() && face.description == faces::DescriptionMode::Normal;
+            let hover = faces::hover_title(&tile.title, described, face.description);
+            html! {
+                h2.tile-title {
+                    // The name in full, for a card too small to show it.
+                    @if face.new_tab {
+                        a href=(tile.address_here) target="_blank" rel=(NEW_TAB_REL) title=(hover) {
+                            (tile_icon_markup(tile, dashboard))
+                            @if face.show_title {
+                                span.tile-name { (tile.title) }
+                            } @else {
+                                span.visually-hidden { (tile.title) }
+                            }
+                            (screen_reader_context(ui, Text::OpensInNewTab, ""))
+                        }
+                    } @else {
+                        a href=(tile.address_here) title=(hover) {
+                            (tile_icon_markup(tile, dashboard))
+                            @if face.show_title {
+                                span.tile-name { (tile.title) }
+                            } @else {
+                                span.visually-hidden { (tile.title) }
+                            }
+                        }
+                    }
+                }
+                @if shown {
+                    p.tile-description { (described) }
+                }
+                p.tile-host { (host_of(&tile.address_here)) }
+                @if tile.kind == TileKind::App && face.show_status {
+                    (light(ui, tile))
                 }
             }
-            p.tile-host { (host_of(&tile.address)) }
-            @if tile.kind == TileKind::App {
-                (light(ui, tile))
-            }
-        },
+        }
         TileKind::Note => note_face(ui, tile, showing),
+        // A group's name across the row; the card is taken off in the style.
+        TileKind::Heading => html! { h2.tile-heading { (tile.title) } },
         TileKind::Frame => frame_face(ui, tile, showing),
+        TileKind::Video => video_face(ui, tile, showing),
         TileKind::Weather
         | TileKind::Feeds
         | TileKind::Calendar
@@ -884,15 +1050,28 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
         | TileKind::DnsHole
         | TileKind::Requests
         | TileKind::Indexers
+        | TileKind::AppNews
         | TileKind::AirQuality
         | TileKind::VisitorMap => html! {
+            // Every widget says what it is (testbench review, item 8): its
+            // own title, or else the one app it reads, or else its kind.
             @if !tile.title.is_empty() {
                 h2.tile-title { (tile.title) }
+            } @else {
+                h2.tile-title.widget-title { (widget_title(tile)) }
             }
             div.widget data-widget-for=(tile.id.get()) aria-live="polite" {
-                (view_markup(reads_view(ui, tile, now(), dashboard)))
+                (connected_markup(ui, tile, now(), dashboard))
             }
             // Outside `.widget`, which the script fills again at each read.
+            @if showing.admin && !showing.editing {
+                form.tile-refresh method="post" action=(ADMIN_BOARD_REFRESH) {
+                    (hidden_field("board", &dashboard.to_string()))
+                    button.tile-refresh-button type="submit" title=(ui.t(Text::WidgetRefreshHelp)) {
+                        (ui.t(Text::WidgetRefresh))
+                    }
+                }
+            }
             @if showing.acts
                 && matches!(tile.kind, TileKind::Downloads | TileKind::DnsHole)
                 && !tile.reads.is_empty()
@@ -915,6 +1094,16 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
             }
             div.widget data-widget-for=(tile.id.get()) aria-live="polite" {
                 (widget_body(ui, tile))
+            }
+        },
+        TileKind::Checks | TileKind::Machines | TileKind::Containers | TileKind::Alerts => html! {
+            @if !tile.title.is_empty() {
+                h2.tile-title { (tile.title) }
+            } @else {
+                h2.tile-title.widget-title { (widget_title(tile)) }
+            }
+            div.widget data-widget-for=(tile.id.get()) aria-live="polite" {
+                (view_markup(local_view(ui, tile, crate::web::now())))
             }
         },
         TileKind::Machine => html! {
@@ -963,6 +1152,42 @@ fn note_face(ui: &Ui, tile: &Tile, showing: Showing) -> Markup {
 /// The frame item (step 48, 64e): another page inside the board, only where
 /// the board's settings allow frames. Its title also opens the page by
 /// itself, for pages that refuse to be framed.
+/// A video item: a plain player, loading only from its own address, and
+/// only where the board allows outside content (the frames switch).
+fn video_face(ui: &Ui, tile: &Tile, showing: Showing) -> Markup {
+    let video = faces::video(&tile.options);
+    let name = match &video {
+        Some(video) if tile.title.is_empty() => host_of(&video.address).to_string(),
+        _ => tile.title.clone(),
+    };
+    html! {
+        @match &video {
+            None => {
+                @if !name.is_empty() { h2.tile-title { (name) } }
+                p.tile-host { (ui.t(Text::VideoNoAddress)) }
+            }
+            Some(video) => {
+                h2.tile-title {
+                    a href=(video.address) target="_blank" rel=(NEW_TAB_REL) {
+                        (name)
+                        (screen_reader_context(ui, Text::OpensInNewTab, ""))
+                    }
+                }
+                @if showing.frames() {
+                    // Autoplay only ever works without sound.
+                    video.tile-video src=(video.address) title=(name)
+                        preload="metadata" playsinline
+                        controls[video.controls]
+                        muted[video.muted || video.autoplay]
+                        autoplay[video.autoplay] loop[video.autoplay] {}
+                } @else if !showing.frames_on {
+                    p.tile-host { (ui.t(Text::FramesOff)) }
+                }
+            }
+        }
+    }
+}
+
 fn frame_face(ui: &Ui, tile: &Tile, showing: Showing) -> Markup {
     let frame = faces::frame(&tile.options);
     let host = frame.as_ref().map(|frame| host_of(&frame.address));
@@ -1188,11 +1413,368 @@ fn widget_body(ui: &Ui, tile: &Tile) -> Markup {
     view_markup(widget_view(ui, tile))
 }
 
+/// A connected item as the board draws it: its face, then when it was last
+/// read and a mark when the last try failed.
+fn connected_markup(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> Markup {
+    html! {
+        (view_markup(reads_view(ui, tile, now, dashboard)))
+        (updated_footer(ui, tile, now))
+    }
+}
+
+/// "Updated 2 minutes ago" (the oldest of the item's reads), with a mark
+/// when a read failed but older lines are still shown.
+fn updated_footer(ui: &Ui, tile: &Tile, now: i64) -> Markup {
+    let oldest = tile
+        .reads
+        .iter()
+        .filter(|read| read.lines.is_some())
+        .filter_map(|read| read.fetched_at)
+        .min();
+    let failed = tile
+        .reads
+        .iter()
+        .any(|read| read.problem.is_some() && read.lines.is_some());
+    html! {
+        @if let Some(at) = oldest {
+            p.widget-updated {
+                @if failed {
+                    span.widget-stale title=(ui.t(Text::WidgetLastTryFailed)) role="img"
+                        aria-label=(ui.t(Text::WidgetLastTryFailed)) { "!" }
+                    (' ')
+                }
+                time datetime=(Moment::in_zone(at, &ui.time_zone).machine) {
+                    (ui.t_with(Text::WidgetUpdatedAgo, &crate::uptime::duration_words((now - at).max(0))))
+                }
+            }
+        }
+    }
+}
+
+/// What an item of Bottleship's own data shows (status checks): one line per
+/// check, or a table, in the order the item chose.
+pub(crate) fn local_view(ui: &Ui, tile: &Tile, now: i64) -> WidgetView {
+    use crate::dashboards::Local;
+    match &tile.local {
+        Some(Local::Machines(machines)) => machines_view(ui, tile, machines, now),
+        Some(Local::Containers(rows)) => containers_view(ui, tile, rows),
+        Some(Local::Alerts(rows)) => alerts_view(ui, rows),
+        _ => checks_view(ui, tile),
+    }
+}
+
+/// A plain line (no look, no cells) for the views below.
+fn plain_line(main: String, sub: String) -> ShownLine {
+    ShownLine {
+        main,
+        sub,
+        look: crate::widgets::Look::Plain,
+        cells: Vec::new(),
+        total: false,
+        source: String::new(),
+        picture: None,
+        code: None,
+        link: None,
+        day: None,
+        when: None,
+    }
+}
+
+fn cell(label: String, text: String) -> crate::widgets::Cell {
+    crate::widgets::Cell { label, text }
+}
+
+/// Every machine with Ghostship: a table, a list, or just its drives.
+fn machines_view(
+    ui: &Ui,
+    tile: &Tile,
+    machines: &[crate::dashboards::MachineHealth],
+    now: i64,
+) -> WidgetView {
+    use crate::machines::words;
+    let machines: Vec<_> = machines.iter().filter(|machine| machine.paired).collect();
+    if machines.is_empty() {
+        return WidgetView::Note(ui.t(Text::MachinesNone).into_owned());
+    }
+    let face = tile.options.get("face").and_then(|value| value.as_str());
+    let share = |used: u64, total: u64| used.saturating_mul(100).checked_div(total).unwrap_or(0);
+    let mut lines = Vec::new();
+    for machine in machines {
+        let silent = machine.silent(now);
+        let state = ui
+            .t(if silent {
+                Text::MachinesSilent
+            } else {
+                Text::MachinesOnline
+            })
+            .into_owned();
+        let Some(reading) = machine.reading.as_ref().filter(|_| !silent) else {
+            let mut line = plain_line(machine.name.clone(), state.clone());
+            line.cells = vec![cell(ui.t(Text::ContainersColState).into_owned(), state)];
+            lines.push(line);
+            continue;
+        };
+        let memory = share(reading.memory_used, reading.memory_total);
+        let fullest = reading
+            .disks
+            .first()
+            .map(|(_, used, total)| share(*used, *total));
+        let hottest = reading.temperatures.first().map(|(_, degrees)| *degrees);
+        if face == Some("drives") {
+            for (name, used, total) in &reading.disks {
+                let mut line = plain_line(
+                    crate::dashboards::words::drive_title(&machine.name, name),
+                    crate::dashboards::words::used_of(
+                        &words::size(i64::try_from(*used).unwrap_or(0)),
+                        &words::size(i64::try_from(*total).unwrap_or(0)),
+                    ),
+                );
+                line.look = crate::widgets::Look::Bar {
+                    value: share(*used, *total),
+                    max: 100,
+                };
+                lines.push(line);
+            }
+            continue;
+        }
+        let mut sub = crate::dashboards::words::processor_and_memory(
+            &ui.t(Text::MachinesColCpu),
+            reading.cpu,
+            &ui.t(Text::MachinesColMemory),
+            memory,
+        );
+        if let Some(percent) = fullest {
+            sub.push_str(&crate::dashboards::words::disk_part(
+                &ui.t(Text::MachinesColDisk),
+                percent,
+            ));
+        }
+        if let Some(degrees) = hottest {
+            sub.push_str(&crate::dashboards::words::heat_part(degrees));
+        }
+        let mut line = plain_line(machine.name.clone(), sub);
+        line.cells = vec![
+            cell(ui.t(Text::ContainersColState).into_owned(), state),
+            cell(
+                ui.t(Text::MachinesColCpu).into_owned(),
+                format!("{}%", reading.cpu),
+            ),
+            cell(
+                ui.t(Text::MachinesColMemory).into_owned(),
+                format!("{memory}%"),
+            ),
+            cell(
+                ui.t(Text::MachinesColDisk).into_owned(),
+                fullest.map_or_else(String::new, |percent| format!("{percent}%")),
+            ),
+            cell(
+                ui.t(Text::MachinesColHeat).into_owned(),
+                hottest.map_or_else(String::new, crate::dashboards::words::heat),
+            ),
+        ];
+        lines.push(line);
+    }
+    if face == Some("table") || face.is_none() {
+        WidgetView::Table(lines)
+    } else {
+        WidgetView::Lines(lines)
+    }
+}
+
+/// The containers Ghostship reports, worst first.
+fn containers_view(ui: &Ui, tile: &Tile, rows: &[crate::dashboards::ContainerRow]) -> WidgetView {
+    use crate::machines::words;
+    let running_only = tile
+        .options
+        .get(crate::dashboards::words::OPTION_RUNNING_ONLY)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let mut rows: Vec<&crate::dashboards::ContainerRow> = rows
+        .iter()
+        .filter(|row| !running_only || row.state == "running")
+        .collect();
+    if rows.is_empty() {
+        return WidgetView::Note(ui.t(Text::ContainersNone).into_owned());
+    }
+    let trouble = |row: &crate::dashboards::ContainerRow| {
+        row.health.as_deref() == Some("unhealthy") || row.state != "running"
+    };
+    rows.sort_by_key(|row| {
+        (
+            !trouble(row),
+            row.machine.to_lowercase(),
+            row.name.to_lowercase(),
+        )
+    });
+    let lines: Vec<ShownLine> = rows
+        .into_iter()
+        .map(|row| {
+            let state = match row.health.as_deref() {
+                Some(health) if health != "none" => {
+                    crate::dashboards::words::state_with_health(&row.state, health)
+                }
+                _ => row.state.clone(),
+            };
+            let cpu = row
+                .cpu_tenths
+                .map(|tenths| format!("{}.{}%", tenths / 10, tenths % 10));
+            let memory = row
+                .memory_used
+                .map(|used| words::size(i64::try_from(used).unwrap_or(0)));
+            let mut sub = vec![row.machine.clone(), state.clone()];
+            sub.extend(cpu.clone());
+            sub.extend(memory.clone());
+            let mut line = plain_line(row.name.clone(), crate::dashboards::words::joined(&sub));
+            line.cells = vec![
+                cell(
+                    ui.t(Text::ContainersColMachine).into_owned(),
+                    row.machine.clone(),
+                ),
+                cell(ui.t(Text::ContainersColState).into_owned(), state),
+                cell(
+                    ui.t(Text::ContainersColCpu).into_owned(),
+                    cpu.unwrap_or_default(),
+                ),
+                cell(
+                    ui.t(Text::ContainersColMemory).into_owned(),
+                    memory.unwrap_or_default(),
+                ),
+            ];
+            line
+        })
+        .collect();
+    if tile.options.get("face").and_then(|value| value.as_str()) == Some("list") {
+        WidgetView::Lines(lines)
+    } else {
+        WidgetView::Table(lines)
+    }
+}
+
+/// What is wrong now, one line each, worst first.
+fn alerts_view(ui: &Ui, rows: &[crate::dashboards::AlertRow]) -> WidgetView {
+    if rows.is_empty() {
+        return WidgetView::Note(ui.t(Text::AlertsItemNone).into_owned());
+    }
+    let now = crate::web::now();
+    WidgetView::Lines(
+        rows.iter()
+            .map(|row| {
+                let detail = if row.detail.is_empty() {
+                    ui.t(Text::AlertsCheckDown).into_owned()
+                } else {
+                    row.detail.clone()
+                };
+                let ago = crate::uptime::duration_words((now - row.since).max(0));
+                plain_line(
+                    row.source.clone(),
+                    crate::dashboards::words::detail_for(&detail, &ago),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn checks_view(ui: &Ui, tile: &Tile) -> WidgetView {
+    use crate::dashboards::{CheckState, Local};
+    let note = |text: Text| WidgetView::Note(ui.t(text).into_owned());
+    let Some(Local::Checks(rows)) = &tile.local else {
+        return note(Text::WidgetNothingToShow);
+    };
+    if rows.is_empty() {
+        return note(Text::ChecksNone);
+    }
+    let option = |key: &str| tile.options.get(key).and_then(|value| value.as_str());
+    let flag = |key: &str| {
+        tile.options
+            .get(key)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true)
+    };
+    // Worst first by default: down, then pending, maintenance, up.
+    let rank = |state: CheckState| match state {
+        CheckState::Down => 0,
+        CheckState::Pending => 1,
+        CheckState::Unknown => 2,
+        CheckState::Maintenance => 3,
+        CheckState::Paused => 4,
+        CheckState::Up => 5,
+    };
+    let mut rows: Vec<&crate::dashboards::CheckRow> = rows.iter().collect();
+    match option(crate::dashboards::words::OPTION_SORT_BY) {
+        Some("name") => rows.sort_by_key(|row| row.name.to_lowercase()),
+        Some("uptime") => {
+            rows.sort_by_key(|row| (row.month.unwrap_or(i64::MAX), row.name.to_lowercase()))
+        }
+        _ => rows.sort_by_key(|row| (rank(row.state), row.name.to_lowercase())),
+    }
+    let (show_uptime, show_time) = (
+        flag(crate::dashboards::words::OPTION_SHOW_UPTIME),
+        flag(crate::dashboards::words::OPTION_SHOW_RESPONSE_TIME),
+    );
+    let lines: Vec<ShownLine> = rows
+        .into_iter()
+        .map(|row| {
+            let state = ui
+                .t(match row.state {
+                    CheckState::Up => Text::StatusUp,
+                    CheckState::Down => Text::StatusDown,
+                    CheckState::Pending => Text::MonitorPending,
+                    CheckState::Paused => Text::WidgetPaused,
+                    CheckState::Maintenance => Text::MaintenanceTitle,
+                    CheckState::Unknown => Text::WidgetNotCheckedYet,
+                })
+                .into_owned();
+            let uptime = row
+                .month
+                .map(|hundredths| format!("{}.{:02}%", hundredths / 100, hundredths % 100));
+            let time = row.last_ms.map(crate::dashboards::words::milliseconds);
+            let mut sub = vec![state.clone()];
+            sub.extend(uptime.clone().filter(|_| show_uptime));
+            sub.extend(time.clone().filter(|_| show_time));
+            let mut cells = vec![crate::widgets::Cell {
+                label: ui.t(Text::ChecksColStatus).into_owned(),
+                text: state,
+            }];
+            if show_uptime {
+                cells.push(crate::widgets::Cell {
+                    label: ui.t(Text::ChecksColUptime).into_owned(),
+                    text: uptime.unwrap_or_default(),
+                });
+            }
+            if show_time {
+                cells.push(crate::widgets::Cell {
+                    label: ui.t(Text::ChecksColResponse).into_owned(),
+                    text: time.unwrap_or_default(),
+                });
+            }
+            ShownLine {
+                main: row.name.clone(),
+                sub: crate::dashboards::words::joined(&sub),
+                look: crate::widgets::Look::Plain,
+                cells,
+                total: false,
+                source: String::new(),
+                picture: None,
+                code: None,
+                link: None,
+                day: None,
+                when: None,
+            }
+        })
+        .collect();
+    if option("face") == Some("table") {
+        WidgetView::Table(lines)
+    } else {
+        WidgetView::Lines(lines)
+    }
+}
+
 /// A widget's or a machine tile's lines (or its note).
 pub(crate) fn view_markup(view: WidgetView) -> Markup {
     html! {
         @match view {
             WidgetView::Note(note) => p.widget-note { (note) },
+            WidgetView::Month(grid, agenda) => (month_face(&grid, agenda)),
             WidgetView::Table(lines) => (table_face(&lines)),
             WidgetView::Map(lines) => (map_face(&lines)),
             WidgetView::Rich(lines) => ul.widget-rich {
@@ -1228,7 +1810,16 @@ pub(crate) fn view_markup(view: WidgetView) -> Markup {
                         li.widget-day { (day) }
                     }
                     li class=(["look-", look_key(line.look)].concat()) {
-                        span.widget-main { (line.main) }
+                        span.widget-main {
+                            @if let Some(address) = &line.link {
+                                a href=(address) target="_blank" rel=(NEW_TAB_REL) {
+                                    (line.main)
+                                    (screen_reader_context(&Ui::current(), Text::OpensInNewTab, ""))
+                                }
+                            } @else {
+                                (line.main)
+                            }
+                        }
                         @if let crate::widgets::Look::Bar { value, max } = line.look {
                             progress.widget-bar value=(value) max=(max) aria-label=(line.main) { (value) }
                         }
@@ -1243,6 +1834,56 @@ pub(crate) fn view_markup(view: WidgetView) -> Markup {
             },
         }
     }
+}
+
+/// The calendar: a month grid (a dot and the first titles on each day that
+/// has events; days outside the month are dimmed), then the coming events as
+/// the day-by-day list. The grid is a real table, so a screen reader gets
+/// weeks, days and the events of each.
+fn month_face(grid: &crate::web::month::Month, agenda: Vec<ShownLine>) -> Markup {
+    html! {
+        div.month {
+            p.month-title { (grid.title) }
+            table.month-grid {
+                thead { tr { @for head in &grid.weekdays { th scope="col" { (head) } } } }
+                tbody {
+                    @for week in &grid.weeks {
+                        tr {
+                            @for day in week {
+                                td class=(month_day_class(day)) {
+                                    time datetime=(day.date) { (day.number) }
+                                    @if day.count > 0 {
+                                        ul.month-events {
+                                            @for title in &day.titles { li { (title) } }
+                                            @if day.count > day.titles.len() {
+                                                li.month-more { ("+") (day.count - day.titles.len()) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (view_markup(WidgetView::Lines(agenda)))
+    }
+}
+
+fn month_day_class(day: &crate::web::month::Day) -> String {
+    let mut classes = String::from("month-day");
+    for (on, name) in [
+        (!day.in_month, "month-out"),
+        (day.today, "month-today"),
+        (day.count > 0, "month-busy"),
+    ] {
+        if on {
+            classes.push(' ');
+            classes.push_str(name);
+        }
+    }
+    classes
 }
 
 /// The table face (widget faces, part 1): a real table, the name as each
@@ -1429,6 +2070,8 @@ pub(crate) struct ShownLine {
     pub(crate) picture: Option<String>,
     /// A country's two-letter code, for the map face.
     pub(crate) code: Option<String>,
+    /// Where the line leads on its app (admins only).
+    pub(crate) link: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1437,6 +2080,8 @@ pub(crate) enum WidgetView {
     /// nothing to show.
     Note(String),
     Lines(Vec<ShownLine>),
+    /// A month grid with the coming events listed under it (the calendar).
+    Month(Box<crate::web::month::Month>, Vec<ShownLine>),
     /// The same lines as a table (the item's Look is Table; widget faces).
     Table(Vec<ShownLine>),
     /// Each line a small card with its picture (the item's Look is Rich;
@@ -1491,6 +2136,7 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
                 source: line.source,
                 picture: line.picture_key,
                 code: line.code,
+                link: line.link,
             })
             .collect(),
     )
@@ -1581,6 +2227,28 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
             nothing
         });
     }
+    if tile.kind == TileKind::Calendar
+        && tile.options.get("face").and_then(|face| face.as_str()) != Some("list")
+    {
+        // The grid takes every dated line the connections gave, the agenda
+        // below it only the coming ones.
+        let events: Vec<(i64, String)> = tile
+            .reads
+            .iter()
+            .flat_map(|read| read.lines.iter().flatten())
+            .filter_map(|line| line.at.map(|at| (at, line.main.clone())))
+            .collect();
+        let monday_first = tile
+            .options
+            .get(crate::dashboards::words::OPTION_FIRST_DAY_OF_WEEK)
+            .and_then(|day| day.as_str())
+            != Some("sunday");
+        let grid = crate::web::month::month(now, &ui.time_zone, &events, monday_first);
+        let WidgetView::Lines(agenda) = shown_lines(ui, lines) else {
+            return note(Text::WidgetNothingToShow);
+        };
+        return WidgetView::Month(Box::new(grid), agenda);
+    }
     let shown = shown_lines(ui, lines);
     // The table face, where the item asks for it and its lines have cells.
     match shown {
@@ -1647,6 +2315,7 @@ fn machine_view(ui: &Ui, tile: &Tile, now: i64) -> WidgetView {
         source: String::new(),
         picture: None,
         code: None,
+        link: None,
         day: None,
         when: at.map(|at| {
             let moment = Moment::in_zone(at, &ui.time_zone);
@@ -1745,16 +2414,46 @@ fn machine_view(ui: &Ui, tile: &Tile, now: i64) -> WidgetView {
     WidgetView::Lines(lines)
 }
 
-/// The up/down light, in words as well as colour.
+/// The name a widget with no title of its own shows: the one app it reads
+/// (App news of one app says that app's name), or else its kind's name, as
+/// the picker calls it.
+fn widget_title(tile: &Tile) -> &str {
+    match tile.reads.as_slice() {
+        [one] if tile.kind == TileKind::AppNews && !one.name.trim().is_empty() => one.name.as_str(),
+        _ => crate::boards::widgets::definition(tile.kind.key())
+            .map_or("", |definition| definition.name),
+    }
+}
+
+/// The up/down light, in words as well as colour. The word is also its
+/// hover text, for a card so small only the shape shows.
 fn light(ui: &Ui, tile: &Tile) -> Markup {
     let id = tile.id.get();
-    match tile.up {
-        Some(true) => html! { p.status.status-up data-status-for=(id) { (ui.t(Text::StatusUp)) } },
-        Some(false) => {
-            html! { p.status.status-down data-status-for=(id) { (ui.t(Text::StatusDown)) } }
-        }
-        None => {
-            html! { p.status.status-unknown data-status-for=(id) { (ui.t(Text::StatusUnknown)) } }
+    let (shown, word) = match tile.up {
+        Some(true) => ("up", ui.t(Text::StatusUp)),
+        Some(false) => ("down", ui.t(Text::StatusDown)),
+        None => ("unknown", ui.t(Text::StatusUnknown)),
+    };
+    html! {
+        p.status.status-up[shown == "up"].status-down[shown == "down"].status-unknown[shown == "unknown"]
+            data-status-for=(id) title=(word) { (word) }
+    }
+}
+
+/// What the lights on app cards mean (testbench review, item 10): on a
+/// board with small cards only the shape shows, so its key is beside the
+/// board's tools. Shown when any app card has a light.
+fn light_key(ui: &Ui, tiles: &[Tile]) -> Markup {
+    let lit = tiles
+        .iter()
+        .any(|tile| tile.kind == TileKind::App && faces::app_face(&tile.options).show_status);
+    html! {
+        @if lit {
+            ul.board-legend {
+                li.status.status-up { (ui.t(Text::StatusUp)) }
+                li.status.status-down { (ui.t(Text::StatusDown)) }
+                li.status.status-unknown { (ui.t(Text::StatusUnknown)) }
+            }
         }
     }
 }
@@ -1806,19 +2505,28 @@ pub async fn status(context: Context) -> Response {
         .filter_map(|tile| match tile.kind {
             TileKind::Widget => Some((tile, widget_view(&ui, tile))),
             TileKind::Machine => Some((tile, machine_view(&ui, tile, at))),
+            TileKind::Checks | TileKind::Machines | TileKind::Containers | TileKind::Alerts => {
+                Some((tile, local_view(&ui, tile, at)))
+            }
             kind if kind.is_connected() => Some((tile, reads_view(&ui, tile, at, id.get()))),
             _ => None,
         })
         .map(|(tile, view)| {
             // The widget as the page draws it, so the script shows the same
             // face (a table stays a table) without drawing it twice.
-            let drawn = view_markup(view.clone()).into_string();
+            let drawn = if tile.kind.is_connected() {
+                html! { (view_markup(view.clone())) (updated_footer(&ui, tile, at)) }
+            } else {
+                view_markup(view.clone())
+            }
+            .into_string();
             let (note, lines) = match view {
                 WidgetView::Note(note) => (Some(note), Vec::new()),
                 WidgetView::Lines(lines)
                 | WidgetView::Table(lines)
                 | WidgetView::Rich(lines)
-                | WidgetView::Map(lines) => (None, lines),
+                | WidgetView::Map(lines)
+                | WidgetView::Month(_, lines) => (None, lines),
             };
             let lines: Vec<Value> = lines
                 .iter()
@@ -2014,15 +2722,27 @@ pub async fn tile_icon(context: Context) -> Response {
         Ok(Some(stored)) if !matches!(stored.content_type.as_str(), "image/png" | "image/webp") => {
             missing()
         }
-        Ok(Some(stored)) => (
-            [
-                (CONTENT_TYPE, stored.content_type),
-                // Never a shared cache: who may see it depends on the visitor.
-                (CACHE_CONTROL, "private,max-age=86400".to_string()),
-                (X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            ],
-            stored.data,
-        )
-            .into_response(),
+        Ok(Some(mut stored)) => {
+            if context.query.get("tone") == Some("light") {
+                let Some(light) = crate::icons::tone::lightened(stored).await else {
+                    return missing();
+                };
+                stored = light;
+            }
+            (
+                [
+                    (CONTENT_TYPE, stored.content_type),
+                    // Never a shared cache: who may see it depends on the visitor.
+                    (CACHE_CONTROL, "private,max-age=86400".to_string()),
+                    (X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                ],
+                stored.data,
+            )
+                .into_response()
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "../local_item_tests.rs"]
+mod local_item_tests;

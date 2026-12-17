@@ -16,6 +16,8 @@
 //! - Only admins with two-factor change connections, with "Confirm it's you",
 //!   and the activity log names them (never their keys).
 
+pub mod find;
+
 use std::net::IpAddr;
 
 use rusqlite::{Connection as Sql, OptionalExtension};
@@ -114,10 +116,6 @@ pub enum Checked {
 /// integration is available is checked against the registry).
 pub fn kind_ok(kind: &str) -> bool {
     kind == OTHER || Service::from_key(kind).is_some()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    crate::auth::hex(bytes)
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
@@ -231,6 +229,14 @@ impl Connections {
         {
             return Ok(Err(ConnectionRefused::Secret));
         }
+        // A stock symbol, a game server's name or `owner/repo` goes into the
+        // address, so it is plain or refused.
+        if !form.secret.is_empty()
+            && crate::integrations::key_is_path_for(&form.kind, integration.as_ref())
+            && !crate::integrations::path_key_ok(&form.secret)
+        {
+            return Ok(Err(ConnectionRefused::Secret));
+        }
         if form.address.trim().len() > MAX_ADDRESS_CHARS {
             return Ok(Err(ConnectionRefused::Address));
         }
@@ -303,8 +309,12 @@ impl Connections {
         };
         match form.confirmed_certificate.as_deref().and_then(unhex) {
             Some(confirmed) if confirmed == shown => Ok(Ok((address, Some(shown)))),
-            Some(_) => Ok(Err(ConnectionRefused::CertificateDiffers(hex(&shown)))),
-            None => Ok(Err(ConnectionRefused::ConfirmCertificate(hex(&shown)))),
+            Some(_) => Ok(Err(ConnectionRefused::CertificateDiffers(
+                crate::auth::hex(&shown),
+            ))),
+            None => Ok(Err(ConnectionRefused::ConfirmCertificate(
+                crate::auth::hex(&shown),
+            ))),
         }
     }
 

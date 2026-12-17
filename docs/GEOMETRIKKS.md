@@ -13,7 +13,7 @@ own guide: [geometrikks.dev/docs](https://geometrikks.dev/docs). It needs its da
 
 1. In GeoMetrikks, open **Settings → API keys** and make a key with the **Read** scope. Bottleship
    only reads, and it refuses a key that can also write (a write key can ban addresses).
-2. In Bottleship, **Settings → App connections → Add**: choose GeoMetrikks, give its address (for
+2. In Bottleship, **Settings → Apps → Add**: choose GeoMetrikks, give its address (for
    example `http://geometrikks:8000`) and paste the key. **Check** should say "Read-only key".
 3. On a board, add a **Visitor map** item and choose the connection, the window (day, week or month),
    how many countries, and the look: a list; a table with requests, errors and visitors per

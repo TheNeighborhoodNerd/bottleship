@@ -83,7 +83,11 @@
     var box = side.getBoundingClientRect();
     var item = currentItem.getBoundingClientRect();
     if (item.bottom > box.bottom || item.top < box.top) {
-      side.scrollTop += item.top - box.top - (box.height - item.height) / 2;
+      // Only as far as needed, so the top of the menu stays in sight for as
+      // long as it can (review 2026-12-14).
+      side.scrollTop += item.bottom > box.bottom
+        ? item.bottom - box.bottom + item.height
+        : item.top - box.top - item.height;
     }
   }
 
@@ -93,10 +97,17 @@
       event.preventDefault();
       var input = fold.querySelector('input[name="fold"]');
       var button = fold.querySelector("button");
-      var folded = input.value === "1";
-      send(fold).catch(function () {});
-      body.classList.toggle("is-folded", folded);
-      input.value = folded ? "0" : "1";
+      if (body.classList.contains("on-board")) {
+        // A board always opens with the menu folded, so the board has the
+        // room; here the button only opens and folds it for this visit and
+        // saves nothing (UI overhaul).
+        body.classList.toggle("is-folded");
+      } else {
+        var folded = input.value === "1";
+        send(fold).catch(function () {});
+        body.classList.toggle("is-folded", folded);
+        input.value = folded ? "0" : "1";
+      }
       // The page carries both sentences; swap them.
       var other = button.getAttribute("data-other-label");
       if (other) {
@@ -183,6 +194,109 @@
     var menu = document.querySelector(".account-menu[open]");
     if (menu && !menu.contains(event.target)) menu.removeAttribute("open");
   });
+
+  // The bell's list of alerts (UI overhaul A1): Escape and a click outside
+  // close it, like the account menu.
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var bell = document.querySelector(".bell-menu[open]");
+    if (bell) {
+      bell.removeAttribute("open");
+      var summary = bell.querySelector("summary");
+      if (summary) summary.focus();
+    }
+  });
+  document.addEventListener("click", function (event) {
+    var bell = document.querySelector(".bell-menu[open]");
+    if (bell && !bell.contains(event.target)) bell.removeAttribute("open");
+  });
+
+  // The top bar's More tab (pages and subdomains): Escape and a click
+  // outside close it. Without this script it stays open until pressed again.
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var more = document.querySelector(".top-tabs details.more[open]");
+    if (more) {
+      more.removeAttribute("open");
+      var summary = more.querySelector("summary");
+      if (summary) summary.focus();
+    }
+  });
+  document.addEventListener("click", function (event) {
+    var more = document.querySelector(".top-tabs details.more[open]");
+    if (more && !more.contains(event.target)) more.removeAttribute("open");
+  });
+
+  // ----- the strip fits the window (UI overhaul) -----------------------------
+  // The strip's tabs are icons whose names slide out on hover, so many more
+  // fit than the six the page draws. Items under More come out into the
+  // strip while there is room (with space left for one name to slide out),
+  // and go back in order when the window narrows. Only items the page put
+  // under More ever move; without this script the page is as drawn.
+  var strip = document.querySelector(".top-tabs");
+  var tabRow = strip && strip.querySelector(".tab-row");
+  var moreItem = tabRow && tabRow.querySelector(":scope > li.tab-more");
+  if (moreItem) {
+    var extras = Array.prototype.map.call(
+      moreItem.querySelectorAll(".more-panel li"),
+      function (li) { return { li: li, home: li.parentNode }; }
+    );
+    var slideRoom = function () {
+      return 11 * (parseFloat(getComputedStyle(root).fontSize) || 16);
+    };
+    var hasRoom = function () {
+      var shown = Array.prototype.filter.call(tabRow.children, function (li) {
+        return !li.hidden;
+      });
+      var last = shown[shown.length - 1];
+      if (!last) return true;
+      var end = strip.getBoundingClientRect().right -
+        (parseFloat(getComputedStyle(strip).paddingInlineEnd) || 0);
+      return last.getBoundingClientRect().right <= end - slideRoom();
+    };
+    var fit = function () {
+      if (root.dir === "rtl" || getComputedStyle(strip).display === "none") return;
+      extras.forEach(function (extra) { extra.home.appendChild(extra.li); });
+      moreItem.hidden = false;
+      for (var i = 0; i < extras.length; i += 1) {
+        tabRow.insertBefore(extras[i].li, moreItem);
+        moreItem.hidden = i === extras.length - 1;
+        if (!hasRoom()) {
+          extras[i].home.appendChild(extras[i].li);
+          moreItem.hidden = false;
+          break;
+        }
+      }
+      // A group whose items all came out loses its heading too.
+      moreItem.querySelectorAll(".more-panel ul").forEach(function (list) {
+        var empty = list.children.length === 0;
+        list.hidden = empty;
+        var heading = list.previousElementSibling;
+        if (heading && heading.classList.contains("more-group")) heading.hidden = empty;
+      });
+    };
+    var fitSoon = null;
+    window.addEventListener("resize", function () {
+      if (fitSoon) return;
+      fitSoon = requestAnimationFrame(function () { fitSoon = null; fit(); });
+    });
+    fit();
+  }
+
+  // ----- a little light (UI overhaul) ---------------------------------------
+  // On the everyday pages (not boards and not Settings), cards light up
+  // under the pointer: the stylesheet draws the light at --mx/--my. Only a
+  // look; nothing happens with no script or with less motion asked for.
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!still && !body.classList.contains("on-board") && !body.classList.contains("in-settings")) {
+    document.addEventListener("pointermove", function (event) {
+      var lit = event.target.closest && event.target.closest(".lit");
+      if (!lit) return;
+      var box = lit.getBoundingClientRect();
+      lit.style.setProperty("--mx", (event.clientX - box.left) + "px");
+      lit.style.setProperty("--my", (event.clientY - box.top) + "px");
+    }, { passive: true });
+  }
 
   // ----- search (step 48, 64g) -----------------------------------------------
   // Ctrl or Cmd and K (or the top bar's button) opens a dialog over the page;
@@ -381,9 +495,96 @@
   });
 })();
 
+// The Users page (#504): a row's Save shows once something in that row is
+// changed. And a row's menu closes on Esc or a click elsewhere. Without
+// scripts, every row keeps its Save.
+(function () {
+  var table = document.querySelector("table.users");
+  if (!table) return;
+  table.querySelectorAll("form.row-form").forEach(function (form) {
+    var row = form.closest("tr");
+    var check = function () {
+      var changed = Array.prototype.some.call(form.elements, function (field) {
+        if (field.type === "checkbox") return field.checked !== field.defaultChecked;
+        if (field.type === "text") return field.value !== field.defaultValue;
+        if (field.tagName !== "SELECT") return false;
+        return Array.prototype.some.call(field.options, function (option) {
+          return option.selected !== option.defaultSelected;
+        });
+      });
+      form.hidden = !changed;
+      form.querySelector("button").classList.toggle("button-secondary", !changed);
+      row.classList.toggle("changed", changed);
+    };
+    check();
+    row.addEventListener("change", check);
+    row.addEventListener("input", check);
+    // The browser may put back what was chosen when it comes back here.
+    window.addEventListener("pageshow", check);
+  });
+  var close = function (except) {
+    table.querySelectorAll("details.users-menu[open]").forEach(function (menu) {
+      if (menu !== except) menu.open = false;
+    });
+  };
+  document.addEventListener("click", function (event) {
+    close(event.target.closest("details.users-menu"));
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    var open = table.querySelector("details.users-menu[open]");
+    if (!open) return;
+    open.open = false;
+    open.querySelector("summary").focus();
+  });
+})();
+
+// A form that waits on another service (data-busy="Asking Jellyfin…") says
+// so on its button once sent. The button's own words come back if the page
+// does (the Back button).
+(function () {
+  document.querySelectorAll("form[data-busy]").forEach(function (form) {
+    var button = form.querySelector('button[type="submit"]');
+    if (!button) return;
+    var words = button.textContent;
+    form.addEventListener("submit", function () {
+      button.textContent = form.getAttribute("data-busy");
+    });
+    window.addEventListener("pageshow", function (event) {
+      if (event.persisted) button.textContent = words;
+    });
+  });
+})();
+
+// Runs `part` once the page's stylesheets are in. Safari runs a deferred
+// script before they are, and a part that asks the theme's CSS whether it
+// is wanted then hears nothing (Rainbow Vomit had no unicorn there). A
+// stylesheet that fails to load doesn't hold it up past the page's load.
+function whenStyled(part) {
+  var waiting = Array.prototype.filter.call(
+    document.querySelectorAll('link[rel="stylesheet"]'),
+    function (link) { return !link.sheet; }
+  );
+  var left = waiting.length;
+  var ran = false;
+  var run = function () { if (!ran) { ran = true; part(); } };
+  if (!left) { run(); return; }
+  waiting.forEach(function (link) {
+    var done = function () {
+      link.removeEventListener("load", done);
+      link.removeEventListener("error", done);
+      left -= 1;
+      if (!left) run();
+    };
+    link.addEventListener("load", done);
+    link.addEventListener("error", done);
+  });
+  window.addEventListener("load", run);
+}
+
 // The Gothic scene's hanging bats get their own block: they have to work on
 // every page, not only where the unsaved-changes form above is present.
-(function () {
+whenStyled(function () {
   var root = document.documentElement;
   // The Gothic scene (themes/gothic/scene.css, layer 10) hangs bats in the
   // painting's branches; its ::before says how many. This puts one <b> in for
@@ -431,7 +632,7 @@
   document.addEventListener("pointerdown", function (event) {
     startle(event.clientX, event.clientY);
   });
-})();
+});
 
 
 // Copy buttons (#464, the prompts for an AI): the text stays selectable
@@ -464,7 +665,7 @@
 // rainbow and its pool take the colour set's colours. With less motion
 // nothing moves: a poke shows the next pose, still. Without JavaScript there
 // is no unicorn.
-(function () {
+whenStyled(function () {
   var root = document.documentElement;
   var scene = document.querySelector(".scene");
   if (!scene || getComputedStyle(scene).getPropertyValue("--unicorn").trim() !== "1") return;
@@ -649,21 +850,39 @@
   // wants it 15% bigger than it was (scene.css --unicorn-h); where that
   // doesn't fit it shrinks to the room there is, but never below its
   // old size: smaller than that, it goes too.
+  // Pages fill the whole width (desktop first, 2026-12-13). Where the page
+  // reaches the unicorn's corner, it keeps a gutter for it on the right
+  // (html.has-unicorn, scene.css) and the unicorn is measured against the
+  // page's content, not that padding. A page that leaves room (the scene's
+  // card) keeps its width.
   var main = document.querySelector("main");
+  var meets = function (a) {
+    var b = main.getBoundingClientRect();
+    var edge = b.right - (parseFloat(getComputedStyle(main).paddingRight) || 0);
+    return { edge: edge, overlaps: a.left < edge && b.left < a.right };
+  };
   var room = function () {
     button.hidden = false;
     button.style.removeProperty("--unicorn-h");
+    root.classList.remove("has-unicorn");
     if (getComputedStyle(button).display === "none") {
       button.hidden = true;
       return;
     }
     if (main) {
       var a = button.getBoundingClientRect();
-      var b = main.getBoundingClientRect();
-      if (a.left < b.right && b.left < a.right) {
-        var fit = Math.floor(a.right - b.right - 8);
+      var m = meets(a);
+      if (m.overlaps) {
+        root.classList.add("has-unicorn");
+        m = meets(a);
+      }
+      if (m.overlaps) {
+        var fit = Math.floor(a.right - m.edge - 8);
         if (fit >= a.width / 1.15) button.style.setProperty("--unicorn-h", fit + "px");
-        else button.hidden = true;
+        else {
+          button.hidden = true;
+          root.classList.remove("has-unicorn");
+        }
       }
     }
     if (!button.hidden) { load(); go(); }
@@ -677,18 +896,19 @@
     colours();
     go();
   });
-})();
+});
 
 // Punk's page headings as ransom notes (#478: "more random ransom-note
 // lettering"). Only when the live look asks for it (--punk-ransom: 1,
 // themes/punk/scene.css), only headings that are plain words, and the
 // words stay whole for screen readers: the letters are hidden from them.
 // Without JavaScript the headings are simply plain.
-(function () {
+whenStyled(function () {
   var root = document.documentElement;
   if (getComputedStyle(root).getPropertyValue("--punk-ransom").trim() !== "1") return;
   document.querySelectorAll("main h1, main h2").forEach(function (heading) {
-    if (heading.closest(".home-intro") || heading.classList.contains("visually-hidden") || heading.children.length) return;
+    // A side panel's small label (aside) is not a page heading.
+    if (heading.closest(".home-intro, aside") || heading.classList.contains("visually-hidden") || heading.children.length) return;
     var words = heading.textContent.trim();
     if (!words || words.length > 48) return;
     var whole = document.createElement("span");
@@ -708,6 +928,23 @@
     heading.appendChild(whole);
     heading.appendChild(cut);
   });
+});
+
+// A page that comes back with something to fix, or with how a change went,
+// starts a screen reader there: a new page otherwise reads only its title,
+// so the outcome went unheard. Nothing moves on the screen.
+(function () {
+  "use strict";
+  if (document.activeElement && document.activeElement !== document.body) return;
+  var outcome = document.querySelector("main .problem-list");
+  if (!outcome && /[?&](app_|edit_)?notice=/.test(location.search)) {
+    outcome = document.querySelector("main .notice-done") || document.querySelector("main .notice-important");
+  }
+  if (!outcome) return;
+  // A plain paragraph isn't read when it gets the focus; an alert is.
+  if (!outcome.hasAttribute("role")) outcome.setAttribute("role", "alert");
+  outcome.setAttribute("tabindex", "-1");
+  outcome.focus({ preventScroll: true });
 })();
 
 /*
@@ -762,5 +999,20 @@
   box.addEventListener("cancel", function () { seen().catch(function () {}); });
   box.addEventListener("close", function () {
     if (before && typeof before.focus === "function") before.focus();
+  });
+})();
+
+// Status: opening a check, its live pulses and what changed are in
+// monitor.js, loaded on that page only (UI overhaul S2-S6).
+
+// Folded groups of tick boxes say how many are ticked.
+(function () {
+  document.querySelectorAll("details.folded-group").forEach(function (group) {
+    var said = group.querySelector("[data-ticked]");
+    var count = function () {
+      said.textContent = group.querySelectorAll("input:checked").length;
+    };
+    group.addEventListener("change", count);
+    window.addEventListener("pageshow", count);
   });
 })();

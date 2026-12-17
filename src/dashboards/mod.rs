@@ -16,6 +16,7 @@
 
 pub mod check;
 pub mod home_boards;
+pub mod words;
 
 use std::net::IpAddr;
 
@@ -33,6 +34,8 @@ pub const MAX_NAME_CHARS: usize = 60;
 pub const MAX_ADDRESS_BYTES: usize = 2_000;
 /// Longest note, in characters.
 pub const MAX_NOTE_CHARS: usize = 2_000;
+/// Longest one-line description on an app or link tile, in characters.
+pub const MAX_DESCRIPTION_CHARS: usize = 160;
 /// Longest app key or password a widget takes, in bytes.
 pub const MAX_SECRET_BYTES: usize = crate::connections::MAX_SECRET_BYTES;
 /// Widest and tallest a tile can be, in grid cells.
@@ -74,6 +77,9 @@ pub enum TileKind {
     Link,
     /// Words the admin wrote.
     Note,
+    /// A group's name across the whole row, with no card: what an import
+    /// makes of a group (#527). Full-row, and only one cell tall.
+    Heading,
     /// The time, in the site's time zone, ticking.
     Clock,
     /// Live news from an app (step 13).
@@ -104,17 +110,33 @@ pub enum TileKind {
     DnsHole,
     Requests,
     Indexers,
+    /// What any connected app says about itself (the board's App news).
+    AppNews,
     /// Open-Meteo's air quality for a connected place (s65).
     AirQuality,
     /// Visitors' countries and numbers from GeoMetrikks (2026-11-30).
     VisitorMap,
+    /// A video from a web address, in a player on the board (s65).
+    Video,
+    /// Bottleship's own status checks (Homarr's Uptime Kuma item), read from
+    /// what Bottleship keeps, not from a connection.
+    Checks,
+    /// Every paired machine's health, as a table, cards or drives (Homarr's
+    /// Beszel and system disks items), read from what Bottleship keeps.
+    Machines,
+    /// What runs in the containers Ghostship reports (Homarr's Docker item).
+    Containers,
+    /// What is wrong now: machines' warnings and checks that are down
+    /// (Homarr's notifications and Beszel alerts items).
+    Alerts,
 }
 
 impl TileKind {
-    pub const ALL: [TileKind; 22] = [
+    pub const ALL: [TileKind; 29] = [
         Self::App,
         Self::Link,
         Self::Note,
+        Self::Heading,
         Self::Clock,
         Self::Widget,
         Self::Machine,
@@ -132,8 +154,14 @@ impl TileKind {
         Self::DnsHole,
         Self::Requests,
         Self::Indexers,
+        Self::AppNews,
         Self::AirQuality,
         Self::VisitorMap,
+        Self::Video,
+        Self::Checks,
+        Self::Machines,
+        Self::Containers,
+        Self::Alerts,
     ];
 
     pub fn key(self) -> &'static str {
@@ -141,9 +169,14 @@ impl TileKind {
             Self::App => "app",
             Self::Link => "link",
             Self::Note => "note",
+            Self::Heading => "heading",
             Self::Clock => "clock",
             Self::Widget => "widget",
             Self::Machine => "machine",
+            Self::Checks => "checks",
+            Self::Machines => "machines",
+            Self::Containers => "containers",
+            Self::Alerts => "alerts",
             Self::Bookmarks => "bookmarks",
             Self::Countdown => "countdown",
             Self::Timer => "timer",
@@ -158,13 +191,24 @@ impl TileKind {
             Self::DnsHole => "dnshole",
             Self::Requests => "requests",
             Self::Indexers => "indexers",
+            Self::AppNews => "appnews",
             Self::AirQuality => "airquality",
             Self::VisitorMap => "visitormap",
+            Self::Video => "video",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    /// It shows what Bottleship itself keeps (its checks), loaded with the
+    /// board.
+    pub fn is_local(self) -> bool {
+        matches!(
+            self,
+            Self::Checks | Self::Machines | Self::Containers | Self::Alerts
+        )
     }
 
     /// It shows what app connections say.
@@ -181,6 +225,7 @@ impl TileKind {
                 | Self::DnsHole
                 | Self::Requests
                 | Self::Indexers
+                | Self::AppNews
                 | Self::AirQuality
                 | Self::VisitorMap
         )
@@ -230,6 +275,13 @@ pub struct Tile {
     pub kind: TileKind,
     pub title: String,
     pub address: String,
+    /// For a shared app: what people on the home network open instead.
+    /// Kept only for admins (the editor); everyone else gets `address_here`.
+    pub home_address: String,
+    /// What a click opens for this viewer: the home address when the viewer
+    /// is on the home network and the app has one, else `address`. Made when
+    /// a board is read for a viewer.
+    pub address_here: String,
     pub body: String,
     pub width: u8,
     pub height: u8,
@@ -251,6 +303,68 @@ pub struct Tile {
     pub bookmarks: Vec<Bookmark>,
     /// For weather, feeds and calendars: what their connections last said.
     pub reads: Vec<crate::boards::reads::Read>,
+    /// For Bottleship's own items (status checks): what they show now. Only
+    /// loaded for those, and only as much as this tile's visitors may see.
+    pub local: Option<Local>,
+}
+
+/// What a local item shows, as plain data (nothing is asked at draw time).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Local {
+    Checks(Vec<CheckRow>),
+    Machines(Vec<MachineHealth>),
+    Containers(Vec<ContainerRow>),
+    Alerts(Vec<AlertRow>),
+}
+
+/// One thing that is wrong now, on an alerts item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertRow {
+    /// The machine or check it is about.
+    pub source: String,
+    pub detail: String,
+    pub critical: bool,
+    pub since: i64,
+}
+
+/// One container on a board item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerRow {
+    pub machine: String,
+    pub name: String,
+    pub image: String,
+    pub state: String,
+    /// healthy, unhealthy, starting.
+    pub health: Option<String>,
+    /// Share of one core, in tenths of a percent, when Ghostship measured it.
+    pub cpu_tenths: Option<i64>,
+    pub memory_used: Option<u64>,
+    /// Why the machine's containers couldn't be read the last time: the row
+    /// is then from the last good list.
+    pub problem: Option<String>,
+}
+
+/// How one status check is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    Up,
+    Down,
+    /// Missed once or more, not yet down.
+    Pending,
+    Paused,
+    Maintenance,
+    /// Never answered yet.
+    Unknown,
+}
+
+/// One status check on a board item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRow {
+    pub name: String,
+    pub state: CheckState,
+    pub last_ms: Option<i64>,
+    /// Uptime over 30 days in hundredths of a percent, `None` with no checks.
+    pub month: Option<i64>,
 }
 
 /// A machine tile's machine, as last heard from. Numbers are rounded here
@@ -380,7 +494,47 @@ pub struct WidgetJob {
     pub fetched_at: Option<i64>,
 }
 
+/// An item being set up in edit mode, as typed ([`Dashboards::preview_item`]).
+#[derive(Debug, Clone)]
+pub struct ItemDraft {
+    pub board: DashboardId,
+    /// The stored item, or none for one being added.
+    pub tile: Option<TileId>,
+    pub kind: String,
+    pub title: String,
+    pub address: String,
+    /// For a new app card: which board app.
+    pub app: Option<i64>,
+    pub options: serde_json::Value,
+    pub two_step: bool,
+}
+
 impl Tile {
+    /// One with nothing in it yet, for edit mode to show.
+    fn blank(kind: TileKind) -> Self {
+        Self {
+            id: TileId::new(0),
+            kind,
+            title: String::new(),
+            address: String::new(),
+            home_address: String::new(),
+            address_here: String::new(),
+            body: String::new(),
+            width: 1,
+            height: 1,
+            access: TileAccess::Same,
+            up: None,
+            widget: None,
+            icon: None,
+            machine_id: None,
+            machine: None,
+            options: serde_json::Map::new(),
+            bookmarks: Vec::new(),
+            reads: Vec::new(),
+            local: None,
+        }
+    }
+
     /// Its classes on the page: what it is and its size in grid cells
     /// (`tile kind-app w2 h1`). Classes, not inline styles, because Bottleship's
     /// pages allow no inline styles.
@@ -579,7 +733,17 @@ pub fn check_tile(form: &TileForm) -> Result<TileForm, Vec<TileRefused>> {
     } else {
         None
     };
-    let body = if form.kind == TileKind::Note {
+    let body = if form.kind == TileKind::App {
+        // An app's one-line description (#528): plain words, one line, cut
+        // to what a tile keeps; never HTML (the page escapes it).
+        form.body
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(MAX_DESCRIPTION_CHARS)
+            .collect()
+    } else if form.kind == TileKind::Note {
         let body = form.body.trim().replace("\r\n", "\n");
         if body.chars().count() > MAX_NOTE_CHARS {
             refused.push(TileRefused::NoteTooLong);
@@ -619,6 +783,9 @@ fn secret_fits(service: Option<&Service>, secret: &str) -> bool {
     if service.is_some_and(|service| crate::integrations::key_is_place_for(service.key(), None)) {
         return secret.len() <= MAX_SECRET_BYTES && crate::integrations::place(secret).is_some();
     }
+    if service.is_some_and(|service| crate::integrations::key_is_path_for(service.key(), None)) {
+        return crate::integrations::path_key_ok(secret);
+    }
     secret.len() <= MAX_SECRET_BYTES
         && if password_style(service) {
             !secret.chars().any(char::is_control)
@@ -649,6 +816,9 @@ fn key_fits(db: &Connection, service: &Service, secret: &str) -> rusqlite::Resul
     // The weather's "key" is a place (step 45e).
     if crate::integrations::key_is_place_for(service.key(), integration.as_ref()) {
         return Ok(crate::integrations::place(secret).is_some());
+    }
+    if crate::integrations::key_is_path_for(service.key(), integration.as_ref()) {
+        return Ok(crate::integrations::path_key_ok(secret));
     }
     let password = integration.is_some_and(|integration| integration.key_is_password());
     Ok(if password {
@@ -756,6 +926,12 @@ impl Vetted {
     pub fn unchecked(&self) -> bool {
         self.unchecked
     }
+
+    /// What was checked: its name, address and who sees it (#481: an
+    /// import can make menu links of them instead of tiles).
+    pub fn form(&self) -> &TileForm {
+        &self.form
+    }
 }
 
 /// Checks a tile for the batch save, against places already looked up: the
@@ -847,6 +1023,10 @@ struct NewTile<'a> {
     /// The dashboard's name, for Activity.
     name: &'a str,
     form: &'a TileForm,
+    /// An import's heading above it: the tile goes at or below that row.
+    after: Option<TileId>,
+    /// An app or link as Homarr places one: a square, one cell on a phone.
+    square: bool,
 }
 
 /// Who is writing, from where and when.
@@ -865,6 +1045,8 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         dashboard,
         name,
         form,
+        after,
+        square,
     } = *new;
     db.prepare(
         "INSERT INTO tiles (dashboard_id, position, kind, title, address, body, width, height,
@@ -883,12 +1065,29 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         &form.machine,
     ))?;
     let tile = TileId::new(db.last_insert_rowid());
-    crate::boards::shape::place_new_item(
+    // A heading is the whole row, one cell tall; every layout clamps to its
+    // own columns, so it spans a Base of 8 or 10 and a Mobile of 3 alike.
+    let (w, h) = if form.kind == TileKind::Heading {
+        (crate::boards::grid::MAX_CELLS, 1)
+    } else {
+        (
+            u16::from(form.width) * crate::boards::OLD_FORM_WIDTH_FACTOR,
+            u16::from(form.height),
+        )
+    };
+    let square = square && matches!(form.kind, TileKind::App | TileKind::Link);
+    let (size, on_phone) = if square {
+        ((w, h.max(w)), (1, 1))
+    } else {
+        ((w, h), (w, h))
+    };
+    crate::boards::shape::place_new_item_after(
         db,
         dashboard.get(),
         tile.get(),
-        u16::from(form.width) * crate::boards::OLD_FORM_WIDTH_FACTOR,
-        u16::from(form.height),
+        size,
+        on_phone,
+        after.map(TileId::get),
     )?;
     crate::boards::apps::sync_from_tile(db, tile.get())?;
     write_tile_access(db, tile, &form.access)?;
@@ -986,8 +1185,10 @@ impl std::fmt::Display for ImportRefused {
 /// no widget and no machine, so [`rules_in_the_database`] has nothing to
 /// add to what [`vetted`] checked.
 fn importable(form: &TileForm) -> bool {
-    matches!(form.kind, TileKind::App | TileKind::Note)
-        && form.widget.is_none()
+    matches!(
+        form.kind,
+        TileKind::App | TileKind::Note | TileKind::Heading
+    ) && form.widget.is_none()
         && form.machine.is_none()
 }
 
@@ -1006,10 +1207,16 @@ fn may_see_tile(tile: &Tile, viewer: &Viewer) -> bool {
 /// Takes out of a tile's lines what only admins see (#396: who is
 /// watching or connected, and on what), for anyone who isn't an admin, so
 /// no page, refresh or search is made with it.
-fn for_viewer(tile: &mut Tile, viewer: &Viewer) {
+fn for_viewer(tile: &mut Tile, viewer: &Viewer, at_home: bool) {
+    // A person on the home network opens the app's home address; an away
+    // viewer never gets it (only an admin keeps it, for the editor).
+    if at_home && !tile.home_address.is_empty() {
+        tile.address_here = tile.home_address.clone();
+    }
     if matches!(viewer, Viewer::Admin) {
         return;
     }
+    tile.home_address.clear();
     if let Some(widget) = &mut tile.widget {
         widget.lines = widget
             .lines
@@ -1024,6 +1231,23 @@ fn for_viewer(tile: &mut Tile, viewer: &Viewer) {
     }
 }
 
+/// Keeps an item that now shows something private to admins, unless who may
+/// see it was already narrowed by hand.
+fn keep_to_admins(db: &Connection, tile: TileId) -> rusqlite::Result<()> {
+    let (word, min_rank): (String, String) = db.query_row(
+        "SELECT visibility, min_rank FROM tiles WHERE id = ?1",
+        [tile.get()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if matches!(
+        tile_access(db, tile.get(), &word, &min_rank)?,
+        TileAccess::Same | TileAccess::Narrower(Access::Everyone)
+    ) {
+        write_tile_access(db, tile, &TileAccess::Narrower(Access::Admins))?;
+    }
+    Ok(())
+}
+
 /// Whether a tile is for admins only, however that was said.
 fn admins_only(access: &TileAccess) -> bool {
     matches!(access, TileAccess::Narrower(rule) if rule.visibility() == Visibility::Groups(Vec::new()))
@@ -1032,7 +1256,7 @@ fn admins_only(access: &TileAccess) -> bool {
 /// Why this admin can't put this machine on a tile with this access, if
 /// they can't: the machine is gone, or it is the Admin's and a Co-Admin
 /// would show it to more than admins. Every admin may see every machine
-/// (the Machines page), so an admins-only tile is always allowed.
+/// (the Hosts page), so an admins-only tile is always allowed.
 fn machine_refused(
     db: &Connection,
     who: &AdminSession,
@@ -1137,7 +1361,7 @@ impl Dashboards {
             }
             dashboard.tiles.retain(|tile| may_see_tile(tile, &viewer));
             for tile in &mut dashboard.tiles {
-                for_viewer(tile, &viewer);
+                for_viewer(tile, &viewer, at_home);
             }
             Ok(Some(dashboard))
         })
@@ -1198,7 +1422,7 @@ impl Dashboards {
             for dashboard in &mut all {
                 dashboard.tiles.retain(|tile| may_see_tile(tile, &viewer));
                 for tile in &mut dashboard.tiles {
-                    for_viewer(tile, &viewer);
+                    for_viewer(tile, &viewer, at_home);
                 }
             }
             Ok(all)
@@ -1213,6 +1437,7 @@ impl Dashboards {
         &self,
         who: &AdminSession,
         saved: crate::boards::save::SaveBoard,
+        two_step: bool,
         from: IpAddr,
         now: i64,
     ) -> Result<Result<(), Vec<crate::boards::save::SaveRefused>>, AuthError> {
@@ -1232,14 +1457,38 @@ impl Dashboards {
                 Ok(checked) => checked,
                 Err(refused) => return Ok(Err(refused)),
             };
-            let new = store::new_connections(db, saved.board, &checked)?;
-            if !new.is_empty() {
-                return Ok(Err(new
+            let missing = store::missing_apps(db, site, &checked)?;
+            if !missing.is_empty() {
+                return Ok(Err(missing
                     .iter()
-                    .map(|id| save::SaveRefused::Connections { id: save::show(id) })
+                    .map(|id| save::SaveRefused::App { id: save::show(id) })
                     .collect()));
             }
-            store::apply(db, saved.board, &checked)?;
+            let new = store::new_connections(db, saved.board, &checked, two_step)?;
+            if !new.refused.is_empty() {
+                use crate::boards::widgets::OptionRefused;
+                return Ok(Err(new
+                    .refused
+                    .into_iter()
+                    .map(|(id, refused)| match refused {
+                        OptionRefused::NeedsTwoStep { .. } => save::SaveRefused::Connections {
+                            id: save::show(&id),
+                        },
+                        other => save::SaveRefused::Options {
+                            id: save::show(&id),
+                            problems: vec![other],
+                        },
+                    })
+                    .collect()));
+            }
+            let numbers = store::apply(db, saved.board, &checked)?;
+            // New items read their apps now, not at the next beat.
+            crate::widgets::read_soon();
+            for id in &new.private {
+                if let Some(&number) = numbers.get(id) {
+                    keep_to_admins(db, TileId::new(number))?;
+                }
+            }
             let change = format!(
                 "edited the board: {} tabs, {} containers, {} items, {} removed",
                 checked.tabs.len(),
@@ -1303,6 +1552,13 @@ impl Dashboards {
             } else {
                 None
             };
+            // Bottleship's own data (machines, containers, checks, alerts)
+            // starts for admins only here too, as a board save does.
+            if let (Some(tile), edits::Edit::AddItem { kind, .. }) = (added, &edit)
+                && crate::boards::reads::local_starts_private(kind)
+            {
+                keep_to_admins(db, TileId::new(tile))?;
+            }
             record_admin_change(
                 db,
                 now,
@@ -1317,6 +1573,102 @@ impl Dashboards {
         .await
     }
 
+    /// An item as edit mode would show it, with a title and options that
+    /// aren't saved: checked as a save checks them, and nothing is written.
+    /// `Ok(Ok(None))` when the board or the item is gone.
+    pub async fn preview_item(
+        &self,
+        _who: &AdminSession,
+        draft: ItemDraft,
+    ) -> Result<Result<Option<Tile>, Vec<crate::boards::widgets::OptionRefused>>, AuthError> {
+        use crate::boards::reads::{self, NewChoice};
+        use crate::boards::widgets;
+        let site = self.site;
+        self.read(move |db| {
+            if board_name(db, site, draft.board)?.is_none() {
+                return Ok(Ok(None));
+            }
+            let (Some(definition), Some(kind)) = (
+                widgets::definition(&draft.kind),
+                TileKind::from_key(&draft.kind),
+            ) else {
+                return Ok(Ok(None));
+            };
+            let options = match widgets::clean_options(definition, &draft.options) {
+                Ok(options) => options,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            let (mut tile, before) = match draft.tile {
+                None if !definition.addable_in_edit_mode() => return Ok(Ok(None)),
+                None => (Tile::blank(kind), Vec::new()),
+                Some(id) => {
+                    let stored = read_tiles(db, draft.board)?
+                        .into_iter()
+                        .find(|tile| tile.id == id && tile.kind == kind);
+                    match stored {
+                        None => return Ok(Ok(None)),
+                        Some(tile) => {
+                            let before = reads::chosen(&tile.options);
+                            (tile, before)
+                        }
+                    }
+                }
+            };
+            if let NewChoice::Refused(refused) =
+                reads::check_new(db, definition, &options, &before, draft.two_step)?
+            {
+                return Ok(Err(vec![refused]));
+            }
+            if kind == TileKind::Note {
+                tile.body = options
+                    .get(crate::boards::notes::CONTENT)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+            }
+            if kind == TileKind::Bookmarks {
+                tile.bookmarks = bookmarks_of(db, draft.board, Some(&options))?;
+            }
+            if kind.is_connected() {
+                tile.reads = reads::of_item(db, kind.key(), &options)?;
+            }
+            // A shared app's name is the app's, not the card's.
+            if kind != TileKind::App || draft.tile.is_none() {
+                tile.title = draft.title;
+            }
+            if kind == TileKind::Link || draft.tile.is_none() {
+                tile.address = draft.address;
+            }
+            if let Some(app) = draft
+                .app
+                .filter(|_| kind == TileKind::App && draft.tile.is_none())
+            {
+                type AppRow = (String, String, Option<String>, Option<bool>);
+                let row: Option<AppRow> = db
+                    .query_row(
+                        "SELECT name, address, icon, up FROM board_apps
+                          WHERE id = ?1 AND hub_site_id = ?2",
+                        (app, site),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?;
+                if let Some((name, address, icon, up)) = row {
+                    tile.title = name;
+                    tile.address = address;
+                    tile.up = up;
+                    // Its kept picture is served by card, so a card that
+                    // isn't saved yet shows its letter instead.
+                    tile.icon = icon
+                        .and_then(|word| crate::sidebar::Icon::parse(&word))
+                        .filter(|icon| matches!(icon, crate::sidebar::Icon::Ui(_)));
+                }
+            }
+            tile.options = options;
+            Ok(Ok(Some(tile)))
+        })
+        .await
+    }
+
     /// The app connections an item can show (64e): number and name.
     pub async fn connections_for_item(
         &self,
@@ -1326,6 +1678,17 @@ impl Dashboards {
         let kind = kind.to_string();
         self.read(move |db| crate::boards::reads::choices(db, &kind))
             .await
+    }
+
+    /// The kinds of app that have a connection, for the picker's "needs a
+    /// connection" marker.
+    pub async fn connected_kinds(&self) -> Result<Vec<String>, AuthError> {
+        self.read(|db| {
+            db.prepare("SELECT DISTINCT kind FROM app_connections")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .await
     }
 
     /// The connections board items show, for [`crate::widgets::fetch_all`].
@@ -1414,17 +1777,7 @@ impl Dashboards {
             // As for a new widget (step 13): what a private app says is the
             // admins' unless one of them says otherwise afterwards.
             if private {
-                let (word, min_rank): (String, String) = db.query_row(
-                    "SELECT visibility, min_rank FROM tiles WHERE id = ?1",
-                    [tile.get()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                if matches!(
-                    tile_access(db, tile.get(), &word, &min_rank)?,
-                    TileAccess::Same | TileAccess::Narrower(Access::Everyone)
-                ) {
-                    write_tile_access(db, tile, &TileAccess::Narrower(Access::Admins))?;
-                }
+                keep_to_admins(db, tile)?;
             }
             let change = format!("changed the settings of {title}");
             record_admin_change(
@@ -2017,6 +2370,8 @@ impl Dashboards {
                 dashboard,
                 name: &name,
                 form: &form,
+                after: None,
+                square: false,
             };
             Ok(Ok(Some(insert_tile(db, &by, &new)?)))
         })
@@ -2082,6 +2437,7 @@ impl Dashboards {
                 }
             };
             let mut under: Option<&str> = None;
+            let mut heading_tile: Option<TileId> = None;
             for item in &tiles {
                 if let Some(heading) = &item.heading
                     && under != Some(heading.form.title.as_str())
@@ -2090,14 +2446,18 @@ impl Dashboards {
                         dashboard: id,
                         name: &name,
                         form: &heading.form,
+                        after: heading_tile,
+                        square: false,
                     };
-                    insert_tile(db, &by, &new)?;
+                    heading_tile = Some(insert_tile(db, &by, &new)?);
                     under = Some(&heading.form.title);
                 }
                 let new = NewTile {
                     dashboard: id,
                     name: &name,
                     form: &item.tile.form,
+                    after: heading_tile,
+                    square: true,
                 };
                 let tile = insert_tile(db, &by, &new)?;
                 if let Some(word) = &item.icon

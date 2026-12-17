@@ -3,6 +3,12 @@
   "key": "seerr",
   "name": "Seerr",
   "version": "1.0.0",
+  "find": {
+    "images": [
+      "ghcr.io/seerr-team/seerr"
+    ],
+    "port": 5055
+  },
   "needs_key": true,
   "sign_in": {
     "style": "header",
