@@ -87,7 +87,7 @@
     ],
     "latest": [
       {
-        "path": "/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie&IncludeItemTypes=Series&Recursive=true&Limit=50&Fields=DateCreated",
+        "path": "/Items?SortBy=DateCreated&SortOrder=Descending&IncludeItemTypes=Movie&IncludeItemTypes=Series&Recursive=true&Limit=50&Fields=DateCreated&EnableTotalRecordCount=false",
         "rows": "Items",
         "lines": [
           {
