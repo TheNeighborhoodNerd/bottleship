@@ -180,8 +180,32 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
     let Posted { context, answers } = posted;
     let address = answer(&answers, "address").trim().to_string();
     let key = Some(answer(&answers, "api_key").to_string()).filter(|key| !key.trim().is_empty());
+    let before = context
+        .state
+        .jellyfin
+        .saved_address()
+        .await
+        .unwrap_or_default();
+    let new_key = key.is_some();
     match context.state.jellyfin.save(&address, key).await {
         Ok(()) => {
+            // Typed once (0.0.7): Apps and the dashboards get it too.
+            if let Err(error) = context
+                .state
+                .connections()
+                .keep_sign_in(
+                    &who,
+                    &context.state.jellyfin,
+                    before.as_deref(),
+                    new_key,
+                    context.from,
+                    now(),
+                )
+                .await
+            {
+                // Sign-in is saved by now, so it is still logged below.
+                crate::web::log_problem(&error);
+            }
             log(
                 &context,
                 &who,

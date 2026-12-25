@@ -16,7 +16,9 @@ controls who can sign in.
 2. Type Jellyfin's address on your home network, like `http://jellyfin:8096`
    or `http://192.168.1.5:8096`.
 3. To import users (see below), also add an **API key**. Make one in Jellyfin
-   under **Dashboard → API Keys**.
+   under **Dashboard → API Keys**. Typing a key here also sets Jellyfin up under
+   **Settings → Apps**, where dashboards, invites, account requests and Status use
+   it. It goes that way only: a key saved under Apps never turns sign-in on.
 4. Press **Save the Jellyfin settings**, then **Check Jellyfin**.
 
 The sign-in page now has a **Sign in with Jellyfin** box under the usual one.

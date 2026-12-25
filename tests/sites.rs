@@ -2859,6 +2859,95 @@ async fn a_tile_gets_the_connection_picked_on_the_form() {
     assert_eq!(on_second, 0);
 }
 
+/// Typed once (0.0.7): only a key typed while saving sign-in reaches Apps, so an app removed
+/// there stays removed when sign-in is saved as it was.
+#[tokio::test]
+async fn only_a_typed_sign_in_key_is_set_up_under_apps() {
+    let server = Server::new().await;
+    server
+        .db
+        .call(|db| db.execute("UPDATE accounts SET owner = 1 WHERE username = 'Sam'", []))
+        .await
+        .unwrap();
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    server.proves_it().await;
+    let address = encoded("http://127.0.0.1:8096");
+    for (typed, apps) in [("made-up-key", 1), ("", 0), ("made-up-key", 1)] {
+        let form = format!("address={address}&api_key={typed}");
+        let sent = server.post(&mut admin, "/admin/jellyfin", &form).await;
+        assert!(sent.location().contains("jellyfin_saved"), "{}", sent.body);
+        let found: i64 = server
+            .db
+            .call(|db| db.query_row("SELECT COUNT(*) FROM app_connections", [], |row| row.get(0)))
+            .await
+            .unwrap();
+        assert_eq!(found, apps, "after saving with {typed:?}");
+        server
+            .db
+            .call(|db| db.execute("DELETE FROM app_connections", []))
+            .await
+            .unwrap();
+    }
+}
+
+/// With two of one app connected, an item with no app picked and nothing typed never guesses:
+/// it takes the one at its own Address, or asks.
+#[tokio::test]
+async fn a_tile_never_guesses_between_two_connected_apps() {
+    const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
+    let (first, _) = fake_sonarr(KEY).await;
+    let (second, _) = fake_sonarr(KEY).await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    for (name, address) in [("First", &first), ("Second", &second)] {
+        let added = server
+            .post(
+                &mut admin,
+                "/admin/connections",
+                &format!(
+                    "name={name}&kind=sonarr&address={}&secret={KEY}",
+                    encoded(address)
+                ),
+            )
+            .await;
+        assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    }
+    for form in [
+        "kind=widget&title=Two&service=sonarr&access=same",
+        "kind=widget&title=Two&service=sonarr&access=same&address=https%3A%2F%2Ftv.example.org",
+    ] {
+        let asked = add_tile(&server, &mut admin, &board, form).await;
+        assert!(
+            asked.body.contains("Choose one under Connected app"),
+            "{}",
+            asked.body
+        );
+    }
+    let form = format!(
+        "kind=widget&title=Two&service=sonarr&access=same&address={}",
+        encoded(&second)
+    );
+    let added = add_tile(&server, &mut admin, &board, &form).await;
+    assert!(
+        added.location().ends_with("notice=tile_added"),
+        "{}",
+        added.body
+    );
+    let reads: Vec<String> = server
+        .db
+        .call(|db| {
+            db.prepare(
+                "SELECT c.name FROM widgets w JOIN app_connections c ON c.id = w.connection_id",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(reads, ["Second"]);
+}
+
 #[tokio::test]
 async fn a_saved_widget_key_is_never_sent_somewhere_new() {
     const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
