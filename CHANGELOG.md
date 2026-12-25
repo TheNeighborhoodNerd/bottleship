@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased (0.0.7)
+
+Nothing yet.
+
 ## 0.0.6 (2026-12-25)
 
 ### Updating from 0.0.5

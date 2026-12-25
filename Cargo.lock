@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "bottleship"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2 0.6.0",
  "axum",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "bollard",
  "data-encoding",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship-engine"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "bollard",
  "futures-util",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship-proto"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2 0.6.0",
  "curve25519-dalek 4.1.3",
