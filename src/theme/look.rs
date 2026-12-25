@@ -644,5 +644,4 @@ mod tests {
         assert!(css.contains("@media (prefers-contrast: more)"));
         assert!(css.contains("--link: #ffff00;"));
     }
-
 }

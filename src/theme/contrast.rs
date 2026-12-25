@@ -177,5 +177,4 @@ mod tests {
         let failures = check(&builtin::high_contrast().light, WORDS_AAA);
         assert!(failures.is_empty(), "{failures:?}");
     }
-
 }
