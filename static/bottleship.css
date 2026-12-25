@@ -1165,6 +1165,14 @@ html:not(.a11y-calm) .board:not([data-editing]) .board-grid > :is(.kind-app, .ki
   .board .board-grid > :is(.kind-app, .kind-link) > .tile-title .item-icon { inline-size: max(1rem, min(100cqi, calc(100cqb - 1.25rem))); }
   .board .board-grid > :is(.kind-app, .kind-link) > .tile-title .letter-icon { font-size: 0.875rem; border-radius: 0.3em; }
 }
+/* Too narrow for a name, in every theme: the app's picture alone, larger. The name stays for screen readers and in
+   the link's title. */
+@container (max-inline-size: 5rem) and (max-block-size: 4.5rem) {
+  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title:has(.item-icon) .tile-name {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title .item-icon { inline-size: max(1rem, min(84cqi, 84cqb)); }
+}
 
 @container (max-inline-size: 14rem) {
   .board-grid > .tile .clock-time { font-size: 1.5rem; }

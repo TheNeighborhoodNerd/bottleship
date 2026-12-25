@@ -787,15 +787,7 @@ html.a11y-contrast.a11y-contrast body :is(:is(.choices, fieldset):not(:has(br, s
 /* Hosts compared: green first and red fourth, beside the amber and teal above. */
 html:not(.a11y-contrast) .tile.kind-machines .chart-card { --chart-1: var(--done); --chart-4: var(--problem); }
 
-/* --- Small app tiles, the empty side menu, small words (2026-12-24) --- */
-/* Too narrow for a name: the app's picture alone, larger. The name stays for screen readers and in
-   the link's title. */
-@container (max-inline-size: 5rem) and (max-block-size: 4.5rem) {
-  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title:has(.item-icon) .tile-name {
-    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-  }
-  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title .item-icon { inline-size: max(1rem, min(84cqi, 84cqb)); }
-}
+/* --- The empty side menu, small words (2026-12-24) --- */
 /* Nothing in the side menu on a wide screen: no empty column, and the logo in the top bar. The phone
    drawer keeps its list. */
 @media (min-width: 48.0001rem) {
