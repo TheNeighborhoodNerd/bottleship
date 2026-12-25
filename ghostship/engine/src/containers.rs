@@ -4,6 +4,7 @@
 use bollard::Docker;
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ghostship_proto::Container;
+use std::collections::BTreeMap;
 
 /// The most containers reported.
 const MAX_CONTAINERS: usize = 200;
@@ -40,6 +41,58 @@ pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
     list_seen(docker).await.map(|listed| listed.containers)
 }
 
+/// Whether a list's `image` is only the running image's id, as Docker says
+/// it once the tag has been given to another image.
+fn only_an_id(image: &str, id: &str) -> bool {
+    let bare = |one: &str| one.strip_prefix("sha256:").unwrap_or(one).to_string();
+    bare(image).len() >= 12 && bare(id).starts_with(&bare(image))
+}
+
+/// Names found for containers listed by id, by container id: a container
+/// keeps the name it was made from, so each is asked once.
+static NAMES: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+/// The most inspects one list makes for names, and their time together: the
+/// list is read in the loop that answers Bottleship.
+const MAX_NAME_LOOKUPS: usize = 20;
+const NAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Puts each image's name back where the list gave only its id.
+async fn name_images(docker: &Docker, found: &mut [bollard::models::ContainerSummary]) {
+    let mut names = NAMES.lock().map(|names| names.clone()).unwrap_or_default();
+    names.retain(|id, _| found.iter().any(|one| one.id.as_ref() == Some(id)));
+    let until = tokio::time::Instant::now() + NAME_LIMIT;
+    let mut asked = 0;
+    for summary in found.iter_mut().take(MAX_CONTAINERS) {
+        let (Some(image), Some(id), Some(container)) =
+            (&summary.image, &summary.image_id, &summary.id)
+        else {
+            continue;
+        };
+        if !only_an_id(image, id) {
+            continue;
+        }
+        if !names.contains_key(container)
+            && asked < MAX_NAME_LOOKUPS
+            && tokio::time::Instant::now() < until
+        {
+            asked += 1;
+            let details = docker.inspect_container(container, None);
+            // One made from an id has no other name: that is kept too.
+            if let Ok(Ok(details)) = tokio::time::timeout_at(until, details).await
+                && let Some(named) = details.config.and_then(|config| config.image)
+            {
+                names.insert(container.clone(), named);
+            }
+        }
+        if let Some(named) = names.get(container) {
+            summary.image = Some(named.clone());
+        }
+    }
+    if let Ok(mut kept) = NAMES.lock() {
+        *kept = names;
+    }
+}
+
 /// A container list and what Ghostship remembers from it.
 pub struct Listed {
     pub containers: Vec<Container>,
@@ -57,12 +110,13 @@ pub struct Listed {
 /// [`list`], with what is remembered from it.
 pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
     let options = ListContainersOptionsBuilder::default().all(true).build();
-    let found = crate::trouble::within(
+    let mut found = crate::trouble::within(
         "the container list",
         crate::trouble::READ_LIMIT,
         docker.list_containers(Some(options)),
     )
     .await?;
+    name_images(docker, &mut found).await;
     let quadlets = crate::images::quadlets_in(&found);
     let own = own_id();
     let mut containers: Vec<(Container, String)> = found
@@ -413,6 +467,14 @@ fn id_in_mounts(mounts: &str) -> Option<String> {
 mod tests {
     use super::*;
     use ghostship_proto::ContainerAction::{Restart, Stop};
+
+    #[test]
+    fn an_image_listed_by_its_id_is_told_from_a_name() {
+        let id = "sha256:0123456789abcdef";
+        assert!(only_an_id(id, id));
+        assert!(only_an_id("0123456789ab", id));
+        assert!(!only_an_id("web:1", id));
+    }
 
     pub(super) fn target(image: &str, labels: &[(&str, &str)]) -> Target {
         Target {

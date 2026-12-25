@@ -211,13 +211,6 @@ fn a_container_behind_its_own_tag_still_has_a_newer_image() {
     mark_behind(&mut items, &engine);
     assert_eq!(items[0].state, UpdateState::Current);
     assert_eq!(items[1].state, UpdateState::Newer);
-
-    assert!(only_an_id(
-        "sha256:0123456789abcdef",
-        "sha256:0123456789abcdef"
-    ));
-    assert!(only_an_id("0123456789ab", "sha256:0123456789abcdef"));
-    assert!(!only_an_id("web:1", "sha256:0123456789abcdef"));
 }
 
 #[test]
