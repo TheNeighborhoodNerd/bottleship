@@ -351,37 +351,55 @@ fn forget_remade(states: &mut PodmanStates, written: i64, ran: &HashMap<String, 
     });
 }
 
-/// Per container, the image it ran when a timer file of that time said
-/// "newer" of it.
-type NewerOf = HashMap<String, (i64, String)>;
+/// What is noted of a container from one check to the next.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Note {
+    /// The image it ran at the last check.
+    ran: String,
+    /// The time of the timer file that `about` belongs to.
+    file: i64,
+    /// The image that file's answer is about.
+    about: String,
+}
 
-/// Where [`NewerOf`] is kept, so it outlives a restart.
-const NEWER_OF: &str = "update-newer.json";
+type Notes = HashMap<String, Note>;
 
-/// Notes which image each "newer" of this file is about, and drops one whose
-/// container runs another since: it was updated, however that was done.
+/// Where [`Notes`] are kept, so they outlive a restart.
+const NOTES: &str = "update-newer.json";
+
+/// Notes what every container runs, and drops a "newer" of this file whose
+/// container runs another image than the one it is about: it was updated,
+/// however that was done.
 fn drop_updated(
     states: &mut PodmanStates,
     written: i64,
     ran: &HashMap<String, Ran>,
-    newer_of: &mut NewerOf,
+    notes: &mut Notes,
 ) {
-    newer_of.retain(|name, _| ran.contains_key(name));
+    // Nothing listed at all is the engine not answering, not containers gone.
+    if !ran.is_empty() {
+        notes.retain(|name, _| ran.contains_key(name));
+    }
+    for (name, seen) in ran.iter().filter(|(_, seen)| !seen.runs.is_empty()) {
+        let note = notes.entry(name.clone()).or_default();
+        // Made before the file: what it runs is what the file is about. Made
+        // since: what it ran at the last check, if there was one.
+        let before = seen.made <= written;
+        if before || note.file != written {
+            note.about = if before || note.ran.is_empty() {
+                seen.runs.clone()
+            } else {
+                note.ran.clone()
+            };
+            note.file = written;
+        }
+        note.ran = seen.runs.clone();
+    }
     states.retain(|name, state| {
-        let Some(ran) = ran.get(name) else {
+        let (Some(seen), Some(note)) = (ran.get(name), notes.get(name)) else {
             return true;
         };
-        if *state != UpdateState::Newer || ran.runs.is_empty() {
-            return true;
-        }
-        // Made before the file: what it runs is what the file is about.
-        if ran.made <= written {
-            newer_of.insert(name.clone(), (written, ran.runs.clone()));
-            return true;
-        }
-        newer_of
-            .get(name)
-            .is_none_or(|(of, image)| *of != written || *image == ran.runs)
+        *state != UpdateState::Newer || seen.made <= written || note.about == seen.runs
     });
 }
 
@@ -393,17 +411,17 @@ fn drop_updated_kept(
     data: &Path,
 ) {
     use std::io::Read;
-    let path = data.join(NEWER_OF);
+    let path = data.join(NOTES);
     let mut bytes = Vec::new();
     if let Ok(file) = std::fs::File::open(&path) {
         // A file that can't be read is as good as none.
         let _ = file.take(MAX_FILE_BYTES).read_to_end(&mut bytes);
     }
-    let before: NewerOf = serde_json::from_slice(&bytes).unwrap_or_default();
-    let mut newer_of = before.clone();
-    drop_updated(states, written, ran, &mut newer_of);
-    if newer_of != before
-        && let Ok(bytes) = serde_json::to_vec(&newer_of)
+    let before: Notes = serde_json::from_slice(&bytes).unwrap_or_default();
+    let mut notes = before.clone();
+    drop_updated(states, written, ran, &mut notes);
+    if notes != before
+        && let Ok(bytes) = serde_json::to_vec(&notes)
         && let Err(error) = crate::config::write_private(&path, &bytes)
     {
         eprintln!("Which images are waiting couldn't be kept: {error}");
