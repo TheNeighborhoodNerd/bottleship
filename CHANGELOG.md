@@ -24,6 +24,7 @@
 - **A new dashboard widget uses the app you already connected.** Leave the address and key empty: if one of that app is connected, it reads through the one saved under Settings, Apps. With several, it takes the one at the item's own Address, or asks you to choose.
 - **A host no longer reports an old warning again after Bottleship restarts.** The alert about the time a host couldn't reach Bottleship now leaves out disks, sensors and containers you were already told about, unless they got worse. New ones and worse ones are still in it; a warning that came and went meanwhile is, as before, only in the activity log. Disks and sensors are judged by the limits set for that host, and a new one isn't alerted a second time by the next reading.
 - **Jellyfin's newest films and series come quicker (fix).** On a big library the read could take longer than Bottleship waits for an answer; it now asks Jellyfin for less.
+- **Apps get their icon, and keep it (fix).** Adding or importing an app now looks for its icon: in the icon library by the app's name, then the app's own favicon. If there is none, the first letter stays, and **Get its icon** on the app tries again and says why. An app on a subdomain and the same app on a dashboard share one icon. The search runs behind the page, so saving an app never waits for it. With **Download app icons** off (Settings, General), nothing is asked. (#673)
 
 ## 0.0.6 (2026-12-25)
 

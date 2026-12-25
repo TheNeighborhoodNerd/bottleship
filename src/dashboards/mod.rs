@@ -2291,7 +2291,9 @@ impl Dashboards {
     }
 
     /// Gives an app of this site an icon that Bottleship has (#486: the
-    /// import's matched icons); `false` if the app or the icon isn't there.
+    /// import's matched icons), only where it has none: the search for one
+    /// runs behind the page (#673), and never replaces what an admin chose
+    /// meanwhile. `false` if nothing was written.
     pub async fn set_board_app_icon(
         &self,
         _who: &AdminSession,
@@ -2307,7 +2309,8 @@ impl Dashboards {
                 return Ok(false);
             }
             let changed = db.execute(
-                "UPDATE board_apps SET icon = ?1 WHERE id = ?2 AND hub_site_id = ?3",
+                "UPDATE board_apps SET icon = ?1
+                  WHERE id = ?2 AND hub_site_id = ?3 AND icon IS NULL",
                 rusqlite::params![icon, id, site],
             )?;
             Ok(changed == 1)

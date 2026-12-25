@@ -275,6 +275,7 @@ pub async fn candidates(
                 target: page.id.get(),
                 name: page.title,
                 href: format!("{}{}", crate::web::pages::common::PAGE_PREFIX, page.slug),
+                icon: None,
             });
         }
     }
@@ -284,11 +285,17 @@ pub async fn candidates(
             target: site.id,
             href: site_link(reach, &site.address),
             name: site.address,
+            icon: None,
         });
     }
     // Apps live at their own address behind Caddy, so there is only
     // somewhere to open them once Bottleship is online.
     if reach.online {
+        let mut icons = state
+            .db
+            .read(move |db| crate::sidebar::borrowed_app_icons(db, site))
+            .await
+            .map_err(AuthError::Db)?;
         for app in state.apps().in_site(site).list().await? {
             if may_see(&app.access.visibility(), viewer) && (!app.home_only || reach.at_home) {
                 found.push(Candidate {
@@ -296,6 +303,7 @@ pub async fn candidates(
                     target: app.id.get(),
                     href: site_link(reach, &app.address),
                     name: app.name,
+                    icon: icons.remove(&app.id.get()),
                 });
             }
         }
