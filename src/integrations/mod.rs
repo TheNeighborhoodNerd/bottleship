@@ -11,10 +11,13 @@
 //! The four first apps (Jellyfin, Pi-hole, Sonarr, Radarr) are files here
 //! and give exactly the answers their Rust used to.
 
+pub mod cameras;
 pub mod custom;
 pub mod devices;
+pub mod queries;
 pub mod readers;
 pub mod registry;
+pub mod requests;
 pub mod template;
 pub mod warrior;
 
@@ -321,6 +324,23 @@ pub struct Accounts {
     /// `{password}`. Only apps that can do it have one. Built-in only.
     #[serde(default)]
     pub password: Option<AccountCall>,
+    /// An app that can hand sign-in to another service, and then makes no
+    /// accounts itself (Synapse with MAS). Built-in only.
+    #[serde(default)]
+    pub elsewhere: Option<Elsewhere>,
+}
+
+/// How an app says its sign-in is with another service.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Elsewhere {
+    /// A `GET` that needs no key and answers only when it is so.
+    pub path: String,
+    /// The answer's text field that must hold something.
+    pub field: String,
+    /// What the `error` of a refused account (403) then contains; any other
+    /// 403 stays a refused key.
+    pub refusal: String,
 }
 
 /// Choices an invite can make for an app account (Stage 5, 2026-12-18),
@@ -438,6 +458,27 @@ pub struct AccountCall {
     /// `is` is [`Problem::Taken`]. Built-in only.
     #[serde(default)]
     pub taken: Option<Absent>,
+}
+
+impl Accounts {
+    /// Whether making an account needs the connection's account domain
+    /// (a Matrix server name, a mail domain).
+    pub fn uses_domain(&self) -> bool {
+        let named = |text: &String| text.contains("{domain}");
+        self.create.path.contains("{domain}")
+            || self.login.as_ref().is_some_and(named)
+            || self
+                .create
+                .domain_id
+                .as_ref()
+                .is_some_and(|domain| named(&domain.body))
+            || self.create.body.as_ref().is_some_and(named)
+            || self
+                .create
+                .body_form
+                .as_ref()
+                .is_some_and(|form| form.values().any(named))
+    }
 }
 
 /// Making a code that lets one new account be made.
@@ -571,6 +612,12 @@ pub enum SignIn {
         /// password (Vaultwarden's admin page: `token`).
         #[serde(default)]
         token_field: Option<String>,
+        /// The answer is plain text lines (`Auth=abc`, FreshRSS's
+        /// `ClientLogin`): keep one line's value and send it in a header,
+        /// instead of cookies. Not with `token_field` or `sign_out`.
+        /// Built-in files only.
+        #[serde(default)]
+        text_token: Option<TextToken>,
         /// Where to sign out (`POST`): only the sign-in path with its last
         /// part `logout`.
         #[serde(default)]
@@ -592,6 +639,27 @@ pub enum SignIn {
         #[serde(default)]
         revoke: Option<String>,
     },
+    /// TP-Link's Omada controller, its own Open API: the key is
+    /// `client id:client secret`. Asks the controller its id
+    /// (`GET /api/info`), trades the client for a token, sent as
+    /// `AccessToken=`, and takes the first site. `{omada}` and `{site}` in a
+    /// read's path are those two ids. Built-in files only.
+    Omada,
+}
+
+/// A sign-in answer that is plain text lines: the value of one line, sent in
+/// a header (see [`SignIn::Form`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextToken {
+    /// The line's name: `Auth` for `Auth=abc`.
+    pub line: String,
+    /// The header the value goes in.
+    pub header: String,
+    /// What the header says, with `{token}` once (`GoogleLogin auth={token}`).
+    /// Absent: the value as it is.
+    #[serde(default)]
+    pub value: Option<String>,
 }
 
 /// Where a [`SignIn::Login`] token goes.
@@ -676,6 +744,23 @@ pub struct Read {
     /// only.
     #[serde(default)]
     pub optional: bool,
+    /// A word key: the heading over this read's lines (#588: "Last 24 hours
+    /// · 6 results"), filled from the answer. Built-in files only.
+    #[serde(default)]
+    pub heading: Option<String>,
+    /// A word key: if this read fails, this is said as a heading and the
+    /// other reads still show (#588). Built-in files only.
+    #[serde(default)]
+    pub or_say: Option<String>,
+    /// A field of each row, the rows newest first: its numbers are drawn as
+    /// a small graph under the first line made so far, with `heading` as the
+    /// graph's name (#588). Makes no lines. Built-in files only.
+    #[serde(default)]
+    pub graph_under_first: Option<String>,
+    /// What one of the graph's units is in the answer's numbers (1000000:
+    /// bits drawn as megabits). Built-in files only.
+    #[serde(default)]
+    pub graph_unit: Option<u32>,
     /// Sort the lines by their moment, soonest first.
     #[serde(default)]
     pub sort_by_moment: bool,
@@ -711,7 +796,75 @@ pub struct Read {
     /// `rows`.
     #[serde(default)]
     pub or_rows: Option<String>,
+    /// More about each row, from a second answer. Built-in files only.
+    #[serde(default)]
+    pub join: Option<Join>,
+    /// The read is asked once for each thing a first answer lists, with the
+    /// thing's name where `{each}` stands in `path` and `post`; the rows of
+    /// every answer together are the read's rows. An answer that doesn't
+    /// fill `expect` is left out instead of failing the read. Built-in
+    /// files only.
+    #[serde(default)]
+    pub each: Option<Each>,
 }
+
+/// More about each row of a read, from a second answer (#590. OpenWrt names
+/// the interface that leads to the internet in one answer and counts every
+/// interface's bytes in another).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+    /// Asked at this path (the read's own when left out)...
+    #[serde(default)]
+    pub path: Option<String>,
+    /// ...with this JSON posted (`{token}` as in a read).
+    #[serde(default)]
+    pub post: Option<String>,
+    /// Where that answer's entries are: an object, with each entry under...
+    /// (With `by`, a list will do, and `""` is the answer itself.)
+    pub rows: String,
+    /// ...what a row of the read says in this field.
+    pub on: String,
+    /// The entry is instead the one that says the same in this field of its
+    /// own (OPNsense: an ARP row names the port, `vtnet0`; the interfaces
+    /// are listed under `lan`, `wan`, each with its port).
+    #[serde(default)]
+    pub by: Option<String>,
+    /// With `by`: the name the entry was listed under goes into it as this
+    /// field.
+    #[serde(default)]
+    pub keyed: Option<String>,
+    /// The row gets its entry under this name.
+    #[serde(rename = "as")]
+    pub under: String,
+}
+
+/// What a read is asked once for each of (#590. OpenWrt lists its Wi-Fi
+/// interfaces in one answer and each one's devices in an answer of its own).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Each {
+    /// The list is asked at this path (the read's own when left out)...
+    #[serde(default)]
+    pub path: Option<String>,
+    /// ...with this JSON posted (`{token}` as in a read).
+    #[serde(default)]
+    pub post: Option<String>,
+    /// Where the list is: names, each at most [`MAX_EACH_NAME`] letters,
+    /// digits, `.`, `_` and `-` (anything else is left out). At most
+    /// [`MAX_EACH`] are asked.
+    pub rows: String,
+    /// What each answer says once, put into every row of that answer: the
+    /// name it gets, and where it is in the answer (the Wi-Fi network's
+    /// name beside each of its devices).
+    #[serde(default)]
+    pub carry: std::collections::BTreeMap<String, String>,
+}
+
+/// The most things one `each` read asks about.
+pub const MAX_EACH: usize = 16;
+/// The longest name of one.
+pub const MAX_EACH_NAME: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -986,6 +1139,11 @@ impl Integration {
             SignIn::Login { path, .. } => {
                 ["POST ", path, ", then its token in each request"].concat()
             }
+            SignIn::Form {
+                path,
+                text_token: Some(text),
+                ..
+            } => ["POST ", path, " (a form), then header ", &text.header].concat(),
             SignIn::Form { path, .. } => ["POST ", path, " (a form), then its cookie"].concat(),
             SignIn::OauthPassword { client, token, .. } => [
                 "GET ",
@@ -995,6 +1153,7 @@ impl Integration {
                 ", then Authorization: Bearer",
             ]
             .concat(),
+            SignIn::Omada => "POST /openapi/authorize/token, then header Authorization".to_string(),
         }
     }
 
@@ -1059,6 +1218,14 @@ impl Integration {
                     paths.push(["POST ", out].concat());
                 }
             }
+            SignIn::Omada => paths.extend(
+                [
+                    "GET /api/info",
+                    "POST /openapi/authorize/token",
+                    "GET /openapi/v1/{omada}/sites",
+                ]
+                .map(String::from),
+            ),
             _ => {}
         }
         for read in self.all_reads() {
@@ -1128,6 +1295,7 @@ impl Integration {
                 | SignIn::Basic
                 | SignIn::Form { .. }
                 | SignIn::OauthPassword { .. }
+                | SignIn::Omada
         )
     }
 }
@@ -1159,6 +1327,17 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
     {
         return Err(Refused("pictures (only built-in integrations may)".into()));
     }
+    // Headings and history graphs (#588) are for Bottleship's own files.
+    if found.all_reads().any(|read| {
+        read.heading.is_some()
+            || read.or_say.is_some()
+            || read.graph_under_first.is_some()
+            || read.graph_unit.is_some()
+    }) {
+        return Err(Refused(
+            "headings and history graphs (only built-in integrations may)".into(),
+        ));
+    }
     // A second address to try is for Bottleship's own files, whose two
     // API versions were checked.
     if found.all_reads().any(|read| read.or_path.is_some())
@@ -1188,10 +1367,11 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
         SignIn::OauthPassword { .. }
             | SignIn::Place
             | SignIn::Path
+            | SignIn::Omada
             | SignIn::Login { basic: true, .. }
     ) {
         return Err(Refused(
-            "an OAuth, place or address-key sign-in (only built-in integrations may)".into(),
+            "an OAuth, Omada, place or address-key sign-in (only built-in integrations may)".into(),
         ));
     }
     // A plugin's actions are not run (plan, 2026-11-25), so it may not
@@ -1201,23 +1381,34 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
             "an action's body, answer or item (only built-in integrations may)".into(),
         ));
     }
+    // It reads a header's value out of a text answer (FreshRSS): built-in only.
+    if matches!(
+        found.sign_in,
+        SignIn::Form {
+            text_token: Some(_),
+            ..
+        }
+    ) {
+        return Err(Refused(
+            "a sign-in that reads its token from a text answer (only built-in integrations may)"
+                .into(),
+        ));
+    }
     // It turns every read into a POST (Matomo): built-in files only.
     if matches!(found.sign_in, SignIn::PostField { .. }) {
         return Err(Refused(
             "a sign-in that posts the key (only built-in integrations may)".into(),
         ));
     }
-    if found
-        .all_reads()
-        .any(|read| read.devices.is_some() || read.optional)
-        || matches!(
-            found.sign_in,
-            SignIn::Login {
-                into: TokenInto::Body,
-                ..
-            }
-        )
-    {
+    if found.all_reads().any(|read| {
+        read.devices.is_some() || read.optional || read.join.is_some() || read.each.is_some()
+    }) || matches!(
+        found.sign_in,
+        SignIn::Login {
+            into: TokenInto::Body,
+            ..
+        }
+    ) {
         return Err(Refused(
             "device lists and tokens in posts (only built-in integrations may)".into(),
         ));
@@ -1240,12 +1431,23 @@ pub(crate) fn read_any(bytes: &[u8]) -> Result<Integration, Refused> {
         .iter_mut()
         .chain(found.views.values_mut().flatten())
     {
-        if let Some(post) = &read.post {
-            let value: Value =
-                serde_json::from_str(post).map_err(|_| Refused("what a read posts".into()))?;
-            read.post = Some(
-                serde_json::to_string(&value).map_err(|_| Refused("what a read posts".into()))?,
-            );
+        // The same for what a `join` or an `each` posts: also so that a
+        // join asking what an earlier read asked is seen to be the same
+        // question, and the app is asked once.
+        let posts = [
+            Some(&mut read.post),
+            read.join.as_mut().map(|join| &mut join.post),
+            read.each.as_mut().map(|each| &mut each.post),
+        ];
+        for post in posts.into_iter().flatten() {
+            if let Some(text) = post {
+                let value: Value =
+                    serde_json::from_str(text).map_err(|_| Refused("what a read posts".into()))?;
+                *post = Some(
+                    serde_json::to_string(&value)
+                        .map_err(|_| Refused("what a read posts".into()))?,
+                );
+            }
         }
     }
     Ok(found)
@@ -1336,6 +1538,7 @@ async fn ask(
 
 /// What signing in to an app gives: headers to send, a query parameter,
 /// and the path to sign out at afterwards.
+#[derive(Clone)]
 struct Session {
     headers: Vec<(String, String)>,
     query: Vec<(String, String)>,
@@ -1348,6 +1551,43 @@ struct Session {
     body_token: Option<String>,
     /// A form body sent with every read, as a `POST` (`post_field`).
     form: Option<String>,
+    /// What stands for each placeholder in the reads' paths.
+    places: Vec<(&'static str, String)>,
+}
+
+/// An id from an app's answer that goes into a path: letters and digits only.
+fn plain_id(json: &Value, path: &str) -> Result<String, Problem> {
+    template::lookup(json, path)
+        .and_then(Value::as_str)
+        .filter(|id| (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(str::to_string)
+        .ok_or(Problem::Unreadable)
+}
+
+/// What one of Omada's answers says in `errorCode`: 0 is success. Forbidden
+/// and an ended or bad token are a refusal; anything else can't be read.
+fn omada_worked(json: &Value) -> Result<(), Problem> {
+    match json.get("errorCode").and_then(Value::as_i64) {
+        Some(0) => Ok(()),
+        Some(-1005 | -44112 | -44113) => Err(Problem::Refused),
+        _ => Err(Problem::Unreadable),
+    }
+}
+
+/// One of Omada's answers: it says how it went in `errorCode`, often with a
+/// 200. `refused` is what any other code means.
+fn omada_answer(status: u16, body: &str, refused: Problem) -> Result<Value, Problem> {
+    match status {
+        200..=299 => {}
+        401 | 403 => return Err(Problem::Refused),
+        code => return Err(Problem::Status(code)),
+    }
+    let json: Value = serde_json::from_str(body).map_err(|_| Problem::Unreadable)?;
+    match json.get("errorCode").and_then(Value::as_i64) {
+        Some(0) => Ok(json),
+        Some(_) => Err(refused),
+        None => Err(Problem::Unreadable),
+    }
 }
 
 /// Text as it goes inside a JSON string: escaped, without the quotes.
@@ -1383,6 +1623,7 @@ async fn sign_in(
     let mut secrets: Vec<String> = Vec::new();
     let mut body_token: Option<String> = None;
     let mut form: Option<String> = None;
+    let mut places: Vec<(&'static str, String)> = Vec::new();
     let pair_login = matches!(&integration.sign_in, SignIn::Login { body, basic, .. } if *basic || body.contains("{password}"));
     if (matches!(
         integration.sign_in,
@@ -1508,6 +1749,49 @@ async fn sign_in(
             ));
             sign_out = revoke.clone().map(|out| ("POST", out));
         }
+        SignIn::Omada => {
+            let (id, secret) = key.split_once(':').ok_or(Problem::NoKey)?;
+            secrets.push(secret.to_string());
+            let answer = ask(target, "GET", "/api/info", &fixed, Body::Nothing).await?;
+            let info = omada_answer(answer.status, &answer.body, Problem::Unreadable)?;
+            let omada = plain_id(&info, "result.omadacId")?;
+            let body = serde_json::json!({
+                "omadacId": omada, "client_id": id, "client_secret": secret,
+            })
+            .to_string();
+            let answer = ask(
+                target,
+                "POST",
+                "/openapi/authorize/token?grant_type=client_credentials",
+                &fixed,
+                Body::Json(&body),
+            )
+            .await?;
+            let json = omada_answer(answer.status, &answer.body, Problem::Refused)?;
+            let token = template::lookup(&json, "result.accessToken")
+                .and_then(Value::as_str)
+                .filter(|text| {
+                    !text.is_empty()
+                        && text.len() <= MAX_BODY_TOKEN
+                        && text.bytes().all(|byte| byte.is_ascii_graphic())
+                })
+                .ok_or(Problem::Unreadable)?
+                .to_string();
+            headers.push((
+                "Authorization".into(),
+                ["AccessToken=", token.as_str()].concat(),
+            ));
+            secrets.push(token);
+            let sites = ["/openapi/v1/", &omada, "/sites?page=1&pageSize=1"].concat();
+            let so_far: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            let answer = ask(target, "GET", &sites, &so_far, Body::Nothing).await?;
+            let json = omada_answer(answer.status, &answer.body, Problem::Refused)?;
+            let site = plain_id(&json, "result.data.0.siteId")?;
+            places = vec![("{omada}", omada), ("{site}", site)];
+        }
         SignIn::Basic if key.is_empty() => {}
         SignIn::Basic => {
             use base64::Engine;
@@ -1562,6 +1846,14 @@ async fn sign_in(
             };
             let answer = ask(target, "POST", path, &login_headers, sent).await?;
             let json: Value = match answer.status {
+                // Frigate gives its cookie with an empty answer.
+                200..=299
+                    if *into == TokenInto::Cookie
+                        && valid.is_none()
+                        && answer.body.trim().is_empty() =>
+                {
+                    Value::Null
+                }
                 200..=299 => serde_json::from_str(&answer.body).map_err(|_| Problem::Unreadable)?,
                 // UniFi answers a wrong password with 400.
                 400 | 401 | 403 => return Err(Problem::Refused),
@@ -1616,6 +1908,7 @@ async fn sign_in(
             username_field,
             password_field,
             token_field,
+            text_token,
             sign_out: out,
         } => {
             let encode = crate::web::form::percent_encode;
@@ -1648,11 +1941,22 @@ async fn sign_in(
                 401 | 403 => return Err(Problem::Refused),
                 code => return Err(Problem::Status(code)),
             }
-            let cookies = answer.cookies();
-            let cookie = form_cookie(&cookies).ok_or(Problem::Refused)?;
-            secrets.extend(cookies.into_iter().map(|(_, value)| value));
-            headers.push(("Cookie".into(), cookie));
-            sign_out = out.clone().map(|out| ("POST", out));
+            if let Some(text) = text_token {
+                // A 200 with no such line is a refused sign-in too.
+                let token = text_line(&answer.body, &text.line).ok_or(Problem::Refused)?;
+                secrets.push(token.clone());
+                let sent = match &text.value {
+                    Some(value) => value.replace("{token}", &token),
+                    None => token,
+                };
+                headers.push((text.header.clone(), sent));
+            } else {
+                let cookies = answer.cookies();
+                let cookie = form_cookie(&cookies).ok_or(Problem::Refused)?;
+                secrets.extend(cookies.into_iter().map(|(_, value)| value));
+                headers.push(("Cookie".into(), cookie));
+                sign_out = out.clone().map(|out| ("POST", out));
+            }
         }
     }
     Ok(Session {
@@ -1662,7 +1966,23 @@ async fn sign_in(
         secrets,
         body_token,
         form,
+        places,
     })
+}
+
+/// The value of the line `name=value` in a text answer: header text only
+/// (no spaces or line breaks), at most [`MAX_BODY_TOKEN`] long.
+fn text_line(body: &str, name: &str) -> Option<String> {
+    body.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(found, _)| *found == name)
+        .map(|(_, value)| value.trim())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= MAX_BODY_TOKEN
+                && value.bytes().all(|byte| byte.is_ascii_graphic())
+        })
+        .map(str::to_string)
 }
 
 /// The `Cookie` header for the cookies a form sign-in set: at most
@@ -1919,6 +2239,17 @@ pub async fn make_account(
         {
             return Err(Problem::Taken);
         }
+        if answer.status == 403
+            && accounts.elsewhere.as_ref().is_some_and(|elsewhere| {
+                serde_json::from_str::<Value>(&answer.body).is_ok_and(|json| {
+                    json.get("error")
+                        .and_then(Value::as_str)
+                        .is_some_and(|error| error.contains(&elsewhere.refusal))
+                })
+            })
+        {
+            return Err(Problem::SignInElsewhere);
+        }
         if create.absent.is_some() && answer.status == 200 {
             return Err(Problem::Changed);
         }
@@ -1957,6 +2288,28 @@ pub async fn make_account(
         }
     }
     Ok(id)
+}
+
+/// Whether the app says right now that another service handles its sign-in,
+/// so it will make no account. No answer, or any other one, is no.
+pub async fn sign_in_elsewhere(integration: &Integration, target: &Target) -> bool {
+    let Some(elsewhere) = integration
+        .accounts
+        .as_ref()
+        .and_then(|accounts| accounts.elsewhere.as_ref())
+    else {
+        return false;
+    };
+    ask(target, "GET", &elsewhere.path, &[], Body::Nothing)
+        .await
+        .is_ok_and(|answer| {
+            answer.status == 200
+                && serde_json::from_str::<Value>(&answer.body).is_ok_and(|json| {
+                    template::lookup(&json, &elsewhere.field)
+                        .and_then(Value::as_str)
+                        .is_some_and(|found| !found.is_empty())
+                })
+        })
 }
 
 /// Makes a code good for one new account.
@@ -2501,6 +2854,9 @@ pub struct Found {
     pub devices: Vec<devices::Device>,
     /// Summary numbers, for the history (step 49b).
     pub numbers: Vec<crate::history::Number>,
+    /// The optional reads that gave nothing, by their place in the file's
+    /// list, from 0.
+    pub skipped: Vec<usize>,
 }
 
 /// The lines of one of the integration's views; `""` is its tile's own.
@@ -2552,6 +2908,30 @@ pub async fn run_graph(
         .collect())
 }
 
+/// A sign-in kept from one run to the next, in memory only: the open map
+/// asks every few seconds and must not sign in each time (#590). Only a
+/// session that needs no signing out is kept, and only while it is used.
+pub struct Kept {
+    session: Session,
+    used: std::time::Instant,
+    /// Where it was made and with which key: it is used nowhere else, so a
+    /// connection whose address or key changed signs in afresh.
+    address: crate::fetch::AppAddress,
+    trusted: Option<Vec<u8>>,
+    key: String,
+}
+
+impl Kept {
+    /// Whether it was used recently enough to be used again.
+    pub fn fresh(&self) -> bool {
+        self.used.elapsed() < KEPT_FOR
+    }
+}
+
+/// A kept sign-in not used for this long is given up (OpenWrt ends an idle
+/// session after a minute).
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// [`run`], keeping the device records too, and with `pictures` (see
 /// [`run_view`]) fetching the lines' pictures before signing out.
 pub async fn run_all(
@@ -2560,6 +2940,31 @@ pub async fn run_all(
     key: Option<&str>,
     now: i64,
     pictures: Option<(i64, &str)>,
+) -> Result<Found, Problem> {
+    run_kept(integration, target, key, now, pictures, None).await
+}
+
+/// [`run_all`] for a caller that asks again within seconds: the sign-in of
+/// the last run is used again where it can be, and this run's is left in
+/// `kept` for the next. A run that fails leaves nothing, so the next one
+/// signs in afresh.
+pub async fn run_again(
+    integration: &Integration,
+    target: &Target,
+    key: Option<&str>,
+    now: i64,
+    kept: &mut Option<Kept>,
+) -> Result<Found, Problem> {
+    run_kept(integration, target, key, now, None, Some(kept)).await
+}
+
+async fn run_kept(
+    integration: &Integration,
+    target: &Target,
+    key: Option<&str>,
+    now: i64,
+    pictures: Option<(i64, &str)>,
+    mut kept: Option<&mut Option<Kept>>,
 ) -> Result<Found, Problem> {
     let key = key.unwrap_or("");
     if integration.needs_key && key.is_empty() {
@@ -2581,6 +2986,18 @@ pub async fn run_all(
     } else {
         integration
     };
+    let again = kept.as_deref_mut().and_then(Option::take).filter(|kept| {
+        kept.used.elapsed() < KEPT_FOR
+            && kept.address == target.address
+            && kept.trusted == target.trusted
+            && kept.key == key
+    });
+    let session = match again {
+        Some(kept) => kept.session,
+        None => sign_in(integration, target, key).await?,
+    };
+    // Never one that is signed out of below.
+    let to_keep = (kept.is_some() && session.sign_out.is_none()).then(|| session.clone());
     let Session {
         headers,
         query,
@@ -2588,7 +3005,21 @@ pub async fn run_all(
         secrets: more_secrets,
         body_token,
         form,
-    } = sign_in(integration, target, key).await?;
+        places,
+    } = session;
+    let placed;
+    let integration = if places.is_empty() {
+        integration
+    } else {
+        let mut copy = integration.clone();
+        for read in copy.reads.iter_mut() {
+            for (stands_for, id) in &places {
+                read.path = read.path.replace(stands_for, id);
+            }
+        }
+        placed = copy;
+        &placed
+    };
     let header_refs: Vec<(&str, &str)> = headers
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -2602,21 +3033,34 @@ pub async fn run_all(
         }
         return Err(problem);
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut devices: Vec<devices::Device> = Vec::new();
+    let mut own_router = devices::OwnRouter::default();
     let mut numbers: Vec<crate::history::Number> = Vec::new();
     let mut result = Ok(());
+    let mut skipped: Vec<usize> = Vec::new();
+    // The open map asks every few seconds and says what it skipped once.
+    let quiet = kept.is_some();
+    let asked = std::sync::Mutex::new(Vec::new());
     let asking = Asking {
         target,
         headers: &header_refs,
         query: &query,
         body_token: body_token.as_deref(),
         form: form.as_deref(),
+        asked: &asked,
     };
     for (index, read) in integration.reads.iter().enumerate() {
         match read_one(integration, read, &asking, now).await {
             Ok((mut found, more, found_numbers)) => {
-                lines.append(&mut found);
+                if read.graph_under_first.is_some() {
+                    if let (Some(first), Some(drawn)) = (lines.first_mut(), found.pop()) {
+                        first.graph = drawn.graph;
+                        first.graph_label = drawn.graph_label;
+                    }
+                } else {
+                    lines.append(&mut found);
+                }
                 numbers.extend(found_numbers.into_iter().map(|(name, value)| {
                     crate::history::Number {
                         read: index,
@@ -2624,6 +3068,10 @@ pub async fn run_all(
                         value,
                     }
                 }));
+                let more = match &read.devices {
+                    Some(shape) => own_router.take(shape, more),
+                    None => more,
+                };
                 // The same device from two reads is one device.
                 for device in more {
                     devices::merge(&mut devices, device);
@@ -2631,12 +3079,34 @@ pub async fn run_all(
             }
             // Only what went wrong is logged: the stored form holds no key,
             // token or answer.
-            Err(problem) if read.optional => eprintln!(
-                "integration {}: optional read {} skipped: {}",
-                integration.key,
-                index + 1,
-                problem.to_stored()
-            ),
+            Err(problem) if read.optional => {
+                skipped.push(index);
+                if !quiet {
+                    eprintln!(
+                        "integration {}: optional read {} skipped: {}",
+                        integration.key,
+                        index + 1,
+                        problem.to_stored()
+                    );
+                }
+            }
+            Err(problem) if read.or_say.is_some() => {
+                eprintln!(
+                    "integration {}: read {} skipped: {}",
+                    integration.key,
+                    index + 1,
+                    problem.to_stored()
+                );
+                let said = read
+                    .or_say
+                    .as_ref()
+                    .and_then(|key| integration.words.get(key));
+                lines.push(
+                    Line::new("", "", None)
+                        .looking(crate::widgets::Look::Number)
+                        .headed(said.cloned()),
+                );
+            }
             Err(problem) => {
                 result = Err(problem);
                 break;
@@ -2680,7 +3150,21 @@ pub async fn run_all(
         // Best effort: an unclosed session simply runs out later.
         let _ = ask(target, method, &out, &header_refs, Body::Nothing).await;
     }
+    // What the file's reads said about the router itself goes to the router.
+    own_router.settle(&mut devices);
     devices::keep_secrets_off(&mut devices, &secrets);
+    // A session is kept only when every read answered with it: one that the
+    // app no longer knows (a restart) makes the next run sign in afresh.
+    if let (Some(slot), Some(session), Ok(()), true) = (kept, to_keep, &result, skipped.is_empty())
+    {
+        *slot = Some(Kept {
+            session,
+            used: std::time::Instant::now(),
+            address: target.address.clone(),
+            trusted: target.trusted.clone(),
+            key: key.to_string(),
+        });
+    }
     numbers.retain(|number| {
         let written = number.value.to_string();
         !secrets.iter().any(|secret| written.contains(secret))
@@ -2693,6 +3177,7 @@ pub async fn run_all(
             lines,
             devices,
             numbers,
+            skipped,
         }),
     }
 }
@@ -2743,6 +3228,7 @@ fn keep_secrets_off(lines: &mut Vec<Line>, secrets: &[&str]) {
             .any(|secret| {
                 line.main.contains(secret)
                     || line.sub.contains(secret)
+                    || line.heading.as_deref().unwrap_or("").contains(secret)
                     || line.from.as_deref().unwrap_or("").contains(secret)
                     || line
                         .cells
@@ -2763,7 +3249,13 @@ struct Asking<'a> {
     body_token: Option<&'a str>,
     /// `post_field`: every read posts this form (the key as one field).
     form: Option<&'a str>,
+    /// Answers of this run that a later read's `join` asks for again: the
+    /// app is asked once.
+    asked: &'a std::sync::Mutex<Vec<Asked>>,
 }
+
+/// A read's path and posted JSON as the file has them, and its answer.
+type Asked = (String, Option<String>, Value);
 
 /// One read's lines, device records, and summary numbers.
 type ReadFound = (Vec<Line>, Vec<devices::Device>, Vec<Named>);
@@ -2780,28 +3272,12 @@ async fn read_one(
         query,
         body_token,
         form,
+        asked,
     } = *asking;
-    let with_query = |mut path: String| {
-        for (name, value) in query {
-            path.push(if path.contains('?') { '&' } else { '?' });
-            path.push_str(&format!(
-                "{}={}",
-                crate::web::form::percent_encode(name),
-                crate::web::form::percent_encode(value)
-            ));
-        }
-        path
-    };
+    let with_query = |path: String| with_query(query, path);
     let path = with_query(fill_path(&read.path, now).ok_or(Problem::Unreadable)?);
     let mut session_value: Option<String> = None;
-    // `{token}` is filled in as escaped JSON text (it sits inside quotes).
-    let posted: Option<String> = match (&read.post, body_token) {
-        (Some(post), Some(token)) => {
-            Some(post.replace("{token}", &json_inner(token).ok_or(Problem::Unreadable)?))
-        }
-        (Some(post), None) => Some(post.clone()),
-        (None, _) => None,
-    };
+    let posted = posted(read.post.as_deref(), body_token)?;
     // A redirect is never followed, so a posted key goes out once, to the
     // connection's own address.
     let (method, body) = match (&posted, form) {
@@ -2813,6 +3289,9 @@ async fn read_one(
         let parsed = warrior::listen(target, now).await?;
         let (lines, numbers) = lines_and_numbers(integration, read, &parsed, now)?;
         return Ok((lines, devices_from(read, &parsed)?, numbers));
+    }
+    if let Some(each) = &read.each {
+        return read_each(integration, read, each, asking, now).await;
     }
     let mut answer = ask(target, method, &path, headers, body).await?;
     // Transmission: a 409 hands out the session header; asked once more with
@@ -2844,7 +3323,47 @@ async fn read_one(
         401 | 403 => return Err(Problem::Refused),
         code => return Err(Problem::Status(code)),
     }
-    let parsed = readers::read(read.reader, &answer.body).ok_or(Problem::Unreadable)?;
+    let mut parsed = readers::read(read.reader, &answer.body).ok_or(Problem::Unreadable)?;
+    // Omada says no inside a 200.
+    if matches!(integration.sign_in, SignIn::Omada) {
+        omada_worked(&parsed)?;
+    }
+    let same = |path: &str, post: Option<&str>, other: &Read| {
+        other.join.as_ref().is_some_and(|join| {
+            join.path.as_deref().unwrap_or(&other.path) == path && join.post.as_deref() == post
+        })
+    };
+    if read.join.is_none()
+        && integration
+            .reads
+            .iter()
+            .any(|other| same(&read.path, read.post.as_deref(), other))
+        && let Ok(mut asked) = asked.lock()
+    {
+        asked.push((read.path.clone(), read.post.clone(), parsed.clone()));
+    }
+    if let Some(join) = &read.join {
+        let path = join.path.as_deref().unwrap_or(&read.path);
+        let known = asked.lock().ok().and_then(|asked| {
+            asked
+                .iter()
+                .find(|(asked, post, _)| asked == path && post.as_deref() == join.post.as_deref())
+                .map(|(_, _, answer)| answer.clone())
+        });
+        let more = match known {
+            Some(answer) => answer,
+            None => {
+                let answer = ask_more(asking, read.reader, path, join.post.as_deref(), now).await?;
+                // Another read of this run may want the same answer beside
+                // its rows.
+                if let Ok(mut asked) = asked.lock() {
+                    asked.push((path.to_string(), join.post.clone(), answer.clone()));
+                }
+                answer
+            }
+        };
+        joined(&mut parsed, read, join, &more);
+    }
     let (mut lines, mut numbers) = lines_and_numbers(integration, read, &parsed, now)?;
     let mut found = devices_from(read, &parsed)?;
     // The session id the app handed out never shows on a tile.
@@ -2854,6 +3373,224 @@ async fn read_one(
         keep_secrets_off_numbers(&mut numbers, &[value]);
     }
     Ok((lines, found, numbers))
+}
+
+/// A path with the sign-in's query parameters added.
+fn with_query(query: &[(String, String)], mut path: String) -> String {
+    for (name, value) in query {
+        path.push(if path.contains('?') { '&' } else { '?' });
+        path.push_str(&format!(
+            "{}={}",
+            crate::web::form::percent_encode(name),
+            crate::web::form::percent_encode(value)
+        ));
+    }
+    path
+}
+
+/// A read's posted JSON, with `{token}` filled in as escaped JSON text (it
+/// sits inside quotes).
+fn posted(post: Option<&str>, body_token: Option<&str>) -> Result<Option<String>, Problem> {
+    Ok(match (post, body_token) {
+        (Some(post), Some(token)) => {
+            Some(post.replace("{token}", &json_inner(token).ok_or(Problem::Unreadable)?))
+        }
+        (Some(post), None) => Some(post.to_string()),
+        (None, _) => None,
+    })
+}
+
+/// One more answer for a read (`join`, `each`): asked as the read itself
+/// is, without its second tries.
+async fn ask_more(
+    asking: &Asking<'_>,
+    reader: Reader,
+    path: &str,
+    post: Option<&str>,
+    now: i64,
+) -> Result<Value, Problem> {
+    let path = with_query(
+        asking.query,
+        fill_path(path, now).ok_or(Problem::Unreadable)?,
+    );
+    let posted = posted(post, asking.body_token)?;
+    let (method, body) = match (&posted, asking.form) {
+        (Some(post), _) => ("POST", Body::Json(post)),
+        (None, Some(form)) => ("POST", Body::Form(form)),
+        (None, None) => ("GET", Body::Nothing),
+    };
+    let answer = ask(asking.target, method, &path, asking.headers, body).await?;
+    match answer.status {
+        200..=299 => {}
+        401 | 403 => return Err(Problem::Refused),
+        code => return Err(Problem::Status(code)),
+    }
+    readers::read(reader, &answer.body).ok_or(Problem::Unreadable)
+}
+
+/// Puts beside each row of `answer` its entry in `more` (see [`Join`]). A
+/// row without an entry stays as it is.
+pub fn joined(answer: &mut Value, read: &Read, join: &Join, more: &Value) {
+    let entries = match template::lookup(more, &join.rows) {
+        Some(Value::Object(entries)) => Some(entries),
+        // A plain list, searched with `by` (MikroTik's interfaces).
+        Some(Value::Array(_)) if join.by.is_some() => None,
+        _ => return,
+    };
+    let list = match template::lookup(more, &join.rows) {
+        Some(Value::Array(list)) => list.as_slice(),
+        _ => &[],
+    };
+    let entry_of = |name: String| -> Option<Value> {
+        let Some(by) = &join.by else {
+            return entries?.get(&name).cloned();
+        };
+        let says = |entry: &Value| {
+            template::lookup(entry, by)
+                .and_then(template::as_words)
+                .as_ref()
+                == Some(&name)
+        };
+        let Some(entries) = entries else {
+            return list
+                .iter()
+                .take(MAX_SUMMARY_ROWS)
+                .find(|entry| says(entry))
+                .cloned();
+        };
+        let (key, entry) = entries
+            .iter()
+            .take(MAX_SUMMARY_ROWS)
+            .find(|(_, entry)| says(entry))?;
+        let mut entry = entry.clone();
+        if let (Some(field), Value::Object(fields)) = (&join.keyed, &mut entry) {
+            fields.insert(field.clone(), Value::String(key.clone()));
+        }
+        Some(entry)
+    };
+    let mut here = answer;
+    for part in read.rows.as_deref().unwrap_or("").split('.') {
+        if part.is_empty() {
+            continue;
+        }
+        let next = match here {
+            Value::Object(map) => map.get_mut(part),
+            Value::Array(items) => part.parse::<usize>().ok().and_then(|at| items.get_mut(at)),
+            _ => None,
+        };
+        let Some(next) = next else {
+            return;
+        };
+        here = next;
+    }
+    let rows: Vec<&mut Value> = match here {
+        Value::Array(rows) => rows.iter_mut().collect(),
+        // Keyed rows, or one row.
+        Value::Object(rows) if read.keyed.is_some() => rows.values_mut().collect(),
+        one => vec![one],
+    };
+    for row in rows.into_iter().take(MAX_SUMMARY_ROWS) {
+        let entry = template::lookup(row, &join.on)
+            .and_then(template::as_words)
+            .and_then(entry_of);
+        if let (Some(entry), Value::Object(fields)) = (entry, row) {
+            fields.insert(join.under.clone(), entry);
+        }
+    }
+}
+
+/// Whether a name a first answer listed may stand where `{each}` does: it
+/// goes into a path or into posted JSON as it is.
+fn each_name_ok(name: &str) -> bool {
+    (1..=MAX_EACH_NAME).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// The rows of one answer of an `each` read, with what the answer says once
+/// carried into each; `None` when the answer doesn't fill `expect`.
+pub fn each_rows(
+    integration: &Integration,
+    read: &Read,
+    each: &Each,
+    answer: &Value,
+) -> Option<Vec<Value>> {
+    let whole = template::Context {
+        row: answer,
+        soonest: None,
+        words: Some(&integration.words),
+    };
+    if read
+        .expect
+        .iter()
+        .any(|expected| template::fill(expected, &whole).is_none())
+    {
+        return None;
+    }
+    let carried: Vec<(&String, &Value)> = each
+        .carry
+        .iter()
+        .filter_map(|(name, path)| Some((name, template::lookup(answer, path)?)))
+        .collect();
+    Some(
+        rows_of(read, answer, 2 * devices::MAX_DEVICES)
+            .into_iter()
+            .map(|row| {
+                let mut row = row.into_owned();
+                if let Value::Object(fields) = &mut row {
+                    for (name, value) in &carried {
+                        fields.insert((*name).clone(), (*value).clone());
+                    }
+                }
+                row
+            })
+            .collect(),
+    )
+}
+
+/// The read, with every answer's rows already gathered into one list.
+pub fn each_gathered(read: &Read) -> Read {
+    let mut plain = read.clone();
+    plain.rows = Some(String::new());
+    plain.keyed = None;
+    plain.matching.clear();
+    plain.expect.clear();
+    plain.each = None;
+    plain
+}
+
+/// A read asked once for each thing a first answer lists (see [`Each`]).
+async fn read_each(
+    integration: &Integration,
+    read: &Read,
+    each: &Each,
+    asking: &Asking<'_>,
+    now: i64,
+) -> Result<ReadFound, Problem> {
+    let path = each.path.as_deref().unwrap_or(&read.path);
+    let listed = ask_more(asking, read.reader, path, each.post.as_deref(), now).await?;
+    let Some(Value::Array(names)) = template::lookup(&listed, &each.rows) else {
+        return Err(Problem::Unreadable);
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for name in names
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|name| each_name_ok(name))
+        .take(MAX_EACH)
+    {
+        let path = read.path.replace("{each}", name);
+        let post = read.post.as_ref().map(|post| post.replace("{each}", name));
+        let answer = ask_more(asking, read.reader, &path, post.as_deref(), now).await?;
+        if let Some(more) = each_rows(integration, read, each, &answer) {
+            rows.extend(more);
+        }
+    }
+    let all = Value::Array(rows);
+    let plain = each_gathered(read);
+    let (lines, numbers) = lines_and_numbers(integration, &plain, &all, now)?;
+    Ok((lines, devices_from(&plain, &all)?, numbers))
 }
 
 /// Drops numbers whose written form shows any of `secrets`, like lines.
@@ -3048,6 +3785,32 @@ pub fn lines_and_numbers(
         counted = Value::Object(summary);
         rows = vec![&counted];
     }
+    let heading = read
+        .heading
+        .as_ref()
+        .and_then(|key| integration.words.get(key))
+        .and_then(|words| {
+            template::fill(
+                words,
+                &template::Context {
+                    row: answer,
+                    soonest: None,
+                    words: Some(&integration.words),
+                },
+            )
+        });
+    if let Some(field) = &read.graph_under_first {
+        let unit = f64::from(read.graph_unit.unwrap_or(1).max(1));
+        let mut drawn: Vec<Value> = rows
+            .iter()
+            .filter_map(|row| template::lookup(row, field)?.as_f64())
+            .map(|number| Value::from(number / unit))
+            .collect();
+        drawn.reverse();
+        let mut carrier = Line::new("", "", None).with_graph(graph_numbers(&Value::Array(drawn)));
+        carrier.graph_label = heading;
+        return Ok((vec![carrier], numbers));
+    }
     let mut lines = Vec::new();
     'rows: for row in rows {
         for shape in &read.lines {
@@ -3055,7 +3818,7 @@ pub fn lines_and_numbers(
                 break 'rows;
             }
             match line(integration, shape, row, now) {
-                Some(line) => lines.push(line),
+                Some(line) => lines.push(line.headed(heading.clone())),
                 None if single && shape.needed => return Err(Problem::Unreadable),
                 None => {}
             }
@@ -3231,7 +3994,7 @@ fn line(integration: &Integration, shape: &LineShape, row: &Value, now: i64) -> 
 
 /// The integrations inside Bottleship (built-in features, step 30; more in
 /// step 31).
-pub const BUILT_IN: [(&str, &str); 78] = [
+pub const BUILT_IN: [(&str, &str); 84] = [
     ("jellyfin", include_str!("../../integrations/jellyfin.json")),
     ("pihole", include_str!("../../integrations/pihole.json")),
     ("sonarr", include_str!("../../integrations/sonarr.json")),
@@ -3247,6 +4010,7 @@ pub const BUILT_IN: [(&str, &str); 78] = [
     ("seerr", include_str!("../../integrations/seerr.json")),
     // Step 44: the network map's first source.
     ("openwrt", include_str!("../../integrations/openwrt.json")),
+    ("omada", include_str!("../../integrations/omada.json")),
     ("unifi", include_str!("../../integrations/unifi.json")),
     // Step 52 (f151): UniFi OS consoles take an API key (Integrations
     // page) and keep the Network app under /proxy/network.
@@ -3349,6 +4113,9 @@ pub const BUILT_IN: [(&str, &str); 78] = [
     ),
     ("glances", include_str!("../../integrations/glances.json")),
     ("netdata", include_str!("../../integrations/netdata.json")),
+    // 0.0.6: a home server's own summary, with a read-only token (#589).
+    ("frigate", include_str!("../../integrations/frigate.json")),
+    ("recasaos", include_str!("../../integrations/recasaos.json")),
     // Step 64: more of what Homarr reads, so its boards import.
     (
         "speedtest-tracker",
@@ -3372,6 +4139,8 @@ pub const BUILT_IN: [(&str, &str); 78] = [
         include_str!("../../integrations/thingport.json"),
     ),
     ("umami", include_str!("../../integrations/umami.json")),
+    // 0.0.6: a news reader, read through its Google Reader-compatible API.
+    ("freshrss", include_str!("../../integrations/freshrss.json")),
     ("wazuh", include_str!("../../integrations/wazuh.json")),
     (
         "minecraft",
@@ -3394,6 +4163,12 @@ pub const BUILT_IN: [(&str, &str); 78] = [
     // 0.0.5: a YouTube downloader, read with its read-only status key.
     ("youtarr", include_str!("../../integrations/youtarr.json")),
     ("sabnzbd", include_str!("../../integrations/sabnzbd.json")),
+    // 0.0.6: what the Graphs page asks (see `queries`).
+    (
+        "prometheus",
+        include_str!("../../integrations/prometheus.json"),
+    ),
+    ("grafana", include_str!("../../integrations/grafana.json")),
     // Recognise-only: what they keep about people, for the privacy notice.
     ("tautulli", include_str!("../../integrations/tautulli.json")),
     (

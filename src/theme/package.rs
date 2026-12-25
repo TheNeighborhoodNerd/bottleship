@@ -21,6 +21,8 @@ use std::io::Cursor;
 use crate::sites::zip::{self, Limits, UnpackFailed, ZipRefused};
 use crate::theme::builtin;
 use crate::theme::manifest::{FontChoice, Manifest, ManifestRefused};
+use crate::theme::template::Side;
+use crate::theme::template::picture::{Drawn, KIND, Shades};
 
 /// The largest package upload.
 pub const MAX_PACKAGE_BYTES: usize = 10 * 1024 * 1024;
@@ -41,9 +43,33 @@ pub struct Package {
     pub preview: Option<(&'static str, Vec<u8>)>,
     pub font: Option<Vec<u8>>,
     pub background: Option<(&'static str, Vec<u8>)>,
-    /// The dark side's own picture, from a theme made in the browser
-    /// (0.0.5). Only the Theme Template tab uses it.
+    /// The dark side's own picture (0.0.5).
     pub background_dark: Option<(&'static str, Vec<u8>)>,
+    /// Each picture's shades, light then dark, once it was drawn again
+    /// ([`Self::keep_drawn`]).
+    pub shades: [Option<Shades>; 2],
+}
+
+impl Package {
+    /// The picture of one side.
+    #[must_use]
+    pub fn picture(&self, side: Side) -> Option<&[u8]> {
+        let found = match side {
+            Side::Light => &self.background,
+            Side::Dark => &self.background_dark,
+        };
+        found.as_ref().map(|(_, data)| data.as_slice())
+    }
+
+    /// Puts the picture drawn again in place of the one that was sent.
+    pub fn keep_drawn(&mut self, side: Side, drawn: Drawn) {
+        let kept = Some((KIND, drawn.jpeg));
+        let [light, dark] = &mut self.shades;
+        match side {
+            Side::Light => (self.background, *light) = (kept, Some(drawn.shades)),
+            Side::Dark => (self.background_dark, *dark) = (kept, Some(drawn.shades)),
+        }
+    }
 }
 
 /// Why a package was turned down.
@@ -71,6 +97,10 @@ pub enum PackageRefused {
     /// A picture that isn't what its name says (or not an allowed kind).
     PictureBad,
     PictureTooBig,
+    /// More pixels than anyone needs.
+    PictureTooLarge,
+    /// Too many pictures are being drawn right now.
+    Busy,
 }
 
 impl From<ZipRefused> for PackageRefused {
@@ -224,6 +254,7 @@ pub fn check_files(files: Vec<(String, Vec<u8>)>) -> Result<Package, PackageRefu
         font,
         background,
         background_dark,
+        shades: [None; 2],
     })
 }
 

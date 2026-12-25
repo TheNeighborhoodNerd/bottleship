@@ -309,6 +309,7 @@ pub fn levels(
 /// and goes, like a container in a crash loop, isn't told as fixed).
 pub const CLEAR_SECONDS: i64 = 5 * 60;
 /// The most alerts about one machine in an hour; past that, one summary.
+/// Urgent ones are counted apart, to the same number.
 const ALERTS_PER_HOUR: usize = 10;
 
 /// The most alerts about one machine in an hour (for tests of the share).
@@ -343,7 +344,8 @@ fn may_alert(machine: &str, now: i64) -> Result<(), bool> {
     Err(due)
 }
 
-/// Records one alert about a machine, within its hourly limit.
+/// Records one alert about a machine, within its hourly limit. Says whether
+/// it was: past the limit it is left out.
 pub fn alert(
     db: &Connection,
     machine: &str,
@@ -351,16 +353,54 @@ pub fn alert(
     kind: crate::events::EventKind,
     said: &str,
     now: i64,
-) -> rusqlite::Result<()> {
-    match may_alert(machine, now) {
-        Ok(()) => crate::events::record(db, kind, said, now),
+) -> rusqlite::Result<bool> {
+    alert_as(db, machine, machine_name, kind, said, None, false, now)
+}
+
+/// Whether a condition is worth waking someone for: quiet hours can let it
+/// through.
+fn is_urgent(kind: Kind, level: Level) -> bool {
+    kind == Kind::Offline || (kind == Kind::Drive && level == Level::Critical)
+}
+
+/// What a condition's alerts are about, the same from its start to its end.
+fn thing(machine: &str, kind: Kind, subject: &str) -> String {
+    [crate::events::HOST, machine, "/", kind.key(), "/", subject].concat()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn alert_as(
+    db: &Connection,
+    machine: &str,
+    machine_name: &str,
+    kind: crate::events::EventKind,
+    said: &str,
+    about: Option<&str>,
+    urgent: bool,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    // An urgent one has an hourly limit of its own: a flood of others, which
+    // quiet hours may be holding back, must not use up its place.
+    let counted = if urgent {
+        may_alert(&["urgent:", machine].concat(), now)
+    } else {
+        may_alert(machine, now)
+    };
+    match counted {
+        Ok(()) => match about {
+            Some(thing) => crate::events::record_about(db, kind, said, thing, urgent, now),
+            None if urgent => crate::events::record_urgent(db, kind, said, now),
+            None => crate::events::record(db, kind, said, now),
+        }
+        .map(|()| true),
         Err(true) => crate::events::record(
             db,
             crate::events::EventKind::MachineWarning,
             &words::condition_too_many(machine_name),
             now,
-        ),
-        Err(false) => Ok(()),
+        )
+        .map(|()| false),
+        Err(false) => Ok(false),
     }
 }
 
@@ -416,12 +456,14 @@ pub fn apply(
                     ),
                 )?;
                 let said = words::condition_alert(machine_name, &item.detail, item.level);
-                alert(
+                alert_as(
                     db,
                     machine,
                     machine_name,
                     EventKind::MachineWarning,
                     &said,
+                    Some(&thing(machine, kind, &item.subject)),
+                    is_urgent(kind, item.level),
                     now,
                 )?;
             }
@@ -440,19 +482,21 @@ pub fn apply(
                 )?;
                 if item.level > *level {
                     let said = words::condition_alert(machine_name, &item.detail, item.level);
-                    alert(
+                    alert_as(
                         db,
                         machine,
                         machine_name,
                         EventKind::MachineWarning,
                         &said,
+                        Some(&thing(machine, kind, &item.subject)),
+                        is_urgent(kind, item.level),
                         now,
                     )?;
                 }
             }
         }
     }
-    for (subject, (_, last_seen)) in &before {
+    for (subject, (level, last_seen)) in &before {
         if found.iter().any(|item| item.subject == *subject) {
             continue;
         }
@@ -465,18 +509,35 @@ pub fn apply(
             // Not gone long enough to call it fixed.
             continue;
         }
+        // Whoever an urgent one woke in these quiet hours hears it is over.
+        let woke = still_covered
+            && is_urgent(kind, *level)
+            && match crate::alerts::quiet::running(db, now)? {
+                Some((begins, _)) => {
+                    begins
+                        <= db.query_row(
+                            "SELECT first_seen FROM machine_conditions
+                              WHERE machine_id = ?1 AND kind = ?2 AND subject = ?3",
+                            (machine, kind.key(), subject),
+                            |row| row.get::<_, i64>(0),
+                        )?
+                }
+                None => false,
+            };
         db.execute(
             "DELETE FROM machine_conditions WHERE machine_id = ?1 AND kind = ?2 AND subject = ?3",
             (machine, kind.key(), subject),
         )?;
         if still_covered {
             let said = words::condition_cleared(machine_name, kind.key(), subject);
-            alert(
+            alert_as(
                 db,
                 machine,
                 machine_name,
                 EventKind::MachineCleared,
                 &said,
+                Some(&thing(machine, kind, subject)),
+                woke,
                 now,
             )?;
         }

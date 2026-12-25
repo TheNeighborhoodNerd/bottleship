@@ -23,9 +23,12 @@ fn protected_containers_have_no_tick_box() {
     assert!(shown.contains(&format!("form=\"{FORM}\"")));
     assert!(!shown.contains("checked"));
     let protected = pick_box(FORM, "machine-1", &container("ghostship", true), true).into_string();
-    assert!(protected.is_empty());
+    // A lock instead, which says why.
+    assert!(!protected.contains("<input"), "{protected}");
+    assert!(protected.contains("#lock") && protected.contains(words::BULK_PROTECTED));
     let bad = pick_box(FORM, "machine-1", &container("../x", false), true).into_string();
-    assert!(bad.is_empty());
+    assert!(!bad.contains("<input"), "{bad}");
+    assert!(bad.contains(words::BULK_NAME_NOT_SENT));
 }
 
 #[test]
@@ -44,6 +47,9 @@ fn the_bar_offers_update_only_when_allowed() {
     let with = head_actions(true, "containers").into_string();
     assert!(with.contains("value=\"update\""));
     assert!(with.contains(ADMIN_MACHINES_BULK));
+    // Kill is last, apart from Stop and Restart.
+    let kill = with.find("value=\"kill\"");
+    assert!(kill.is_some() && kill > with.find("value=\"update\""));
     let without = head_actions(false, "containers").into_string();
     assert!(!without.contains("value=\"update\""));
 }

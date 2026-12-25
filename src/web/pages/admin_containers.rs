@@ -1,4 +1,4 @@
-//! Settings → Containers: settings only since 2026-12-14 (the list of
+//! Settings → Container settings: settings only since 2026-12-14 (the list of
 //! containers is the Containers page): which hosts send their containers,
 //! alert rules, scheduled jobs, stacks and the Grafana link.
 //!

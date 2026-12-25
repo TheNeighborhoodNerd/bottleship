@@ -24,7 +24,8 @@ use crate::web::pages::common::{
     ADMIN_CADDY_OFFLINE, ADMIN_CADDY_ONLINE, ADMIN_CADDY_OTHER_PROXIES, ADMIN_CADDY_OUTSIDE_CHECK,
     ADMIN_CADDY_OWN_EXTRA, ADMIN_CADDY_PIHOLE, ADMIN_CADDY_PIHOLE_REMOVE, ADMIN_CADDY_PIHOLE_SEND,
     ADMIN_CADDY_SAFETY_HEADERS, ADMIN_CADDY_SEND, ADMIN_CADDY_STRICT_LIMITS, ADMIN_CADDY_TUNNEL,
-    ADMIN_CADDY_WRITE_ONLY, answer, is_owner, owner_only, redirect, server_error, tell_admin_after,
+    ADMIN_CADDY_WRITE_ONLY, ADMIN_TRAEFIK_STOP, answer, is_owner, owner_only, redirect,
+    server_error, tell_admin_after,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -43,6 +44,14 @@ struct Message {
 
 /// `GET /admin/caddy`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    // Caddy picked while Traefik is in use: that one is stopped first.
+    if context.query.get("proxy") == Some("caddy") {
+        match context.state.traefik.is_on().await {
+            Err(error) => return server_error(error),
+            Ok(true) => return redirect(ADMIN_TRAEFIK_STOP),
+            Ok(false) => {}
+        }
+    }
     let message = match context.query.get("notice") {
         Some("domain_saved") => Some(Text::CaddyDomainSaved),
         Some("sent") => Some(Text::CaddySent),
@@ -54,6 +63,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         Some("check_forgotten") => Some(Text::HomeTrustForgotten),
         Some("new_key_sent") => Some(Text::CaddyNewKeySent),
         Some("new_key_written") => Some(Text::CaddyNewKeyWritten),
+        Some("new_key_traefik") => Some(Text::TraefikNewKeySent),
         Some("pihole_saved") => Some(Text::PiholeSaved),
         Some("pihole_removed") => Some(Text::PiholeRemoved),
         Some("access_log") => Some(Text::CaddyAccessLogSaved),
@@ -75,6 +85,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             Some("owner_only") => Text::OwnerOnlyNotice,
             Some("tunnel_not_home") => Text::CaddyTunnelNotHome,
             Some("tunnel_not_address") => Text::CaddyTunnelNotAnAddress,
+            Some("tunnel_shared") => Text::CaddyTunnelSharedRefused,
             _ => return None,
         };
         Some(Message {
@@ -131,10 +142,14 @@ pub async fn show_other_proxies(
             (crate::web::ui::section(&ui, "nginx", Text::OtherProxiesNginx, Some(html! { (ui.t(Text::OtherProxiesNginxNote)) }), html! {
                 pre.config-text tabindex="0" { code { (nginx) } }
             }))
+            // Beside Bottleship's own file they would clash with it.
+            @if !ui.traefik {
             (crate::web::ui::section(&ui, "traefik", Text::OtherProxiesTraefik, None, html! {
+                p { (crate::traefik::words::OWN_FILE) (crate::traefik::words::SPACE) a href=(crate::web::pages::common::TRAEFIK_SIDE) { (crate::traefik::words::OWN_FILE_LINK) } }
                 (notice(&ui, NoticeKind::Important, Text::OtherProxiesTraefikCookie))
                 pre.config-text tabindex="0" { code { (traefik) } }
             }))
+            }
         } @else {
             p { (ui.t(Text::OtherProxiesChooseDomainFirst)) }
         }
@@ -159,6 +174,12 @@ pub async fn save_domain(
     }
     let Posted { context, answers } = posted;
     let typed = answer(&answers, "domain").to_string();
+    // Back to the side of the page it was typed on.
+    let back = |notice: &str| {
+        let side = context.query.get("proxy").filter(|side| *side == "traefik");
+        let side = side.map_or(String::new(), |side| ["&proxy=", side].concat());
+        redirect(&["/admin/caddy?notice=", notice, &side].concat())
+    };
     let saved = context
         .state
         .caddy
@@ -166,10 +187,8 @@ pub async fn save_domain(
         .await;
     match saved {
         Err(error) => server_error(error),
-        Ok(Ok(domain)) if crate::net::is_local_name(&domain, &[]) => {
-            redirect("/admin/caddy?notice=domain_saved_home")
-        }
-        Ok(Ok(_)) => redirect("/admin/caddy?notice=domain_saved"),
+        Ok(Ok(domain)) if crate::net::is_local_name(&domain, &[]) => back("domain_saved_home"),
+        Ok(Ok(_)) => back("domain_saved"),
         Ok(Err(refused)) => {
             // An app entry at this address is the only thing in the way: ask
             // before removing it.
@@ -282,8 +301,14 @@ pub async fn take_over_domain(
 /// `POST /admin/caddy/admin-home-only`.
 pub async fn save_admin_home_only(
     who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
+    posted: Posted,
 ) -> Response {
+    // Switching it on makes things safer (#636).
+    let safe = answer(&posted.answers, "admin_home_only") == "1";
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     // The proxy is the Admin's front door: changing it is the Admin's
     // (#209).
     if !is_owner(&posted.context, who.account_id()).await {
@@ -306,10 +331,13 @@ pub async fn save_admin_home_only(
 /// `POST /admin/caddy/strict-limits` (#498, 2026-12-09): count
 /// sign-ins from home like any others. The Admin's, like the rest of the
 /// front door.
-pub async fn save_strict_limits(
-    who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
-) -> Response {
+pub async fn save_strict_limits(who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
+    // Switching it on makes things safer (#636).
+    let safe = answer(&posted.answers, "strict_account_limits") == "1";
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_CADDY);
     }
@@ -359,8 +387,14 @@ pub async fn save_access_log(
 /// the proxy (#209).
 pub async fn save_safety_headers(
     who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
+    posted: Posted,
 ) -> Response {
+    // Switching it on makes things safer (#636).
+    let safe = answer(&posted.answers, "safety_headers") == "1";
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_CADDY);
     }
@@ -384,10 +418,13 @@ pub async fn save_safety_headers(
 /// Cloudflare tunnel at the address typed (`how=reload`, or `write` for a
 /// restart), or stop (`how=off`). Only an address on the home network can
 /// be trusted. The Admin's alone, like the rest of the proxy (#209).
-pub async fn save_tunnel(
-    who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
-) -> Response {
+pub async fn save_tunnel(who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
+    // Trusting nobody is safer (#636).
+    let safe = answer(&posted.answers, "how") == "off";
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     if !is_owner(&posted.context, who.account_id()).await {
         return owner_only(ADMIN_CADDY);
     }
@@ -408,6 +445,10 @@ pub async fn save_tunnel(
             || !crate::net::is_home_address(peer, &context.state.home_networks)
         {
             return redirect("/admin/caddy?notice=tunnel_not_home&tab=more");
+        }
+        // As step 5 of "Go online with Cloudflare" does.
+        if context.state.caddy.tunnel_address_shared(peer) {
+            return redirect("/admin/caddy?notice=tunnel_shared&tab=more");
         }
         Some(peer)
     };
@@ -432,10 +473,13 @@ pub async fn save_tunnel(
 fn tunnel_section(
     ui: &Ui,
     on: Option<std::net::IpAddr>,
+    on_shared: bool,
     seen: &[(std::net::IpAddr, i64)],
+    // Of those seen, one that can be trusted.
+    own: Option<std::net::IpAddr>,
 ) -> Markup {
     let offered = on
-        .or_else(|| seen.first().map(|(address, _)| *address))
+        .or(own)
         .map(|address| address.to_string())
         .unwrap_or_default();
     html! {
@@ -445,6 +489,10 @@ fn tunnel_section(
         @if let Some(peer) = on {
             p { (ui.t(Text::CaddyTunnelOnNow)) }
             p { code { (peer) } }
+            // Saved before it was refused: it goes on working.
+            @if on_shared {
+                (notice(ui, NoticeKind::Important, Text::CaddyTunnelSharedOn))
+            }
             @if !seen.is_empty() {
                 (notice(ui, NoticeKind::Important, Text::CaddyTunnelStillShared))
             }
@@ -484,9 +532,8 @@ fn tunnel_section(
 /// The safety rules Caddy sends (#417): what they are, the switch.
 fn safety_headers_section(ui: &Ui, on: bool) -> Markup {
     html! {
-        h2 #safety-headers-heading { (ui.t(Text::CaddySafetyHeadersHeading)) }
+        (crate::web::ui::h2_explained(ui, "safety-headers-heading", &ui.t(Text::CaddySafetyHeadersHeading), html! { (ui.t(Text::CaddySafetyHeadersIntro)) }))
         p { (ui.t(Text::CaddySafetyHeadersLead)) }
-        (crate::web::ui::how(ui, html! { (ui.t(Text::CaddySafetyHeadersIntro)) }))
         p { (ui.t(Text::CaddySafetyHeadersOffWhen)) }
         form method="post" action=(ADMIN_CADDY_SAFETY_HEADERS) {
             div.choice {
@@ -558,9 +605,8 @@ pub async fn save_own_extra(
 
 fn own_extra_section(ui: &Ui, text: &str) -> Markup {
     html! {
-        h2 #own-extra-heading { (ui.t(Text::CaddyOwnExtraHeading)) }
+        (crate::web::ui::h2_explained(ui, "own-extra-heading", &ui.t(Text::CaddyOwnExtraHeading), html! { (ui.t(Text::CaddyOwnExtraIntro)) }))
         p { (ui.t(Text::CaddyOwnExtraLead)) }
-        (crate::web::ui::how(ui, html! { (ui.t(Text::CaddyOwnExtraIntro)) }))
         form method="post" action=(ADMIN_CADDY_OWN_EXTRA) novalidate {
             div.field {
                 label.label for="own_extra" { (ui.t(Text::CaddyOwnExtraLabel)) }
@@ -582,9 +628,8 @@ fn own_extra_section(ui: &Ui, text: &str) -> Markup {
 /// The access log for GeoMetrikks: what it is, what it keeps, the switch.
 fn access_log_section(ui: &Ui, on: bool, path: &str) -> Markup {
     html! {
-        h2 #access-log-heading { (ui.t(Text::CaddyAccessLogHeading)) }
+        (crate::web::ui::h2_explained(ui, "access-log-heading", &ui.t(Text::CaddyAccessLogHeading), html! { (ui.t(Text::CaddyAccessLogIntro)) }))
         p { (ui.t(Text::CaddyAccessLogLead)) }
-        (crate::web::ui::how(ui, html! { (ui.t(Text::CaddyAccessLogIntro)) }))
         p { (ui.t(Text::CaddyAccessLogKeeps)) }
         p { (ui.t(Text::CaddyAccessLogWhere)) (' ') code { (path) } }
         form method="post" action=(ADMIN_CADDY_ACCESS_LOG) {
@@ -721,13 +766,13 @@ fn home_trust_section(
     can_change: bool,
 ) -> Markup {
     let when = |at: i64| Moment::in_zone(at, &ui.time_zone);
-    crate::web::ui::section(
+    crate::web::ui::section_explained(
         ui,
         "home-trust",
-        Text::HomeTrustHeading,
+        &ui.t(Text::HomeTrustHeading),
+        html! { (ui.t(Text::HomeTrustIntro)) },
         Some(html! { (ui.t(Text::HomeTrustLead)) }),
         html! {
-            (crate::web::ui::how(ui, html! { (ui.t(Text::HomeTrustIntro)) }))
             @match trust {
                 HomeTrust::NotChecked => p { strong { (ui.t(Text::HomeTrustNotChecked)) } },
                 HomeTrust::Trusted { proxy, at } => {
@@ -882,6 +927,10 @@ pub async fn new_key(
         return owner_only(ADMIN_CADDY);
     }
     let Posted { context, answers } = posted;
+    // One of the two, never both: there is one key.
+    if let Some(done) = super::admin_traefik::new_key(&who, &context).await {
+        return done;
+    }
     let reload = answer(&answers, "how") != "write";
     match context
         .state
@@ -1130,10 +1179,10 @@ fn key_section(ui: &Ui) -> Markup {
     html! {
         h2 #key-heading { (ui.t(Text::CaddyKeyHeading)) }
         p { (ui.t(Text::CaddyKeyIntro)) }
-        p { (ui.t(Text::CaddyKeyOtherProxies)) }
+        @if !ui.traefik { p { (ui.t(Text::CaddyKeyOtherProxies)) } }
         div.row-tools {
             (crate::web::pages::common::button_with_value(ui, ADMIN_CADDY_NEW_KEY, "how", "reload", Text::CaddyNewKeyButton, None))
-            (crate::web::pages::common::button_with_value(ui, ADMIN_CADDY_NEW_KEY, "how", "write", Text::CaddyNewKeyWriteButton, None))
+            @if !ui.traefik { (crate::web::pages::common::button_with_value(ui, ADMIN_CADDY_NEW_KEY, "how", "write", Text::CaddyNewKeyWriteButton, None)) }
         }
     }
 }
@@ -1148,11 +1197,6 @@ async fn answer_send_with(
     outcome: SendOutcome,
     typed_extra: Option<&str>,
 ) -> Response {
-    let important = |text: Text, detail: Option<String>| Message {
-        kind: NoticeKind::Important,
-        text,
-        detail,
-    };
     let message = match outcome {
         SendOutcome::Sent => {
             // Step 28: check the new settings, without making the admin wait.
@@ -1167,24 +1211,14 @@ async fn answer_send_with(
             return redirect("/admin/caddy?notice=sent");
         }
         SendOutcome::WrittenRestartNeeded => return redirect("/admin/caddy?notice=written"),
-        SendOutcome::NoDomain => important(Text::CaddyNeedsDomainFirst, None),
-        SendOutcome::NoImportLine => important(Text::CaddyNoImportLine, None),
-        SendOutcome::CaddyfileUnreadable(detail) => {
-            important(Text::CaddyCaddyfileUnreadable, Some(detail))
-        }
-        SendOutcome::CouldNotWrite(detail) => important(Text::CaddyCouldNotWrite, Some(detail)),
-        SendOutcome::AddressTaken(site) => important(Text::CaddyAddressTaken, Some(site)),
-        SendOutcome::Caddy(AdminError::Unreachable { why, detail }) => {
-            important(unreachable_words(why), Some(detail))
-        }
-        SendOutcome::Caddy(AdminError::Refused(detail)) => {
-            important(Text::CaddyRefused, Some(detail))
-        }
-        SendOutcome::CaddyAndPutBack(refused, problem) => important(
-            Text::CaddyRefusedAndPutBackFailed,
-            Some(format!("{refused}\n{problem}")),
-        ),
-        SendOutcome::UpstreamProtected(app) => important(Text::CaddyUpstreamProtected, Some(app)),
+        outcome => match refused_by_caddy(outcome) {
+            Some((text, detail)) => Message {
+                kind: NoticeKind::Important,
+                text,
+                detail,
+            },
+            None => return redirect("/admin/caddy?notice=sent"),
+        },
     };
     match typed_extra {
         Some(typed) => {
@@ -1203,6 +1237,33 @@ async fn answer_send_with(
     }
 }
 
+/// Why Caddy didn't take its settings, and its own words for it. Nothing when
+/// it did.
+pub(super) fn refused_by_caddy(outcome: SendOutcome) -> Option<(Text, Option<String>)> {
+    let important = |text: Text, detail: Option<String>| Some((text, detail));
+    match outcome {
+        SendOutcome::Sent | SendOutcome::WrittenRestartNeeded => None,
+        SendOutcome::NoDomain => important(Text::CaddyNeedsDomainFirst, None),
+        SendOutcome::NoImportLine => important(Text::CaddyNoImportLine, None),
+        SendOutcome::CaddyfileUnreadable(detail) => {
+            important(Text::CaddyCaddyfileUnreadable, Some(detail))
+        }
+        SendOutcome::CouldNotWrite(detail) => important(Text::CaddyCouldNotWrite, Some(detail)),
+        SendOutcome::AddressTaken(site) => important(Text::CaddyAddressTaken, Some(site)),
+        SendOutcome::Caddy(AdminError::Unreachable { why, detail }) => {
+            important(unreachable_words(why), Some(detail))
+        }
+        SendOutcome::Caddy(AdminError::Refused(detail)) => {
+            important(Text::CaddyRefused, Some(detail))
+        }
+        SendOutcome::CaddyAndPutBack(refused, problem) => important(
+            Text::CaddyRefusedAndPutBackFailed,
+            Some(format!("{refused}\n{problem}")),
+        ),
+        SendOutcome::UpstreamProtected(app) => important(Text::CaddyUpstreamProtected, Some(app)),
+    }
+}
+
 /// `POST /admin/caddy/online`.
 pub async fn go_online(
     who: crate::auth::TwoStepAdminSession,
@@ -1215,18 +1276,45 @@ pub async fn go_online(
     }
     let context = posted.context;
     let state = &context.state;
+    let traefik = match state.traefik.is_on().await {
+        Err(error) => return server_error(error),
+        Ok(on) => on,
+    };
+    // Traefik has to take Bottleship's file now, for the address as it is now:
+    // what it took once may be for another, and Traefik may be stopped.
+    let mut at = None;
+    if traefik {
+        match state.auth.exposure().await {
+            Err(error) => return server_error(error),
+            Ok(Exposure::Online) => return redirect("/admin/caddy?notice=already_online"),
+            Ok(Exposure::HomeNetworkOnly) => {}
+        }
+        at = match state.traefik.answers_at(now()).await {
+            Err(error) => return server_error(error),
+            Ok(at) => at,
+        };
+    }
+    // After that, which takes a while: the address may have changed.
     let settings = match state.caddy.settings().await {
         Err(error) => return server_error(error),
         Ok(settings) => settings,
     };
-    // Ready: Caddy accepted Bottleship's file for this domain, or (for nginx or
-    // Traefik, which Bottleship doesn't drive) a proxy has already passed a
-    // visitor to Bottleship with the key since Bottleship started.
-    let ready = settings.sent || state.caddy.last_seen().is_some();
+    // Ready: Caddy accepted Bottleship's file for this domain, or (for nginx,
+    // which Bottleship doesn't drive) a proxy has already passed a visitor to
+    // Bottleship with the key since Bottleship started.
+    let ready = if traefik {
+        at.is_some() && at == settings.domain
+    } else {
+        settings.sent || state.caddy.last_seen().is_some()
+    };
     let (Some(domain), true) = (settings.domain.clone(), ready) else {
         let message = Message {
             kind: NoticeKind::Important,
-            text: Text::CaddySendBeforeOnline,
+            text: if traefik {
+                Text::TraefikBeforeOnline
+            } else {
+                Text::CaddySendBeforeOnline
+            },
             detail: None,
         };
         return render(&context, Some(message), &[], None).await;
@@ -1237,6 +1325,18 @@ pub async fn go_online(
             return redirect("/admin/caddy?notice=already_online");
         }
         Ok(Exposure::HomeNetworkOnly) => {}
+    }
+    // Caddy makes its own certificates, for the tunnel: before that is
+    // connected no browser would let anyone in, the owner neither. The steps
+    // check it (#632).
+    match state.db.read(crate::caddy::own_certificate).await {
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        Ok(true) if !traefik => {
+            return redirect(
+                &[super::common::ADMIN_CLOUDFLARE_ONLINE, "?notice=use_steps"].concat(),
+            );
+        }
+        Ok(_) => {}
     }
     match state
         .auth
@@ -1271,10 +1371,7 @@ pub async fn go_online(
 }
 
 /// `POST /admin/caddy/offline`.
-pub async fn go_offline(
-    who: crate::auth::TwoStepAdminSession,
-    Confirmed(posted): Confirmed,
-) -> Response {
+pub async fn go_offline(who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
     // The proxy is the Admin's front door: changing it is the Admin's
     // (#209).
     if !is_owner(&posted.context, who.account_id()).await {
@@ -1327,7 +1424,8 @@ fn proxy_tab(context: &Context, pihole_problem: bool) -> &'static str {
             TAB_HOME
         }
         Some(
-            "pihole_saved" | "pihole_removed" | "new_key_sent" | "new_key_written" | "access_log",
+            "pihole_saved" | "pihole_removed" | "new_key_sent" | "new_key_written"
+            | "new_key_traefik" | "access_log",
         ) => TAB_MORE,
         _ => TAB_SETUP,
     }
@@ -1342,20 +1440,90 @@ async fn render(
     render_with(context, message, problems, typed_domain, None, None, None).await
 }
 
+/// The page with Traefik picked and this as its card, after a form there.
+pub(super) async fn with_traefik(context: &Context, card: Markup) -> Response {
+    render_answer(
+        context,
+        Answer {
+            traefik: Some(card),
+            tab: Some(TAB_SETUP),
+            ..Answer::default()
+        },
+    )
+    .await
+}
+
 async fn render_with(
     context: &Context,
     message: Option<Message>,
     problems: &[Problem],
     typed_domain: Option<&str>,
     pihole_problem: Option<(&str, Text)>,
-    // The tab to show when the answer belongs to one (a form that answers
-    // with a page, not a redirect); `None`: from the address.
     tab: Option<&'static str>,
-    // What was typed in the extra-lines box, kept when the answer is a
-    // refusal; `None`: the saved lines.
     typed_extra: Option<&str>,
 ) -> Response {
-    let ui = Ui::current();
+    render_answer(
+        context,
+        Answer {
+            message,
+            problems,
+            typed_domain,
+            pihole_problem,
+            tab,
+            typed_extra,
+            traefik: None,
+        },
+    )
+    .await
+}
+
+/// What a form has to say on the page that answers it.
+#[derive(Default)]
+struct Answer<'a> {
+    message: Option<Message>,
+    problems: &'a [Problem],
+    typed_domain: Option<&'a str>,
+    pihole_problem: Option<(&'a str, Text)>,
+    /// The tab to show when the answer belongs to one (a form that answers
+    /// with a page, not a redirect); `None`: from the address.
+    tab: Option<&'static str>,
+    /// What was typed in the extra-lines box, kept when the answer is a
+    /// refusal; `None`: the saved lines.
+    typed_extra: Option<&'a str>,
+    /// Traefik's card, in place of what the page would say itself.
+    traefik: Option<Markup>,
+}
+
+async fn render_answer(context: &Context, answer: Answer<'_>) -> Response {
+    let Answer {
+        message,
+        problems,
+        typed_domain,
+        pihole_problem,
+        tab,
+        typed_extra,
+        traefik: traefik_card,
+    } = answer;
+    let mut ui = Ui::current();
+    // Traefik picked: the words are about Traefik before it is in use, too.
+    let traefik_on = ui.traefik;
+    if traefik_on && let Err(error) = context.state.traefik.catch_up_first(now()).await {
+        return server_error(error);
+    }
+    let traefik_has_all = traefik_on
+        && match context.state.traefik.has_all().await {
+            Err(error) => return server_error(error),
+            Ok(all) => all,
+        };
+    ui.traefik = match super::admin_traefik::picked(context).await {
+        Err(error) => return server_error(error),
+        Ok(picked) => picked || traefik_card.is_some(),
+    };
+    let ui = ui;
+    let names = match super::admin_caddyfile::Names::read(context, &ui).await {
+        Err(error) => return server_error(error),
+        Ok(names) => names,
+    };
     let state = &context.state;
     let two_step = matches!(context.session, Some(Session::TwoStepAdmin(_)));
     let owner = match &context.session {
@@ -1415,6 +1583,11 @@ async fn render_with(
         Ok(peer) => peer,
     };
     let tunnel_seen = state.caddy.tunnel_tally(now());
+    let tunnel_own = tunnel_seen
+        .iter()
+        .map(|(address, _)| *address)
+        .find(|address| !state.caddy.tunnel_address_shared(*address));
+    let tunnel_shared = tunnel_on.is_some_and(|peer| state.caddy.tunnel_address_shared(peer));
     let recent = state.caddy.recent_visits();
     let paths = state.caddy.paths();
     let import_line = paths.import_line();
@@ -1437,6 +1610,81 @@ async fn render_with(
         .unwrap_or_default();
     let online = exposure == Exposure::Online;
     let tab = tab.unwrap_or_else(|| proxy_tab(context, pihole_problem.is_some()));
+
+    let domain_form = [
+        ADMIN_CADDY_DOMAIN,
+        if ui.traefik { "?proxy=traefik" } else { "" },
+    ]
+    .concat();
+    let domain_part = html! {
+        @if can_change {
+            form method="post" action=(domain_form) novalidate {
+                (text_field(&ui, &TextField {
+                    name: "domain",
+                    label: Text::CaddyDomainLabel,
+                    hint: Some(Text::CaddyDomainHint),
+                    value: &domain_value,
+                    problem: domain_problem,
+                    autocomplete: "off",
+                    input: InputKind::Code,
+                }))
+                (submit_button(&ui, Text::CaddyDomainButton))
+            }
+        } @else {
+            (fact(&ui, Text::CaddyDomainLabel, settings.domain.as_deref().unwrap_or(&ui.t(Text::NotSetYet))))
+            @if !two_step {
+                (crate::web::ui::locked_tag(&ui))
+            } @else {
+                p.hint { (ui.t(Text::OwnerOnlyHint)) }
+            }
+        }
+    };
+    let seen_part = html! {
+        @if !online {
+            @match state.caddy.last_seen() {
+                Some(at) => {
+                    @let when = crate::web::clock::Moment::in_zone(at, &ui.time_zone);
+                    dl {
+                        dt { (ui.t(Text::CaddySeenVisitor)) }
+                        dd { time datetime=(when.machine) { (when.shown) } }
+                    }
+                }
+                None => p { (ui.t(Text::CaddyNotSeenVisitor)) },
+            }
+        }
+    };
+    let online_part = html! {
+        @if online {
+            p { (ui.t(Text::CaddyGoingBackIntro)) }
+            @if can_change {
+                form method="post" action=(ADMIN_CADDY_OFFLINE) {
+                    (secondary_button(&ui, Text::CaddyOfflineButton, None))
+                }
+            }
+        } @else {
+            p { (ui.t(Text::CaddyOnlineIntro)) }
+            @if !ui.traefik { p { a href=(crate::web::pages::common::ADMIN_CLOUDFLARE_ONLINE) { (crate::cloudflare::words::PROXY_LINK) } } }
+            @if traefik_on && !traefik_has_all {
+                // Not twice, when that was just the answer.
+                @if !matches!(&message, Some(said) if matches!(said.text, Text::TraefikBeforeOnline)) {
+                    p { (ui.t(Text::TraefikBeforeOnline)) }
+                }
+            } @else if !traefik_on && (ui.traefik || (!settings.sent && state.caddy.last_seen().is_none())) {
+                p { (ui.t(Text::CaddySendBeforeOnline)) }
+            } @else if can_change {
+                form method="post" action=(ADMIN_CADDY_ONLINE) {
+                    (submit_button(&ui, Text::CaddyOnlineButton))
+                }
+            }
+        }
+        details {
+            summary { (ui.t(Text::CaddyWayBackSummary)) }
+            p { (ui.t(Text::CaddyWayBackCommand)) }
+            pre.config-text tabindex="0" { code { (crate::caddy::OFFLINE_COMMAND) } }
+            p { (ui.t(Text::CaddyWayBackContainer)) }
+            pre.config-text tabindex="0" { code { (crate::caddy::OFFLINE_COMMAND_CONTAINER) } }
+        }
+    };
 
     // Someone in the middle of the steps keeps seeing them.
     let by_hand_open = message.is_some() || !problems.is_empty() || settings.domain.is_some();
@@ -1466,27 +1714,7 @@ async fn render_with(
 
         li.card.step {
         (step_head(&ui, Text::CaddyStepDomainHeading, settings.domain.is_some()))
-        @if can_change {
-            form method="post" action=(ADMIN_CADDY_DOMAIN) novalidate {
-                (text_field(&ui, &TextField {
-                    name: "domain",
-                    label: Text::CaddyDomainLabel,
-                    hint: Some(Text::CaddyDomainHint),
-                    value: &domain_value,
-                    problem: domain_problem,
-                    autocomplete: "off",
-                    input: InputKind::Code,
-                }))
-                (submit_button(&ui, Text::CaddyDomainButton))
-            }
-        } @else {
-            (fact(&ui, Text::CaddyDomainLabel, settings.domain.as_deref().unwrap_or(&ui.t(Text::NotSetYet))))
-            @if !two_step {
-                (crate::web::ui::locked_tag(&ui))
-            } @else {
-                p.hint { (ui.t(Text::OwnerOnlyHint)) }
-            }
-        }
+        (domain_part)
         }
 
         li.card.step {
@@ -1536,53 +1764,30 @@ async fn render_with(
                 pre.config-text tabindex="0" { code { (crate::caddy::hide_key(snippet)) } }
             }
         }
-        @if !online {
-            @match state.caddy.last_seen() {
-                Some(at) => {
-                    @let when = crate::web::clock::Moment::in_zone(at, &ui.time_zone);
-                    dl {
-                        dt { (ui.t(Text::CaddySeenVisitor)) }
-                        dd { time datetime=(when.machine) { (when.shown) } }
-                    }
-                }
-                None => p { (ui.t(Text::CaddyNotSeenVisitor)) },
-            }
-        }
+        (seen_part)
         }
 
         li.card.step {
         (step_head(&ui, Text::CaddyStepOnlineHeading, online))
-        @if online {
-            p { (ui.t(Text::CaddyGoingBackIntro)) }
-            @if can_change {
-                form method="post" action=(ADMIN_CADDY_OFFLINE) {
-                    (secondary_button(&ui, Text::CaddyOfflineButton, None))
-                }
-            }
-        } @else {
-            p { (ui.t(Text::CaddyOnlineIntro)) }
-            @if !settings.sent && state.caddy.last_seen().is_none() {
-                p { (ui.t(Text::CaddySendBeforeOnline)) }
-            } @else if can_change {
-                form method="post" action=(ADMIN_CADDY_ONLINE) {
-                    (submit_button(&ui, Text::CaddyOnlineButton))
-                }
-            }
-        }
-        details {
-            summary { (ui.t(Text::CaddyWayBackSummary)) }
-            p { (ui.t(Text::CaddyWayBackCommand)) }
-            pre.config-text tabindex="0" { code { (crate::caddy::OFFLINE_COMMAND) } }
-            p { (ui.t(Text::CaddyWayBackContainer)) }
-            pre.config-text tabindex="0" { code { (crate::caddy::OFFLINE_COMMAND_CONTAINER) } }
-        }
+        (online_part)
         }
         }
     };
     let caddy_hosts = super::admin_import_host::caddy_rows(context).await;
+    let traefik_side = match traefik_card {
+        Some(card) => card,
+        None if ui.traefik && tab == TAB_SETUP => {
+            let side = super::admin_traefik::side(context, self_test.as_ref(), online, can_change);
+            match side.await {
+                Err(error) => return server_error(error),
+                Ok(side) => side,
+            }
+        }
+        None => html! {},
+    };
     let main = html! {
         (problem_list(&ui, problems))
-        (crate::web::ui::page_head(&ui, &ui.t(Text::CaddyTitle), crate::web::ui::PageHead::lead(ui.t(Text::CaddyIntro)).more(ui.t(Text::CaddyNeverNeedsBottleship))))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::CaddyTitle), crate::web::ui::PageHead::lead(crate::traefik::words::LEAD).more(ui.t(Text::CaddyNeverNeedsBottleship))))
         @if let Some(message) = &message {
             (notice(&ui, message.kind, message.text))
             @if let Some(detail) = &message.detail {
@@ -1606,10 +1811,16 @@ async fn render_with(
             p.hint { (ui.t(Text::OwnerOnlyHint)) }
         }
 
-        (super::admin_import_caddy::on_proxy(&ui, caddy_hosts))
+        @if !ui.traefik { (super::admin_import_caddy::on_proxy(&ui, caddy_hosts)) }
 
         (crate::web::ui::tabs(&ui, Text::CaddyTabsLabel, &PROXY_TABS, tab))
         @if tab == TAB_SETUP {
+        (super::admin_traefik::which(ui.traefik))
+        (traefik_side)
+        @if ui.traefik {
+            (crate::web::ui::section_titled("traefik-domain", crate::traefik::words::DOMAIN, None, domain_part.clone()))
+            (crate::web::ui::section_titled("traefik-online", crate::traefik::words::ONLINE, None, html! { (seen_part) (online_part) }))
+        }
         (crate::web::ui::section(&ui, "where-now", Text::CaddyWhereNowHeading, None, html! {
         @match (&settings.domain, online) {
             (Some(domain), true) => {
@@ -1623,7 +1834,7 @@ async fn render_with(
         }
         }))
 
-        (set_up_by_hand(&ui, has_line && look.reachable.is_ok(), by_hand_open, &steps))
+        @if !ui.traefik { (set_up_by_hand(&ui, has_line && look.reachable.is_ok(), by_hand_open, &steps)) }
         }
 
         @if tab == TAB_HOME {
@@ -1667,26 +1878,28 @@ async fn render_with(
         // was a fold at the bottom, #201).
         @if tab == TAB_MORE {
         section.card.advanced {
+            @if !ui.traefik {
             h2 id="existing-heading" { (ui.t(Text::CaddyExistingHeading)) }
             p { (ui.t(Text::CaddyExistingIntro)) }
-            (existing_apps(&ui, &look))
+            (existing_apps(&ui, &look, &names))
             (super::admin_caddyfile::found_section(&ui, adds_found, can_change && owner))
-            @if can_change && settings.sent {
+            }
+            @if can_change && (settings.sent || traefik_on) {
                 (key_section(&ui))
             }
-            @if can_change && settings.domain.is_some() {
+            @if !ui.traefik && can_change && settings.domain.is_some() {
                 (access_log_section(&ui, access_log_on, &paths.access_log))
             }
-            @if can_change && settings.domain.is_some() {
+            @if !ui.traefik && can_change && settings.domain.is_some() {
                 (safety_headers_section(&ui, safety_headers_on))
             }
-            @if can_change && settings.domain.is_some() {
+            @if !ui.traefik && can_change && settings.domain.is_some() {
                 (own_extra_section(&ui, typed_extra.unwrap_or(&own_extra_saved)))
             }
-            @if can_change && settings.domain.is_some() {
-                (tunnel_section(&ui, tunnel_on, &tunnel_seen))
+            @if !ui.traefik && can_change && settings.domain.is_some() {
+                (tunnel_section(&ui, tunnel_on, tunnel_shared, &tunnel_seen, tunnel_own))
             }
-            @if can_change && settings.domain.is_some() {
+            @if !ui.traefik && can_change && settings.domain.is_some() {
                 (pihole_section(&ui, &pihole, state.caddy.suggested_caddy_address(), pihole_problem))
             }
             h2 { (ui.t(Text::OtherProxiesHeading)) }
@@ -1716,18 +1929,25 @@ fn unreachable_words(why: crate::caddy::admin::Why) -> Text {
     }
 }
 
+/// The setup script, for either proxy.
+pub(super) fn one_command(ui: &Ui, intro: &str, beside_others: bool) -> Markup {
+    html! {
+        section.card.part[beside_others] {
+            h2 { (ui.t(Text::CaddySetupHeading)) }
+            p { (intro) }
+            pre.config-text tabindex="0" { code { (crate::caddy::SETUP_COMMAND) } }
+            p.hint { (ui.t(Text::CaddySetupDocker)) }
+        }
+    }
+}
+
 /// The steps, folded under the setup command until Caddy is connected.
 fn set_up_by_hand(ui: &Ui, connected: bool, open: bool, steps: &Markup) -> Markup {
     if connected {
         return steps.clone();
     }
     html! {
-        section.card {
-            h2 { (ui.t(Text::CaddySetupHeading)) }
-            p { (ui.t(Text::CaddySetupIntro)) }
-            pre.config-text tabindex="0" { code { (crate::caddy::SETUP_COMMAND) } }
-            p.hint { (ui.t(Text::CaddySetupDocker)) }
-        }
+        (one_command(ui, &ui.t(Text::CaddySetupIntro), false))
         details.add-form open[open] {
             summary { (ui.t(Text::CaddySetupByHand)) }
             (steps)
@@ -1757,7 +1977,11 @@ fn fact(ui: &Ui, label: Text, value: &str) -> Markup {
     }
 }
 
-fn existing_apps(ui: &Ui, look: &crate::caddy::Look) -> Markup {
+fn existing_apps(
+    ui: &Ui,
+    look: &crate::caddy::Look,
+    names: &super::admin_caddyfile::Names,
+) -> Markup {
     let sites = look
         .caddyfile
         .as_ref()
@@ -1771,6 +1995,7 @@ fn existing_apps(ui: &Ui, look: &crate::caddy::Look) -> Markup {
                 table.stack {
                     thead {
                         tr {
+                            th scope="col" { (ui.t(Text::CaddyExistingApp)) }
                             th scope="col" { (ui.t(Text::CaddyExistingAddress)) }
                             th scope="col" { (ui.t(Text::CaddyExistingSendsTo)) }
                             th scope="col" { (ui.t(Text::AppCaddyColumn)) }
@@ -1779,6 +2004,7 @@ fn existing_apps(ui: &Ui, look: &crate::caddy::Look) -> Markup {
                     tbody {
                         @for site in sites {
                             tr {
+                                th scope="row" { (names.cell(&site.addresses)) }
                                 td data-label=(ui.t(Text::CaddyExistingAddress)) { @for address in &site.addresses { (address) br; } }
                                 td data-label=(ui.t(Text::CaddyExistingSendsTo)) {
                                     @if site.sends_to.is_empty() {

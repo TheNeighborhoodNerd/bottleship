@@ -1,0 +1,40 @@
+{
+ "jsonrpc": "2.0",
+ "id": 2,
+ "result": [
+  0,
+  {
+   "localtime": 1798097991,
+   "uptime": 125,
+   "load": [
+    7968,
+    6656,
+    2496
+   ],
+   "memory": {
+    "total": 175353856,
+    "free": 106983424,
+    "shared": 258048,
+    "buffered": 1171456,
+    "available": 93020160,
+    "cached": 18755584
+   },
+   "root": {
+    "total": 100692,
+    "free": 73688,
+    "used": 27004,
+    "avail": 71560
+   },
+   "tmp": {
+    "total": 85620,
+    "free": 85368,
+    "used": 252,
+    "avail": 85368
+   },
+   "swap": {
+    "total": 0,
+    "free": 0
+   }
+  }
+ ]
+}

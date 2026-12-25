@@ -131,6 +131,19 @@ async fn work(
             Ok(vec![FromGhostship::Processes { id: asked.id, list }])
         }
         ToGhostship::StorageCreate(asked) => {
+            // A volume that is a folder of the machine: never through a link.
+            if let ghostship_proto::storage_create::Made::Volume(volume) = &asked.made {
+                let devices = volume
+                    .options
+                    .iter()
+                    .filter(|(key, _)| key == "device")
+                    .map(|(_, value)| value.as_str());
+                if let Some(why) =
+                    crate::stack_change::folder_link(devices, allowed, &settings.stack_bind_roots)
+                {
+                    return Err(why);
+                }
+            }
             let said = ghostship_engine::storage_create::make(
                 docker,
                 &asked,
@@ -231,6 +244,16 @@ async fn work(
             if let Some(why) = changes::refusal(&target, &asked.change, allowed, own_id) {
                 return Err(why);
             }
+            // A name a remembered volume belongs to isn't taken by rename.
+            if let ghostship_proto::ContainerChange::Rename { to } = &asked.change
+                && let Some(why) = ghostship_engine::create::name_refusal(
+                    &settings.data,
+                    to,
+                    allowed.iter().any(|word| word == "stack_powers"),
+                )?
+            {
+                return Err(why);
+            }
             // Held for the change: an update or another action can't start
             // on it meanwhile.
             let Some(_claim) = ghostship_engine::update::Claim::take(&target) else {
@@ -314,6 +337,7 @@ async fn quadlet_unit(
 pub async fn images(
     docker: &Docker,
     settings: &Settings,
+    allowed: &[String],
     own_id: &str,
     asked: ghostship_proto::images::ImagesRequest,
 ) -> FromGhostship {
@@ -321,6 +345,36 @@ pub async fn images(
     use ghostship_proto::images::{ImageAct, ImagesDone};
     let id = asked.id;
     let data = settings.data.as_path();
+    // The names that stay on their images, for the three acts that can
+    // move one. None are held where Bottleship may write stacks with any
+    // power: it can run any image there as it likes.
+    let moves_a_name = matches!(
+        asked.act,
+        ImageAct::Tag { .. } | ImageAct::Commit { .. } | ImageAct::ImportEnd { .. }
+    );
+    let named = if ghostship_proto::stacks::powers::writes_stacks(allowed) || !moves_a_name {
+        None
+    } else {
+        if let Some(address) = settings.systemd.as_deref()
+            && let Ok(bus) = crate::systemd::connect(address).await
+        {
+            work::forget_gone(data, &bus).await;
+        }
+        let mut named = crate::stacks::image_names(settings);
+        match work::names_seen(data) {
+            Ok(seen) => named.extend(seen),
+            // The remembered names can't be read: no name is moved.
+            Err(message) => {
+                return FromGhostship::Result {
+                    id,
+                    ok: false,
+                    message,
+                };
+            }
+        }
+        Some(named)
+    };
+    let named = named.as_deref();
     let said = |done: Result<String, String>| match done {
         Ok(message) => FromGhostship::Result {
             id,
@@ -343,7 +397,7 @@ pub async fn images(
     };
     match asked.act {
         ImageAct::Pull { .. } => said(Err("a pull is answered on its own".to_string())),
-        ImageAct::Tag { source, target } => said(work::tag(docker, &source, &target).await),
+        ImageAct::Tag { source, target } => said(work::tag(docker, &source, &target, named).await),
         ImageAct::Commit {
             container,
             image,
@@ -351,7 +405,7 @@ pub async fn images(
         } => {
             let found = ghostship_engine::containers::find(docker, &container).await;
             said(match found {
-                Ok(target) => work::commit(docker, &target, own_id, &image, &comment).await,
+                Ok(target) => work::commit(docker, &target, own_id, &image, &comment, named).await,
                 Err(why) => Err(why),
             })
         }
@@ -394,7 +448,9 @@ pub async fn images(
                     .map(|()| "taken".to_string()),
             )
         }
-        ImageAct::ImportEnd { import } => said(work::import_end(docker, data, &import).await),
+        ImageAct::ImportEnd { import } => {
+            said(work::import_end(docker, data, &import, named).await)
+        }
     }
 }
 

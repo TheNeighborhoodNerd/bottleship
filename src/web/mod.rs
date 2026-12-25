@@ -40,6 +40,7 @@ pub mod settings_rows;
 pub mod settings_words;
 pub mod shell;
 pub mod site_scope;
+pub mod system_bits;
 pub mod text;
 pub mod theme;
 pub mod ui;
@@ -86,6 +87,8 @@ pub struct AppState {
     pub home_networks: Arc<[Network]>,
     /// Bottleship's side of Caddy (step 11).
     pub caddy: Caddy,
+    /// Bottleship's side of Traefik, when that is the proxy.
+    pub traefik: crate::traefik::Traefik,
     /// Backups (step 14).
     pub backups: crate::backup::Backups,
     /// Email (step 16). Optional: works as "not set up" until an admin
@@ -113,6 +116,9 @@ pub struct AppState {
     /// is set. Unused for now: plugins come with the image (#426; deferred,
     /// image-only for now, 2026-12-04, #427).
     pub library: Option<crate::library::Library>,
+    /// The themes to download (0.0.6). `None` when only one of the two
+    /// settings for a list of one's own is set: "Get more themes" isn't shown.
+    pub themes: Option<crate::theme::downloads::Downloads>,
     /// How many report pictures are decoded at the same time.
     pub pictures: crate::reports::images::PictureGate,
 }
@@ -476,6 +482,9 @@ pub const SCRIPT_HEARTBEAT_PREFIX: &str = "/heartbeat/";
 /// site is a server, not a browser, so the form check must not apply.
 pub const SCRIPT_NOTICE_PREFIX: &str = "/notice/";
 
+/// How long a form waits for Traefik to take what it changed.
+const TRAEFIK_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Runs before every page.
 ///
 /// 1. In home-network mode, refuses anything that looks like it arrived from
@@ -616,6 +625,19 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
                     exposure,
                     arrived.at_home(&state.home_networks),
                 );
+                // An admin at work isn't asked for the password every 10
+                // minutes (#636). Only their admin forms count, not pages
+                // that refresh by themselves.
+                if csrf::needs_check(request.method())
+                    && is_admin_path(request.uri().path())
+                    && matches!(
+                        session,
+                        crate::auth::Session::Admin(_) | crate::auth::Session::TwoStepAdmin(_)
+                    )
+                    && state.auth.note_admin_action(&token, now()).await.is_err()
+                {
+                    return unavailable();
+                }
                 request.extensions_mut().insert(session);
                 request.extensions_mut().insert(SessionToken::new(token));
             }
@@ -671,7 +693,19 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     // A fun theme's colour set (step 26): the person's own, else the
     // site's, else the theme's own. Only a key from the live theme's own
     // list reaches the page.
-    let colour_set = if !crate::theme::scene::sets(&look.theme).is_empty() {
+    let downloaded_sets: Option<Arc<[crate::theme::scene::ColourSet]>> =
+        if crate::theme::builtin::get(&look.theme).is_some() {
+            None
+        } else {
+            match site_auth.downloaded_sets(&look.theme).await {
+                Ok(sets) => sets.map(Into::into),
+                Err(_) => return unavailable(),
+            }
+        };
+    let live_sets = downloaded_sets
+        .as_deref()
+        .unwrap_or_else(|| crate::theme::scene::sets(&look.theme));
+    let colour_set = if !live_sets.is_empty() {
         let person = match signed_in {
             Some(session) => match state.auth.personal_colour_set(session.account_id()).await {
                 Ok(set) => set,
@@ -679,7 +713,7 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
             },
             None => None,
         };
-        crate::theme::scene::chosen(&look.theme, person.as_deref(), look.colour_set.as_deref())
+        crate::theme::scene::chosen_of(live_sets, person.as_deref(), look.colour_set.as_deref())
             .map(|set| set.key.as_str().into())
     } else {
         None
@@ -690,9 +724,10 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     );
     let path = request.uri().path();
     let wants_shell = needs_shell(path);
-    // The invite pages are the plain page for everyone, signed in or not
+    // The invite pages, and a shared network map, are the plain page for everyone, signed in or not
     // (2026-12-13: an admin who opened one got the whole menu around it).
     let joining = path == pages::common::JOIN
+        || path == pages::common::SHARED_MAP
         || path
             .strip_prefix(pages::common::JOIN)
             .is_some_and(|rest| rest.starts_with('/'));
@@ -819,7 +854,19 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
         }
         _ => std::sync::Arc::from([]),
     };
+    let traefik = if signed_in.is_some() && wants_shell {
+        match state.traefik.is_on().await {
+            Ok(on) => on,
+            Err(_) => return unavailable(),
+        }
+    } else {
+        false
+    };
+    // After anything an admin did, whatever came of it.
+    let catch_up = whats_new_admin && csrf::needs_check(request.method());
     let mut ui = ui::Ui {
+        traefik,
+        traefik_behind: traefik && whats_new_admin && state.traefik.behind().is_some(),
         whats_new,
         whats_new_admin,
         tagline: tagline.into(),
@@ -830,6 +877,8 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
         public_page: signed_in.is_none(),
         look_version: look.version,
         colour_set,
+        downloaded_sets,
+        theme_downloads: state.themes.is_some(),
         theme_has_dark: theme::has_dark(&state, &look.theme).await,
         top_bar: crate::theme::top_bar::TopBar::from_stored(look.top_bar.as_deref()),
         globe: look
@@ -859,6 +908,7 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
             .path_and_query()
             .map_or("/", |here| here.as_str())
             .into(),
+        came_from: confirm::page_behind(&request).unwrap_or_default().into(),
         ..ui::Ui::default()
     };
 
@@ -940,6 +990,14 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     } else {
         ui.scope(next.run(request)).await
     };
+    if catch_up {
+        // It goes on by itself when this takes longer; every admin page says
+        // so until Traefik has it ([`ui::Ui::traefik_behind`]).
+        let sent = state.traefik.catch_up(now());
+        if let Ok(Err(error)) = tokio::time::timeout(TRAEFIK_WAIT, sent).await {
+            log_problem(&error);
+        }
+    }
     // A redirect from one of a site's settings pages keeps the site.
     if on_main
         && chosen_site != crate::hub_site::HubSiteId::MAIN
@@ -1004,7 +1062,7 @@ fn choose_password_first(here: &str, method: &axum::http::Method) -> String {
 
 /// Bottleship's admin pages: `/admin` and everything under it, and the
 /// admins' views that live outside it (Machines and Containers; audit
-/// 2026-11-30, #390 missed them). A test
+/// 2026-11-30, #390: "admin pages only from home" missed them). A test
 /// checks every admin route in the router is covered.
 pub(crate) fn is_admin_path(path: &str) -> bool {
     // Every page under /machines is an admin page (the list, a machine, a
@@ -1121,7 +1179,20 @@ async fn arrival_check_parts(
         let before_caddy =
             arrived.proxy == crate::net::Proxy::Caddy && crate::net::proxy_before_caddy(headers);
         arrived.home_trusted = gate_settings.home_trust.trusts(arrived.proxy) && !before_caddy;
-        if before_caddy && !gate_settings.front_proxy_expected {
+        // Bottleship's own look at its address from outside (#632): what it
+        // came to find out is noted, and it is no visitor.
+        let own_look = state.caddy.is_outside_look(headers);
+        if arrived.proxy == crate::net::Proxy::Caddy {
+            state.caddy.note_caddy_at(peer);
+        }
+        if own_look {
+            state.caddy.outside_arrived(
+                arrived.visitor,
+                peer,
+                headers.contains_key("cf-connecting-ip"),
+            );
+        }
+        if before_caddy && !gate_settings.front_proxy_expected && !own_look {
             edge.note_edge(EdgeKind::ProxyBeforeCaddy, arrived.visitor, checked_at);
         }
         // A Cloudflare tunnel hands every visit to Caddy itself, so Caddy
@@ -1133,7 +1204,8 @@ async fn arrival_check_parts(
         {
             state.caddy.note_tunnel_visit(arrived.visitor, checked_at);
         }
-        if !state.caddy.is_self_test(headers)
+        if !own_look
+            && !state.caddy.is_self_test(headers)
             && let Err(error) = state
                 .caddy
                 .note_visit(

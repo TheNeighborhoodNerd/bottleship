@@ -84,3 +84,32 @@ pub fn read_at_most(fd: OwnedFd, most: u64) -> Option<Vec<u8>> {
         .ok()?;
     (contents.len() as u64 <= most).then_some(contents)
 }
+
+/// Reads a list Ghostship keeps in its data folder to guard something (the
+/// image names in use, the volumes of protected containers). No file: the
+/// empty list. A file that can't be read, or isn't what Ghostship wrote,
+/// is an error, never the empty list: taking it as empty would give away
+/// what it guards.
+pub fn read_kept<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let broken = |why: String| {
+        format!(
+            "Ghostship can't read its own list {name} in its data folder ({why}), so it can't tell what that list guards and refuses. Look at the file on the machine; moving it away starts the list again"
+        )
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| broken(error.to_string())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(broken(error.to_string())),
+    }
+}
+
+/// Says a kept list's trouble in the log once, not at every look.
+pub fn say_once(said: &std::sync::atomic::AtomicBool, why: &str) {
+    if !said.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("{why}");
+    }
+}

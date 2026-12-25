@@ -1,4 +1,5 @@
-//! The "Your own HTML" part of a page's editor (#464, 2026-12-03): what the page shows, pasting or uploading its HTML,
+//! The "Your own HTML" part of a page's editor (#464, 2026-12-03: every
+//! page can be HTML): what the page shows, pasting or uploading its HTML,
 //! and its kept versions. The HTML is kept by `crate::sites::pages` and
 //! served by `crate::web::page_files`.
 

@@ -1,4 +1,4 @@
-//! "From your server" on the Import page and on an app's own import page
+//! "Found on your hosts" on the Import page and on an app's own import page
 //! (2026-12-17): the apps Bottleship can import from that run on a
 //! paired host, each with a button. [`crate::imports::from_host`] brings the
 //! file; the pages that read an uploaded one take it from there.
@@ -7,16 +7,17 @@ use axum::response::Response;
 use ghostship_proto::app_files::{App, FEATURE_APP_FILES, WORD};
 use maud::{Markup, html};
 
-use crate::auth::{AdminSession, Session, TwoStepAdminSession};
+use crate::auth::{Session, TwoStepAdminSession};
 use crate::imports::from_host::{self, Problem};
 use crate::imports::words;
 use crate::machines::{self, Hub, Machine};
 use crate::web::pages::common::{ADMIN_IMPORT, ADMIN_IMPORT_HOST, answer, server_error};
 use crate::web::pages::{
-    admin_homepage, admin_import_caddy, admin_imports, admin_kuma, admin_machines, machine_images,
+    admin_homepage, admin_import_beszel, admin_import_caddy, admin_imports, admin_kuma,
+    admin_machines, machine_images,
 };
 use crate::web::text::Text;
-use crate::web::ui::{Ui, hidden_field, page_titled, section_titled};
+use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Context, Posted};
 
 /// An app found on a host.
@@ -92,29 +93,60 @@ fn two_step(context: &Context) -> bool {
     matches!(context.session, Some(Session::TwoStepAdmin(_)))
 }
 
-/// The part with the apps found, or nothing when there are none. On the
-/// Import page Caddy isn't in it: its rows are in the Caddyfile part
-/// ([`caddy_rows`]), so it is offered once (design review, 2026-12-17).
-pub(super) async fn part(context: &Context, _who: &AdminSession, only: Option<App>) -> Markup {
-    let found: Vec<There> = found(machines_for(context).await, only)
-        .into_iter()
-        .filter(|there| only.is_some() || there.app != App::Caddy)
-        .collect();
-    if found.is_empty() {
+/// The card with one app's containers, or nothing when there are none.
+pub(super) async fn part(context: &Context, app: App) -> Markup {
+    let on = OnHosts::look(context).await;
+    if !on.has(app) {
         return html! {};
     }
-    let two_step = two_step(context);
     let ui = Ui::current();
-    section_titled(
+    crate::web::ui::section_explained(
+        &ui,
         "import-host",
         words::HOST,
+        html! { (words::HOST_HOW) },
         None,
-        html! {
-            p { (words::HOST_LEAD) }
-            (crate::web::ui::how(&ui, html! { (words::HOST_HOW) }))
-            (list(&ui, "import-host", &found, two_step))
-        },
+        on.rows(&ui, app),
     )
+}
+
+/// Every app found on the hosts, for the Import page.
+pub(super) struct OnHosts {
+    found: Vec<There>,
+    two_step: bool,
+}
+
+impl OnHosts {
+    pub(super) async fn look(context: &Context) -> Self {
+        Self {
+            found: found(machines_for(context).await, None),
+            two_step: two_step(context),
+        }
+    }
+
+    pub(super) fn has(&self, app: App) -> bool {
+        self.found.iter().any(|there| there.app == app)
+    }
+
+    fn rows(&self, ui: &Ui, app: App) -> Markup {
+        let one: Vec<&There> = self.found.iter().filter(|there| there.app == app).collect();
+        list(
+            ui,
+            &["import-host-", app.word()].concat(),
+            &one,
+            self.two_step,
+        )
+    }
+
+    /// The rows under their own small heading; nothing when there are none.
+    pub(super) fn headed(&self, ui: &Ui, app: App) -> Markup {
+        html! {
+            @if self.has(app) {
+                (crate::web::ui::h2_explained(ui, &["import-on-", app.word()].concat(), words::HOST, html! { (words::HOST_HOW) }))
+                (self.rows(ui, app))
+            }
+        }
+    }
 }
 
 /// Caddy on the hosts, for the Caddyfile part: nothing when there is none.
@@ -126,14 +158,14 @@ pub(super) async fn caddy_rows(context: &Context) -> Markup {
     let ui = Ui::current();
     html! {
         p.label { (words::CADDY_ON_HOSTS) }
-        (list(&ui, "import-caddy-host", &found, two_step(context)))
+        (list(&ui, "import-caddy-host", &found.iter().collect::<Vec<_>>(), two_step(context)))
     }
 }
 
-/// The apps found, by host. Why a host can't be read from is said once, above
-/// its apps, and each Import button is there but switched off, pointing at
-/// that reason; the setting to add is in a box to copy.
-fn list(ui: &Ui, prefix: &str, found: &[There], two_step: bool) -> Markup {
+/// One app's containers, by host. Why a host can't be read from is said once,
+/// under its rows, and each Import button is there but switched off, pointing
+/// at that reason; the setting to add is in a box to copy.
+fn list(ui: &Ui, prefix: &str, found: &[&There], two_step: bool) -> Markup {
     let two_step_id = [prefix, "-two-step"].concat();
     let mut hosts: Vec<&Machine> = Vec::new();
     for there in found {
@@ -147,7 +179,12 @@ fn list(ui: &Ui, prefix: &str, found: &[There], two_step: bool) -> Markup {
             @let why_id = [prefix, "-why-", &index.to_string()].concat();
             @let why = refusal(host);
             div.import-host {
-                h3.import-host-name { (host.name) }
+                ul.import-hosts {
+                    @for there in found.iter().filter(|there| there.machine.id == host.id) {
+                        @let blocked = if why.is_some() { Some(why_id.as_str()) } else if two_step { None } else { Some(two_step_id.as_str()) };
+                        (row(there, blocked))
+                    }
+                }
                 @if let Some(why) = why {
                     div.import-host-why #(why_id) {
                         p.hint { (why) }
@@ -157,12 +194,6 @@ fn list(ui: &Ui, prefix: &str, found: &[There], two_step: bool) -> Markup {
                             button.button.button-secondary type="button" data-copy=(line_id)
                                 data-copied=(ui.t(Text::CopiedNotice)) hidden { (ui.t(Text::CopyButton)) }
                         }
-                    }
-                }
-                ul.import-hosts {
-                    @for there in found.iter().filter(|there| there.machine.id == host.id) {
-                        @let blocked = if why.is_some() { Some(why_id.as_str()) } else if two_step { None } else { Some(two_step_id.as_str()) };
-                        (row(there, blocked))
                     }
                 }
             }
@@ -196,10 +227,8 @@ fn row(there: &There, blocked: Option<&str>) -> Markup {
     let host = &there.machine.name;
     html! {
         li {
-            div {
-                strong { (words::host_app(there.app)) } (words::COLON) (words::host_app_brings(there.app))
-                p.hint { code { (there.container) } }
-            }
+            strong { (words::host_where(&there.container, host)) }
+            span { (words::host_app_brings(there.app)) }
             form method="post" action=(ADMIN_IMPORT_HOST) {
                 (hidden_field("machine", &there.machine.id))
                 (hidden_field("container", &there.container))
@@ -288,14 +317,26 @@ pub async fn bring(who: TwoStepAdminSession, posted: Posted) -> Response {
         App::UptimeKuma => admin_kuma::read_copy(&admin, &context, copied.path())
             .await
             .unwrap_or_else(|why| refused(&ui.t(why))),
-        App::Homarr | App::Homepage | App::Dozzle | App::Caddy => {
+        App::Beszel => admin_import_beszel::found(&who, &context, copied.path())
+            .await
+            .unwrap_or_else(refused),
+        App::Homarr | App::Homepage | App::Dozzle | App::Caddy | App::Homelable => {
             let Some(bytes) = small(copied.path()).await else {
                 return refused(words::HOST_ODD);
             };
             match app {
                 App::Dozzle => admin_imports::alerts_found(bytes).await,
+                App::Homelable => admin_imports::homelable_found(&context, bytes).await,
                 App::Caddy => match String::from_utf8(bytes) {
-                    Ok(text) => admin_import_caddy::read(&who, &context, text, false).await,
+                    Ok(text) => {
+                        admin_import_caddy::read(
+                            &who,
+                            &context,
+                            text,
+                            admin_import_caddy::From::File,
+                        )
+                        .await
+                    }
                     Err(_) => refused(words::CADDY_NOT_TEXT),
                 },
                 _ => admin_homepage::read_copy(&admin, &context, bytes)
@@ -366,11 +407,15 @@ mod tests {
             &["louislam/uptime-kuma:2", "nginx", "amir20/dozzle"],
         );
         let shown = |machine: &Machine, only| found(vec![machine.clone()], only);
+        let list = |ui: &Ui, prefix: &str, rows: &[There], two_step| {
+            super::list(ui, prefix, &rows.iter().collect::<Vec<_>>(), two_step)
+        };
         assert_eq!(shown(&ready, None).len(), 2);
         let kuma = shown(&ready, Some(App::UptimeKuma));
         assert_eq!(kuma.len(), 1);
         let ui = Ui::current();
         let ready_list = list(&ui, "t", &kuma, true).0;
+        assert!(ready_list.contains(&words::host_where("it", "attic")));
         assert!(ready_list.contains("value=\"uptime_kuma\"") && !ready_list.contains("disabled"));
         // Without two-factor, or when the host doesn't allow it, the button is
         // there but switched off, and says why once for the host.

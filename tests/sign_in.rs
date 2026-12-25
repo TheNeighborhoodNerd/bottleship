@@ -115,6 +115,7 @@ impl Site {
         visits.set_on(true);
         let caddy = bottleship::caddy::Caddy::new(db.clone(), paths);
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(
                 db.clone(),
@@ -130,6 +131,7 @@ impl Site {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -1487,6 +1489,74 @@ async fn signing_out_everywhere_signs_out_this_browser_too() {
 
 // ----- step 5: two-factor ---------------------------------------------------
 
+#[tokio::test]
+async fn setting_up_two_factor_leads_back_to_the_page_that_asked_for_it() {
+    let site = Site::with_admin().await;
+    let mut browser = site.sam().await;
+    let locked = site.get(&mut browser, "/admin/plugins").await;
+    let link = "/account?then=/admin/plugins#two-factor-heading";
+    assert!(locked.body.contains(link), "{}", locked.body);
+    let start = "/account/two-factor/start?then=/admin/plugins";
+    let account = site
+        .get(&mut browser, "/account?then=%2Fadmin%2Fplugins")
+        .await;
+    assert!(account.body.contains(start), "{}", account.body);
+    // A wrong password doesn't lose the way back.
+    let wrong = site
+        .post(&mut browser, start, "two_factor_proof=not-this-one-at-all")
+        .await;
+    assert!(wrong.body.contains(start), "{}", wrong.body);
+    let started = site
+        .post(
+            &mut browser,
+            start,
+            &format!("two_factor_proof={}", encoded(PASSWORD)),
+        )
+        .await;
+    assert!(
+        started.body.contains("value=\"/admin/plugins\""),
+        "{}",
+        started.body
+    );
+    let person = site.person_of(&browser).await;
+    let details = site
+        .auth
+        .second_step_in_progress(&person, now())
+        .await
+        .unwrap()
+        .expect("a set-up is waiting");
+    let code = details.secret.code_at(now()).unwrap();
+    let done = site
+        .post(
+            &mut browser,
+            "/account/two-factor/confirm",
+            &format!("code={code}&next=%2Fadmin%2Fplugins"),
+        )
+        .await;
+    assert!(
+        done.body
+            .contains("class=\"button\" href=\"/admin/plugins\""),
+        "{}",
+        done.body
+    );
+    // The same sign-in opens the page: no signing in again.
+    let page = site.get(&mut browser, "/admin/plugins").await;
+    assert_eq!(page.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn setting_up_two_factor_never_leads_to_another_site() {
+    let site = Site::with_admin().await;
+    let mut browser = site.sam().await;
+    for bad in ["https%3A%2F%2Fevil.example", "%2F%2Fevil.example"] {
+        let page = site
+            .get(&mut browser, &format!("/account?then={bad}"))
+            .await;
+        assert!(!page.body.contains("/start?then="), "{bad}");
+        assert!(!page.body.contains("href=\"//evil"), "{bad}");
+    }
+}
+
 /// Walks the account page's set-up and returns Sam's secret and recovery codes.
 async fn turn_on_two_factor(
     site: &Site,
@@ -2576,6 +2646,69 @@ async fn sending_writes_bottleships_file_and_reloads_caddy() {
     assert!(page.body.contains("action=\"/admin/caddy/online\""));
 }
 
+/// #632: behind the tunnel Caddy makes its own certificates. Changed while
+/// online, or online before the tunnel is, that would shut everyone out.
+#[tokio::test]
+async fn caddys_own_certificates_never_meet_a_visitor_without_the_tunnel() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let sent = site.post(&mut browser, "/admin/caddy/send", "").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    let way = "/admin/cloudflare/online/way";
+    let form = "name=example.com&caddy=https%3A%2F%2Fcaddy%3A443";
+    let exposure = |value: &'static str| {
+        site.db.call(move |db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('exposure', ?1)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [value],
+            )
+        })
+    };
+
+    // Online: refused, and Caddy keeps what it has.
+    exposure("online").await.unwrap();
+    let key = site.caddy.proxy_key().await.unwrap().unwrap();
+    *site.through_caddy.lock().unwrap() = Some(key);
+    proves_it(&site).await;
+    // The same sign-in, under the name its cookie has online.
+    let mut outside = Browser {
+        cookie: browser
+            .cookie
+            .as_ref()
+            .map(|cookie| ["__Host-", cookie].concat()),
+    };
+    let refused = site.post(&mut outside, way, form).await;
+    assert_eq!(
+        refused.location(),
+        "/admin/cloudflare/online?step=2",
+        "{}",
+        refused.body
+    );
+    assert!(!caddy.snippet().unwrap().contains("tls internal"));
+
+    // At home it is done, and the Proxy page then leaves going online to the
+    // steps, which look at the tunnel first.
+    exposure("home").await.unwrap();
+    *site.through_caddy.lock().unwrap() = None;
+    proves_it(&site).await;
+    let done = site.post(&mut browser, way, form).await;
+    assert_eq!(done.location(), "/admin/cloudflare/online", "{}", done.body);
+    assert!(caddy.snippet().unwrap().contains("tls internal"));
+    proves_it(&site).await;
+    let online = site.post(&mut browser, "/admin/caddy/online", "").await;
+    assert_eq!(
+        online.location(),
+        "/admin/cloudflare/online?notice=use_steps",
+        "{}",
+        online.body
+    );
+    assert_eq!(
+        site.auth.exposure().await.unwrap(),
+        Exposure::HomeNetworkOnly
+    );
+}
+
 #[tokio::test]
 async fn write_only_has_caddy_check_the_file_without_reloading() {
     let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
@@ -2741,6 +2874,58 @@ async fn the_proxy_page_offers_the_setup_command_until_connected() {
     let page = site.get(&mut browser, "/admin/caddy").await;
     assert!(!page.body.contains(command), "{}", page.body);
     assert!(page.body.contains("action=\"/admin/caddy/send\""));
+}
+
+/// Looking at Traefik's side changes nothing: Caddy stays the proxy.
+#[tokio::test]
+async fn traefiks_side_is_only_shown_until_it_is_used() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    let page = site.get(&mut browser, "/admin/caddy?proxy=traefik").await;
+    assert!(page.body.contains("action=\"/admin/caddy/traefik/look\""));
+    assert!(!page.body.contains("action=\"/admin/caddy/send\""));
+    // Without its settings folder there is nothing to use.
+    let form = "api=http%3A%2F%2F127.0.0.1%3A1&name=&password=";
+    let look = site
+        .post(&mut browser, "/admin/caddy/traefik/look", form)
+        .await;
+    assert!(!look.body.contains("action=\"/admin/caddy/traefik/use\""));
+    let page = site.get(&mut browser, "/admin/caddy").await;
+    assert!(page.body.contains("action=\"/admin/caddy/send\""));
+    assert!(!page.body.contains("Traefik doesn"), "{}", page.body);
+}
+
+/// Traefik once took the settings, and can't be asked now: online, nobody
+/// could reach Bottleship any more.
+#[tokio::test]
+async fn going_online_waits_for_traefik_to_have_the_settings_as_they_are() {
+    let caddy = FakeCaddy::start(CADDYFILE, CADDY_OK);
+    let (site, mut browser) = caddy_site(&caddy).await;
+    // Caddy having them doesn't count while Traefik is in front.
+    site.post(&mut browser, "/admin/caddy/send", "").await;
+    site.db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('traefik_on', '1')",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let page = site.get(&mut browser, "/admin/caddy").await;
+    assert!(!page.body.contains("action=\"/admin/caddy/online\""));
+    proves_it(&site).await;
+    let online = site.post(&mut browser, "/admin/caddy/online", "").await;
+    assert!(
+        online.body.contains("go online yet"),
+        "{} {}",
+        online.status,
+        online.body
+    );
+    assert_eq!(
+        site.auth.exposure().await.unwrap(),
+        Exposure::HomeNetworkOnly
+    );
 }
 
 /// #513: Caddy would refuse two sites at one address, so it says which.
@@ -3751,6 +3936,7 @@ async fn the_gate_refuses_two_app_addresses_from_traefik() {
                 ("host", "example.com"),
                 ("x-bottleship-proxy-key", key.as_str()),
                 ("x-bottleship-proxy", "traefik"),
+                ("cookie", "__Host-bottleship_app_pass=00ff; theirs=1"),
                 ("x-real-ip", "203.0.113.9"),
                 ("x-forwarded-proto", "https"),
                 ("x-forwarded-method", "GET"),
@@ -3769,7 +3955,15 @@ async fn the_gate_refuses_two_app_addresses_from_traefik() {
         }
     };
     // One address each: the open app lets a stranger in, the gated one doesn't.
-    assert_eq!(ask(&["router.example.com"]).await.status, StatusCode::OK);
+    let open = ask(&["router.example.com"]).await;
+    assert_eq!(open.status, StatusCode::OK);
+    // Traefik gives the app these cookies instead of the visitor's.
+    assert_eq!(
+        open.headers
+            .get("cookie")
+            .and_then(|kept| kept.to_str().ok()),
+        Some("theirs=1")
+    );
     assert_ne!(ask(&["sonarr.example.com"]).await.status, StatusCode::OK);
     // Both at once, the visitor's first: refused, not judged as the open app.
     let both = ask(&["router.example.com", "sonarr.example.com"]).await;
@@ -3864,7 +4058,7 @@ async fn an_app_sign_in_link_only_works_in_the_browser_that_asked_for_it() {
 }
 
 /// A one-time link that comes back after it was used cancels the pass it
-/// gave: it may have been copied (2026-11-14;
+/// gave: it may have been copied (2026-11-14: best practice;
 /// OAuth's rule for one-time codes, RFC 6749 4.1.2).
 #[tokio::test]
 async fn an_app_sign_in_link_used_twice_cancels_the_pass_it_gave() {
@@ -4622,6 +4816,8 @@ async fn a_cloudflare_tunnel_is_trusted_only_at_a_home_address() {
     for (typed, notice) in [
         ("203.0.113.9", "tunnel_not_home"),
         ("0.0.0.0", "tunnel_not_home"),
+        // A container network's gateway: others arrive with it too.
+        ("10.89.0.1", "tunnel_shared"),
         ("10.0.0.5, 10.0.0.6", "tunnel_not_address"),
         ("", "tunnel_not_address"),
     ] {
@@ -5451,6 +5647,33 @@ async fn a_caddyfile_change_is_shown_confirmed_saved_and_undone() {
     let before = there();
     let (site, mut browser) = caddy_site(&caddy).await;
     let form = "change=upstream&address=jellyfin.example.com&to=localhost%3A9999";
+
+    // Its addresses can be changed too, but only to ones Caddy can serve.
+    let page = site.get(&mut browser, "/admin/caddy/file").await;
+    assert!(page.body.contains(">\njellyfin.example.com</textarea>"));
+    assert!(page.body.contains(">Jellyfin<"), "{}", page.body);
+    let renamed = "change=addresses&address=jellyfin.example.com&to=";
+    let shown = preview(
+        &site,
+        &mut browser,
+        &[renamed, "films.example.com%2C+www.films.example.com"].concat(),
+    )
+    .await;
+    assert!(
+        shown
+            .body
+            .contains("<ins>+ films.example.com, www.films.example.com {</ins>"),
+        "{}",
+        shown.body
+    );
+    let refused = preview(
+        &site,
+        &mut browser,
+        &[renamed, "a.example.com%7Bx"].concat(),
+    )
+    .await;
+    assert!(!refused.body.contains("name=\"code\""), "{}", refused.body);
+    assert_eq!(there(), before);
 
     // Signed in a moment ago isn't enough to see any of the file.
     for (path, form) in [

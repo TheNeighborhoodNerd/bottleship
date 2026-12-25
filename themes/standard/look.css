@@ -1,7 +1,7 @@
 /* The Default theme's own layout: the dashboard on Bottleship's website. Only the Default
    theme loads this file. Default is near-black, or light grey (never white)
    for a person who picks light or whose device is light (#478;
-   2026-12-04). Colours come
+   2026-12-04: light grey, not blinding white). Colours come
    from the theme's own, so an owner's accent and high contrast reach it; --glint-* are only
    ever decoration. */
 @font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
@@ -56,7 +56,7 @@
 :root :is(h1, h2) { letter-spacing: -0.02em; font-weight: 650; }
 :root h1 { font-size: 1.5rem; }
 :root :is(code, kbd, pre, .key, .config-text, .log-lines, .settings-group, thead th, .local-badge, .count, .visit-unique-number) { font-family: var(--mono); }
-:root :is(.settings-group, thead th) { font-weight: 600; font-size: 0.6875rem; letter-spacing: 0.1em; }
+:root :is(.settings-group, thead th) { font-weight: 600; font-size: 0.75rem; letter-spacing: 0.08em; }
 
 /* --- Top bar: mark and name, a wide search field, a round avatar --- */
 :root .site-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; gap: var(--s4); }
@@ -113,7 +113,7 @@
    4.5:1), picked by the icon so an item keeps its colour wherever it is. */
 :root svg.icon:has(use[href$="#house"]) { --app-square: var(--app-blue); --app-letter: var(--app-blue-ink); }
 :root svg.icon:has(use[href$="#layout-dashboard"]) { --app-square: var(--app-violet); --app-letter: var(--app-violet-ink); }
-/* Status is red (2026-12-14),
+/* Status is red (decided 2026-12-14),
    whether or not anything is down; while checks are down it also pulses
    (bottleship.css, a.status-down). */
 :root svg.icon:has(use[href$="#activity"]) { --app-square: var(--app-red); --app-letter: var(--app-red-ink); }
@@ -130,7 +130,7 @@
 :root svg.icon:has(use[href$="#globe"]) { --app-square: var(--app-lime); --app-letter: var(--app-lime-ink); }
 :root svg.icon:has(use[href$="#file-text"]) { --app-square: var(--app-sky); --app-letter: var(--app-sky-ink); }
 :root svg.icon:has(use[href$="#link"]) { --app-square: var(--app-slate); --app-letter: var(--app-slate-ink); }
-:root .sidebar a:not(.icon-button) > svg.icon { box-sizing: border-box; inline-size: 1.25rem; block-size: 1.25rem; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-indigo)); color: var(--app-letter, var(--app-indigo-ink)); }
+:root .sidebar a:not(.icon-button) > svg.icon { box-sizing: border-box; inline-size: 1.25rem; block-size: 1.25rem; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-slate)); color: var(--app-letter, var(--app-slate-ink)); }
 /* Status while checks are down: its square is red here, so the picture stays white. */
 :root .sidebar a.status-down:not(.icon-button) > svg.icon { color: var(--app-letter); }
 /* The current item: its square keeps its colour, ringed so it stands out
@@ -164,7 +164,7 @@
   padding: var(--s4) var(--s3); text-align: center; font-weight: 500; font-size: 0.9375rem;
 }
 :root .home-tile :is(.icon, .item-icon) { inline-size: 2.5rem; block-size: 2.5rem; border-radius: 0.625rem; }
-:root .home-tile .icon { box-sizing: border-box; padding: 0.625rem; color: var(--app-letter, var(--app-indigo-ink)); background: var(--app-square, var(--app-indigo)); }
+:root .home-tile .icon { box-sizing: border-box; padding: 0.625rem; color: var(--app-letter, var(--app-slate-ink)); background: var(--app-square, var(--app-slate)); }
 :root .home-tile:focus-visible { color: var(--focus-text); }
 .service-dot { position: absolute; inset-block-start: 0.625rem; inset-inline-end: 0.625rem; inline-size: 0.4375rem; block-size: 0.4375rem; }
 .service-dot.is-up { border-radius: 50%; background: var(--done); box-shadow: 0 0 8px var(--done); }
@@ -204,7 +204,7 @@ html.a11y-contrast { --hairline: var(--border); }
 @media (prefers-contrast: more) { :root { --hairline: var(--border); } :root .search-open { border-color: var(--border); } }
 
 /* Pages and subdomains in the top bar: the sidebar's coloured icon squares. */
-:root .top-tab > svg.icon { box-sizing: border-box; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-indigo)); color: var(--app-letter, var(--app-indigo-ink)); }
+:root .top-tab > svg.icon { box-sizing: border-box; padding: 0.1875rem; border-radius: 0.3125rem; background: var(--app-square, var(--app-slate)); color: var(--app-letter, var(--app-slate-ink)); }
 :root .top-tab > :is(.letter-icon, .item-icon) { inline-size: 1.25rem; block-size: 1.25rem; flex: none; border-radius: 0.3125rem; }
 :root .top-tabs { background: var(--surface); }
 :root .top-tab[aria-current] { background: var(--accent-soft); }

@@ -1,5 +1,5 @@
 -- Migration 105. OpenDyslexic joins the fonts a look may use
--- (2026-11-29), and Geist,
+-- (asked for on 2026-11-29), and Geist,
 -- which the Look page offered but this list was never told about, so saving
 -- it failed. SQLite can't change a CHECK in place, so the table is rebuilt
 -- with every row kept.

@@ -77,6 +77,27 @@ pub struct SocketFacts {
     pub account: Option<SocketAccount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<SocketFile>,
+    /// Which Ghostship says so, and whether its own file changed since
+    /// (#623); an older one leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<Running>,
+}
+
+/// When the problem was found and by which Ghostship, so the page can say
+/// that a corrected file isn't in use yet. Times are the host's own clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Running {
+    pub started: i64,
+    /// When this Ghostship first met the problem.
+    pub found: i64,
+    /// When its own file changed after it started, if Ghostship can see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<i64>,
+    /// systemd says the file changed and it hasn't read it yet.
+    /// `None` when it couldn't ask: a bus turns away an account the host
+    /// has no name for, which is the usual one here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reload: Option<bool>,
 }
 
 /// What the socket's permission bits say about Ghostship's account.
@@ -216,6 +237,27 @@ pub fn with_facts(reason: &str, facts: &SocketFacts, rest: &str) -> String {
     format!("{reason}{rest}")
 }
 
+/// `problem` with `running` among its facts. Only for a socket that is
+/// missing or refused, where a change to Ghostship's file is the cure.
+#[must_use]
+pub fn with_running(problem: &str, socket: &str, running: Running) -> String {
+    let Some(reason) = [NO_SOCKET, REFUSED]
+        .into_iter()
+        .find(|reason| problem.starts_with(reason))
+    else {
+        return problem.to_string();
+    };
+    let (found, rest) = split(&problem[reason.len()..]);
+    let mut facts = found.unwrap_or_else(|| SocketFacts {
+        socket: socket.to_string(),
+        account: None,
+        file: None,
+        running: None,
+    });
+    facts.running = Some(running);
+    with_facts(reason, &facts, rest)
+}
+
 /// What follows the reason, split into the facts (when it starts with
 /// them, whole), the facts' own text, and the rest.
 fn split_raw(after_reason: &str) -> Option<(SocketFacts, &str, &str)> {
@@ -319,6 +361,7 @@ mod tests {
                 group: id(998, Some("podman")),
                 mode,
             }),
+            running: None,
         }
     }
 
@@ -343,6 +386,37 @@ mod tests {
         // Cut short by a length limit: not facts, and not mistaken for any.
         let cut: String = said.chars().take(REFUSED.len() + 30).collect();
         assert_eq!(super::facts(&cut, REFUSED), None);
+    }
+
+    #[test]
+    fn which_ghostship_said_it_rides_with_the_facts() {
+        let running = Running {
+            started: 100,
+            found: 200,
+            changed: Some(300),
+            reload: Some(true),
+        };
+        let facts = facts_for_tests(0o660, &[1000]);
+        let said = with_facts(REFUSED, &facts, " (denied)");
+        let more = with_running(&said, "/other", running);
+        let back = super::facts(&more, REFUSED).unwrap();
+        assert_eq!(back.running, Some(running));
+        assert_eq!((back.socket, back.file), (facts.socket, facts.file));
+        assert_eq!(detail(&more, REFUSED), "denied");
+        // A missing socket has no facts of its own: only its path and this.
+        let missing = with_running(&format!("{NO_SOCKET} (x)"), "/run/s", running);
+        assert!(missing.chars().count() <= MAX_PROBLEM);
+        let (sentence, json) = separate(&missing);
+        assert_eq!(sentence, format!("{NO_SOCKET} (x)"));
+        let back = facts_from_json(&json.unwrap()).unwrap();
+        assert_eq!(
+            (back.socket.as_str(), back.running),
+            ("/run/s", Some(running))
+        );
+        // Anything else is left as it is, and an older Ghostship's still reads.
+        assert_eq!(with_running(TOO_SLOW, "/run/s", running), TOO_SLOW);
+        let older = facts_from_json(r#"{"socket":"/s"}"#).unwrap();
+        assert_eq!(older.running, None);
     }
 
     #[test]

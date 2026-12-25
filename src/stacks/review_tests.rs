@@ -261,3 +261,17 @@ fn a_folder_with_podmans_socket_counts_as_the_socket() {
         assert!(!is_socket(source), "{source}");
     }
 }
+
+#[test]
+fn a_project_known_by_its_containers_is_shown_and_never_changed() {
+    let asked = |name: &str| match name {
+        "machine" => Some("m1"),
+        "kind" | "role" => Some("compose"),
+        "folder" => Some("255"),
+        "name" => Some("shop"),
+        _ => None,
+    };
+    assert!(place_from_query(asked).is_none());
+    let shown = place_to_show(asked).map(|(_, place)| place.folder);
+    assert_eq!(shown, Some(CONTAINERS_ONLY));
+}

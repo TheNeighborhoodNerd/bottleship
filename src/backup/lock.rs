@@ -1,5 +1,5 @@
 //! The lock on a backup: every backup is locked with the admin's passphrase
-//! (2026-11-14), because it holds the key file and every
+//! (2026-11-14: always locked), because it holds the key file and every
 //! password hash.
 //!
 //! How it works, from the outside in:

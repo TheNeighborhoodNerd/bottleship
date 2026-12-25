@@ -2,9 +2,13 @@
 //! Bottleship (no open port), pairs with a one-time code, and reports this
 //! machine's readings over an encrypted, authenticated channel.
 
+use std::path::Path;
 use std::time::Duration;
 
+mod approve;
 mod away;
+mod bus;
+mod by_code;
 mod certs;
 mod checks;
 mod config;
@@ -17,15 +21,22 @@ mod drives;
 mod engine_answers;
 mod gpus;
 mod health;
+mod host_accounts;
+mod host_change;
+mod host_disks;
 mod host_live;
+mod host_network;
+mod host_trial;
 mod hostwatch;
 mod inventory;
+mod journal;
 mod link;
 mod lldp;
 mod names;
 mod neighbours;
 mod neighbours6;
 mod own_addresses;
+mod own_file;
 mod registries;
 mod registry;
 mod scans;
@@ -36,6 +47,7 @@ mod stack_change;
 mod stacks;
 mod stats;
 mod suricata;
+mod system;
 mod totp;
 mod units;
 mod update_check;
@@ -43,6 +55,7 @@ mod updates;
 mod vms;
 mod wake;
 mod watch;
+mod wifi;
 
 const HELP: &str = "Ghostship, the Bottleship agent.
 
@@ -60,13 +73,15 @@ const HELP: &str = "Ghostship, the Bottleship agent.
   ghostship unlock         let Bottleship change what is allowed, for 15 minutes
   ghostship lock           stop Bottleship changing what is allowed, now
   ghostship allow reset    go back to what GHOSTSHIP_ALLOW says (and lock)
+  ghostship passkey add <line>   let a passkey approve changes (the pk1: line
+                           Bottleship shows); passkey list, passkey forget
 
 Settings (environment): GHOSTSHIP_BOTTLESHIP (Bottleship's address),
 GHOSTSHIP_PAIR_CODE (the code from Bottleship: pairs on the first start, then
 ignored),
-GHOSTSHIP_ALLOW (default stats,temperatures,disks; also containers,
-start, stop, restart, kill, pause, healthcheck, rename, reconfigure, remove, processes, create, storage_create, events, images, logs, update, watch, devices,
-sweep, suricata, gpus, drives),
+GHOSTSHIP_ALLOW (what this machine lets Bottleship do: the words are listed
+below),
+GHOSTSHIP_PASSKEY (pk1: lines of passkeys that may approve changes),
 GHOSTSHIP_SUBNET (for sweep), GHOSTSHIP_SURICATA_EVE (for suricata: Suricata's
 eve.json in a read-only mount),
 GHOSTSHIP_NAME, GHOSTSHIP_DATA (/data), GHOSTSHIP_SOCKET
@@ -78,6 +93,44 @@ GHOSTSHIP_DRIVES_FILE (for drives: the SMART file the host's timer writes),
 GHOSTSHIP_STACKS (folders Ghostship writes quadlet stacks in, up to 4; needs
 stack_write and GHOSTSHIP_SYSTEMD), GHOSTSHIP_COMPOSE_STACKS (the one folder
 for compose stacks Ghostship owns, at the same path as on the host).";
+
+/// `words` with commas, in lines of at most 76 letters, each after two
+/// spaces.
+fn wrapped(words: &[&str]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let piece = if at + 1 == words.len() {
+            (*word).to_string()
+        } else {
+            format!("{word},")
+        };
+        match lines.last_mut() {
+            Some(line) if line.len() + 1 + piece.len() <= 76 => {
+                line.push(' ');
+                line.push_str(&piece);
+            }
+            _ => lines.push(format!("  {piece}")),
+        }
+    }
+    lines.join("\n")
+}
+
+/// The help, with every word `GHOSTSHIP_ALLOW` takes: read from the list
+/// Ghostship itself checks against, so none is left out.
+fn help() -> String {
+    let host_only = ghostship_proto::HOST_ONLY_WORDS;
+    let others: Vec<&str> = ghostship_proto::ALLOW_WORDS
+        .iter()
+        .copied()
+        .filter(|word| !host_only.contains(word))
+        .collect();
+    format!(
+        "{HELP}\n\nWhat GHOSTSHIP_ALLOW takes (default {}):\n{}\n\nOnly GHOSTSHIP_ALLOW on this machine can give these (Bottleship can never\nadd them):\n{}",
+        config::DEFAULT_ALLOW,
+        wrapped(&others),
+        wrapped(&host_only)
+    )
+}
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -91,6 +144,10 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    if let Err(why) = approve::from_env() {
+        eprintln!("{why}");
+        return std::process::ExitCode::FAILURE;
+    }
     let done = match args.first().map(String::as_str) {
         None | Some("run") => {
             run(settings).await;
@@ -130,13 +187,35 @@ async fn main() -> std::process::ExitCode {
         Some("allow") if args.get(1).map(String::as_str) == Some("reset") => {
             change_state(&settings, |paired, _| {
                 paired.allowed = None;
+                paired.code_on.clear();
+                paired.code_off.clear();
                 paired.unlocked_until = None;
                 "Back to what GHOSTSHIP_ALLOW says, and locked."
             })
         }
+        Some("passkey") => match (args.get(1).map(String::as_str), args.get(2)) {
+            (Some("add"), Some(line)) => approve::add(&settings.data, line).map(|()| {
+                println!("Added. That passkey may now approve changes to what this host allows.")
+            }),
+            (Some("list"), None) => {
+                for key in approve::keys(&settings.data) {
+                    println!("{key}");
+                }
+                Ok(())
+            }
+            (Some("forget"), None) => approve::forget(&settings.data).map(|()| {
+                println!("Forgot the added passkeys. Those in GHOSTSHIP_PASSKEY stay until it is changed.")
+            }),
+            _ => Err("ghostship passkey add <pk1: line>, list, or forget".to_string()),
+        },
         Some("status") => status(&settings),
         Some("healthcheck") => health::check(&settings).map(|said| println!("{said}")),
-        Some(_) => Err(HELP.to_string()),
+        // Asked for: not a failure.
+        Some("help" | "--help" | "-h") => {
+            println!("{}", help());
+            Ok(())
+        }
+        Some(_) => Err(help()),
     };
     match done {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -147,9 +226,28 @@ async fn main() -> std::process::ExitCode {
     }
 }
 
+/// Its file is an old one ([`ghostship_proto::FEATURE_OLD_FILE`]).
+const OLD_FILE: &str = "Ghostship's file is an old one: replace it. In Bottleship, this host's page in Host settings has the new file.";
+
 /// Runs for ever: waits to be paired, then stays connected, trying again
 /// after a growing wait (1 second up to a minute) when the connection drops.
 async fn run(settings: config::Settings) {
+    // Podman 4.9 gives a new data volume to Ghostship's user only at its
+    // second start. Without it nothing can be saved, so it stops, and its
+    // service starts it again. Not at once: systemd gives up on a service
+    // that ends 5 times in 10 seconds, and a folder put right later has to
+    // work too.
+    if let Err(why) = data_ready(&settings.state_file()) {
+        eprintln!("{why}");
+        let stopped = tokio::time::timeout(STOP_WAIT, told_to_stop())
+            .await
+            .is_ok();
+        std::process::exit(i32::from(!stopped));
+    }
+    own_file::started();
+    if stats::started_with_old_file(&settings.disks_dir) {
+        eprintln!("{OLD_FILE}");
+    }
     // Watches the machine the whole time; keeps what happens while
     // Bottleship can't be reached.
     tokio::spawn(away::watch(settings.clone()));
@@ -199,6 +297,12 @@ async fn run(settings: config::Settings) {
             continue;
         };
         said_unpaired = false;
+        let mut paired = paired;
+        if paired.forget_old_offs(&settings)
+            && let Err(error) = paired.save(&settings.state_file())
+        {
+            eprintln!("The state couldn't be saved: {error}");
+        }
         let ended = link::connect(&settings, &paired).await;
         away::set_session(None);
         consoles::close_all();
@@ -214,11 +318,49 @@ async fn run(settings: config::Settings) {
                 if lasted > 60 {
                     wait = 1;
                 }
+                // New network settings on trial: there is only a minute to
+                // press Keep.
+                if host_trial::now().0.is_some() {
+                    wait = wait.min(2);
+                }
                 eprintln!("Not connected to Bottleship ({why}). Trying again in {wait} s.");
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 wait = (wait * 2).min(60);
             }
         }
+    }
+}
+
+/// How long an unpaired Ghostship that can't write waits before it stops.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// Ends when this process is asked to stop. In a container it is process 1,
+/// which the kernel only stops by a signal it listens for.
+async fn told_to_stop() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut stop), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = stop.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+}
+
+/// Not paired and not allowed to write in its data folder: it can't pair.
+fn data_ready(state: &Path) -> Result<(), String> {
+    if config::Paired::load(state).is_some() {
+        return Ok(());
+    }
+    match config::Paired::can_save(state) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Err(format!(
+            "Ghostship can't write in {} yet, so it can't pair. It stops, for its service to start it again. If it doesn't come back, start it again. If this message keeps coming back, give that folder to the user Ghostship runs as.",
+            state.parent().unwrap_or(state).display()
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -356,11 +498,15 @@ fn status(settings: &config::Settings) -> Result<(), String> {
             allowed
         }
         None => {
+            data_ready(&settings.state_file())?;
             println!("Not paired.");
             println!("Allowed: {}", settings.allowed.join(", "));
             settings.allowed.clone()
         }
     };
+    if stats::started_with_old_file(&settings.disks_dir) {
+        println!("{OLD_FILE}");
+    }
     // With the container list allowed: whether this account can open the
     // engine's socket, and what it found when it can't (#549).
     if allowed.iter().any(|word| word == "containers") {
@@ -400,8 +546,53 @@ fn qr(text: &str) -> String {
 }
 
 #[cfg(test)]
+mod help_tests {
+    #[test]
+    fn the_help_lists_every_word_a_machine_can_allow() {
+        let help = super::help();
+        for word in ghostship_proto::ALLOW_WORDS {
+            let listed = help
+                .split(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'))
+                .any(|part| part == *word);
+            assert!(listed, "{word}");
+        }
+        let words = super::wrapped(ghostship_proto::ALLOW_WORDS);
+        assert!(
+            words.lines().all(|line| line.len() <= 78),
+            "a line is too long"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod pair_code_tests {
-    use super::code_from;
+    use super::{code_from, data_ready};
+
+    #[test]
+    fn a_data_folder_that_refuses_writing_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let state = folder.path().join("ghostship.json");
+        assert!(data_ready(&state).is_ok());
+        // Left behind by a process that was cut off: removed.
+        for left in [
+            "json.trial".to_string(),
+            format!("json.trial-{}", std::process::id()),
+        ] {
+            std::fs::write(state.with_extension(left), "").unwrap();
+        }
+        assert!(data_ready(&state).is_ok());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        let mode = |mode| {
+            std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o500);
+        // Root may write there anyway.
+        let refused = crate::config::Paired::can_save(&state).is_err();
+        assert_eq!(data_ready(&state).is_err(), refused);
+        mode(0o700);
+    }
 
     #[test]
     fn the_code_is_the_first_line_of_standard_input() {

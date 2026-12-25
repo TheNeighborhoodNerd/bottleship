@@ -18,6 +18,8 @@ use crate::auth::CloudflareSealer;
 use crate::db::Db;
 use crate::fetch::{self, AppAddress, Request};
 
+pub mod words;
+
 /// Cloudflare's API, the only place the token is sent.
 pub const API: &str = "https://api.cloudflare.com/client/v4";
 /// The comment on every record Bottleship makes.
@@ -56,7 +58,7 @@ pub fn co_admin_words(co_admin: &str, words: &str) -> String {
 /// The `cloudflared` service to add beside Caddy.
 pub fn cloudflared_snippet(token: &str) -> String {
     format!(
-        "services:\n  cloudflared:\n    image: cloudflare/cloudflared:2025.11.1\n    command: tunnel --no-autoupdate run\n    environment:\n      TUNNEL_TOKEN: \"{token}\"\n    restart: unless-stopped\n"
+        "services:\n  bottleship-cloudflared:\n    image: cloudflare/cloudflared:2025.11.1\n    command: tunnel --no-autoupdate run\n    environment:\n      TUNNEL_TOKEN: \"{token}\"\n    restart: unless-stopped\n"
     )
 }
 
@@ -123,6 +125,19 @@ impl CfError {
             Self::Busy => "The tunnel is still connected. Stop cloudflared, then try again.".to_string(),
         }
     }
+}
+
+/// Which part of a token didn't work ([`Api::try_token`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lacks {
+    /// Cloudflare doesn't know the token at all.
+    Token,
+    /// The domain isn't in what the token may reach.
+    Zone,
+    /// It may not read the domain's records.
+    Dns,
+    /// It may not reach tunnels in the domain's account.
+    Tunnel,
 }
 
 /// A Cloudflare id (zone, account, tunnel, record): checked before it goes
@@ -477,13 +492,50 @@ impl Api {
             .ok_or(CfError::Odd)
     }
 
+    /// Whether a `cloudflared` is connected to the tunnel now, as Cloudflare
+    /// sees it.
+    pub async fn tunnel_connected(&self, account: &str, tunnel: &str) -> Result<bool, CfError> {
+        if !id_ok(account) || !id_ok(tunnel) {
+            return Err(CfError::Odd);
+        }
+        let path = ["/accounts/", account, "/cfd_tunnel/", tunnel].concat();
+        let result = self.call("GET", &path, None).await?;
+        match result.get("status").and_then(Value::as_str) {
+            // Degraded: connected, with fewer connections than usual.
+            Some("healthy" | "degraded") => Ok(true),
+            Some("inactive" | "down") => Ok(false),
+            _ => Err(CfError::Odd),
+        }
+    }
+
+    /// Everything a tunnel for `domain` needs from the token, tried in turn,
+    /// so what is missing can be named (#632). Only reads: that the token may
+    /// also change things shows when the tunnel and its record are made.
+    pub async fn try_token(&self, domain: &str) -> Result<Zone, (Lacks, CfError)> {
+        self.verify().await.map_err(|error| (Lacks::Token, error))?;
+        let zone = self
+            .find_zone(domain)
+            .await
+            .map_err(|error| (Lacks::Zone, error))?;
+        self.records(&zone.id, domain)
+            .await
+            .map_err(|error| (Lacks::Dns, error))?;
+        self.find_tunnel(&zone.account, &tunnel_name(domain))
+            .await
+            .map_err(|error| (Lacks::Tunnel, error))?;
+        Ok(zone)
+    }
+
     /// Sets which names the tunnel serves: each to Caddy, by its own name.
+    /// `own_certificate`: Caddy makes its certificates itself, so the tunnel
+    /// takes them as they are (#632).
     pub async fn set_tunnel_names(
         &self,
         account: &str,
         tunnel: &str,
         names: &[String],
         caddy: &str,
+        own_certificate: bool,
     ) -> Result<(), CfError> {
         if !id_ok(account) || !id_ok(tunnel) {
             return Err(CfError::Odd);
@@ -491,11 +543,11 @@ impl Api {
         let mut ingress: Vec<Value> = names
             .iter()
             .map(|name| {
-                json!({
-                    "hostname": name,
-                    "service": caddy,
-                    "originRequest": { "originServerName": name },
-                })
+                let mut origin = json!({ "originServerName": name });
+                if own_certificate {
+                    origin["noTLSVerify"] = json!(true);
+                }
+                json!({ "hostname": name, "service": caddy, "originRequest": origin })
             })
             .collect();
         ingress.push(json!({ "service": NOT_FOUND_RULE }));
@@ -779,6 +831,31 @@ pub struct Stored {
     pub waiting: Vec<String>,
 }
 
+/// How a name's own line begins in [`Stored::failed`], and the tunnel's.
+const TUNNEL_NAMES: &str = "the tunnel's names";
+
+impl Stored {
+    /// Why Cloudflare didn't do what `name` needs, last time.
+    pub fn trouble_with(&self, name: &str) -> Option<String> {
+        let own = [name, ":"].concat();
+        self.problem.clone().or_else(|| {
+            self.failed
+                .iter()
+                .find(|line| line.starts_with(&own) || line.starts_with(TUNNEL_NAMES))
+                .cloned()
+        })
+    }
+}
+
+/// Whether Cloudflare holds the tunnel and the record that sends `name`
+/// into it.
+pub fn tunnel_made(db: &Connection, stored: &Stored, name: &str) -> rusqlite::Result<bool> {
+    Ok(stored.tunnel_id.is_some()
+        && ours(db)?
+            .iter()
+            .any(|record| record.name == name && record.kind == "CNAME"))
+}
+
 fn listed(text: &str) -> Vec<String> {
     text.split(',')
         .filter(|name| !name.is_empty())
@@ -892,6 +969,16 @@ pub fn set_zone(db: &Connection, zone: &Zone) -> rusqlite::Result<()> {
         "UPDATE cloudflare SET zone_id = ?1, zone_name = ?2, account_id = ?3, problem = NULL
           WHERE id = 1",
         (&zone.id, &zone.name, &zone.account),
+    )?;
+    Ok(())
+}
+
+/// The last sync's troubles, forgotten before it is tried again, so what the
+/// page shows next is what the new try found.
+pub fn forget_troubles(db: &Connection) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE cloudflare SET problem = NULL, failed = '', left_alone = '' WHERE id = 1",
+        [],
     )?;
     Ok(())
 }
@@ -1439,13 +1526,23 @@ pub(crate) async fn sync(
         } else {
             Vec::new()
         };
+        let own_certificate = db
+            .read(crate::caddy::own_certificate)
+            .await
+            .map_err(|_| CfError::Odd)?;
         if let Err(error) = api
-            .set_tunnel_names(&zone.account, id, &served, &stored.caddy_address)
+            .set_tunnel_names(
+                &zone.account,
+                id,
+                &served,
+                &stored.caddy_address,
+                own_certificate,
+            )
             .await
         {
             report
                 .failed
-                .push(("the tunnel's names".to_string(), error.words()));
+                .push((TUNNEL_NAMES.to_string(), error.words()));
         }
     }
     // Home's address changed: worth knowing (a VPN or a shared address

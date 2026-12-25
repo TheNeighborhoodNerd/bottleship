@@ -54,12 +54,22 @@ impl Unit {
         }
     }
 
+    /// The unit for these values: numbers that are all whole are said
+    /// without the "." and its zeros.
+    pub fn for_values(self, mut values: impl Iterator<Item = f64>) -> Self {
+        if self == Self::Number && values.all(|value| value.fract() == 0.0) {
+            Self::Count
+        } else {
+            self
+        }
+    }
+
     /// A value in words.
     pub fn say(self, value: f64) -> String {
         match self {
             Unit::Percent => format!("{value:.0} %"),
             Unit::Celsius => format!("{value:.0} °C"),
-            Unit::Number => format!("{value:.2}"),
+            Unit::Number => plain(value),
             Unit::Millis => format!("{value:.0} ms"),
             Unit::Rpm => format!("{value:.0} rpm"),
             Unit::Watts => format!("{value:.0} W"),
@@ -68,6 +78,26 @@ impl Unit {
             Unit::Bytes => words::bytes(value),
         }
     }
+}
+
+/// A number with two decimals; a small one (a rate) with as many as show
+/// two of its digits, up to six. The hover script says it the same way.
+fn plain(value: f64) -> String {
+    let size = value.abs();
+    if size >= 0.1 || size < 0.000_001 {
+        return format!("{value:.2}");
+    }
+    let mut decimals = 2;
+    let mut least = 0.1;
+    while size < least && decimals < 6 {
+        decimals += 1;
+        least /= 10.0;
+    }
+    let said = format!("{value:.decimals$}");
+    // "0.050" is "0.05", but never shorter than two decimals.
+    let shorter = said.trim_end_matches('0');
+    let whole = said.find('.').unwrap_or(0) + 3;
+    said[..shorter.len().max(whole)].to_string()
 }
 
 /// One line.
@@ -115,9 +145,11 @@ impl Chart<'_> {
                 .flat_map(|s| s.points.iter().map(|(_, v)| *v))
         };
         let highest = values().fold(0.0_f64, f64::max);
+        // Zero, unless something goes below it.
+        let bottom = values().fold(0.0_f64, f64::min);
         match self.top {
             Top::Fixed(top) => (0.0, top.max(f64::MIN_POSITIVE)),
-            Top::AtLeast(least) => (0.0, highest.max(least).max(f64::MIN_POSITIVE)),
+            Top::AtLeast(least) => (bottom, highest.max(least).max(f64::MIN_POSITIVE)),
             Top::Fitted => {
                 let lowest = values().fold(f64::MAX, f64::min);
                 if lowest > highest {
@@ -125,7 +157,11 @@ impl Chart<'_> {
                 }
                 // Whole degrees: a tenth of the spread, at least 2 either side.
                 let pad = ((highest - lowest) / 10.0).max(2.0);
-                ((lowest - pad).floor().max(0.0), (highest + pad).ceil())
+                let low = (lowest - pad).floor();
+                (
+                    if lowest < 0.0 { low } else { low.max(0.0) },
+                    (highest + pad).ceil(),
+                )
             }
         }
     }
@@ -201,16 +237,27 @@ fn line_of(run: &[(f64, f64)]) -> String {
         .join(" ")
 }
 
-fn area_of(run: &[(f64, f64)]) -> String {
+/// Filled down (or up) to `base`, where zero is.
+fn area_of(run: &[(f64, f64)], base: f64) -> String {
     let (Some(first), Some(last)) = (run.first(), run.last()) else {
         return String::new();
     };
     format!(
-        "M{},{HEIGHT} L{} L{},{HEIGHT} Z",
+        "M{},{base} L{} L{},{base} Z",
         first.0,
         line_of(run).replace(' ', " L"),
         last.0
     )
+}
+
+/// Rounded as finely as [`plain`] may say it.
+fn to_send(value: f64) -> f64 {
+    let fine = if value.abs() < 0.1 {
+        1_000_000.0
+    } else {
+        100.0
+    };
+    (value * fine).round() / fine
 }
 
 /// The values for the hover script: `[[label, [[t, v], …]], …]`.
@@ -223,7 +270,7 @@ fn hover_data(chart: &Chart<'_>) -> String {
                 s.label,
                 s.points
                     .iter()
-                    .map(|(at, v)| serde_json::json!([at, (v * 100.0).round() / 100.0]))
+                    .map(|(at, v)| serde_json::json!([at, to_send(*v)]))
                     .collect::<Vec<_>>()
             ])
         })
@@ -231,15 +278,33 @@ fn hover_data(chart: &Chart<'_>) -> String {
     serde_json::Value::Array(series).to_string()
 }
 
+/// A line's colour. After the six, the same ones again but dashed, so that
+/// no two of twelve look the same.
+fn line_class(at: usize) -> String {
+    let dash = if at / 6 % 2 == 1 { " chart-dash" } else { "" };
+    format!("chart-s{}{dash}", at % 6 + 1)
+}
+
+/// The little mark in a line's colour beside its name.
+pub fn key(at: usize) -> Markup {
+    html! { span class={ "chart-key " (line_class(at)) } aria-hidden="true" {} }
+}
+
+/// [`key`] outside a card, such as in a table: a theme sets the lines'
+/// colours on the card, so this stands in one that has no box of its own.
+pub fn key_apart(at: usize) -> Markup {
+    html! { span.chart-card.chart-apart { (key(at)) } }
+}
+
 /// The card.
 pub fn card(chart: &Chart<'_>) -> Markup {
     frame(chart, chart.range(), chart.series.len() > 1, |range| {
         html! {
             @for (at, series) in chart.series.iter().enumerate() {
-                                @let class = format!("chart-s{}", at % 6 + 1);
+                                @let class = line_class(at);
                                 @for run in chart.paths(&series.points, range) {
                                     @if at == 0 && run.len() > 1 {
-                                        path class={ "chart-area " (class) } d=(area_of(&run)) {}
+                                        path class={ "chart-area " (class) } d=(area_of(&run, chart.y(0.0, range))) {}
                                     }
                                     @if run.len() > 1 {
                                         polyline class={ "chart-line " (class) } points=(line_of(&run)) {}
@@ -268,7 +333,7 @@ fn frame(
             @if has_points {
                 div.chart-plot {
                     span.chart-y.chart-y-top aria-hidden="true" { (chart.unit.say(range.1)) }
-                    span.chart-y.chart-y-zero aria-hidden="true" { (if range.0 > 0.0 { chart.unit.say(range.0) } else { "0".to_string() }) }
+                    span.chart-y.chart-y-zero aria-hidden="true" { (if range.0 != 0.0 { chart.unit.say(range.0) } else { "0".to_string() }) }
                     svg.chart-svg viewBox={ "0 0 " (WIDTH) " " (HEIGHT) } preserveAspectRatio="none" role="img" aria-label=(chart.summary()) {
                         @for step in 1..4 {
                             @let y = HEIGHT * f64::from(step) / 4.0;
@@ -285,7 +350,7 @@ fn frame(
                 @if keyed {
                     ul.chart-legend {
                         @for (at, series) in chart.series.iter().enumerate() {
-                            li { span class={ "chart-key chart-s" (at % 6 + 1) } aria-hidden="true" {} (series.label) }
+                            li { (key(at)) (series.label) }
                         }
                     }
                 }
@@ -332,7 +397,7 @@ pub fn stacked(chart: &Chart<'_>) -> Markup {
                 @let class = format!("chart-s{}", at % 6 + 1);
                 @for run in drawn.paths(&series.points, range) {
                     @if run.len() > 1 {
-                        path class={ "chart-band " (class) } d=(area_of(&run)) {}
+                        path class={ "chart-band " (class) } d=(area_of(&run, drawn.y(0.0, range))) {}
                         polyline class={ "chart-line " (class) } points=(line_of(&run)) {}
                     }
                 }

@@ -138,11 +138,34 @@ pub fn check_new(
     Ok(NewChoice::Fine { private })
 }
 
+/// The same for the graphs saved on the Graphs page: a newly chosen one
+/// needs two-factor, as its connection does, and is kept to admins.
+pub fn check_new_graphs(
+    definition: &Definition,
+    options: &Map<String, Value>,
+    before: &Map<String, Value>,
+    two_step: bool,
+) -> NewChoice {
+    if definition.kind != "graph" || !crate::dashboards::query_graphs::newly_chosen(options, before)
+    {
+        return NewChoice::Fine { private: false };
+    }
+    if two_step {
+        return NewChoice::Fine { private: true };
+    }
+    NewChoice::Refused(OptionRefused::NeedsTwoStep {
+        label: definition.options.first().map_or("", |spec| spec.label),
+    })
+}
+
 /// Items that show more than their apps' own tiles do, so they start with
 /// admins only: what is downloaded by name, and who plays what (Decided by
 /// Claude, 2026-11-25: an admin can open them up, a leak can't be undone).
 pub fn shows_private(kind: &str) -> bool {
-    matches!(kind, "downloads" | "mediaserver" | "visitormap" | "graph")
+    matches!(
+        kind,
+        "cameras" | "downloads" | "mediaserver" | "visitormap" | "graph"
+    )
 }
 
 /// Items of Bottleship's own data (no connection) that start admins-only.
@@ -181,8 +204,9 @@ pub fn choices(db: &Connection, kind: &str) -> rusqlite::Result<Vec<(i64, String
 /// How many board items show this connection.
 pub fn uses(db: &Connection, connection: i64) -> rusqlite::Result<i64> {
     db.query_row(
-        "SELECT COUNT(*) FROM tiles t, json_each(t.options, '$.connections') one
-          WHERE json_type(t.options, '$.connections') = 'array' AND one.value = ?1",
+        "SELECT (SELECT COUNT(*) FROM tiles t, json_each(t.options, '$.connections') one
+                  WHERE json_type(t.options, '$.connections') = 'array' AND one.value = ?1)
+              + (SELECT COUNT(*) FROM query_graphs WHERE connection_id = ?1)",
         [connection],
         |row| row.get(0),
     )

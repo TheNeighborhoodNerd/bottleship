@@ -28,7 +28,9 @@ takes the whole screen with a link back.
 - The heartbeat is real: every beat is one saved result. A sharp beat answered, a lower one
   answered slowly, a tiny bump missed and is tried again, and a flat line is down. In the list
   the last 48 results play again and again, with a break in the line where they start over; a
-  check that is down stands still. With less motion asked for, nothing moves.
+  check that is down stands still. With less motion asked for, nothing moves. With more than 20
+  checks the list stands still too, so a slow device isn't busy drawing it; a check you open
+  moves.
 - Under the line on a check's own page are the same results as bars: solid answered, stripes
   rising missed, stripes falling down. Hover one, or Tab to them and use the arrow keys, to
   read the time and the answer. Time up, downtime and missed checks are for the last 24 hours;
@@ -86,6 +88,8 @@ Times are in the site's time zone, and a weekly time keeps its clock time when t
 While one is on, its checks are not asked, send no alerts and are not counted against uptime.
 The Monitor page and the public status page say **Maintenance** for them. When it ends the checks
 are asked again at the next round, and one that is down then is told as usual.
+
+To keep checking but have nothing sent at night, use [quiet hours](ALERTS.md#quiet-hours).
 
 ## An app's own health page
 
@@ -163,9 +167,9 @@ port or Caddy's admin port on this machine. Removing a check removes its history
 If your checks are in Uptime Kuma, Bottleship can bring them over: **Settings → Import**, or the
 link on **Settings → Status checks** while there are no checks yet.
 
-- **Kuma runs on a host with Ghostship**: press **Import** under **From your server**. Nothing to
+- **Kuma runs on a host with Ghostship**: press **Import** under **Found on your hosts**. Nothing to
   stop or copy; the host has to allow `app_files` once
-  ([Moving from another app](IMPORT.md#from-your-server)). Otherwise, with a file:
+  ([Moving from another app](IMPORT.md#found-on-your-hosts)). Otherwise, with a file:
 - **Uptime Kuma 2**: stop Kuma fully (`docker stop uptime-kuma`), then upload `kuma.db` from its
   data folder. Copying it while Kuma runs can leave the checks behind in a `kuma.db-wal` file
   beside it; Bottleship says so if it finds no checks. Kuma on MariaDB (its `db-config.json` says

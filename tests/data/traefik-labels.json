@@ -1,0 +1,136 @@
+{
+  "routers": {
+    "api@internal": {
+      "entryPoints": [
+        "traefik"
+      ],
+      "service": "api@internal",
+      "rule": "PathPrefix(`/api`)",
+      "ruleSyntax": "v3",
+      "priority": 9223372036854775806,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "traefik"
+      ]
+    },
+    "dashboard@internal": {
+      "entryPoints": [
+        "traefik"
+      ],
+      "middlewares": [
+        "dashboard_redirect@internal",
+        "dashboard_stripprefix@internal"
+      ],
+      "service": "dashboard@internal",
+      "rule": "PathPrefix(`/`)",
+      "ruleSyntax": "v3",
+      "priority": 9223372036854775805,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "traefik"
+      ]
+    },
+    "films@docker": {
+      "entryPoints": [
+        "web"
+      ],
+      "middlewares": [
+        "org@docker"
+      ],
+      "service": "films",
+      "rule": "Host(`films.example.org`)",
+      "priority": 25,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    }
+  },
+  "middlewares": {
+    "dashboard_redirect@internal": {
+      "redirectRegex": {
+        "regex": "^(http:\\/\\/(\\[[\\w:.]+\\]|[\\w\\._-]+)(:\\d+)?)\\/$",
+        "replacement": "${1}/dashboard/",
+        "permanent": true
+      },
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "dashboard_stripprefix@internal": {
+      "stripPrefix": {
+        "prefixes": [
+          "/dashboard/",
+          "/dashboard"
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "org@docker": {
+      "forwardAuth": {
+        "address": "http://organizr/api/v2/auth/1",
+        "maxBodySize": -1
+      },
+      "status": "enabled",
+      "usedBy": [
+        "films@docker"
+      ]
+    }
+  },
+  "services": {
+    "api@internal": {
+      "status": "enabled",
+      "usedBy": [
+        "api@internal"
+      ]
+    },
+    "dashboard@internal": {
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "films@docker": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "url": "http://172.29.0.3:8096"
+          }
+        ],
+        "passHostHeader": true,
+        "responseForwarding": {
+          "flushInterval": "100ms"
+        }
+      },
+      "status": "enabled",
+      "usedBy": [
+        "films@docker"
+      ],
+      "serverStatus": {
+        "http://172.29.0.3:8096": "UP"
+      }
+    },
+    "noop@internal": {
+      "status": "enabled"
+    }
+  }
+}

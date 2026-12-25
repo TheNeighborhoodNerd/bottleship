@@ -6,6 +6,8 @@
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::auth::{LoginOutcome, PasskeyAdded, PasskeyStarted, Proof, UserSession};
 use crate::web::pages::common::{answer, next_page, start_session, with_cookie};
@@ -41,6 +43,26 @@ fn from_another_site(posted: &Posted) -> Option<Response> {
         .as_deref()
         .is_some_and(|site| site != "same-origin")
         .then(|| StatusCode::FORBIDDEN.into_response())
+}
+
+/// What the browser is asked to sign to change a host's allow list (#610).
+/// The host checks the answer, so nothing is kept here.
+pub(crate) fn approve_options(domain: &str, challenge: &[u8], ids: &[&str]) -> Response {
+    let allow: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| serde_json::json!({ "type": "public-key", "id": id }))
+        .collect();
+    json(&serde_json::json!({ "options": { "publicKey": {
+        "challenge": URL_SAFE_NO_PAD.encode(challenge),
+        "rpId": domain,
+        "allowCredentials": allow,
+        "userVerification": "required",
+        "timeout": 300_000,
+    } } }))
+}
+
+pub(crate) fn plain_error(words: &str) -> Response {
+    json(&serde_json::json!({ "error": words }))
 }
 
 /// A started ceremony as the script wants it.

@@ -179,6 +179,7 @@ fn a_chart_draws_its_lines_and_says_them_in_words() {
         html.contains("chart-area chart-s1"),
         "first line is filled: {html}"
     );
+    assert!(html.contains("M0,160 L"), "down to zero: {html}");
     assert_eq!(html.matches("chart-line ").count(), 2, "{html}");
     assert!(html.contains("chart-legend"), "two lines, a legend: {html}");
     assert!(html.contains("aria-label=\"Network. In: average"), "{html}");

@@ -66,6 +66,9 @@ pub fn plain_look_cookie(on: bool, exposure: crate::auth::Exposure) -> String {
     format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}")
 }
 
+/// Kept by one person's browser for an hour.
+pub const AN_HOUR: &str = "private, max-age=3600";
+
 /// The biggest custom stylesheet Bottleship takes: 256 KB.
 pub const MAX_CUSTOM_CSS_BYTES: usize = 256 * 1024;
 
@@ -87,6 +90,9 @@ pub(crate) async fn resolve_theme(context: &Context, key: &str) -> (Manifest, bo
             found.map_or_else(|| builtin::standard().clone(), |found| found.manifest),
             false,
         );
+    }
+    if let Ok(Some(found)) = auth.downloaded_theme(key).await {
+        return (found.manifest, false);
     }
     let package = match (auth.package_manifest(key).await, auth.packages().await) {
         (Ok(Some(json)), Ok(all)) => Manifest::parse(json.as_bytes()).ok().map(|manifest| {
@@ -114,6 +120,9 @@ pub async fn has_dark(state: &crate::web::AppState, key: &str) -> bool {
             Ok(Some(found)) => found.manifest.dark.is_some(),
             _ => builtin::standard().dark.is_some(),
         };
+    }
+    if let Ok(Some(dark)) = state.auth.downloaded_has_dark(key).await {
+        return dark;
     }
     match state.auth.package_manifest(key).await {
         // A package that can't be read is served as Default (see
@@ -147,9 +156,26 @@ async fn look_with(context: &Context, row: &Look, build: fn(&Spec<'_>) -> String
         dimming: made.dimming,
         version: made.version,
     });
-    let (manifest, has_own_font) = match made {
-        Some(made) => (made.manifest, false),
-        None => resolve_theme(context, &row.theme).await,
+    // A package's drawn pictures are dimmed the same way.
+    let [light, dark] = row.package_shades;
+    let packaged = light.or(dark).is_some();
+    let pictures = pictures.or(packaged.then_some(Pictures {
+        light,
+        dark: dark.or(light),
+        behind_pages: false,
+        dimming: 0,
+        version: row.version,
+    }));
+    let downloaded = if made.is_none() && builtin::get(&row.theme).is_none() {
+        let found = context.state.auth.downloaded_theme(&row.theme).await;
+        found.ok().flatten()
+    } else {
+        None
+    };
+    let (manifest, has_own_font) = match (made, &downloaded) {
+        (Some(made), _) => (made.manifest, false),
+        (None, Some(found)) => (found.manifest.clone(), false),
+        (None, None) => resolve_theme(context, &row.theme).await,
     };
     build(&Spec {
         manifest: &manifest,
@@ -158,11 +184,12 @@ async fn look_with(context: &Context, row: &Look, build: fn(&Spec<'_>) -> String
         corners: row.corners.as_deref().and_then(Corners::from_key),
         motion: row.motion.as_deref().and_then(Motion::from_key),
         has_own_font,
-        background: row.has_background.then_some(row.version),
+        background: (row.has_background && !packaged).then_some(row.version),
         version: row.version,
         one_colour_icons: row.icons.as_deref() == Some(ICONS_ONE),
         board: row.board.as_deref().and_then(Board::parse),
         template: pictures,
+        downloaded: downloaded.as_ref(),
     })
 }
 
@@ -221,6 +248,7 @@ pub async fn page_theme_css(context: &Context) -> String {
                 one_colour_icons: false,
                 board: None,
                 template: None,
+                downloaded: None,
             })
         }
     }
@@ -360,7 +388,16 @@ pub async fn preview(
 
 /// A built-in WebP picture, checked again on each visit by its tag.
 fn webp(bytes: &'static [u8], headers: &axum::http::HeaderMap) -> Response {
-    let tag = picture_tag(bytes);
+    tagged("image/webp", bytes, headers)
+}
+
+/// A file checked again on each visit by its tag (see [`picture_tag`]).
+fn tagged(
+    content_type: &str,
+    bytes: impl AsRef<[u8]> + Into<axum::body::Body>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let tag = picture_tag(bytes.as_ref());
     if already_held(headers, &tag) {
         return (
             axum::http::StatusCode::NOT_MODIFIED,
@@ -373,7 +410,7 @@ fn webp(bytes: &'static [u8], headers: &axum::http::HeaderMap) -> Response {
     }
     (
         [
-            (CONTENT_TYPE, "image/webp".to_string()),
+            (CONTENT_TYPE, content_type.to_string()),
             (CACHE_CONTROL, "no-cache".to_string()),
             (axum::http::header::ETAG, tag),
             (
@@ -381,7 +418,7 @@ fn webp(bytes: &'static [u8], headers: &axum::http::HeaderMap) -> Response {
                 "nosniff".to_string(),
             ),
         ],
-        bytes,
+        bytes.into(),
     )
         .into_response()
 }
@@ -396,43 +433,84 @@ pub async fn scene_art(
     axum::extract::Path(file): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let kind = crate::theme::scene::art_type(&file);
-    match crate::theme::scene::art(&file).zip(kind) {
-        Some((bytes, kind)) => {
-            let tag = picture_tag(bytes);
-            if already_held(&headers, &tag) {
-                return (
-                    axum::http::StatusCode::NOT_MODIFIED,
-                    [
-                        (axum::http::header::ETAG, tag),
-                        (CACHE_CONTROL, "no-cache".to_string()),
-                    ],
-                )
-                    .into_response();
-            }
-            let mut response = (
-                [
-                    (CONTENT_TYPE, kind.to_string()),
-                    (CACHE_CONTROL, "no-cache".to_string()),
-                    (axum::http::header::ETAG, tag),
-                    (
-                        axum::http::header::X_CONTENT_TYPE_OPTIONS,
-                        "nosniff".to_string(),
-                    ),
-                    (
-                        axum::http::header::CONTENT_SECURITY_POLICY,
-                        "default-src 'none'; style-src 'unsafe-inline'; sandbox".to_string(),
-                    ),
-                ],
-                bytes,
-            )
-                .into_response();
-            // Kept: the usual page policy would drop its sandbox (#142).
-            response.extensions_mut().insert(crate::web::OwnPolicy);
-            response
-        }
+    match crate::theme::scene::art(&file) {
+        Some(bytes) => scene_picture(&file, bytes, &headers),
         None => axum::http::StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// `GET /static/art/<file>`: a picture of this site's live theme, when that
+/// is a downloaded one (0.0.6). Its CSS names them `url(art/<file>)`.
+pub async fn live_art(
+    axum::extract::Path(file): axum::extract::Path<String>,
+    context: Context,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    match context.state.auth.live_art(&file).await {
+        Ok(Some(bytes)) => scene_picture(&file, bytes, &headers),
+        Ok(None) => axum::http::StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            crate::web::log_problem(&error);
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// `GET /static/themes/<key>/font/<file>` and `/preview/<file>`: a font or a
+/// screenshot of a downloaded theme. Checked by their first bytes before
+/// they were kept.
+pub async fn downloaded_file(
+    axum::extract::Path((key, kind, file)): axum::extract::Path<(String, String, String)>,
+    context: Context,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    use crate::theme::downloaded::FileKind;
+    let (kind, content_type) = match kind.as_str() {
+        "font" => (FileKind::Font, "font/woff2"),
+        "preview" => (FileKind::Preview, "image/webp"),
+        _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
+    };
+    match context.state.auth.downloaded_file(&key, kind, &file).await {
+        Ok(Some(bytes)) => {
+            let mut response = tagged(content_type, bytes, &headers);
+            if kind == FileKind::Font {
+                // As for the bundled fonts: a page's own HTML asks from no origin.
+                response.headers_mut().insert(
+                    axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                    axum::http::HeaderValue::from_static("*"),
+                );
+            }
+            response
+        }
+        Ok(None) => axum::http::StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            crate::web::log_problem(&error);
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// A scene's picture, with a policy that lets it run nothing.
+fn scene_picture(
+    file: &str,
+    bytes: impl AsRef<[u8]> + Into<axum::body::Body>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let Some(kind) = crate::theme::scene::art_type(file) else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = tagged(kind, bytes, headers);
+    if response.status() == axum::http::StatusCode::OK {
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        );
+        // Kept: the usual page policy would drop its sandbox (#142).
+        response.extensions_mut().insert(crate::web::OwnPolicy);
+    }
+    response
 }
 
 pub(crate) fn css_response(css: String) -> Response {
@@ -450,12 +528,16 @@ pub(crate) fn css_response(css: String) -> Response {
 /// screen and public pages. Stored pictures were
 /// checked by their first bytes when uploaded (PNG, JPEG or WebP; never
 /// SVG), and are sent with that type and `nosniff`. With `?side=light` or
-/// `dark`: the live theme template's own picture for that side (0.0.5).
+/// `dark`: the live theme template's own picture for that side (0.0.5), or
+/// its theme package's (0.0.6).
 pub async fn background(context: Context) -> Response {
     let auth = &context.state.auth;
     let asked = match context.query.get("side") {
         Some(side) => match Side::from_key(side) {
-            Some(side) => auth.live_template_picture(side).await,
+            Some(side) => match auth.live_template_picture(side).await {
+                Ok(None) => auth.package_picture(side).await,
+                found => found,
+            },
             None => Ok(None),
         },
         None => auth.background().await,
@@ -520,5 +602,13 @@ mod tests {
                 rest = &rest[end..];
             }
         }
+    }
+
+    #[test]
+    fn a_two_sided_stylesheet_follows_the_device_and_default_has_both_sides() {
+        // #478: Default is dark or light grey, by the device or the switch.
+        let standard = palette_css(builtin::standard());
+        assert!(standard.contains("color-scheme: light dark"));
+        assert!(standard.contains("@media (prefers-color-scheme: dark)"));
     }
 }

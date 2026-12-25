@@ -177,4 +177,32 @@ mod tests {
         let failures = check(&builtin::high_contrast().light, WORDS_AAA);
         assert!(failures.is_empty(), "{failures:?}");
     }
+
+    #[test]
+    fn a_faint_pair_is_named_with_its_numbers() {
+        let mut palette = builtin::standard().light.clone();
+        palette.link = "#9a9a9a".to_string();
+        let failures = check(&palette, WORDS_AA);
+        assert!(failures.iter().any(|failure| failure.part == Part::Link
+            && failure.ground == Ground::Background
+            && failure.tenths().0 < 45));
+        assert_eq!(
+            Failure {
+                part: Part::Link,
+                ground: Ground::Surface,
+                ratio: 3.149,
+                needed: 4.5
+            }
+            .tenths(),
+            (31, 45)
+        );
+    }
+
+    #[test]
+    fn dark_palettes_are_told_apart_and_buttons_get_readable_words() {
+        assert!(is_dark(builtin::standard().dark.as_ref().unwrap()));
+        assert!(!is_dark(&builtin::standard().light));
+        assert_eq!(words_on("#ffff00"), "#000000");
+        assert_eq!(words_on("#1a1a8c"), "#ffffff");
+    }
 }

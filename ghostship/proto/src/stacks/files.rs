@@ -328,6 +328,58 @@ pub fn images(kind: &str, text: &str) -> Vec<String> {
     quadlet_values(text, section_of(kind), "Image")
 }
 
+/// Every image name a stack file can make a container from, for the names
+/// Ghostship keeps on their images (2026-12-24): [`images`], a quadlet
+/// build's `ImageTag=`, and each `image:` of a pod's YAML. Never a name
+/// that points at another quadlet file (`web.image`, `web.build`) or holds
+/// a variable (`${TAG}`, `%i`): those can't be compared with an image's
+/// name.
+pub fn held_image_names(kind: &str, text: &str) -> Vec<String> {
+    let mut names = match kind {
+        "env" => Vec::new(),
+        "yaml" => {
+            let mut names = Vec::new();
+            for document in YamlLoader::load_from_str(text).unwrap_or_default() {
+                yaml_images(&document, &mut names, 0);
+            }
+            names
+        }
+        "build" => quadlet_values(text, "Build", "ImageTag"),
+        _ => images(kind, text),
+    };
+    names.retain(|name| {
+        !name.trim().is_empty()
+            && !name.ends_with(".image")
+            && !name.ends_with(".build")
+            && !name.contains(['$', '%'])
+    });
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn yaml_images(value: &Yaml, names: &mut Vec<String>, depth: usize) {
+    if depth > 32 {
+        return;
+    }
+    match value {
+        Yaml::Hash(hash) => {
+            for (key, inner) in hash {
+                match (key.as_str(), inner.as_str()) {
+                    (Some("image"), Some(name)) => names.push(name.to_string()),
+                    _ => yaml_images(inner, names, depth + 1),
+                }
+            }
+        }
+        Yaml::Array(list) => {
+            for inner in list {
+                yaml_images(inner, names, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Whether a file asks to be left alone: a quadlet `Label=` or compose
 /// label `ghostship.protected` with any value but `false`, as for running
 /// containers.

@@ -173,14 +173,22 @@ const RESOLV_CONF: &str = "/etc/resolv.conf";
 
 /// Runs for as long as Ghostship does, apart from its connection to
 /// Bottleship (review, 2026-11-19: a sweep per reconnection would let a
-/// Bottleship that drops the link set the pace). Only the host's own
-/// settings (`sweep` in GHOSTSHIP_ALLOW and GHOSTSHIP_SUBNET) start it, at
+/// Bottleship that drops the link set the pace). Only `sweep`, which the
+/// host or its own code allows, and the host's GHOSTSHIP_SUBNET start it, at
 /// the host's pace (`GHOSTSHIP_SWEEP_EVERY`, an hour unless set, at least 15
 /// minutes), one sweep at a time, and only while paired.
 pub async fn keep_sweeping(settings: crate::config::Settings) {
-    if settings.subnets.is_empty() || !settings.allows("sweep") {
+    if settings.subnets.is_empty() {
         return;
     }
+    loop {
+        settings.wait_for("sweep").await;
+        sweep_while_allowed(&settings).await;
+    }
+}
+
+/// The hourly sweeps, until they are turned off.
+async fn sweep_while_allowed(settings: &crate::config::Settings) {
     let period = Duration::from_secs(settings.sweep_every);
     let mut every = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(60),
@@ -194,49 +202,49 @@ pub async fn keep_sweeping(settings: crate::config::Settings) {
             _ = every.tick() => {}
             () = crate::scans::NOW.notified() => {}
         }
-        if crate::config::Paired::load(&settings.state_file()).is_some() {
-            let total: usize = settings
-                .subnets
-                .iter()
-                .map(|(network, prefix)| hosts(*network, *prefix).len())
-                .sum();
-            let full =
-                crate::scans::begin(&settings.subnets, u32::try_from(total).unwrap_or(u32::MAX));
-            let mut done: u32 = 0;
-            let mut failed = false;
-            for (network, prefix) in &settings.subnets {
-                match sweep(*network, *prefix, done).await {
-                    Some(sent) => done = done.saturating_add(sent),
-                    None => {
-                        crate::scans::warn(ghostship_proto::scan::ScanWarning::NoSocket);
-                        failed = true;
-                    }
+        if !settings.allows_now("sweep") {
+            return;
+        }
+        let total: usize = settings
+            .subnets
+            .iter()
+            .map(|(network, prefix)| hosts(*network, *prefix).len())
+            .sum();
+        let full = crate::scans::begin(&settings.subnets, u32::try_from(total).unwrap_or(u32::MAX));
+        let mut done: u32 = 0;
+        let mut failed = false;
+        for (network, prefix) in &settings.subnets {
+            match sweep(*network, *prefix, done).await {
+                Some(sent) => done = done.saturating_add(sent),
+                None => {
+                    crate::scans::warn(ghostship_proto::scan::ScanWarning::NoSocket);
+                    failed = true;
                 }
             }
-            crate::scans::naming();
-            // Step 52: names for what the sweep found, once the kernel has
-            // had a moment to finish its lookups.
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            let found = read(&settings.proc_dir);
-            let resolv_conf = std::fs::read_to_string(RESOLV_CONF).unwrap_or_default();
-            crate::names::find(&found, &settings.subnets, &resolv_conf).await;
-            // A full run (asked from Bottleship): the service check now, if
-            // the host still allows it, instead of waiting for its day.
-            if full && crate::services::allowed_now(&settings) {
-                crate::services::check(&settings, &found).await;
-            }
-            let on_subnets = found
-                .iter()
-                .filter_map(|neighbour| neighbour.ip.parse::<Ipv4Addr>().ok())
-                .filter(|ip| {
-                    settings
-                        .subnets
-                        .iter()
-                        .any(|(network, prefix)| crate::names::in_subnet(*ip, *network, *prefix))
-                })
-                .count();
-            crate::scans::finish(u32::try_from(on_subnets).unwrap_or(u32::MAX), failed);
         }
+        crate::scans::naming();
+        // Step 52: names for what the sweep found, once the kernel has
+        // had a moment to finish its lookups.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let found = read(&settings.proc_dir);
+        let resolv_conf = std::fs::read_to_string(RESOLV_CONF).unwrap_or_default();
+        crate::names::find(&found, &settings.subnets, &resolv_conf).await;
+        // A full run (asked from Bottleship): the service check now, if
+        // the host still allows it, instead of waiting for its day.
+        if full && crate::services::allowed_now(settings) {
+            crate::services::check(settings, &found).await;
+        }
+        let on_subnets = found
+            .iter()
+            .filter_map(|neighbour| neighbour.ip.parse::<Ipv4Addr>().ok())
+            .filter(|ip| {
+                settings
+                    .subnets
+                    .iter()
+                    .any(|(network, prefix)| crate::names::in_subnet(*ip, *network, *prefix))
+            })
+            .count();
+        crate::scans::finish(u32::try_from(on_subnets).unwrap_or(u32::MAX), failed);
     }
 }
 

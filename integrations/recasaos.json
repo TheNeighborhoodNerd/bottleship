@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "key": "recasaos",
+  "name": "ReCasaOS",
+  "version": "1.0.0",
+  "find": {
+    "port": 80,
+    "key_hint": "A Read only token from the AI access card, see docs/INTEGRATIONS.md"
+  },
+  "needs_key": true,
+  "private": true,
+  "health": {
+    "path": "/v1/users/status"
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/v2/mcp/summary",
+      "lines": [
+        {
+          "require": ["{cpu.percent|present}"],
+          "main": ["cpu"],
+          "detail": ["cpu_pct"],
+          "look": "bar",
+          "bar": { "value": "{cpu.percent|round}", "max": "100" },
+          "needed": true
+        },
+        {
+          "require": ["{memory.total|not:0}"],
+          "main": ["mem"],
+          "detail": ["mem_used"],
+          "look": "bar",
+          "bar": { "value": "{memory.used|count}", "max": "{memory.total|count}" }
+        },
+        {
+          "require": ["{network.down|present}"],
+          "main": ["down"],
+          "detail": ["down_label"],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/v2/mcp/summary",
+      "rows": "volumes",
+      "limit": 4,
+      "lines": [
+        {
+          "require": ["{size|not:0}"],
+          "main": ["volume"],
+          "detail": ["free"],
+          "look": "bar",
+          "bar": { "value": "{used|count}", "max": "{size|count}" }
+        }
+      ]
+    }
+  ],
+  "words": {
+    "cpu": "Processor",
+    "cpu_pct": "{cpu.percent|round}%",
+    "mem": "Memory",
+    "mem_used": "{memory.used|size} of {memory.total|size}",
+    "down": "{network.down|speed}",
+    "down_label": "Network down, {network.up|speed} up",
+    "volume": "{name}",
+    "free": "{available|size} free"
+  },
+  "actions": []
+}

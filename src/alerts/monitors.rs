@@ -113,6 +113,10 @@ pub fn catch_up(
     if held == 0 || now - start < 60 * 60 {
         return Ok(None);
     }
+    // Quiet hours would hold it: it stays owed until they end.
+    if super::quiet::running(db, now)?.is_some() {
+        return Ok(None);
+    }
     db.execute(
         "UPDATE monitors SET alert_held = 0 WHERE address = ?1",
         [address],

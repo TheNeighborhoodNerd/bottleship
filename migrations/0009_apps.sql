@@ -29,7 +29,8 @@ CREATE TABLE app_groups (
     PRIMARY KEY (app_id, group_id)
 ) STRICT;
 
--- The gate cookie (plan corrections, 2026-11-05). Shared by every subdomain, it can only answer "may
+-- The gate cookie (plan corrections, 2026-11-05: two cookies with
+-- different powers). Shared by every subdomain, it can only answer "may
 -- this person open app X?". Stored as a fingerprint, and tied to the Bottleship
 -- login it came with, so it ends when that login ends.
 ALTER TABLE sessions ADD COLUMN gate_hash BLOB;

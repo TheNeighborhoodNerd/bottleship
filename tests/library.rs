@@ -155,3 +155,139 @@ async fn an_address_that_isnt_https_or_doesnt_answer_is_said_so() {
         Err(LibraryRefused::Unreachable(_))
     ));
 }
+
+/// Theme downloads (0.0.6): a list with one theme whose package is `zip`.
+async fn themes(zip: &[u8], key: &Ed25519KeyPair) -> bottleship::theme::downloads::Downloads {
+    use sha2::Digest;
+    let hash = |bytes: &[u8]| {
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let (licence, picture) = (b"Ask Robin.".as_slice(), b"not a picture".as_slice());
+    let list = serde_json::json!({ "format": 1, "serial": 1, "made": "2026-12-24", "themes": [{
+        "key": "harbour-lights", "name": "Harbour Lights", "description": "Lamps.",
+        "artist": "Robin", "versions": [{
+            "version": "1.0.0", "needs": "0.0.1", "published": "2026-12-24",
+            "file": "lights.zip", "bytes": zip.len(), "sha256": hash(zip),
+            "licence": "All rights reserved",
+            "licence_file": { "file": "lights.txt", "bytes": licence.len(), "sha256": hash(licence) },
+            "previews": [{ "name": "Night", "file": "night.webp",
+                "bytes": picture.len(), "sha256": hash(picture) }],
+        }],
+    }]})
+    .to_string()
+    .into_bytes();
+    let signature = key.sign(&list).as_ref().to_vec();
+    let files = HashMap::from([
+        ("/lib/themes.json".to_string(), list),
+        ("/lib/themes.json.sig".to_string(), signature),
+        ("/lib/lights.zip".to_string(), zip.to_vec()),
+        ("/lib/lights.txt".to_string(), licence.to_vec()),
+        ("/lib/night.webp".to_string(), picture.to_vec()),
+    ]);
+    let (address, fingerprint) = serve(files).await;
+    let (_, public) = signer();
+    let files = Library::for_tests(&address, &public, fingerprint);
+    bottleship::theme::downloads::Downloads::for_tests(files)
+}
+
+#[tokio::test]
+async fn listed_themes_are_shown_and_a_bad_package_or_picture_is_refused() {
+    use bottleship::theme::downloads::Refused;
+    let (db, _folder) = database().await;
+    let (pair, _) = signer();
+    let themes = themes(b"no zip at all", &pair).await;
+    assert!(themes.site().starts_with("localhost:"), "{}", themes.site());
+    let list = themes.recent_list(&db).await.unwrap();
+    let version = &list.themes[0].versions[0];
+    assert_eq!(themes.licence(version).await.unwrap(), "Ask Robin.");
+    assert_eq!(
+        themes.preview(&version.previews[0]).await,
+        Err(LibraryRefused::WrongFile.into())
+    );
+    assert!(matches!(
+        themes.theme(&db, "harbour-lights").await,
+        Err(Refused::Package(_))
+    ));
+    assert!(matches!(
+        themes.theme(&db, "nonesuch").await,
+        Err(Refused::Files(LibraryRefused::NotListed))
+    ));
+}
+
+#[tokio::test]
+async fn a_list_of_themes_signed_by_anyone_else_is_refused() {
+    let (db, _folder) = database().await;
+    let other = Ed25519KeyPair::from_seed_unchecked(&[1u8; 32]).unwrap();
+    let themes = themes(b"zip", &other).await;
+    assert_eq!(
+        themes.recent_list(&db).await,
+        Err(LibraryRefused::BadSignature.into())
+    );
+}
+
+#[tokio::test]
+async fn a_full_disk_is_not_told_as_a_site_that_did_not_answer() {
+    use bottleship::theme::downloads::Refused;
+    let (db, _folder) = database().await;
+    let (pair, _) = signer();
+    let themes = themes(b"zip", &pair).await;
+    db.call(|db| {
+        db.execute_batch(
+            "CREATE TRIGGER no_room BEFORE INSERT ON settings
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+    })
+    .await
+    .unwrap();
+    let refused = themes.list(&db).await.unwrap_err();
+    assert!(matches!(refused, Refused::NotSaved(_)), "{refused:?}");
+    assert!(refused.detail().unwrap().contains("disk is full"));
+}
+
+#[tokio::test]
+async fn each_key_has_its_own_highest_list_number() {
+    let (db, _folder) = database().await;
+    let (pair, public) = signer();
+    let seen = |setting: String| {
+        let db = db.clone();
+        async move {
+            db.call(move |db| {
+                db.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, '9000000000')",
+                    [setting],
+                )
+            })
+            .await
+            .unwrap();
+        }
+    };
+    // Another list's high number doesn't make this one look old.
+    seen("themes_serial".to_string()).await;
+    seen("themes_serial:another".to_string()).await;
+    assert!(themes(b"zip", &pair).await.list(&db).await.is_ok());
+    db.call(|db| db.execute("DELETE FROM settings WHERE key LIKE 'themes_serial%'", []))
+        .await
+        .unwrap();
+    // Its own does.
+    seen(["themes_serial:", public.as_str()].concat()).await;
+    assert_eq!(
+        themes(b"zip", &pair).await.list(&db).await,
+        Err(LibraryRefused::Older.into())
+    );
+}
+
+#[test]
+fn themes_are_offered_only_with_a_key_to_check_them() {
+    use bottleship::theme::downloads::Downloads;
+    assert!(Downloads::configured(Some("https://example.com/themes"), None).is_none());
+    let (_, public) = signer();
+    // With nothing set it is Bottleship's own list, with the key built in.
+    let own = Downloads::configured(None, None).unwrap();
+    assert_eq!(own.site(), "bottleship.tech");
+    assert!(Downloads::configured(None, Some(&public)).is_none());
+    let themes = Downloads::configured(Some("https://example.com/themes"), Some(&public)).unwrap();
+    assert_eq!(themes.site(), "example.com");
+}

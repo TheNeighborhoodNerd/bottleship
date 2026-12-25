@@ -1,4 +1,5 @@
-//! The plugin library that comes inside Bottleship (#426, 2026-12-04).
+//! The plugin library that comes inside Bottleship (#426, 2026-12-04:
+//! the library is part of the container).
 //!
 //! Every plugin under `library/` is built into the program. Settings ->
 //! Plugins -> Library lists them, and "Get" makes the plugin's zip from

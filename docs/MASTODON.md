@@ -38,9 +38,23 @@ Give Pocket ID the same redirect address. Mastodon makes a person's account the 
 sign in, so there's no separate account step; tell new people to sign in there once.
 
 **Never turn on `ALLOW_UNSAFE_AUTH_PROVIDER_REATTACH`.** It would let a sign-in take over an old
-Mastodon account that happens to share a name. Someone with an older Mastodon account keeps using
-its own login; if they sign in through Pocket ID anyway, they get a second account with a number
-on the end (`name_1`). Deleting a Bottleship account never deletes the Mastodon account.
+Mastodon account that happens to have the same email address. Someone with an older Mastodon
+account keeps using its own login. If they sign in through Pocket ID anyway, Mastodon refuses when
+the email address is the same, and otherwise makes a second account (with a number on the end,
+`name_1`, if the name is taken). Deleting a Bottleship account never deletes the Mastodon account.
+
+**What `OIDC_SECURITY_ASSUME_EMAIL_IS_VERIFIED=true` does.** Mastodon then records whatever
+address the login service sends as confirmed, without checking it. Keep the line only if people
+can't type their own address at the login service; otherwise leave it out, and Mastodon emails a
+new person to confirm (unless the service itself says the address is checked). With another
+OpenID service than Pocket ID, leave it out unless you know how that service checks addresses.
+
+**Don't let usernames move at the login service.** With `OIDC_UID_FIELD=preferred_username`,
+Mastodon finds a person's account by that name. Don't let people change their username there, or
+give a removed person's username to someone new: they would get the old Mastodon account.
+
+(The three paragraphs above are partly from reading Mastodon 4.5's source; signing in without the
+email line, and a changed username, were not tried.)
 
 **Telling a new person when they join.** Under Settings → Users → Invites → Join pages, add a step
 **After joining**: say to sign in to Mastodon once with Pocket ID, and give the step a button with
@@ -69,5 +83,17 @@ Alerts are never posted to Mastodon: they can give away private details.
 
 Tried against a real Mastodon (5.0.4) on 2026-12-19: both tiles, posting a notice (and a wrong
 token, a token without permission, a stopped server, a notice not for everyone), and the sign-in
-settings above with Pocket ID 1.16. A server that says "slow down" is tested against a made-up
-Mastodon only.
+settings above with Pocket ID 1.16.
+
+Tried again on 2026-12-24 against Mastodon 5.0.4 with Pocket ID 3.4.0, on a closed network with
+made-up people: both tiles (3 reports and 2 sign-ups waiting were counted right; a token without
+the admin permissions was refused); the sign-in lines as the app's **Change** page gives them (a
+new person signed in through Pocket ID with a login code, and Mastodon made their account); the
+**After joining** step with its button; and notices (one post each, ending and deleting a notice
+left its post, a notice made straight after deleting another got its own post, a notice not for
+everyone was refused, and with a wrong token, a token that can't post, or Mastodon stopped behind
+its proxy the notice stayed up and the page said why it wasn't posted).
+
+Not tried: a passkey at Pocket ID (a login code was used), another OpenID service than Pocket ID,
+real mail, and a Mastodon that talks to other servers. A server that says "slow down" is tested
+against a made-up Mastodon only.

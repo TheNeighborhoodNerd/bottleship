@@ -121,13 +121,33 @@ pub struct Placed {
 /// seconds or a stack).
 pub const MAX_DEPTH: usize = 16;
 
+/// The gateway: the router whose line leads to the internet. Of several
+/// routers nothing is above, the one that says its internet is up or
+/// counts what moves on its line comes first (a second router behind a
+/// firewall says neither), then the first by address. With none of those,
+/// any router.
+pub fn gateway(devices: &[Listed]) -> Option<&Listed> {
+    let routers = || {
+        devices
+            .iter()
+            .filter(|device| device.kind == Some(Kind::Router))
+    };
+    routers()
+        .filter(|device| device.uplink.is_none())
+        .min_by_key(|device| {
+            let knows = device.now.internet == Some(true)
+                || device.now.counts_line == Some(true)
+                || device.now.down.is_some()
+                || device.now.up.is_some();
+            (!knows, device.mac.as_str())
+        })
+        .or_else(|| routers().next())
+}
+
 /// The map's rows, top to bottom. `open` names groups or devices whose
 /// folded children are shown in full.
 pub fn rows(devices: &[Listed], layout: Layout, open: &HashSet<String>) -> Vec<Placed> {
-    let router = devices
-        .iter()
-        .find(|device| device.kind == Some(Kind::Router))
-        .map(|device| device.mac.clone());
+    let router = gateway(devices).map(|device| device.mac.clone());
     let mut out = vec![
         Placed {
             depth: 0,
@@ -410,6 +430,53 @@ mod tests {
                 (placed.depth, what)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_gateway_is_the_router_that_knows_the_line_to_the_internet() {
+        // A firewall that counts its line and a second router behind it
+        // that says nothing of the internet: the firewall, whichever
+        // address sorts first.
+        let mut firewall = device("52:54:00:cc:00:01", Some(Kind::Router), None);
+        firewall.now.down = Some(206_000);
+        let second = device("02:00:00:00:00:01", Some(Kind::Router), None);
+        let phone = device("02:00:00:00:00:09", Some(Kind::Wireless), None);
+        let devices = vec![second.clone(), phone.clone(), firewall.clone()];
+        assert_eq!(gateway(&devices).unwrap().mac, firewall.mac);
+        let placed = rows(&devices, Layout::Uplink, &HashSet::new());
+        assert!(matches!(&placed[1].row, Row::Router(Some(mac)) if *mac == firewall.mac));
+        // A look without a rate (the first after a start) changes nothing:
+        // it still counts its line.
+        firewall.now.down = None;
+        firewall.now.counts_line = Some(true);
+        assert_eq!(
+            gateway(&[second.clone(), firewall.clone()]).unwrap().mac,
+            firewall.mac
+        );
+        // One that says its internet is up counts as much.
+        let mut says = second.clone();
+        says.now.internet = Some(true);
+        let plain = device("02:00:00:00:00:00", Some(Kind::Router), None);
+        assert_eq!(
+            gateway(&[plain.clone(), says.clone()]).unwrap().mac,
+            says.mac
+        );
+        // Neither knows: the first by address. A router under another is
+        // only the gateway when there is no other.
+        assert_eq!(
+            gateway(&[second.clone(), plain.clone()]).unwrap().mac,
+            plain.mac
+        );
+        let under = device("02:00:00:00:00:02", Some(Kind::Router), Some(&second.mac));
+        assert_eq!(
+            gateway(&[under.clone(), second.clone()]).unwrap().mac,
+            second.mac
+        );
+        assert_eq!(
+            gateway(std::slice::from_ref(&under)).unwrap().mac,
+            under.mac
+        );
+        assert!(gateway(&[phone]).is_none());
     }
 
     #[test]

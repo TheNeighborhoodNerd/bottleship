@@ -30,8 +30,10 @@ pub mod found;
 pub mod home_trust;
 pub mod layout;
 pub mod other_proxies;
+pub mod outside;
 pub mod pihole;
 pub mod self_test;
+mod tunnel_watch;
 
 use std::fmt;
 use std::io::Write as _;
@@ -69,7 +71,7 @@ pub const SNIPPET_FILE: &str = "bottleship.caddy";
 const MAX_CADDYFILE_BYTES: u64 = 1024 * 1024;
 
 const DOMAIN_SETTING: &str = "caddy_domain";
-const KEY_SETTING: &str = "caddy_proxy_key";
+pub(crate) const KEY_SETTING: &str = "caddy_proxy_key";
 /// The domain Caddy last accepted Bottleship's snippet for. Empty after a change
 /// of domain, until it is sent again.
 const SENT_SETTING: &str = "caddy_sent_domain";
@@ -85,6 +87,10 @@ const OWN_EXTRA_SETTING: &str = "caddy_own_extra";
 pub const OWN_EXTRA_MAX: usize = 4096;
 /// The Cloudflare tunnel's address (#421): empty or missing while off.
 const TUNNEL_SETTING: &str = "caddy_tunnel_peer";
+/// "own": the addresses Bottleship writes for Caddy use a certificate Caddy
+/// makes itself (#632). Behind a tunnel nothing from the internet reaches
+/// Caddy, so it can't get a public one; visitors see Cloudflare's.
+const CERTIFICATE_SETTING: &str = "caddy_certificate";
 /// How many different addresses the tunnel tally holds (#421).
 const TUNNEL_TALLY_HELD: usize = 8;
 /// How long a tunnel visit stays in the tally: a day.
@@ -227,6 +233,8 @@ pub struct SnippetChoices<'a> {
     /// Lines the owner added for Bottleship's own address, already checked
     /// by [`check_own_extra`] (empty: none).
     pub own_extra: &'a str,
+    /// Caddy makes these addresses' certificates itself (#632).
+    pub own_certificate: bool,
 }
 
 /// Why extra lines for Bottleship's own address were not taken.
@@ -330,6 +338,7 @@ pub fn snippet(
         security_headers,
         tunnel_peer,
         own_extra,
+        own_certificate,
     } = choices;
     let mut text = String::new();
     text.push_str(
@@ -495,7 +504,18 @@ pub fn snippet(
     } else {
         ""
     };
+    let certificate = if own_certificate {
+        "\t# Behind the tunnel, Caddy makes this certificate itself.\n\ttls internal\n"
+    } else {
+        ""
+    };
     let block = |text: &mut String, comment: &str, name: &str, safety: &str, extra: &str| {
+        // The owner's own choice of certificate wins.
+        let certificate = if names_a_certificate(extra) {
+            ""
+        } else {
+            certificate
+        };
         // The owner's lines come first, word for word (not indented: a line
         // may be inside quoted text).
         let extra = if extra.is_empty() {
@@ -506,6 +526,7 @@ pub fn snippet(
         text.push_str(&format!(
             "\n# {comment}\n{name} {{\n\
              {extra}\
+             {certificate}\
              \timport bottleship_log\n\
              \timport bottleship_ship_down\n\
              {tunnel}\
@@ -531,6 +552,7 @@ pub fn snippet(
     for app in apps {
         text.push_str(&format!(
             "\n# An app behind Bottleship's sign-in: {}\n{} {{\n\
+             {certificate}\
              \timport bottleship_log\n\
              \timport bottleship_gate\n\
              \timport bottleship_down\n\
@@ -539,6 +561,21 @@ pub fn snippet(
         ));
     }
     text
+}
+
+/// Whether lines for a site already say which certificate it uses.
+fn names_a_certificate(lines: &str) -> bool {
+    lines
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("tls"))
+}
+
+/// Whether a Caddyfile gets every certificate without a visit from the
+/// internet already: from a DNS challenge.
+fn certificates_by_dns(caddyfile: &str) -> bool {
+    caddyfile
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("acme_dns"))
 }
 
 /// An app whose whole block Bottleship writes.
@@ -711,6 +748,8 @@ pub struct Caddy {
     /// Visits that came through a Cloudflare tunnel, by the address Caddy
     /// gave them: visits and last time (#421).
     tunnel_tally: Arc<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, (i64, i64)>>>,
+    /// Where Caddy last connected from ([`Self::tunnel_address_shared`]).
+    seen_at: Arc<std::sync::Mutex<Option<std::net::IpAddr>>>,
     /// The self-test's one-time request, waiting to arrive (step 28).
     probe: Arc<std::sync::Mutex<self_test::Probe>>,
     /// One self-test run at a time.
@@ -725,6 +764,8 @@ pub struct Caddy {
     /// The running self-test's own marker, so its requests aren't taken for
     /// visitors (step 28).
     pub(crate) self_test_marker: Arc<std::sync::Mutex<Option<String>>>,
+    /// The look at Bottleship's address from outside ([`outside`]).
+    outside: outside::Looking,
 }
 
 impl Caddy {
@@ -738,12 +779,14 @@ impl Caddy {
             direct: Arc::default(),
             edge: Arc::default(),
             tunnel_tally: Arc::default(),
+            seen_at: Arc::default(),
             probe: Arc::default(),
             testing: Arc::new(Mutex::new(())),
             caddy_peer: Arc::default(),
             keying: Arc::new(Mutex::new(())),
             draft: Arc::default(),
             self_test_marker: Arc::default(),
+            outside: outside::Looking::default(),
         }
     }
 
@@ -1004,6 +1047,22 @@ impl Caddy {
         .await
     }
 
+    /// The domain, chosen by a command on the server itself: only for those,
+    /// which ask for no proof. Not while visitors are on it.
+    pub(crate) async fn set_domain_from_server_shell(
+        &self,
+        typed: &str,
+        now: i64,
+    ) -> Result<Result<String, DomainRefused>, AuthError> {
+        let online = self
+            .read(|db| Ok(read(db, "exposure")?.as_deref() == Some("online")))
+            .await?;
+        if online {
+            return Ok(Err(DomainRefused::WhileOnline));
+        }
+        self.save_domain(Asker(None), typed, None, now).await
+    }
+
     /// `bottleship caddy-connect` (#513): the domain, sent to Caddy, from the
     /// server itself. Asks for no proof, because anyone who can run commands
     /// there already controls Bottleship. It goes online only from the page.
@@ -1015,13 +1074,7 @@ impl Caddy {
     ) -> Result<Result<SendOutcome, DomainRefused>, AuthError> {
         // Saving the domain it already has is fine on the page, but nothing
         // is sent from here while visitors are on it.
-        let online = self
-            .read(|db| Ok(read(db, "exposure")?.as_deref() == Some("online")))
-            .await?;
-        if online {
-            return Ok(Err(DomainRefused::WhileOnline));
-        }
-        if let Err(refused) = self.save_domain(Asker(None), typed, None, now).await? {
+        if let Err(refused) = self.set_domain_from_server_shell(typed, now).await? {
             return Ok(Err(refused));
         }
         if front_proxy {
@@ -1169,6 +1222,29 @@ impl Caddy {
             .await
     }
 
+    /// Has Caddy make the certificates of Bottleship's addresses itself, or
+    /// get public ones again (#632), and sends to Caddy at once. Kept only if
+    /// Caddy took it. A Caddyfile that gets certificates from a DNS challenge
+    /// needs no certificate of its own, so there it is sent without.
+    pub async fn set_own_certificate(
+        &self,
+        who: &TwoStepAdminSession,
+        on: bool,
+        from: std::net::IpAddr,
+        now: i64,
+    ) -> Result<SendOutcome, AuthError> {
+        let by_dns = on
+            && read_caddyfile(&self.paths.caddyfile)
+                .await
+                .is_ok_and(|text| certificates_by_dns(&text));
+        let asked = Asked {
+            certificate: Some(on && !by_dns),
+            ..Asked::default()
+        };
+        self.write_snippet(&Asker::admin(who, from), now, true, asked)
+            .await
+    }
+
     /// The extra lines for Bottleship's own address (empty: none).
     pub async fn own_extra(&self) -> Result<String, AuthError> {
         self.run(|db| Ok(read(db, OWN_EXTRA_SETTING)?.unwrap_or_default()))
@@ -1223,6 +1299,15 @@ impl Caddy {
         }
     }
 
+    /// The newest of them: its address, and when.
+    fn last_tunnel_visit(&self) -> Option<(std::net::IpAddr, i64)> {
+        let tally = self.tunnel_tally.lock().ok()?;
+        tally
+            .iter()
+            .map(|(address, (_, last))| (*address, *last))
+            .max_by_key(|(_, last)| *last)
+    }
+
     /// The tunnel visits counted in the last day (#421): address, visits,
     /// newest first.
     pub fn tunnel_tally(&self, now: i64) -> Vec<(std::net::IpAddr, i64)> {
@@ -1266,20 +1351,7 @@ impl Caddy {
         let admin = who.as_admin();
         let before = self
             .run(move |db| {
-                let old = read(db, KEY_SETTING)?;
-                let before = (
-                    old.clone(),
-                    read(db, PREVIOUS_KEY_SETTING)?,
-                    read(db, PREVIOUS_KEY_UNTIL_SETTING)?,
-                );
-                write(db, KEY_SETTING, &new)?;
-                match &old {
-                    Some(old) => {
-                        write(db, PREVIOUS_KEY_SETTING, old)?;
-                        write(db, PREVIOUS_KEY_UNTIL_SETTING, &(now + grace).to_string())?;
-                    }
-                    None => clear(db, &[PREVIOUS_KEY_SETTING, PREVIOUS_KEY_UNTIL_SETTING])?,
-                }
+                let before = swap_key(db, &new, now + grace)?;
                 record_admin_change(
                     db,
                     now,
@@ -1302,21 +1374,7 @@ impl Caddy {
         if !worked {
             // Caddy still has the old key: so must Bottleship (also when
             // something failed before Caddy was asked).
-            self.run(move |db| {
-                let (old, previous, until) = before;
-                for (name, value) in [
-                    (KEY_SETTING, old),
-                    (PREVIOUS_KEY_SETTING, previous),
-                    (PREVIOUS_KEY_UNTIL_SETTING, until),
-                ] {
-                    match value {
-                        Some(value) => write(db, name, &value)?,
-                        None => clear(db, &[name])?,
-                    }
-                }
-                Ok(())
-            })
-            .await?;
+            self.run(move |db| key_as_before(db, &before)).await?;
         }
         let outcome = outcome?;
         Ok(outcome)
@@ -1350,6 +1408,7 @@ impl Caddy {
             headers,
             tunnel,
             extra,
+            certificate,
         } = asked.clone();
         let _one_at_a_time = self.sending.lock().await;
         let paths = Arc::clone(&self.paths);
@@ -1503,6 +1562,25 @@ impl Caddy {
             })
             .await?;
         }
+        if let Some(own) = certificate {
+            let wanted = if own { "own" } else { "" };
+            let changer = who.clone();
+            self.run(move |db| {
+                let before = read(db, CERTIFICATE_SETTING)?.unwrap_or_default();
+                if before != wanted {
+                    write(db, CERTIFICATE_SETTING, wanted)?;
+                    changer.record(
+                        db,
+                        now,
+                        Event::SettingChanged,
+                        CERTIFICATE_SETTING,
+                        Some((before.as_str(), wanted)),
+                    )?;
+                }
+                Ok(())
+            })
+            .await?;
+        }
         if let Some(wanted) = extra {
             let changer = who.clone();
             self.run(move |db| {
@@ -1565,6 +1643,70 @@ pub fn hide_key(snippet: &str) -> String {
         .join("\n")
 }
 
+/// The key, the one before it, and until when that one counts.
+pub(crate) type KeyBefore = (Option<String>, Option<String>, Option<String>);
+
+/// Puts a new key in use; the old one still counts until then.
+pub(crate) fn swap_key(db: &Connection, new: &str, until: i64) -> rusqlite::Result<KeyBefore> {
+    let old = read(db, KEY_SETTING)?;
+    let before = (
+        old.clone(),
+        read(db, PREVIOUS_KEY_SETTING)?,
+        read(db, PREVIOUS_KEY_UNTIL_SETTING)?,
+    );
+    write(db, KEY_SETTING, new)?;
+    match &old {
+        Some(old) => {
+            write(db, PREVIOUS_KEY_SETTING, old)?;
+            write(db, PREVIOUS_KEY_UNTIL_SETTING, &until.to_string())?;
+        }
+        None => clear(db, &[PREVIOUS_KEY_SETTING, PREVIOUS_KEY_UNTIL_SETTING])?,
+    }
+    Ok(before)
+}
+
+pub(crate) fn key_as_before(db: &Connection, before: &KeyBefore) -> rusqlite::Result<()> {
+    let (old, previous, until) = before;
+    for (name, value) in [
+        (KEY_SETTING, old),
+        (PREVIOUS_KEY_SETTING, previous),
+        (PREVIOUS_KEY_UNTIL_SETTING, until),
+    ] {
+        match value {
+            Some(value) => write(db, name, value)?,
+            None => clear(db, &[name])?,
+        }
+    }
+    Ok(())
+}
+
+/// The names Bottleship answers for through its proxy, and the apps behind
+/// its sign-in, for a proxy other than Caddy.
+pub(crate) struct ProxyNames {
+    pub domain: String,
+    /// Its other sites, and the websites it hosts.
+    pub websites: Vec<String>,
+    pub apps: Vec<GatedApp>,
+}
+
+/// `None` until a domain is chosen.
+pub(crate) fn proxy_names(db: &Connection) -> rusqlite::Result<Option<ProxyNames>> {
+    let Some(domain) = read(db, DOMAIN_SETTING)? else {
+        return Ok(None);
+    };
+    let mut websites = hub_site_domains(db)?;
+    websites.extend(public_websites(db)?);
+    let mut had = std::collections::HashSet::from([domain.clone()]);
+    websites.retain(|site| had.insert(site.clone()));
+    let mut apps = gated_apps(db)?;
+    apps.retain(|app| had.insert(app.address.clone()));
+    Ok(Some(ProxyNames {
+        domain,
+        websites,
+        apps,
+    }))
+}
+
 /// Copy-ready settings for nginx and Traefik, `None` until a domain is
 /// chosen and the key made.
 fn other_proxy_texts(
@@ -1608,6 +1750,8 @@ struct Asked {
     tunnel: Option<Option<std::net::IpAddr>>,
     /// Checked lines for Bottleship's own address (`Some("")`: none).
     extra: Option<String>,
+    /// Caddy makes the certificates itself (#632).
+    certificate: Option<bool>,
 }
 
 /// [`wanted_snippet`], with the access log as asked (`Some`) instead of as
@@ -1622,6 +1766,7 @@ fn wanted_snippet_with(
         headers,
         tunnel,
         extra,
+        certificate,
     } = asked;
     let upstream = paths.upstream.as_str();
     let (Some(domain), Some(key)) = (read(db, DOMAIN_SETTING)?, read(db, KEY_SETTING)?) else {
@@ -1653,6 +1798,10 @@ fn wanted_snippet_with(
         Some(text) => text,
         None => read(db, OWN_EXTRA_SETTING)?.unwrap_or_default(),
     };
+    let own_certificate = match certificate {
+        Some(own) => own,
+        None => own_certificate(db)?,
+    };
     Ok(Some(snippet(
         &domain,
         &hub_sites,
@@ -1665,8 +1814,15 @@ fn wanted_snippet_with(
             security_headers: headers,
             tunnel_peer,
             own_extra: &own_extra,
+            own_certificate,
         },
     )))
+}
+
+/// Whether Caddy makes the certificates of Bottleship's addresses itself
+/// (#632). The tunnel then has to accept them.
+pub fn own_certificate(db: &Connection) -> rusqlite::Result<bool> {
+    Ok(read(db, CERTIFICATE_SETTING)?.as_deref() == Some("own"))
 }
 
 /// The Cloudflare tunnel's address, when switched on (#421).
@@ -1685,7 +1841,7 @@ pub(crate) const PREVIOUS_KEY_UNTIL_SETTING: &str = "caddy_previous_key_until";
 /// "A proxy stands before my Caddy on purpose" (step 28).
 pub(crate) const FRONT_PROXY_SETTING: &str = "caddy_front_proxy";
 
-fn read(db: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn read(db: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     Ok(db
         .prepare("SELECT value FROM settings WHERE key = ?1")?
         .query_row([key], |row| row.get::<_, String>(0))
@@ -1705,7 +1861,7 @@ fn clear(db: &Connection, keys: &[&str]) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn write(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+pub(crate) fn write(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     db.prepare(
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET
@@ -1777,7 +1933,7 @@ fn public_websites(db: &Connection) -> rusqlite::Result<Vec<String>> {
 }
 
 /// 32 random bytes, as hexadecimal.
-fn new_key() -> Option<String> {
+pub(crate) fn new_key() -> Option<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).ok()?;
     Some(crate::auth::hex(&bytes))
@@ -1808,12 +1964,15 @@ async fn read_caddyfile(path: &Path) -> Result<String, String> {
 
 /// Writes a file whole or not at all: to a hidden temporary file first
 /// (which `*.caddy` doesn't match), then renamed over the old one.
-async fn write_file(folder: &Path, path: &Path, text: &str) -> Result<(), String> {
+pub(crate) async fn write_file(folder: &Path, path: &Path, text: &str) -> Result<(), String> {
     let folder = folder.to_path_buf();
     let path = path.to_path_buf();
     let text = text.to_string();
     tokio::task::spawn_blocking(move || {
-        let temporary = folder.join(".bottleship.caddy.new");
+        // A dot in front and an ending of its own: neither Caddy nor
+        // Traefik reads it.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let temporary = folder.join([".", &name, ".new"].concat());
         let result = (|| {
             // It holds the proxy key (#142): written where only Bottleship
             // can read it, as a new file, then given the old file's mode
@@ -1919,6 +2078,7 @@ mod tests {
                 security_headers: true,
                 tunnel_peer: None,
                 own_extra: "",
+                own_certificate: false,
             },
         );
         assert!(off.contains("(bottleship_log) {\n}\n"), "{off}");
@@ -1936,6 +2096,7 @@ mod tests {
                 security_headers: true,
                 tunnel_peer: None,
                 own_extra: "",
+                own_certificate: false,
             },
         );
         let log = &on[on.find("(bottleship_log) {").unwrap()..];
@@ -1982,6 +2143,7 @@ mod tests {
                     security_headers: true,
                     tunnel_peer: None,
                     own_extra: "",
+                    own_certificate: false,
                 },
             );
             assert!(!text.contains("output file"), "{bad:?}");
@@ -2014,6 +2176,7 @@ mod tests {
                     security_headers: on,
                     tunnel_peer: None,
                     own_extra: "",
+                    own_certificate: false,
                 },
             )
         };
@@ -2132,6 +2295,7 @@ mod tests {
                     security_headers: true,
                     tunnel_peer: peer.map(|peer| peer.parse().unwrap()),
                     own_extra: "",
+                    own_certificate: false,
                 },
             )
         };
@@ -2187,6 +2351,7 @@ mod tests {
                 security_headers: false,
                 tunnel_peer: None,
                 own_extra: "",
+                own_certificate: false,
             },
         );
         assert!(text.starts_with("# Written by Bottleship"));
@@ -2312,6 +2477,7 @@ mod tests {
                     security_headers: true,
                     tunnel_peer: None,
                     own_extra,
+                    own_certificate: false,
                 },
             )
         };
@@ -2403,6 +2569,7 @@ mod tests {
                 security_headers: true,
                 tunnel_peer: None,
                 own_extra: "",
+                own_certificate: false,
             },
         );
         let shown = hide_key(&text);
@@ -2416,5 +2583,43 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert_ne!(a, b);
         assert!(a.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn behind_a_tunnel_caddy_makes_its_own_certificates_unless_told_otherwise() {
+        let app = GatedApp {
+            comment_name: "TV".into(),
+            address: "tv.example.com".into(),
+            upstream: "localhost:8096".into(),
+        };
+        let text = |own_certificate, own_extra| {
+            snippet(
+                "example.com",
+                &["orchard.example".to_string()],
+                &["blog.example.com".to_string()],
+                std::slice::from_ref(&app),
+                "localhost:8585",
+                "k",
+                SnippetChoices {
+                    access_log: None,
+                    security_headers: true,
+                    tunnel_peer: None,
+                    own_extra,
+                    own_certificate,
+                },
+            )
+        };
+        assert!(!text(false, "").contains("tls internal"));
+        // Bottleship, another site, a subdomain and an app.
+        assert_eq!(text(true, "").matches("\ttls internal\n").count(), 4);
+        // The owner's own choice for Bottleship's address stays.
+        assert_eq!(
+            text(true, "tls me@example.com")
+                .matches("\ttls internal\n")
+                .count(),
+            3
+        );
+        assert!(certificates_by_dns("{\n\tacme_dns cloudflare {env.T}\n}\n"));
+        assert!(!certificates_by_dns("# acme_dns\nexample.com {\n}\n"));
     }
 }

@@ -54,6 +54,8 @@ pub fn router(state: AppState) -> Router {
         .public_get("/static/skies/{file}", theme::sky)
         .public_get("/static/previews/{theme}/{file}", theme::preview)
         .public_get("/static/scenes/{file}", theme::scene_art)
+        .public_get("/static/art/{file}", theme::live_art)
+        .public_get("/static/themes/{key}/{kind}/{file}", theme::downloaded_file)
         .public_get(theme::THEME_OFF_PATH, admin_look::theme_off)
         .public_get(theme::PLUGINS_OFF_PATH, admin_look::theme_off)
         .public_get(theme::THEME_ON_PATH, admin_look::theme_on)
@@ -492,6 +494,10 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_IMPORT_HOST,
             pages::admin_import_host::bring,
         )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_IMPORT_TRAEFIK,
+            pages::admin_import_caddy::traefik,
+        )
         // A Caddyfile's sites.
         .two_step_admin_upload_with(
             pages::common::ADMIN_IMPORT_CADDY,
@@ -546,6 +552,27 @@ pub fn router(state: AppState) -> Router {
         .admin_post_with(
             pages::common::ADMIN_IMPORT_DEVICES_CONFIRM,
             pages::admin_imports::devices_confirm,
+        )
+        .admin_upload_with(
+            pages::common::ADMIN_IMPORT_HOMELABLE,
+            pages::admin_imports::homelable,
+            pages::admin_imports::HOMELABLE_UPLOAD,
+        )
+        .admin_upload_with(
+            pages::common::ADMIN_IMPORT_HOMELABLE_CONFIRM,
+            pages::admin_imports::homelable_confirm,
+            crate::imports::homelable::MAX_CONFIRM_BYTES,
+        )
+        // Beszel's setup.
+        .two_step_admin_upload_with(
+            pages::common::ADMIN_IMPORT_BESZEL,
+            pages::admin_import_beszel::upload,
+            pages::admin_import_beszel::UPLOAD,
+        )
+        .two_step_admin_post_limited(
+            pages::common::ADMIN_IMPORT_BESZEL_CONFIRM,
+            pages::admin_import_beszel::confirm,
+            pages::admin_import_beszel::LIST_FORM,
         )
         // Import from Homepage, Homarr or Organizr (steps 42, 45f).
         .admin_get_with(
@@ -674,6 +701,19 @@ pub fn router(state: AppState) -> Router {
             admin_landing::ai_rules,
         )
         .admin_get_with(ADMIN_LOOK, admin_look::show)
+        .admin_get_with(pages::common::ADMIN_LOOK_MORE, pages::admin_look_more::show)
+        .admin_get_with(
+            pages::common::ADMIN_LOOK_MORE_PICTURE,
+            pages::admin_look_more::show_picture,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_LOOK_MORE_GET,
+            pages::admin_look_more::get,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_LOOK_MORE_REMOVE,
+            pages::admin_look_more::remove,
+        )
         .admin_get_with(
             pages::common::ADMIN_LOOK_TEMPLATE,
             pages::admin_look_template::list,
@@ -912,6 +952,10 @@ pub fn router(state: AppState) -> Router {
             pages::admin_redirects::delete,
         )
         .admin_get_with(ADMIN_ACTIVITY, admin_activity::show)
+        .admin_get_with(
+            pages::common::ADMIN_ACTIVITY_ALERTS,
+            pages::admin_activity_alerts::show,
+        )
         .admin_post_with(ADMIN_UNBLOCK, admin_activity::unblock)
         // Connect to Caddy: any admin may read it; only an admin who signed
         // in with two-factor may change anything.
@@ -924,6 +968,26 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_get_with(ADMIN_CADDY_OTHER_PROXIES, admin_caddy::other_proxies)
         .two_step_admin_post_with(ADMIN_CADDY_OTHER_PROXIES, admin_caddy::show_other_proxies)
         .two_step_admin_post_with(ADMIN_CADDY_OFFLINE, admin_caddy::go_offline)
+        .two_step_admin_post_with(
+            pages::common::ADMIN_TRAEFIK_LOOK,
+            pages::admin_traefik::look,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_TRAEFIK_AGAIN,
+            pages::admin_traefik::again_now,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_TRAEFIK_USE,
+            pages::admin_traefik::use_it,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_TRAEFIK_STOP,
+            pages::admin_traefik::stop,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_TRAEFIK_STOP,
+            pages::admin_traefik::stop_now,
+        )
         .two_step_admin_get_with(pages::common::ADMIN_CADDYFILE, pages::admin_caddyfile::show)
         .two_step_admin_post_with(
             pages::common::ADMIN_CADDYFILE_TEXT,
@@ -1031,6 +1095,18 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_STATUS_GRAPHS,
             pages::status_graphs::show,
         )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STATUS_GRAPH_SAVE,
+            pages::query_graphs::save,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STATUS_GRAPH_PUT,
+            pages::query_graphs::put,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_STATUS_GRAPH_REMOVE,
+            pages::query_graphs::remove,
+        )
         .admin_get_with(
             pages::common::ADMIN_STATUS_ALERTS,
             pages::admin_alerts::old_status_alerts,
@@ -1088,11 +1164,43 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MACHINES_STAND_IN,
             pages::admin_machines::stand_in,
         )
+        .admin_get_with(
+            pages::common::ADMIN_MACHINES_PORTAINER,
+            pages::admin_portainer_hosts::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_PORTAINER,
+            pages::admin_portainer_hosts::find,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_PORTAINER_CERTIFICATE,
+            pages::admin_portainer_hosts::certificate,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_PORTAINER_ADD,
+            pages::admin_portainer_hosts::add,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_PORTAINER_BACK,
+            pages::admin_portainer_hosts::back,
+        )
         .admin_get_with(pages::common::ADMIN_MACHINE, pages::admin_machines::machine)
+        .admin_get_with(
+            pages::common::ADMIN_MACHINES_CODES,
+            pages::admin_machines::codes,
+        )
         .two_step_admin_post_with(pages::common::ADMIN_MACHINES, pages::admin_machines::add)
         .admin_get_with(pages::common::CONTAINERS, pages::containers_section::show)
         .admin_get_with(pages::common::MACHINES, pages::machines_view::list)
         .admin_get_with(pages::common::MACHINES_ONE, pages::machines_view::one)
+        .two_step_admin_post_with(
+            pages::common::MACHINES_SYSTEM_CHANGE,
+            pages::machines_system_changes::act,
+        )
+        .two_step_admin_get_with(
+            pages::common::MACHINES_SYSTEM_LOGS,
+            pages::machines_system::part,
+        )
         .two_step_admin_get_with(
             pages::common::MACHINES_CONTAINER,
             pages::container_page::show,
@@ -1136,6 +1244,10 @@ pub fn router(state: AppState) -> Router {
             pages::machines_bulk::apply,
         )
         .two_step_admin_get_with(pages::common::MACHINES_BULK, pages::machines_bulk::show)
+        .two_step_admin_get_with(
+            pages::common::CONTAINERS_CHANGES,
+            pages::machines_changes::show,
+        )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_WINDOW,
             pages::machine_window::save,
@@ -1461,6 +1573,14 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MACHINES_ALLOW,
             pages::admin_machines::allow,
         )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_ALLOW_PASSKEY,
+            pages::admin_machines::allow_passkey,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_FILE,
+            pages::machines_file::show,
+        )
         .two_step_admin_get_with(
             pages::common::ADMIN_MACHINES_LOGS,
             pages::admin_machines::logs,
@@ -1575,12 +1695,20 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_CLOUDFLARE,
             pages::admin_cloudflare::show,
         )
+        .admin_get_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE,
+            pages::admin_cloudflare_online::show,
+        )
         // The network map (step 44): admins only.
         .admin_get_with(pages::common::ADMIN_NETWORK, pages::admin_network::show)
         .admin_get_with(pages::common::ADMIN_NETWORK_MAP, pages::network_map::show)
         .admin_get_with(
             pages::common::ADMIN_NETWORK_TRAFFIC,
             pages::network_map::traffic,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_LAYOUT,
+            pages::network_map::choose_layout,
         )
         // The container map (step 51): two-step admins, as the machine pages.
         .two_step_admin_get_with(
@@ -1645,6 +1773,26 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_NETWORK_HISTORY_FORGET,
             pages::admin_network::forget_history,
         )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_MOMENTS,
+            pages::network_past::save,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_MOMENT_REMOVE,
+            pages::network_past::remove,
+        )
+        // Links to the network map (0.0.6): made and removed by admins,
+        // opened by anyone who has one.
+        .two_step_admin_post_with(
+            pages::common::ADMIN_NETWORK_SHARES,
+            pages::network_share::make,
+        )
+        .admin_post_with(
+            pages::common::ADMIN_NETWORK_SHARE_REMOVE,
+            pages::network_share::remove,
+        )
+        .public_get(pages::common::SHARED_MAP, pages::network_share::show)
+        .public_post(pages::common::SHARED_MAP, pages::network_share::unlock)
         .admin_get_with(
             pages::common::ADMIN_NETWORK_HISTORY,
             pages::network_map::history,
@@ -1653,15 +1801,15 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_get_with(pages::common::ADMIN_FEATURES, pages::admin_features::show)
         .two_step_admin_post_with(pages::common::ADMIN_FEATURES, pages::admin_features::save)
         .admin_get_with(pages::common::ADMIN_SECURITY, pages::admin_security::show)
-        .admin_post_with(
+        .two_step_admin_post_with(
             pages::common::ADMIN_SECURITY_FLOOR,
             pages::admin_security::save_floor,
         )
-        .admin_get_with(
+        .two_step_admin_get_with(
             pages::common::ADMIN_SECURITY_MUTE,
             pages::admin_security::mute_form,
         )
-        .admin_post_with(
+        .two_step_admin_post_with(
             pages::common::ADMIN_SECURITY_MUTE,
             pages::admin_security::mute,
         )
@@ -1688,6 +1836,26 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_CLOUDFLARE_PUBLISH,
             pages::admin_cloudflare::publish,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE_ADDRESS,
+            pages::admin_cloudflare_online::save_address,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE_WAY,
+            pages::admin_cloudflare_online::use_tunnel,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE_TOKEN,
+            pages::admin_cloudflare_online::save_token,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE_TRUST,
+            pages::admin_cloudflare_online::trust,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CLOUDFLARE_ONLINE_GO,
+            pages::admin_cloudflare_online::go_online,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_CLOUDFLARE_TUNNEL_SHOW,
@@ -1773,6 +1941,10 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_CONNECTIONS_CHECK,
             pages::admin_connections::check,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_CONNECTIONS_ZONES,
+            pages::connection_zones::save,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_CONNECTIONS_TEST,
@@ -1868,7 +2040,7 @@ pub(super) const PAGE_REQUEST_BYTES: usize =
 /// The longest logo upload request: the logo, and room for the rest.
 pub(super) const LOGO_REQUEST_BYTES: usize = crate::auth::MAX_LOGO_BYTES + 64 * 1024;
 /// The longest theme package upload request: the package, and room for the rest.
-pub(super) const PLUGIN_REQUEST_BYTES: usize = crate::plugins::MAX_PLUGIN_BYTES + 64 * 1024;
+pub(super) const PLUGIN_REQUEST_BYTES: usize = crate::plugins::MAX_UPLOAD_BYTES + 64 * 1024;
 /// The longest Look form: a background picture and room for the rest.
 pub(super) const LOOK_REQUEST_BYTES: usize = crate::theme::look::MAX_BACKGROUND_BYTES + 64 * 1024;
 /// The longest edit-mode save request: the board's JSON and the form around it.

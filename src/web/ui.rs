@@ -66,9 +66,18 @@ pub struct Ui {
     /// Bottleship answers the home network only (f03: "clearly marked as local
     /// only"). Every page says so in its header.
     pub home_network_only: bool,
+    /// Traefik is Bottleship's proxy, so words about Caddy say Traefik
+    /// ([`crate::traefik::words::instead`]).
+    pub traefik: bool,
+    /// Traefik doesn't have the last change.
+    pub traefik_behind: bool,
     /// The address of the page being answered (`/admin/users?x=1`), so a
     /// "sign in first" page can bring the visitor back here afterwards.
     pub here: Arc<str>,
+    /// The page to come back to after a detour (setting up two-factor): the
+    /// page itself, or for a sent form the page it was on. Empty when that
+    /// isn't known.
+    pub came_from: Arc<str>,
     /// The time zone dates are shown in (a setting; UTC until chosen).
     pub time_zone: jiff::tz::TimeZone,
     /// The admin's chosen theme.
@@ -92,6 +101,11 @@ pub struct Ui {
     /// The live fun theme's colour set (step 26), when the theme has a
     /// scene: always one of its own keys. `None`: no scene.
     pub colour_set: Option<Arc<str>>,
+    /// The live theme is a downloaded one with a scene (0.0.6): its colour
+    /// sets, none when it has a light and a dark side instead.
+    pub downloaded_sets: Option<Arc<[crate::theme::scene::ColourSet]>>,
+    /// There are themes to download, so Appearance has a tab for them.
+    pub theme_downloads: bool,
     /// A fingerprint of the admin's own CSS, when there is some.
     pub custom_css_version: Option<Arc<str>>,
     /// Switched-on plugins with CSS: key and version, each a stylesheet.
@@ -137,7 +151,12 @@ tokio::task_local! {
 impl Ui {
     /// The words for `text` in this visitor's language.
     pub fn t(&self, text: Text) -> Cow<'static, str> {
-        text.say(self.language)
+        let said = text.say(self.language);
+        if self.traefik {
+            crate::traefik::words::instead(text, said)
+        } else {
+            said
+        }
     }
 
     /// The words for `text` with `value` (a name, never more words) put
@@ -190,6 +209,19 @@ impl Ui {
             .flatten()
     }
 
+    /// The live theme's colour sets, built in or downloaded.
+    pub fn sets(&self) -> &[crate::theme::scene::ColourSet] {
+        self.downloaded_sets
+            .as_deref()
+            .unwrap_or_else(|| crate::theme::scene::sets(&self.theme))
+    }
+
+    /// Whether the live theme draws a scene behind the page.
+    pub fn has_scene(&self) -> bool {
+        !self.plain_look
+            && (self.downloaded_sets.is_some() || crate::theme::scene::scene(&self.theme).is_some())
+    }
+
     /// The site whose settings the admin page being answered shows. `?site=`
     /// is only read on a site's own settings pages (see
     /// [`crate::web::site_scope::is_per_site`]); on every other page, and
@@ -212,7 +244,10 @@ impl Default for Ui {
             language: Language::default(),
             site_name: Arc::from(crate::auth::DEFAULT_SITE_NAME),
             home_network_only: false,
+            traefik: false,
+            traefik_behind: false,
             here: Arc::from("/"),
+            came_from: Arc::from(""),
             time_zone: jiff::tz::TimeZone::UTC,
             theme: Arc::from(crate::theme::builtin::STANDARD),
             theme_has_dark: true,
@@ -223,6 +258,8 @@ impl Default for Ui {
             public_page: false,
             personal: crate::auth::PersonalLook::default(),
             colour_set: None,
+            downloaded_sets: None,
+            theme_downloads: false,
             custom_css_version: None,
             plugin_css: Arc::from([]),
             plain_look: false,
@@ -354,6 +391,7 @@ pub fn page_with_meta(
         && [
             crate::web::pages::common::ADMIN_MAIL,
             crate::web::pages::common::ADMIN_CLOUDFLARE,
+            crate::web::pages::common::ADMIN_CLOUDFLARE_ONLINE,
         ]
         .contains(&here_path);
     // A board gets the room: the menu beside it is icons only.
@@ -404,6 +442,13 @@ pub fn page_with_meta(
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
                 }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
+                // Futurism's line work: the shapes first, then the script that
+                // draws them (deferred scripts run in this order). Only a
+                // downloaded Futurism can be the live theme.
+                @if !ui.plain_look && &*ui.theme == "futurism" {
+                    script src=(crate::web::assets::FUTURISM_LIB_SCRIPT_PATH) defer {}
+                    script src=(crate::web::assets::FUTURISM_SCRIPT_PATH) defer {}
+                }
                 @if globe.is_some() {
                     @for script in crate::web::assets::GLOBE_SCRIPTS {
                         script src=(script) defer {}
@@ -428,11 +473,11 @@ pub fn page_with_meta(
                     meta name="twitter:card" content="summary";
                 }
             }
-            body.public[ui.public_page && !ui.plain_look].with-sidebar[signed_in].has-top-tabs[crate::web::shell::has_top_tabs(ui)].is-folded[signed_in && (ui.shell.folded || on_a_board)].in-settings[settings_area].one-column[one_column].on-board[on_a_board] data-globe=[globe.as_deref()] {
+            body.public[ui.public_page && !ui.plain_look].with-sidebar[signed_in].has-top-tabs[crate::web::shell::has_top_tabs(ui)].is-folded[signed_in && (ui.shell.folded || on_a_board)].in-settings[settings_area].one-column[one_column].on-board[on_a_board].side-empty[crate::web::shell::side_menu_empty(ui)] data-globe=[globe.as_deref()] data-select-all=[signed_in.then(|| ui.t(Text::BellSelectAll))] {
                 // The first thing a keyboard reaches, so nobody has to tab
                 // through the header on every page.
                 // A fun theme's scene (step 26): empty layers its CSS draws on.
-                @if !ui.plain_look && crate::theme::scene::scene(&ui.theme).is_some() {
+                @if ui.has_scene() {
                     (scene_layer(ui))
                 }
                 a.skip-link href="#main" { (ui.t(Text::SkipToContent)) }
@@ -454,6 +499,15 @@ pub fn page_with_meta(
                             (banner.message)
                             " "
                             span.banner-until { (ui.t_with(Text::BannerUntil, &banner.until)) }
+                        }
+                    }
+                    @if ui.traefik_behind && here_path != crate::web::pages::common::ADMIN_CADDY {
+                        div.banner.banner-warning role="status" {
+                            strong.banner-label { (ui.t(Text::BannerWarning)) }
+                            " "
+                            (crate::traefik::words::BEHIND)
+                            " "
+                            a href=(crate::web::pages::common::ADMIN_CADDY) { (crate::traefik::words::BEHIND_LINK) }
                         }
                     }
                     @if ui.in_maintenance {
@@ -522,6 +576,13 @@ pub fn bare_page(ui: &Ui, title: &str, body_class: &str, body: Markup) -> Respon
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
                 }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
+                // Futurism's line work: the shapes first, then the script that
+                // draws them (deferred scripts run in this order). Only a
+                // downloaded Futurism can be the live theme.
+                @if !ui.plain_look && &*ui.theme == "futurism" {
+                    script src=(crate::web::assets::FUTURISM_LIB_SCRIPT_PATH) defer {}
+                    script src=(crate::web::assets::FUTURISM_SCRIPT_PATH) defer {}
+                }
             }
             body class=(body_class) {
                 (body)
@@ -541,6 +602,12 @@ fn after_heading(main: Markup, line: &Markup) -> Markup {
         .into_string()
         .replacen("</h1>", &format!("</h1>{}", line.0), 1);
     maud::PreEscaped(joined)
+}
+
+/// What the browser calls a page with tabs: the tab, then the page
+/// ("Images · Containers"), so two tabs open side by side can be told apart.
+pub fn tab_title(ui: &Ui, tab: &str, page: &str) -> String {
+    [tab, &*ui.t(Text::SiteDotSeparator), page].concat()
 }
 
 /// The browser-tab title: `Page – Name`, and on Home `Name – Tagline`. A page
@@ -589,7 +656,8 @@ pub enum InputKind {
     DateTime,
 }
 
-/// What an empty box for a saved password or key shows (2026-12-06). Only a stand-in: the
+/// What an empty box for a saved password or key shows (2026-12-06:
+/// stars, not a blank space). Only a stand-in: the
 /// box's value stays empty, so it is never sent as the password.
 pub const SAVED_SECRET_SHOWN: &str = "*************";
 
@@ -1181,17 +1249,16 @@ impl<'a> PageHead<'a> {
 /// Before this, the line under each h1 meant something different on each
 /// page: a purpose, a cross-reference, or a bare link.
 pub fn page_head(ui: &Ui, title: &str, head: PageHead<'_>) -> Markup {
+    let how = head.id.unwrap_or("page");
     html! {
         header.page-head {
-            h1 id=[head.id] { (title) }
+            @if let Some(more) = head.more {
+                h1 { (explained(ui, head.id, how, title, more)) }
+            } @else {
+                h1 id=[head.id] { (title) }
+            }
             @if let Some(lead) = head.lead {
                 p.lead { (lead) }
-            }
-            @if let Some(more) = head.more {
-                details.how {
-                    summary { (ui.t(Text::HowThisWorks)) }
-                    p { (more) }
-                }
             }
             @if let Some((words, href)) = head.see_also {
                 p.see-also { (ui.t(Text::SeeAlso)) " " a href=(href) { (ui.t(words)) } }
@@ -1200,13 +1267,44 @@ pub fn page_head(ui: &Ui, title: &str, head: PageHead<'_>) -> Markup {
     }
 }
 
-/// A longer explanation folded under "How this works" inside a part of a
-/// page (#467), after a short first sentence: the [`page_head`] pattern.
-pub fn how(ui: &Ui, more: Markup) -> Markup {
+/// What goes inside a heading with a longer explanation (#467, #606): the
+/// words, an "i" button and the text it opens. A native popover, so it works
+/// by click, tap and keyboard, closes with Esc and needs no script
+/// (`static/shell.js` only places it beside the button). `id` names the words
+/// alone, not the button.
+fn explained(ui: &Ui, id: Option<&str>, key: &str, title: &str, more: Markup) -> Markup {
+    let how = [key, "-how"].concat();
+    let name = ui.t(Text::HowThisWorks);
     html! {
-        details.how {
-            summary { (ui.t(Text::HowThisWorks)) }
-            p { (more) }
+        span.how-title id=[id] { (title) }
+        button.how-button type="button" popovertarget=(how) aria-label=(name) title=(name) { "i" }
+        span.how-text id=(how) popover { (more) }
+    }
+}
+
+/// An h2 whose longer explanation opens from an "i" beside it.
+pub fn h2_explained(ui: &Ui, id: &str, title: &str, more: Markup) -> Markup {
+    html! {
+        h2 { (explained(ui, Some(id), id, title, more)) }
+    }
+}
+
+/// [`section_titled`] with [`h2_explained`] as its heading.
+pub fn section_explained(
+    ui: &Ui,
+    id: &str,
+    heading: &str,
+    more: Markup,
+    hint: Option<Markup>,
+    body: Markup,
+) -> Markup {
+    html! {
+        section.card.part aria-labelledby=(id) {
+            (h2_explained(ui, id, heading, more))
+            @if let Some(hint) = hint {
+                p.hint { (hint) }
+            }
+            (body)
         }
     }
 }
@@ -1243,7 +1341,7 @@ pub fn two_factor_gate(ui: &Ui, text: Text) -> Markup {
                 " "
                 (ui.t(text))
             }
-            p { a href=(crate::web::pages::common::ACCOUNT) { (ui.t(Text::SetUpTwoFactorLink)) } }
+            p { a href=(crate::web::pages::common::set_up_two_factor(&ui.came_from)) { (ui.t(Text::SetUpTwoFactorLink)) } }
         }
     }
 }
@@ -1424,7 +1522,8 @@ impl Brand {
 }
 
 /// [`submit_button`] in a media server's own colour and font (#479;
-/// 2026-12-06). The words always name the server, so the colour
+/// 2026-12-06: one in Jellyfin's purple, one in Plex's yellow-orange, each in
+/// its app's font). The words always name the server, so the colour
 /// never carries the meaning; high contrast makes it a plain button.
 pub fn brand_button(ui: &Ui, brand: Brand, text: Text) -> Markup {
     html! {
@@ -1445,6 +1544,24 @@ pub fn secondary_button(ui: &Ui, text: Text, context: Option<(Text, &str)>) -> M
             (ui.t(text))
             @if let Some((phrase, value)) = context {
                 (screen_reader_context(ui, phrase, value))
+            }
+        }
+    }
+}
+
+/// Where people can give money to the team. Without an address there is no
+/// button.
+pub const DONATE_ADDRESS: Option<&str> = None;
+
+/// The version box's button to give money to the team (2026-12-22), in a new
+/// tab.
+pub fn donate_button(ui: &Ui, address: Option<&str>) -> Markup {
+    html! {
+        @if let Some(address) = address {
+            a.button.button-secondary.donate href=(address) target="_blank" rel=(NEW_TAB_REL) {
+                (crate::web::shell::icon("heart"))
+                (ui.t(Text::DonateButton))
+                (screen_reader_context(ui, Text::OpensInNewTab, ""))
             }
         }
     }
@@ -1822,7 +1939,9 @@ mod tests {
         )
         .into_string();
         assert!(
-            full.starts_with(r#"<header class="page-head"><h1 id="look-heading">Look</h1>"#),
+            full.starts_with(
+                r#"<header class="page-head"><h1><span class="how-title" id="look-heading">Look</span><button "#
+            ),
             "{full}"
         );
         assert!(
@@ -1830,20 +1949,26 @@ mod tests {
             "{full}"
         );
         assert!(
-            full.contains("<details class=\"how\"><summary>How this works</summary><p>Themes come from packages.</p></details>"),
+            full.contains(r#"popovertarget="look-heading-how" aria-label="How this works""#),
+            "{full}"
+        );
+        assert!(
+            full.contains(
+                r#"<span class="how-text" id="look-heading-how" popover>Themes come from packages.</span></h1>"#
+            ),
             "{full}"
         );
         assert!(
             full.contains(r#"<p class="see-also">See also: <a href="/admin/branding">"#),
             "{full}"
         );
-        // In that order: purpose, then the details, then the cross-reference.
-        let (lead, more, see) = (
-            full.find("lead").unwrap(),
-            full.find("how").unwrap(),
+        // In that order: the heading and its "i", purpose, cross-reference.
+        let (how, lead, see) = (
+            full.find("how-text").unwrap(),
+            full.find("class=\"lead\"").unwrap(),
             full.find("see-also").unwrap(),
         );
-        assert!(lead < more && more < see, "{full}");
+        assert!(how < lead && lead < see, "{full}");
 
         let bare = page_head(&ui, "Users", PageHead::default()).into_string();
         assert_eq!(bare, r#"<header class="page-head"><h1>Users</h1></header>"#);
@@ -1934,6 +2059,22 @@ mod tests {
         let once = qr_code(&ui, ADDRESS, Text::SetUpQrLabel).unwrap();
         let again = qr_code(&ui, ADDRESS, Text::SetUpQrLabel).unwrap();
         assert_eq!(once.into_string(), again.into_string());
+    }
+
+    #[test]
+    fn the_donate_button_opens_its_address_and_is_left_out_without_one() {
+        let ui = Ui::default();
+        let shown = donate_button(&ui, Some("https://give.example/team")).into_string();
+        assert!(
+            shown.contains("href=\"https://give.example/team\""),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("rel=\"noopener noreferrer\"") && shown.contains("target=\"_blank\""),
+            "{shown}"
+        );
+        assert!(shown.contains("Donate to bottleship team"), "{shown}");
+        assert!(donate_button(&ui, None).into_string().is_empty());
     }
 
     #[test]

@@ -33,6 +33,9 @@ pub fn with_level(value: &str, level: Option<super::chips::Level>) -> String {
 
 /// What a host's Ghostship must do before a part can show anything.
 pub fn allow_in_ghostship(word: &str) -> String {
+    if ghostship_proto::CODE_ONLY_WORDS.contains(&word) {
+        return crate::machines::system_words::how_to_allow(word);
+    }
     format!(
         "This host doesn't allow it yet. On that host, add \"{word}\" to GHOSTSHIP_ALLOW and restart Ghostship."
     )

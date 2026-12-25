@@ -94,13 +94,14 @@ referring address is ever written down.
 **The network map (step 44).** If an admin connects a router (OpenWrt), a UniFi controller or a
 Ghostship that allows it, Bottleship keeps the devices on the home network: each one's hardware
 address, the addresses and name its sources report, what it connects through, and when it was
-first and last seen, plus any name, place or "known" an admin gives it. From UniFi it also keeps
+first and last seen, plus any name, place, "known", tags or notes an admin gives it, and the links an
+admin draws between devices. From UniFi it also keeps
 how each is doing now: the Wi-Fi network's name or switch port, how long it has been connected, its
 speed down and up at that moment and UniFi's experience score, and for routers, switches and access
 points their model, firmware, uptime, client count and whether the internet is up. Only the newest
 report from each source is kept, overwritten every few minutes, so there's no history of who was
 home when, and no traffic graphs over time. Only admins see it. Devices nobody
-named, placed or marked known go after 30 days unseen; **Forget this device** deletes one at once,
+named, placed, marked known, noted, tagged or linked go after 30 days unseen; **Forget this device** deletes one at once,
 and removing a source removes what it reported. A phone's name (often the owner's name) can be
 among them. See [The network map](NETWORK.md).
 
@@ -168,6 +169,22 @@ board never makes Bottleship ask an app for anything, so the app's logs don't sh
 Visitors only get a poster for an item they may see, and the page never shows its address on your
 app. Plex makes its small posters itself from artwork it already has.
 
+**Cameras (Frigate).** A Cameras item starts admins only. Its small pictures of what Frigate detected
+pass through Bottleship the same way as posters: in memory for an hour, never on disk or in backups,
+and a page never shows a camera's or Frigate's address. There is no live video. For the zones an
+admin picks, Bottleship asks Frigate every 30 seconds what it detected. An alert has only what was
+seen, the zone and the camera; a face or number plate Frigate recognised is never read for it. The
+database keeps the ids of the last hour's detections in those zones, so each is told once.
+
+**Requests (Seerr).** Only while someone ticked the alert for it, Bottleship asks Seerr every five
+minutes for the newest requests. The alert has who asked (their name in Seerr, never an email
+address) and the title. Only the number of the newest request is kept, besides the alert itself.
+
+**Is the internet there.** Only while someone ticked the alert for it, Bottleship opens a connection
+to a public name server (Cloudflare's 1.1.1.1) every minute and closes it again. When that doesn't
+answer it tries Quad9's 9.9.9.9 and the IPv6 addresses of both, and while none of them answers it
+tries again every 15 seconds. They see your home's internet address, and nothing is sent.
+
 **GeoMetrikks (visitor map).** If you run GeoMetrikks and connect it, a Visitor map item shows
 how many requests, visitors and countries it saw, and the countries with their counts. Bottleship
 asks GeoMetrikks only for those numbers, with a read-only key, and keeps only the latest, like every
@@ -215,10 +232,10 @@ ticked, whoever reads them there.
 
 **Graph items (0.0.5).** A Graph item draws readings of your hosts, which Bottleship already
 keeps, and of Pi-hole (how many queries, how many blocked), qBittorrent (download and upload
-speed) and Jellyfin (how many streams are playing). Of these apps only the numbers are kept, one
-a minute for 24 hours, and only while a Graph item shows that app: no names, titles or addresses
-looked up. The item starts **admins only**; if an admin opens it to others, they see the apps'
-numbers but never the hosts'.
+speed), Jellyfin (how many streams are playing) and UniFi (the internet's download and upload
+speed, from the gateway). Of these apps only the numbers are kept, one a minute for 24 hours, and
+only while a Graph item shows that app: no names, titles or addresses looked up. The item starts
+**admins only**; if an admin opens it to others, they see the apps' numbers but never the hosts'.
 
 **Weather and news tiles (step 45e).** A weather tile sends a place to Open-Meteo
 (api.open-meteo.com, or your own Open-Meteo) **every 10 minutes**. Bottleship keeps
@@ -244,6 +261,15 @@ release connection asks GitHub (api.github.com) for the repository's newest rele
 your server's internet address, and that Bottleship is asking
 (`User-Agent: Bottleship`); none sees anything about who reads the tile. The Yahoo
 address isn't an official interface and may stop working.
+
+**What is changing (container updates).** When an admin opens that screen, Bottleship asks GitHub
+(api.github.com) for the releases of each waiting image whose project page is on GitHub, at most
+20 projects, and keeps each answer for 6 hours. Nothing is asked in the background. GitHub sees
+which projects were asked about, your server's internet address and that Bottleship is asking
+(`User-Agent: Bottleship/<version>`). Separately, on a host that allows updates, Ghostship asks
+each newer image's own registry for its labels. A registry may keep the image's config file on
+another storage host and send Ghostship there; that host then sees the machine's internet address
+too (no login or token goes to it).
 
 **Archive Team Warrior.** A Warrior connection listens to your own Warrior's web page for 2.5 seconds every 30 seconds. It never leaves your network: only the address you gave is asked.
 
@@ -280,6 +306,14 @@ About a minute after starting, and then once a day, Bottleship asks GitHub for t
 release's number. GitHub sees your server's internet address, that it is Bottleship asking
 and which version. Nothing about people or your setup is sent. It is on to start with. Turn it off, or name another address, in
 **Settings**.
+
+## Getting more themes
+
+Only when an admin opens **Get more themes** (Settings → Appearance), or presses a button there,
+Bottleship asks `bottleship.tech` for its list of themes, their pictures and the theme they pick.
+That site sees your server's internet address, that it is Bottleship asking (not which version)
+and which files were asked for. Nothing about people or your setup is sent, and visitors' browsers
+never go there.
 
 ## Getting your data, deleting your account
 

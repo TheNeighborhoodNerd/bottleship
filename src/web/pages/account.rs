@@ -102,12 +102,11 @@ pub async fn render(
         (Err(error), _) | (_, Err(error)) => return server_error(error),
     };
     // The live fun theme's colour sets (step 26), and this person's choice.
-    let (scene_sets, own_set) = match (
-        auth.look().await,
-        auth.personal_colour_set(who.account_id()).await,
-    ) {
-        (Ok(look), Ok(own)) => (crate::theme::scene::sets(&look.theme), own),
-        (Err(error), _) | (_, Err(error)) => return server_error(error),
+    let live = Ui::current();
+    let scene_sets = live.sets();
+    let own_set = match auth.personal_colour_set(who.account_id()).await {
+        Ok(own) => own,
+        Err(error) => return server_error(error),
     };
     // Collections this person may change without being an admin (step 27b).
     let editable = match context
@@ -359,7 +358,14 @@ pub async fn render(
                 @if !ways.has_password {
                     p { (ui.t(Text::TwoFactorNoPasswordProof)) }
                 }
-                form method="post" action=(TWO_FACTOR_START) novalidate {
+                // Where to go once it is on (#631). In the address, so a wrong
+                // password doesn't lose it.
+                @let then = next_page(context.query.get("then").unwrap_or(""));
+                @let start = then.map_or_else(
+                    || TWO_FACTOR_START.to_string(),
+                    |then| [TWO_FACTOR_START, "?then=", &crate::web::form::percent_encode(&then)].concat(),
+                );
+                form method="post" action=(start) novalidate {
                     (super::other_logins::proof_field(&ui, &ways, problems, "two_factor_proof"))
                     (submit_button(&ui, Text::TwoFactorStartButton))
                 }
@@ -732,18 +738,10 @@ async fn signed_out(context: &Context, to: &str) -> Response {
 /// is stored. `None` when saved; otherwise the answer to send instead.
 async fn save_colour_set(context: &Context, who: &UserSession, wanted: &str) -> Option<Response> {
     let auth = &context.state.auth;
-    let live = match auth.look().await {
-        Ok(look) => look.theme,
-        Err(error) => return Some(server_error(error)),
-    };
+    let live = Ui::current();
     let set = match wanted {
         "site" => None,
-        key if crate::theme::scene::sets(&live)
-            .iter()
-            .any(|set| set.key == key) =>
-        {
-            Some(key.to_string())
-        }
+        key if live.sets().iter().any(|set| set.key == key) => Some(key.to_string()),
         _ => {
             return Some(axum::response::IntoResponse::into_response(
                 axum::http::StatusCode::BAD_REQUEST,

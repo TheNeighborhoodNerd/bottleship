@@ -194,7 +194,13 @@ fn remove_page(machine: &Machine, pod: &Pod) -> Response {
 
 /// `POST /admin/machines/pod`: start, stop, restart or remove a pod.
 /// Remove shows its containers first and only goes ahead with `sure`.
-pub async fn action(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
+    // Everyday, except removing one (#636).
+    let safe = PodAction::from_word(answer(&posted.answers, "action")) != Some(PodAction::Remove);
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();

@@ -11,10 +11,14 @@ pub const SESSION_BUSY: &str =
 pub const SESSION_UNKNOWN: &str = "Bottleship doesn't know this host (it was removed, or Bottleship was reinstalled). Pair it again.";
 
 pub const TITLE: &str = "Hosts";
+/// The page in Settings, so it isn't taken for the menu's Hosts.
+pub const SETTINGS_TITLE: &str = "Host settings";
 pub const INTRO: &str = "Ghostship is a small companion container, one on each host. It is optional: without it, Bottleship has no host stats, container care or watchdog.";
 pub const INTRO_MORE: &str = "It connects out to Bottleship (it opens no port), proves who it is, and reports the host's readings. It does only what that host's own settings allow.";
 pub const NONE: &str = "No hosts yet.";
 pub const ADD_HEADING: &str = "Add a host";
+/// The Hosts page's button to it.
+pub const ADD_HOST_BUTTON: &str = "Add host";
 pub const ADD_NAME: &str = "Name";
 pub const ADD_NAME_HINT: &str = "What you call it, like \"Media server\" or \"Pi in the hall\".";
 pub const ADD_ADDRESS: &str = "Bottleship's address, as that host reaches it";
@@ -27,20 +31,57 @@ pub const TOO_MANY: &str = "Bottleship has as many hosts as it can keep (50).";
 pub const ADDRESS_BAD: &str = "Give an address starting with http:// or https://.";
 
 pub const CODE_TITLE: &str = "Pair the host";
-pub const CODE_INTRO: &str = "On that host, start Ghostship with the file or command below: the code is in it, and Ghostship pairs itself when it first starts. The code works once, for 10 minutes. Ghostship mounts only what it needs: the container socket for the container list, and / read-only for disk space.";
+pub const CODE_INTRO: &str = "On that host, start Ghostship with the file or command below: the code is in it, and Ghostship pairs itself when it first starts. The code works once, for 10 minutes. It gives Ghostship the container socket for the container list (with Podman also systemd's bus and your quadlet files, for containers systemd runs), and what it reads the system disk's space from, read-only.";
 pub const CODE_PODMAN: &str = "With Podman (recommended)";
 pub const CODE_PODMAN_SOCKET: &str = "Once, as the account that runs your containers, make the folder for the file and switch on Podman's socket so Ghostship can see them:";
+pub const CODE_PODMAN_SAME_MACHINE: &str = "On the host that runs Bottleship itself, a Podman container can't reach Bottleship at the host's own address. There, change the GHOSTSHIP_BOTTLESHIP line to http://host.containers.internal:8585 (with Bottleship's port, if you changed it).";
 pub const CODE_PODMAN_BUS: &str = "Ghostship also uses your account's own D-Bus session (the file /run/user/<id>/bus) to restart containers. On a fresh Debian or Ubuntu install it with sudo apt install dbus-user-session and sign in again; without it the file fails with \"statfs /run/user/1000/bus: no such file or directory\".";
 pub const CODE_PODMAN_FILE: &str = "Put this in ~/.config/containers/systemd/ghostship.container:";
-pub const CODE_PODMAN_SAME_MACHINE: &str = "On the host that runs Bottleship itself, a Podman container can't reach Bottleship at the host's own address. There, change the GHOSTSHIP_BOTTLESHIP line to http://host.containers.internal:8585 (with Bottleship's port, if you changed it).";
 pub const CODE_PODMAN_START: &str = "Start it. It pairs itself:";
 pub const CODE_PODMAN_LINGER: &str = "If this host doesn't run Bottleship, also run sudo loginctl enable-linger $USER once, so Ghostship keeps running when you're signed out.";
 pub const CODE_DOCKER: &str = "With Docker";
+pub const CODE_DOCKER_DISKS: &str = "This shows the space of the system disk only. For each other disk, put a line like this one above the last line before you run it, with that disk's own folder and a name:";
+pub const DOCKER_DISK_LINE: &str =
+    "  --mount type=bind,src=/mnt/films,dst=/disks/films,readonly,bind-recursive=disabled \\";
+pub const CODE_PODMAN_DISKS: &str = "This shows the space of the system disk. For each other disk, put a line like this one under [Container], with that disk's own folder and a name:";
+/// For a host whose other disks Bottleship knows: they are in the file.
+pub const FILE_DISKS_IN: &str = "The other disks this host shows have their line in it already. Take out the line of a disk that isn't always there: Ghostship doesn't start without its folder. For another disk, add a line like this one:";
+/// One disk, read-only and by itself. Keep all three options.
+pub const PODMAN_DISK_LINE: &str = "Mount=type=bind,src=/mnt/films,dst=/disks/films,ro=true,bind-nonrecursive=true,bind-propagation=private";
+/// The disks left out of the file for Podman in an account of its own, with
+/// the setup command's reason (`scripts/bottleship-setup.sh`).
+#[must_use]
+pub fn disks_left_out(folders: &[String]) -> String {
+    let (names, inside) = match folders {
+        [rest @ .., last] if !rest.is_empty() => {
+            ([&rest.join(", "), " or ", last].concat(), "each of them")
+        }
+        _ => (folders.concat(), "it"),
+    };
+    format!(
+        "It can't show {names}: something else is mounted inside {inside}, and Podman in your own account can't share the one without the other."
+    )
+}
+/// Rootless Podman refuses such a folder.
+pub const DISK_INSIDE_DISK: &str = "In your own account, a disk with another disk mounted inside its folder can't be added: Ghostship wouldn't start. Give a folder on it that has none inside.";
 pub const CODE_PAIR: &str = "It pairs itself when it starts. If it didn't (Ghostship's log says why), pair it by hand within the 10 minutes, or make a new code:";
 pub const CODE_THEN: &str = "Readings start as soon as it has paired. To let Bottleship change what the host allows later, run ghostship qr on the host once and scan its code with an authenticator app. Its secret stays on that host.";
 pub const CODE_CHECK: &str = "Once it has paired, check that the host's page shows your host's own name, so you know the code wasn't used by another one.";
 pub const CODE_CHECK_LINK: &str = "Open the host's page";
-pub const CODE_SOCKET_NOTE: &str = "Whoever holds the container socket can do anything on that host. Ghostship keeps it safe by opening no port, obeying only Bottleship's signed requests, and doing only what its own settings allow. If you only want readings, leave out the lines with docker.sock, the Podman folder (/run/podman) and GHOSTSHIP_SOCKET (and --group-add), and \"containers\". The / mount is read-only and doesn't include other mounts, so it can't reach the socket either.";
+pub const CODE_SOCKET_NOTE: &str = "Whoever holds the container socket, or with Podman systemd's bus, can do anything on that host (with Podman in your own account: anything that account can). Ghostship keeps it safe by opening no port, obeying only Bottleship's signed requests, and doing only what its own settings allow.";
+/// Before the files (#628): what they hold besides, and how to do without.
+pub const LOOKS_IN_FILE: &str = "Each file also has lines for things Ghostship can only look at, where the host has them. They stay off unless you tick them or turn them on with this host's code. To leave one out, delete its lines before you start Ghostship:";
+pub const LOOKS_LOGS: &str =
+    "The system logs, which can hold passwords: every line with journal or JOURNAL_GROUP.";
+pub const LOOKS_SURICATA: &str = "Intrusion alerts: every line with suricata or SURICATA_GROUP.";
+pub const LOOKS_BUS: &str = "Disks, network settings and accounts, with Docker: the line with system_bus_socket. Podman as root has that line for restarting containers, and Podman in your own account doesn't have it.";
+pub const READINGS_ONLY: &str = "These lines are in the file even when you allow only readings, so that you can turn containers and what only looks on later with a code. If you only want readings, leave them out:";
+/// Which lines, for each file: every line with one of the texts it names.
+pub const READINGS_ONLY_ROOT: &str = "Podman as root: every line with podman.socket, /run/podman, system_bus_socket, /quadlets, journal, suricata or _GROUP.";
+pub const READINGS_ONLY_OWN: &str = "Podman in your own account: every line with /run/podman, /run/user-bus, /quadlets, journal, suricata or keep-groups.";
+pub const READINGS_ONLY_DOCKER: &str =
+    "Docker: every line with docker.sock, journal, suricata or system_bus_socket.";
+pub const READINGS_ONLY_LATER: &str = "If GHOSTSHIP_ALLOW has containers in it, take that word out too. To see any of it later, put the whole file in place again.";
 pub const BACK: &str = "Back to Hosts";
 
 pub const STATE_WAITING: &str = "Waiting to pair";
@@ -165,11 +206,43 @@ pub const CONTAINERS_OFF: &str =
     "Its host doesn't allow listing containers (add \"containers\" to GHOSTSHIP_ALLOW).";
 pub const NO_CONTAINERS: &str = "No containers.";
 pub const CONTAINERS_PROBLEM: &str = "Ghostship could not read the containers on this host.";
+/// The host isn't connected, so what it said last may be out of date (#623).
+#[must_use]
+pub fn problem_not_connected(last: &str) -> String {
+    format!(
+        "This may be out of date: Ghostship isn't connected now. It was last heard from on {last}."
+    )
+}
+#[must_use]
+pub fn problem_found(found: &str, started: &str) -> String {
+    format!(
+        "Found on {found}. Ghostship hasn't restarted since this was found: it has been running since {started}."
+    )
+}
+#[must_use]
+/// `read`: systemd says it has read the change; otherwise nobody could ask it.
+pub fn problem_file_changed(at: &str, read: bool) -> String {
+    let next = if read {
+        "Restart Ghostship to use the change."
+    } else {
+        "To use the change, run systemctl daemon-reload, then restart Ghostship."
+    };
+    format!("Its file was changed on {at}, but this Ghostship started before that. {next}")
+}
+pub const PROBLEM_RELOAD: &str = "Its file was changed, but systemd hasn't read the change yet. Run systemctl daemon-reload, then restart Ghostship.";
+pub const PROBLEM_FILE: &str = "Show the whole corrected file";
+/// The host's Ghostship runs with an older file
+/// ([`ghostship_proto::FEATURE_OLD_FILE`]).
+pub const OLD_FILE: &str = "Replace Ghostship's file on this host.";
+pub const OLD_FILE_WHY: &str = "The one it runs with is an old one, and gives Ghostship more of the host than it needs. The new one leaves that part out. The container socket is still in it, for the container list: if you only want readings, the page with the file says which lines to leave out. Pairing, history and what you allow stay as they are.";
+pub const OLD_FILE_SHOW: &str = "Show the new file";
+pub const PROBLEM_FILE_HINT: &str =
+    "Made for what this host allows now, with the commands to reload and restart Ghostship.";
 pub const CONTAINERS_PROBLEM_FIX: &str = "It says: ";
 pub const CONTAINERS_PROBLEM_DETAIL: &str = "What it said";
 pub const CONTAINERS_PROBLEM_HOST_PAGE: &str = "Details on the host page";
 pub const CHECK_AGAIN_BUTTON: &str = "Check again";
-pub const CONTAINERS_PROBLEM_HELP: &str = "Check that the container engine is running, that Ghostship can reach its socket, and that the account Ghostship runs as is allowed to read it. The setup steps on Settings, Hosts show how for Podman and Docker.";
+pub const CONTAINERS_PROBLEM_HELP: &str = "Check that the container engine is running, that Ghostship can reach its socket, and that the account Ghostship runs as is allowed to read it. The setup steps on Host settings show how for Podman and Docker.";
 pub const CONTAINERS_OLD: &str =
     "The list below is the last one it could read, and may be out of date. Last read: ";
 /// Beside the short notice on pages that show the last good list.
@@ -204,7 +277,9 @@ pub fn duration(seconds: i64) -> String {
         (seconds % 86_400) / 3600,
         (seconds % 3600) / 60,
     );
-    if days > 0 {
+    if days == 1 {
+        format!("1 day {hours} h")
+    } else if days > 0 {
         format!("{days} days {hours} h")
     } else if hours > 0 {
         format!("{hours} h {minutes} min")
@@ -246,6 +321,11 @@ pub fn speed(bytes: u64) -> String {
 /// "down 1.2 MB/s, up 30 KB/s" for a network interface.
 pub fn network_line(receive: u64, send: u64) -> String {
     format!("down {}, up {}", speed(receive), speed(send))
+}
+
+/// After a Wi-Fi card's speeds.
+pub fn wifi_line(dbm: i8) -> String {
+    format!("\u{b7} Wi-Fi signal {dbm} dBm")
 }
 
 /// "1200 rpm", or "stopped" for a fan that reads nothing.
@@ -452,19 +532,37 @@ pub fn used_of(used: i64, total: i64) -> String {
     format!("{} of {}", size(used), size(total))
 }
 
+/// Three files stand for the system disk, as in the quadlet files: only the
+/// ones the host has (Alpine and some NAS systems lack one), or Docker
+/// wouldn't start Ghostship.
+const SYSTEM_FILES: &str = "$(for f in machine-id os-release passwd; do test -e /etc/$f && echo \"--mount type=bind,src=/etc/$f,dst=/disks/system/etc/$f,readonly\"; done)";
+
 /// The commands for the machine to pair, with Bottleship's address and the
 /// code.
-pub fn snippet(address: &str, image: &str, code: &str) -> String {
+pub fn snippet(address: &str, image: &str, code: &str, allow: &str, keys: &str) -> String {
+    let passkey = if keys.is_empty() {
+        String::new()
+    } else {
+        format!("\n  -e GHOSTSHIP_PASSKEY={keys} \\")
+    };
+    // The host itself, as the setup command writes it: on Linux, Docker knows
+    // the name only when told.
+    let own_host = if address.contains("//host.docker.internal") {
+        "\n  --add-host host.docker.internal:host-gateway \\"
+    } else {
+        ""
+    };
     format!(
-        "docker run -d --name ghostship --restart unless-stopped \\
+        "docker run -d --name ghostship --restart unless-stopped \\{own_host}
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \\
   --group-add \"$(stat -c %g /var/run/docker.sock)\" \\
   -v /var/run/docker.sock:/var/run/docker.sock \\
-  --mount type=bind,src=/,dst=/disks/system,readonly,bind-recursive=disabled \\
+  {SYSTEM_FILES} \\
   -v ghostship-data:/data \\
+  -e GHOSTSHIP_NAME=\"$(uname -n)\" \\
   -e GHOSTSHIP_BOTTLESHIP='{address}' \\
   -e GHOSTSHIP_PAIR_CODE='{code}' \\
-  -e GHOSTSHIP_ALLOW=stats,temperatures,disks,containers \\
+  -e GHOSTSHIP_ALLOW={allow} \\{passkey}
   {image}"
     )
 }
@@ -488,10 +586,8 @@ systemctl --user enable --now podman.socket";
 ///   uid inside and out. systemd's user bus checks that the uid a client
 ///   says it is matches the socket's, so as uid 0 (or the image's nonroot)
 ///   it refused Ghostship ("EXTERNAL rejected").
-/// - `/` is bound read-only *recursively*: rootless Podman can't make a
-///   non-recursive bind of `/` (the mounts under it are locked to the
-///   user namespace; runc says "invalid argument"). Rootless, that only
-///   shows what the account can already read.
+/// - The system disk is three files of it, which Ghostship reads; the disk's
+///   space is asked through them. `%H` is the host's name.
 /// - `%t` is the account's runtime folder (`/run/user/<uid>`).
 /// - `SecurityLabelDisable=true`: under SELinux (Fedora, 2026-12-13) a
 ///   confined container may not use Podman's socket nor write the stacks
@@ -504,7 +600,12 @@ systemctl --user enable --now podman.socket";
 /// pairing code only letters, digits and `-`, so neither can break a line or
 /// bring a `%` specifier. The code (#444) pairs on the first start and is
 /// ignored after; once used it can't pair anything again.
-pub fn podman_quadlet(address: &str, image: &str, code: &str) -> String {
+pub fn podman_quadlet(address: &str, image: &str, code: &str, allow: &str, keys: &str) -> String {
+    let passkey = if keys.is_empty() {
+        String::new()
+    } else {
+        format!("\nEnvironment=GHOSTSHIP_PASSKEY={keys}")
+    };
     format!(
         "[Unit]
 Description=Ghostship
@@ -521,11 +622,14 @@ SecurityLabelDisable=true
 Volume=%t/podman:/run/podman
 Volume=%t/bus:/run/user-bus
 Volume=%h/.config/containers/systemd:/quadlets:ro
-Mount=type=bind,src=/,dst=/disks/system,ro=true
+Mount=type=bind,src=/etc/machine-id,dst=/disks/system/etc/machine-id,ro=true
+Mount=type=bind,src=/etc/os-release,dst=/disks/system/etc/os-release,ro=true
+Mount=type=bind,src=/etc/passwd,dst=/disks/system/etc/passwd,ro=true
 Volume=ghostship-data:/data:U
+Environment=GHOSTSHIP_NAME=%H
 Environment=GHOSTSHIP_BOTTLESHIP={address}
 Environment=GHOSTSHIP_PAIR_CODE={code}
-Environment=GHOSTSHIP_ALLOW=stats,temperatures,disks,containers
+Environment=GHOSTSHIP_ALLOW={allow}{passkey}
 Environment=GHOSTSHIP_QUADLETS=/quadlets
 Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock
 Environment=GHOSTSHIP_SYSTEMD=unix:path=/run/user-bus
@@ -541,16 +645,37 @@ WantedBy=default.target"
     )
 }
 
-/// The user Ghostship runs as when Podman runs as root. A fixed number, so
-/// the quadlet file can name it (a quadlet can't look a user up).
+/// The user Ghostship runs as under root Podman when [`needs_own_user`] says
+/// so. A fixed number, so the quadlet file can name it (a quadlet can't look a
+/// user up).
 pub const ROOTFUL_ID: u32 = 61500;
 
-/// Once, as root: a user of its own for Ghostship, Podman's socket opened to
+/// The words Ghostship refuses to have as root: polkit's rules limit them,
+/// and polkit never checks root (ghostship/src/config.rs).
+const OWN_USER_WORDS: [&str; 5] = [
+    "unit_control",
+    "stack_write",
+    "disks_change",
+    "network_change",
+    "accounts_change",
+];
+
+/// Whether what a host allows needs Ghostship to have a user of its own
+/// under root Podman. Without any of these it runs as root with every
+/// capability dropped, and the host needs no steps at all.
+#[must_use]
+pub fn needs_own_user<'a>(allow: impl IntoIterator<Item = &'a str>) -> bool {
+    allow
+        .into_iter()
+        .any(|word| OWN_USER_WORDS.contains(&word.trim()))
+}
+
+/// Only for [`needs_own_user`]. Once, as root: a user of its own for Ghostship, Podman's socket opened to
 /// that user's group, and the one permission it needs to restart quadlet
 /// services (nothing else). The same steps as docs/GHOSTSHIP.md.
 pub const ROOTFUL_PREPARE: &str = r##"mkdir -p /etc/containers/systemd
-groupadd --system --gid 61500 ghostship
-useradd --system --uid 61500 --gid 61500 --no-create-home --shell /usr/sbin/nologin ghostship
+getent group ghostship >/dev/null || groupadd --system --gid 61500 ghostship
+getent passwd ghostship >/dev/null || useradd --system --uid 61500 --gid 61500 --no-create-home --shell /usr/sbin/nologin ghostship
 mkdir -p /etc/systemd/system/podman.socket.d
 printf '[Socket]\nSocketGroup=ghostship\nExecStartPost=/usr/bin/chgrp ghostship /run/podman\nExecStartPost=/usr/bin/chmod 0750 /run/podman\n' > /etc/systemd/system/podman.socket.d/ghostship.conf
 systemctl daemon-reload && systemctl enable --now podman.socket && systemctl restart podman.socket
@@ -579,11 +704,28 @@ polkit.addRule(function(action, subject) {
 RULES"##;
 
 /// The quadlet file for Podman run as root, in
-/// `/etc/containers/systemd/ghostship.container`. Ghostship runs as the user
-/// from [`ROOTFUL_PREPARE`], starts after Podman's socket, reads the quadlet
-/// folder (read-only) and has containers on. Its data volume is given to that
-/// user on first start (`:U`).
-pub fn rootful_quadlet(address: &str, image: &str, code: &str) -> String {
+/// `/etc/containers/systemd/ghostship.container`. It works with Podman as
+/// installed: the socket is `root:root 0660` in a root-only folder, so
+/// Ghostship runs as root with every capability dropped (tried on Podman
+/// 5.4, 2026-12-22). Whoever can open that socket can do anything on the
+/// host, so another user would hold nothing back. With a word from
+/// [`needs_own_user`] it runs as the user from [`ROOTFUL_PREPARE`] instead.
+/// It turns Podman's socket on and starts after it, and reads the quadlet
+/// folder (read-only). Its data volume is given to its user at each start
+/// (`:U`). `SecurityLabelDisable=true` for the same reason as rootless. The
+/// system disk is the same three files as rootless (tried on Podman 4.9 and
+/// 5.4, 2026-12-23).
+pub fn rootful_quadlet(address: &str, image: &str, code: &str, allow: &str, keys: &str) -> String {
+    let passkey = if keys.is_empty() {
+        String::new()
+    } else {
+        format!("\nEnvironment=GHOSTSHIP_PASSKEY={keys}")
+    };
+    let user = if needs_own_user(allow.split(',')) {
+        ROOTFUL_ID
+    } else {
+        0
+    };
     format!(
         "[Unit]
 Description=Ghostship
@@ -596,15 +738,19 @@ ContainerName=ghostship
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
-User={ROOTFUL_ID}:{ROOTFUL_ID}
+User={user}:{user}
+SecurityLabelDisable=true
 Volume=/run/podman:/run/podman
 Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
 Volume=/etc/containers/systemd:/quadlets:ro
-Mount=type=bind,src=/,dst=/disks/system,ro=true
+Mount=type=bind,src=/etc/machine-id,dst=/disks/system/etc/machine-id,ro=true
+Mount=type=bind,src=/etc/os-release,dst=/disks/system/etc/os-release,ro=true
+Mount=type=bind,src=/etc/passwd,dst=/disks/system/etc/passwd,ro=true
 Volume=ghostship-data:/data:U
+Environment=GHOSTSHIP_NAME=%H
 Environment=GHOSTSHIP_BOTTLESHIP={address}
 Environment=GHOSTSHIP_PAIR_CODE={code}
-Environment=GHOSTSHIP_ALLOW=stats,temperatures,disks,containers
+Environment=GHOSTSHIP_ALLOW={allow}{passkey}
 Environment=GHOSTSHIP_QUADLETS=/quadlets
 Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock
 Environment=GHOSTSHIP_SYSTEMD=unix:path=/run/dbus/system_bus_socket
@@ -622,14 +768,287 @@ WantedBy=multi-user.target"
 
 pub const ROOTFUL_START: &str = "systemctl daemon-reload && systemctl start ghostship";
 
+/// What a new host's command allows unless more is ticked.
+pub const FIRST_ALLOW: [&str; 4] = ["stats", "temperatures", "disks", "containers"];
+/// What "Look after my containers" ticks on top (#629): nothing that makes,
+/// changes or removes one.
+pub const CARE_ALLOW: [&str; 5] = ["start", "stop", "restart", "update", "logs"];
+pub const ADD_CHOICE_LOOK: &str = "Only look";
+pub const ADD_CHOICE_CARE: &str = "Look after my containers";
+pub const ADD_CHOICE_EACH: &str = "Choose myself";
+pub const ADD_CHOICE_HINT: &str = "Look after my containers also lets Bottleship start, stop, restart and update them, and read their logs. The boxes below show what each choice ticks, and you can change them.";
+/// [`FIRST_ALLOW`] as the command writes it.
+pub const FIRST_ALLOW_LIST: &str = "stats,temperatures,disks,containers";
+pub const ADD_ALLOW_HEADING: &str = "What this host may do";
+pub const ADD_ALLOW_HINT: &str = "Ticked things go into the start command you copy to the host.";
+pub const ADD_ALLOW_POWER: &str = "Powerful ones: can only ever be set here or on the host";
+pub const ADD_ALLOW_POWER_HINT: &str = "Bottleship can't change these later. Before you run the command, check its GHOSTSHIP_ALLOW line: it should name only what you ticked. The next page adds the other lines each one needs.";
+
+/// What the host must have, or do, before `word` works. Shown beside its
+/// box; what the file itself needs, [`super::host_file`] writes.
+#[must_use]
+pub fn allow_needs(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "suricata" => "needs Suricata on the host",
+        "drives" => "needs the drive health timer on the host",
+        "snmp" => "needs your switch's SNMP name",
+        "lldp" => "needs lldpd on the host",
+        "vms" => "needs libvirt on the host",
+        "unit_control" | "stack_write" | "disks_change" | "network_change" | "accounts_change" => {
+            "extra steps on the host"
+        }
+        _ => return None,
+    })
+}
+
+// Ghostship's whole file (#624).
+/// The rules below are docs/GHOSTSHIP.md's own.
+pub const STACKS_RULE: &str = r##"install -d -o ghostship -g ghostship -m 0750 /etc/containers/systemd/bottleship
+cat > /etc/polkit-1/rules.d/52-ghostship-stacks.rules <<'RULES'
+// Ghostship may reload systemd, and start, stop and restart only units made from files in
+// Bottleship's stacks folder. Nothing else.
+polkit.addRule(function(action, subject) {
+    if (subject.user != "ghostship") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id == "org.freedesktop.systemd1.reload-daemon") {
+        return polkit.Result.YES;
+    }
+    if (action.id != "org.freedesktop.systemd1.manage-units") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var verb = action.lookup("verb");
+    var unit = action.lookup("unit");
+    if (["start", "stop", "restart", "reset-failed"].indexOf(verb) < 0 ||
+        !/^[A-Za-z0-9:_.\-]+\.service$/.test(unit)) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    try {
+        var source = polkit.spawn(["/usr/bin/systemctl", "show", "--property=SourcePath", "--value", "--", unit]).trim();
+        if (/^\/etc\/containers\/systemd\/bottleship\/[a-z0-9][a-z0-9_-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*\.(container|pod|kube|network|volume|image)$/.test(source)) {
+            return polkit.Result.YES;
+        }
+    } catch (error) {
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+RULES"##;
+/// Drive health: the hourly timer that reads the drives as root, so Ghostship
+/// never has to. docs/GHOSTSHIP.md's own.
+pub const DRIVES_TIMER: &str = r##"mkdir -p /var/lib/ghostship-smart
+cat > /usr/local/sbin/ghostship-smart <<'SCRIPT'
+#!/bin/sh
+# Reads every drive's SMART for Ghostship (Bottleship's drive health), as JSON.
+set -eu
+# Stop here if either is gone: an old file is noticed, an empty one is not.
+command -v smartctl >/dev/null
+command -v jq >/dev/null
+tmp=$(mktemp /var/lib/ghostship-smart/.drives.XXXXXX)
+{
+  printf '{"at":%s,"drives":[' "$(date +%s)"
+  first=1
+  for device in $(smartctl --scan -j | jq -r '.devices[].name'); do
+    # -n standby leaves a sleeping drive asleep; its last answer is used instead.
+    safe=$(echo "$device" | tr '/ ' '__')
+    answer=$(smartctl -n standby -j -a "$device" | jq -c 'del(.serial_number, .wwn, .logical_unit_id)') || true
+    if [ -n "$answer" ] && echo "$answer" | jq -e '.smart_status' >/dev/null 2>&1; then
+      printf '%s' "$answer" > "/var/lib/ghostship-smart/last$safe.json"
+    elif [ -f "/var/lib/ghostship-smart/last$safe.json" ]; then
+      answer=$(cat "/var/lib/ghostship-smart/last$safe.json")
+    else
+      continue
+    fi
+    [ "$first" = 1 ] || printf ','
+    printf '%s' "$answer"
+    first=0
+  done
+  printf ']}\n'
+} > "$tmp"
+chmod 644 "$tmp"
+mv "$tmp" /var/lib/ghostship-smart/drives.json
+SCRIPT
+chmod 755 /usr/local/sbin/ghostship-smart
+cat > /etc/systemd/system/ghostship-smart.service <<'UNIT'
+[Unit]
+Description=Read drive health for Ghostship
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ghostship-smart
+UNIT
+cat > /etc/systemd/system/ghostship-smart.timer <<'UNIT'
+[Unit]
+Description=Read drive health for Ghostship every hour
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload && systemctl enable --now ghostship-smart.timer"##;
+/// `NAMES` is the list of services.
+pub const UNITS_RULE: &str = r##"cat > /etc/polkit-1/rules.d/51-ghostship-services.rules <<'RULES'
+// The same names as GHOSTSHIP_UNITS; nothing else is allowed.
+var allowedUnits = [NAMES];
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "ghostship") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var verb = action.lookup("verb");
+    var unit = action.lookup("unit");
+    if (["start", "stop", "restart", "reset-failed"].indexOf(verb) >= 0 &&
+        allowedUnits.indexOf(unit) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+RULES"##;
+/// `ACTIONS` is one or more of the three lists below.
+pub const HOST_RULE: &str = r##"cat > /etc/polkit-1/rules.d/53-ghostship-host.rules <<'RULES'
+polkit.addRule(function(action, subject) {
+    if (subject.user != "ghostship") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var allowed = [
+ACTIONS
+    ];
+    if (allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+RULES"##;
+pub const RULE_DISKS: &str = r#"        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.filesystem-mount-system",
+        "org.freedesktop.udisks2.filesystem-fstab",
+        "org.freedesktop.udisks2.filesystem-unmount-others",
+        "org.freedesktop.udisks2.modify-device",
+        "org.freedesktop.udisks2.modify-device-system""#;
+pub const RULE_NETWORK: &str = r#"        "org.freedesktop.NetworkManager.checkpoint-rollback",
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.system""#;
+pub const RULE_ACCOUNTS: &str = r#"        "org.freedesktop.accounts.user-administration""#;
+pub const FILE_TITLE: &str = "Ghostship's file";
+#[must_use]
+pub fn file_heading(name: &str) -> String {
+    format!("{FILE_TITLE}: {name}")
+}
+
+/// The short names of these words, in one line.
+#[must_use]
+pub fn allow_names(list: &[&str]) -> String {
+    list.iter()
+        .map(|word| allow_short(word))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub const FILE_INTRO: &str = "This is the whole file for what you ticked. Bottleship hasn't changed anything: it counts once you put it on the host and restart Ghostship.";
+pub const FILE_OWN_LINES: &str = "It replaces the file you have. If you added lines of your own, such as more disks or a graphics card, copy them over.";
+/// Disks that already have a line in the host's file: Bottleship knows their
+/// names, not their folders, so it can't write the lines again.
+pub fn file_disks_to_copy(names: &[&str]) -> String {
+    format!(
+        "This host shows these other disks: {}. Copy their lines over from the file you have, or they are no longer shown.",
+        names.join(", ")
+    )
+}
+pub const FILE_KEYS_UNKNOWN: &str = "Bottleship can't read this host's passkeys right now. If the file you have has a GHOSTSHIP_PASSKEY line, copy it into the new one. Without it, those passkeys can't approve changes on this host any more. Or open this page again once the host is connected.";
+pub const FILE_ADDRESS: &str = "Check the address first: it must be the one after GHOSTSHIP_BOTTLESHIP= in the file you have now. With a wrong one, the host loses its connection.";
+pub const FILE_ALLOWS: &str = "Set on the host only, in this file:";
+pub const FILE_ALLOWS_NONE: &str = "Nothing from the host-only group is in this file.";
+pub const FILE_ADDED: &str = "Added, because something you ticked needs it:";
+pub const FILE_UPDATE: &str = "Update the file";
+pub const FILE_FIRST: &str = "First, on the host";
+pub const FILE_BACK: &str = "Back to the host";
+pub const FILE_SUBNET: &str = "Your home network";
+pub const FILE_SUBNET_HINT: &str =
+    "The range to look in, like 192.168.1.0/24. Up to four, separated by commas.";
+pub const FILE_SUBNET_BAD: &str =
+    "Give a home range like 192.168.1.0/24, no wider than /22, at most four.";
+pub const FILE_UNITS: &str = "System services";
+pub const FILE_UNITS_HINT: &str =
+    "The ones Ghostship may see or control, like jellyfin.service, caddy.service.";
+pub const FILE_UNITS_BAD: &str = "Give full names ending in .service, at most 16. Ghostship never touches SSH, the network, the firewall, cron or container engines.";
+pub const FILE_FIRST_SUBNET: &str =
+    "Change 192.168.1.0/24 in GHOSTSHIP_SUBNET to your own home network.";
+pub const FILE_FIRST_UNITS: &str = "Change CHANGE-ME.service to the services Ghostship may start and stop, everywhere it stands below.";
+pub const FILE_FIRST_DEVICES: &str = "Looking for devices also needs \"Devices on the network\". Tick it on the host's page, with the host's code.";
+pub const FILE_FIRST_SNMP: &str = "In GHOSTSHIP_SNMP, write your switch's name, address and read-only community. Write it only in the file on the host: Bottleship never needs it.";
+pub const FILE_FIRST_SURICATA: &str = "Set up Suricata (docs/SURICATA.md), with its log in /srv/suricata/log. Put the file in place after that: on a host without that folder its lines are taken out, and Ghostship doesn't start while Intrusion alerts is ticked. Then turn on Intrusion alerts in Settings, General.";
+pub const FILE_FIRST_LLDP: &str = "Install lldpd (on Debian and Ubuntu: apt install lldpd), then put the file in place: on a host without it, its line is taken out. lldpd has to start by itself with the host: if it isn't running when Ghostship starts, Ghostship doesn't start either. Your switch has to speak LLDP too.";
+pub const FILE_FIRST_VMS: &str = "libvirt has to be installed and running before you put the file in place: on a host without /run/libvirt/libvirt-sock-ro, its line is taken out. It has to start by itself with the host too: without that socket Ghostship doesn't start.";
+pub const FILE_FIRST_JOURNAL: &str = "The logs have to be kept on disk: if the folder /var/log/journal isn't there, make it (sudo mkdir -p /var/log/journal) and restart systemd-journald before you put the file in place. System logs can hold passwords that programs wrote there.";
+pub const FILE_FIRST_DRIVES: &str = "Install smartmontools and jq (on Debian and Ubuntu: apt install smartmontools jq). The steps below then set up a small timer that reads the drives every hour. Without it Ghostship doesn't start.";
+pub const FILE_PREPARE_ROOT: &str = "Once, as root, for what you ticked:";
+pub const FILE_PREPARE_OWN: &str =
+    "Once, for what you ticked. If it adds your account to a group, restart the host after it:";
+pub const FILE_LEFT_OUT: &str = "Left out here, because in your own account the rule would give every program you run the same power. They need Podman as root, or Docker:";
+pub const FILE_ROOT_PUT: &str =
+    "Put this in /etc/containers/systemd/ghostship.container, in place of what is there:";
+pub const FILE_OWN_PUT: &str =
+    "Put this in ~/.config/containers/systemd/ghostship.container, in place of what is there:";
+pub const FILE_DOCKER_PUT: &str =
+    "Run this as root. It replaces the Ghostship that runs now; its data and pairing stay:";
+/// The old command goes with the old container.
+pub const FILE_DOCKER_LINES: &str = "First, look at what Ghostship is given now: this lists its address for Bottleship, after GHOSTSHIP_BOTTLESHIP=, and its folders, so you can write the lines of your other disks again.";
+pub const FILE_DOCKER_LINES_COMMAND: &str = "docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' ghostship";
+pub const FILE_DOCKER_COMPOSE: &str =
+    "If you start Ghostship with a compose file, add the same lines there instead.";
+pub const FILE_START_ROOT: &str = "Then, as root:";
+pub const FILE_START_OWN: &str = "Then:";
+pub const FILE_CHECK: &str =
+    "Last, check that it runs. If it doesn't, its log says which line is wrong:";
+pub const FILE_LOG_ROOT: &str = "sudo journalctl -u ghostship -n 20";
+pub const FILE_LOG_OWN: &str = "journalctl --user -u ghostship -n 20";
+pub const FILE_LOG_DOCKER: &str = "docker logs --tail 20 ghostship";
+
+/// Docker's Ghostship as a user the host knows, so polkit can limit it: the
+/// user, and its data given to it.
+pub const DOCKER_OWN_USER: &str = r#"getent group ghostship >/dev/null || groupadd --system --gid 61500 ghostship
+getent passwd ghostship >/dev/null || useradd --system --uid 61500 --gid 61500 --no-create-home --shell /usr/sbin/nologin ghostship
+docker volume create ghostship-data >/dev/null
+chown -R 61500:61500 "$(docker volume inspect -f '{{.Mountpoint}}' ghostship-data)"
+mkdir -p /etc/polkit-1/rules.d"#;
+/// The system bus hangs up on an account the host doesn't know, so the host
+/// gets one with the image's number. It has no rights and no way to sign in.
+pub const DOCKER_BUS_USER: &str = "getent passwd 65532 >/dev/null || useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin ghostship-container";
+/// The way back: Docker's Ghostship as the image's own user again.
+pub const DOCKER_IMAGE_USER: &str =
+    r#"chown -R 65532:65532 "$(docker volume inspect -f '{{.Mountpoint}}' ghostship-data)""#;
+pub const ADD_PASSKEY: &str = "Let my passkey approve later changes";
+pub const ADD_PASSKEY_HINT: &str =
+    "Only the passkey's public half goes to the host. It holds nothing secret.";
+pub const PASSKEY_APPROVE: &str = "Approve with passkey and save";
+pub const PASSKEY_USE_CODE: &str = "Use a code instead";
+pub const PASSKEY_UNKNOWN: &str = "This host doesn't know your passkey yet.";
+pub const PASSKEY_RUN_ONCE: &str =
+    "Run this once on the host, then a tap is enough from then on (podman exec on Podman):";
+pub const PASSKEY_ASKS: &str = "Your browser or phone asks for your passkey here.";
+pub const PASSKEY_ALLOW: &str = "Allow:";
+pub const PASSKEY_STOP: &str = "Stop allowing:";
+pub const PASSKEY_NOTHING: &str = "Nothing has changed: tick or untick something first.";
+pub const PASSKEY_CONTINUE: &str = "Continue";
+pub const PASSKEY_CANCEL: &str = "Cancel";
+pub const PASSKEY_NOT_THESE: &str = "You changed something that needs this host's own Ghostship code, not a passkey. Press Use a code instead, or put that box back.";
+pub const PASSKEY_GONE: &str =
+    "This host isn't connected, or doesn't know your passkey. Reload the page.";
+
+#[must_use]
+pub fn passkey_change_heading(name: &str) -> String {
+    format!("Change what {name} allows")
+}
+
+#[must_use]
+pub fn passkey_add_command(key: &str) -> String {
+    format!("docker exec ghostship ghostship passkey add {key}")
+}
+
 pub const HOW_LEGEND: &str = "How do your apps run?";
 pub const HOW_ROOTFUL: &str = "In Podman, as root";
 pub const HOW_ROOTLESS: &str = "In Podman, as your own user";
 pub const HOW_NOT_SURE: &str = "Not sure? Run these two. Whichever lists your apps is your answer:";
 pub const HOW_NOT_SURE_ROOT: &str = "sudo podman ps";
 pub const HOW_NOT_SURE_USER: &str = "podman ps";
-pub const CODE_ROOTFUL_PREPARE: &str =
-    "Once, as root, give Ghostship a user of its own and let it read Podman's socket:";
 pub const CODE_ROOTFUL_FILE: &str = "Put this in /etc/containers/systemd/ghostship.container:";
 pub const CODE_ROOTFUL_START: &str = "Start it as root. It pairs itself:";
 pub const CODE_FULL_CONTROL: &str =
@@ -770,18 +1189,61 @@ pub fn graph_box() -> String {
 
 pub const COL_ACTIONS: &str = "Actions";
 pub const ALLOW_HEADING: &str = "What this host allows";
-pub const ALLOW_INTRO: &str = "Ghostship does only what its host allows, and checks it itself. To change the list from here, give a code from the authenticator app you paired with this host (or run ghostship unlock on the host): changes are then open for 15 minutes. The first time, run ghostship qr on the host and scan its code with the app. Ghostship, Bottleship and Caddy can never be stopped or restarted from here.";
+pub const ALLOW_INTRO: &str = "Ghostship does only what its host allows, and checks it itself. To change the list from here, give this host's own Ghostship code (or run ghostship unlock on the host): changes are then open for 15 minutes. Ghostship, Bottleship and Caddy can never be stopped or restarted from here.";
+/// Before the ticks, when nobody can have a code yet (#622).
+pub const HOST_CODE_NOT_YET: &str =
+    "This host's own code isn't set up yet, so changes from here are refused.";
+pub const HOST_CODE_READY: &str = "This host's own Ghostship code is set up.";
+pub const HOST_CODE_SET_UP: &str = "Run one of these on the host once, and scan what it shows with your authenticator app. It makes a new entry there, next to the one for Bottleship.";
+pub const HOST_CODE_WHY: &str = "It is a separate code on purpose: someone who breaks into Bottleship still can't give themselves more power over the host.";
+pub const HOST_CODE_LINK: &str = "About the two codes";
+/// How Ghostship runs there, and the command that shows its code.
+pub const QR_COMMANDS: [(&str, &str); 3] = [
+    (
+        "Podman, as root",
+        "sudo podman exec -it ghostship ghostship qr",
+    ),
+    (
+        "Podman, as your own user",
+        "podman exec -it ghostship ghostship qr",
+    ),
+    ("Docker", "docker exec -it ghostship ghostship qr"),
+];
+/// The page about the two codes (#622).
+pub const CODES_TITLE: &str = "The two codes";
+pub const CODES_INTRO: &str = "Bottleship and each of your hosts ask for different six-digit codes. Your authenticator app has a separate entry for each.";
+pub const CODES_COL_WHICH: &str = "Code";
+pub const CODES_COL_FOR: &str = "What it is for";
+pub const CODES_COL_SET_UP: &str = "Where you set it up";
+pub const CODES_OWN: &str = "Your Bottleship code";
+pub const CODES_OWN_FOR: &str = "Signing in, and confirming that it is you.";
+pub const CODES_OWN_SET_UP: &str = "On your account page.";
+pub const CODES_HOST: &str = "A host's Ghostship code";
+pub const CODES_HOST_FOR: &str = "Changing what that host allows, and changes to the host itself.";
+pub const CODES_HOST_SET_UP: &str = "On that host, once. Bottleship never sees its secret.";
+pub const CODES_WHY: &str = "Why they are separate";
+pub const CODES_SET_UP: &str = "Set up a host's code";
+pub const CODES_LASTS: &str = "How long a code counts";
+pub const CODES_LASTS_BODY: &str = "A right host code opens changes to what that host allows for 15 minutes, so you don't type one for every tick. A change to the host itself, such as its disks or accounts, needs a new code each time.";
+pub const CODES_WITHOUT: &str = "Without a code";
+pub const CODES_WITHOUT_UNLOCK: &str = "Run ghostship unlock on the host, the same way as above. It opens changes for 15 minutes too, and lets codes in again after too many wrong ones.";
+pub const CODES_WITHOUT_PASSKEY: &str = "Or let your passkey approve what a host allows. Once Bottleship has a web address and you have a passkey on your account page, the host's page shows the command that adds it to the host.";
 pub const ALLOW_UNLOCKED: &str = "Changes are open until";
 pub const ALLOW_SHORT: &str =
-    "Ghostship checks this itself on the host. Grey ones can only be set on the host.";
+    "Ghostship checks this itself on the host. The last group can only be set on the host.";
 pub const ALLOW_HOW: &str = "How to get a code";
-pub const ALLOW_HOST_ONLY: &str = "host only";
 pub const ALLOW_TICKS_KEPT: &str = "Your ticks are kept.";
 pub const ALLOW_GROUP_READ: &str = "Read what the host reports";
 pub const ALLOW_GROUP_ACT: &str = "Act on containers";
 pub const ALLOW_GROUP_BIGGER: &str = "Bigger changes";
 pub const ALLOW_GROUP_NETWORK: &str = "Network and watching";
 pub const ALLOW_GROUP_HOST: &str = "Set on the host only";
+pub const ALLOW_HOST_WHY: &str = "These are set in Ghostship's own file on the host, so someone who breaks into Bottleship can't turn them on. Tick what you want and Bottleship writes the whole file for you to copy. Nothing changes until you put it on the host.";
+/// Under it, while words the host's code could change are listed there (#628).
+pub const ALLOW_HOST_LOOKS: &str = "The ones that only look are here because this host's Ghostship can't do them yet: it is older, isn't connected, or its file doesn't give it what they need. Update Ghostship, tick what you want, and put the finished file on the host once. It is on then, and from there you turn it on and off above, with this host's code.";
+/// Beside a box a passkey can't change.
+pub const ALLOW_CODE_ONLY: &str = "needs this host's code";
+pub const ALLOW_HOST_SHOW: &str = "Show the file to copy";
 pub const HOST_OPEN: &str = "Open this host";
 pub const HOST_OPEN_HINT: &str = "Live numbers, containers, services, drives and usage";
 pub const HOST_JUMP_LABEL: &str = "On this page";
@@ -845,11 +1307,21 @@ pub fn allow_short(word: &str) -> &'static str {
         "stack_powers" => "Stacks with power over the host",
         "console" => "Console in a container",
         "app_files" => "Copy an app's own files",
+        "system_logs" => "Read the host's system logs",
+        "vms" => "List a libvirt host's virtual machines",
+        "disks_read" => "List the host's disks and what is on them",
+        "network_read" => "Read the host's network settings",
+        "accounts_read" => "List the people with an account",
+        "disks_change" => "Mount, unmount and format disks",
+        "network_change" => "Change the host's network settings",
+        "accounts_change" => "Add, change and remove accounts",
         _ => allow_word(word),
     }
 }
-pub const ALLOW_CODE_LABEL: &str = "Code from the authenticator";
-pub const ALLOW_CODE_HINT: &str = "Six digits. Not needed while changes are open.";
+pub const ALLOW_CODE_LABEL: &str = "This host's Ghostship code";
+/// The two lines that describe the code field, by id (not shown).
+pub const ALLOW_CODE_DESCRIBED: &str = "allow-code-hint allow-note";
+pub const ALLOW_CODE_HINT: &str = "Six digits from this host's own entry in your authenticator app, not the code you sign in to Bottleship with. Not needed while changes are open.";
 pub const CODE_BAD: &str = "The code should be six digits. Nothing was sent.";
 pub const ALLOW_SAVE: &str = "Save what this host allows";
 pub const NOT_CONNECTED: &str = "The host isn't connected, so nothing was done.";
@@ -901,7 +1373,28 @@ pub fn allow_word(word: &str) -> &'static str {
             "Copy an app's own file to import it, such as Uptime Kuma's checks (set on the host only: such a file can hold passwords)"
         }
         "vms" => {
-            "List the virtual machines of a libvirt host, read only: names, state, size and addresses (set on the host only)"
+            "List the virtual machines of a libvirt host, read only: names, state, size and addresses (needs the host's own code)"
+        }
+        "disks_read" => {
+            "List the host's disks, what is on them and where (needs the host's own code)"
+        }
+        "network_read" => {
+            "Read the host's network settings: cards, addresses, router and name servers (needs the host's own code)"
+        }
+        "disks_change" => {
+            "Mount and unmount disks, and erase and format unused ones (set on the host only)"
+        }
+        "network_change" => {
+            "Change the address, router and name servers of the host's network cards (set on the host only)"
+        }
+        "accounts_change" => {
+            "Add, change, lock and remove people's accounts on the host, administrators too (set on the host only)"
+        }
+        "accounts_read" => {
+            "List the people with an account on the host, and when they last signed in (needs the host's own code)"
+        }
+        "system_logs" => {
+            "Read the host's own system logs, which can hold private things (needs the host's own code)"
         }
         "registries" => "Registry logins kept on the host (used for update checks and updates)",
         "stack_read" => {
@@ -918,20 +1411,20 @@ pub fn allow_word(word: &str) -> &'static str {
         "sweep" => "Look for devices in its one home subnet each hour (GHOSTSHIP_SUBNET)",
         "suricata" => "Read Suricata's intrusion alerts (GHOSTSHIP_SURICATA_EVE, read only)",
         "hostwatch" => {
-            "Watch the host itself: new ports, containers, changed files, failed SSH logins (set on the host only)"
+            "Watch the host itself: new ports, containers, changed files, failed SSH logins (needs the host's own code)"
         }
         "services" => {
-            "Check once a day which devices answer on SSH, the web and apps' usual ports (set on the host only)"
+            "Check once a day which devices answer on SSH, the web and apps' usual ports (needs the host's own code)"
         }
         "wake" => "Wake a device on its home subnet (Wake-on-LAN)",
         "lldp" => {
-            "Say which switch port it is plugged into, from its own lldpd (set on the host only)"
+            "Say which switch port it is plugged into, from its own lldpd (needs the host's own code)"
         }
         "identify" => {
-            "In the daily check, ask each open app port one question to see which app answers, and whether a VNC server, camera, remote desktop or UPS monitor is one (set on the host only)"
+            "In the daily check, ask the ports of well-known apps and services a few fixed questions to see which app answers, and whether a VNC server, camera, remote desktop or UPS monitor is one (needs the host's own code)"
         }
         "snmp" => {
-            "Read the switches named on the host over SNMP, read only, to say which port each device is on (set on the host only)"
+            "Read the switches named on the host over SNMP, read only, to say which port each device is on (needs the host's own code)"
         }
         _ => "Something this Bottleship doesn't know",
     }
@@ -947,6 +1440,19 @@ pub fn outcome_log(what: &str, answer: &super::Answer) -> String {
         super::Answer::Refused(_) => format!("{what} ({REFUSED})"),
         super::Answer::NotConnected => format!("{what} ({NOT_CONNECTED_LOG})"),
         super::Answer::NoAnswer => format!("{what} ({NO_ANSWER_LOG})"),
+    }
+}
+
+/// The same, with the host's reason after a refusal: making a container is
+/// refused for many reasons (a folder reached through a link, a power the
+/// host doesn't allow), and the log should say which, as it already does
+/// when the refusal comes later.
+pub fn outcome_log_with_reason(what: &str, answer: &super::Answer) -> String {
+    match answer {
+        super::Answer::Refused(why) if !why.trim().is_empty() => {
+            format!("{what} ({REFUSED}: {})", redact(why.trim()))
+        }
+        other => outcome_log(what, other),
     }
 }
 
@@ -1267,7 +1773,7 @@ pub fn condition_battery(battery: &str, percent: f64) -> String {
 /// "Media server: more problems than alerts allowed in an hour".
 pub fn condition_too_many(machine: &str) -> String {
     format!(
-        "{machine}: more problems this hour than alerts are sent for; see its page in Settings, Hosts"
+        "{machine}: more problems this hour than alerts are sent for; see its page in Host settings"
     )
 }
 
@@ -1289,6 +1795,78 @@ pub fn condition_alert(machine: &str, detail: &str, level: super::conditions::Le
         "{machine}: {detail} ({})",
         super::conditions::level_key(level)
     )
+}
+
+/// "storage-box restarted at 03:12. It had been running for 41 days."
+/// (0.0.6): the whole message.
+pub fn host_restarted(machine: &str, at: &str, ran: i64) -> String {
+    format!(
+        "{machine} restarted at {at}. It had been running for {}.",
+        ago(ran)
+    )
+}
+
+/// "media-box has 12 system updates waiting, 3 of them for security."
+/// (0.0.6): the whole message.
+pub fn security_updates(machine: &str, count: u32, security: u32) -> String {
+    match (count, security) {
+        (1, _) => format!("{machine} has 1 system update waiting, for security."),
+        (all, security) if all == security => {
+            format!("{machine} has {all} system updates waiting, all of them for security.")
+        }
+        (all, security) => {
+            format!("{machine} has {all} system updates waiting, {security} of them for security.")
+        }
+    }
+}
+
+/// "media-box: the disk “films” will be full in about 9 days. It is 78%
+/// full." (0.0.6): the whole message.
+pub fn disk_full_soon(machine: &str, disk: &str, days: f64, percent: f64) -> String {
+    let when = if days < 1.0 {
+        "within a day".to_string()
+    } else if days < 2.0 {
+        "in about a day".to_string()
+    } else {
+        format!("in about {days:.0} days")
+    };
+    format!(
+        "{machine}: the disk “{disk}” will be full {when}. It is {:.0}% full.",
+        percent.floor()
+    )
+}
+
+/// "media-box: newer versions of Jellyfin, Sonarr and Radarr." (0.0.6): the
+/// whole message, kept to what an alert takes.
+pub fn app_updates(machine: &str, names: &[&str]) -> String {
+    const ROOM: usize = 100;
+    let mut shown: Vec<&str> = Vec::new();
+    let mut length = 0;
+    for name in names {
+        length += name.chars().count() + 2;
+        if length > ROOM && !shown.is_empty() {
+            break;
+        }
+        shown.push(name);
+    }
+    let more = names.len() - shown.len();
+    match (shown.as_slice(), more) {
+        ([], _) => format!("{machine}: newer versions are waiting."),
+        ([one], 0) => {
+            let one: String = one.chars().take(ROOM).collect();
+            format!("{machine}: a newer version of {one}.")
+        }
+        ([first @ .., last], 0) => {
+            format!(
+                "{machine}: newer versions of {} and {last}.",
+                first.join(", ")
+            )
+        }
+        (some, more) => {
+            let some: String = some.join(", ").chars().take(ROOM).collect();
+            format!("{machine}: newer versions of {some} and {more} more.")
+        }
+    }
 }
 
 /// "Media server: disk system is below 83 % again", and the like.
@@ -1327,7 +1905,7 @@ fn clock(at: i64) -> String {
 }
 
 /// "3 hours 5 minutes", "2 days 4 hours", "under a minute".
-fn how_long(seconds: i64) -> String {
+pub(crate) fn how_long(seconds: i64) -> String {
     let (days, hours, minutes) = (
         seconds / 86_400,
         (seconds % 86_400) / 3600,
@@ -1681,10 +2259,10 @@ pub fn log_time(at_ns: i64) -> String {
 }
 
 // The container map (step 51).
-pub const MAP_TITLE: &str = "Containers";
+pub const MAP_TITLE: &str = "Container settings";
 pub const MAP_INTRO: &str = "What each host runs, as its Ghostship last reported it: Podman pods and compose projects, their containers, and for each app behind Caddy the way in from the internet.";
 pub const MAP_INTRO_MORE: &str = "Containers' settings and passwords are never read for this.";
-/// Settings → Containers, without a host chosen.
+/// Settings → Container settings, without a host chosen.
 pub const CONTAINERS_SETTINGS_INTRO: &str =
     "Which hosts send their containers, and what Bottleship does with them.";
 pub const CONTAINERS_LIST_LINK: &str = "See all containers";
@@ -1995,6 +2573,8 @@ pub fn limit_field(kind: super::limits::Kind, part: &str) -> String {
 }
 
 pub const LIMITS_LOG: &str = "changed the alert limits";
+/// Limits an import kept until the host was added.
+pub const LIMITS_WAITED_LOG: &str = "got the alert limits an import kept for it";
 pub const LIMITS_RESET_LOG: &str = "went back to the standard alert limits";
 pub fn co_admin_limits(co_admin: &str, machine: &str) -> String {
     format!("{co_admin} changed the alert limits of {machine}")
@@ -2509,7 +3089,7 @@ pub const THIS_MACHINE: &str = "This host";
 pub const OS_LINE: &str = "System";
 pub const ALERTS_NONE: &str = "Nothing is wrong.";
 pub const ALERTS_SINCE: &str = "since";
-pub const ALERTS_LINK: &str = "Open Settings, Hosts";
+pub const ALERTS_LINK: &str = "Open Host settings";
 pub const USAGE_WAIT: &str = "Come back in a few minutes: there are not enough readings yet.";
 pub const NETWORK_CHECKS_HEADING: &str = "Checks";
 pub const NETWORK_CHECKS_OFF: &str = "No network checks yet. On that host, set GHOSTSHIP_CHECKS, like Web=https://example.com/health;Database=tcp:db.local:5432, and restart Ghostship.";
@@ -2518,7 +3098,9 @@ pub const NETWORK_FAILED: &str = "failed";
 pub const NETWORK_WORKED: &str = "worked";
 pub const DRIVES_SPACE: &str = "Space";
 pub const DRIVES_POOLS: &str = "Pools";
-pub const DRIVES_OFF: &str = "No drive health yet. Allow \"drives\" on that host and set up the small SMART timer; the steps are in the Ghostship guide (Drive health).";
+/// Under the disks' space: why one can be missing.
+pub const SPACE_MISSING: &str = "Is a disk missing? Only the system disk shows by itself: add a line to Ghostship's file or start command for each other disk. In Host settings, Show the file to copy has the line.";
+pub const DRIVES_OFF: &str = "No drive health yet. It needs a small timer on the host that reads the drives, because Ghostship can't. Allow Drive health for this host in Host settings, then press Show the file to copy there: the page has the steps for the timer too.";
 /// The reader works, and there is nothing to show.
 pub const DRIVES_NONE: &str = "Drive health is read on this host, but no drive there gives any. A virtual disk, a USB box or a RAID card often gives none.";
 /// Why the drives are not new, and whether what is shown is from before.
@@ -2607,7 +3189,7 @@ pub const CONTAINER_MORE: &str = "More";
 pub const CONTAINER_IMAGE: &str = "Image";
 pub const CONTAINER_PORTS: &str = "Ports";
 pub const CONTAINER_WHY: &str = "Why";
-pub const ACTIONS_ELSEWHERE: &str = "To start, stop, restart or read the logs of one, use Settings, Hosts (it asks for two-step sign-in).";
+pub const ACTIONS_ELSEWHERE: &str = "To start, stop, restart or read the logs of one, use Host settings (it asks for two-step sign-in).";
 pub const SERVICE_FAILED: &str = "Failed";
 pub const SERVICE_RUNNING: &str = "Running";
 pub const SERVICE_STOPPED: &str = "Stopped";
@@ -2701,6 +3283,8 @@ pub fn years_on(hours: u64) -> String {
     let years = hours as f64 / 8_766.0;
     if years >= 1.0 {
         format!("{years:.1} years")
+    } else if hours / 24 == 1 {
+        "1 day".to_string()
     } else {
         format!("{} days", hours / 24)
     }
@@ -2867,7 +3451,8 @@ pub fn busy_window(start: u32) -> String {
 pub fn full_in(days: i64) -> String {
     match days {
         0 => "full now".to_string(),
-        1..=13 => format!("full in about {days} days"),
+        1 => "full in about 1 day".to_string(),
+        2..=13 => format!("full in about {days} days"),
         _ => format!("full in about {} weeks", (days + 3) / 7),
     }
 }
@@ -2934,6 +3519,7 @@ pub const CT_STACK: &str = "Stack";
 pub const CT_SHOW: &str = "Show";
 pub const CT_STATE: &str = "State";
 pub const CT_IMAGE: &str = "Image";
+pub const CT_IMAGE_UPDATE: &str = "Image update available";
 pub const CT_CPU: &str = "Processor";
 // C6 Task 10: Dozzle's table columns and row details.
 pub const CT_MEMORY: &str = "Memory";
@@ -3906,9 +4492,8 @@ pub const REGISTRIES_FIELD_REGISTRY_HINT: &str =
     "Host name, like ghcr.io or registry.example.com:5000";
 pub const REGISTRIES_FIELD_USER: &str = "User";
 pub const REGISTRIES_FIELD_PASSWORD: &str = "Password or token";
-pub const REGISTRIES_FIELD_CODE: &str = "Code from the authenticator";
-pub const REGISTRIES_CODE_HINT: &str =
-    "6 digits. Not needed again for 15 minutes after a right one.";
+pub const REGISTRIES_FIELD_CODE: &str = ALLOW_CODE_LABEL;
+pub const REGISTRIES_CODE_HINT: &str = "Six digits from this host's own entry in your authenticator app, not your Bottleship code. Not needed again for 15 minutes after a right one.";
 pub const REGISTRIES_ADD: &str = "Add login";
 pub const REGISTRIES_REMOVE: &str = "Remove";
 pub const REGISTRIES_NONE: &str = "No registry logins.";
@@ -3937,6 +4522,9 @@ pub const BULK_STOP: &str = "Stop";
 pub const BULK_RESTART: &str = "Restart";
 pub const BULK_UPDATE: &str = "Update";
 pub const BULK_KILL: &str = "Kill";
+pub const BULK_PROTECTED: &str = "Protected on its host: Bottleship can't change this container.";
+pub const BULK_NAME_NOT_SENT: &str =
+    "Bottleship can't send this container's name, so it can't be ticked.";
 pub const BULK_PAUSE: &str = "Pause";
 pub const BULK_RESUME: &str = "Resume";
 pub const BULK_APPLY: &str = "Apply";
@@ -3955,6 +4543,62 @@ pub const BULK_RUN_GONE: &str =
 pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Settings → Activity.";
 pub const BULK_BACK: &str = "Back to Hosts";
 pub const UPDATES_NOW: &str = "Update now";
+
+/// The Containers list's two buttons, and the screen they open.
+pub const CT_NEEDS_UPDATE: &str = "Needs update";
+pub const CT_UPDATE_ALL: &str = "Update all";
+pub const CHANGES_TITLE: &str = "What is changing";
+pub const CHANGES_NONE: &str = "Nothing needs an update.";
+pub const CHANGES_BACK: &str = "Back to the containers";
+pub const CHANGES_NEWER_IMAGE: &str = "a newer image";
+pub const CHANGES_NO_NOTES: &str = "This image publishes no release notes.";
+pub const CHANGES_NOTES_ELSEWHERE: &str = "Release notes are only read from GitHub.";
+pub const CHANGES_NOTES_FAILED: &str = "The release notes couldn't be read from GitHub.";
+pub const CHANGES_NOTES_UNREAD: &str =
+    "The release notes aren't here yet. Open this page again in a moment.";
+pub const CHANGES_OTHER_VERSION: &str =
+    "The project's newest release notes. They may not be for this version.";
+pub const CHANGES_ALL_NOTES: &str = "All release notes";
+pub const CHANGES_PUT_BACK: &str = "One that fails to start is put back.";
+pub const CHANGES_NOT_CHECKED: &str = "not checked yet";
+pub const CHANGES_AT_MOST: &str = "At most 50 at a time, so the rest are left unticked.";
+/// `#` is the number ticked.
+pub const CHANGES_UPDATE_MANY: &str = "Update # containers";
+
+pub fn changes_project(host: &str) -> String {
+    format!("Project page ({host})")
+}
+
+pub fn changes_update(count: usize) -> String {
+    match count {
+        1 => "Update 1 container".to_string(),
+        _ => CHANGES_UPDATE_MANY.replace('#', &count.to_string()),
+    }
+}
+
+pub fn changes_intro(newer: usize, can: usize) -> String {
+    let have = match newer {
+        1 => "1 container has a newer image".to_string(),
+        _ => format!("{newer} containers have a newer image"),
+    };
+    format!("{have}; {can} can be updated here. Untick any you want to leave.")
+}
+
+pub fn changes_versions(have: &str, will: &str) -> String {
+    format!("{have} → {will}")
+}
+
+pub fn changes_built(day: &str) -> String {
+    format!("Built {day}")
+}
+
+pub fn changes_item(container: &str, machine: &str) -> String {
+    format!("{container} on {machine}")
+}
+
+pub fn changes_cant(name: &str, why: &str) -> String {
+    format!("{name} (can't be updated here: {why})")
+}
 
 /// `BulkSelect`: the tick box's name for a screen reader.
 pub fn bulk_select(container: &str) -> String {
@@ -4212,6 +4856,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_refused_make_says_why_in_the_activity_log() {
+        use crate::machines::Answer;
+        let what = create_log(false, "web");
+        assert_eq!(
+            outcome_log_with_reason(
+                &what,
+                &Answer::Refused("the folder /srv/web is reached through a link".into())
+            ),
+            "make the container web (Refused: the folder /srv/web is reached through a link)"
+        );
+        // No reason given: as every other action.
+        assert_eq!(
+            outcome_log_with_reason(&what, &Answer::Refused("  ".into())),
+            "make the container web (Refused)"
+        );
+        // Other outcomes are untouched.
+        for answer in [
+            Answer::Done("made".into()),
+            Answer::NotConnected,
+            Answer::NoAnswer,
+        ] {
+            assert_eq!(
+                outcome_log_with_reason(&what, &answer),
+                outcome_log(&what, &answer)
+            );
+        }
+        // A secret-looking part of the reason is hidden, as in every log line.
+        let hidden = outcome_log_with_reason(
+            &what,
+            &Answer::Refused("no such image at https://example.test/x?token=abc123".into()),
+        );
+        assert!(!hidden.contains("abc123"), "{hidden}");
+    }
+
+    #[test]
     fn the_port_comes_back_from_an_around_the_gate_warning() {
         let detail = watchdog_around_gate("Sonarr", "sonarr", 8989);
         assert_eq!(around_gate_port(&detail), Some(8989));
@@ -4287,10 +4966,22 @@ mod tests {
     /// The quadlet as tried on dev-box (rootless Podman 5.4, 2026-11-22):
     /// each of these lines was needed there, and each one left out broke it.
     #[test]
-    fn the_root_podman_file_runs_as_the_ghostship_user_and_reads_the_quadlets() {
-        let file = rootful_quadlet("http://192.168.1.10:8585", IMAGE, "AB12-CD34-EF56-GH78");
+    fn the_root_podman_file_needs_no_steps_on_the_host() {
+        let file = rootful_quadlet(
+            "http://192.168.1.10:8585",
+            IMAGE,
+            "AB12-CD34-EF56-GH78",
+            FIRST_ALLOW_LIST,
+            "",
+        );
         for line in [
-            "User=61500:61500",
+            "User=0:0",
+            "DropCapability=ALL",
+            "NoNewPrivileges=true",
+            "SecurityLabelDisable=true",
+            "Wants=podman.socket",
+            "After=podman.socket",
+            "Volume=ghostship-data:/data:U",
             "Volume=/run/podman:/run/podman",
             "Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock",
             "Volume=/etc/containers/systemd:/quadlets:ro",
@@ -4299,6 +4990,23 @@ mod tests {
             "WantedBy=multi-user.target",
         ] {
             assert!(file.lines().any(|had| had == line), "{line}");
+        }
+        // The folder is mounted, never the single file: a restarted socket
+        // is a new file, and the old one stays in the container.
+        assert!(!file.contains("podman.sock:"));
+    }
+
+    /// Ghostship doesn't start as root with these words, so the file names
+    /// the user the steps make.
+    #[test]
+    fn powerful_words_give_ghostship_a_user_of_its_own() {
+        assert!(!needs_own_user(FIRST_ALLOW));
+        for word in OWN_USER_WORDS {
+            assert!(ghostship_proto::HOST_ONLY_WORDS.contains(&word), "{word}");
+            let allow = format!("{FIRST_ALLOW_LIST},{word}");
+            assert!(needs_own_user(allow.split(',')), "{word}");
+            let file = rootful_quadlet("http://192.168.1.10:8585", IMAGE, "AB12", &allow, "");
+            assert!(file.lines().any(|had| had == "User=61500:61500"), "{word}");
         }
         assert!(ROOTFUL_PREPARE.contains("--uid 61500"));
         // A fresh machine may have no polkit folder yet: the steps make it
@@ -4312,14 +5020,17 @@ mod tests {
         // own boot file makes it `0700 root` (tested on Debian 13, 2026-12-15).
         assert!(ROOTFUL_PREPARE.contains("ExecStartPost=/usr/bin/chgrp ghostship /run/podman"));
         assert!(ROOTFUL_PREPARE.contains("ExecStartPost=/usr/bin/chmod 0750 /run/podman"));
-        // The folder is mounted, never the single file: a restarted socket
-        // is a new file, and the old one stays in the container.
-        assert!(!file.contains("podman.sock:"));
     }
 
     #[test]
     fn the_podman_file_is_the_one_that_worked_rootless() {
-        let file = podman_quadlet("http://192.168.1.10:8585", IMAGE, "AB12-CD34-EF56-GH78");
+        let file = podman_quadlet(
+            "http://192.168.1.10:8585",
+            IMAGE,
+            "AB12-CD34-EF56-GH78",
+            FIRST_ALLOW_LIST,
+            "",
+        );
         for line in [
             "Image=ghcr.io/theneighborhoodnerd/ghostship:latest",
             "ContainerName=ghostship",
@@ -4331,7 +5042,10 @@ mod tests {
             "Volume=%t/bus:/run/user-bus",
             "Volume=%h/.config/containers/systemd:/quadlets:ro",
             "Environment=GHOSTSHIP_QUADLETS=/quadlets",
-            "Mount=type=bind,src=/,dst=/disks/system,ro=true",
+            "Mount=type=bind,src=/etc/machine-id,dst=/disks/system/etc/machine-id,ro=true",
+            "Mount=type=bind,src=/etc/os-release,dst=/disks/system/etc/os-release,ro=true",
+            "Mount=type=bind,src=/etc/passwd,dst=/disks/system/etc/passwd,ro=true",
+            "Environment=GHOSTSHIP_NAME=%H",
             "Volume=ghostship-data:/data:U",
             "Environment=GHOSTSHIP_BOTTLESHIP=http://192.168.1.10:8585",
             "Environment=GHOSTSHIP_PAIR_CODE=AB12-CD34-EF56-GH78",
@@ -4344,9 +5058,9 @@ mod tests {
         ] {
             assert!(file.lines().any(|had| had == line), "{line}");
         }
-        // Rootless Podman can't make a non-recursive bind of /, and root
-        // inside can't use the account's bus.
-        assert!(!file.contains("nonrecursive"));
+        // Three files stand for the system disk, and root inside can't use
+        // the account's bus.
+        assert!(!file.contains("src=/,"));
         assert!(!file.contains("User=0"));
         // The folder, not the single socket file (see the rootful test).
         assert!(!file.contains("podman.sock:"));
@@ -4379,9 +5093,26 @@ mod tests {
     /// #444: the Docker command carries the code too, so starting it pairs.
     #[test]
     fn the_docker_command_carries_the_pairing_code() {
-        let command = snippet("http://192.168.1.10:8585", IMAGE, "AB12-CD34-EF56-GH78");
+        let command = snippet(
+            "http://192.168.1.10:8585",
+            IMAGE,
+            "AB12-CD34-EF56-GH78",
+            FIRST_ALLOW_LIST,
+            "",
+        );
         assert!(command.contains("-e GHOSTSHIP_PAIR_CODE='AB12-CD34-EF56-GH78'"));
         assert!(command.contains("-e GHOSTSHIP_BOTTLESHIP='http://192.168.1.10:8585'"));
+        // The name for the host itself has to be given along.
+        assert!(!command.contains("--add-host"));
+        let own = snippet("http://host.docker.internal:8585", IMAGE, "", "stats", "");
+        assert!(
+            own.contains(" \\\n  --add-host host.docker.internal:host-gateway \\\n  --read-only")
+        );
+        // In a container, the running system's name is the container's id.
+        assert!(command.contains("  -e GHOSTSHIP_NAME=\"$(uname -n)\" \\\n"));
+        // Three files stand for the system disk, each only where it is there.
+        assert!(!command.contains("src=/,"));
+        assert!(command.contains("  $(for f in machine-id os-release passwd; do test -e /etc/$f && echo \"--mount type=bind,src=/etc/$f,dst=/disks/system/etc/$f,readonly\"; done) \\\n"));
     }
 }
 
@@ -4575,7 +5306,7 @@ pub const HOST_LIVE_FAILED: &str = "The host didn't answer the live reading. It 
 
 /// A graph item's words (#585).
 pub const GRAPH_NOTHING: &str = "Choose readings in this item's settings.";
-pub const GRAPH_NO_HOSTS: &str = "Pair a host or connect Pi-hole, qBittorrent or Jellyfin first.";
+pub const GRAPH_NO_HOSTS: &str = "Pair a host, connect Pi-hole, qBittorrent, Jellyfin or UniFi, or save a graph under Status, Graphs first.";
 /// In a graph item's settings, when it can show a host's readings.
 pub const GRAPH_HOSTS_ADMINS: &str =
     "Readings from hosts only show while this item is for admins only.";

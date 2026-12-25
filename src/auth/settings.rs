@@ -5,6 +5,7 @@
 //! starting or showing its pages.
 
 use crate::hub_site::HubSiteId;
+use crate::theme::template::picture::Shades;
 use rusqlite::{Connection, OptionalExtension};
 
 /// The name shown at the top of every page, in the browser tab, and in
@@ -237,6 +238,10 @@ pub struct Look {
     pub version: i64,
     /// A background picture is set (the owner's, or the theme package's).
     pub has_background: bool,
+    /// The shades of the theme package's pictures, light then dark, when
+    /// they were drawn again (0.0.6) and the owner has no picture of their
+    /// own.
+    pub package_shades: [Option<Shades>; 2],
     /// A fingerprint of the admin's own CSS, when there is some.
     pub custom_css_version: Option<String>,
     /// The switched-on plugins with CSS, by key, and the time each was

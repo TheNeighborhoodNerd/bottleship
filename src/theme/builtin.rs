@@ -12,7 +12,7 @@ const SOURCES: [&str; 1] = [include_str!("../../themes/standard/theme.json")];
 /// Themes that are not built in, each now Default: a look saved with one
 /// (an older install, a backup, a stored undo) shows Default, and no package
 /// can take the names.
-pub const RETIRED: [&str; 23] = [
+pub const RETIRED: [&str; 24] = [
     "paper",
     "plain",
     "slate",
@@ -36,6 +36,7 @@ pub const RETIRED: [&str; 23] = [
     "disability-pride",
     "autistic-pride",
     "starship",
+    "futurism",
 ];
 
 /// The theme a retired theme key now means, always with no colour set:
@@ -76,7 +77,7 @@ pub struct Sky {
     /// The brightest colour of the sky that words may sit on, averaged over
     /// 24-pixel squares, the moon included (single bright stars left out:
     /// the glow behind words covers those). Measured from
-    /// the picture when it was painted (`scripts/paint-midnight-sky.html`).
+    /// the picture when it was painted.
     pub brightest: &'static str,
     /// The darkest colour of the sky: a soft glow of it sits behind words
     /// that are straight on the sky, so a bright star passing behind a
@@ -203,7 +204,7 @@ mod tests {
 
     #[test]
     fn default_is_near_black_or_light_grey_never_white() {
-        // 2026-11-29;
+        // 2026-11-29: the theme is dark with accents in many colours;
         // its dark side stays exactly that.
         let dark = standard().dark.as_ref().unwrap();
         assert!(super::super::contrast::is_dark(dark));
@@ -211,7 +212,10 @@ mod tests {
             let share = super::super::contrast::luminance(ground).unwrap();
             assert!(share < 0.02, "{ground} is {share:.3}");
         }
-        // #478 ( 2026-12-04): a light side again: nothing brighter than #ececf0.
+        // #478 (2026-12-04): a light side again, light grey and not
+        // blinding white: nothing brighter than #ececf0. Since 2026-12-23
+        // Default's own look lays white cards on colour over these
+        // (themes/standard/light.css); they still hold for the rest.
         let light = &standard().light;
         assert!(!super::super::contrast::is_dark(light));
         let brightest = super::super::contrast::luminance("#ececf0").unwrap();

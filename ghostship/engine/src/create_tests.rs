@@ -59,3 +59,243 @@ fn host_network_joins_nothing_else() {
     assert!(body.networking_config.is_none());
     assert!(later.is_empty());
 }
+
+fn runs() -> Runs {
+    Runs {
+        image: "docker.io/library/nginx:1.27".into(),
+        entrypoint: vec!["/docker-entrypoint.sh".into()],
+        command: vec!["nginx".into(), "-g".into(), "daemon off;".into()],
+        mounts: vec![
+            ("web-data".into(), "/data".into()),
+            ("/var/lib/volumes/web-data/_data".into(), "/data".into()),
+        ],
+    }
+}
+
+#[test]
+fn kept_values_go_only_into_a_container_that_runs_the_same() {
+    // As it was, and with the image's own program.
+    assert_eq!(kept_refusal(&spec(), "web", &runs()), None);
+    let mut same = spec();
+    same.image = "nginx:1.27".into();
+    same.entrypoint = runs().entrypoint;
+    same.command = runs().command;
+    same.binds = parse_binds("web-data:/data/").unwrap();
+    assert_eq!(kept_refusal(&same, "web", &runs()), None);
+    // Another image, tag, program or folder: the values could be read out.
+    let mut image = spec();
+    image.image = "docker.io/library/nginx:evil".into();
+    assert!(kept_refusal(&image, "web", &runs()).is_some());
+    let mut command = spec();
+    command.command = vec!["env".into()];
+    assert!(kept_refusal(&command, "web", &runs()).is_some());
+    let mut entrypoint = spec();
+    entrypoint.entrypoint = vec!["sh".into()];
+    assert!(kept_refusal(&entrypoint, "web", &runs()).is_some());
+    let mut folder = spec();
+    folder.binds = parse_binds("web-data:/data\ntools:/usr/local/bin").unwrap();
+    assert!(kept_refusal(&folder, "web", &runs()).is_some());
+    let mut moved = spec();
+    moved.binds = parse_binds("web-data:/usr/local/bin").unwrap();
+    assert!(kept_refusal(&moved, "web", &runs()).is_some());
+}
+
+#[test]
+fn kept_values_of_a_pinned_image_need_the_very_same_image() {
+    let mut old = runs();
+    old.image = "sha256:0123".into();
+    let mut pinned = spec();
+    pinned.image = "sha256:0123".into();
+    assert_eq!(kept_refusal(&pinned, "web", &old), None);
+    assert!(kept_refusal(&spec(), "web", &old).is_some());
+}
+
+fn volumes(pairs: &[(&str, &str)]) -> KeptVolumes {
+    let mut all = KeptVolumes::new();
+    for (volume, container) in pairs {
+        all.entry(volume.to_string())
+            .or_default()
+            .insert(container.to_string());
+    }
+    all
+}
+
+#[test]
+fn a_protected_containers_volumes_are_remembered() {
+    let now = volumes(&[("caddy_data", "caddy"), ("caddy_config", "caddy")]);
+    let (first, full) = with_volumes(&KeptVolumes::new(), &now);
+    let first = first.unwrap();
+    assert!(!full);
+    assert_eq!(first, now);
+    // The same again, or the container gone: nothing to save, none dropped.
+    assert_eq!(with_volumes(&first, &now), (None, false));
+    assert_eq!(with_volumes(&first, &KeptVolumes::new()), (None, false));
+    // A second protected container with the same volume is remembered too.
+    let other = volumes(&[("caddy_data", "backup")]);
+    let (both, full) = with_volumes(&first, &other);
+    assert!(!full);
+    assert_eq!(
+        both.unwrap(),
+        volumes(&[
+            ("caddy_data", "caddy"),
+            ("caddy_data", "backup"),
+            ("caddy_config", "caddy")
+        ])
+    );
+}
+
+#[test]
+fn a_full_list_of_volumes_takes_no_new_one_and_drops_none() {
+    let mut all = KeptVolumes::new();
+    for number in 0..MAX_KEPT_VOLUMES {
+        all.entry(format!("data{number}"))
+            .or_default()
+            .insert("app".to_string());
+    }
+    let late = volumes(&[("late", "caddy")]);
+    assert_eq!(with_volumes(&all, &late), (None, true));
+    let known = volumes(&[("data0", "app")]);
+    assert_eq!(with_volumes(&all, &known), (None, false));
+    // A known volume still takes another container, up to its own limit.
+    let (next, full) = with_volumes(&all, &volumes(&[("data0", "backup")]));
+    assert!(!full);
+    assert_eq!(next.unwrap()["data0"].len(), 2);
+    let mut crowded = KeptVolumes::new();
+    for number in 0..MAX_KEPT_OWNERS {
+        crowded
+            .entry("shared".to_string())
+            .or_default()
+            .insert(format!("app{number}"));
+    }
+    assert_eq!(
+        with_volumes(&crowded, &volumes(&[("shared", "late")])),
+        (None, true)
+    );
+}
+
+#[test]
+fn a_container_no_longer_protected_frees_only_its_own_volumes() {
+    let all = volumes(&[
+        ("db_data", "db"),
+        ("shared", "db"),
+        ("shared", "backup"),
+        ("caddy_data", "caddy"),
+    ]);
+    let has =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
+    // The label was taken off db: it is seen by that name with its volumes.
+    let freed = freed_by(
+        &all,
+        "db",
+        &has(&["db_data", "shared", "caddy_data", "new"]),
+    );
+    assert_eq!(
+        freed,
+        vec![
+            ("db_data".to_string(), "db".to_string()),
+            ("shared".to_string(), "db".to_string())
+        ]
+    );
+    // db_data is free; the one backup was seen with stays guarded, and so
+    // does a volume remembered for another container.
+    assert_eq!(
+        without_owners(&all, &freed).unwrap(),
+        volumes(&[("shared", "backup"), ("caddy_data", "caddy")])
+    );
+    // A container merely named db, without the volume, frees nothing.
+    assert!(freed_by(&all, "db", &has(&["other"])).is_empty());
+    assert!(freed_by(&all, "db", &[]).is_empty());
+    // One that has the volume under another name frees nothing either.
+    assert!(freed_by(&all, "web", &has(&["db_data", "shared"])).is_empty());
+    assert_eq!(without_owners(&all, &[]), None);
+    assert_eq!(
+        without_owners(&all, &[("db_data".to_string(), "web".to_string())]),
+        None
+    );
+    // The second container counts once the first is free.
+    let later = without_owners(&all, &freed).unwrap();
+    let freed = freed_by(&later, "backup", &has(&["shared"]));
+    assert_eq!(
+        without_owners(&later, &freed).unwrap(),
+        volumes(&[("caddy_data", "caddy")])
+    );
+}
+
+#[test]
+fn an_edit_keeps_the_volumes_its_container_has() {
+    let bind = |source: &str, read_only: bool| Bind {
+        source: source.to_string(),
+        target: "/data".to_string(),
+        read_only,
+    };
+    let had: HashMap<String, bool> =
+        [("site".to_string(), true), ("certs".to_string(), false)].into();
+    // Nothing known of the old container (Add container, Duplicate): each
+    // named volume is asked for; a folder never is.
+    let binds = [
+        bind("site", false),
+        bind("/srv/media", false),
+        bind("certs", true),
+    ];
+    assert_eq!(
+        asked_volumes(&binds, &HashMap::new()),
+        vec!["site", "certs"]
+    );
+    // Edit: what it has is kept as it was, or with less.
+    assert!(asked_volumes(&binds, &had).is_empty());
+    assert!(asked_volumes(&[bind("site", true)], &had).is_empty());
+    // Read-only before, writable now: asked for again.
+    assert_eq!(asked_volumes(&[bind("certs", false)], &had), vec!["certs"]);
+    // A volume it didn't have: asked for.
+    assert_eq!(
+        asked_volumes(&[bind("site", false), bind("caddy_data", true)], &had),
+        vec!["caddy_data"]
+    );
+}
+
+#[test]
+fn a_remembered_containers_name_is_not_taken_by_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(name_refusal(dir.path(), "db", false), Ok(None));
+    remember_volumes(dir.path(), &volumes(&[("db_data", "db")])).unwrap();
+    let why = name_refusal(dir.path(), "db", false).unwrap().unwrap();
+    assert!(why.contains("db_data"), "{why}");
+    assert_eq!(name_refusal(dir.path(), "db2", false), Ok(None));
+    assert_eq!(name_refusal(dir.path(), "db_data", false), Ok(None));
+    // With stack_powers any name, and the list isn't read.
+    assert_eq!(name_refusal(dir.path(), "db", true), Ok(None));
+    // A list that can't be read refuses.
+    std::fs::write(dir.path().join("protected-volumes.json"), "{").unwrap();
+    assert!(name_refusal(dir.path(), "db", false).is_err());
+    assert_eq!(name_refusal(dir.path(), "db", true), Ok(None));
+}
+
+#[test]
+fn remembered_volumes_are_kept_and_a_broken_list_is_never_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    // No file yet: nothing remembered.
+    assert_eq!(kept_volumes(dir.path()).unwrap(), KeptVolumes::new());
+    let now = volumes(&[("caddy_data", "caddy")]);
+    assert_eq!(remember_volumes(dir.path(), &now), Ok(false));
+    assert_eq!(kept_volumes(dir.path()).unwrap(), now);
+    // Forgotten only by name (when the engine said it is gone).
+    forget_volumes(dir.path(), &["other".to_string()]);
+    assert_eq!(kept_volumes(dir.path()).unwrap(), now);
+    forget_volumes(dir.path(), &["caddy_data".to_string()]);
+    assert!(kept_volumes(dir.path()).unwrap().is_empty());
+    // A file that isn't what Ghostship wrote: an error, never "none
+    // protected", and it is left as it is.
+    let path = dir.path().join("protected-volumes.json");
+    std::fs::write(&path, "[\"not\", \"a list of volumes\"").unwrap();
+    let why = kept_volumes(dir.path()).unwrap_err();
+    assert!(why.contains("protected-volumes.json"), "{why}");
+    assert!(remember_volumes(dir.path(), &now).is_err());
+    forget_volumes(dir.path(), &["caddy_data".to_string()]);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[\"not\", \"a list of volumes\""
+    );
+    // The right shape with the wrong kind of thing in it is broken too.
+    std::fs::write(&path, "[1, 2]").unwrap();
+    assert!(kept_volumes(dir.path()).is_err());
+}

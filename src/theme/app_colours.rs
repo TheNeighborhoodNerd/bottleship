@@ -142,6 +142,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("pihole", "red"),
     ("plex", "amber"),
     ("portainer", "teal"),
+    ("prometheus", "red"),
     ("prowlarr", "red"),
     ("qbittorrent", "blue"),
     ("radarr", "amber"),

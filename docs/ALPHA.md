@@ -24,7 +24,7 @@ is how you get it back.
 ## 2. Add Ghostship to each machine (optional, recommended)
 
 Ghostship is the small companion that shows each machine's readings, its containers and its
-drives' health. In Bottleship go to **Settings → Hosts**, add a machine, and follow the page:
+drives' health. In Bottleship go to **Settings → Host settings**, add a machine, and follow the page:
 it shows the file for Podman and the command for Docker, already filled in with your address and
 a pairing code. More in [Ghostship](GHOSTSHIP.md).
 
@@ -54,7 +54,8 @@ Use it the way you'd really use it. Some ideas:
 ## 5. When something goes wrong
 
 **Security problems** (anything that lets someone in who shouldn't be, or shows what they
-shouldn't see): email `x@theneighborhoodnerd.net`, not an issue. See
+shouldn't see): [report it privately](https://github.com/TheNeighborhoodNerd/bottleship/security/advisories/new)
+or email `x@theneighborhoodnerd.net`, not in an issue. See
 [SECURITY.md](../SECURITY.md).
 
 **Anything else**: [open an issue on GitHub](https://github.com/TheNeighborhoodNerd/bottleship/issues/new/choose) and pick

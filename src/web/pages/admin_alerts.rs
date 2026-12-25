@@ -4,13 +4,14 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
+use crate::alerts::quiet::{self, words};
 use crate::alerts::{self, Destination};
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
 use crate::events::EventKind;
 use crate::web::clock::Moment;
-use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
-    ADMIN_ALERTS_PAGE, ADMIN_ALERTS_SAVE, answer, problem_for, redirect, server_error,
+    ADMIN_ALERTS_PAGE, ADMIN_ALERTS_SAVE, ADMIN_MONITOR_MAINTENANCE, answer, problem_for, redirect,
+    server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -20,7 +21,7 @@ use crate::web::ui::{
 use crate::web::{Context, Posted, now};
 
 /// The alerts offered, in the order shown, and those ticked for a new place.
-const OFFERED: [EventKind; 39] = [
+const OFFERED: [EventKind; 52] = [
     EventKind::ReportNew,
     EventKind::CertExpiring,
     EventKind::DomainExpiring,
@@ -31,17 +32,26 @@ const OFFERED: [EventKind; 39] = [
     EventKind::BackupStale,
     EventKind::AppDown,
     EventKind::AppUp,
+    EventKind::AppSlow,
+    EventKind::MediaRequest,
     EventKind::EdgeWarning,
+    EventKind::AppOpened,
     EventKind::MemberJoined,
     EventKind::MemberExpired,
     EventKind::MachineWarning,
     EventKind::MachineCleared,
+    EventKind::HostRestarted,
+    EventKind::DiskFullSoon,
+    EventKind::SecurityUpdates,
+    EventKind::AppUpdates,
     EventKind::UpdatePutBack,
     EventKind::UpdateBroken,
     EventKind::StackPutBack,
     EventKind::StackWaiting,
     EventKind::ContainerJobFailed,
+    EventKind::NewBottleship,
     EventKind::BottleshipDown,
+    EventKind::WeeklySummary,
     EventKind::CloudflareProblem,
     EventKind::CloudflareAddress,
     EventKind::DeviceNew,
@@ -50,9 +60,13 @@ const OFFERED: [EventKind; 39] = [
     EventKind::DeviceGone,
     EventKind::DeviceCertificate,
     EventKind::DeviceExposed,
+    EventKind::LinkSlowed,
+    EventKind::InternetOut,
+    EventKind::DeviceOffline,
     EventKind::NumberAlert,
     EventKind::NumberCleared,
     EventKind::ContainerAlert,
+    EventKind::CameraZone,
     EventKind::HeartbeatLate,
     EventKind::HeartbeatBack,
     EventKind::HeartbeatFailed,
@@ -61,7 +75,7 @@ const OFFERED: [EventKind; 39] = [
     EventKind::SuricataStopped,
     EventKind::SuricataBack,
 ];
-const TICKED_FOR_NEW: [EventKind; 22] = [
+pub(super) const TICKED_FOR_NEW: [EventKind; 28] = [
     // Someone asked the admins for something (#468).
     EventKind::ReportNew,
     EventKind::CertExpiring,
@@ -72,6 +86,11 @@ const TICKED_FOR_NEW: [EventKind; 22] = [
     EventKind::BackupFailed,
     EventKind::BackupStale,
     EventKind::MachineWarning,
+    // The owner's picks (0.0.6): these four on, the rest of them off.
+    EventKind::HostRestarted,
+    EventKind::DiskFullSoon,
+    EventKind::SecurityUpdates,
+    EventKind::NewBottleship,
     EventKind::UpdatePutBack,
     EventKind::UpdateBroken,
     EventKind::StackPutBack,
@@ -82,6 +101,10 @@ const TICKED_FOR_NEW: [EventKind; 22] = [
     EventKind::NumberCleared,
     // An admin who makes a container rule wants to hear it (C6).
     EventKind::ContainerAlert,
+    // An app without its sign-in is urgent (0.0.6).
+    EventKind::AppOpened,
+    // An admin who picks a camera's zone wants to hear it (0.0.6).
+    EventKind::CameraZone,
     EventKind::HeartbeatLate,
     EventKind::HeartbeatFailed,
     EventKind::HeartbeatStuck,
@@ -219,6 +242,10 @@ async fn render(
         .flatten()
         .is_some_and(|value| value == "1");
     let at = now();
+    let quiet = match context.state.db.read(move |db| quiet::now(db, at)).await {
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        Ok(quiet) => quiet,
+    };
     let rules = match context
         .state
         .db
@@ -235,16 +262,22 @@ async fn render(
             .map(|kind| kind.key().to_string())
             .collect()
     });
+    let can_change = crate::web::pages::common::two_step(context);
     let main = html! {
         (problem_list(&ui, problems))
         (crate::web::ui::page_head(&ui, &ui.t(Text::AlertsTitle), crate::web::ui::PageHead::lead(ui.t(Text::AlertsIntro)).more(ui.t(Text::AlertsIntroMore))))
         // Everything that can alert you comes first (2026-12-18).
         (super::alert_rules::section(&ui, &rules, domain_on))
+        (crate::web::ui::gated(&ui, can_change || !owner, quiet_part(&ui, &quiet, owner, context.query.get("notice") == Some("quiet_refused"))))
         // C6: what makes a container alert is set on its own page.
         p { a href=(super::admin_container_alerts::PAGE) { (crate::machines::words::CONTAINER_ALERT_RULES) } }
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        @if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::AlertsNeedTwoStep))
+        }
+        (crate::web::ui::gated(&ui, can_change, html! {
         @if saved.is_empty() {
             (crate::web::ui::empty_state(&ui, Text::AlertsNone, Text::AlertsNoneHow, Some("#alerts-add")))
         }
@@ -287,8 +320,129 @@ async fn render(
                 (secondary_button(&ui, if domain_on { Text::AlertsDomainOff } else { Text::AlertsDomainOn }, None))
             }
         }))
+        }))
     };
     page(&ui, Text::AlertsTitle, !problems.is_empty(), main)
+}
+
+/// Quiet hours (mockup approved 2026-12-23): a line of the night, drawn and
+/// dragged by a script, over plain fields that do everything without one. The
+/// Admin's alone to change, like the places: a Co-Admin could hide their own
+/// actions with it (#126).
+fn quiet_part(ui: &Ui, now: &quiet::Now, owner: bool, refused: bool) -> Markup {
+    let quiet = &now.quiet;
+    let zone = now.zone.iana_name().unwrap_or(crate::uptime::words::UTC);
+    let time = |name: &str, label: &str, minutes: i64| {
+        html! {
+            div.field {
+                label.label for=(name) { (label) }
+                input.text-input id=(name) type="time" name=(name) value=(quiet::clock(minutes)) required autocomplete="off";
+            }
+        }
+    };
+    let grip = |end: &str, words: &str| {
+        html! {
+            button.quiet-grip type="button" role="slider" data-grip=(end) aria-label=(words)
+                aria-valuemin="0" aria-valuemax="1439" {}
+        }
+    };
+    html! {
+        section.card.part.quiet-hours aria-labelledby="quiet-hours" {
+            form method="post" action=(ADMIN_ALERTS_SAVE) {
+                (hidden_field("do", "quiet"))
+                fieldset.quiet-set disabled[!owner] {
+                    div.quiet-top {
+                        h2 #quiet-hours { (words::HEADING) }
+                        div.choice.quiet-switch {
+                            input type="checkbox" id="quiet-on" name="quiet_on" value="1" checked[quiet.on] autocomplete="off" aria-label=(words::USE);
+                            label for="quiet-on" {
+                                span.quiet-on-word { (ui.t(Text::SwitchOn)) }
+                                span.quiet-off-word { (ui.t(Text::SwitchOff)) }
+                            }
+                        }
+                    }
+                    p { (words::LEAD) }
+                    p.hint.quiet-off-note { (words::OFF) }
+                    @if refused { p.notice.notice-important role="alert" { (words::REFUSED) } }
+                    @if let Some(held) = now.held {
+                        p.quiet-now {
+                            (crate::web::shell::icon("moon"))
+                            span { strong { (words::on_now(quiet)) } (' ') (words::held(held, quiet)) }
+                        }
+                    }
+                    div.quiet-body {
+                        // Drawn by the script: noon to noon, so a night is in one piece.
+                        div.quiet-line hidden data-hours=(words::HOURS) data-minutes=(words::MINUTES) data-both=(words::HOURS_MINUTES) {
+                            @for hour in 0..=8 {
+                                i.quiet-hour aria-hidden="true" { span { (quiet::clock((12 + hour * 3) % 24 * 60)) } }
+                            }
+                            div.quiet-night {}
+                            div.quiet-night {}
+                            span.quiet-length aria-hidden="true" {
+                                (crate::web::shell::icon("moon"))
+                                span dir="auto" {}
+                            }
+                            (grip("from", words::START_GRIP))
+                            (grip("to", words::END_GRIP))
+                        }
+                        div.quiet-row {
+                            (time("quiet_from", words::FROM, quiet.start_minute))
+                            (time("quiet_until", words::UNTIL, quiet.end_minute))
+                            fieldset.field {
+                                legend.label { (words::DAYS) }
+                                div.quiet-days {
+                                    @for (bit, day) in super::uptime_maintenance::DAYS.iter().enumerate() {
+                                        label {
+                                            input type="checkbox" name="quiet_day" value=(bit) checked[quiet.has_day(bit)] autocomplete="off";
+                                            span { (ui.t(*day)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        p.hint.quiet-zone data-next=(words::next_day("{}")) data-zone=(words::in_zone(zone)) data-same=(words::SAME) {
+                            (words::zone_hint(quiet, zone))
+                        }
+                        @if let Some((day, lasts)) = now.change {
+                            p.hint.quiet-change { (words::clock_change(day, lasts)) }
+                        }
+                        div.choice.quiet-urgent {
+                            input type="checkbox" id="quiet-urgent" name="quiet_urgent" value="1" checked[quiet.urgent] autocomplete="off";
+                            label for="quiet-urgent" { (words::URGENT) }
+                        }
+                        p.hint { (words::URGENT_HINT) }
+                        p.quiet-end {
+                            (crate::web::shell::icon("mail"))
+                            span {
+                                (words::END_BEFORE) (' ')
+                                strong data-until { (quiet::clock(quiet.end_minute)) }
+                                (' ') (words::END_AFTER)
+                            }
+                        }
+                    }
+                    @if owner { button.button type="submit" { (words::SAVE) } }
+                }
+            }
+            @if !owner { p.hint { (words::OWNER_ONLY) } }
+            p.hint { (words::NOT_MAINTENANCE) a href=(ADMIN_MONITOR_MAINTENANCE) { (words::MAINTENANCE_LINK) } "." }
+            script src=(crate::web::assets::QUIET_HOURS_SCRIPT_PATH) defer {}
+        }
+    }
+}
+
+/// Quiet hours as sent.
+fn quiet_sent(answers: &crate::web::form::FormAnswers) -> quiet::Quiet {
+    quiet::Quiet {
+        on: answer(answers, "quiet_on") == "1",
+        weekdays: answers
+            .all("quiet_day")
+            .filter_map(|bit| bit.parse::<i64>().ok())
+            .filter(|bit| (0..=6).contains(bit))
+            .fold(0, |days, bit| days | 1 << bit),
+        start_minute: quiet::minutes(answer(answers, "quiet_from")).unwrap_or(-1),
+        end_minute: quiet::minutes(answer(answers, "quiet_until")).unwrap_or(-1),
+        urgent: answer(answers, "quiet_urgent") == "1",
+    }
 }
 
 /// The services an alert can go to, each with how to write its address.
@@ -427,6 +581,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         Some("removed") => Some((NoticeKind::Done, Text::AlertsRemovedNotice)),
         Some("test_sent") => Some((NoticeKind::Done, Text::AlertsTestSentNotice)),
         Some("test_failed") => Some((NoticeKind::Important, Text::AlertsTestFailedNotice)),
+        Some("quiet_refused") => None,
         Some("owner_only") => Some((NoticeKind::Important, Text::AlertsOwnerOnlyNotice)),
         _ => None,
     };
@@ -438,7 +593,14 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
 /// domain switch. Two-step and "Confirm it's you"; changes are logged.
 /// Changing or removing a place is the Admin's alone, and the Admin is told
 /// of a Co-Admin's other changes (#126).
-pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn save(who: TwoStepAdminSession, posted: Posted) -> Response {
+    // A test and the domain warning open nothing (#636). Where alerts go, and
+    // which ones, does ask.
+    let safe = matches!(answer(&posted.answers, "do"), "test" | "domain");
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     let Posted { context, answers } = posted;
     let admin = who.as_admin();
     let (from, at) = (context.from, now());
@@ -523,6 +685,7 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
     }
     let kinds = ticked(&answers);
     let on = answer(&answers, "on") == "1";
+    let quiet = quiet_sent(&answers);
     let sealer = context.state.auth.git_sealer();
     let done = context
         .state
@@ -530,16 +693,15 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
         .call(move |db| {
             let transaction = db.transaction()?;
             let co_admin = crate::auth::co_admin_name(&transaction, admin.account_id())?;
-            if co_admin.is_some() && matches!(action.as_str(), "kinds" | "remove") {
+            if co_admin.is_some() && matches!(action.as_str(), "kinds" | "remove" | "quiet") {
                 return Ok(Some(("owner_only", None)));
             }
             let (said, words) = match (action.as_str(), id, &destination) {
                 ("add", _, Some(destination)) => {
-                    let id = alerts::add(&transaction, destination, &kinds, at)?;
-                    let Ok(sealed) = sealer.seal(id, alerts::SEALED, &typed) else {
+                    if !alerts::add_sealed(&transaction, &sealer, destination, &typed, &kinds, at)?
+                    {
                         return Ok(None);
-                    };
-                    alerts::set_sealed(&transaction, id, &sealed)?;
+                    }
                     ("added", destination.shown())
                 }
                 ("kinds", Some(id), _) => {
@@ -552,6 +714,12 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
                     Some(shown) => ("removed", shown),
                     None => return Ok(None),
                 },
+                ("quiet", _, _) => {
+                    if !quiet::set(&transaction, &quiet)? {
+                        return Ok(Some(("quiet_refused", None)));
+                    }
+                    ("saved", words::log(&quiet))
+                }
                 ("domain", _, _) => {
                     alerts::checks::set_domain_check(&transaction, on)?;
                     ("saved", alerts::checks::domain_check_words(on))
@@ -571,36 +739,50 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
                 alerts::co_admin_words(co_admin, &words)
             })?;
             transaction.commit()?;
-            // The watcher machine's copy follows (step 44f): a removed or
-            // unticked service is gone from it too.
-            // Saved already: a problem here is logged, not shown.
-            let watching = (|| -> rusqlite::Result<_> {
-                Ok(match crate::machines::watcher(db)? {
-                    Some(machine) => {
-                        let request = crate::machines::watch_request(db, &sealer, &machine, at)?;
-                        Some((machine, request))
-                    }
-                    None => None,
-                })
-            })()
-            .unwrap_or_else(|error| {
-                crate::web::log_problem(&crate::auth::AuthError::Sql(error));
-                None
-            });
-            Ok(Some((said, watching)))
+            Ok(Some((said, watching(db, &sealer, at))))
         })
         .await;
     match done {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
         Ok(None) => redirect(ADMIN_ALERTS_PAGE),
         Ok(Some((said, watching))) => {
-            if let Some((machine, request)) = watching {
-                // Not connected now: it gets the new copy when it connects.
-                crate::machines::Hub::new(context.state.db.clone())
-                    .send(&machine, ghostship_proto::ToGhostship::Watch(request));
-            }
+            tell_watcher(&context, watching);
             redirect(&[ADMIN_ALERTS_PAGE, "?notice=", said].concat())
         }
+    }
+}
+
+/// The watcher machine and what it should know now.
+pub(super) type Watching = Option<(String, ghostship_proto::WatchRequest)>;
+
+/// The watcher machine's copy follows a change (step 44f): a removed or
+/// unticked service is gone from it too. Called once that is saved, so a
+/// problem here is logged, not shown.
+pub(super) fn watching(
+    db: &rusqlite::Connection,
+    sealer: &crate::auth::GitSealer,
+    at: i64,
+) -> Watching {
+    let read = || -> rusqlite::Result<_> {
+        Ok(match crate::machines::watcher(db)? {
+            Some(machine) => {
+                let request = crate::machines::watch_request(db, sealer, &machine, at)?;
+                Some((machine, request))
+            }
+            None => None,
+        })
+    };
+    read().unwrap_or_else(|error| {
+        crate::web::log_problem(&crate::auth::AuthError::Sql(error));
+        None
+    })
+}
+
+pub(super) fn tell_watcher(context: &Context, watching: Watching) {
+    if let Some((machine, request)) = watching {
+        // Not connected now: it gets the new copy when it connects.
+        crate::machines::Hub::new(context.state.db.clone())
+            .send(&machine, ghostship_proto::ToGhostship::Watch(request));
     }
 }
 

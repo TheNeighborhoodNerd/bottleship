@@ -6,10 +6,13 @@
 //! are every time ([`HighRisk`]). The file may hold passwords, so seeing any
 //! of it asks for the password every time ([`confirm::password_now`]).
 
+use std::collections::HashMap;
+
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::auth::TwoStepAdminSession;
+use crate::apps::AppId;
+use crate::auth::{AuthError, TwoStepAdminSession};
 use crate::caddy::AdminError;
 use crate::caddy::edit::{Change, Compared, Editor, Preview, Problem, compare, mark};
 use crate::caddy::layout::{EditRefused, EditableSite, Headings};
@@ -17,7 +20,7 @@ use crate::web::clock::Moment;
 use crate::web::confirm::{self, Confirmed, HighRisk};
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_CADDY, ADMIN_CADDYFILE, ADMIN_CADDYFILE_PREVIEW, ADMIN_CADDYFILE_SAVE,
+    ADMIN_APP, ADMIN_CADDY, ADMIN_CADDYFILE, ADMIN_CADDYFILE_PREVIEW, ADMIN_CADDYFILE_SAVE,
     ADMIN_CADDYFILE_TEXT, answer, is_owner, owner_only, redirect, server_error,
 };
 use crate::web::text::Text;
@@ -79,6 +82,10 @@ pub async fn preview(who: TwoStepAdminSession, posted: Posted) -> Response {
         "organize" => Change::Organize,
         "import" => Change::Import,
         "upstream" => Change::Upstream {
+            address,
+            to: get("to"),
+        },
+        "addresses" => Change::Addresses {
             address,
             to: get("to"),
         },
@@ -195,6 +202,61 @@ pub fn found_section(ui: &Ui, on: bool, can_change: bool) -> Markup {
     }
 }
 
+// ----- the apps' names ------------------------------------------------------
+
+/// What the sites of a Caddyfile are called, by address (2026-12-24): lists
+/// of addresses alone don't say which app is which.
+pub(super) struct Names {
+    known: HashMap<String, String>,
+    /// The apps of the site being edited, which have a page to open here.
+    here: HashMap<String, AppId>,
+}
+
+impl Names {
+    pub(super) async fn read(context: &Context, ui: &Ui) -> Result<Self, AuthError> {
+        let apps = context.state.apps();
+        let here = apps.in_site(Ui::chosen_site()).list().await?;
+        let mut known: HashMap<String, String> = ui
+            .shell
+            .sites
+            .iter()
+            .map(|site| (site.domain.to_string(), site.name.to_string()))
+            .collect();
+        let every = context.state.apps().every_site().await?;
+        known.extend(every.into_iter().map(|app| (app.address, app.name)));
+        Ok(Self {
+            known,
+            here: here.into_iter().map(|app| (app.address, app.id)).collect(),
+        })
+    }
+
+    /// The name of the site at these addresses: that of the app or site
+    /// Bottleship knows there, else the one the Import page would give it.
+    pub(super) fn cell(&self, addresses: &[String]) -> Markup {
+        // Without scheme or port: `http://tv.example.com:8080` is the app at
+        // `tv.example.com`.
+        let plain: Vec<String> = addresses
+            .iter()
+            .filter_map(|address| crate::caddy::found::plain_name(address))
+            .collect();
+        let known = plain
+            .iter()
+            .find_map(|address| Some((address, self.known.get(address)?)));
+        html! {
+            @if let Some((address, name)) = known {
+                @if let Some(id) = self.here.get(address) {
+                    a href=(format!("{}?id={}", ADMIN_APP, id.get())) { (name) }
+                } @else { (name) }
+            } @else if let Some(address) = plain.first() {
+                (crate::caddy::found::name_for(address))
+            } @else if let Some(address) = addresses.first() {
+                // A wildcard, a bare port or a placeholder: as written.
+                (address)
+            }
+        }
+    }
+}
+
 // ----- what is shown --------------------------------------------------------
 
 /// Why a change wasn't made, in words, and Caddy's or the server's own words.
@@ -256,6 +318,10 @@ async fn render(
         Ok(editor) => editor,
     };
     let ui = Ui::current();
+    let names = match Names::read(context, &ui).await {
+        Err(error) => return server_error(error),
+        Ok(names) => names,
+    };
     let main = html! {
         (page_head(&ui, &ui.t(Text::CaddyfileTitle),
             PageHead::lead(ui.t(Text::CaddyfileIntro)).more(ui.t(Text::CaddyfileHow))))
@@ -266,7 +332,7 @@ async fn render(
             Err(why) => (problem_notice(&ui, &why)),
             Ok(editor) => {
                 @if let Some(problem) = problem { (problem_notice(&ui, problem)) }
-                (parts(&ui, &editor))
+                (parts(&ui, &editor, &names))
             }
         }
         p { a href=(ADMIN_CADDY) { (ui.t(Text::CaddyfileBack)) } }
@@ -290,7 +356,7 @@ fn off(ui: &Ui) -> Markup {
     )
 }
 
-fn parts(ui: &Ui, editor: &Editor) -> Markup {
+fn parts(ui: &Ui, editor: &Editor, names: &Names) -> Markup {
     html! {
         @if let Err(detail) = &editor.writable {
             (problem_notice(ui, &Problem::CouldNotWrite(detail.clone())))
@@ -303,7 +369,10 @@ fn parts(ui: &Ui, editor: &Editor) -> Markup {
                     p { (ui.t(Text::CaddyfileImportIntro)) }
                     (change_button(ui, "import", &[], Text::CaddyfileImportButton, None))
                 }
-                @if !sites.is_empty() { (sites_table(ui, sites)) }
+                @if !sites.is_empty() {
+                    p.hint { (ui.t(Text::CaddyfileAddressesHint)) }
+                    (sites_table(ui, sites, names))
+                }
                 details.look-more {
                     summary { (ui.t(Text::CaddyfileAddHeading)) }
                     (add_form(ui))
@@ -358,13 +427,14 @@ fn change_button(
     }
 }
 
-fn sites_table(ui: &Ui, sites: &[EditableSite]) -> Markup {
+fn sites_table(ui: &Ui, sites: &[EditableSite], names: &Names) -> Markup {
     table_box(
         "sites",
         html! {
             table.stack {
                 thead {
                     tr {
+                        th scope="col" { (ui.t(Text::CaddyExistingApp)) }
                         th scope="col" { (ui.t(Text::CaddyExistingAddress)) }
                         th scope="col" { (ui.t(Text::CaddyExistingSendsTo)) }
                         th scope="col" { (ui.t(Text::CaddyfileSignInColumn)) }
@@ -373,7 +443,7 @@ fn sites_table(ui: &Ui, sites: &[EditableSite]) -> Markup {
                 }
                 tbody {
                     @for (index, site) in sites.iter().enumerate() {
-                        (site_row(ui, index, site))
+                        (site_row(ui, index, site, names))
                     }
                 }
             }
@@ -381,12 +451,28 @@ fn sites_table(ui: &Ui, sites: &[EditableSite]) -> Markup {
     )
 }
 
-fn site_row(ui: &Ui, index: usize, site: &EditableSite) -> Markup {
+fn site_row(ui: &Ui, index: usize, site: &EditableSite, names: &Names) -> Markup {
     let here: &[(&'static str, &str)] = &[("address", &site.address)];
     let name = Some(site.address.as_str());
     html! {
         tr {
-            th scope="row" { @for address in &site.addresses { (address) br; } }
+            th scope="row" { (names.cell(&site.addresses)) }
+            td data-label=(ui.t(Text::CaddyExistingAddress)) {
+                form.row-tools method="post" action=(ADMIN_CADDYFILE_PREVIEW) {
+                    (hidden_field("change", "addresses"))
+                    (hidden_field("address", &site.address))
+                    @let id = format!("addresses-{index}");
+                    label.visually-hidden for=(id) {
+                        (ui.t(Text::CaddyExistingAddress))
+                        (screen_reader_context(ui, Text::ForName, &site.address))
+                    }
+                    // One on each line, so that none is cut off. The first line
+                    // break after the tag is not part of the text.
+                    textarea.text-input.addresses id=(id) name="to" rows=(site.addresses.len()) wrap="off"
+                        autocomplete="off" autocapitalize="off" spellcheck="false" { "\n" (site.addresses.join("\n")) }
+                    (secondary_button(ui, Text::CaddyfileChangeButton, Some((Text::CaddyExistingAddress, &site.address))))
+                }
+            }
             td data-label=(ui.t(Text::CaddyExistingSendsTo)) {
                 @match &site.upstream {
                     None => (ui.t(Text::CaddyfileByHand)),
@@ -503,3 +589,7 @@ fn preview_page(ui: &Ui, preview: &Preview) -> Response {
     };
     page(ui, Text::CaddyfilePreviewTitle, false, main)
 }
+
+#[cfg(test)]
+#[path = "../admin_caddyfile_tests.rs"]
+mod tests;

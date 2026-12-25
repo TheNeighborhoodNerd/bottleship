@@ -17,6 +17,7 @@ use crate::web::pages::common::{ADMIN_VISITS_FUNNELS, GO_PREFIX, answer, redirec
 use crate::web::text::Text;
 use crate::web::ui::{
     InputKind, NoticeKind, TextField, Ui, hidden_field, notice, secondary_button, text_field,
+    text_field_as,
 };
 
 const BACK: &str = "/admin/visits";
@@ -211,7 +212,8 @@ pub fn section(
         h3 { (ui.t(Text::FunnelAddLinkHeading)) }
         form method="post" action=(ADMIN_VISITS_FUNNELS) {
             (hidden_field("do", "add_link"))
-            (text_field(ui, &TextField { name: "name", label: Text::FunnelLinkNameLabel, hint: Some(Text::FunnelLinkNameHint), value: "", problem: None, autocomplete: "off", input: InputKind::Username }))
+            // Both forms post `name`; each box needs an id of its own.
+            (text_field_as(ui, &TextField { name: "name", label: Text::FunnelLinkNameLabel, hint: None, value: "", problem: None, autocomplete: "off", input: InputKind::Username }, Some(ui.t(Text::FunnelLinkNameHint).into_owned()), "link-name"))
             (text_field(ui, &TextField { name: "target", label: Text::FunnelLinkTargetLabel, hint: Some(Text::FunnelLinkTargetHint), value: "", problem: None, autocomplete: "off", input: InputKind::Username }))
             (secondary_button(ui, Text::FunnelAddLinkButton, None))
         }

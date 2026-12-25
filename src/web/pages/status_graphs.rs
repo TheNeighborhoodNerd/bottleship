@@ -94,7 +94,11 @@ fn thin(points: Vec<(i64, f64)>, from: i64, to: i64) -> Vec<(i64, f64)> {
 }
 
 /// `GET /admin/monitor/graphs?reading=&range=`.
-pub async fn show(_who: AdminSession, context: Context) -> Response {
+pub async fn show(who: AdminSession, context: Context) -> Response {
+    // What a connected Prometheus or Grafana keeps has its own page.
+    if context.query.get("graph").is_some() {
+        return super::query_graphs::show(&who, &context).await;
+    }
     let at = now();
     let (range_key, range_seconds, _) = context
         .query
@@ -130,22 +134,13 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             match &reading {
                 Some(host @ (Reading::HostCpu | Reading::HostMemory | Reading::HostLoad)) => {
                     for machine in &machines {
-                        let readings = crate::machines::readings_picked(
-                            db,
-                            &machine.id,
-                            from,
-                            at,
-                            bucket,
-                            crate::machines::Pick::Average,
-                        )?;
-                        let points = readings
+                        let points = crate::machines::basics(db, &machine.id, from, at, bucket)?
                             .iter()
                             .map(|reading| {
                                 let value = match host {
                                     Reading::HostCpu => reading.cpu,
                                     Reading::HostMemory if reading.memory_total > 0 => {
-                                        reading.memory_used as f64 * 100.0
-                                            / reading.memory_total as f64
+                                        reading.memory_used * 100.0 / reading.memory_total as f64
                                     }
                                     Reading::HostMemory => 0.0,
                                     _ => reading.load1,
@@ -176,10 +171,11 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 }
                 None => {}
             }
-            Ok((machines.len(), checks, numbers, reading, lines))
+            let saved = crate::dashboards::query_graphs::list(db)?;
+            Ok((machines.len(), checks, numbers, reading, lines, saved))
         })
         .await;
-    let (hosts, checks, numbers, reading, lines) = match found {
+    let (hosts, checks, numbers, reading, lines, saved) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -216,6 +212,8 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::MonitorTitle), crate::web::ui::PageHead::lead(ui.t(Text::StatusGraphsIntro))))
         (status_tabs(&ui, ADMIN_STATUS_GRAPHS, &[]))
+        (super::query_graphs::chips(&saved, None))
+        (super::query_graphs::notice(&context))
         div.list-bar {
             form.list-search method="get" action=(ADMIN_STATUS_GRAPHS) {
                 input type="hidden" name="range" value=(range_key);

@@ -1,0 +1,108 @@
+{
+  "format": 1,
+  "key": "frigate",
+  "name": "Frigate",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "ghcr.io/blakeblackshear/frigate",
+      "blakeblackshear/frigate"
+    ],
+    "port": 8971,
+    "key_hint": "username:password of a Frigate user with the viewer role (Frigate: Settings, Users). Nothing for port 5000, which has no sign-in"
+  },
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "login",
+    "path": "/api/login",
+    "body": "{\"user\":\"{username}\",\"password\":\"{password}\"}",
+    "into": "cookie"
+  },
+  "reads": [
+    {
+      "path": "/api/stats",
+      "rows": "cameras",
+      "keyed": "camera",
+      "limit": 20,
+      "lines": [
+        {
+          "require": [
+            "{camera_fps|tenths|not:0.0}"
+          ],
+          "main": [
+            "camera"
+          ],
+          "detail": [
+            "online"
+          ]
+        },
+        {
+          "main": [
+            "camera"
+          ],
+          "detail": [
+            "offline"
+          ],
+          "require": [
+            "{camera_fps|tenths|is:0.0}"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/events?limit=30&include_thumbnails=0",
+      "rows": "",
+      "limit": 30,
+      "lines": [
+        {
+          "require": [
+            "{id|string}"
+          ],
+          "main": [
+            "seen",
+            "seen_other"
+          ],
+          "detail": [
+            "camera",
+            "zone",
+            "zone_two",
+            "zone_three"
+          ],
+          "moment": "start_time",
+          "look": "past",
+          "picture": "/api/events/{id|encode}/thumbnail.jpg"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "camera": "{camera}",
+    "online": "online",
+    "offline": "offline",
+    "label_person": "Person",
+    "label_face": "Face",
+    "label_car": "Car",
+    "label_license-plate": "Number plate",
+    "label_motorcycle": "Motorcycle",
+    "label_bicycle": "Bicycle",
+    "label_bus": "Bus",
+    "label_truck": "Truck",
+    "label_boat": "Boat",
+    "label_dog": "Dog",
+    "label_cat": "Cat",
+    "label_bird": "Bird",
+    "label_horse": "Horse",
+    "label_sheep": "Sheep",
+    "label_cow": "Cow",
+    "label_bear": "Bear",
+    "label_deer": "Deer",
+    "label_fox": "Fox",
+    "label_package": "Package",
+    "seen": "{label|word:label}",
+    "seen_other": "{label}",
+    "zone": "{zones.0}",
+    "zone_two": "{zones.1}",
+    "zone_three": "{zones.2}"
+  }
+}

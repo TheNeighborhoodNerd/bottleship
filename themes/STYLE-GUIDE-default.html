@@ -1,332 +1,1123 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bottleship Default theme: style guide (from a Better Stack study)</title>
+<title>Bottleship: the Default theme (v3)</title>
+<!-- Made by scripts/style-guide.py. Do not edit by hand: change that script or the theme, then run it. -->
 <style>
-:root{
-  --bg:#0b0c14; --panel:#13151f; --raised:#191c29; --row:#222536; --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.14);
-  --ink:#e9eaf2; --muted:#a6abc0; --soft:#9097ad; --faint:#6b7189;
-  --accent:#5258d0; --accent-text:#9aa1f2; --accent-tint:rgba(82,88,208,.22);
-  --good:#6ea8ff; --good-solid:#2f6fe0;
-  --r-chip:5px; --r-card:8px; --r-panel:12px; --r-frame:14px; --r-pill:9999px;
-  --ring:0 0 0 1px rgba(255,255,255,.08), 0 1px 1px rgba(0,0,0,.4), 0 4px 10px rgba(0,0,0,.25);
-  --sans:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 var(--sans)}
-a{color:var(--accent-text)}
-.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
-header.top{border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(11,12,20,.92);backdrop-filter:blur(6px);z-index:5}
-header.top .wrap{display:flex;align-items:center;gap:20px;height:56px;overflow-x:auto;white-space:nowrap}
-header.top b{font-weight:600}
-header.top a{color:var(--soft);text-decoration:none;font-size:13px}
-header.top a:hover{color:var(--ink)}
-.hero{padding:72px 0 40px;background:radial-gradient(ellipse 80% 60% at 70% 0,rgba(82,88,208,.24),transparent 70%)}
-.hero h1{font-size:clamp(34px,6vw,56px);line-height:1.08;font-weight:400;letter-spacing:-.02em;margin:0 0 16px}
-.hero p{color:var(--soft);max-width:60ch;margin:0 0 8px;font-size:17px}
-.tag{display:inline-block;font-size:12px;padding:2px 10px;border-radius:var(--r-pill);border:1px solid var(--line-strong);color:var(--muted)}
-.tag.obs{color:var(--good);border-color:rgba(110,168,255,.4)}
-.tag.inf{color:var(--accent-text);border-color:rgba(154,161,242,.4)}
-section{padding:48px 0;border-top:1px solid var(--line)}
-section h2{font-size:28px;font-weight:500;letter-spacing:-.01em;margin:0 0 6px}
-section h3{font-size:15px;font-weight:600;margin:28px 0 10px;color:var(--ink)}
-.lead{color:var(--soft);margin:0 0 24px;max-width:68ch}
-.grid{display:grid;gap:12px}
-.g2{grid-template-columns:repeat(2,1fr)} .g3{grid-template-columns:repeat(3,1fr)} .g4{grid-template-columns:repeat(4,1fr)}
-@media(max-width:760px){.g2,.g3,.g4{grid-template-columns:1fr 1fr}}
-@media(max-width:480px){.g2,.g3,.g4{grid-template-columns:1fr}}
-.card{background:var(--raised);border-radius:var(--r-panel);box-shadow:var(--ring);padding:16px}
-.sw{border-radius:var(--r-panel);overflow:hidden;box-shadow:var(--ring);background:var(--raised);font-size:12.5px}
-.sw i{display:block;height:56px}
-.sw div{padding:8px 12px 10px}
-.sw b{display:block;font-weight:600;font-size:13px}
-.sw code,code{font-family:var(--mono);font-size:12px;color:var(--muted)}
-.sw small{color:var(--soft);display:block}
-table{width:100%;border-collapse:collapse;font-size:13.5px}
-th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--soft);font-weight:500;font-size:12px}
-.scroll{overflow-x:auto}
-/* components */
-.btn{display:inline-flex;align-items:center;gap:6px;border-radius:var(--r-pill);padding:10px 22px;font:500 14px var(--sans);border:1px solid transparent;cursor:pointer;color:#fff;background:var(--accent)}
-.btn:hover{filter:brightness(1.1)}
-.btn:focus-visible,.menu-item:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
-.btn.ghost{background:var(--row);border-color:var(--line);color:var(--ink)}
-.btn.sm{padding:6px 14px;font-size:13px}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-pill);font-size:12px;background:var(--row);color:var(--ink)}
-.pill.soon{background:none;border:1px solid var(--line-strong);color:var(--soft);font-size:11px;padding:1px 8px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
-.menu{background:var(--panel);border:1px solid var(--line-strong);border-radius:16px;padding:12px;display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
-@media(max-width:600px){.menu{grid-template-columns:1fr}}
-.menu-item{display:flex;gap:12px;padding:12px;border-radius:var(--r-card);color:inherit;text-decoration:none}
-.menu-item:hover{background:rgba(255,255,255,.04)}
-.menu-item .ic{flex:none;width:36px;height:36px;border-radius:var(--r-card);display:grid;place-items:center;font-weight:600;font-size:14px;color:#fff}
-.menu-item b{font-weight:500;font-size:14px;display:flex;gap:8px;align-items:center}
-.menu-item span.d{display:block;color:var(--soft);font-size:13px}
-.status{max-width:560px;margin:0 auto}
-.status .big{text-align:center;padding:12px 0 20px}
-.check{width:40px;height:40px;border-radius:50%;background:var(--good-solid);display:grid;place-items:center;margin:0 auto 12px;box-shadow:0 0 0 6px rgba(37,99,235,.28);font-weight:700}
-.status h4{font-size:26px;font-weight:700;margin:0 0 4px}
-.group{background:var(--raised);border-radius:var(--r-panel);box-shadow:var(--ring);padding:16px}
-.bar{display:grid;grid-template-columns:repeat(45,1fr);gap:2px;margin:12px 0 6px}
-.bar s{height:30px;border-radius:1px;background:var(--good-solid);display:block;text-decoration:none}
-.bar s.warn{background:#d97706}
-.axis{display:flex;justify-content:space-between;color:var(--soft);font-size:12px}
-.rowline{display:flex;justify-content:space-between;align-items:center;background:var(--row);border-radius:var(--r-card);padding:12px 14px;margin-top:8px;font-size:14px}
-.pageframe{border:1px dashed var(--line-strong);border-radius:var(--r-card);padding:16px;color:var(--soft);font-size:13px}
-.scale div{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:8px 0;border-bottom:1px solid var(--line)}
-.scale code{flex:none;width:170px}
-.scale span{min-width:0;overflow-wrap:anywhere}
-@media(max-width:480px){.scale span{font-size:min(1em,26px)!important}}
-.space span{display:inline-block;background:var(--accent);height:14px;border-radius:2px;vertical-align:middle;margin-right:8px}
-.do,.dont{border-radius:var(--r-panel);padding:16px;background:var(--raised)}
-.do{border-top:3px solid var(--good-solid)} .dont{border-top:3px solid #dc2626}
-ul{padding-left:18px;margin:8px 0} li{margin:4px 0}
-footer{padding:40px 0;color:var(--soft);font-size:13px;border-top:1px solid var(--line)}
+  body { margin: 0; padding: 1.5rem; background: #16171d; color: #eceef6; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 92rem; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.125rem; margin: 2rem 0 .5rem; }
+  p { margin: .25rem 0 .75rem; max-width: 70ch; }
+  table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+  th, td { text-align: left; vertical-align: top; padding: .35rem .75rem .35rem 0; border-bottom: 1px solid #383b4b; }
+  code { font: .85rem ui-monospace, monospace; }
+  .chip { display: inline-block; width: .875rem; height: .875rem; margin-right: .4rem; border: 1px solid #6b7088; vertical-align: -2px; }
+  .parts { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .75rem; }
+  .parts button { font: inherit; color: inherit; background: none; border: 1px solid #6b7088; border-radius: .5rem; padding: .3rem .7rem; cursor: pointer; }
+  .parts button[aria-pressed="true"] { background: #eceef6; color: #0b0c12; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(34rem, 1fr)); gap: 1rem; }
+  .two h3 { font-size: .875rem; margin: 0 0 .35rem; }
+  iframe { width: 100%; height: 100rem; border: 1px solid #6b7088; border-radius: .5rem; }
+  .two.tables { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap">
-  <b>Style guide</b>
-  <a href="#principles">Principles</a><a href="#colour">Colour</a><a href="#type">Type</a><a href="#shape">Shape and depth</a>
-  <a href="#space">Spacing</a><a href="#components">Components</a><a href="#access">Contrast</a><a href="#rules">Rules</a><a href="#open">Open</a>
-</div></header>
+<main>
+<h1>Bottleship: the Default theme (v3)</h1>
+<p>The theme called <code>standard</code> in the code. Its files are the truth: <code>themes/standard/theme.json</code>,
+<code>colour.css</code> (dark, and every control) and <code>light.css</code> (the light side). The tables and the examples
+below are read from them.</p>
 
-<div class="hero"><div class="wrap">
-  <p class="tag">Draft for review · 2026-12-12</p>
-  <h1>A calm, dark, technical look for Bottleship's Default theme</h1>
-  <p>Distilled from a measured study of Better Stack's public site (home, pricing, uptime, status page). Every value tagged
-  <span class="tag obs">observed</span> was read from the live page; <span class="tag inf">proposed</span> is our adaptation for a dark Default and still needs your picture review.</p>
-  <p>Nothing here copies their code, logo or art. We borrow the system: one action colour, small type, pills and soft cards, quiet depth.</p>
-</div></div>
+<h2>Rules</h2>
+<table>
+  <thead><tr><th>Part</th><th>v3</th><th>Not (v2)</th></tr></thead>
+  <tbody>
+    <tr><td>Colour of a page</td><td>The colour of its own icon in the menu or the Settings list (<code>--here</code>): Proxy green, Cloudflare orange, Alerts pink. No part: teal.</td><td>One indigo for everything.</td></tr>
+    <tr><td>Buttons</td><td>Small corners (<code>--radius-sm</code>), outlined in the page's colour, see-through. The main one leads by a tint. In light: black, or white with a black edge.</td><td>Pills; filled indigo, white or grey.</td></tr>
+    <tr><td>Choosing one of a few</td><td>Outlined buttons side by side; the chosen one tinted, edge in full colour (black in light). The radio stays, unseen, for keys and screen readers. A list whose answers carry an explanation stays a list, with small dots.</td><td>Big round circles.</td></tr>
+    <tr><td>Ticks and small dots</td><td>1.125rem, the page's colour.</td><td>Browser grey, or larger.</td></tr>
+    <tr><td>Fields</td><td>Edge in the page's colour, never fainter than 3:1.</td><td>A grey edge.</td></tr>
+    <tr><td>Links</td><td>The page's colour towards the text colour. In light: black, underlined in running text.</td><td>Lavender.</td></tr>
+    <tr><td>Tags and badges</td><td>Small corners, outlined.</td><td>Grey or white pills.</td></tr>
+    <tr><td>Good and up</td><td>Green. Always with a word or a shape too.</td><td>Blue.</td></tr>
+    <tr><td>Focus</td><td>A band in the page's colour with a dark edge. More contrast keeps its own.</td><td>Lavender.</td></tr>
+    <tr><td>App pictures</td><td>As their designers made them.</td><td>Tinted or grey.</td></tr>
+    <tr><td>Light side</td><td>Black words, icons and lines; the colour is in the backgrounds; white cards.</td><td>A grey page with indigo.</td></tr>
+  </tbody>
+</table>
 
-<main class="wrap">
+<h2>Colour of the part you are in</h2>
+<p>Press a part to see the examples in its colour.</p>
+<div class="parts" id="parts"></div>
 
-<section id="principles">
-  <h2>Principles</h2>
-  <p class="lead">What makes the look feel like itself. Everything below follows from these.</p>
-  <div class="grid g2">
-    <div class="card"><b>One action colour.</b><br><span style="color:var(--soft)">Indigo marks what you can do. Everything else is neutral. Colour is otherwise for state (blue is good) and for each app's own icon square.</span></div>
-    <div class="card"><b>Quiet depth.</b><br><span style="color:var(--soft)">Cards are lifted by a 1 px ring and a very soft shadow, never a heavy drop shadow. Hairlines, not boxes, divide sections.</span></div>
-    <div class="card"><b>Small, tight type.</b><br><span style="color:var(--soft)">UI text is 12 to 15 px. Size and weight (400/500, 600 for emphasis) carry hierarchy, not colour. Big type is saved for page titles.</span></div>
-    <div class="card"><b>Pills and soft corners.</b><br><span style="color:var(--soft)">Buttons and tags are full pills. Cards are 8 to 12 px. Data bars stay almost square (1 px) so they read as data.</span></div>
-    <div class="card"><b>Generous space, one column.</b><br><span style="color:var(--soft)">A centred column, a 4/8 spacing base, about 48 px between sections on desktop.</span></div>
-    <div class="card"><b>Plain and honest states.</b><br><span style="color:var(--soft)">"Operational", "Coming soon", "100% uptime": short words in a pill, never decoration.</span></div>
-  </div>
-</section>
+<h2>Every control, dark and light</h2>
+<div class="two">
+  <section><h3>Dark</h3><iframe id="dark" title="Controls, dark"></iframe></section>
+  <section><h3>Light</h3><iframe id="light" title="Controls, light"></iframe></section>
+</div>
 
-<section id="colour">
-  <h2>Colour</h2>
-  <p class="lead">Their site is a dark hero over a light page. Bottleship's Default is dark throughout, so the surface ladder is flipped. Their dark is nearly neutral (a blue-black at about 29% saturation, and cool greys on the status page), with indigo kept for actions. The state green becomes blue.</p>
-
-  <h3>Proposed dark Default <span class="tag inf">proposed</span></h3>
-  <p class="lead">Second pass (2026-12-13), after the first deep-navy version looked. The ladder is now near-neutral slate (23 to 29% saturation, like theirs); indigo, violet and deep blue are for actions and glints, not for surfaces. Green is gone from state; "good" is blue. The left-hand icon colours are unchanged from the app.</p>
-  <div class="grid g4">
-    <div class="sw"><i style="background:#0b0c14"></i><div><b>Page</b><code>#0b0c14</code><small>blue-black, theirs: <code>#0b0c14</code></small></div></div>
-    <div class="sw"><i style="background:#13151f"></i><div><b>Panel</b><code>#13151f</code><small>side bar, top bar, cards</small></div></div>
-    <div class="sw"><i style="background:#191c29"></i><div><b>Raised</b><code>#191c29</code><small>menus, popovers, raised items</small></div></div>
-    <div class="sw"><i style="background:#222536"></i><div><b>Row</b><code>#222536</code><small>list rows, ghost buttons, hover</small></div></div>
-    <div class="sw"><i style="background:#e9eaf2"></i><div><b>Text</b><code>#e9eaf2</code><small>headings and body</small></div></div>
-    <div class="sw"><i style="background:#a6abc0"></i><div><b>Muted</b><code>#a6abc0</code><small>captions, descriptions</small></div></div>
-    <div class="sw"><i style="background:#9097ad"></i><div><b>Soft</b><code>#9097ad</code><small>secondary text, axes</small></div></div>
-    <div class="sw"><i style="background:#6b7189"></i><div><b>Faint</b><code>#6b7189</code><small>icons and large text only</small></div></div>
-    <div class="sw"><i style="background:#5258d0"></i><div><b>Accent</b><code>#5258d0</code><small>buttons and fills (theirs: <code>#5b63d3</code>)</small></div></div>
-    <div class="sw"><i style="background:#9aa1f2"></i><div><b>Accent text</b><code>#9aa1f2</code><small>links on dark: as deep as still readable</small></div></div>
-    <div class="sw"><i style="background:#7c4ddb"></i><div><b>Violet</b><code>#7c4ddb</code><small>glints, bars, second accent</small></div></div>
-    <div class="sw"><i style="background:#3a52c9"></i><div><b>Deep blue</b><code>#3a52c9</code><small>glints, chart start</small></div></div>
-    <div class="sw"><i style="background:#2f6fe0"></i><div><b>Good fill</b><code>#2f6fe0</code><small>status bars, ticks (blue, not green)</small></div></div>
-    <div class="sw"><i style="background:#6ea8ff"></i><div><b>Good text</b><code>#6ea8ff</code><small>"100% uptime", up words</small></div></div>
-    <div class="sw"><i style="background:#b9a6f5"></i><div><b>Violet text</b><code>#b9a6f5</code><small>"important" words, tags</small></div></div>
-    <div class="sw"><i style="background:#aab0ff"></i><div><b>Focus</b><code>#aab0ff</code><small>keyboard focus ring</small></div></div>
-  </div>
-  <p class="lead" style="margin-top:14px">Lines: hairlines are neutral <code>#2a2d3f</code> (not blue); card rings white at 8%. Field edges and pill outlines <code>#6b7190</code> (3.8:1 on a card). Never a saturated blue or violet border.</p>
-
-  <h3>How blue is too blue <span class="tag inf">proposed</span></h3>
-  <p class="lead">The first deep-navy pass put saturation near 50% on every surface and a blue-violet on every border. Everything read blue. Limits from the second pass:</p>
-  <div class="scroll"><table>
-    <tr><th>Part</th><th>Limit</th><th>Why</th></tr>
-    <tr><td>Surfaces (page, panel, raised, row)</td><td>Saturation 30% or less, lightness 6 to 17%</td><td>Theirs are 29% (<code>#0b0c14</code>) and cool greys. First pass was 50% (<code>#0d0f27</code>, <code>#1b1f55</code>).</td></tr>
-    <tr><td>Borders and hairlines</td><td>Neutral grey-blue, 20% saturation or less</td><td>A saturated border on every card and pill is the biggest blue cast.</td></tr>
-    <tr><td>Indigo and violet</td><td>Only buttons, the current item, links, focus rings and small glints</td><td>One action colour. If a whole panel is indigo, it is wrong.</td></tr>
-    <tr><td>Large fields of "good"</td><td>Use the quiet blue (<code>#2f6fe0</code> at 70% opacity) for the history and uptime bars; the bright blue only for words, dots and ticks</td><td>A long bar of bright blue was the loudest thing on the Network page.</td></tr>
-    <tr><td>Checkboxes, radios, toggles</td><td>Accent fill (<code>#5258d0</code>) with a white mark</td><td>Not pale lavender fills.</td></tr>
-    <tr><td>Tab and nav labels</td><td>400 or 500 weight; 600 only for the current item</td><td>All-bold tabs made the top strip loud.</td></tr>
-    <tr><td>Glow</td><td>At most one soft indigo glow, and only on the hero of a public page</td><td>Not on app screens.</td></tr>
-  </table></div>
-  <p class="lead" style="margin-top:12px">Check: sample the page, a card and the border. If any has saturation over 30% (HSL), it has drifted. Compare against Better Stack's own <code>#0b0c14</code> before you change a surface.</p>
-
-  <h3>As measured on their light page <span class="tag obs">observed</span></h3>
-  <div class="scroll"><table>
-    <tr><th>Role</th><th>Values</th></tr>
-    <tr><td>Accent</td><td><code>#5b63d3</code> (buttons: 396 uses on home), darker text <code>#4449a9</code>, tint <code>#5a63d61f</code></td></tr>
-    <tr><td>Ink</td><td><code>#121826</code> <code>#1f2433</code>; body <code>#363d4e</code> <code>#4e576e</code></td></tr>
-    <tr><td>Muted</td><td><code>#646e87</code> (321 uses) <code>#939db8</code> <code>#a5aec4</code></td></tr>
-    <tr><td>Surfaces</td><td><code>#ffffff</code> <code>#f4f5f8</code> <code>#f8f9fc</code> <code>#eaecf1</code> <code>#f5f5f7</code></td></tr>
-    <tr><td>Lines</td><td><code>#d5d9e3</code> <code>#dfe3ea</code> <code>#c5cbd8</code>, ink at 5 to 8%</td></tr>
-    <tr><td>Good state</td><td><code>#059669</code> (89 uses on the status page)</td></tr>
-    <tr><td>Warn and bad</td><td><em>not seen</em>: every service was up. Placeholders below.</td></tr>
-  </table></div>
-
-  <h3>Per-app colour <span class="tag inf">proposed</span></h3>
-  <p class="lead">Their menu icons are monochrome. Bottleship keeps your earlier decision: each app gets its own colour square (white glyph, 8 px radius, 36 px). Pick app colours with equal lightness so none shouts.</p>
-  <div class="grid g4">
-    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#2f6fe0">J</span></span><span>Blue</span></div>
-    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#d97706">P</span></span><span>Amber</span></div>
-    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#059669">S</span></span><span>Green</span></div>
-    <div class="card" style="display:flex;gap:12px;align-items:center"><span class="menu-item" style="padding:0"><span class="ic" style="background:#9333ea">R</span></span><span>Violet</span></div>
-  </div>
-  <p class="lead" style="margin-top:12px">Placeholder state colours (not from Better Stack): warn <code>#d97706</code>, bad <code>#dc2626</code>, each with a lighter text twin for dark backgrounds. Confirm in pictures.</p>
-</section>
-
-<section id="type">
-  <h2>Type</h2>
-  <p class="lead">Inter for everything, a monospace for data. Their display face ("KMR Apparat") is not needed; large Inter at light weight does the job.</p>
-  <div class="card scale">
-    <div><code>Page title · 56/64</code><span style="font-size:48px;font-weight:400;letter-spacing:-.02em;line-height:1.1">Infrastructure</span></div>
-    <div><code>Section · 28 to 40</code><span style="font-size:32px;font-weight:500">Observability</span></div>
-    <div><code>Status headline · 32 bold</code><span style="font-size:28px;font-weight:700">All services are online</span></div>
-    <div><code>Lead · 17</code><span style="font-size:17px;color:var(--soft)">Everything you need to build formidable software.</span></div>
-    <div><code>Body · 14 to 15</code><span style="font-size:15px">Monitor websites, APIs and run checks.</span></div>
-    <div><code>Small · 12 to 13</code><span style="font-size:13px;color:var(--soft)">Last updated Dec 12, 2026 at 9:41pm</span></div>
-    <div><code>Data · mono 12 to 13</code><span style="font-family:var(--mono);font-size:13px;color:var(--muted)">51.158.31.72 · eu-central-1</span></div>
-  </div>
-  <p class="lead" style="margin-top:12px"><span class="tag obs">observed</span> Sizes on home by use: 13 px (244), 12 (194), 14 (148), 15 (107), 11 (57), 17, 20, 40, 64. Weights: 400 (450 uses), 500 (318), 600 (64), 700 (47). Hero 64 px, 45 px at 390 px wide.</p>
-  <p class="lead"><span class="tag inf">proposed</span> Bottleship needs Inter and a mono face bundled with the app (no outside font requests, per the privacy rules). Check what is already in the theme CSS before adding.</p>
-</section>
-
-<section id="shape">
-  <h2>Shape and depth</h2>
-  <div class="grid g4">
-    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-pill);background:var(--accent);margin-bottom:8px"></div><b>Pill</b><br><code>9999px</code><br><small style="color:var(--soft)">buttons, tags, pills</small></div>
-    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-card);background:var(--row);border:1px solid var(--line-strong);margin-bottom:8px"></div><b>Card</b><br><code>8px</code><br><small style="color:var(--soft)">rows, icon tiles, inputs</small></div>
-    <div class="card" style="text-align:center"><div style="height:40px;border-radius:var(--r-panel);background:var(--row);border:1px solid var(--line-strong);margin-bottom:8px"></div><b>Panel</b><br><code>12px</code><br><small style="color:var(--soft)">cards, status card</small></div>
-    <div class="card" style="text-align:center"><div style="height:40px;border-radius:2px;background:var(--good-solid);margin-bottom:8px"></div><b>Bar</b><br><code>1 to 2px</code><br><small style="color:var(--soft)">data segments</small></div>
-  </div>
-  <p class="lead" style="margin-top:14px"><span class="tag obs">observed</span> Radii by use: 1 px (348, bar segments), 8 px (198), 9999 px (128), 12 px (57), 5 px (52), 10 px (36). Menu panel about 16 px. Media frames 12 to 14 px.</p>
-  <h3>Depth <span class="tag obs">observed</span></h3>
-  <p class="lead">A 1 px ring at 8% ink, then three soft layers (1, 2, 4 px at 4 to 5% black). On dark we use white at 8% for the ring and slightly stronger black layers. No glows except the single hero arc.</p>
-  <div class="grid g3"><div class="card">Raised card<br><small style="color:var(--soft)">ring + soft shadow</small></div><div class="card" style="box-shadow:none;border:1px solid var(--line)">Flat card<br><small style="color:var(--soft)">hairline only</small></div><div class="card" style="background:var(--panel);border:1px solid var(--line-strong);border-radius:16px">Menu panel<br><small style="color:var(--soft)">16 px, strong hairline</small></div></div>
-</section>
-
-<section id="space">
-  <h2>Spacing and layout</h2>
-  <p class="lead"><span class="tag obs">observed</span> Steps in use: 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 40, 48, 56, 80 px. The base is 4/8; 8 px is the most common by far (671 uses).</p>
-  <div class="card space">
-    <div><span style="width:8px"></span><code>8</code> inside controls</div>
-    <div><span style="width:12px"></span><code>12</code> row padding</div>
-    <div><span style="width:16px"></span><code>16</code> card padding, phone side margin</div>
-    <div><span style="width:24px"></span><code>24</code> between cards</div>
-    <div><span style="width:48px"></span><code>48</code> between sections (desktop), 32 to 40 on phone</div>
-  </div>
-  <h3>Column</h3>
-  <div class="pageframe">Centred column about 1280 px at 1440, side hairlines and dotted guide rules at section edges. Text blocks 440 to 620 px; the status page is 860 px (we use 560 for the card in this guide).</div>
-  <h3>Breakpoint</h3>
-  <p class="lead">Their layout switches at phone width: hero 64 to 45 px, columns stack, side padding 16 px, items per row drop. Bottleship rule stays: works at 390 px, desktop is the focus for pictures.</p>
-</section>
-
-<section id="components">
-  <h2>Components</h2>
-
-  <h3>Buttons and pills</h3>
-  <div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-    <button class="btn">Start for free</button>
-    <button class="btn ghost">Enterprise ›</button>
-    <button class="btn sm">Sign up</button>
-    <span class="pill"><span class="dot"></span>Operational</span>
-    <span class="pill soon">Coming soon</span>
-  </div>
-  <p class="lead" style="margin-top:10px">Primary: filled accent pill, white text (6.3:1). Secondary: dark pill with a chevron. Status pill: a dot plus one word. Unavailable: outlined "Coming soon".</p>
-
-  <h3>Menu panel with icon tiles</h3>
-  <div class="menu">
-    <a class="menu-item" href="#components"><span class="ic" style="background:#2f6fe0">J</span><span><b>Jellyfin</b><span class="d">Media server on this machine</span></span></a>
-    <a class="menu-item" href="#components"><span class="ic" style="background:#d97706">P</span><span><b>Podman</b><span class="d">Containers and updates</span></span></a>
-    <a class="menu-item" href="#components"><span class="ic" style="background:#059669">S</span><span><b>Status checks</b><span class="d">Uptime and heartbeat</span></span></a>
-    <a class="menu-item" href="#components"><span class="ic" style="background:#9333ea">R</span><span><b>Stacks <span class="pill soon">Coming soon</span></b><span class="d">Compose and quadlets</span></span></a>
-  </div>
-  <p class="lead" style="margin-top:10px">Icon in a 36 px rounded tile, bold name, one grey line. Hover lifts the row to white at 4%. Their menu has three titled columns; ours can use the same grouping.</p>
-
-  <h3>Status page card <span class="tag obs">pattern observed</span></h3>
-  <div class="status">
-    <div class="big"><div class="check">✓</div><h4>All services are online</h4><small style="color:var(--soft)">Last updated Dec 12, 2026 at 9:41pm</small></div>
-    <div class="group">
-      <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:13px">Bottleship</span><span class="pill"><span class="dot"></span>Operational</span></div>
-      <div style="display:flex;justify-content:space-between;margin-top:14px"><b style="font-weight:500"><span class="dot" style="display:inline-block;margin-right:8px"></span>Main site</b><span style="color:var(--good);font-size:13px;font-weight:500">100% uptime</span></div>
-      <div class="bar" aria-label="Last 90 days, all up"><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s class="warn"></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s><s></s></div>
-      <div class="axis"><span>90 days ago</span><span>Today</span></div>
-      <div class="rowline"><span>Containers</span><span class="pill" style="background:none"><span class="dot"></span>Operational ›</span></div>
-      <div class="rowline"><span>Reports</span><span class="pill" style="background:none"><span class="dot"></span>Operational ›</span></div>
-    </div>
-  </div>
-  <p class="lead" style="margin-top:10px">Their bar has 90 segments at 1 px radius; this demo shows 45 for width, one amber day as an example. Rows are grey rounded rectangles; the label is ink, the state a pill with a dot.</p>
-
-  <h3>Feature row</h3>
-  <div class="grid g3">
-    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">One grey sentence, with a small icon in front of the heading.</span></div>
-    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">Items are separated by dotted vertical lines on their site.</span></div>
-    <div class="card"><b>Heading</b><br><span style="color:var(--soft)">A ghost pill link follows: "Explore ›".</span></div>
-  </div>
-</section>
-
-<section id="access">
-  <h2>Contrast checks</h2>
-  <p class="lead">Computed (WCAG ratios). Body text needs 4.5:1; large text and icons 3:1.</p>
-  <div class="scroll"><table>
-    <tr><th>Pair</th><th>Ratio</th><th>Use</th></tr>
-    <tr><td>Text <code>#e9eaf2</code> on page <code>#0b0c14</code></td><td>16.3</td><td>Pass, all text</td></tr>
-    <tr><td>Muted <code>#a6abc0</code> on page / raised</td><td>8.6 / 7.4</td><td>Pass</td></tr>
-    <tr><td>Soft <code>#9097ad</code> on page / raised</td><td>6.7 / 5.8</td><td>Pass</td></tr>
-    <tr><td>Faint <code>#6b7189</code> on page / raised</td><td>4.0 / 3.5</td><td><b>Fails body.</b> Icons, decoration and large text only</td></tr>
-    <tr><td>White on accent <code>#5258d0</code></td><td>5.7</td><td>Pass, buttons</td></tr>
-    <tr><td>White on violet <code>#7c4ddb</code> / blue <code>#2f6fe0</code></td><td>5.3 / 4.7</td><td>Pass, filled chips</td></tr>
-    <tr><td>Accent text <code>#9aa1f2</code> on page / raised</td><td>8.1 / 7.1</td><td>Pass, links on dark</td></tr>
-    <tr><td>Good text <code>#6ea8ff</code> on page / raised</td><td>8.1 / 7.0</td><td>Pass</td></tr>
-    <tr><td>Violet text <code>#b9a6f5</code> on page</td><td>9.1</td><td>Pass</td></tr>
-    <tr><td>Deep fills (<code>#5258d0</code>, <code>#7c4ddb</code>, <code>#2f6fe0</code>) against the page</td><td>3.4 to 4.2</td><td>Pass for shapes (3:1), never for small text</td></tr>
-    <tr><td>Their green <code>#059669</code> on white</td><td>3.8</td><td><b>Fails</b> for small text on their light page. Do not copy it as text colour.</td></tr>
-    <tr><td>Their muted <code>#646e87</code> on white</td><td>5.1</td><td>Pass on light only</td></tr>
-  </table></div>
-  <p class="lead" style="margin-top:12px">State must never rely on colour alone: the pill always carries a word, the bar needs a hover or list text for the day.</p>
-</section>
-
-<section id="rules">
-  <h2>Rules for the theme</h2>
-  <div class="grid g2">
-    <div class="do"><b>Do</b><ul>
-      <li>Use the accent only for what can be pressed or chosen.</li>
-      <li>Say state in words inside a pill, with a dot.</li>
-      <li>Keep cards flat: ring plus soft shadow.</li>
-      <li>Set data (addresses, IDs, counts) in mono.</li>
-      <li>Define every colour once as a theme variable; no colours in markup, no inline styles.</li>
-      <li>Check each page at 390 px and by keyboard.</li>
-    </ul></div>
-    <div class="dont"><b>Don't</b><ul>
-      <li>Use the faint grey for readable text on dark.</li>
-      <li>Add heavy shadows, gradients on cards or more than one glow.</li>
-      <li>Colour whole panels by app; colour only the icon square.</li>
-      <li>Use their green as small text on white.</li>
-      <li>Copy their logo, wording, screenshots or art.</li>
-      <li>Rely on colour alone to show up, down or warn.</li>
-    </ul></div>
-  </div>
-</section>
-
-<section id="open">
-  <h2>Open questions</h2>
-  <ul>
-    <li><b>Their dark status page</b> was not captured, so the warn and bad colours are placeholders.</li>
-    <li><b>Hover, focus and motion</b> were not measured (static captures). Our focus ring is an outline in the accent text colour.</li>
-    <li><b>Display face:</b> they use a separate display font in places; we propose Inter only.</li>
-    <li><b>Fonts to bundle:</b> Inter and a mono face must ship with Bottleship, with no outside font requests.</li>
-    <li><b>Light variant:</b> this guide is dark only, as decided. Their light values are listed above if one is ever wanted.</li>
-    <li><b>Per-app colours:</b> a set of equal-lightness colours still needs choosing and a picture review.</li>
-  </ul>
-</section>
-
+<h2>Colours</h2>
+<p>From <code>theme.json</code>. <code>light.css</code> paints over most of the light set on the app's own pages: the second
+pair of tables shows what each frame above really uses.</p>
+<div class="two tables" id="palettes"></div>
+<div class="two tables" id="used"></div>
 </main>
-<footer><div class="wrap">Source: Craft Anything scan of Better Stack's public pages, 2026-12-12. Draft; looks count as done only after a picture review.</div></footer>
+
+<script type="application/json" id="theme-json">
+{
+  "format": 1,
+  "key": "standard",
+  "name": "Default",
+  "description": "Dark: near-black, lit by colour. Light: black words and icons on the colour of the part you are in, white cards. Apps keep their own pictures and colours.",
+  "light": {
+    "text": "#0a0b10",
+    "muted": "#1e2028",
+    "background": "#9da0a9",
+    "surface": "#aaadb6",
+    "border": "#3c3f4b",
+    "link": "#000000",
+    "focus": "#63e0d3",
+    "focus-outline": "#0a0b10",
+    "problem": "#5e0014",
+    "done": "#063a1a",
+    "important": "#402300",
+    "button": "#000000",
+    "button-text": "#ffffff"
+  },
+  "dark": {
+    "text": "#eceef6",
+    "muted": "#a1a6ba",
+    "background": "#0b0c12",
+    "surface": "#0f1119",
+    "border": "#6b7088",
+    "link": "#5fdccf",
+    "focus": "#2ad4c5",
+    "focus-outline": "#eceef6",
+    "problem": "#ff8080",
+    "done": "#3fd07a",
+    "important": "#f2b04c",
+    "button": "#2ad4c5",
+    "button-text": "#0a0b10"
+  },
+  "font": "geist",
+  "motion": "sharpen",
+  "corners": "round"
+}
+</script>
+<script type="text/css" id="colour-css">
+/* Default's look (0.0.5, approved 2026-12-17): near-black (or mid grey, never white), and the
+   colour comes from what is on the page: every app keeps its own picture as its designers made it
+   and lights its own tile from below, every kind of item has its own colour, every page icon has
+   its own colour, and each part of Bottleship (Dashboards, Hosts, Network, Status, Settings) has its
+   own light at the top of the page. For Default itself only, in place of look.css: themes made
+   with Theme Template and Default with its icons on one colour keep look.css.
+   Bottleship's ship and lettering belong to Branding: nothing here touches them. */
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+/* Twice :root, because bottleship.css comes later and sets some of these on :root. */
+:root:root {
+  --mono: "Bottleship geist-mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+  --side-w: 17rem;
+  --rail-w: 3.5rem;
+  --ground: var(--background);
+  --layer-1: var(--surface);
+  --layer-2: color-mix(in srgb, var(--surface) 96%, var(--text));
+  --layer-3: color-mix(in srgb, var(--surface) 88%, var(--button));
+  --rail: color-mix(in srgb, var(--background) 82%, #000000);
+  --hairline: color-mix(in srgb, var(--text) 11%, transparent);
+  --lit-glow: color-mix(in srgb, var(--button) 60%, transparent);
+  /* An icon's second tone, behind its line. */
+  --tone: color-mix(in srgb, var(--link) 38%, transparent);
+  --shine: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --radius: min(0.875rem, var(--corner-radius, 0.875rem));
+  --edge-light: 0 0 #0000;
+  --card-shadow: none;
+  --glow: none;
+  /* How strong the light is: 1 is Default as designed. */
+  --punch: 1;
+  /* How much of a widget's colour its title takes: all of it, except on the light greys. */
+  --own-ink: 100%;
+
+  /* Words on a full patch of such a colour. */
+  --on-lit: #0a0b10;
+  --quiet: color-mix(in srgb, var(--text) 32%, var(--muted));
+  /* An app's, an item's or a menu icon's own colour; and the part of Bottleship you are in. */
+  --own: var(--lit-slate);
+  /* A page that belongs to no part (Account, Search, What's new, Privacy) is teal, like Settings; a dashboard sets its own violet. */
+  --here: var(--lit-teal);
+  --here-2: var(--lit-sky);
+  --lit-violet: #9d7dff; --lit-sky: #38b8ff; --lit-orange: #ff9440; --lit-pink: #ff5f97; --lit-amber: #ffbf47; --lit-green: #3fd07a; --lit-blue: #5c95ff; --lit-red: #ff6868; --lit-teal: #2ad4c5; --lit-lime: #a8dd5c; --lit-slate: #9aabc4;
+  --dash-violet: color-mix(in srgb, var(--lit-violet) 70%, #5b21d6);
+}
+/* Light: mid grey. The bar is a shade darker than the page, not black. */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) { --rail: color-mix(in srgb, var(--background) 92%, #000000); --hairline: color-mix(in srgb, var(--text) 20%, transparent); --shine: inset 0 1px 0 rgb(255 255 255 / 0.22); --own-ink: 40%; --on-lit: #ffffff; --lit-violet: var(--app-violet); --lit-pink: var(--app-pink); --lit-green: var(--app-green); --lit-blue: var(--app-blue); --lit-red: var(--app-red); --lit-slate: var(--app-slate); --lit-sky: #0b6ea3; --lit-orange: #b4540a; --lit-amber: #94610a; --lit-teal: #0b7a73; --lit-lime: #4f7d1f; }
+}
+:root:root[data-mode="light"] { --rail: color-mix(in srgb, var(--background) 92%, #000000); --hairline: color-mix(in srgb, var(--text) 20%, transparent); --shine: inset 0 1px 0 rgb(255 255 255 / 0.22); --own-ink: 40%; --on-lit: #ffffff; --lit-violet: var(--app-violet); --lit-pink: var(--app-pink); --lit-green: var(--app-green); --lit-blue: var(--app-blue); --lit-red: var(--app-red); --lit-slate: var(--app-slate); --lit-sky: #0b6ea3; --lit-orange: #b4540a; --lit-amber: #94610a; --lit-teal: #0b7a73; --lit-lime: #4f7d1f; }
+/* Chart lines on the light grey card: the light lit colours are made for
+   white and read about 2:1 on the grey; 30% darker gives 3:1 or more, the
+   least for lines (Stage 6, 2026-12-18). */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) .chart-card { --chart-2: color-mix(in srgb, var(--lit-amber) 70%, #000); --chart-3: color-mix(in srgb, var(--lit-teal) 70%, #000); --chart-5: color-mix(in srgb, var(--lit-sky) 70%, #000); --chart-6: color-mix(in srgb, var(--lit-lime) 70%, #000); }
+}
+:root:root[data-mode="light"] .chart-card { --chart-2: color-mix(in srgb, var(--lit-amber) 70%, #000); --chart-3: color-mix(in srgb, var(--lit-teal) 70%, #000); --chart-5: color-mix(in srgb, var(--lit-sky) 70%, #000); --chart-6: color-mix(in srgb, var(--lit-lime) 70%, #000); }
+/* High contrast: yellow, white, green and pink lines, the palette's own,
+   not the amber that sits next to its yellow (Stage 6, 2026-12-18). */
+html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done); --chart-4: var(--problem); }
+@media (prefers-contrast: more) {
+  :root .chart-card { --chart-2: var(--text); --chart-3: var(--done); --chart-4: var(--problem); }
+}
+@media (prefers-color-scheme: dark) {
+  :root:root:not([data-mode="light"]) { --beat-up: var(--lit-green); --beat-slow: var(--lit-amber); --beat-retry: var(--lit-orange); --beat-down: #ff6d6d; --done: var(--lit-green); }
+}
+:root:root[data-mode="dark"] { --beat-up: var(--lit-green); --beat-slow: var(--lit-amber); --beat-retry: var(--lit-orange); --beat-down: #ff6d6d; --done: var(--lit-green); }
+
+/* Not on the pages of someone signed out: an owner's background picture is behind those. */
+:root body:not(.public) { background: var(--ground); }
+:root body { letter-spacing: -0.006em; }
+:root :is(h1, h2) { letter-spacing: -0.03em; font-weight: 600; }
+:root h1 { font-size: 2rem; font-weight: 500; letter-spacing: -0.04em; }
+:root :is(code, kbd, pre, .key, .config-text, .log-lines, .visit-unique-number) { font-family: var(--mono); }
+/* Labels are quiet words, not small capitals. */
+:root :is(.settings-group, thead th, .side-group, .more-group, h3) { font-weight: 450; font-size: 0.8125rem; letter-spacing: 0; text-transform: none; color: var(--muted); }
+
+/* --- Colour: where it comes from --- */
+:root body:has(.side-main a.status-down[aria-current]) { --here: var(--lit-red); --here-2: var(--lit-orange); }
+/* An app's own colour: the one Bottleship gives it everywhere. */
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-violet, [data-tint="violet"])) { --own: var(--lit-violet); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-sky, [data-tint="sky"])) { --own: var(--lit-sky); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-orange, [data-tint="orange"])) { --own: var(--lit-orange); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-pink, [data-tint="pink"])) { --own: var(--lit-pink); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-amber, [data-tint="amber"])) { --own: var(--lit-amber); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-green, [data-tint="green"])) { --own: var(--lit-green); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-blue, [data-tint="blue"])) { --own: var(--lit-blue); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-red, [data-tint="red"])) { --own: var(--lit-red); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-teal, [data-tint="teal"])) { --own: var(--lit-teal); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-indigo, [data-tint="indigo"])) { --own: var(--lit-blue); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-lime, [data-tint="lime"])) { --own: var(--lit-lime); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-slate, [data-tint="slate"])) { --own: var(--lit-slate); }
+/* A tile or tag someone coloured "indigo" keeps that name; Default draws it blue (2026-12-23:
+   no blue-purple in Default). Three times :root, over the light side's squares (look.rs). */
+:root:root:root { --app-indigo: var(--app-blue); --app-indigo-ink: var(--app-blue-ink); }
+/* The other items, by what they show. */
+:root .tile:is(.kind-clock, .kind-timer, .kind-weather, .kind-airquality, .kind-mediaserver) { --own: var(--lit-sky); }
+/* A widget takes the colour of the menu icon it belongs with (2026-12-18): Status red, Hosts orange, Containers green, Network sky. */
+:root .tile:is(.kind-mediamissing, .kind-requests) { --own: var(--lit-red); }
+:root .tile:is(.kind-calendar, .kind-countdown, .kind-bookmarks) { --own: var(--lit-orange); }
+:root .tile:is(.kind-latest, .kind-note, .kind-indexers) { --own: var(--lit-violet); }
+:root .tile:is(.kind-downloads, .kind-dnshole, .kind-visitormap) { --own: var(--lit-green); }
+:root .tile:is(.kind-machine, .kind-machines, .kind-containers) { --own: var(--lit-orange); }
+:root .tile:is(.kind-checks, .kind-rss, .kind-appnews) { --own: var(--lit-blue); }
+:root .tile:is(.kind-alerts) { --own: var(--lit-red); }
+
+/* --- The light at every page's top, in the colour of the part you are in --- */
+:root:root:root body.with-sidebar:not(.public) {
+  background:
+    radial-gradient(60rem 22rem at 62% -6rem, color-mix(in srgb, var(--here-2) calc(var(--punch) * 22%), transparent), transparent) 0 0 / 100% 28rem no-repeat,
+    var(--ground);
+}
+
+/* --- Over a dashboard: how its apps are, and which were down in the last 24 hours --- */
+.day {
+  position: relative; display: flex; align-items: center; min-block-size: 13.75rem; overflow: hidden;
+  margin: calc(var(--s6) * -1) calc(var(--s5) * -1) var(--s4); padding: var(--s4) var(--s5);
+  border-block-end: 1px solid var(--hairline);
+  background:
+    radial-gradient(46rem 20rem at 46% 130%, color-mix(in srgb, var(--here-2) calc(var(--punch) * 30%), transparent), transparent),
+    radial-gradient(34rem 18rem at 100% -20%, color-mix(in srgb, var(--lit-pink) calc(var(--punch) * 26%), transparent), transparent);
+}
+.day-words { position: relative; z-index: 1; max-inline-size: 26rem; }
+.day-said { margin: 0; font-size: 2.25rem; line-height: 1.12; font-weight: 500; letter-spacing: -0.04em; text-wrap: balance; overflow-wrap: anywhere; }
+.day-line { margin: var(--s2) 0 0; color: var(--muted); text-wrap: pretty; }
+/* Narrow: smaller words, as tall as they need. */
+@media (max-width: 75rem) { .day { min-block-size: 0; } .day-words { max-inline-size: none; } .day-said { font-size: 1.75rem; } }
+/* The empty one is only the globe's room (no checked app, or editing), so it keeps its height. */
+.day:empty { min-block-size: 13.75rem; }
+
+/* --- Top bar --- */
+/* The site's name, in Branding's own letters, as large and as bright as in Default. */
+:root:root .site-name.wordmark { font-size: 1.3rem; }
+:root .sidebar .side-head a.brand:not(.icon-button), :root .sidebar .side-head a.brand:not(.icon-button):hover { color: var(--text); background: none; }
+:root .site-header { background: color-mix(in srgb, var(--ground) 72%, transparent); gap: var(--s4); }
+:root .site-header .tagline { display: none; }
+@media (min-width: 48.0001rem) {
+  :root .bar-end { flex: 1; min-inline-size: 0; margin: 0; justify-content: flex-end; gap: var(--s1); }
+  :root .search-open { order: -1; margin-inline-end: auto; }
+  :root .search-open {
+    flex: 0 1 27rem; inline-size: auto; min-inline-size: 2.25rem; justify-content: flex-start; gap: var(--s2);
+    padding-inline: var(--s3); block-size: 2.25rem; border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    border-radius: 0.625rem; background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font-size: 0.875rem; box-shadow: var(--shine);
+  }
+  :root .search-open:hover { border-color: var(--link); color: var(--text); }
+}
+.search-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 48rem) {
+  .search-words { display: none; }
+  :root .site-header { gap: var(--s1); padding-inline-end: var(--s3); }
+}
+:root .account-menu summary { min-block-size: 2.5rem; inline-size: 2.5rem; padding: 0; justify-content: center; border: 0; border-radius: var(--radius-sm); background: none; }
+@media (pointer: coarse) { :root .account-menu summary { inline-size: 2.75rem; min-block-size: 2.75rem; } }
+:root .account-menu summary:hover { background: var(--accent-soft); }
+:root .account-menu summary > .icon:last-child { display: none; }
+:root .account-menu .account-name { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root .bell-count { background: var(--text); color: var(--background); }
+:root :is(.account-menu ul, .bell-panel, .search-dialog, .more-panel) { background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shine), 0 2rem 5rem -1rem rgb(0 0 0 / 0.65); }
+
+/* --- The menu: the page you are on is lit from behind, with a short line at the edge of the bar --- */
+:root .search-open > svg.icon { inline-size: 1.125rem; block-size: 1.125rem; }
+:root .sidebar { background: var(--surface); }
+:root .sidebar a:not(.icon-button) { color: var(--muted); font-weight: 450; font-size: 0.875rem; }
+:root .sidebar .label { font-weight: inherit; }
+:root .sidebar a:not(.icon-button):hover { color: var(--text); background: var(--accent-soft); }
+:root :is(.side-main, .side-bottom) a:not(.icon-button):hover { background: none; }
+:root .sidebar a[aria-current]:not(.icon-button), :root .sidebar a[aria-current]:not(.icon-button):hover { color: var(--text); background: color-mix(in srgb, var(--button) 18%, transparent); box-shadow: none; font-weight: 550; }
+:root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover {
+  position: relative; color: var(--text); background: radial-gradient(1.5rem circle at 1.4rem 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent);
+}
+/* The glow stays on the icon: 1.4rem in where the name shows beside it, the middle where the icon is alone. */
+@media (min-width: 48.0001rem) {
+  :root body:is(.is-folded, .in-settings) .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root body:is(.is-folded, .in-settings) .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover,
+  :root .sidebar:has(> .side-items:not(.drawer-only)) > :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar:has(> .side-items:not(.drawer-only)) > :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover { background: radial-gradient(1.5rem circle at 50% 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent); }
+}
+:root .sidebar :is(.side-main, .side-bottom) a[aria-current]::before { content: ""; position: absolute; inset-block: 0.625rem; inset-inline-start: 0; inline-size: 2px; border-radius: 2px; background: var(--here); box-shadow: 0 0 10px var(--here); }
+:root .sidebar a:not(.icon-button):focus-visible { color: var(--focus-text); }
+@media (max-width: 48rem) {
+  :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover { background: radial-gradient(1.75rem circle at 1.4rem 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent); }
+}
+/* Status while checks are down: the line turns red and the count says how many. No halo: around a bare
+   picture it is a thin red square (2026-12-22). Twice :root, because bottleship.css comes later. */
+:root:root .sidebar a.status-down > svg.icon { animation: none; }
+:root .sidebar a.status-down > svg.icon { color: var(--problem); fill: color-mix(in srgb, var(--problem) 35%, transparent); animation: none; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--problem) 55%, transparent)); }
+:root .sidebar a.status-down > .count { background: var(--problem); color: var(--background); }
+:root .side-items, :root .side-bottom { border: 0; padding-block-start: 0 !important; }
+/* The pinned bottom group (#550) takes the menu's own solid colour; in the wide frame it sits on the rail. */
+:root .sidebar > .side-bottom { background: inherit; backdrop-filter: none; }
+@media (min-width: 48.0001rem) {
+  :root body.with-sidebar:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-bottom { background: none; }
+}
+/* Apps keep their own pictures and colours; under the pointer a row takes a little of them. */
+:root .side-items a:not(.icon-button):hover { background: linear-gradient(to right, color-mix(in srgb, var(--own) 26%, transparent), transparent); }
+:root .sidebar a:not(.icon-button) > :is(.letter-icon, .item-icon) { inline-size: 1.25rem; block-size: 1.25rem; border-radius: 0.3125rem; }
+:root .side-items a > svg.icon { inline-size: 1.25rem; block-size: 1.25rem; }
+
+/* --- The frame on a wide screen: the bar of icons, then the list --- */
+.side-group { margin: var(--s4) var(--s3) var(--s2); }
+@media (min-width: 48.0001rem) {
+  :root body.with-sidebar:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) {
+    display: grid; grid-template: var(--bar-h) auto minmax(0, 1fr) auto / var(--rail-w) minmax(0, 1fr); gap: 0;
+    padding: 0; overflow: hidden;
+    background: linear-gradient(to right, var(--rail) var(--rail-w), var(--hairline) var(--rail-w), var(--hairline) calc(var(--rail-w) + 1px), transparent calc(var(--rail-w) + 1px)), var(--surface);
+  }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-head { grid-area: 1 / 1 / 2 / -1; margin: 0; background: var(--surface); }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-main { grid-area: 2 / 1 / 4 / 2; padding: var(--s3) var(--s2); }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-group { grid-area: 2 / 2 / 3 / 3; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-items { grid-area: 3 / 2 / 5 / 3; overflow: hidden auto; scrollbar-width: thin; padding: 0 var(--s2) var(--s4); gap: 1px; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-bottom { grid-area: 4 / 1 / 5 / 2; padding: var(--s3) var(--s2); margin: 0; }
+  body:not(.is-folded, .in-settings) .side-items a:not(.icon-button) { min-block-size: 2.125rem; padding: 0.25rem var(--s2); }
+  /* In the bar, words are for screen readers and the tooltip. */
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > :is(.side-main, .side-bottom) a { position: relative; justify-content: center; padding-inline: 0; min-block-size: 2.5rem; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > :is(.side-main, .side-bottom) .label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items:not(.drawer-only)) > .side-main a > .count { position: absolute; inset-block-start: 0.125rem; inset-inline-start: calc(50% + 0.25rem); margin: 0; min-inline-size: 1.125rem; padding: 0 0.25rem; font-size: 0.625rem; line-height: 1.125rem; }
+  /* Folded, and in Settings: only the bar. */
+  :root body.with-sidebar:is(.is-folded, .in-settings) .sidebar { background: var(--rail); padding-inline: var(--s2); }
+  :is(.is-folded, .in-settings) .side-group { block-size: 1px; margin: var(--s2) 0; background: var(--hairline); font-size: 0; }
+  :root :is(.is-folded, .in-settings) .side-head { margin-inline: calc(-1 * var(--s2)); }
+}
+@media (pointer: coarse) { :root .sidebar a:not(.icon-button) { min-block-size: 2.75rem; } }
+
+/* --- Cards: near-black, lit from below by their own colour --- */
+:root :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .empty-state, main > dl, .home-box, .theme-card, .net-side, .monitor-split:not(.has-selection) .monitor-pane) {
+  border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shine); background: var(--surface);
+}
+/* Settings parts are drawn as cards here too: give them the card's room
+   inside (bottleship.css sets none for unboxed parts). Its own rule, not
+   inside the one above: nested there it never matched. */
+:root:root main section.card.part { padding: var(--s4) var(--s5) var(--s5); }
+/* Edges and titles are the colour at full strength, the same as the menu icons (2026-12-18: not muted).
+   The light is a layer of its own, so a board's own see-through setting still works under it. */
+:root:root :is(.tile, .home-tile):not(.kind-heading) { isolation: isolate; border-color: var(--own); }
+:root :is(.tile, .home-tile):not(.kind-heading)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background:
+    radial-gradient(130% 70% at 50% 112%, color-mix(in srgb, var(--own) calc(var(--punch) * 48%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--own) calc(var(--punch) * 16%), transparent), transparent 5rem);
+}
+/* Quiet words stand on the light too, so they are a little stronger here. */
+:root :is(.tile, .machine-card) { --muted: var(--quiet); }
+:root :is(.tile, .home-tile):not(.kind-heading):hover { box-shadow: var(--shine), 0 0.75rem 2rem -1rem var(--own); }
+:root .theme-card.in-use { border-color: var(--link); }
+
+/* --- Buttons and tabs --- */
+:root button.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex), :root a.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here); color: var(--text);
+  box-shadow: none; border-radius: var(--radius-sm);
+}
+:root button.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible):hover, :root a.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+:root :is(button, a, summary).button { border-radius: var(--radius-sm); }
+:root .button:focus-visible { box-shadow: none; }
+/* The small ones too (2026-12-23): an item's Refresh, and the bell's and an Alerts item's own. */
+:root :is(.tile-refresh-button, .bell-read) {
+  border: 1px solid color-mix(in srgb, var(--here) 50%, transparent); border-radius: var(--radius-sm);
+  background: transparent; color: var(--text); font-weight: 600; padding: 0.125rem 0.625rem; text-decoration: none;
+}
+:root .bell-head .bell-read { padding-inline: 0.375rem; }
+:root .bell-head-acts { gap: var(--s1); }
+:root:root input.bell-tick[type="checkbox"] { margin-block-start: 0.6875rem; }
+:root :is(.tile-refresh-button, .bell-read):not(:focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 14%, transparent); border-color: var(--here); color: var(--text); text-decoration: none;
+}
+/* Switched off: the control surface, muted words, a hairline, no gradient,
+   glow or lift (testbench, 2026-12-17: they looked like working buttons). */
+:root button.button:disabled, :root button.button:disabled:hover {
+  background: var(--layer-2); border-color: var(--hairline); color: var(--muted);
+  box-shadow: none; filter: none; opacity: 1; cursor: not-allowed;
+}
+:root .button-secondary { background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent); color: var(--text); box-shadow: none; }
+:root .button-secondary:not(:disabled, :focus-visible):hover { background: color-mix(in srgb, var(--here) 14%, transparent); border-color: var(--here); filter: none; }
+/* A dashboard's own buttons, drawn as Settings' are (2026-12-20: the Edit board button was still
+   in the old style): small corners, outlined in the part's colour with a light fill of it, no gradient
+   or glow. While editing, Add widget and Discard have the outline only, so Save board still leads. */
+:root :is(.board-head, .board-empty) :is(button, a).button:not(.button-danger, :disabled, :focus-visible) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root .board-edit-controls :is(button, a).button.button-secondary:not(:disabled, :focus-visible) {
+  background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent);
+}
+:root :is(.board-head, .board-empty) :is(button, a).button:not(.button-danger, :disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+:root .tabs ul { gap: var(--s1); border: 0; padding: 0; }
+:root :is(.tabs, .machine-tabs) a { border-radius: var(--pill); border-color: transparent; background: none; box-shadow: none; }
+:root .tabs a { min-block-size: 2.25rem; border-color: transparent; color: var(--muted); font-size: 0.9375rem; }
+@media (pointer: coarse) { :root .tabs a { min-block-size: 2.75rem; } }
+:root .tabs a:hover { color: var(--text); }
+:root .machine-tabs a:hover { background: var(--accent-soft); }
+:root .machine-tabs a, :root .machine-tabs li.machine-tab-soon a:not([aria-current]) { color: var(--text); font-weight: 450; }
+:root .tabs a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); color: var(--text); border-color: var(--here); box-shadow: none; font-weight: 550; }
+:root .settings-menu a[aria-current] { background: color-mix(in srgb, var(--button) 22%, transparent); color: var(--text); box-shadow: none; }
+:root thead th { font-family: var(--font-body); }
+
+/* --- Boards --- */
+:root .board-grid > .kind-heading > .tile-heading { border-block-end: 0; padding-inline: var(--s3); font-weight: 550; }
+:root:root .tile > .widget-title, :root:root .board-grid > .tile:not(.kind-app):not(.kind-link) > .tile-title { color: color-mix(in srgb, var(--own) var(--own-ink), var(--text)); font-weight: 650; font-size: 0.875rem; letter-spacing: 0; }
+:root .board-grid :is(.widget-lines > li, .month-grid :is(th, td)) { border-color: var(--hairline); }
+:root .board-grid .widget-main { font-weight: 550; }
+:root .widget-updated { opacity: 1; color: var(--muted); }
+:root .clock-time { font-weight: 300; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; }
+:root progress.widget-bar { accent-color: var(--own); }
+:root progress.widget-bar::-webkit-progress-value { background: linear-gradient(to right, color-mix(in srgb, var(--own) 55%, var(--surface)), var(--own)); }
+:root progress.widget-bar::-moz-progress-bar { background: linear-gradient(to right, color-mix(in srgb, var(--own) 55%, var(--surface)), var(--own)); }
+:root .look-number .widget-main { color: color-mix(in srgb, var(--own) var(--own-ink), var(--text)); }
+:root .month-today { box-shadow: none; background: var(--own); border-radius: 0.375rem; }
+:root .month-today time { color: var(--on-lit); }
+:root .month-busy time { box-shadow: inset 0 -0.1875rem 0 var(--own); }
+:root .month-events li { border-color: var(--own); }
+
+/* --- Hosts --- */
+:root .machine-card { --own: var(--here); border-color: color-mix(in srgb, var(--own) 24%, transparent); border-radius: var(--radius); background: radial-gradient(130% 70% at 50% 112%, color-mix(in srgb, var(--own) calc(var(--punch) * 32%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+:root .machine-card:hover { border-color: color-mix(in srgb, var(--own) 70%, transparent); }
+/* Processor, memory and disk each have a colour while they are fine; a warning keeps its own. */
+:root .ring:nth-child(1) .ring-ok .ring-fill { stroke: var(--lit-violet); }
+:root .ring:nth-child(2) .ring-ok .ring-fill { stroke: var(--lit-sky); }
+:root .ring:nth-child(3) .ring-ok .ring-fill { stroke: var(--lit-amber); }
+:root .busy-strip { color: var(--own); }
+:root:root .net-dn, :root:root .net-up { fill: var(--text); }
+/* A host that isn't answering keeps its dashed edge; its words stay readable. */
+:root .machine-quiet { opacity: 1; border-color: var(--border); background: none; }
+:root .site-footer { border-color: var(--hairline); }
+
+/* --- Status: the checks as glass cards, the traces glowing --- */
+:root .monitor-count strong { font-family: var(--font-body); font-size: 1.75rem; font-weight: 500; letter-spacing: -0.04em; }
+:root .monitor-row > .monitor-row-link { border-color: color-mix(in srgb, var(--beat-up) 24%, transparent); border-radius: var(--radius); background: radial-gradient(120% 80% at 50% 115%, color-mix(in srgb, var(--beat-up) calc(var(--punch) * 30%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+:root .monitor-row > .monitor-row-link:hover { border-color: color-mix(in srgb, var(--link) 60%, transparent); }
+:root .status-light.status-up { border-color: color-mix(in srgb, var(--done) 55%, transparent); background: color-mix(in srgb, var(--done) 10%, var(--surface)); }
+:root .uptime-strip li.day-good { background: color-mix(in srgb, var(--done) 60%, var(--surface)); }
+:root .monitor-row.monitor-down .monitor-row-link { box-shadow: inset 3px 0 0 var(--problem); }
+
+/* --- More contrast, and forced colours: no light at the top, no fades, no hidden colours,
+   and no board picture (hence the weight: src/boards/look.rs, PAGE) --- */
+html.a11y-contrast:root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+html.a11y-contrast:root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
+html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.status-down > svg.icon) { background: none !important; filter: none; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+  :root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
+}
+@media (forced-colors: active) {
+  :root .sidebar a[aria-current]::before { background: Highlight; }
+}
+
+/* --- Colour: each part of Bottleship has its own, from where you are --- */
+/* The light follows the colour of the menu item you are in (its icon below),
+   so a page under Hosts, Containers, Network or Status keeps its tint however
+   the menu links there. No state colours: a down check never repaints the
+   page (Status is red because its own icon is; the board's violet and
+   Settings' teal win by being more specific). */
+:where(:root) body:has(:where(a[aria-current][href^="/admin"])), :root body.in-settings { --here: var(--lit-teal); --here-2: var(--lit-sky); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#layout-dashboard"])) { --here: var(--dash-violet); --here-2: var(--dash-violet); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#server"])) { --here: var(--lit-orange); --here-2: var(--lit-pink); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#box"])) { --here: var(--lit-green); --here-2: var(--lit-teal); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#network"])) { --here: var(--lit-sky); --here-2: var(--lit-teal); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#activity"])) { --here: var(--lit-red); --here-2: var(--lit-orange); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#history"])) { --here: var(--lit-amber); --here-2: var(--lit-orange); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#settings"])) { --here: var(--lit-teal); --here-2: var(--lit-sky); }
+:root body.on-board { --here: var(--dash-violet); --here-2: var(--dash-violet); }
+/* Inside Settings a page takes the colour of its own entry's icon in the Settings list, not
+   Settings' teal (2026-12-22): Proxy green, Cloudflare orange (2026-12-24). Teal entries, and a page with no
+   entry, keep the teal above. The main menu keeps Settings' teal, and a globe colour the owner
+   picked (globe.js writes it on the body) still wins everywhere. */
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#globe"], [href$="#cpu"], [href$="#megaphone"]))) { --here: var(--lit-orange); --here-2: var(--lit-pink); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#server"], [href$="#lock"], [href$="#box"], [href$="#house"]))) { --here: var(--lit-green); --here-2: var(--lit-teal); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#network"], [href$="#info"], [href$="#arrow-right-left"], [href$="#inbox"]))) { --here: var(--lit-sky); --here-2: var(--lit-teal); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use[href$="#activity"])) { --here: var(--lit-red); --here-2: var(--lit-orange); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#key-round"], [href$="#file-text"]))) { --here: var(--lit-amber); --here-2: var(--lit-orange); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use[href$="#users"])) { --here: var(--lit-violet); --here-2: var(--lit-violet); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use[href$="#layout-dashboard"])) { --here: var(--dash-violet); --here-2: var(--dash-violet); }
+/* That violet is darker than the others: small headings need a touch of the text colour to stay at 4.5:1. */
+:root:root:root body.in-settings:has(.settings-menu a[aria-current] use[href$="#layout-dashboard"]) main :is(.setting-group > h2, section.card.part > h2, form > h2) { color: color-mix(in srgb, var(--here) calc(var(--own-ink) * 0.86), var(--text)); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#palette"], [href$="#mail"], [href$="#bell"], [href$="#user-plus"]))) { --here: var(--lit-pink); --here-2: var(--lit-pink); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#list-ordered"], [href$="#download"], [href$="#layout-grid"]))) { --here: var(--lit-lime); --here-2: var(--lit-lime); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use:is([href$="#search"], [href$="#ticket"], [href$="#shield-check"]))) { --here: var(--lit-blue); --here-2: var(--lit-blue); }
+:root body.in-settings:has(:where(.settings-menu a[aria-current] use[href$="#wrench"])) { --here: var(--lit-slate); --here-2: var(--lit-slate); }
+:root body.in-settings:not([style*="--here"]) .sidebar { --here: var(--lit-teal); --here-2: var(--lit-sky); }
+
+/* --- Settings in its own colour, drawn like a dashboard tile (2026-12-19: Settings didn't match
+       the rest of the brightly coloured wireframe theme, with its big round blue Save buttons).
+       Its panels take Settings' teal edge and light from below, its headings are small and in that
+       colour, and its buttons, picks and ticks are outlined in it instead of filled blue.
+       --punch is 0 under more contrast, so the light goes there as it does on tiles. --- */
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form),
+:root body.in-settings main :is(section.card.part, .admin-group, .table-wrap) {
+  border-color: var(--here); background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+/* Only what holds the light below gets a layer of its own. A table has none: as its own layer,
+   a row's menu (.users-menu, z-index 5) stayed under the next part and lost its clicks. */
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form),
+:root body.in-settings main :is(section.card.part, .admin-group) { position: relative; isolation: isolate; }
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form)::before,
+:root body.in-settings main :is(section.card.part, .admin-group)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background:
+    radial-gradient(130% 40% at 50% 108%, color-mix(in srgb, var(--here) calc(var(--punch) * 22%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--here) calc(var(--punch) * 8%), transparent), transparent 5rem);
+}
+:root:root body.in-settings main :is(.setting-group > h2, section.card.part > h2, form > h2) {
+  text-transform: none; letter-spacing: 0; opacity: 1; font-size: 0.875rem; font-weight: 650;
+  color: color-mix(in srgb, var(--here) var(--own-ink), var(--text));
+}
+:root body.in-settings main :is(button, a).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root body.in-settings main :is(button, a).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+/* Secondary buttons in Settings (Apply for a theme, Undo, Import…): the same small corners and
+   outline, fainter, so a main button still leads. */
+:root body.in-settings main :is(button, a).button.button-secondary:not(:disabled, :focus-visible) {
+  background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root body.in-settings main :is(button, a).button.button-secondary:not(:disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 14%, transparent); border-color: var(--here); filter: none;
+}
+/* The Appearance page's options are buttons outlined in the part's colour, the chosen one tinted,
+   not grey circles. The radio stays in place, only unseen, so keys and screen readers work. */
+:root body.in-settings main form:has(.look-more) .choices { display: flex; flex-wrap: wrap; gap: var(--s2); }
+:root body.in-settings main form:has(.look-more) .choice { position: relative; display: block; }
+:root body.in-settings main form:has(.look-more) .choice > input[type="radio"] {
+  position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1px; block-size: 1px;
+  margin: 0; opacity: 0; pointer-events: none;
+}
+:root body.in-settings main form:has(.look-more) .choice > label {
+  display: inline-flex; align-items: center; min-block-size: 2.25rem; padding: 0.25rem 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); cursor: pointer;
+}
+:root body.in-settings main form:has(.look-more) .choice > label:hover { border-color: var(--here); }
+:root body.in-settings main form:has(.look-more) .choice > input:checked + label {
+  background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); font-weight: 600;
+}
+:root body.in-settings main form:has(.look-more) .choice > input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Sliders and colour boxes in the part's colour, not the browser's blue and grey. */
+:root body.in-settings main input[type="range"] { accent-color: var(--here); }
+:root body.in-settings main input[type="color"] {
+  inline-size: 3rem; block-size: 2.25rem; padding: 0.125rem; cursor: pointer;
+  border: 1px solid var(--here); border-radius: var(--radius-sm); background: transparent;
+}
+:root body.in-settings .save-bar { background: var(--surface); border-block-start-color: var(--here); }
+:root body.in-settings .pick input:checked + label { background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); color: var(--text); }
+:root body.in-settings main input[type="checkbox"] { accent-color: var(--here); }
+
+/* --- Every page icon has its own colour, wherever it shows: the menu, the Settings list, the page
+       tabs along the top, a dashboard's own buttons and the header. Status is red. --- */
+:root svg.icon:has(> use[href$="#layout-dashboard"]) { --own: color-mix(in srgb, var(--lit-violet) 70%, #5b21d6); }
+:root svg.icon:has(> use[href$="#server"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#network"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#activity"]) { --own: var(--lit-red); }
+:root svg.icon:has(> use[href$="#settings"]) { --own: var(--lit-teal); }
+:root .sidebar svg.icon:has(> use[href$="#history"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#bell"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#moon"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#sun"]) { --own: var(--lit-amber); }
+:root :is(.sidebar, .site-header) svg.icon:has(> use[href$="#layout-dashboard"], > use[href$="#server"], > use[href$="#box"], > use[href$="#network"], > use[href$="#activity"], > use[href$="#settings"], > use[href$="#history"], > use[href$="#bell"], > use[href$="#moon"], > use[href$="#sun"]) { color: var(--own); }
+/* With the apps along the top, the folded menu is its coloured icons alone. */
+@media (min-width: 48.0001rem) {
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .sidebar { inline-size: var(--rail-w, 3.5rem); grid-template-columns: 1fr !important; }
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .sidebar > :is(.side-group, .side-items) { display: none !important; }
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .sidebar > :is(.side-main, .side-bottom, .side-head) { grid-column: 1 / -1 !important; }
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .sidebar .label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :root body.with-sidebar.has-top-tabs:is(.is-folded, .in-settings) :is(.site-header, .top-tabs) { margin-inline-start: var(--rail-w, 3.5rem); }
+  :root body.with-sidebar.has-top-tabs:is(.is-folded, .in-settings) .page-body { margin-inline-start: var(--rail-w, 3.5rem); }
+  :root body.with-sidebar.has-top-tabs:is(.is-folded, .in-settings) .site-header > .brand { display: flex; }
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .side-head .brand { display: none; }
+  :root body.has-top-tabs:is(.is-folded, .in-settings) .side-head { justify-content: center; padding-inline: 0; }
+}
+:root svg.icon:has(> use[href$="#house"]) { --own: var(--lit-green); }
+:root svg.icon:has(> use[href$="#file-text"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#palette"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#megaphone"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#arrow-right-left"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#list-ordered"]) { --own: var(--lit-lime); }
+:root svg.icon:has(> use[href$="#search"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#users"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#user"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#chart-column"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#lock"]) { --own: var(--lit-green); }
+:root svg.icon:has(> use[href$="#key-round"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#globe"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#layout-grid"]) { --own: var(--lit-lime); }
+:root svg.icon:has(> use[href$="#cpu"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#box"]) { --own: var(--lit-green); } /* Containers: fixed green (2026-12-17) */
+:root svg.icon:has(> use[href$="#mail"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#download"]) { --own: var(--lit-lime); }
+:root svg.icon:has(> use[href$="#database-backup"]) { --own: var(--lit-teal); }
+:root svg.icon:has(> use[href$="#history"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#info"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#plug"]) { --own: var(--lit-teal); }
+:root svg.icon:has(> use[href$="#ticket"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#wrench"]) { --own: var(--lit-slate); }
+:root svg.icon:has(> use[href$="#pencil"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#log-out"]) { --own: var(--lit-red); }
+:root svg.icon:has(> use[href$="#panel-left"]) { --own: var(--lit-slate); }
+:root svg.icon:has(> use[href$="#shield-check"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#sun-moon"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#inbox"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#user-plus"]) { --own: var(--lit-pink); }
+/* Proxy shares its picture with Hosts (orange) and Cloudflare with the web (sky): in Settings each has its own colour. */
+:root a[href="/admin/caddy"] svg.icon:has(> use[href$="#server"]) { --own: var(--lit-green); }
+:root a[href="/admin/cloudflare"] svg.icon:has(> use[href$="#globe"]) { --own: var(--lit-orange); }
+/* The page tabs along the top all share one picture: each takes the next colour, so they differ. */
+:root .top-tabs li:nth-child(8n+1) svg.icon { --own: var(--lit-amber); }
+:root .top-tabs li:nth-child(8n+2) svg.icon { --own: var(--lit-sky); }
+:root .top-tabs li:nth-child(8n+3) svg.icon { --own: var(--lit-pink); }
+:root .top-tabs li:nth-child(8n+4) svg.icon { --own: var(--lit-green); }
+:root .top-tabs li:nth-child(8n+5) svg.icon { --own: var(--lit-violet); }
+:root .top-tabs li:nth-child(8n+6) svg.icon { --own: var(--lit-orange); }
+:root .top-tabs li:nth-child(8n+7) svg.icon { --own: var(--lit-teal); }
+:root .top-tabs li:nth-child(8n+8) svg.icon { --own: var(--lit-blue); }
+:root :is(.sidebar, .site-header, .settings-menu, .top-tabs, .board-head) svg.icon:has(> use) { color: var(--own, currentColor); }
+/* The search field's magnifier too. */
+:root .site-header .search-open > svg.icon { color: var(--own); }
+/* --- App pictures exactly as their designers made them: no outline, no shadow, no tint. The
+       tile's light is at its lower edge, so it never sits on top of the picture. --- */
+:root :is(.tile, .home-tile) :is(.item-icon, .tile-icon, img) { filter: none; opacity: 1; mix-blend-mode: normal; }
+:root :is(.tile.kind-app, .tile.kind-link, .home-tile)::before {
+  background:
+    radial-gradient(120% 55% at 50% 118%, color-mix(in srgb, var(--own) calc(var(--punch) * 40%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--own) calc(var(--punch) * 11%), transparent), transparent 4rem);
+}
+
+/* Chart series: Default draws them in its own app colours (the other themes use their state colours, set in bottleship.css). */
+/* html .chart-card: above the site sheet's .chart-card, below the light and high-contrast card rules. */
+:root:root, html .chart-card { --chart-2: var(--lit-amber); --chart-3: var(--lit-teal); --chart-4: var(--lit-pink); --chart-5: var(--lit-sky); --chart-6: var(--lit-lime); }
+
+/* Containers: Default draws "following" and "live" in its own green (the other themes use their done colour, set in bottleship.css). */
+:root:root .ct-follow[aria-pressed="true"] { border-color: var(--lit-green); color: color-mix(in srgb, var(--lit-green) 65%, var(--text)); }
+:root:root .ct-live { color: var(--lit-green); }
+
+/* The globe fades into this look's own page colour (static/bottleship.css). */
+:root .globe-stage .globe-fade { --globe-ground: var(--ground); }
+
+/* --- Controls in the colour of the part you are in (2026-12-21: pill buttons that didn't
+       match the theme, and blue, grey and purple that belong to no part). Settings and a dashboard's
+       buttons already look like this; this takes it to every page. A pill is a small corner now
+       (the Corners choice still wins: square stays square). The part's colour leads: links, buttons,
+       the chosen filter, field edges, ticks, badges. Success is green, not blue. --- */
+:root:root { --pill: min(var(--radius-sm), var(--corner-pill, 999px)); }
+:root body {
+  --link: color-mix(in srgb, var(--here) calc(var(--own-ink) * 0.78), var(--text));
+  --accent: var(--link);
+  --accent-soft: color-mix(in srgb, var(--here) 16%, transparent);
+  --button: var(--here); --button-text: var(--on-lit);
+  --layer-3: color-mix(in srgb, var(--surface) 90%, var(--here));
+  --lit-glow: color-mix(in srgb, var(--here) 60%, transparent);
+  accent-color: var(--here);
+}
+/* Filters and choices: outlined, the chosen one tinted (as Settings' Appearance choices are). */
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .view-switch strong, .net-pill-btn) {
+  border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm);
+  background: none; color: var(--text); box-shadow: none;
+}
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover {
+  border-color: var(--here); background: color-mix(in srgb, var(--here) 10%, transparent);
+}
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] {
+  background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); font-weight: 600;
+}
+:root .machine-tabs a:hover { background: color-mix(in srgb, var(--here) 10%, transparent); }
+:root .list-pages a:hover, :root .list-pages a:focus-visible { background: color-mix(in srgb, var(--here) 12%, transparent); }
+:root .list-pages a[aria-current="page"] { background: color-mix(in srgb, var(--here) 20%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
+:root .tab-count, :root .section-tabs .tab-count { border-radius: 0.375rem; background: color-mix(in srgb, var(--here) 16%, transparent); color: var(--text); }
+:root .bell-tabs a { border-radius: var(--radius-sm); }
+:root .bell-tabs a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
+/* The bell's count: a small tag in the bell's own pink, not a white pill. */
+:root .bell-count { border-radius: 0.375rem; background: var(--lit-pink); color: var(--on-lit); }
+/* Badges and tags: small corners; up and done are green, a check that isn't running is quiet. */
+:root :is(.status-light, .monitor-tag, .net-pill, .net-vlan, .users-chip, .wl-chip, .jp-tag, .kind-pills li, .port-recognised, .net-tall-port, .choice-pill) { border-radius: 0.375rem; }
+:root .status-light.status-unknown { border-color: color-mix(in srgb, var(--here) 40%, transparent); color: var(--muted); }
+/* Other round controls on the Network map and the Hosts map. */
+:root :is(.net-side-toggle, .net-ib, .net-flow-on, .net-card-small, .net-groupby ul) { border-radius: var(--radius-sm); }
+:root :is(.net-side-toggle, .net-ib) { border-color: color-mix(in srgb, var(--here) 45%, transparent); }
+:root :is(.net-side-toggle, .net-ib):hover { border-color: var(--here); background: color-mix(in srgb, var(--here) 10%, var(--surface)); }
+:root .net-flow-on { background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); }
+/* The map's flow style (#627): outlined buttons like Tree and Rings, the chosen one tinted. */
+:root .net-side .net-flow-styles button { border-color: color-mix(in srgb, var(--here) 40%, transparent); }
+:root .net-side .net-flow-styles button:hover { border-color: var(--here); }
+:root .net-side .net-flow-styles button[aria-pressed="true"] { background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); }
+/* Fields: the part's colour at the edge, not grey. */
+:root :is(.text-input, select, textarea) { border-color: color-mix(in srgb, var(--here) 40%, transparent); }
+:root :is(.text-input, select, textarea):hover { border-color: color-mix(in srgb, var(--here) 70%, transparent); }
+:root :is(.text-input, select, textarea):focus { border-color: var(--here); box-shadow: 0 0 0 3px color-mix(in srgb, var(--here) 25%, transparent); }
+/* A field's edge, and a tick's, always stays 3:1 or more: the part's colour into the strong border. */
+:root :is(.text-input, select, textarea) { border-color: color-mix(in srgb, var(--here) 40%, var(--border)); }
+:root :is(.text-input, select, textarea):hover { border-color: color-mix(in srgb, var(--here) 70%, var(--border)); }
+/* Ticks and dots: drawn here, so unticked is not browser grey and ticked is the part's colour.
+   The switches keep the browser's own. */
+:root input[type="checkbox"]:not(.switch *), :root input[type="radio"] {
+  appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
+  border: 1.5px solid color-mix(in srgb, var(--here) 40%, var(--border)); background: transparent;
+}
+:root input[type="checkbox"]:not(.switch *), :root input[type="radio"] { inline-size: 1.125rem; block-size: 1.125rem; vertical-align: middle; }
+:root input[type="checkbox"]:not(.switch *) { border-radius: 0.3125rem; }
+:root input[type="radio"] { border-radius: 50%; }
+:root :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):hover { border-color: var(--here); }
+:root input[type="checkbox"]:not(.switch *):checked { background: var(--here); border-color: var(--here); }
+:root input[type="checkbox"]:not(.switch *):checked::after {
+  content: ""; position: absolute; inset-inline-start: 32%; inset-block-start: 10%; inline-size: 28%; block-size: 56%;
+  border: solid var(--on-lit); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+:root input[type="radio"]:checked { border-color: var(--here); background: radial-gradient(circle, var(--here) 0 42%, transparent 46%); }
+:root :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:root input[type="checkbox"]:not(.switch *):disabled, :root input[type="radio"]:disabled { opacity: 0.5; cursor: not-allowed; }
+/* The top bar's "Home network only": a small outlined tag in the part's colour, not a grey pill. */
+:root .local-badge { border-radius: 0.375rem; background: transparent; border: 1px solid color-mix(in srgb, var(--here) 45%, transparent); color: var(--text); }
+/* Quiet hours: the night in the page's colour. */
+:root .quiet-hours { --night: var(--here); }
+/* "+ Add site" and the current Settings item: the part's colour, not lavender. */
+:root .settings-menu .site-add { border-radius: var(--radius-sm); color: var(--link); }
+:root .settings-menu a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--here) 45%, transparent); }
+:root .sidebar a[aria-current]:not(.icon-button) { background: color-mix(in srgb, var(--here) 16%, transparent); }
+/* Network: the map's kinds, the traffic and the "good" bars take Default's own colours, not blue and
+   violet. Download and upload are the teal and amber the traffic chart already uses. */
+:root :is(.net-graph, .net-table) {
+  --net-down: var(--lit-teal); --net-up: var(--lit-amber);
+  --net-k-internet: var(--lit-sky); --net-k-router: var(--lit-pink); --net-k-switch: var(--lit-green);
+  --net-k-ap: var(--lit-amber); --net-k-wireless: var(--lit-teal); --net-k-wired: var(--lit-orange); --net-k-unknown: var(--lit-slate);
+  --net-good: var(--lit-green); --net-good-quiet: var(--lit-green); --net-back: var(--lit-sky);
+  --net-on-fill: var(--on-lit);
+}
+:root .theme-in-use { border-radius: 0.375rem; border-color: color-mix(in srgb, var(--here) 55%, transparent); }
+/* Bar tracks and the quiet days: the part's colour, faint, not grey. */
+:root :is(.net-top-bar, .net-history-strip) { background: color-mix(in srgb, var(--here) 16%, var(--surface)); }
+:root .net-top-bar::-webkit-progress-bar { background: color-mix(in srgb, var(--here) 16%, var(--surface)); }
+:root .uptime-strip li { background: color-mix(in srgb, var(--here) 18%, var(--surface)); }
+
+/* More contrast: the part's colour at 40-50% is too faint for an edge (2.4:1 on black, 3:1 needed),
+   so every control's edge goes back to the strong border colour (the text colour for the chosen
+   and the hovered one). The corners stay small. */
+html.a11y-contrast .text-input, html.a11y-contrast select, html.a11y-contrast textarea, html.a11y-contrast .button:not(.button-danger), html.a11y-contrast .choice a, html.a11y-contrast .machine-tabs a, html.a11y-contrast .net-filters a, html.a11y-contrast .monitor-tools .net-filters a, html.a11y-contrast .uptime-shows .chip, html.a11y-contrast .board-pills a, html.a11y-contrast .view-switch a, html.a11y-contrast .view-switch strong, html.a11y-contrast .net-pill-btn, html.a11y-contrast .local-badge, html.a11y-contrast .status-light, html.a11y-contrast .net-side-toggle, html.a11y-contrast .net-ib, html.a11y-contrast .theme-in-use, html.a11y-contrast .choice > label, html.a11y-contrast .bell-tabs a, html.a11y-contrast input[type="checkbox"]:not(.switch *), html.a11y-contrast input[type="radio"] { border-color: var(--border) !important; }
+html.a11y-contrast .choice a[aria-current], html.a11y-contrast .machine-tabs a[aria-current], html.a11y-contrast .net-filters a[aria-current], html.a11y-contrast .monitor-tools .net-filters a[aria-current], html.a11y-contrast .uptime-shows .chip[aria-current], html.a11y-contrast .board-pills a[aria-current], html.a11y-contrast .view-switch strong[aria-current], html.a11y-contrast .text-input:hover, html.a11y-contrast select:hover, html.a11y-contrast textarea:hover, html.a11y-contrast .button-secondary:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .machine-tabs a:hover, html.a11y-contrast .net-filters a:hover, html.a11y-contrast .uptime-shows .chip:hover, html.a11y-contrast .board-pills a:hover { border-color: var(--text) !important; }
+@media (prefers-contrast: more) {
+  :root .text-input, :root select, :root textarea, :root .button:not(.button-danger), :root .choice a, :root .machine-tabs a, :root .net-filters a, :root .monitor-tools .net-filters a, :root .uptime-shows .chip, :root .board-pills a, :root .view-switch a, :root .view-switch strong, :root .net-pill-btn, :root .local-badge, :root .status-light, :root .net-side-toggle, :root .net-ib, :root .theme-in-use, :root .choice > label, :root .bell-tabs a, :root input[type="checkbox"]:not(.switch *), :root input[type="radio"] { border-color: var(--border) !important; }
+  :root .choice a[aria-current], :root .machine-tabs a[aria-current], :root .net-filters a[aria-current], :root .monitor-tools .net-filters a[aria-current], :root .uptime-shows .chip[aria-current], :root .board-pills a[aria-current], :root .view-switch strong[aria-current], :root .text-input:hover, :root select:hover, :root textarea:hover, :root .button-secondary:hover, :root .choice a:hover, :root .choice a:hover, :root .machine-tabs a:hover, :root .net-filters a:hover, :root .uptime-shows .chip:hover, :root .board-pills a:hover { border-color: var(--text) !important; }
+}
+/* Light: the map's ground is mid grey, where Default's light teal and amber (#0b7a73, #94610a) are about as
+   faint as the old blue and violet (2.0:1 and 2.0:1, against 2.0:1 and 2.2:1). A quarter darker keeps the
+   traffic clearer than before: 3.0:1 on that grey. Dark and high contrast (a black ground) keep the bright ones. */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) :is(.net-graph, .net-table) { --net-down: color-mix(in srgb, var(--lit-teal) 75%, #000000); --net-up: color-mix(in srgb, var(--lit-amber) 75%, #000000); }
+}
+:root:root[data-mode="light"] :is(.net-graph, .net-table) { --net-down: color-mix(in srgb, var(--lit-teal) 75%, #000000); --net-up: color-mix(in srgb, var(--lit-amber) 75%, #000000); }
+/* High contrast has a black ground in either mode, so the bright traffic colours stay (10:1). */
+html.a11y-contrast:root:root :is(.net-graph, .net-table) { --net-down: #2ad4c5; --net-up: #ffbf47; }
+@media (prefers-contrast: more) {
+  html:root:root:root :is(.net-graph, .net-table) { --net-down: #2ad4c5; --net-up: #ffbf47; }
+}
+/* Network, Analytics: brighter on the dark cards (the owner's mockup, 2026-12-22). */
+:root:root .usage-card { --use-1: color-mix(in srgb, var(--lit-blue) 85%, black); --use-2: color-mix(in srgb, var(--lit-orange) 85%, black); --use-3: color-mix(in srgb, var(--lit-violet) 90%, black); --use-4: color-mix(in srgb, var(--lit-green) 75%, black); }
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) .usage-card { --use-1: var(--lit-blue); --use-2: var(--lit-orange); --use-3: var(--lit-violet); --use-4: var(--lit-green); }
+}
+:root:root[data-mode="light"] .usage-card { --use-1: var(--lit-blue); --use-2: var(--lit-orange); --use-3: var(--lit-violet); --use-4: var(--lit-green); }
+
+/* --- Choosing one of a few (v3): outlined buttons side by side, the chosen one tinted, in every
+       form as on Appearance. The radio stays in place, only unseen, so keys and screen readers
+       work. A list whose answers carry an explanation stays a list, with the small dot. --- */
+:root .choice > input:is([type="radio"], [type="checkbox"]):not(#bt) { margin-block-start: 0.5625rem; }
+:root :is(.choices, fieldset):has(> .choice > input[type="radio"]):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+:root :is(.choices, fieldset):has(> .choice > input[type="radio"]):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > :not(.choice), :root :is(.choices, fieldset):has(> .choice > input[type="radio"]):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .select-all { flex-basis: 100%; }
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice:has(> input[type="radio"]) { position: relative; display: block; margin: 0; }
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:not(#bt) {
+  position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1px; block-size: 1px; margin: 0; opacity: 0; pointer-events: none;
+}
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"] + label {
+  display: inline-flex; align-items: center; gap: var(--s1); min-block-size: 2.25rem; margin: 0; padding: 0.25rem 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); cursor: pointer;
+}
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"] + label:hover { border-color: var(--here); }
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label {
+  background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); font-weight: 600;
+}
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+:root :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:disabled + label { opacity: 0.55; cursor: not-allowed; }
+html.a11y-contrast .choice > input[type="radio"] + label { border-color: var(--border) !important; }
+html.a11y-contrast .choice > input[type="radio"]:checked + label { border-color: var(--text) !important; }
+
+/* Segmented choices are the same outlined buttons (v3), not one grey strip. */
+:root .pick.pick, :root .host-ways.host-ways { gap: var(--s2); }
+:root .pick.pick label, :root .host-ways.host-ways a {
+  margin: 0; border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); background: transparent; color: var(--text);
+}
+:root .pick.pick label:hover, :root .host-ways.host-ways a:hover { border-color: var(--here); }
+:root .pick.pick input:checked + label, :root .host-ways.host-ways a[aria-current] {
+  background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); color: var(--text); font-weight: 600;
+}
+:root .net-shape.net-shape { gap: var(--s1); border: 0; border-radius: var(--radius-sm); }
+:root .net-shape.net-shape button { border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); }
+:root .net-shape.net-shape button:hover { border-color: var(--here); }
+:root .net-shape.net-shape button[aria-pressed="true"] { background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); }
+/* Under more contrast the chosen one is filled: a tint alone would not show it. */
+html.a11y-contrast.a11y-contrast body :is(:is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label:not(#bt), .pick.pick input:checked + label, .host-ways.host-ways a[aria-current], .net-shape.net-shape button[aria-pressed="true"]) { background: var(--button); border-color: var(--button); color: var(--button-text); }
+@media (prefers-contrast: more) {
+  :root:root:root body :is(:is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label:not(#bt), .pick.pick input:checked + label, .host-ways.host-ways a[aria-current], .net-shape.net-shape button[aria-pressed="true"]) { background: var(--button); border-color: var(--button); color: var(--button-text); }
+}
+/* Cloudflare's Mode is one row from 48rem; narrower, it stays a list with small dots. */
+@media (min-width: 48rem) {
+  :root:root:root .mode-segments.mode-segments .choices { column-gap: var(--s2); }
+  :root:root:root .mode-segments.mode-segments .choice > label:not(#bt) { margin: 0; border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); }
+  :root:root:root .mode-segments.mode-segments .choice > label:hover { border-color: var(--here); }
+  :root:root:root .mode-segments.mode-segments .choice:has(input:checked) > label { background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); }
+  :root:root:root .mode-segments.mode-segments .choice:has(input:focus-visible) > label { outline-color: var(--focus); }
+  html.a11y-contrast.a11y-contrast body .mode-segments.mode-segments .choice:has(input:checked) > label { background: var(--button); border-color: var(--button); color: var(--button-text); }
+}
+@media (min-width: 48rem) and (prefers-contrast: more) {
+  :root:root:root body .mode-segments.mode-segments .choice:has(input:checked) > label { background: var(--button); border-color: var(--button); color: var(--button-text); }
+}
+/* Nothing round that is pressed: the "i", the colour swatches, the sample button. */
+:root:root:root main button.how-button { border-radius: var(--radius-sm); }
+:root:root :is(.swatch, .sample-button, .net-flow-chip) { border-radius: var(--radius-sm); }
+/* The focus band is the part's colour (its dark edge is --focus-outline). More contrast keeps its own. */
+@media not all and (prefers-contrast: more) {
+  :root:root:not(.a11y-contrast) body { --focus: var(--here); }
+}
+/* What still had the old violet and indigo glints (look.css): bars, the overview's chart and the account button. */
+:root progress.widget-bar { accent-color: var(--own, var(--here)); }
+:root progress.widget-bar::-webkit-progress-value { background: var(--own, var(--here)); }
+:root progress.widget-bar::-moz-progress-bar { background: var(--own, var(--here)); }
+:root :is(.fill-start, .fill-end) { stop-color: var(--here); }
+:root .bar-good { fill: var(--here); }
+@media (forced-colors: active) { :root :is(.meter-fill, .bar-good, .bar-bad) { fill: CanvasText; } }
+:root .account-menu summary, :root .account-menu summary:hover { background: color-mix(in srgb, var(--here) 12%, transparent); color: var(--text); }
+
+/* Settings, dark: the title and its words keep to a narrow column on the left, where the globe has
+   faded out, so small text is never over its lines (picked by the owner from a mock-up, 2026-12-23). */
+@media (prefers-color-scheme: dark) {
+  :root:root:root:not([data-mode="light"]) body.in-settings main > header.page-head { flex-direction: column; align-items: flex-start; gap: var(--s1); }
+  :root:root:root:not([data-mode="light"]) body.in-settings main > header.page-head .lead { flex: none; max-inline-size: 27rem; }
+  :root:root:root:not([data-mode="light"]) body.in-settings main > h1 + p, :root:root:root:not([data-mode="light"]) body.in-settings main > :is(p, .notice, form.undo):not(section ~ *, .table-wrap ~ *, form:not(.undo) ~ *, div:not(.setting-status, .notice) ~ *), :root:root:root:not([data-mode="light"]) body.in-settings main > .setting-status > :is(p, .notice) { max-inline-size: 27rem; }
+  :root:root:root:not([data-mode="light"]) body.in-settings .globe-stage.on-horizon .globe-fade { --globe-aside: linear-gradient(to right, var(--globe-ground) 38%, color-mix(in srgb, var(--globe-ground) 72%, transparent) 48%, transparent 70%); }
+}
+:root:root:root[data-mode="dark"] body.in-settings main > header.page-head { flex-direction: column; align-items: flex-start; gap: var(--s1); }
+:root:root:root[data-mode="dark"] body.in-settings main > header.page-head .lead { flex: none; max-inline-size: 27rem; }
+:root:root:root[data-mode="dark"] body.in-settings main > h1 + p, :root:root:root[data-mode="dark"] body.in-settings main > :is(p, .notice, form.undo):not(section ~ *, .table-wrap ~ *, form:not(.undo) ~ *, div:not(.setting-status, .notice) ~ *), :root:root:root[data-mode="dark"] body.in-settings main > .setting-status > :is(p, .notice) { max-inline-size: 27rem; }
+:root:root:root[data-mode="dark"] body.in-settings .globe-stage.on-horizon .globe-fade { --globe-aside: linear-gradient(to right, var(--globe-ground) 38%, color-mix(in srgb, var(--globe-ground) 72%, transparent) 48%, transparent 70%); }
+
+/* Hosts compared: green first and red fourth, beside the amber and teal above. */
+html:not(.a11y-contrast) .tile.kind-machines .chart-card { --chart-1: var(--done); --chart-4: var(--problem); }
+
+/* --- Small app tiles, the empty side menu, small words (2026-12-24) --- */
+/* Too narrow for a name: the app's picture alone, larger. The name stays for screen readers and in
+   the link's title. */
+@container (max-inline-size: 5rem) and (max-block-size: 4.5rem) {
+  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title:has(.item-icon) .tile-name {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  :root .board .board-grid > :is(.kind-app, .kind-link) > .tile-title.tile-title .item-icon { inline-size: max(1rem, min(84cqi, 84cqb)); }
+}
+/* Nothing in the side menu on a wide screen: no empty column, and the logo in the top bar. The phone
+   drawer keeps its list. */
+@media (min-width: 48.0001rem) {
+  :root body.side-empty.side-empty { --side-w: 0rem; --rail-w: 0rem; }
+  :root body.side-empty.side-empty .sidebar { display: none; }
+  :root body.side-empty.side-empty.with-sidebar .site-header > .brand { display: flex; }
+}
+/* No words under 12 px. */
+:root .month-grid, :root .month-grid thead th::first-letter, :root .month-day { font-size: max(0.75rem, 12px); }
+:root body.in-settings :is(.table-wrap thead th, .field-group > h3) { font-size: 0.75rem; }
+:root .net-new { font-size: 0.75rem; }
+/* Activity, Alerts: the marks on the timeline. */
+:root .is-problem { --tone-of: var(--lit-red); }
+:root .is-look { --tone-of: var(--lit-orange); }
+:root .is-good { --tone-of: var(--lit-green); }
+:root .is-info { --tone-of: var(--lit-sky); }
+</script>
+<script type="text/css" id="light-css">
+/* Default's light side (2026-12-23, picked by the owner from a mock-up): the dark side turned
+   inside out. Black words and black icons, and the colour is in the backgrounds: the menu and
+   the top are a solid band of the part you are in, cards are white with a filled title bar.
+   App pictures keep their own colours. Added after colour.css, for Default itself only.
+   LIGHT is not CSS: src/theme/look.rs writes this sheet twice, once for a person who chose
+   light and once for a light device where nothing was chosen, and puts the selector there.
+   White is written #ffffff: a test of what reaches a stylesheet looks for the short form. */
+LIGHT {
+  color-scheme: light; --text: #000000; --muted: #16161a; --quiet: #16161a; --background: #ffffff; --surface: #ffffff; --border: #000000; --hairline: rgb(0 0 0 / 0.28);
+  --link: #000000; --focus-outline: #000000; --problem: #8a0016; --done: #0b5e2b; --important: #573700; --button: #000000; --button-text: #ffffff;
+  --on-lit: #000000; --own-ink: 0%; --punch: 0; --tone: transparent; --shine: 0 0 #0000; --glow: none;
+  /* The colours as fills, under black words (6.8:1 on violet, the darkest; 10:1 or more on the rest). */
+  --lit-violet: #9d7dff; --lit-sky: #7fd4ff; --lit-orange: #ffb067; --lit-pink: #ff9ec0; --lit-amber: #ffd257; --lit-green: #7ee2a3; --lit-blue: #9cc0ff; --lit-red: #ff9a9a; --lit-teal: #63e0d3; --lit-lime: #c6ef7c; --lit-slate: #c3cee0;
+  --dash-violet: var(--lit-violet);
+  /* The same colours where they are thin lines on white. */
+  --ink-violet: var(--app-violet); --ink-pink: var(--app-pink); --ink-green: var(--app-green); --ink-blue: var(--app-blue); --ink-red: var(--app-red); --ink-slate: var(--app-slate); --ink-sky: #0b6ea3; --ink-orange: #b4540a; --ink-amber: #94610a; --ink-teal: #0b7a73; --ink-lime: #4f7d1f;
+}
+/* A globe colour the owner picked (globe.js writes it on the body) is a dark one here: the bands
+   take a pale shade of it, so black words still read. */
+LIGHT body[style*="--here"] { --band-share: 40%; }
+LIGHT body { --link: #000000; --button: #000000; --button-text: #ffffff; --accent: #000000; --accent-soft: rgb(0 0 0 / 0.09); --layer-3: #ffffff; accent-color: #000000; }
+
+/* --- The page and its bands --- */
+LIGHT body.with-sidebar:not(.public) { --ground: color-mix(in srgb, color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff) 34%, #ffffff); background: var(--ground); }
+LIGHT body .sidebar.sidebar.sidebar { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; --muted: #000000; }
+LIGHT body .sidebar .side-head { background: transparent; }
+LIGHT body .sidebar a:not(.icon-button) { color: #000000; font-weight: 550; }
+LIGHT body .sidebar.sidebar.sidebar a[aria-current]:not(.icon-button), LIGHT body .sidebar.sidebar.sidebar a[aria-current]:not(.icon-button):hover { background: #ffffff; border-radius: 999px; }
+LIGHT body .sidebar :is(.side-main, .side-bottom) a[aria-current]::before { background: #000000; box-shadow: none; }
+LIGHT body .sidebar a.status-down > svg.icon { color: #000000; fill: none; filter: none; }
+LIGHT body .sidebar a.status-down > .count, LIGHT body .bell-count { background: #000000; color: #ffffff; }
+LIGHT body :is(.site-header, .top-tabs) { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
+LIGHT body .day { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
+LIGHT body .globe-stage canvas, LIGHT body .globe-stage svg { filter: brightness(0); opacity: 0.35; }
+
+/* --- Black icons; inside a button or a filter they follow its words --- */
+LIGHT body :is(.sidebar, .site-header, .settings-menu, .top-tabs, .board-head, main) svg.icon:has(> use) { color: #000000; }
+LIGHT body :is(.button, .choice a, .machine-tabs a, .net-filters a, .board-pills a, .view-switch a, .tabs a) svg.icon.icon:has(> use) { color: inherit; }
+/* The one blue icon among the black ones: it says a newer image waits. */
+LIGHT body main a.ct-newer svg.icon.icon:has(> use) { color: var(--update-mark); }
+
+/* --- Cards: white, lifted by a soft shadow --- */
+LIGHT body :is(.tile, .home-tile):not(.kind-heading) { background: #ffffff; border: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body :is(.tile, .home-tile):not(.kind-heading)::before { content: none; }
+LIGHT body .board-grid > .tile:not(.kind-app, .kind-link, .kind-heading) > :is(.widget-title, .tile-title) { background: var(--own); margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s2); padding: var(--s2) var(--s3); border-radius: var(--radius) var(--radius) 0 0; }
+/* An app's tile is its colour. As its surface, so a board's own see-through setting still works. */
+LIGHT body :is(.tile.kind-app, .tile.kind-link) { --surface: var(--own); background: var(--surface); }
+LIGHT body main :is(.card, .admin-group, .table-wrap, .empty-state, main > dl, .home-box, .theme-card, .net-side, .monitor-pane, .machine-card, .monitor-row > .monitor-row-link) { background: #ffffff; border: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body main :is(.monitor-row > .monitor-row-link, .machine-card) { border-block-start: 10px solid var(--here); }
+/* A check's edge says how it is, not where you are: grey until it has been asked. */
+LIGHT body main .monitor-row > .monitor-row-link { border-block-start-color: var(--lit-slate); }
+LIGHT body main .monitor-row:has(.status-up) > .monitor-row-link { border-block-start-color: var(--lit-green); }
+LIGHT body main .monitor-row.monitor-down > .monitor-row-link { border-block-start-color: #ff6b6b; }
+LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form)) { background: #ffffff; border: 0; border-block-start: 10px solid var(--here); padding: var(--s3) var(--s4) var(--s4); box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form))::before { content: none; }
+LIGHT body.in-settings .save-bar { border-block-start: 2px solid #000000; }
+
+/* --- Quiet hours: the night and the chosen days are fills, edged in black --- */
+LIGHT body .quiet-hours .quiet-now { background: var(--here); border-color: #000000; }
+LIGHT body .quiet-hours .quiet-line { border-color: #000000; }
+LIGHT body .quiet-hours .quiet-night { background: var(--here); border-color: #000000; }
+LIGHT body .quiet-hours .quiet-grip::after { background: #000000; }
+LIGHT body .quiet-hours .quiet-days label { border: 2px solid #000000; }
+LIGHT body .quiet-hours .quiet-days label:has(:checked) { background: var(--here); }
+
+/* --- Buttons: black, or white with a black edge --- */
+LIGHT body main :is(button, a, summary).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex, :disabled) { background: #000000; border: 2px solid #000000; color: #ffffff; }
+LIGHT body main :is(button, a, summary).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex, :disabled):hover { background: #3a3b45; border-color: #3a3b45; }
+LIGHT body main :is(button, a, summary).button.button-secondary:not(:disabled) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(button, a, summary).button.button-secondary:not(:disabled):hover { background: var(--here); }
+LIGHT body main button.button:disabled, LIGHT body main button.button:disabled:hover { background: #ececf0; border: 2px solid rgb(0 0 0 / 0.28); color: #55565e; }
+LIGHT body :is(.text-input, select, textarea) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body :is(.text-input, select, textarea):focus-visible { outline: 3px solid #000000; outline-offset: 2px; }
+
+/* --- Filters, choices and tabs: the chosen one is black --- */
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .view-switch strong, .net-pill-btn) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover { background: var(--here); }
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] { background: #000000; color: #ffffff; }
+LIGHT body main .choice a[aria-current] * { color: #ffffff; }
+LIGHT body .tabs a { color: #000000; }
+LIGHT body .tabs a[aria-current] { background: #000000; color: #ffffff; border-color: #000000; }
+LIGHT body main p a:not([class]) { text-decoration: underline; }
+LIGHT body main :is(.choice, .tabs) a { text-decoration: none; }
+LIGHT body .settings-menu a[aria-current] { background: var(--here); box-shadow: none; }
+LIGHT body :is(.list-pages a[aria-current="page"], .bell-tabs a[aria-current]) { box-shadow: inset 0 0 0 1px #000000; }
+LIGHT body :is(.local-badge, .theme-in-use, .net-side-toggle, .net-ib, .net-flow-on) { border-color: #000000; }
+LIGHT body .net-side .net-flow-styles button { border: 2px solid #000000; }
+LIGHT body .net-side .net-flow-styles button[aria-pressed="true"] { background: #000000; color: #ffffff; }
+LIGHT body .tab-count { background: rgb(0 0 0 / 0.09); }
+LIGHT body.in-settings main form:has(.look-more) .choice > label { border: 2px solid #000000; }
+LIGHT body.in-settings main form:has(.look-more) .choice > input:checked + label { background: #000000; color: #ffffff; }
+LIGHT body.in-settings main form:has(.look-more) .choice > input:focus-visible + label { outline-color: #000000; }
+LIGHT body :is(.pick.pick, .pick) input:checked + label { border-color: #000000; background: #000000; color: #ffffff; }
+LIGHT body .pick input:checked + label * { color: #ffffff; }
+LIGHT body.in-settings main input[type="color"] { border: 2px solid #000000; }
+LIGHT body.in-settings main :is(input[type="range"], input[type="checkbox"]) { accent-color: #000000; }
+
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"] + label { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label { background: #000000; color: #ffffff; }
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label * { color: #ffffff; }
+LIGHT body main :is(.pick.pick label, .host-ways.host-ways a, .net-shape.net-shape button) { border: 2px solid #000000; }
+LIGHT body main .host-ways.host-ways a[aria-current] { background: #000000; color: #ffffff; }
+LIGHT body main .net-shape.net-shape button[aria-pressed="true"] { background: #000000; color: #ffffff; }
+LIGHT body :is(.tile-refresh-button, .bell-read) { border-color: #000000; }
+@media (min-width: 48rem) {
+  LIGHT body main .mode-segments .choice > label:not(#bt):not(#bt) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+  LIGHT body main .mode-segments .choice:has(input:checked) > label:not(#bt):not(#bt) { background: #000000; color: #ffffff; }
+  LIGHT body main .mode-segments.mode-segments .choice:has(input:focus-visible) > label { outline-color: #000000; }
+}
+/* Focus outlines are black on white; the band inside them is the part's colour. */
+LIGHT body :focus-visible { outline-color: #000000; }
+
+/* --- Ticks and dots --- */
+LIGHT body :is(input[type="checkbox"]:not(.switch *), input[type="radio"]) { border: 2px solid #000000; }
+LIGHT body input[type="checkbox"]:not(.switch *):checked { background: #000000; }
+LIGHT body input[type="checkbox"]:not(.switch *):checked::after { border-color: #ffffff; }
+LIGHT body input[type="radio"]:checked { background: radial-gradient(circle, #000000 0 42%, transparent 46%); }
+LIGHT body :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):focus-visible { outline-color: #000000; }
+
+/* --- State, and lines and bars that must show on white --- */
+LIGHT body .status-light { border: 1.5px solid #000000; color: #000000; background: #ffffff; }
+LIGHT body .status-light.status-up { background: #7ee2a3; }
+LIGHT body .status-light.status-down { background: #ff6b6b; }
+LIGHT body progress.widget-bar { accent-color: #000000; }
+LIGHT body progress.widget-bar::-webkit-progress-value { background: #000000; }
+LIGHT body progress.widget-bar::-moz-progress-bar { background: #000000; }
+LIGHT body .busy-strip { color: #000000; }
+LIGHT body .month-busy time { box-shadow: inset 0 -0.1875rem 0 #000000; }
+LIGHT body .month-events li { border-color: #000000; }
+LIGHT body .ring:nth-child(1) .ring-ok .ring-fill { stroke: var(--ink-violet); }
+LIGHT body .ring:nth-child(2) .ring-ok .ring-fill { stroke: var(--ink-sky); }
+LIGHT body .ring:nth-child(3) .ring-ok .ring-fill { stroke: var(--ink-amber); }
+LIGHT body .chart-card.chart-card { --chart-2: var(--ink-amber); --chart-3: var(--ink-teal); --chart-4: var(--ink-pink); --chart-5: var(--ink-sky); --chart-6: var(--ink-lime); }
+LIGHT body .usage-card.usage-card { --use-1: var(--ink-blue); --use-2: var(--ink-orange); --use-3: var(--ink-violet); --use-4: var(--ink-green); }
+LIGHT body :is(.net-graph, .net-table) {
+  --net-down: var(--ink-teal); --net-up: var(--ink-amber);
+  --net-k-internet: var(--ink-sky); --net-k-router: var(--ink-pink); --net-k-switch: var(--ink-green);
+  --net-k-ap: var(--ink-amber); --net-k-wireless: var(--ink-teal); --net-k-wired: var(--ink-orange); --net-k-unknown: var(--ink-slate);
+  --net-good: var(--ink-green); --net-good-quiet: var(--ink-green); --net-back: var(--ink-sky);
+  --net-on-fill: #ffffff;
+}
+</script>
+<script>
+"use strict";
+const text = (id) => document.getElementById(id).textContent;
+const theme = JSON.parse(text("theme-json"));
+const vars = (set) => Object.entries(set).map(([name, value]) => `--${name}: ${value};`).join(" ");
+const variables =
+  `:root { color-scheme: light dark; ${vars(theme.light)} --on-dark: 0; --font-body: "Bottleship geist", system-ui, sans-serif; --font-display: var(--font-body); --corner-radius: 0.875rem; --corner-radius-sm: 0.5rem; --corner-pill: 999px; }
+   :root[data-mode="light"] { color-scheme: light; ${vars(theme.light)} --on-dark: 0; }
+   :root[data-mode="dark"] { color-scheme: dark; ${vars(theme.dark)} --on-dark: 1; }`;
+const face = [400, 700].map((w) => `@font-face { font-family: "Bottleship geist"; src: url(../static/fonts/geist-${w === 400 ? "regular" : "bold"}.woff2) format("woff2"); font-weight: ${w}; }`).join("");
+// The app writes light.css with LIGHT replaced by the selector of a light page.
+const lightSide = text("light-css").replace(/\bLIGHT\b/g, ':root:root:root[data-mode="light"]:not(.a11y-contrast)');
+const sheet = (face + variables + text("colour-css") + lightSide).replace(/url\(\/static\//g, "url(../static/");
+
+// [part, icon, --here, --here-2]
+const PARTS = [
+  ["Dashboards", "layout-dashboard", "dash-violet", "dash-violet"], ["Hosts, Proxy", "server", "lit-orange", "lit-pink"],
+  ["Containers, App access", "box", "lit-green", "lit-teal"], ["Network, Cloudflare", "network", "lit-sky", "lit-teal"],
+  ["Status checks", "activity", "lit-red", "lit-orange"], ["Activity, Sign-in", "history", "lit-amber", "lit-orange"],
+  ["Settings, and no part", "settings", "lit-teal", "lit-sky"], ["Users", "users", "lit-violet", "lit-violet"],
+  ["Appearance, Alerts, Email, Invites", "palette", "lit-pink", "lit-pink"], ["Search engines, Reports, Access tokens", "search", "lit-blue", "lit-blue"],
+  ["Apps, Menubar, Import, Tables", "layout-grid", "lit-lime", "lit-lime"],
+  ["Plugins", "wrench", "lit-slate", "lit-slate"],
+];
+const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="../static/icons/ui.svg#${name}"></use></svg>`;
+const radios = (name, words) => words.map((w, i) => `<div class="choice"><input type="radio" id="${name}${i}" name="${name}" ${i === 0 ? "checked" : ""}><label for="${name}${i}">${w}</label></div>`).join("");
+
+const SAMPLE = `<main id="main">
+<header class="page-head"><h1>A settings page</h1><p class="lead">What the page is for, in one or two sentences.</p></header>
+<section class="card part"><h2>Buttons</h2>
+  <p><button class="button">Save branding</button> <button class="button button-secondary">Check now</button> <button class="button button-danger">Delete site</button> <button class="button" disabled>Switched off</button></p>
+  <p><button class="bell-read">Mark read</button> <button class="how-button" type="button">i</button></p>
+</section>
+<section class="card part"><h2>Choosing one of a few</h2>
+  <form><fieldset class="field"><legend class="label">How it is shown</legend><div class="choices">${radios("shown", ["List", "Cards", "Table"])}</div></fieldset>
+  <fieldset class="field"><legend class="label">With explanations: a list, small dots</legend><div class="choices">
+    <div class="choice"><input type="radio" id="m0" name="m" checked><div><label for="m0">Tunnel</label><p class="hint">Nothing on your router has to open.</p></div></div>
+    <div class="choice"><input type="radio" id="m1" name="m"><div><label for="m1">Direct</label><p class="hint">Your router sends visitors to this server.</p></div></div>
+  </div></fieldset></form>
+  <p class="label">A short row of values</p>
+  <div class="pick" role="radiogroup"><input type="radio" id="k0" name="k" checked><label for="k0">7 days</label><input type="radio" id="k1" name="k"><label for="k1">30 days</label><input type="radio" id="k2" name="k"><label for="k2">90 days</label></div>
+  <p class="label">Ways of seeing one thing</p>
+  <nav class="choice" aria-label="Sample"><ul><li><a href="#main" aria-current="true">All <span class="choice-count">12</span></a></li><li><a href="#main">Up</a></li><li><a href="#main">Down</a></li></ul></nav>
+</section>
+<section class="card part"><h2>Ticks</h2>
+  <div class="choices"><div class="choice"><input type="checkbox" id="t0" checked><label for="t0">Ticked</label></div><div class="choice"><input type="checkbox" id="t1"><label for="t1">Not ticked</label></div><div class="choice"><input type="checkbox" id="t2" disabled><label for="t2">Switched off</label></div></div>
+</section>
+<section class="card part"><h2>Fields</h2>
+  <label class="label" for="f0">Name</label><input class="text-input" id="f0" value="Media server">
+  <label class="label" for="f1">Who can see it</label><select id="f1"><option>Admins only</option></select>
+  <label class="label" for="f2">Message</label><textarea class="text-input" id="f2" rows="2">Shown to anyone signing in.</textarea>
+</section>
+<section class="card part"><h2>Links, tags and state</h2>
+  <p>The apps a dashboard can show are in <a href="#main">Apps, On dashboards</a>.</p>
+  <p><span class="status-light status-up">&#9679; Up</span> <span class="status-light status-down">&#9670; Down</span> <span class="status-light status-unknown">Not checked</span> <span class="local-badge">Home network only</span> <span class="tab-count">15</span></p>
+</section>
+</main>`;
+
+const frames = ["dark", "light"].map((mode) => {
+  const frame = document.getElementById(mode);
+  // The order of the app: the theme's sheet, then bottleship.css.
+  frame.srcdoc = `<!doctype html><html lang="en" data-mode="${mode}"><head><meta charset="utf-8"><style>${sheet}</style><link rel="stylesheet" href="../static/bottleship.css"></head><body class="in-settings">${SAMPLE}</body></html>`;
+  return new Promise((done) => frame.addEventListener("load", () => done([mode, frame]), { once: true }));
+});
+
+const parts = document.getElementById("parts");
+let chosen = 6;
+function paint(loaded) {
+  const [, icon_, here, here2] = PARTS[chosen];
+  for (const [, frame] of loaded) {
+    const body = frame.contentDocument.body;
+    body.style.setProperty("--here", `var(--${here})`);
+    body.style.setProperty("--here-2", `var(--${here2})`);
+  }
+  [...parts.children].forEach((b, i) => b.setAttribute("aria-pressed", String(i === chosen)));
+}
+const row = (name, value) => `<tr><td><code>--${name}</code></td><td><span class="chip" style="background:${value}"></span><code>${value}</code></td></tr>`;
+const table = (title, rows) => `<section><h3>${title}</h3><table><tbody>${rows}</tbody></table></section>`;
+document.getElementById("palettes").innerHTML = ["dark", "light"].map((mode) =>
+  table(`theme.json, ${mode}`, Object.entries(theme[mode]).map(([n, v]) => row(n, v)).join(""))).join("");
+
+Promise.all(frames).then((loaded) => {
+  PARTS.forEach(([name, symbol], i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = name;
+    button.addEventListener("click", () => { chosen = i; paint(loaded); });
+    parts.append(button);
+  });
+  paint(loaded);
+  const names = ["text", "muted", "background", "surface", "border", "link", "done", "problem", "important",
+    "lit-violet", "dash-violet", "lit-sky", "lit-teal", "lit-green", "lit-lime", "lit-amber", "lit-orange", "lit-red", "lit-pink", "lit-blue", "lit-slate", "radius", "radius-sm"];
+  document.getElementById("used").innerHTML = loaded.map(([mode, frame]) => {
+    const style = frame.contentWindow.getComputedStyle(frame.contentDocument.body);
+    return table(`In use, ${mode}`, names.map((n) => row(n, style.getPropertyValue(`--${n}`).trim())).join(""));
+  }).join("");
+  for (const [, frame] of loaded) frame.style.height = `${frame.contentDocument.body.scrollHeight + 24}px`;
+});
+</script>
 </body>
 </html>

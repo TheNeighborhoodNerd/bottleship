@@ -1,0 +1,24 @@
+{
+ "data": {
+  "ping": {
+   "avg": 16.42,
+   "min": 11.2,
+   "max": 24.4
+  },
+  "download": {
+   "avg": 87861576,
+   "avg_bits": 702892609,
+   "avg_bits_human": "702.89 Mbps",
+   "min_bits_human": "444.60 Mbps",
+   "max_bits_human": "836.00 Mbps"
+  },
+  "upload": {
+   "avg": 12229565,
+   "avg_bits_human": "97.84 Mbps",
+   "min_bits_human": "86.40 Mbps",
+   "max_bits_human": "105.60 Mbps"
+  },
+  "total_results": 46
+ },
+ "message": "ok"
+}

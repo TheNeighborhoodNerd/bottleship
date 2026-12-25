@@ -830,7 +830,7 @@ pub async fn watch(settings: crate::config::Settings) {
             (
                 reading
                     .allows("disks")
-                    .then(|| crate::stats::disks(&reading.disks_dir)),
+                    .then(|| crate::stats::disks(&reading.disks_dir, &crate::stats::own_mounts())),
                 reading
                     .allows("temperatures")
                     .then(|| crate::stats::temperatures(&reading.sys_dir)),

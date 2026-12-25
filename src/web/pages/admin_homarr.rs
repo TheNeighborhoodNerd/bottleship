@@ -221,7 +221,7 @@ pub async fn read(who: &AdminSession, context: &Context, bytes: Vec<u8>) -> Resu
             p { (ui.t(Text::ImportNotChecked { count: not_checked })) }
         }
         @if !two_step {
-            (notice(&ui, NoticeKind::Important, Text::HomarrNeedsTwoStep))
+            (crate::web::ui::two_factor_gate(&ui, Text::HomarrNeedsTwoStep))
         }
         form method="post" action=(ADMIN_HOMARR_IMPORT_CONFIRM) {
             (hidden_field("ticket", &ticket))

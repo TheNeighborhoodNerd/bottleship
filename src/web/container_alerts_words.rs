@@ -1,4 +1,4 @@
-//! The words of Settings → Containers → Alert rules (kept out of the pages folder, as the
+//! The words of Settings → Container settings → Alert rules (kept out of the pages folder, as the
 //! screens test asks).
 
 pub const TITLE: &str = "Container alerts";

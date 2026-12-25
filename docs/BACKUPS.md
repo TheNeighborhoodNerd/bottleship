@@ -47,8 +47,10 @@ schedule is turned on (within a minute). The page shows how the last one went an
 backups kept.
 
 Scheduled backups go to `backups/` in the data folder. **A backup on the same
-disk doesn't survive that disk dying.** Mount a folder on another disk and point
-Bottleship at it:
+disk doesn't survive that disk dying.** While they are, the Backups page shows the finished lines for
+your install under **Put the backups on another disk**. By hand, mount a folder on another disk and
+point Bottleship at it. With **Docker** (Bottleship is user 65532 in there, so the folder must be too:
+`sudo chown 65532:65532 /mnt/usb/bottleship-backups`):
 
 ```yaml
 services:

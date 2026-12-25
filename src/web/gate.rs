@@ -316,6 +316,13 @@ pub async fn gate_check_first(
                 }
             }
             let mut response = StatusCode::OK.into_response();
+            // Traefik can't edit a cookie, but it can swap the whole header
+            // for the one in this answer, or drop it when there is none.
+            if arrived.proxy == crate::net::Proxy::Traefik
+                && let Some(cookies) = cookies_without_pass(&headers)
+            {
+                response.headers_mut().insert(COOKIE, cookies);
+            }
             if let Some(user) = user {
                 // Headers carry plain ASCII only (#17): other characters,
                 // and `%` itself, go as %XX, so "Sören" is `S%C3%B6ren` and
@@ -730,6 +737,31 @@ pub fn app_pass_token(headers: &HeaderMap) -> Option<String> {
     found
 }
 
+/// The visitor's cookies without the app's pass, as one header; `None` when
+/// nothing is left. Other cookies stay as they came, whatever bytes they hold.
+fn cookies_without_pass(headers: &HeaderMap) -> Option<HeaderValue> {
+    let mut kept: Vec<u8> = Vec::new();
+    for pair in headers
+        .get_all(COOKIE)
+        .iter()
+        .flat_map(|header| header.as_bytes().split(|byte| *byte == b';'))
+    {
+        let pair = pair.trim_ascii();
+        let name = pair.split(|byte| *byte == b'=').next().unwrap_or(pair);
+        if pair.is_empty() || name.trim_ascii() == APP_PASS_COOKIE.as_bytes() {
+            continue;
+        }
+        if !kept.is_empty() {
+            kept.extend_from_slice(b"; ");
+        }
+        kept.extend_from_slice(pair);
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    HeaderValue::from_bytes(&kept).ok()
+}
+
 /// The pass cookie for an app, set at the app's own address.
 pub fn app_pass_cookie(token: &str) -> String {
     format!(
@@ -1049,6 +1081,36 @@ mod tests {
             headers.insert(COOKIE, HeaderValue::from_static(odd));
             assert_eq!(app_pass_token(&headers), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn an_apps_cookies_are_kept_without_its_pass() {
+        let without = |sent: &[&'static [u8]]| {
+            let mut headers = HeaderMap::new();
+            for cookies in sent {
+                headers.append(COOKIE, HeaderValue::from_bytes(cookies).unwrap());
+            }
+            cookies_without_pass(&headers).map(|kept| kept.as_bytes().to_vec())
+        };
+        assert_eq!(
+            without(&[b"a=1; __Host-bottleship_app_pass=00ff; b=x=y"]),
+            Some(b"a=1; b=x=y".to_vec())
+        );
+        // Several headers, and more than one pass.
+        assert_eq!(
+            without(&[
+                b"__Host-bottleship_app_pass=00ff;a=1",
+                b"__Host-bottleship_app_pass =abcd; b=2"
+            ]),
+            Some(b"a=1; b=2".to_vec())
+        );
+        // An app's own odd bytes are its own business.
+        assert_eq!(
+            without(&[b"a=\xff; __Host-bottleship_app_pass=00ff"]),
+            Some(b"a=\xff".to_vec())
+        );
+        assert_eq!(without(&[b"__Host-bottleship_app_pass=00ff"]), None);
+        assert_eq!(without(&[]), None);
     }
 
     #[test]

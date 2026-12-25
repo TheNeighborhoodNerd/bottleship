@@ -614,6 +614,74 @@ const ROBIN: AccountValues<'static> = AccountValues {
 };
 
 #[tokio::test]
+async fn sign_in_held_elsewhere_has_its_own_words() {
+    let mut integration = synapse_like();
+    integration.accounts.as_mut().unwrap().elsewhere = Some(Elsewhere {
+        path: "/_matrix/client/v1/auth_metadata".to_string(),
+        field: "issuer".to_string(),
+        refusal: "delegating authentication to MAS".to_string(),
+    });
+    let (target, seen) = scripted_app(|request| {
+        if request.starts_with("GET /_matrix/") {
+            ("200 OK", r#"{"issuer":"https://auth.example.com/"}"#.into())
+        } else if request.starts_with("GET ") {
+            ("404 Not Found", r#"{"errcode":"M_NOT_FOUND"}"#.into())
+        } else {
+            (
+                "403 Forbidden",
+                r#"{"errcode":"M_FORBIDDEN","error":"User creation via the Admin API is not available when Synapse is delegating authentication to MAS. Create the user via MAS instead."}"#.into(),
+            )
+        }
+    })
+    .await;
+    assert!(sign_in_elsewhere(&integration, &target).await);
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|request| !request.contains("admin-token"))
+    );
+    assert!(matches!(
+        make_account(&integration, &target, "admin-token", &ROBIN).await,
+        Err(Problem::SignInElsewhere)
+    ));
+    // A token that isn't an admin's keeps the ordinary words: Synapse refuses
+    // it at the first question already, whether the name is there.
+    let (target, _) = scripted_app(|request| {
+        if request.starts_with("GET /_matrix/") {
+            ("404 Not Found", r#"{"errcode":"M_UNRECOGNIZED"}"#.into())
+        } else {
+            (
+                "403 Forbidden",
+                r#"{"errcode":"M_FORBIDDEN","error":"You are not a server admin"}"#.into(),
+            )
+        }
+    })
+    .await;
+    assert!(!sign_in_elsewhere(&integration, &target).await);
+    assert!(matches!(
+        make_account(&integration, &target, "t", &ROBIN).await,
+        Err(Problem::Refused)
+    ));
+    // Any other refusal of the account itself stays what it was.
+    let (target, _) = scripted_app(|request| {
+        if request.starts_with("GET ") {
+            ("404 Not Found", r#"{"errcode":"M_NOT_FOUND"}"#.into())
+        } else {
+            (
+                "403 Forbidden",
+                r#"{"errcode":"M_FORBIDDEN","error":"Not allowed"}"#.into(),
+            )
+        }
+    })
+    .await;
+    assert!(matches!(
+        make_account(&integration, &target, "t", &ROBIN).await,
+        Err(Problem::Status(403))
+    ));
+}
+
+#[tokio::test]
 async fn a_checked_put_makes_only_a_new_account() {
     let integration = synapse_like();
     // Absent, then made (201): the id comes back.
@@ -2316,6 +2384,10 @@ fn a_pictures_path_is_only_ever_a_plain_path_on_the_app() {
         Some("/Items/%2E%2E/x")
     );
     assert_eq!(
+        fill("/e/{Id|encode}/x", serde_json::json!({"Id": "17.5-ab"})).as_deref(),
+        Some("/e/17.5-ab/x")
+    );
+    assert_eq!(
         fill("/i?u={Id|encode}", serde_json::json!({"Id": "a/b?c#d"})).as_deref(),
         Some("/i?u=a%2Fb%3Fc%23d")
     );
@@ -2719,4 +2791,130 @@ async fn jellyfin_options_change_only_the_named_policy_fields() {
     assert_eq!(body["EnabledFolders"], serde_json::json!(["aa11"]));
     assert_eq!(body["EnableLiveTvAccess"], true);
     assert_eq!(body["IsAdministrator"], false);
+}
+
+#[test]
+fn only_built_in_files_may_read_a_token_from_a_text_answer() {
+    let file = |text_token: &str| {
+        format!(
+            r#"{{"format":1,"key":"t","name":"T","version":"1","needs_key":true,
+            "sign_in":{{"style":"form","path":"/login","text_token":{text_token}}},
+            "reads":[{{"path":"/x","lines":[{{"main":["w"]}}]}}],"words":{{"w":"{{a|count}}"}},"actions":[]}}"#
+        )
+    };
+    let good =
+        file(r#"{"line":"Auth","header":"Authorization","value":"GoogleLogin auth={token}"}"#);
+    // A plugin's file may not (it would reach the header an app trusts).
+    assert!(read(good.as_bytes()).is_err());
+    assert!(read_any(good.as_bytes()).is_ok());
+    // Even a built-in file is refused when the header is one Bottleship owns,
+    // the value has no `{token}` or two, the line's name is odd, or the file
+    // holds a word it doesn't know.
+    for odd in [
+        r#"{"line":"Auth","header":"Host"}"#,
+        r#"{"line":"Auth","header":"Authorization","value":"no token here"}"#,
+        r#"{"line":"Auth","header":"Authorization","value":"{token} {token}"}"#,
+        r#"{"line":"a b","header":"Authorization"}"#,
+        r#"{"line":"Auth","header":"Authorization","extra":1}"#,
+    ] {
+        assert!(read_any(file(odd).as_bytes()).is_err(), "{odd}");
+    }
+}
+
+/// A pretend Mastodon (#525): the server's own page for anyone with the
+/// key; the two admin lists only with `admin` reads.
+async fn pretend_mastodon(admin: bool) -> Target {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let mut buffer = vec![0u8; 16384];
+            let n = tcp.read(&mut buffer).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buffer[..n]).to_string();
+            let first = request.lines().next().unwrap_or("").to_string();
+            let known = request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer social-key-31415");
+            let (status, body) = if !known {
+                ("401 Unauthorized", "{}")
+            } else if first.starts_with("GET /api/v2/instance ") {
+                (
+                    "200 OK",
+                    r#"{"version":"5.0.4","usage":{"users":{"active_month":1234}}}"#,
+                )
+            } else if !admin {
+                ("403 Forbidden", "{}")
+            } else if first.starts_with("GET /api/v1/admin/reports?resolved=false") {
+                ("200 OK", r#"[{"id":"1"},{"id":"2"}]"#)
+            } else if first.starts_with("GET /api/v2/admin/accounts?status=pending") {
+                ("200 OK", r#"[{"id":"9"}]"#)
+            } else {
+                ("404 Not Found", "{}")
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = tcp.write_all(reply.as_bytes()).await;
+        }
+    });
+    Target {
+        address: crate::fetch::AppAddress::parse_connection(&format!("http://127.0.0.1:{port}"))
+            .unwrap(),
+        trusted: None,
+    }
+}
+
+#[tokio::test]
+async fn the_mastodon_tiles_read_what_their_key_may() {
+    let plain = read_any(include_str!("../../integrations/mastodon.json").as_bytes()).unwrap();
+    let admin =
+        read_any(include_str!("../../integrations/mastodon-admin.json").as_bytes()).unwrap();
+    let key = Some("social-key-31415");
+
+    // Working.
+    let target = pretend_mastodon(true).await;
+    let lines = run(&admin, &target, key, 0).await.unwrap();
+    let shown: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("5.0.4", "Mastodon · 1,234 active this month"),
+            ("2", "Reports waiting"),
+            ("1", "Sign-ups waiting"),
+        ]
+    );
+
+    // A wrong key.
+    assert!(matches!(
+        run(&plain, &target, Some("wrong-key-2718"), 0).await,
+        Err(Problem::Refused)
+    ));
+
+    // A key without the admin reads: the plain tile works, the other says so.
+    let target = pretend_mastodon(false).await;
+    assert_eq!(run(&plain, &target, key, 0).await.unwrap().len(), 1);
+    assert!(matches!(
+        run(&admin, &target, key, 0).await,
+        Err(Problem::Refused)
+    ));
+
+    // The server is down.
+    let port = {
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        gone.local_addr().unwrap().port()
+    };
+    let target = Target {
+        address: crate::fetch::AppAddress::parse_connection(&format!("http://127.0.0.1:{port}"))
+            .unwrap(),
+        trusted: None,
+    };
+    assert!(matches!(
+        run(&plain, &target, key, 0).await,
+        Err(Problem::Unreachable(_))
+    ));
 }

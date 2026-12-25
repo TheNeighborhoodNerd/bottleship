@@ -1,13 +1,13 @@
 [package]
 name = "ghostship-engine"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "Ghostship's container engine: Docker and Podman containers, quadlets through systemd, as a library (C5)."
 
 [dependencies]
-ghostship-proto = { version = "=0.0.5", path = "../proto" }
+ghostship-proto = { version = "=0.0.6", path = "../proto" }
 # Same versions and features as Ghostship's own entries (moved here with the code; no new packages).
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }

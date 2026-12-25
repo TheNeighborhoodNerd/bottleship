@@ -4,8 +4,9 @@
 //! Plex, Jellyfin, Caddy) and backups.
 //!
 //! A handler asks for [`Confirmed`] instead of [`Posted`]. If this browser
-//! signed in or confirmed its password in the last 10 minutes, the form goes
-//! through as it is. If not, the person gets a page with the password box,
+//! signed in or confirmed its password lately, the form goes through as it is:
+//! within 10 minutes of the last thing an admin did here, and an hour at most
+//! (#636). Everyday actions and ones that make things safer don't ask. If not, the person gets a page with the password box,
 //! and the form they sent rides along in hidden fields: sending it posts
 //! the same form again, to the same address, with the password added. So
 //! nothing they typed is lost, and no script is needed.
@@ -58,7 +59,7 @@ impl FromRequest<AppState> for Confirmed {
 /// How sure [`check`] has to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sure {
-    /// The password in the last 10 minutes.
+    /// The password lately ([`crate::auth::Auth::confirmed_lately`]).
     Lately,
     /// The password (or a passkey) this time, however lately it was typed.
     PasswordNow,
@@ -79,6 +80,19 @@ pub async fn password_now(posted: Posted, path: &str) -> Result<Posted, Response
 #[allow(clippy::result_large_err)]
 pub async fn confirmed(posted: Posted, path: &str) -> Result<Posted, Response> {
     check(posted, path, Sure::Lately).await
+}
+
+/// [`confirmed`], except when `safe`: an everyday action, or the side of a
+/// switch that makes things safer (#636). Asked again at the form's own
+/// address.
+// The error is the page to answer with, as it is.
+#[allow(clippy::result_large_err)]
+pub async fn confirmed_unless(posted: Posted, safe: bool) -> Result<Posted, Response> {
+    if safe {
+        return Ok(posted);
+    }
+    let path = posted.context.here.clone();
+    check(posted, &path, Sure::Lately).await
 }
 
 /// A form for a high-risk change (#514), from someone who just proved it's
@@ -279,6 +293,25 @@ fn return_address(
     let (site, path) = rest.split_at(rest.find('/')?);
     host.filter(|host| host.eq_ignore_ascii_case(site))?;
     local_path(path).map(str::to_string)
+}
+
+/// The page someone is on: the one asked for, or the one a form was sent
+/// from. `None` when a form doesn't say.
+pub fn page_behind(request: &Request) -> Option<String> {
+    if request.method() == axum::http::Method::GET {
+        return local_path(&path_of(request)).map(str::to_string);
+    }
+    let header = |name| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    };
+    return_address(
+        None,
+        header(axum::http::header::REFERER),
+        header(axum::http::header::HOST),
+    )
 }
 
 fn without_proof(posted: Posted) -> Posted {

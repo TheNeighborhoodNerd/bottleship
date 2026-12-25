@@ -891,20 +891,31 @@ pub fn check_folder(eve: &Path) -> Result<(), String> {
 
 // --------------------------------------------------------------- the loop
 
-/// Reads Suricata's log for as long as Ghostship runs, if the host allows
-/// it: alerts go to Bottleship while it is reached, into the summary of
+/// Reads Suricata's log for as long as Ghostship runs, while it is
+/// allowed: alerts go to Bottleship while it is reached, into the summary of
 /// time away while it isn't.
 pub async fn keep_reading(settings: crate::config::Settings) {
-    let (true, Some(eve)) = (settings.allows("suricata"), settings.suricata_eve.clone()) else {
+    let Some(eve) = settings.suricata_eve.clone() else {
         return;
     };
+    loop {
+        settings.wait_for("suricata").await;
+        if !read_while_allowed(&settings, &eve).await {
+            return;
+        }
+    }
+}
+
+/// Reads until it is turned off. False when it can't read at all.
+async fn read_while_allowed(settings: &crate::config::Settings, eve: &Path) -> bool {
+    let eve = eve.to_path_buf();
     let check = eve.clone();
     let checked = tokio::task::spawn_blocking(move || check_folder(&check))
         .await
         .unwrap_or_else(|_| Err("the check couldn't run".to_string()));
     if let Err(why) = checked {
         eprintln!("Suricata's alerts are not read: {why}");
-        return;
+        return false;
     }
     eprintln!("Reading Suricata's alerts from {}.", eve.display());
     let mut held = Some((Tail::new(&eve), Reader::new(crate::link::now())));
@@ -913,7 +924,7 @@ pub async fn keep_reading(settings: crate::config::Settings) {
     loop {
         every.tick().await;
         let Some((mut tail, mut reader)) = held.take() else {
-            return;
+            return false;
         };
         let now = crate::link::now();
         // Each line goes to the reader as it is found (nothing piles up).
@@ -926,13 +937,11 @@ pub async fn keep_reading(settings: crate::config::Settings) {
         .await;
         let Ok((tail, mut reader)) = read else {
             eprintln!("Suricata's log couldn't be read any more.");
-            return;
+            return false;
         };
-        // Not paired: nothing is kept (reading goes on, so nothing old is
-        // sent later).
-        if crate::config::Paired::load(&settings.state_file()).is_none() {
-            held = Some((tail, Reader::new(now)));
-            continue;
+        // Turned off, or not paired any more: nothing is kept.
+        if !settings.allows_now("suricata") {
+            return true;
         }
         if reader.tick(now) {
             if reader.stopped() {

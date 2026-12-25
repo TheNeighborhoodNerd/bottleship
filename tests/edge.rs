@@ -49,6 +49,7 @@ impl Server {
         let caddy = bottleship::caddy::Caddy::new(db.clone(), Default::default());
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -60,6 +61,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -437,6 +439,7 @@ async fn the_overview_shows_warnings_until_marked_seen_and_again_if_it_happens_a
     server.caddy.write_edge_notes().await.unwrap();
     let overview = server.home("/admin", &[("cookie", &cookie)]).await;
     assert!(overview.body.contains("edge-notice"));
+    assert!(overview.body.contains("look-at-heading"));
     // One line on the overview; the Proxy page has the details.
     assert!(
         overview

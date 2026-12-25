@@ -304,6 +304,10 @@ pub struct Answered {
     /// (a VNC server offering no sign-in). Sent only after `IdentifyWanted`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<u16>,
+    /// The apps recognised on more ports ([`crate::apps`]), by name: also on
+    /// ports that are not among `ports`. Sent only after `IdentifyWanted`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<crate::apps::PortApp>,
     /// The certificates read on [`CERT_PORTS`] (at most one for each).
     /// Sent only after `CertsWanted`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

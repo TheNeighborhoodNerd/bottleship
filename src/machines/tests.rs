@@ -121,7 +121,8 @@ fn stats(cpu: f32, used: u64, disk_used: u64, celsius: f32) -> Stats {
         memory_used: used,
         memory_total: 1000,
         load: [0.5, 0.0, 0.0],
-        uptime_seconds: 60,
+        // Not said: readings a while apart would otherwise be restarts.
+        uptime_seconds: 0,
         disks: vec![Disk {
             name: "system".into(),
             used: disk_used,
@@ -369,6 +370,7 @@ fn swap_network_and_disk_speed_are_kept_tamed() {
         name: "eth0".into(),
         receive: 1000,
         send: 20,
+        signal: None,
     }];
     first.disk_io = vec![ghostship_proto::DiskRate {
         name: "sda".into(),
@@ -397,6 +399,7 @@ fn swap_network_and_disk_speed_are_kept_tamed() {
             name: format!("if\u{0}{n}"),
             receive: 1,
             send: 1,
+            signal: None,
         })
         .collect();
     record_stats(&db, &id, &key, &wild, 1100).unwrap();
@@ -563,6 +566,38 @@ fn update_outcomes_are_taken_only_when_asked_for() {
 }
 
 #[test]
+fn a_finished_update_stops_saying_a_newer_image_waits() {
+    let db = db();
+    let (machine, key) = paired_machine(&db, "Pi");
+    for name in ["done", "failed", "remade"] {
+        db.execute(
+            "INSERT INTO container_updates
+             (machine_id, container, image, state, source, can_update, why_not, quadlet, volumes, checked_at)
+             VALUES (?1, ?2, 'x', 'newer', 'registry', 1, NULL, 0, '[]', 50)",
+            (&machine, name),
+        )
+        .unwrap();
+    }
+    for (name, outcome) in [
+        ("done", ghostship_proto::UpdateOutcome::Updated),
+        ("failed", ghostship_proto::UpdateOutcome::PutBack),
+    ] {
+        record_update(&db, &machine, &key, name, outcome, "said", false, 100).unwrap();
+    }
+    // Made again, but not brought up to date: the newer image still waits.
+    let outcome = ghostship_proto::UpdateOutcome::Updated;
+    record_update(&db, &machine, &key, "remade", outcome, "said", true, 100).unwrap();
+    let still: Vec<String> = db
+        .prepare("SELECT container FROM container_updates WHERE state = 'newer' ORDER BY container")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(still, ["failed", "remade"]);
+}
+
+#[test]
 fn a_machines_update_alerts_stop_at_its_share_of_the_hour() {
     let db = db();
     let (machine, key) = paired_machine(&db, "Pi");
@@ -575,6 +610,7 @@ fn a_machines_update_alerts_stop_at_its_share_of_the_hour() {
                 &format!("app{n}"),
                 ghostship_proto::UpdateOutcome::PutBack,
                 "put back",
+                false,
                 100,
             )
             .unwrap()
@@ -713,6 +749,130 @@ fn conditions_alert_once_per_change() {
     let shown = conditions::list(&db, &machine).unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].level, Level::Critical);
+}
+
+/// A disk's new name (its line in Ghostship's file gives it): nothing stays
+/// open under the old one, and the new one raises its own alert.
+#[test]
+fn a_full_disk_under_a_new_name_is_alerted_and_the_old_one_goes() {
+    let db = db();
+    let (machine, _) = add(&db, "Box", 1).unwrap().unwrap();
+    let full = |name: &str| Disk {
+        name: name.to_string(),
+        used: 95,
+        total: 100,
+    };
+    let check = |disks: &[Disk], now: i64| {
+        let latest = Latest {
+            disks,
+            drives: &[],
+            drives_read: None,
+            running_down: &[],
+            pools: &[],
+            checks: &[],
+        };
+        check_readings(&db, &machine, &latest, now).unwrap();
+    };
+    let warnings = || {
+        db.query_row(
+            "SELECT COUNT(*) FROM event_outbox WHERE kind = 'machine_warning'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    check(&[full("/mnt/films")], 10);
+    assert_eq!(warnings(), 1);
+    check(&[full("films")], 20);
+    let open = conditions::list(&db, &machine).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].subject, "films");
+    assert_eq!(warnings(), 2);
+    check(&[full("films")], 30);
+    assert_eq!(warnings(), 2, "told once");
+}
+
+/// What quiet hours can let through: a host offline, a drive failing.
+#[test]
+fn only_an_offline_host_and_a_failing_drive_are_urgent() {
+    use conditions::{Found, Kind, Level};
+    let db = db();
+    let (machine, _) = add(&db, "Box", 1).unwrap().unwrap();
+    for (n, (kind, level, urgent)) in [
+        (Kind::Offline, Level::Warning, true),
+        (Kind::Drive, Level::Critical, true),
+        (Kind::Drive, Level::Warning, false),
+        (Kind::Disk, Level::Critical, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let found = Found {
+            subject: format!("it-{n}"),
+            level,
+            detail: "x".into(),
+        };
+        db.execute("DELETE FROM event_outbox", []).unwrap();
+        conditions::apply(&db, &machine, "Box", kind, &[found], None, 100 + n as i64).unwrap();
+        let said: bool = db
+            .query_row(
+                "SELECT urgent FROM event_outbox WHERE kind = 'machine_warning'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(said, urgent, "{kind:?} {level:?}");
+    }
+}
+
+/// A flood that quiet hours hold back must not use up the urgent one's place,
+/// and "back" is urgent only when "offline" was told in the same quiet hours.
+#[test]
+fn an_offline_host_is_told_after_a_flood_and_so_is_its_return() {
+    use conditions::{Found, Kind, Level};
+    let db = db();
+    let (machine, _) = add(&db, "Night", 1).unwrap().unwrap();
+    let quiet = crate::alerts::quiet::Quiet {
+        on: true,
+        ..Default::default()
+    };
+    assert!(crate::alerts::quiet::set(&db, &quiet).unwrap());
+    let last = |db: &Connection| -> (String, bool) {
+        db.query_row(
+            "SELECT kind, urgent FROM event_outbox ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    // Two in the morning of the second day, in the default 23:00 to 07:00.
+    let night = 26 * 60 * 60;
+    let flood: Vec<Found> = (0..40)
+        .map(|n| Found {
+            subject: format!("c{n}"),
+            level: Level::Warning,
+            detail: "x".into(),
+        })
+        .collect();
+    let offline = || Found {
+        subject: "host".into(),
+        level: Level::Warning,
+        detail: "x".into(),
+    };
+    let look = |kind: Kind, found: &[Found], at: i64| {
+        conditions::apply(&db, &machine, "Night", kind, found, None, at).unwrap();
+    };
+    look(Kind::Container, &flood, night);
+    assert_eq!(last(&db), ("machine_warning".to_owned(), false));
+    look(Kind::Offline, &[offline()], night + 60);
+    assert_eq!(last(&db), ("machine_warning".to_owned(), true));
+    look(Kind::Offline, &[], night + 600);
+    assert_eq!(last(&db), ("machine_cleared".to_owned(), true));
+    // Offline since before quiet hours: nobody was woken, so its return waits.
+    db.execute("DELETE FROM event_outbox", []).unwrap();
+    look(Kind::Offline, &[offline()], night + 20 * 60 * 60);
+    look(Kind::Offline, &[], night + 24 * 60 * 60);
+    assert_eq!(last(&db), ("machine_cleared".to_owned(), false));
 }
 
 #[test]
@@ -3062,6 +3222,7 @@ fn load_and_network_traffic_held_for_ten_minutes_alert_by_the_limits_set() {
             name: "eth0".into(),
             receive: megabytes << 20,
             send: 0,
+            signal: None,
         }];
         stats
     };
@@ -3457,6 +3618,7 @@ fn a_refused_socket_problem_with_its_facts_is_kept_in_two_columns() {
             group: id_of(998, "podman"),
             mode: 0o660,
         }),
+        running: None,
     };
     let said = with_facts(
         REFUSED,
@@ -3629,6 +3791,7 @@ fn a_short_burst_of_traffic_or_heat_shows_in_the_highest() {
             name: "eth0".to_string(),
             receive: if busy { 90_000_000 } else { 1_000 },
             send: 1_000,
+            signal: None,
         }];
         reading.temperatures = vec![ghostship_proto::Temperature {
             name: "cpu".to_string(),
@@ -3674,6 +3837,7 @@ fn the_highest_total_is_a_total_that_happened() {
             name: name.to_string(),
             receive: if busy { 10_000_000 } else { 1_000 },
             send: 0,
+            signal: None,
         };
         reading.network = vec![rate("eth0", step == 10), rate("eth1", step == 40)];
         record_stats(&db, &id, &key, &reading, 100_000 + step * 60).unwrap();

@@ -10,8 +10,9 @@ use super::app_colours;
 use super::board::{self, Board};
 use super::builtin;
 use super::contrast::{self, WORDS_AA};
+use super::downloaded::Downloaded;
 use super::manifest::{self, Corners, FontChoice, Manifest, Motion, Palette};
-use super::scene::{self, Mode, Scene};
+use super::scene::{self, Mode};
 use super::template::{self, Pictures};
 
 /// Where the bundled fonts (and the live package's own font) are served.
@@ -49,6 +50,8 @@ pub struct Spec<'a> {
     pub board: Option<Board>,
     /// A theme made in the browser: its pictures (0.0.5).
     pub template: Option<Pictures>,
+    /// A downloaded theme: its scene (0.0.6).
+    pub downloaded: Option<&'a Downloaded>,
 }
 
 impl<'a> Spec<'a> {
@@ -66,6 +69,7 @@ impl<'a> Spec<'a> {
             one_colour_icons: false,
             board: None,
             template: None,
+            downloaded: None,
         }
     }
 }
@@ -188,6 +192,25 @@ pub const ICONS_ONE: &str = "one";
 /// icons on one colour keep that one.
 const STANDARD_COLOUR_CSS: &str = include_str!("../../themes/standard/colour.css");
 
+/// Default's light side (2026-12-23): black words and icons, the colour in
+/// the backgrounds. Not CSS as it stands: see [`light_side`].
+const STANDARD_LIGHT_CSS: &str = include_str!("../../themes/standard/light.css");
+
+/// [`STANDARD_LIGHT_CSS`] twice, its `LIGHT` filled in: for a person who
+/// chose light, and for a light device where nothing was chosen. Neither
+/// where more contrast is asked for, so the high contrast colours win.
+fn light_side() -> String {
+    let sheet = |mode: &str| {
+        let root = [":root:root:root", mode, ":not(.a11y-contrast)"].concat();
+        STANDARD_LIGHT_CSS.replace("LIGHT", &root)
+    };
+    format!(
+        "@media not all and (prefers-contrast: more) {{\n{}}}\n@media (prefers-color-scheme: light) and (prefers-contrast: no-preference) {{\n{}}}\n",
+        sheet("[data-mode=\"light\"]"),
+        sheet(":not([data-mode=\"dark\"])")
+    )
+}
+
 /// Default with its icons on one colour, when the owner picks it.
 const STANDARD_ONE_COLOUR_CSS: &str = include_str!("../../themes/standard/one-colour.css");
 
@@ -271,6 +294,9 @@ pub fn build(spec: &Spec<'_>) -> String {
         if dark.is_some() {
             css.push_str(&light_app_rules(&light));
         }
+        if own {
+            css.push_str(&light_side());
+        }
         if spec.one_colour_icons {
             css.push_str(STANDARD_ONE_COLOUR_CSS);
         }
@@ -290,8 +316,12 @@ pub fn build(spec: &Spec<'_>) -> String {
     if let Some(sky) = builtin::sky(&spec.manifest.key) {
         css.push_str(&sky_rules(sky, spec.background.is_some()));
     }
-    if let Some(scene) = scene::scene(&spec.manifest.key) {
-        css.push_str(&scene_rules(scene, spec, &dress));
+    let scene = spec
+        .downloaded
+        .map(Downloaded::look)
+        .or_else(|| scene::scene(&spec.manifest.key).map(scene::Scene::look));
+    if let Some(scene) = scene {
+        css.push_str(&scene_rules(&scene, spec, &dress));
     }
     // The owner's motion, or the one the theme starts with (#547).
     css.push_str(spec.motion.unwrap_or(spec.manifest.motion).css());
@@ -303,15 +333,19 @@ pub fn build(spec: &Spec<'_>) -> String {
 /// set (picked by `data-set` on the page, so one cached stylesheet serves
 /// everyone), the scene's own CSS, then the rules that turn it off.
 ///
-/// Only fixed text reaches it: the scene's CSS and font names are part of
-/// the binary, set keys and colours are checked ([`scene::is_clean`]) and a
+/// Only checked text reaches it: the scene's CSS and font names are part of
+/// the binary, or passed [`super::scene_package`]'s checks; set keys and colours are checked ([`scene::is_clean`]) and a
 /// set that isn't clean is left out.
-fn scene_rules(scene: &Scene, spec: &Spec<'_>, dress: &dyn Fn(&Palette) -> Palette) -> String {
+fn scene_rules(
+    scene: &scene::Look<'_>,
+    spec: &Spec<'_>,
+    dress: &dyn Fn(&Palette) -> Palette,
+) -> String {
     let mut css = String::new();
-    for font in scene.fonts {
+    for (family, address, weight) in &scene.fonts {
         css.push_str(&format!(
-            "@font-face {{\n  font-family: \"{}\";\n  src: url({FONT_PATH}/{}) format(\"woff2\");\n  font-weight: {};\n  font-display: swap;\n}}\n",
-            font.family, font.file, font.weight
+            "@font-face {{\n  font-family: \"{}\";\n  src: url({address}) format(\"woff2\");\n  font-weight: {weight};\n  font-display: swap;\n}}\n",
+            family
         ));
     }
     // The owner's font, when they picked one, still replaces the body face;
@@ -325,22 +359,19 @@ fn scene_rules(scene: &Scene, spec: &Spec<'_>, dress: &dyn Fn(&Palette) -> Palet
         format!(":root {{\n  --font-display: {display}, {SYSTEM_FONTS};\n{body}}}\n")
     };
     let own = families(scene.display, scene.body);
-    if let Some(dark) = &scene.dark {
+    if let Some((dark_css, display, body)) = scene.dark {
         // Two sides (Pirate): the colours are the theme's own light and
         // dark, already written by [`build`]; here each side's shapes.
         css.push_str(&one_side(Mode::Light, &[own.as_str(), scene.css].concat()));
-        let own = families(dark.display, dark.body);
-        css.push_str(&one_side(Mode::Dark, &[own.as_str(), dark.css].concat()));
+        let own = families(display, body);
+        css.push_str(&one_side(Mode::Dark, &[own.as_str(), dark_css].concat()));
     } else {
         css.push_str(&own);
     }
     // `:root[data-set]` is as specific as `:root[data-mode]` and comes after
     // it, so a set's own light or dark wins over the person's switch (which
     // the page hides for these themes).
-    for set in scene::sets(scene.theme)
-        .iter()
-        .filter(|set| scene::is_clean(set))
-    {
+    for set in scene.sets.iter().filter(|set| scene::is_clean(set)) {
         let mut block = format!(
             ":root[data-set=\"{}\"] {{\n  color-scheme: {};\n{}",
             set.key,
@@ -550,6 +581,33 @@ mod tests {
     }
 
     #[test]
+    fn defaults_light_grey_darkens_the_pale_app_squares() {
+        let css = build(&Spec::plain(builtin::standard()));
+        let light = css.find(":root[data-mode=\"light\"] {\n  --app-").unwrap();
+        assert!(css[light..].contains("--app-amber:"));
+        // Every square is checked; slate is darkened too since the grey got
+        // darker (2026-12-06: it was close to plain white).
+        assert!(css[light..].contains("--app-slate:"));
+        assert!(css.contains(":root:not([data-mode=\"dark\"])"));
+    }
+
+    #[test]
+    fn a_readable_accent_is_kept_exactly() {
+        // Default's light side.
+        let standard = builtin::standard();
+        assert!(accent_reads_on("#102030", &standard.light));
+        assert_eq!(
+            nearest_readable("#102030", &standard.light).as_deref(),
+            Some("#102030")
+        );
+        // Too pale for the light grey: the suggestion is the same hue, darker.
+        let suggestion = nearest_readable("#ffe066", &standard.light).unwrap();
+        assert_ne!(suggestion, "#ffe066");
+        assert!(accent_reads_on(&suggestion, &standard.light));
+        assert_eq!(nearest_readable("red", &standard.light), None);
+    }
+
+    #[test]
     fn entrances_play_when_a_page_arrives_and_not_on_a_redraw() {
         for motion in Motion::ALL {
             for rule in motion.css().lines() {
@@ -581,6 +639,87 @@ mod tests {
         // A theme that isn't built in may name one.
         assert!(Motion::needs_script(None, "mine"));
         assert!(!Motion::needs_script(Some("none"), "mine"));
+    }
+
+    #[test]
+    fn default_starts_with_its_own_motion_and_the_owner_picks_another() {
+        let manifest = builtin::standard();
+        assert_eq!(manifest.motion, Motion::Sharpen);
+        assert!(build(&Spec::plain(manifest)).contains(Motion::Sharpen.css()));
+        // A theme that names none keeps still.
+        let mut made = builtin::standard().clone();
+        made.key = ["tpl-", &"0".repeat(12)].concat();
+        made.motion = Motion::Still;
+        assert!(!build(&Spec::plain(&made)).contains("@view-transition"));
+        let picked = build(&Spec {
+            motion: Some(Motion::Glide),
+            ..Spec::plain(builtin::standard())
+        });
+        assert!(picked.contains(Motion::Glide.css()));
+        let still = build(&Spec {
+            motion: Some(Motion::Still),
+            ..Spec::plain(builtin::standard())
+        });
+        assert!(!still.contains("@view-transition"));
+        // Nothing moves for a device or an account that asks for less.
+        for motion in Motion::ALL.into_iter().filter(|m| *m != Motion::Still) {
+            let css = motion.css();
+            assert!(css.contains("@media (prefers-reduced-motion: no-preference) {"));
+            assert!(css.contains("html.a11y-calm::view-transition-new(root)"));
+        }
+    }
+
+    #[test]
+    fn only_default_itself_takes_the_colour_sheet() {
+        let standard = Spec::plain(builtin::standard());
+        // In place of the layout's own sheet, not on top of it.
+        let own = build(&standard);
+        assert!(own.contains(STANDARD_COLOUR_CSS) && !own.contains(STANDARD_CSS));
+        // Its light side, for a chosen mode and for a light device.
+        assert!(!own.contains("LIGHT "));
+        for mode in ["[data-mode=\"light\"]", ":not([data-mode=\"dark\"])"] {
+            let body = [":root:root:root", mode, ":not(.a11y-contrast) body {"].concat();
+            assert!(own.contains(&body), "{mode}");
+        }
+        // One colour for the icons means a quiet Default, on the layout's sheet.
+        let quiet = build(&Spec {
+            one_colour_icons: true,
+            ..standard
+        });
+        assert!(
+            !quiet.contains(STANDARD_COLOUR_CSS)
+                && quiet.contains(STANDARD_CSS)
+                && quiet.contains(STANDARD_ONE_COLOUR_CSS)
+                && !quiet.contains(":not(.a11y-contrast) body {")
+        );
+        // Those made with Theme Template have their own.
+        let mut made = builtin::standard().clone();
+        made.key = ["tpl-", &"0".repeat(12)].concat();
+        assert!(template::is_key(&made.key));
+        let made = build(&Spec::plain(&made));
+        assert!(made.contains(STANDARD_CSS) && !made.contains(STANDARD_COLOUR_CSS));
+        // Pages with the owner's picture behind them keep it in sight.
+        assert!(STANDARD_COLOUR_CSS.contains("body.with-sidebar:not(.in-settings, .public) {"));
+        // Settings at the bottom of the menu in every theme: the site's own rule carries it,
+        // so no theme needs a copy (#550).
+        let site = include_str!("../../static/bottleship.css");
+        assert!(site.contains(".sidebar > .side-bottom { margin-block-start: auto; }"));
+        for sheet in [STANDARD_COLOUR_CSS, STANDARD_CSS] {
+            assert!(!sheet.contains(".sidebar > .side-bottom { margin-block-start: auto; }"));
+        }
+        // Every app colour has its light. Default draws indigo blue.
+        for hue in app_colours::HUES {
+            let light = if hue.key == "indigo" { "blue" } else { hue.key };
+            let lit = [
+                "[data-tint=\"",
+                hue.key,
+                "\"])) { --own: var(--lit-",
+                light,
+                "); }",
+            ]
+            .concat();
+            assert!(STANDARD_COLOUR_CSS.contains(&lit), "{}", hue.key);
+        }
     }
 
     #[test]
@@ -643,5 +782,23 @@ mod tests {
         assert!(contrast_at > css.find(":root").unwrap());
         assert!(css.contains("@media (prefers-contrast: more)"));
         assert!(css.contains("--link: #ffff00;"));
+    }
+
+    #[test]
+    fn a_two_sided_theme_has_a_light_and_a_dark_override_for_a_persons_choice() {
+        let manifest = builtin::standard();
+        let css = build(&Spec::plain(manifest));
+        let dark = manifest.dark.as_ref().unwrap();
+        let light_block = css.split(":root[data-mode=\"light\"]").nth(1).unwrap();
+        assert!(light_block.contains(&format!("--background: {};", manifest.light.background)));
+        let dark_block = css.split(":root[data-mode=\"dark\"]").nth(1).unwrap();
+        assert!(dark_block.contains(&format!("--background: {};", dark.background)));
+        assert!(dark_block.contains("color-scheme: dark;"));
+        // The device's own switch is still there for people who chose Auto.
+        assert!(css.contains("@media (prefers-color-scheme: dark)"));
+        // The personal high-contrast switch still wins over a chosen mode.
+        assert!(css.contains("html.a11y-contrast[data-mode]"));
+        // It comes after the person's mode, so it wins.
+        assert!(css.rfind("html.a11y-contrast").unwrap() > css.rfind(":root[data-mode=").unwrap());
     }
 }

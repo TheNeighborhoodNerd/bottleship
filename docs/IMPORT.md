@@ -1,6 +1,7 @@
 # Moving from another app
 
-Everything comes over on one page: **Settings → Server → Import**. A page that is still empty
+Everything comes over on one page: **Settings → Server → Import**. Choose the app under **Import
+from**, and the page shows what that app needs. A page that is still empty
 (Status checks, Stacks, Dashboards and so on) has a link to the import that fills it, which
 goes away once there is something on it.
 
@@ -8,19 +9,23 @@ goes away once there is something on it.
 |---|---|
 | Apps, tabs and whole boards | Organizr, Homepage, Homarr |
 | [Apps behind Caddy](#your-caddyfile) | Your Caddyfile |
+| [Apps behind Traefik](#traefik) | A running Traefik 2 or 3 |
 | [Users](#people) | Jellyfin, Plex |
 | [Status checks](UPTIME.md#moving-from-uptime-kuma) | Uptime Kuma |
 | [Stacks](#stacks-from-portainer) | Portainer |
 | [Container alerts](#container-alerts-from-dozzle) | Dozzle |
 | [Device names](#device-names-from-scanopy) | Scanopy |
+| [Network map](#network-map-from-homelable) | Homelable |
+| [Hosts' alert limits, network monitors, alert addresses](#setup-from-beszel) | Beszel |
 
 In every case you first see what was found, and nothing is saved until you say so. The file
 you upload is never kept.
 
-## From your server
+## Found on your hosts
 
-Bottleship looks at the containers on your paired hosts, and the Import page starts with the
-apps it can import from: **Uptime Kuma, Homarr, Homepage, Portainer, Dozzle** and **Caddy**.
+Bottleship looks at the containers on your paired hosts. Where the app you chose runs on one, it is
+listed under **Found on your hosts**. This works for **Uptime Kuma, Homarr, Homepage, Portainer,
+Dozzle, Homelable, Beszel** and **Caddy**.
 Press **Import** beside one, and Bottleship fetches the app's own file from its host and shows
 what is in it. You don't have to find the file or copy it to your computer.
 
@@ -28,7 +33,7 @@ what is in it. You don't have to find the file or copy it to your computer.
   the host can: add `app_files` to `GHOSTSHIP_ALLOW` in Ghostship's settings there, and restart
   Ghostship. Take it out again when you are done, if you like.
 - **The app isn't stopped or changed.** Ghostship copies that one file, Bottleship reads it, and
-  both copies are deleted straight after. For Uptime Kuma and Homarr it also takes the newest
+  both copies are deleted straight after. For Uptime Kuma, Homarr, Homelable and Beszel it also takes the newest
   changes, which they keep in a second file while they run.
 - **Only these apps, and only that file.** Bottleship names the app, never a path: Ghostship has
   its own list of where each app keeps its file. A container labelled `ghostship.deny=app_files`
@@ -37,7 +42,7 @@ what is in it. You don't have to find the file or copy it to your computer.
   Co-Admin can't read files from the owner's hosts.
 - Files of up to 512 MB; a long Uptime Kuma history takes a while to copy.
 
-**Not from the server:** Organizr has no fixed place for its file, and Scanopy keeps its list in
+**Not from a host:** Organizr has no fixed place for its file, and Scanopy keeps its list in
 a database server, so those two are uploaded. So is an app that isn't in a container, one whose
 image has another name, Uptime Kuma on MariaDB, and Portainer's stacks made from Git.
 
@@ -60,6 +65,23 @@ side before you save it, Caddy checks the new one first, and the old one is kept
 ([Editing your Caddyfile](CADDY.md#editing-your-caddyfile)). This needs the Caddyfile that
 Bottleship may change; for another file, the page shows the line to put in yourself.
 
+## Traefik
+
+Bottleship asks a running Traefik what it serves and lists every web address in it, whether it was set
+up with container labels or with settings files. The list works like the one for a Caddyfile: untick
+what you don't want, choose where the apps go and who may open them, and press **Add ticked apps**.
+
+- **Traefik's dashboard must be on**, because Bottleship asks the same place the dashboard does
+  (`/api/rawdata`). Give its address as this server reaches it, such as `http://traefik:8080`. If it asks
+  for a user name and password, open **The dashboard asks for a password**. They are used once and not kept.
+- **The import only reads.** Nothing in Traefik changes. To put Bottleship's sign-in in front of the apps, see
+  [Using the Traefik you already have](TRAEFIK.md). The password hashes and other settings in Traefik's answer
+  are never shown or kept.
+- **What isn't in the list** is named under it with the reason: patterns (`HostRegexp`), an address where
+  only a part such as `/api` leads to that app, redirects, apps that aren't running, and TCP or UDP.
+- **Turn the open dashboard off again** if you only turned it on for this. With `--api.insecure=true` anyone who
+  reaches port 8080 can read Traefik's settings.
+
 ## Apps and tabs
 
 If your apps are already listed in another app, Bottleship can read that list so you
@@ -67,7 +89,7 @@ don't type every app again. On the Import page, choose the file and press **Read
 
 You then see a table of every app the file lists, with its group, link and icon. Each app
 that can be added has its box in the **Add** column ticked; untick the ones you don't want, or
-use **Tick all** and **Untick all** (no JavaScript needed). Choose where they go under **Add
+use **Select all** above the table (without JavaScript: **Tick all** and **Untick all**). Choose where they go under **Add
 them to**, and press **Add ticked apps** (above and below the table; pressing Enter in the
 list does the same):
 
@@ -234,6 +256,53 @@ Where Dozzle sent its alerts isn't brought over: choose that under **Settings �
 While signed in to Scanopy, open its address followed by `/api/v1/hosts?limit=0`, save the page and
 upload it. Each named host is matched to a device on Network by its hardware address, or by its IP
 address if Scanopy never saw one. A name you gave a device in Bottleship always stays.
+
+## Network map from Homelable
+
+Under **Settings → Import**, choose **Network map from Homelable**, or let the host's Ghostship
+bring the database (above; the Homelable *backend* container). Two files work:
+
+- **The database**, `homelab.db` in Homelable's data folder. Devices are matched to Network by
+  hardware address (by IP address where Homelable has none), and your first network canvas gives
+  their places on **My diagram**, shrunk to fit. Fetching it from a
+  host needs that host's Ghostship at this version or newer.
+- **The YAML export**. It holds no hardware addresses and no places, so devices are matched by IP
+  address only, and a type or line label shows only for a device already on **My diagram**.
+
+You see what would change before anything is saved. Names, types, places, labels and notes you
+set in Bottleship stay. A link label comes over where Homelable's link is a line Bottleship already
+draws. A link that is no such line becomes one of your own links on the **Hardware Map**, when both
+ends are devices on Network. A device's notes come over where it has none here, cut at 1,000
+characters; only admins see them. **Not brought in:** other canvases and racks, and links to things
+that aren't on Network. The page counts what is left out.
+
+## Setup from Beszel
+
+Choose **Beszel** under **Import from**. If Beszel's hub runs on a host with Ghostship, press
+**Import** there: that brings its newest settings too, and Beszel keeps running. It needs that host's
+Ghostship at this version or newer, and the database in its usual place (`/beszel_data/data.db`).
+Otherwise choose `data.db` from your computer. While Beszel runs, most of its data is in a second file
+beside it, so stop Beszel before you copy `data.db`, or take it from one of Beszel's own backups.
+
+You see everything before it is saved, and leave out what you don't want:
+
+- **Alert limits**, for each host: processor, memory, disk, temperature, load and network traffic.
+  Beszel has one limit; Bottleship has a warning and a critical one. Beszel's becomes the warning, and
+  the critical one is suggested. Hosts are matched by name, and you can choose another. Where two
+  accounts in Beszel had a limit for the same thing, the lower one counts.
+- **Hosts that aren't in Bottleship yet.** Beszel's agent can't talk to Bottleship, so each host needs
+  Ghostship. Its limits are kept, and used when you add a host with the same name (or pair one that
+  gives it as its host name).
+- **Network monitors** become status checks. Bottleship checks once a minute at most. One it already
+  checks isn't added again.
+- **Where alerts are sent**: ntfy, Gotify, Discord, Slack and email. Each gets the alerts a new place
+  starts with; change them under **Settings → Alerts**. Tokens are kept locked and never shown.
+
+**Not brought over:** past readings, accounts and passwords, quiet hours (set those under **Settings →
+Alerts**), services Bottleship can't send
+to, and alerts with no limit here (the page names them). A host going offline is alerted anyway.
+
+It needs an admin signed in with two-factor, and everything is saved together or not at all.
 
 ## What isn't brought over
 

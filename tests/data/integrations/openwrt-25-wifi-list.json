@@ -1,0 +1,13 @@
+{
+ "jsonrpc": "2.0",
+ "id": 2,
+ "result": [
+  0,
+  {
+   "devices": [
+    "phy0-ap0",
+    "phy1-sta0"
+   ]
+  }
+ ]
+}

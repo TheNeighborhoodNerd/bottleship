@@ -73,6 +73,8 @@ fn machine() -> Machine {
         proc_dir: PathBuf::new(),
         sys_dir: PathBuf::new(),
         disks_dir: PathBuf::new(),
+        journal: PathBuf::new(),
+        system_bus: String::new(),
         socket: String::new(),
         systemd: Some("unix:path=/nonexistent".into()),
         subnets: Vec::new(),
@@ -891,6 +893,54 @@ fn a_symbolic_link_on_the_way_is_refused() {
             None
         );
     }
+}
+
+#[test]
+fn a_new_containers_folder_is_never_reached_through_a_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("media");
+    std::fs::create_dir_all(root.join("films")).unwrap();
+    std::os::unix::fs::symlink("/etc", root.join("out")).unwrap();
+    let root_text = root.to_str().unwrap().to_string();
+    let limits = Limits {
+        stack: String::new(),
+        powers: false,
+        bind_roots: vec![root_text.clone()],
+    };
+    let films = format!("{root_text}/films");
+    let out = format!("{root_text}/out");
+    let under = format!("{root_text}/out/ssh");
+    let new = format!("{root_text}/not-yet/here");
+    // A real folder, the root itself, a folder not made yet, and a named
+    // volume pass.
+    let fine = [films.as_str(), root_text.as_str(), new.as_str(), "data"];
+    assert_eq!(folder_link_within(fine.into_iter(), &limits), None);
+    // A link, and anything under one, doesn't.
+    for source in [out.as_str(), under.as_str()] {
+        let why = folder_link_within([films.as_str(), source].into_iter(), &limits);
+        assert!(
+            why.unwrap_or_default().contains("symbolic link"),
+            "{source}"
+        );
+    }
+    // A root Ghostship can't see can't be walked.
+    let unseen = Limits {
+        stack: String::new(),
+        powers: false,
+        bind_roots: vec![format!("{root_text}-not-mounted")],
+    };
+    let there = format!("{root_text}-not-mounted/films");
+    let why = folder_link_within([there.as_str()].into_iter(), &unseen);
+    assert!(why.unwrap_or_default().contains("can't see the bind root"));
+    // With stack_powers any folder may be mounted: nothing is walked.
+    let powers = Limits {
+        powers: true,
+        ..limits
+    };
+    assert_eq!(
+        folder_link_within([out.as_str()].into_iter(), &powers),
+        None
+    );
 }
 
 #[test]

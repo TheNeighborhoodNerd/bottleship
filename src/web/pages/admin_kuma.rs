@@ -83,19 +83,19 @@ fn take_waiting(ticket: &str, account: i64, at: i64) -> Option<Pending> {
 }
 
 /// `GET /admin/uptime/import`: the upload form.
-pub async fn show(who: AdminSession, context: Context) -> Response {
+pub async fn show(_: AdminSession, context: Context) -> Response {
     let ui = Ui::current();
     let message = match context.query.get("notice") {
         Some("expired") => Some(Text::KumaExpired),
         _ => None,
     };
-    let host = on_hosts(&who, &context).await;
+    let host = on_hosts(&context).await;
     upload_page(&ui, &host, None, message)
 }
 
-async fn on_hosts(who: &AdminSession, context: &Context) -> maud::Markup {
+async fn on_hosts(context: &Context) -> maud::Markup {
     let kuma = ghostship_proto::app_files::App::UptimeKuma;
-    super::admin_import_host::part(context, who, Some(kuma)).await
+    super::admin_import_host::part(context, kuma).await
 }
 
 /// `host`: the hosts Kuma was found on, to bring it from.
@@ -195,13 +195,13 @@ pub async fn read(who: AdminSession, uploaded: Result<UploadedSite, Response>) -
         Err(refused) => return refused,
     };
     let Some(upload) = file else {
-        let host = on_hosts(&who, &context).await;
+        let host = on_hosts(&context).await;
         return upload_page(&ui, &host, Some(Text::KumaNoFile), None);
     };
     let checks = match tokio::task::spawn_blocking(move || read_upload(upload)).await {
         Ok(Ok(checks)) => checks,
         Ok(Err(refused)) => {
-            let host = on_hosts(&who, &context).await;
+            let host = on_hosts(&context).await;
             return upload_page(&ui, &host, Some(refused_text(refused)), None);
         }
         Err(_) => return server_error(crate::auth::AuthError::Interrupted),
@@ -222,17 +222,24 @@ pub(super) async fn read_copy(
     }
 }
 
-/// What Kuma's checks become, for a yes.
-async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -> Response {
-    let ui = Ui::current();
-    let existing = match context.state.db.call(|db| kuma::Existing::read(db)).await {
-        Ok(existing) => existing,
-        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-    };
+/// Read checks, what each becomes, and the machines never connected to.
+pub(super) struct Looked {
+    pub checks: Vec<KumaCheck>,
+    pub planned: Vec<Planned>,
+    pub forbidden: HashSet<(String, u16)>,
+    /// How many addresses weren't looked up in time.
+    pub not_checked: usize,
+}
+
+/// Plans checks and looks up every machine as when one is typed; those
+/// Bottleship never connects to are left out. One not looked up in time is
+/// kept: every check asks again.
+pub(super) async fn look(
+    context: &Context,
+    mut checks: Vec<KumaCheck>,
+) -> Result<Looked, crate::db::DbError> {
+    let existing = context.state.db.call(|db| kuma::Existing::read(db)).await?;
     let mut planned = kuma::plan(&checks, &existing);
-    // Every machine looked up as when one is typed; those Bottleship never
-    // connects to are left out. One not looked up in time is kept: every
-    // check asks again.
     let places: Vec<(String, u16)> = planned
         .iter()
         .filter_map(|one| one.outcome.as_ref().ok().and_then(Becomes::place))
@@ -248,9 +255,27 @@ async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -
         })
         .collect();
     kuma::mark_forbidden(&mut planned, &forbidden);
-    let mut checks = checks;
     kuma::forget_secrets(&mut checks, &planned);
-    let not_checked = looked.not_in_time();
+    Ok(Looked {
+        checks,
+        planned,
+        forbidden,
+        not_checked: looked.not_in_time(),
+    })
+}
+
+/// What Kuma's checks become, for a yes.
+async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -> Response {
+    let ui = Ui::current();
+    let Looked {
+        checks,
+        planned,
+        forbidden,
+        not_checked,
+    } = match look(context, checks).await {
+        Ok(looked) => looked,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
     let shown = planned.clone();
     let Some(ticket) = keep_waiting(Pending {
         account: who.account_id().get(),
@@ -272,7 +297,7 @@ async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -
             p { (ui.t(Text::ImportNotChecked { count: not_checked })) }
         }
         @if !two_step {
-            (notice(&ui, NoticeKind::Important, Text::KumaNeedsTwoStep))
+            (crate::web::ui::two_factor_gate(&ui, Text::KumaNeedsTwoStep))
         }
         section.card.part aria-labelledby="coming-heading" {
             h2 #coming-heading { (ui.t(Text::KumaComing { count: coming.len() })) }
@@ -379,7 +404,7 @@ fn note_markup(ui: &Ui, note: &Note) -> Markup {
     }
 }
 
-fn why_markup(ui: &Ui, why: &Why) -> Markup {
+pub(super) fn why_markup(ui: &Ui, why: &Why) -> Markup {
     match why {
         Why::Push => html! { (ui.t(Text::KumaWhyPush)) },
         Why::Docker => html! { (ui.t(Text::KumaWhyDocker)) },
@@ -407,7 +432,7 @@ fn why_markup(ui: &Ui, why: &Why) -> Markup {
 /// as the Homarr import does (only downloaded while that is switched on).
 /// Nothing is fetched from Kuma's addresses. One not found, or not in time,
 /// is left without.
-async fn fetch_icons(
+pub(super) async fn fetch_icons(
     who: &TwoStepAdminSession,
     context: &Context,
     apps: &[(i64, String, String)],

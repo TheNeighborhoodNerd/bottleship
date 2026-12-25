@@ -4,15 +4,20 @@
 use maud::{Markup, html};
 
 use crate::dashboards::Tile;
-use crate::dashboards::graph::{Graph, GraphReading, SPANS};
+use crate::dashboards::graph::{FINE, Graph, GraphLine, GraphReading, SPANS};
 use crate::machines::words;
 use crate::web::pieces::chart::{self, Chart, Series, Top, Unit};
 
-fn top(unit: Unit) -> Top {
+/// The top of a chart. With `own_scale` it is the highest value, however
+/// small, but for shares and degrees.
+pub fn top(unit: Unit, own_scale: bool) -> Top {
     match unit {
+        // Several processors together can be over 100 %.
+        Unit::Percent if own_scale => Top::AtLeast(100.0),
         Unit::Percent => Top::Fixed(100.0),
-        Unit::Speed => Top::AtLeast(102_400.0),
         Unit::Celsius => Top::Fitted,
+        _ if own_scale => Top::AtLeast(0.0),
+        Unit::Speed => Top::AtLeast(102_400.0),
         Unit::Count => Top::AtLeast(4.0),
         _ => Top::AtLeast(1.0),
     }
@@ -32,31 +37,44 @@ fn cards(graph: &Graph, span: usize, together: bool) -> Vec<Markup> {
         }
     }
     let from = graph.now - SPANS[span].seconds();
+    // A saved graph's lines may differ from stretch to stretch.
+    let lines = |reading: &GraphReading| {
+        let own = reading.own_scale;
+        let lines = reading.lines.iter();
+        lines
+            .filter(move |line| !own || !line.points[span].is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     groups
         .iter()
         .map(|group| {
             let shared = group.len() > 1;
-            let labels: Vec<String> = group
+            let group_lines: Vec<(&str, GraphLine)> = group
                 .iter()
                 .flat_map(|reading| {
-                    reading.lines.iter().map(move |line| {
-                        if shared {
-                            [reading.source.as_str(), words::SPACE, &line.label].concat()
-                        } else {
-                            line.label.clone()
-                        }
-                    })
+                    let source = reading.source.as_str();
+                    lines(reading).into_iter().map(move |line| (source, line))
                 })
                 .collect();
-            let series = group
+            let labels: Vec<String> = group_lines
                 .iter()
-                .flat_map(|reading| reading.lines.iter())
+                .map(|(source, line)| {
+                    if shared {
+                        [source, words::SPACE, &line.label].concat()
+                    } else {
+                        line.label.clone()
+                    }
+                })
+                .collect();
+            let series = group_lines
+                .iter()
                 .zip(&labels)
-                .map(|(line, label)| Series {
+                .map(|((_, line), label)| Series {
                     label,
                     points: line.points[span]
                         .iter()
-                        .map(|(at, value)| (*at, *value as f64 / 100.0))
+                        .map(|(at, value)| (*at, *value as f64 / FINE))
                         .collect(),
                 })
                 .collect();
@@ -74,7 +92,7 @@ fn cards(graph: &Graph, span: usize, together: bool) -> Vec<Markup> {
                 series,
                 from,
                 to: graph.now,
-                top: top(unit),
+                top: top(unit, group.iter().any(|reading| reading.own_scale)),
                 low: false,
             })
         })

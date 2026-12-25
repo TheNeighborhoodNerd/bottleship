@@ -1,5 +1,6 @@
 //! Settings -> Homepage: what `/` shows each kind of person (the homepage
-//! plan, 2026-11-17, task 5). The owner replaced the 2026-11-13 decision: `/` is a real Home, and the front door itself is
+//! plan, 2026-11-17, task 5). This replaced the 2026-11-13 decision that there is
+//! no homepage: `/` is a real Home, and the front door itself is
 //! `pages::home`. This page also keeps the admin's own Home (task 4).
 
 use axum::response::Response;

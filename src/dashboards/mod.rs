@@ -16,7 +16,9 @@
 
 pub mod check;
 pub mod graph;
+pub mod graph_words;
 pub mod home_boards;
+pub mod query_graphs;
 pub mod words;
 
 use std::net::IpAddr;
@@ -24,7 +26,9 @@ use std::net::IpAddr;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::access::{Access, Viewer, Visibility, may_see};
-use crate::auth::{AdminSession, AuthError, Event, GroupId, WidgetSealer, record_admin_change};
+use crate::auth::{
+    AdminSession, AuthError, Event, GroupId, TwoStepAdminSession, WidgetSealer, record_admin_change,
+};
 use crate::db::Db;
 use crate::hub_site::HubSiteId;
 use crate::widgets::{Line, Problem, Service};
@@ -108,6 +112,8 @@ pub enum TileKind {
     Downloads,
     MediaMissing,
     Latest,
+    /// Frigate's cameras and what they saw last (0.0.6).
+    Cameras,
     DnsHole,
     Requests,
     Indexers,
@@ -135,7 +141,7 @@ pub enum TileKind {
 }
 
 impl TileKind {
-    pub const ALL: [TileKind; 30] = [
+    pub const ALL: [TileKind; 31] = [
         Self::App,
         Self::Link,
         Self::Note,
@@ -154,6 +160,7 @@ impl TileKind {
         Self::Downloads,
         Self::MediaMissing,
         Self::Latest,
+        Self::Cameras,
         Self::DnsHole,
         Self::Requests,
         Self::Indexers,
@@ -193,6 +200,7 @@ impl TileKind {
             Self::Downloads => "downloads",
             Self::MediaMissing => "mediamissing",
             Self::Latest => "latest",
+            Self::Cameras => "cameras",
             Self::DnsHole => "dnshole",
             Self::Requests => "requests",
             Self::Indexers => "indexers",
@@ -227,6 +235,7 @@ impl TileKind {
                 | Self::Downloads
                 | Self::MediaMissing
                 | Self::Latest
+                | Self::Cameras
                 | Self::DnsHole
                 | Self::Requests
                 | Self::Indexers
@@ -320,6 +329,9 @@ pub enum Local {
     Machines(Vec<MachineHealth>),
     Containers(Vec<ContainerRow>),
     Alerts(Vec<AlertRow>),
+    /// The alerts of whoever looks. The page puts them in: a board is read
+    /// the same for everyone.
+    OwnAlerts(Vec<crate::notifications::Notification>),
     Graph(graph::Graph),
 }
 
@@ -390,8 +402,9 @@ pub struct MachineHealth {
     /// that itself, from `last_seen`).
     pub warnings: Vec<MachineWarning>,
     /// The last 24 hours, one reading for each half hour, oldest first:
-    /// when, the processor and the memory, in whole percent.
-    pub day: Vec<(i64, u8, u8)>,
+    /// when, the processor, the memory and the fullest disk (`None` when the
+    /// reading had no disks), in whole percent.
+    pub day: Vec<(i64, u8, u8, Option<u8>)>,
 }
 
 /// One reading, rounded for the tile.
@@ -452,6 +465,10 @@ pub struct WidgetForm {
     pub service: Option<Service>,
     pub fetch_from: String,
     pub secret: SecretChange,
+    /// The app connection the admin picked for it (#651), if any: the
+    /// widget reads through that one, which must be this app at this
+    /// address. `None`: typed by hand, or an edit that picks nothing.
+    pub connection: Option<i64>,
 }
 
 /// Which widget an answer is for, and what it was asked as. An answer is
@@ -637,6 +654,9 @@ pub enum TileRefused {
     /// A key typed for an app connection other tiles share: changed on the
     /// App connections page instead (step 29 review).
     SharedConnectionKey,
+    /// The picked app connection is gone, or is another app or address
+    /// than the widget's (#651).
+    ConnectionOtherApp,
     /// A widget's address leads to Bottleship's own back rooms or a link-local
     /// address ([`crate::fetch::forbidden`]).
     FetchFromForbidden,
@@ -849,6 +869,7 @@ fn check_widget(form: Option<&WidgetForm>, refused: &mut Vec<TileRefused>) -> Wi
         service: None,
         fetch_from: String::new(),
         secret: SecretChange::Keep,
+        connection: None,
     };
     let form = form.unwrap_or(&empty);
     if form.service.is_none() {
@@ -888,6 +909,7 @@ fn check_widget(form: Option<&WidgetForm>, refused: &mut Vec<TileRefused>) -> Wi
         service: form.service.clone(),
         fetch_from,
         secret,
+        connection: form.connection,
     }
 }
 
@@ -996,6 +1018,13 @@ fn rules_in_the_database(
     {
         return Ok(Some(TileRefused::ServiceMissing));
     }
+    // A picked connection is checked here, on the server, before anything
+    // else looks at it (#651).
+    if let Some(widget) = &form.widget
+        && !picked_fits(db, widget)?
+    {
+        return Ok(Some(TileRefused::ConnectionOtherApp));
+    }
     if let Some(widget) = &form.widget
         && let Some(service) = &widget.service
         && let SecretChange::Set(secret) = &widget.secret
@@ -1006,7 +1035,13 @@ fn rules_in_the_database(
     if let Some(widget) = &form.widget
         && let Some(service) = &widget.service
         && matches!(widget.secret, SecretChange::Set(_))
-        && crate::connections::shared_with_others(db, 0, service, &widget.fetch_from)?
+        && crate::connections::shared_with_others(
+            db,
+            0,
+            service,
+            &widget.fetch_from,
+            widget.connection,
+        )?
     {
         return Ok(Some(TileRefused::SharedConnectionKey));
     }
@@ -1016,7 +1051,7 @@ fn rules_in_the_database(
         && let Some(service) = &widget.service
         && needs_key(db, service)?
         && widget.secret == SecretChange::Keep
-        && !connection_has_key(db, service, &widget.fetch_from)?
+        && !connection_has_key(db, service, &widget.fetch_from, widget.connection)?
     {
         return Ok(Some(TileRefused::SecretMissing));
     }
@@ -1080,6 +1115,10 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
     // own columns, so it spans a Base of 8 or 10 and a Mobile of 3 alike.
     let (w, h) = if form.kind == TileKind::Heading {
         (crate::boards::grid::MAX_CELLS, 1)
+    } else if form.kind == TileKind::Graph {
+        // Room for a whole chart with its names, which the old form's
+        // three rows aren't.
+        (8, 5)
     } else {
         (
             u16::from(form.width) * crate::boards::OLD_FORM_WIDTH_FACTOR,
@@ -1125,15 +1164,17 @@ fn insert_dashboard(
     by: &Writing<'_>,
     name: &str,
 ) -> rusqlite::Result<DashboardId> {
+    let number = crate::boards::next_number(db)?;
+    crate::boards::keep_number(db, number)?;
     db.prepare(
-        "INSERT INTO dashboards (name, position, created_at, hub_site_id)
-         VALUES (?1,
+        "INSERT INTO dashboards (id, name, position, created_at, hub_site_id)
+         VALUES (?4, ?1,
                  (SELECT COALESCE(MAX(position), 0) + 1 FROM dashboards
                   WHERE hub_site_id = ?3),
                  ?2, ?3)",
     )?
-    .execute((name, by.now, by.site))?;
-    let id = DashboardId::new(db.last_insert_rowid());
+    .execute((name, by.now, by.site, number))?;
+    let id = DashboardId::new(number);
     crate::boards::set_up_new_board(db, id.get(), name)?;
     record_admin_change(
         db,
@@ -1637,7 +1678,7 @@ impl Dashboards {
             };
             let (mut tile, before) = match draft.tile {
                 None if !definition.addable_in_edit_mode() => return Ok(Ok(None)),
-                None => (Tile::blank(kind), Vec::new()),
+                None => (Tile::blank(kind), serde_json::Map::new()),
                 Some(id) => {
                     let stored = read_tiles(db, draft.board)?
                         .into_iter()
@@ -1645,16 +1686,20 @@ impl Dashboards {
                     match stored {
                         None => return Ok(Ok(None)),
                         Some(tile) => {
-                            let before = reads::chosen(&tile.options);
+                            let before = tile.options.clone();
                             (tile, before)
                         }
                     }
                 }
             };
-            if let NewChoice::Refused(refused) =
-                reads::check_new(db, definition, &options, &before, draft.two_step)?
-            {
-                return Ok(Err(vec![refused]));
+            let ids = reads::chosen(&before);
+            for checked in [
+                reads::check_new(db, definition, &options, &ids, draft.two_step)?,
+                reads::check_new_graphs(definition, &options, &before, draft.two_step),
+            ] {
+                if let NewChoice::Refused(refused) = checked {
+                    return Ok(Err(vec![refused]));
+                }
             }
             if kind == TileKind::Note {
                 tile.body = options
@@ -1774,6 +1819,124 @@ impl Dashboards {
         .await
     }
 
+    /// What to ask for the saved graphs on dashboards (0.0.6).
+    pub async fn query_graph_jobs(&self, now: i64) -> Result<Vec<query_graphs::Job>, AuthError> {
+        let sealer = self.sealer.clone();
+        self.run(move |db| query_graphs::jobs(db, &sealer, now))
+            .await
+    }
+
+    /// Records what asking for one found.
+    pub async fn record_query_graph(
+        &self,
+        answered: query_graphs::Answered,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        self.run(move |db| query_graphs::record(db, &answered, now))
+            .await
+    }
+
+    /// Saves a graph of the Graphs page and, with `board`, puts it on that
+    /// dashboard for admins only. `None` when the graph or the dashboard is
+    /// refused: then nothing is saved.
+    pub async fn save_query_graph(
+        &self,
+        who: &TwoStepAdminSession,
+        graph: query_graphs::QueryGraph,
+        board: Option<DashboardId>,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<Option<query_graphs::Saved>, AuthError> {
+        let site = self.site;
+        let sealer = self.sealer.clone();
+        let who = who.as_admin();
+        self.run(move |db| {
+            let on = match board {
+                None => None,
+                Some(board) => match dashboard_name(db, site, board)? {
+                    None => return Ok(None),
+                    Some(name) => Some((board, name)),
+                },
+            };
+            let Some(saved) = query_graphs::save(db, &graph, now)? else {
+                return Ok(None);
+            };
+            let title = graph.name.trim().to_string();
+            let change = words::query_graph_saved(&title, saved.narrowed);
+            record_admin_change(
+                db,
+                now,
+                &who,
+                Event::SettingChanged,
+                words::QUERY_GRAPH,
+                Some(("", change.as_str())),
+                from,
+            )?;
+            if let Some((board, name)) = on {
+                let form = TileForm {
+                    kind: TileKind::Graph,
+                    title: title.clone(),
+                    address: String::new(),
+                    body: String::new(),
+                    width: 3,
+                    height: MAX_HEIGHT,
+                    access: TileAccess::Narrower(Access::Admins),
+                    widget: None,
+                    machine: None,
+                };
+                let by = Writing {
+                    site,
+                    sealer: &sealer,
+                    who: &who,
+                    from,
+                    now,
+                };
+                let new = NewTile {
+                    dashboard: board,
+                    name: &name,
+                    form: &form,
+                    after: None,
+                    square: false,
+                };
+                let tile = insert_tile(db, &by, &new)?;
+                crate::boards::store::write_item(
+                    db,
+                    tile.get(),
+                    &title,
+                    &graph::item_of(saved.id, graph.span),
+                )?;
+            }
+            Ok(Some(saved))
+        })
+        .await
+    }
+
+    /// Removes a graph of the Graphs page.
+    pub async fn remove_query_graph(
+        &self,
+        who: &TwoStepAdminSession,
+        id: i64,
+        from: IpAddr,
+        now: i64,
+    ) -> Result<(), AuthError> {
+        let who = who.as_admin();
+        self.run(move |db| {
+            if let Some(name) = query_graphs::remove(db, id)? {
+                record_admin_change(
+                    db,
+                    now,
+                    &who,
+                    Event::SettingChanged,
+                    words::QUERY_GRAPH,
+                    Some((name.as_str(), "")),
+                    from,
+                )?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// An item's settings (step 48): its board, kind, title and options.
     pub async fn item_settings(
         &self,
@@ -1825,12 +1988,18 @@ impl Dashboards {
                 Err(refused) => return Ok(Err(refused)),
             };
             use crate::boards::reads::{self, NewChoice};
-            let before = stored.as_object().map(reads::chosen).unwrap_or_default();
-            let private = match reads::check_new(db, definition, &options, &before, form.two_step)?
-            {
-                NewChoice::Refused(refused) => return Ok(Err(vec![refused])),
-                NewChoice::Fine { private } => private,
-            };
+            let before = stored.as_object().cloned().unwrap_or_default();
+            let ids = reads::chosen(&before);
+            let mut private = false;
+            for checked in [
+                reads::check_new(db, definition, &options, &ids, form.two_step)?,
+                reads::check_new_graphs(definition, &options, &before, form.two_step),
+            ] {
+                match checked {
+                    NewChoice::Refused(refused) => return Ok(Err(vec![refused])),
+                    NewChoice::Fine { private: one } => private |= one,
+                }
+            }
             let title: String = form.title.trim().chars().take(MAX_NAME_CHARS).collect();
             // Step 9's kinds keep their title required on the old form; an
             // empty one here keeps the old title rather than blanking it.
@@ -2389,6 +2558,8 @@ impl Dashboards {
             let Some(name) = name else {
                 return Ok(false);
             };
+            // Also for one made before numbers were kept.
+            crate::boards::keep_number(db, id.get())?;
             db.prepare("DELETE FROM dashboards WHERE id = ?1 AND hub_site_id = ?2")?
                 .execute((id.get(), site))?;
             record_admin_change(db, now, &who, Event::DashboardDeleted, &name, None, from)?;
@@ -2598,10 +2769,24 @@ impl Dashboards {
                         Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                     })
                     .optional()?;
-                // A new widget, another app or address, or a new key: only
-                // with two-factor (as Apps), so a stolen password alone
-                // can't point Bottleship, or a key, somewhere new.
+                // A picked connection is checked here, on the server (#651).
+                if !picked_fits(db, widget)? {
+                    return Ok(Err(vec![TileRefused::ConnectionOtherApp]));
+                }
+                // Picking the connection the tile already reads through
+                // changes nothing; picking another one is a move, as much
+                // as another address is.
+                let own: Option<i64> = db
+                    .prepare("SELECT connection_id FROM widgets WHERE tile_id = ?1")?
+                    .query_row([tile.get()], |row| row.get(0))
+                    .optional()?
+                    .flatten();
+                let repicked = widget.connection.is_some() && widget.connection != own;
+                // A new widget, another app, address or connection, or a new
+                // key: only with two-factor (as Apps), so a stolen password
+                // alone can't point Bottleship, or a key, somewhere new.
                 let changes_widget = widget.secret != SecretChange::Keep
+                    || repicked
                     || saved.as_ref().is_none_or(|(service, fetch_from, _)| {
                         widget.service.as_ref().map(Service::key) != Some(service.as_str())
                             || widget.fetch_from != *fetch_from
@@ -2632,6 +2817,7 @@ impl Dashboards {
                         tile.get(),
                         service,
                         &widget.fetch_from,
+                        widget.connection,
                     )?
                 {
                     return Ok(Err(vec![TileRefused::SharedConnectionKey]));
@@ -2641,7 +2827,9 @@ impl Dashboards {
                         None => (false, false),
                         Some((service, fetch_from, has_key)) => (
                             *has_key,
-                            widget.service.as_ref().map(Service::key) != Some(service.as_str())
+                            repicked
+                                || widget.service.as_ref().map(Service::key)
+                                    != Some(service.as_str())
                                 || widget.fetch_from != *fetch_from,
                         ),
                     };
@@ -2652,7 +2840,9 @@ impl Dashboards {
                     // Moving to an app whose connection has its own key is
                     // fine: that key was typed for that address.
                     let there = match &widget.service {
-                        Some(service) => connection_has_key(db, service, &widget.fetch_from)?,
+                        Some(service) => {
+                            connection_has_key(db, service, &widget.fetch_from, widget.connection)?
+                        }
                         None => false,
                     };
                     if has_key && moved && !there {
@@ -3082,6 +3272,7 @@ impl Dashboards {
 }
 
 mod store;
+pub use store::shows_own_alerts;
 use store::*;
 
 #[cfg(test)]

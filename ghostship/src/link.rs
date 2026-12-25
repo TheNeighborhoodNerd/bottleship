@@ -234,6 +234,8 @@ pub async fn pair(settings: &Settings, typed: &str) -> Result<(Paired, String), 
         totp_secret: totp_secret.clone(),
         paired_at: now(),
         allowed: None,
+        code_on: Vec::new(),
+        code_off: Vec::new(),
         unlocked_until: None,
         wrong_codes: Vec::new(),
         codes_refused: false,
@@ -342,6 +344,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         ),
         rootless,
     );
+    // First in the list, which has a longest length in Bottleship.
+    let old_file = crate::stats::started_with_old_file(&settings.disks_dir)
+        .then(|| ghostship_proto::FEATURE_OLD_FILE.to_string());
     let hello = FromGhostship::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: hostname(settings),
@@ -354,54 +359,65 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
             &settings.proc_dir,
         )),
         allowed: current.allowed.clone(),
-        features: vec![
-            ghostship_proto::inventory::FEATURE_INVENTORY.to_string(),
-            ghostship_proto::FEATURE_SECURITY.to_string(),
-            ghostship_proto::inventory::FEATURE_HOSTWATCH.to_string(),
-            ghostship_proto::services::FEATURE_SERVICES.to_string(),
-            ghostship_proto::services::FEATURE_WAKE.to_string(),
-            ghostship_proto::FEATURE_NAMES.to_string(),
-            ghostship_proto::trouble::FEATURE_CONTAINERS_NOW.to_string(),
-            ghostship_proto::kinds::FEATURE_KINDS.to_string(),
-            ghostship_proto::services::FEATURE_GREETINGS.to_string(),
-            ghostship_proto::services::FEATURE_CERTS.to_string(),
-            ghostship_proto::services::FEATURE_IDENTIFY.to_string(),
-            ghostship_proto::lldp::FEATURE_LLDP.to_string(),
-            ghostship_proto::vms::FEATURE_VMS.to_string(),
-            ghostship_proto::scan::FEATURE_SCAN.to_string(),
-            ghostship_proto::snmp::FEATURE_SNMP.to_string(),
-            ghostship_proto::units::FEATURE_UNITS.to_string(),
-            ghostship_proto::inspect::FEATURE_INSPECT.to_string(),
-            ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT.to_string(),
-            ghostship_proto::processes::FEATURE_PROCESSES.to_string(),
-            ghostship_proto::reveal::FEATURE_REVEAL.to_string(),
-            ghostship_proto::podman::FEATURE_POD_CREATE.to_string(),
-            ghostship_proto::create::FEATURE_CREATE.to_string(),
-            ghostship_proto::terminal::FEATURE_CONSOLE.to_string(),
-            ghostship_proto::engine_info::FEATURE_ENGINE_INFO.to_string(),
-            ghostship_proto::storage_create::FEATURE_STORAGE_CREATE.to_string(),
-            ghostship_proto::events::FEATURE_EVENTS.to_string(),
-            ghostship_proto::images::FEATURE_IMAGES.to_string(),
-            ghostship_proto::app_files::FEATURE_APP_FILES.to_string(),
-            ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES.to_string(),
-            ghostship_proto::inspect::FEATURE_CONTAINER_STATS.to_string(),
-            ghostship_proto::host_live::FEATURE_HOST_LIVE.to_string(),
-            ghostship_proto::storage::FEATURE_STORAGE.to_string(),
-            ghostship_proto::storage::FEATURE_PRUNE.to_string(),
-            ghostship_proto::logs::FEATURE_LOG_SEARCH.to_string(),
-            ghostship_proto::logs::FEATURE_LOG_REGEX.to_string(),
-            ghostship_proto::logs::FEATURE_LOG_COUNTS.to_string(),
-            ghostship_proto::logs::FEATURE_LOG_FILTERS.to_string(),
-            ghostship_proto::storage::FEATURE_CONTAINER_SIZES.to_string(),
-            ghostship_proto::podman::FEATURE_PODS.to_string(),
-            ghostship_proto::alerts::FEATURE_ALERT_RULES.to_string(),
-            ghostship_proto::updates::FEATURE_UPDATE_CHECK.to_string(),
-            ghostship_proto::registries::FEATURE_REGISTRIES.to_string(),
-            ghostship_proto::stacks::FEATURE_STACKS.to_string(),
-            ghostship_proto::stacks::FEATURE_STACK_FILES.to_string(),
-            ghostship_proto::stacks::FEATURE_COMPOSE_DEPLOY.to_string(),
-            ghostship_proto::FEATURE_MORE_ACTIONS.to_string(),
-        ],
+        features: old_file
+            .into_iter()
+            .chain([
+                ghostship_proto::inventory::FEATURE_INVENTORY.to_string(),
+                ghostship_proto::FEATURE_SECURITY.to_string(),
+                ghostship_proto::inventory::FEATURE_HOSTWATCH.to_string(),
+                ghostship_proto::services::FEATURE_SERVICES.to_string(),
+                ghostship_proto::services::FEATURE_WAKE.to_string(),
+                ghostship_proto::FEATURE_NAMES.to_string(),
+                ghostship_proto::passkey::FEATURE_PASSKEY.to_string(),
+                ghostship_proto::trouble::FEATURE_CONTAINERS_NOW.to_string(),
+                ghostship_proto::kinds::FEATURE_KINDS.to_string(),
+                ghostship_proto::services::FEATURE_GREETINGS.to_string(),
+                ghostship_proto::services::FEATURE_CERTS.to_string(),
+                ghostship_proto::services::FEATURE_IDENTIFY.to_string(),
+                ghostship_proto::apps::FEATURE_APPS.to_string(),
+                ghostship_proto::lldp::FEATURE_LLDP.to_string(),
+                ghostship_proto::vms::FEATURE_VMS.to_string(),
+                ghostship_proto::scan::FEATURE_SCAN.to_string(),
+                ghostship_proto::snmp::FEATURE_SNMP.to_string(),
+                ghostship_proto::snmp::FEATURE_SNMP_COUNTERS.to_string(),
+                ghostship_proto::units::FEATURE_UNITS.to_string(),
+                ghostship_proto::inspect::FEATURE_INSPECT.to_string(),
+                ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT.to_string(),
+                ghostship_proto::processes::FEATURE_PROCESSES.to_string(),
+                ghostship_proto::reveal::FEATURE_REVEAL.to_string(),
+                ghostship_proto::podman::FEATURE_POD_CREATE.to_string(),
+                ghostship_proto::create::FEATURE_CREATE.to_string(),
+                ghostship_proto::terminal::FEATURE_CONSOLE.to_string(),
+                ghostship_proto::engine_info::FEATURE_ENGINE_INFO.to_string(),
+                ghostship_proto::storage_create::FEATURE_STORAGE_CREATE.to_string(),
+                ghostship_proto::events::FEATURE_EVENTS.to_string(),
+                ghostship_proto::images::FEATURE_IMAGES.to_string(),
+                ghostship_proto::app_files::FEATURE_APP_FILES.to_string(),
+                ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES.to_string(),
+                ghostship_proto::inspect::FEATURE_CONTAINER_STATS.to_string(),
+                ghostship_proto::host_live::FEATURE_HOST_LIVE.to_string(),
+                ghostship_proto::system::FEATURE_SYSTEM_LOGS.to_string(),
+                ghostship_proto::host_sheets::FEATURE_DISKS.to_string(),
+                ghostship_proto::host_sheets::FEATURE_NETWORK.to_string(),
+                ghostship_proto::host_sheets::FEATURE_ACCOUNTS.to_string(),
+                ghostship_proto::host_changes::FEATURE_CHANGES.to_string(),
+                ghostship_proto::storage::FEATURE_STORAGE.to_string(),
+                ghostship_proto::storage::FEATURE_PRUNE.to_string(),
+                ghostship_proto::logs::FEATURE_LOG_SEARCH.to_string(),
+                ghostship_proto::logs::FEATURE_LOG_REGEX.to_string(),
+                ghostship_proto::logs::FEATURE_LOG_COUNTS.to_string(),
+                ghostship_proto::logs::FEATURE_LOG_FILTERS.to_string(),
+                ghostship_proto::storage::FEATURE_CONTAINER_SIZES.to_string(),
+                ghostship_proto::podman::FEATURE_PODS.to_string(),
+                ghostship_proto::alerts::FEATURE_ALERT_RULES.to_string(),
+                ghostship_proto::updates::FEATURE_UPDATE_CHECK.to_string(),
+                ghostship_proto::registries::FEATURE_REGISTRIES.to_string(),
+                ghostship_proto::stacks::FEATURE_STACKS.to_string(),
+                ghostship_proto::stacks::FEATURE_STACK_FILES.to_string(),
+                ghostship_proto::stacks::FEATURE_COMPOSE_DEPLOY.to_string(),
+                ghostship_proto::FEATURE_MORE_ACTIONS.to_string(),
+            ])
+            .collect(),
         seat,
     };
     let mut cpu = crate::stats::Before::default();
@@ -473,10 +489,16 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         }};
     }
     send!(hello);
-    send!(FromGhostship::Allowed {
-        allowed: current.allowed.clone(),
+    let mut known_keys = crate::approve::keys(&settings.data);
+    let mut code_ready = paired.qr_shown;
+    // What the start file gives Ghostship doesn't change while it runs.
+    let by_code = crate::by_code::ready(settings).await;
+    send!(allowed_now(
+        settings,
+        &current.allowed,
         unlocked_until,
-    });
+        &by_code
+    ));
     let mut clock = ghostship_proto::SessionClock::default();
     let own_id = crate::containers::own_id();
     // C6: the log and event alert rules this connection applies (stopped with it).
@@ -554,9 +576,37 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
             }
         };
     }
+    // What a new allow list changes, whichever way it was approved.
+    macro_rules! apply_allowed {
+        () => {{
+            if docker.is_none() && wants_docker(&current) {
+                docker = crate::containers::connect(&settings.socket).ok();
+            }
+            eprintln!(
+                "Bottleship changed what this machine allows: {}",
+                current.allowed.join(", ")
+            );
+            // Open consoles were opened under the old list.
+            crate::consoles::close_all();
+            // The alert rules start again under the new allow list.
+            drop(alert_rules.take());
+            if let (Some(rules), Some(docker)) = (&alert_rules_sent, docker.clone()) {
+                alert_rules = ghostship_engine::logwatch::start(
+                    docker,
+                    rules,
+                    &current.allowed,
+                    own_id.clone(),
+                    finished_tx.clone(),
+                );
+            }
+        }};
+    }
 
     loop {
         tokio::select! {
+            () = crate::host_trial::MOVED.notified() => {
+                return lost("this machine's network settings changed".to_string());
+            }
             _ = stats_timer.tick() => {
                 if on_host.is_none() && current.allows("suricata") {
                     on_host = Some(crate::hostwatch::sees_host_network(docker.as_ref()).await);
@@ -599,7 +649,28 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 }
                 {
                     let listed = match &docker {
-                        Some(docker) => crate::containers::list(docker).await,
+                        Some(docker) => match crate::containers::list_seen(docker).await {
+                            Ok(listed) => {
+                                // A quadlet's container goes when its unit stops: the
+                                // name it was made from is remembered, so it stays on
+                                // its image meanwhile (ghostship_engine::images).
+                                if ghostship_engine::images::remember_seen(&settings.data, &listed.quadlets)
+                                    && let Some(address) = settings.systemd.clone()
+                                {
+                                    let data = settings.data.clone();
+                                    tokio::spawn(async move {
+                                        if let Ok(bus) = crate::systemd::connect(&address).await {
+                                            ghostship_engine::images::forget_gone(&data, &bus).await;
+                                        }
+                                    });
+                                }
+                                // The same for a protected container's volumes: they
+                                // stay its own while it is stopped or made again.
+                                ghostship_engine::create::note_protected(docker, &settings.data, &listed.protected, &listed.others).await;
+                                Ok(listed.containers)
+                            }
+                            Err(why) => Err(why),
+                        },
                         None => Err(cannot_reach.unwrap_or_default()),
                     };
                     match listed {
@@ -631,9 +702,18 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 last_containers = Some((at, containers));
                             }
                             last_problem = None;
+                            crate::own_file::solved();
                         }
                         Err(why) => {
                             eprintln!("{}", ghostship_engine::trouble::for_log(&why));
+                            // Which Ghostship says it, and whether its file
+                            // changed since (#623).
+                            let found = crate::own_file::found();
+                            let why = ghostship_proto::trouble::with_running(
+                                &why,
+                                &settings.socket,
+                                crate::own_file::running(settings, found).await,
+                            );
                             // Say so, sending the last good list so an older
                             // Bottleship doesn't take it for an empty machine.
                             let at = now();
@@ -688,13 +768,16 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     Some(now_paired) => {
                         // `ghostship unlock` or `allow reset` on the host.
                         let allowed = now_paired.allowed(settings);
-                        if allowed != current.allowed || now_paired.unlocked_until != unlocked_until {
+                        let now_keys = crate::approve::keys(&settings.data);
+                        if allowed != current.allowed || now_paired.unlocked_until != unlocked_until || now_keys != known_keys || now_paired.qr_shown != code_ready {
+                            code_ready = now_paired.qr_shown;
+                            known_keys = now_keys;
                             current.allowed = allowed;
                             if docker.is_none() && wants_docker(&current) {
                                 docker = crate::containers::connect(&settings.socket).ok();
                             }
                             unlocked_until = now_paired.unlocked_until;
-                            send!(FromGhostship::Allowed { allowed: current.allowed.clone(), unlocked_until });
+                            send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
                         }
                     }
                 }
@@ -712,6 +795,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 }
             }
             Some(message) = finished.recv() => {
+                // Counters read while `snmp` was taken away are not sent.
+                if matches!(message, FromGhostship::SnmpCounters(_)) && !current.allows("snmp") {
+                    continue;
+                }
                 send!(message);
             }
             message = socket.next() => {
@@ -753,14 +840,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             asked.id,
                             now(),
                             greetings_wanted,
-                            identify_wanted && settings.allows("identify"),
+                            identify_wanted && current.allows("identify"),
                             certs_wanted,
                         )));
                     }
                     ToGhostship::LldpAsk(asked) => {
                         // At most once a minute, and only with the host's word.
                         if last_lldp.is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-                            || !crate::lldp::allowed(settings)
+                            || !crate::lldp::allowed(&current)
                         {
                             continue;
                         }
@@ -781,7 +868,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     ToGhostship::VmsAsk(asked) => {
                         // S4: at most once a minute, and only with the host's word.
                         if last_vms.is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-                            || !crate::vms::allowed(settings)
+                            || !crate::vms::allowed(&current)
                         {
                             continue;
                         }
@@ -811,7 +898,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         }
                         last_scan = Some(std::time::Instant::now());
-                        let sweeps = settings.allows("sweep") && !settings.subnets.is_empty();
+                        let sweeps = current.allows("sweep") && !settings.subnets.is_empty();
                         let full = asked.full && crate::services::allowed_now(settings);
         let started = asked.start && crate::scans::ask(sweeps, full);
                         send!(FromGhostship::Scan(crate::scans::report(asked.id, now(), started, settings.sweep_every)));
@@ -820,7 +907,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // S2: at most once a minute, only with the host's word,
                         // and only the switches the host listed.
                         if last_snmp.is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-                            || !settings.allows("snmp")
+                            || !current.allows("snmp")
                             || settings.snmp.is_empty()
                         {
                             continue;
@@ -837,6 +924,28 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 problems: read.problems,
                             }));
                         }
+                    }
+                    ToGhostship::SnmpCountersAsk(asked) => {
+                        // Only with the host's word and the switches the host
+                        // listed; how often is decided in `count_all`, not by
+                        // who asks.
+                        if !current.allows("snmp") || settings.snmp.is_empty() {
+                            continue;
+                        }
+                        // Beside this loop: a slow switch must not hold up a
+                        // console, a container's logs or a restart.
+                        let (finished_tx, targets) = (finished_tx.clone(), settings.snmp.clone());
+                        tokio::spawn(async move {
+                            if let Some(switches) = crate::snmp::count_all(&targets).await
+                                && !switches.is_empty()
+                            {
+                                let _ = finished_tx.send(FromGhostship::SnmpCounters(ghostship_proto::snmp::SnmpCounters {
+                                    id: asked.id,
+                                    at: now(),
+                                    switches,
+                                })).await;
+                            }
+                        });
                     }
                     ToGhostship::Wake(asked) => {
                         let allowed = state_now!().allowed(settings);
@@ -1200,6 +1309,62 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             }
                         });
                     }
+                    ToGhostship::System(asked) => {
+                        // The host itself: decided from the saved state as it
+                        // is now, worked out beside the loop, a few at a time.
+                        let allowed = state_now!().allowed(settings);
+                        let word = asked.ask.word();
+                        if !allowed.iter().any(|given| given == word) {
+                            answer!(asked.id, Err::<String, String>(format!("this machine doesn't allow \"{word}\"")));
+                            continue;
+                        }
+                        let Ok(place) = std::sync::Arc::clone(&reading).try_acquire_owned() else {
+                            answer!(asked.id, Err::<String, String>("this machine is busy reading: try again shortly".to_string()));
+                            continue;
+                        };
+                        let (finished_tx, settings) = (finished_tx.clone(), current.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let _ = finished_tx.send(crate::system::answer(settings, asked, now()).await).await;
+                        });
+                    }
+                    ToGhostship::SystemChange(asked) => {
+                        // Its own word and its own code, each time.
+                        let mut state = state_now!();
+                        let allowed = state.allowed(settings);
+                        let missing = asked.change.words().into_iter().find(|word| !allowed.iter().any(|given| given == word));
+                        if let Some(word) = missing {
+                            answer!(asked.id, Err::<String, String>(format!("this machine doesn't allow \"{word}\"")));
+                            continue;
+                        }
+                        let what = asked.change.log();
+                        let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
+                            answer!(asked.id, Err::<String, String>("this machine is busy with other actions: try again shortly".to_string()));
+                            continue;
+                        };
+                        if asked.change.needs_code() {
+                            let right = state.code_for_one(&asked.code, now()).map_err(str::to_string);
+                            if let Err(error) = state.save(&settings.state_file()) {
+                                return lost(format!("the state couldn't be saved: {error}"));
+                            }
+                            if let Err(why) = right {
+                                eprintln!("Bottleship asked to {}: refused ({why})", shown(&what));
+                                answer!(asked.id, Err::<String, String>(why));
+                                continue;
+                            }
+                        }
+                        let (finished_tx, settings) = (finished_tx.clone(), settings.clone());
+                        tokio::spawn(async move {
+                            let _place = place;
+                            let result = crate::host_change::act(&settings, asked.change).await;
+                            eprintln!("Bottleship asked to {}: {}", shown(&what), match &result { Ok(_) => "done".to_string(), Err(why) => format!("refused ({why})") });
+                            let (ok, message) = match result {
+                                Ok(done) => (true, done),
+                                Err(why) => (false, why),
+                            };
+                            let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok, message }).await;
+                        });
+                    }
                     ToGhostship::SecurityWanted(_) => {
                         crate::away::want_security();
                         if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
@@ -1215,9 +1380,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 send!(summary);
                             }
                         }
-                        // Only the host's own setting allows it; refused
-                        // otherwise, before anything is read.
-                        if !settings.allows("hostwatch") {
+                        // Refused if not allowed, before anything is read.
+                        if !current.allows("hostwatch") {
                             answer!(asked.id, Err::<String, String>("this machine doesn't allow \"hostwatch\"".to_string()));
                             continue;
                         }
@@ -1323,7 +1487,12 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             let _place = place;
                             let data = current_settings.data.clone();
                             let (name, started) = match &asked {
-                                ToGhostship::ContainerCreate(made) => (made.spec.name.clone(), ghostship_proto::create::refusal(&made.spec, &allowed, &current_settings.stack_bind_roots)),
+                                ToGhostship::ContainerCreate(made) => (
+                                    made.spec.name.clone(),
+                                    ghostship_proto::create::refusal(&made.spec, &allowed, &current_settings.stack_bind_roots)
+                                        // No folder it mounts is reached through a link.
+                                        .or_else(|| crate::stack_change::folder_link(made.spec.binds.iter().map(|bind| bind.source.as_str()), &allowed, &current_settings.stack_bind_roots)),
+                                ),
                                 ToGhostship::Recreate(again) => (again.container.clone(), None),
                                 _ => return,
                             };
@@ -1332,11 +1501,20 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 return;
                             }
                             let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: format!("making {name}: this can take a few minutes; the outcome goes in the activity log") }).await;
+                            // Set by a "Recreate" or Edit that left the container behind.
+                            let mut keeps_mark = false;
                             let (outcome, message) = match asked {
                                 ToGhostship::ContainerCreate(made) => {
                                     let login = crate::registries::docker_login_for(&current_settings, &made.spec.image);
+                                    let before = running_image(&docker, &made.spec.name).await;
                                     match ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref()).await {
-                                        Ok(said) => (ghostship_proto::UpdateOutcome::Updated, said),
+                                        Ok(said) => {
+                                            // An Edit makes the container again, so what was said of a newer image goes as for "Recreate".
+                                            if made.replace || made.spec.pull {
+                                                keeps_mark = after_made(&docker, &made.spec.name, Some(&made.spec.image), made.spec.pull, before).await;
+                                            }
+                                            (ghostship_proto::UpdateOutcome::Updated, said)
+                                        }
                                         Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}")),
                                     }
                                 }
@@ -1344,7 +1522,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     let target = match crate::containers::find(&docker, &again.container).await {
                                         Ok(target) => target,
                                         Err(why) => {
-                                            let _ = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome: ghostship_proto::UpdateOutcome::NotUpdated, message: why }).await;
+                                            let _ = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome: ghostship_proto::UpdateOutcome::NotUpdated, message: why, keeps_mark: false }).await;
                                             return;
                                         }
                                     };
@@ -1359,9 +1537,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         Some(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made again: {why}")),
                                         None => {
                                             let login = crate::registries::docker_login(&current_settings, &target);
+                                            let before = running_image(&docker, &target.name).await;
                                             let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref()).await;
                                             match done {
-                                                crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again")),
+                                                crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
+                                                    keeps_mark = after_made(&docker, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
+                                                    (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again"))
+                                                }
                                                 other => other.report(&name),
                                             }
                                         }
@@ -1370,7 +1552,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 _ => return,
                             };
                             eprintln!("Making {name}: {}", message.chars().take(200).collect::<String>());
-                            let told = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome, message: message.clone() }).await;
+                            let told = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome, message: message.clone(), keeps_mark }).await;
                             if !told {
                                 crate::away::note_update(&data, &name, outcome, &message, now());
                             }
@@ -1405,7 +1587,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let id = asked.id;
                         let allowed = state_now!().allowed(settings);
                         let refused = ghostship_engine::images::refusal(&allowed)
-                            .or_else(|| ghostship_proto::images::problem(&asked.act).map(str::to_string));
+                            .or_else(|| ghostship_proto::images::problem(&asked.act).map(str::to_string))
+                            .or_else(|| ghostship_engine::images::act_refusal(&asked.act, &allowed));
                         if let Some(why) = refused {
                             answer!(id, Err::<String, String>(why));
                             continue;
@@ -1418,6 +1601,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         };
                         let (finished_tx, own_id, current_settings) = (finished_tx.clone(), own_id.clone(), settings.clone());
+                        let allowed_now = allowed.clone();
                         if let ghostship_proto::images::ImageAct::Pull { image } = asked.act {
                             let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
                                 answer!(id, Err::<String, String>("this machine is busy with other actions: try again shortly".to_string()));
@@ -1428,11 +1612,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let _place = place;
                                 let login = crate::registries::docker_login_for(&current_settings, &image);
                                 let (outcome, message) = match ghostship_engine::create::pull(&docker, &image, login.as_ref()).await {
-                                    Ok(()) => (ghostship_proto::UpdateOutcome::Updated, format!("downloaded {image}")),
+                                    Ok(()) => {
+                                        forget_pulled(&docker, &image).await;
+                                        (ghostship_proto::UpdateOutcome::Updated, format!("downloaded {image}"))
+                                    }
                                     Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{image} wasn't downloaded: {why}")),
                                 };
                                 let name = ghostship_proto::images::OUTCOME_NAME;
-                                let told = crate::away::send_now(FromGhostship::Updated { container: name.to_string(), outcome, message: message.clone() }).await;
+                                let told = crate::away::send_now(FromGhostship::Updated { container: name.to_string(), outcome, message: message.clone(), keeps_mark: false }).await;
                                 if !told {
                                     crate::away::note_update(&current_settings.data, name, outcome, &message, now());
                                 }
@@ -1440,7 +1627,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         }
                         tokio::spawn(async move {
-                            let work = crate::engine_answers::images(&docker, &current_settings, &own_id, asked);
+                            let work = crate::engine_answers::images(&docker, &current_settings, &allowed_now, &own_id, asked);
                             let answer = tokio::time::timeout(Duration::from_secs(600), work)
                                 .await
                                 .unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() });
@@ -1540,9 +1727,12 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref()).await;
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
+                                if matches!(outcome, ghostship_proto::UpdateOutcome::Updated | ghostship_proto::UpdateOutcome::UpToDate) {
+                                    crate::update_check::updated(&target.name, target.images.first().map(String::as_str), now());
+                                }
                                 // Through whichever session is open now; with none, kept
                                 // for when Bottleship is back.
-                                let told = crate::away::send_now(FromGhostship::Updated { container: target.name.clone(), outcome, message: message.clone() }).await;
+                                let told = crate::away::send_now(FromGhostship::Updated { container: target.name.clone(), outcome, message: message.clone(), keeps_mark: false }).await;
                                 if !told {
                                     crate::away::note_update(&data, &target.name, outcome, &message, now());
                                 }
@@ -1652,30 +1842,41 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 "still unlocked".to_string()
                             })
                         );
-                        send!(FromGhostship::Allowed { allowed: current.allowed.clone(), unlocked_until });
+                        send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
                     }
                     ToGhostship::SetAllowed(asked) => {
                         let mut state = state_now!();
-                        let result = state.set_allowed(&asked.allowed, now());
+                        let result = state.set_allowed(&asked.allowed, settings, &by_code, now());
                         if result.is_ok() {
                             if let Err(error) = state.save(&settings.state_file()) {
                                 return lost(format!("the state couldn't be saved: {error}"));
                             }
                             current.allowed = state.allowed(settings);
-                            if docker.is_none() && wants_docker(&current) {
-                                docker = crate::containers::connect(&settings.socket).ok();
-                            }
-                            eprintln!("Bottleship changed what this machine allows: {}", current.allowed.join(", "));
-                            // Open consoles were opened under the old list.
-                            crate::consoles::close_all();
-                            // The alert rules start again under the new allow list.
-                            drop(alert_rules.take());
-                            if let (Some(rules), Some(docker)) = (&alert_rules_sent, docker.clone()) {
-                                alert_rules = ghostship_engine::logwatch::start(docker, rules, &current.allowed, own_id.clone(), finished_tx.clone());
-                            }
+                            apply_allowed!();
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
-                        send!(FromGhostship::Allowed { allowed: current.allowed.clone(), unlocked_until });
+                        send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
+                    }
+                    ToGhostship::ApproveAllowed(asked) => {
+                        let mut state = state_now!();
+                        let machine = state.machine.clone();
+                        // Before the approval, which counts only once.
+                        let result = state
+                            .passkey_may(&asked.allowed, settings)
+                            .and_then(|()| {
+                                crate::approve::approve(&settings.data, &machine, &asked.allowed, &asked.approval)
+                                    .map_err(str::to_string)
+                            })
+                            .and_then(|()| state.set_approved(&asked.allowed, settings));
+                        if result.is_ok() {
+                            if let Err(error) = state.save(&settings.state_file()) {
+                                return lost(format!("the state couldn't be saved: {error}"));
+                            }
+                            current.allowed = state.allowed(settings);
+                            apply_allowed!();
+                        }
+                        answer!(asked.id, result.map(|()| "saved".to_string()));
+                        send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
                     }
                     ToGhostship::Forget(_) => {
                         if let Err(error) = Paired::forget(&settings.state_file()) {
@@ -1693,6 +1894,23 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     }
 }
 
+/// What is allowed now, and what a passkey needs to approve a change.
+fn allowed_now(
+    settings: &Settings,
+    allowed: &[String],
+    unlocked_until: Option<i64>,
+    by_code: &[String],
+) -> FromGhostship {
+    FromGhostship::Allowed {
+        allowed: allowed.to_vec(),
+        unlocked_until,
+        passkeys: crate::approve::keys(&settings.data),
+        passkey_once: crate::approve::once(&settings.data),
+        code_ready: Paired::load(&settings.state_file()).map(|state| state.qr_shown),
+        by_code: Some(by_code.to_vec()),
+    }
+}
+
 /// One set of readings. The graphics cards are asked for apart (they can be
 /// slow, or stuck), and the link never waits long for them.
 async fn read_stats(
@@ -1702,6 +1920,8 @@ async fn read_stats(
     on_host: bool,
 ) -> ghostship_proto::Stats {
     let mut stats = crate::stats::read(current, cpu, now());
+    // Part of "stats", which is what fills the interfaces.
+    crate::wifi::add(&mut stats.network).await;
     if current.allows("gpus") {
         stats.gpus = crate::gpus::read_without_waiting(current.sys_dir.clone()).await;
     }
@@ -1732,6 +1952,48 @@ async fn read_stats(
     // The message around it needs a little room too.
     crate::drives::fit(&mut stats, ghostship_proto::MAX_MESSAGE - 1024);
     stats
+}
+
+/// After a container was made again: whether what was said of a newer image
+/// stands. Where it doesn't, Ghostship's own news is put right too.
+async fn after_made(
+    docker: &bollard::Docker,
+    name: &str,
+    image: Option<&str>,
+    pull: bool,
+    before: Option<String>,
+) -> bool {
+    // Without a download it moves at most to what the tag holds, which may
+    // not be the newest.
+    let changed = running_image(docker, name).await != before;
+    let waits = image.is_some_and(crate::registry::waits);
+    let (keeps_mark, old_answer) = crate::update_check::after_recreate(pull, changed, waits);
+    if !keeps_mark {
+        // Only a download says the tag now holds the newest.
+        let fetched = image.filter(|_| pull);
+        if let Some(fetched) = fetched {
+            forget_pulled(docker, fetched).await;
+        }
+        crate::update_check::updated(name, fetched, now());
+    } else if old_answer && let Some(image) = image {
+        crate::registry::forget(image);
+    }
+    keeps_mark
+}
+
+/// The registry's answer for a tag just downloaded is old, under every name
+/// the engine gives the image.
+async fn forget_pulled(docker: &bollard::Docker, image: &str) {
+    crate::registry::forget(image);
+    let held = docker.inspect_image(image).await.ok();
+    for tag in held.and_then(|held| held.repo_tags).unwrap_or_default() {
+        crate::registry::forget(&tag);
+    }
+}
+
+/// The id of the image a container runs.
+async fn running_image(docker: &bollard::Docker, name: &str) -> Option<String> {
+    docker.inspect_container(name, None).await.ok()?.image
 }
 
 #[cfg(test)]
@@ -1777,6 +2039,8 @@ mod tests {
             proc_dir: std::path::PathBuf::new(),
             sys_dir: std::path::PathBuf::new(),
             disks_dir: std::path::PathBuf::new(),
+            journal: std::path::PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: None,
             subnets: Vec::new(),

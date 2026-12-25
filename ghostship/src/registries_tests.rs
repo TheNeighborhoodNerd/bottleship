@@ -239,6 +239,8 @@ fn pull_uses_the_registry_login_on_the_machine() {
         proc_dir: std::path::PathBuf::new(),
         sys_dir: std::path::PathBuf::new(),
         disks_dir: std::path::PathBuf::new(),
+        journal: std::path::PathBuf::new(),
+        system_bus: String::new(),
         socket: String::new(),
         systemd: None,
         subnets: Vec::new(),

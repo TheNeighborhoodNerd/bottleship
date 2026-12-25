@@ -1,7 +1,8 @@
 //! Email addresses on accounts (roadmap step 16), and the one-time links
 //! sent to them.
 //!
-//! An address is **optional** everywhere (2026-11-15). A person sets their own on the account page
+//! An address is **optional** everywhere (2026-11-15: nobody
+//! ever has to give an email address). A person sets their own on the account page
 //! (with their password, E5); an admin can set one on the Users page, but
 //! not for an account ranked above theirs. Either way the address must be
 //! **confirmed** by a link sent to it before any password-reset link goes

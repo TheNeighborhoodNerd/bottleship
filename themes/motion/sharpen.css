@@ -1,4 +1,5 @@
-/* Sharpen (#547), Default's own motion since 0.0.5 (2026-12-17): the same as Pro's. Going from
+/* Sharpen (#547), Default's own motion since 0.0.5 (asked for on 2026-12-17,
+   after Pro's transitions): the same as Pro's. Going from
    page to page the top bar, menu and tab strip stay still and the page itself
    comes in out of a soft blur; a page's title sharpens and its items rise in
    one after another. Page-to-page needs a browser with cross-document view

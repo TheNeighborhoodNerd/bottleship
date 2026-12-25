@@ -263,6 +263,7 @@ pub(super) fn accounts_built_in_only(accounts: &Accounts) -> bool {
             .is_some_and(|body| body.contains("{id}") || body.contains("{domain"))
         || accounts.login.is_some()
         || accounts.sign_in.is_some()
+        || accounts.elsewhere.is_some()
 }
 
 /// A path on the connection's address: starts with `/`, plain characters
@@ -288,9 +289,17 @@ pub(super) fn path_ok_with(path: &str, braces: bool) -> bool {
                         | b':'
                         | b'+'
                         | b'@'
+                        | b'['
+                        | b']'
                 )
                 || (braces && matches!(byte, b'{' | b'}'))
         })
+        // Square brackets name a filter (`?filter[start_at]=`, #588), so
+        // only in the query.
+        && !path
+            .split('?')
+            .next()
+            .is_some_and(|before| before.contains(['[', ']']))
 }
 
 pub(super) fn path_ok(path: &str) -> bool {
@@ -564,9 +573,26 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             username_field,
             password_field,
             token_field,
+            text_token,
             sign_out,
         } => {
             let field_ok = |field: &str| key_ok(&field.to_ascii_lowercase().replace('_', "-"));
+            // A token read from a text answer goes in a plain header, with
+            // `{token}` once, and takes neither a one-field key nor a
+            // sign-out (there are no cookies to end).
+            if text_token.as_ref().is_some_and(|text| {
+                !field_ok(&text.line)
+                    || !header_ok(&text.header)
+                    || header_reserved(&text.header)
+                    || text
+                        .value
+                        .as_deref()
+                        .is_some_and(|value| !login_value_ok(value))
+                    || token_field.is_some()
+                    || sign_out.is_some()
+            }) {
+                return refuse("its sign-in");
+            }
             if token_field.as_deref().is_some_and(|field| !field_ok(field)) {
                 return refuse("its sign-in");
             }
@@ -586,7 +612,12 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
                 return refuse("its sign-in");
             }
         }
-        SignIn::None | SignIn::Bearer | SignIn::Basic | SignIn::Place | SignIn::Path => {}
+        SignIn::None
+        | SignIn::Bearer
+        | SignIn::Basic
+        | SignIn::Place
+        | SignIn::Path
+        | SignIn::Omada => {}
         SignIn::PostField { name } => {
             // A plain field name, and no read that posts its own body or
             // resends with a session header (the key would go out twice).
@@ -624,6 +655,10 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
         SignIn::Header { name, .. }
         | SignIn::Login {
             header: Some(name), ..
+        }
+        | SignIn::Form {
+            text_token: Some(TextToken { header: name, .. }),
+            ..
         } => Some(name.as_str()),
         _ => None,
     };
@@ -680,6 +715,8 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
                 return refuse("a read's path (it needs {key} once)");
             }
             read.path.replace("{key}", "x")
+        } else if matches!(found.sign_in, SignIn::Omada) {
+            read.path.replace("{omada}", "x").replace("{site}", "x")
         } else {
             read.path.clone()
         };
@@ -698,10 +735,30 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
         }) {
             return refuse("a read's second address");
         }
-        if read.post.as_deref().is_some_and(|post| {
-            post.len() > MAX_POST_BYTES
-                || !serde_json::from_str::<Value>(post).is_ok_and(|value| value.is_object())
-        }) {
+        // One JSON object; with `each`, a list of them too (OpenWrt takes
+        // several calls in one request).
+        let posts_ok = |post: &str, list_too: bool| {
+            post.len() <= MAX_POST_BYTES
+                && serde_json::from_str::<Value>(post).is_ok_and(|value| match value {
+                    Value::Object(_) => true,
+                    Value::Array(calls) => {
+                        list_too && !calls.is_empty() && calls.iter().all(Value::is_object)
+                    }
+                    _ => false,
+                })
+        };
+        if read
+            .post
+            .as_deref()
+            .is_some_and(|post| !posts_ok(post, read.each.is_some()))
+            || [
+                read.join.as_ref().and_then(|join| join.post.as_deref()),
+                read.each.as_ref().and_then(|each| each.post.as_deref()),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|post| !posts_ok(post, false))
+        {
             return refuse("what a read posts");
         }
         if read.session_header.as_deref().is_some_and(|name| {
@@ -727,7 +784,21 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
         {
             return refuse("a read's rows");
         }
-        if (read.lines.is_empty() && read.devices.is_none() && read.expect.is_empty())
+        if [&read.heading, &read.or_say]
+            .into_iter()
+            .flatten()
+            .any(|key| !found.words.contains_key(key))
+            || read
+                .graph_under_first
+                .as_deref()
+                .is_some_and(|field| !template::path_ok(field) || !read.lines.is_empty())
+        {
+            return refuse("a read's heading or graph");
+        }
+        if (read.lines.is_empty()
+            && read.devices.is_none()
+            && read.expect.is_empty()
+            && read.graph_under_first.is_none())
             || read.lines.len() > MAX_LINES_PER_READ
             || read.expect.len() > MAX_PER_LIST
         {
@@ -754,11 +825,57 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
         {
             return refuse("a read's devices");
         }
+        if let Some(join) = &read.join
+            && (read.rows.is_none()
+                || read.each.is_some()
+                || (join.path.is_none() && join.post.is_none())
+                || join.under.contains('.')
+                || (join.keyed.is_some() && join.by.is_none())
+                || join
+                    .keyed
+                    .as_deref()
+                    .is_some_and(|field| field.contains('.'))
+                || (join.rows.is_empty() && join.by.is_none())
+                || ![&join.rows, &join.on, &join.under]
+                    .into_iter()
+                    .filter(|path| !path.is_empty() || join.by.is_none())
+                    .chain(&join.by)
+                    .chain(&join.keyed)
+                    .all(|path| template::path_ok(path)))
+        {
+            return refuse("a read's join");
+        }
+        let names_each =
+            |text: &str| text.contains("{each}") && text.matches("{each}").count() <= MAX_PER_LIST;
+        let asks_each = names_each(&read.path) || read.post.as_deref().is_some_and(names_each);
+        if match &read.each {
+            Some(each) => {
+                !asks_each
+                    || read.rows.is_none()
+                    || read.summary
+                    || (each.path.is_none() && each.post.is_none())
+                    || !template::path_ok(&each.rows)
+                    || each.carry.len() > MAX_PER_LIST
+                    || each.carry.iter().any(|(name, path)| {
+                        name.contains('.') || !template::path_ok(name) || !template::path_ok(path)
+                    })
+            }
+            None => {
+                read.path.contains("{each}")
+                    || read
+                        .post
+                        .as_deref()
+                        .is_some_and(|post| post.contains("{each}"))
+            }
+        } {
+            return refuse("a read's each");
+        }
         // Skipping a read must never change what a tile says.
         if read.optional
             && (read.devices.is_none()
                 || !read.lines.is_empty()
-                || !read.expect.is_empty()
+                // With `each`, `expect` only leaves one answer out.
+                || (!read.expect.is_empty() && read.each.is_none())
                 || !read.sums.is_empty())
         {
             return refuse("an optional read that isn't only a device list");
@@ -867,12 +984,19 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
                 template::check(link).map_err(|bad| Refused(bad.0))?;
             }
             // A picture (widget faces, part 4): a path on the app, asked in
-            // one request with the key as a header, a query or a bearer.
+            // one request with the key as a header or a bearer, or with the
+            // cookie a sign-in gave.
             if let Some(picture) = &line.picture {
                 if !picture_template_ok(picture)
                     || !matches!(
                         found.sign_in,
-                        SignIn::None | SignIn::Header { .. } | SignIn::Bearer
+                        SignIn::None
+                            | SignIn::Header { .. }
+                            | SignIn::Bearer
+                            | SignIn::Login {
+                                into: super::TokenInto::Cookie,
+                                ..
+                            }
                     )
                 {
                     return refuse("a line's picture");

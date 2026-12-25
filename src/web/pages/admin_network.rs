@@ -1,4 +1,4 @@
-//! Settings → Network (step 44), and the page of one device on the home
+//! Settings → Network settings (step 44), and the page of one device on the home
 //! network, from the routers and controllers Bottleship is connected to. Admins only: names
 //! and addresses are household members' data. An admin names a device, puts
 //! it in a place, marks it known, or forgets it.
@@ -20,7 +20,7 @@ use crate::web::ui::{
     Checkbox, InputKind, NoticeKind, Problem, TextField, Ui, checkboxes, danger_button,
     hidden_field, notice, page, problem_list, secondary_button, submit_button, text_field,
 };
-use crate::web::{Context, Posted, now};
+use crate::web::{Context, Posted, PostedList, now};
 
 pub(crate) fn kind_text(kind: Kind) -> Text {
     match kind {
@@ -132,6 +132,57 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     page(&ui, Text::NetworkTitle, false, main)
 }
 
+/// What a device hangs from and what hangs from it, as the map draws it:
+/// each as its link and the name it is shown by.
+#[derive(Default)]
+struct Connections {
+    through: Option<(String, String)>,
+    to_it: Vec<(String, String)>,
+}
+
+fn connections(devices: &[network::Listed], mac: &str) -> Connections {
+    let tree = super::network_map::tree(devices);
+    let link = |device: &network::Listed| {
+        (
+            super::network_map::device_link(device),
+            super::network_map::shown_name(device).to_string(),
+        )
+    };
+    let mut found = Connections::default();
+    for below in [&tree.under, &tree.on] {
+        for (&above, under) in below {
+            if above == mac {
+                found.to_it.extend(under.iter().map(|device| link(device)));
+            } else if under.iter().any(|device| device.mac == mac) {
+                found.through = devices.iter().find(|d| d.mac == above).map(link);
+            }
+        }
+    }
+    found.to_it.sort_by_key(|(_, name)| name.to_lowercase());
+    found
+}
+
+/// The device page's "Connections" (#594). In the map's side panel the links
+/// open in the panel, with a Back button (`network-panel.js`).
+fn connections_section(ui: &Ui, links: &Connections) -> Markup {
+    html! {
+        section.net-conn {
+            h2 { (ui.t(Text::NetworkConnections)) }
+            @if let Some((href, name)) = &links.through {
+                p { (ui.t(Text::NetworkConnectedThrough)) (' ') a href=(href) { bdi { (name) } } }
+            }
+            @if !links.to_it.is_empty() {
+                p {
+                    (ui.t_with(Text::NetworkConnectedToIt, &links.to_it.len().to_string()))
+                    @for (href, name) in &links.to_it { (' ') a href=(href) { bdi { (name) } } }
+                }
+            } @else if links.through.is_none() {
+                p { (ui.t(Text::NetworkConnectedNothing)) }
+            }
+        }
+    }
+}
+
 /// `GET /admin/network/device?mac=…`.
 pub async fn device(_who: AdminSession, context: Context) -> Response {
     let mac = context.query.get("mac").unwrap_or("").to_string();
@@ -142,32 +193,54 @@ async fn render_device(
     context: &Context,
     mac: &str,
     problems: &[Problem],
-    typed: Option<(&str, &str)>,
+    typed: Option<(&str, &str, &str)>,
 ) -> Response {
     let Some(mac) = crate::integrations::devices::mac(mac) else {
         return redirect(ADMIN_NETWORK);
     };
     let only = mac.clone();
+    let only_mac = mac.clone();
     let found = context
         .state
         .db
         .read(move |db| {
             Ok((
-                network::list(db, Some(&only))?,
-                network::ports::of(db, &only, now())?,
+                // Everyone, for what this one is connected to (#594).
+                network::list(db, None)?,
+                network::ports::answers(db, &only, now())?,
                 network::ports::wakers(db, &only)?,
                 network::ports::checkers(db)?,
                 network::ports::ssh_line(db, &only, now())?,
-                network::ports::identified(db, &only, now())?,
                 network::ports::certs(db, &only, now())?,
                 network::switches::of_device(db, &only, now())?,
+                (
+                    network::own::notes(db, &only)?,
+                    network::watched::is(db, &only)?,
+                    network::watched::known(db, &only)?,
+                ),
+                network::tags::list(db)?,
+                network::tags::memberships(db)?
+                    .remove(&only)
+                    .unwrap_or_default(),
             ))
         })
         .await;
-    let (device, ports, wakers, ssh_line, recognised, certs, plugged) = match found {
+    let (
+        device,
+        ports,
+        wakers,
+        ssh_line,
+        certs,
+        plugged,
+        (kept_notes, watched, offline_known),
+        tags,
+        ticked,
+        links,
+    ) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-        Ok((found, ports, wakers, checkers, ssh_line, recognised, certs, plugged)) => {
-            match found.into_iter().next() {
+        Ok((found, ports, wakers, checkers, ssh_line, certs, plugged, notes, tags, ticked)) => {
+            let links = connections(&found, &only_mac);
+            match found.into_iter().find(|device| device.mac == only_mac) {
                 Some(device) => {
                     // The machines' latest service checks, for next time (each
                     // answers from what it has, at most once a minute). This is
@@ -182,7 +255,9 @@ async fn render_device(
                             }
                         }
                     }
-                    (device, ports, wakers, ssh_line, recognised, certs, plugged)
+                    (
+                        device, ports, wakers, ssh_line, certs, plugged, notes, tags, ticked, links,
+                    )
                 }
                 // Gone (or never known): any answer is shown on the list instead.
                 None => {
@@ -205,9 +280,10 @@ async fn render_device(
         .get("answer")
         .and_then(crate::machines::take_answer);
     let ui = Ui::current();
-    let (name, place) = typed.unwrap_or((
+    let (name, place, notes) = typed.unwrap_or((
         device.name.as_deref().unwrap_or(""),
         device.place.as_deref().unwrap_or(""),
+        kept_notes.as_deref().unwrap_or(""),
     ));
     let problem_for = |field: &str| {
         problems
@@ -228,6 +304,7 @@ async fn render_device(
                 None => { (ui.t(Text::NetworkUnnamed)) }
             }
         }
+        (connections_section(&ui, &links))
         dl {
             dt { (ui.t(Text::NetworkHardwareAddress)) }
             dd { code { (device.mac) } }
@@ -297,14 +374,14 @@ async fn render_device(
                 dt { (ui.t(Text::NetworkAnswersOn)) }
                 dd {
                     @for port in &ports {
-                        (network::ports::port_name(*port).unwrap_or_default()) (' ') code { (port) }
-                        @if recognised.contains(port) {
+                        (port.name) (' ') code { (port.port) }
+                        @if port.recognised {
                             (' ') span.port-recognised title=(ui.t(Text::NetworkRecognisedHint)) { (ui.t(Text::NetworkRecognised)) }
                         }
                         @if let Some(ip) = suggest {
-                            (' ') a href=(uptime_link(ip, *port, device.shown_name())) { (ui.t(Text::NetworkSuggestUptime)) }
-                            @if let Some(kind) = network::ports::app_kind(*port) {
-                                (' ') a href=(app_link(kind, ip, *port, device.shown_name())) { (ui.t(Text::NetworkSuggestApp)) }
+                            (' ') a href=(uptime_link(ip, port.port, device.shown_name())) { (ui.t(Text::NetworkSuggestUptime)) }
+                            @if let Some(kind) = port.kind {
+                                (' ') a href=(app_link(kind, ip, port.port, device.shown_name())) { (ui.t(Text::NetworkSuggestApp)) }
                             }
                         }
                         br;
@@ -379,11 +456,57 @@ async fn render_device(
                 autocomplete: "off",
                 input: InputKind::Text,
             }))
+            div.field.field-has-problem[problem_for("notes").is_some()] {
+                label.label for="notes" { (ui.t(Text::NetworkNotesLabel)) }
+                p.hint id="notes-hint" { (ui.t(Text::NetworkNotesHint)) }
+                @if let Some(problem) = problem_for("notes") {
+                    (crate::web::ui::field_problem(&ui, Some("notes-problem"), problem))
+                }
+                textarea.text-input #notes name="notes" rows="4" aria-describedby="notes-hint"
+                    aria-invalid=[problem_for("notes").map(|_| "true")] { (notes) }
+            }
+            @if !tags.is_empty() {
+                fieldset.field {
+                    legend.label { (ui.t(Text::MonitorTagsWord)) }
+                    div.choices {
+                        @for tag in &tags {
+                            @let id = ["device-tag-", &tag.id.to_string()].concat();
+                            div.choice {
+                                input type="checkbox" id=(id) name="tag" value=(tag.id) checked[ticked.contains(&tag.id)];
+                                label for=(id) { span class=(crate::web::pages::monitor::tag_class(tag)) { (tag.name) } }
+                            }
+                        }
+                    }
+                }
+            }
+            div.field.field-has-problem[problem_for("new_tag").is_some()] {
+                label.label for="new-tag" { (ui.t(Text::MonitorNewTag)) }
+                @if let Some(problem) = problem_for("new_tag") {
+                    (crate::web::ui::field_problem(&ui, Some("new-tag-problem"), problem))
+                }
+                input.text-input #new-tag type="text" name="new_tag" maxlength=(crate::uptime::groups::MOST_NAME_CHARS) autocomplete="off";
+            }
+            div.field {
+                label.label for="new-tag-colour" { (ui.t(Text::MonitorTagColour)) }
+                select.text-input #new-tag-colour name="new_tag_colour" {
+                    @for colour in crate::uptime::groups::COLOURS { option value=(colour) { (colour) } }
+                }
+            }
             (checkboxes(&ui, "known", Text::NetworkKnownLegend, &[Checkbox {
                 value: "1".to_string(),
                 label: ui.t(Text::NetworkKnownLabel).into_owned(),
                 checked: device.known,
             }], Text::NoGroupsToChoose))
+            (checkboxes(&ui, "watched", Text::NetworkWatchedLegend, &[Checkbox {
+                value: "1".to_string(),
+                label: ui.t(Text::NetworkWatchedLabel).into_owned(),
+                checked: watched,
+            }], Text::NoGroupsToChoose))
+            @match offline_known {
+                network::watched::Known::Soon => {}
+                network::watched::Known::Late => { p.hint { (ui.t(Text::NetworkWatchedLate)) } }
+                network::watched::Known::Never => { p.hint { (ui.t(Text::NetworkWatchedNever)) } }
+            }
             (submit_button(&ui, Text::NetworkSaveButton))
         }
         @if !wakers.is_empty() {
@@ -416,7 +539,7 @@ async fn render_device(
     page(&ui, Text::NetworkTitle, !problems.is_empty(), main)
 }
 
-fn log(
+pub(super) fn log(
     db: &rusqlite::Connection,
     admin: &AdminSession,
     at: i64,
@@ -439,14 +562,23 @@ fn log(
 }
 
 /// `POST /admin/network/device`: the admin's name, place and "known".
-pub async fn save(who: AdminSession, posted: Posted) -> Response {
-    let Posted { context, answers } = posted;
+pub async fn save(who: AdminSession, posted: PostedList) -> Response {
+    let PostedList { context, answers } = posted;
     let Some(mac) = crate::integrations::devices::mac(answer(&answers, "mac")) else {
         return redirect(ADMIN_NETWORK);
     };
+    let ticked: Vec<i64> = answers
+        .all("tag")
+        .take(usize::try_from(crate::uptime::groups::MOST).unwrap_or(0))
+        .filter_map(|id| id.parse().ok())
+        .collect();
+    let new_tag = answer(&answers, "new_tag").to_string();
+    let colour = answer(&answers, "new_tag_colour").to_string();
     let name = answer(&answers, "name").to_string();
     let place = answer(&answers, "place").to_string();
     let known = answers.all("known").any(|value| value == "1");
+    let watched = answers.all("watched").any(|value| value == "1");
+    let notes = answer(&answers, "notes").to_string();
     let mut problems = Vec::new();
     if name.trim().chars().count() > network::MAX_NAME_CHARS {
         problems.push(Problem {
@@ -460,11 +592,20 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
             text: Text::NetworkPlaceTooLong,
         });
     }
+    if network::own::clean_notes(&notes)
+        .is_some_and(|notes| notes.chars().count() > network::own::MAX_NOTES_CHARS)
+    {
+        problems.push(Problem {
+            field: "notes",
+            text: Text::NetworkNotesTooLong,
+        });
+    }
     if !problems.is_empty() {
-        return render_device(&context, &mac, &problems, Some((&name, &place))).await;
+        return render_device(&context, &mac, &problems, Some((&name, &place, &notes))).await;
     }
     let (from, at) = (context.from, now());
     let target = mac.clone();
+    let kept = (mac, name.clone(), place.clone(), notes.clone());
     let saved = context
         .state
         .db
@@ -472,16 +613,35 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
             let db = db.transaction()?;
             let saved = network::save(&db, &target, name.trim(), place.trim(), known)?;
             if saved {
+                network::own::set_notes(&db, &target, &notes)?;
+                network::watched::set(&db, &target, watched, at)?;
+                // Refused: nothing of this form is saved.
+                if network::tags::set(&db, &target, &ticked, &new_tag, &colour)?.is_err() {
+                    return Ok(None);
+                }
                 log(&db, &who, at, from, &network::saved_log(&target))?;
             }
             db.commit()?;
-            Ok(saved)
+            Ok(Some(saved))
         })
         .await;
     match saved {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(true) => redirect(&[ADMIN_NETWORK_MAP, "?notice=saved"].concat()),
-        Ok(false) => redirect(ADMIN_NETWORK),
+        Ok(Some(true)) => redirect(&[ADMIN_NETWORK_MAP, "?notice=saved"].concat()),
+        Ok(Some(false)) => redirect(ADMIN_NETWORK),
+        Ok(None) => {
+            let problem = [Problem {
+                field: "new_tag",
+                text: Text::NetworkTagRefused,
+            }];
+            render_device(
+                &context,
+                &kept.0,
+                &problem,
+                Some((&kept.1, &kept.2, &kept.3)),
+            )
+            .await
+        }
     }
 }
 
@@ -598,10 +758,7 @@ pub async fn forget_history(who: AdminSession, posted: Posted) -> Response {
 /// `POST /admin/network/wake` (step 52, f154): a two-step admin, who
 /// confirms it's them, asks a machine that allows `wake` and has seen this
 /// device to send it a wake packet. Logged; a Co-Admin's is told to the owner.
-pub async fn wake(
-    who: crate::auth::TwoStepAdminSession,
-    crate::web::confirm::Confirmed(posted): crate::web::confirm::Confirmed,
-) -> Response {
+pub async fn wake(who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let Some(mac) = crate::integrations::devices::mac(answer(&answers, "mac")) else {

@@ -61,6 +61,7 @@ impl Server {
             mail.clone(),
         ));
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             mail: mail.clone(),
@@ -72,6 +73,7 @@ impl Server {
             icons: bottleship::icons::Icons::new(db.clone()),
             events: events.clone(),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -1914,6 +1916,54 @@ async fn a_notice_is_posted_on_mastodon_only_when_ticked_and_only_if_public() {
     );
     let page = server.get("/admin/announcements").await.text;
     assert!(!page.contains("Also post to Mastodon"));
+}
+
+/// Quiet hours (2026-12-23): saved from Settings, Alerts, refused without a
+/// day, and the maintenance times page points to them.
+#[tokio::test]
+async fn quiet_hours_are_set_on_the_alerts_page() {
+    let mut server = Server::new(Mailbox::default()).await;
+    let secret = server.sam_with_two_factor().await;
+    server.sign_in(Some(&secret), now() + 30).await;
+    let page = server.get("/admin/notifications").await.text;
+    assert!(page.contains("Use quiet hours"), "{page}");
+    let times = "quiet_from=22%3A15&quiet_until=06%3A45";
+    let no_day = server
+        .post(
+            "/admin/notifications/save",
+            &format!("do=quiet&quiet_on=1&{times}"),
+        )
+        .await;
+    assert_eq!(
+        no_day.location.as_deref(),
+        Some("/admin/notifications?notice=quiet_refused"),
+        "{}",
+        no_day.text
+    );
+    let saved = server
+        .post(
+            "/admin/notifications/save",
+            &format!("do=quiet&quiet_on=1&quiet_day=0&quiet_day=6&{times}"),
+        )
+        .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/admin/notifications?notice=saved"),
+        "{}",
+        saved.text
+    );
+    let page = server.get("/admin/notifications").await.text;
+    assert!(
+        page.contains("value=\"22:15\"") && page.contains("Until 06:45 is the next day."),
+        "{page}"
+    );
+    let log = server.get("/admin/activity").await.text;
+    assert!(
+        log.contains("quiet hours: 22:15 to 06:45, Mon, Sun, urgent alerts held back too"),
+        "{log}"
+    );
+    let maintenance = server.get("/admin/monitor/maintenance").await.text;
+    assert!(maintenance.contains("/admin/notifications#quiet-hours"));
 }
 
 #[tokio::test]

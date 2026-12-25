@@ -118,3 +118,27 @@ fn deleting_an_account_deletes_its_places() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn somewhere_new_is_judged_by_what_is_kept_and_nothing_more() {
+    let db = db();
+    account(&db, 1);
+    account(&db, 2);
+    let away: IpAddr = "203.0.113.50".parse().unwrap();
+    let new = |from, country| is_new(&db, 1, from, Some(country)).unwrap();
+    assert!(!new(address(), "NL"), "the first sign-in");
+    note(&db, 1, address(), &seen(), 0).unwrap();
+    assert!(!new(address(), "NL"));
+    assert!(new(away, "NL"));
+    note(&db, 2, away, &seen(), 0).unwrap();
+    assert!(new(away, "NL"), "someone else was there, not this person");
+    // A phone gets another address of the same line every day.
+    let home6 = |end: &str| format!("2001:db8:1:2::{end}").parse::<IpAddr>().unwrap();
+    note(&db, 1, home6("a"), &seen(), 0).unwrap();
+    assert!(!new(home6("b"), "NL"));
+    // The addresses are blanked: only another country is new.
+    sweep(&db, 31 * DAY).unwrap();
+    assert!(!new(away, "NL"));
+    assert!(new(away, "DE"));
+    assert!(!is_new(&db, 1, away, None).unwrap());
+}

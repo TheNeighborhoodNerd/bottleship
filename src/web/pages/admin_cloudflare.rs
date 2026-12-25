@@ -11,13 +11,13 @@ use axum::response::Response;
 use maud::html;
 
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::cloudflare::{self, Api, Mode};
+use crate::cloudflare::{self, Api, Mode, words};
 use crate::web::clock::Moment;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
-    ADMIN_CLOUDFLARE, ADMIN_CLOUDFLARE_CHECK, ADMIN_CLOUDFLARE_MODE, ADMIN_CLOUDFLARE_PUBLISH,
-    ADMIN_CLOUDFLARE_TOKEN, ADMIN_CLOUDFLARE_TUNNEL_REMOVE, ADMIN_CLOUDFLARE_TUNNEL_SHOW, answer,
-    is_owner, owner_only, redirect, server_error,
+    ADMIN_CLOUDFLARE, ADMIN_CLOUDFLARE_CHECK, ADMIN_CLOUDFLARE_MODE, ADMIN_CLOUDFLARE_ONLINE,
+    ADMIN_CLOUDFLARE_PUBLISH, ADMIN_CLOUDFLARE_TOKEN, ADMIN_CLOUDFLARE_TUNNEL_REMOVE,
+    ADMIN_CLOUDFLARE_TUNNEL_SHOW, answer, is_owner, owner_only, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -51,6 +51,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         Some("not_removed") => Some((NoticeKind::Important, Text::CloudflareTunnelNotRemoved)),
         Some("no_domain") => Some((NoticeKind::Important, Text::CloudflareNeedsDomain)),
         Some("published") => Some((NoticeKind::Done, Text::CloudflarePublishedNotice)),
+        Some("certificate") => Some((NoticeKind::Important, Text::CloudflareCertificateNotBack)),
         Some("owner_only") => Some((NoticeKind::Important, Text::OwnerOnlyNotice)),
         _ => None,
     };
@@ -86,14 +87,23 @@ async fn render(
         .find(|choice| choice.value == stored.mode.key())
         .map_or(Text::CloudflareModeOff, |choice| choice.label);
     let ui = Ui::current();
+    let can_change = crate::web::pages::common::two_step(context);
     let main = html! {
         (problem_list(&ui, problems))
         (crate::web::ui::page_head(&ui, &ui.t(Text::CloudflareTitle), crate::web::ui::PageHead::lead(ui.t(Text::CloudflareIntro)).more(ui.t(Text::CloudflareIntroMore))))
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        // All the steps in order, on one page (#632).
+        p.online-way {
+            a.button href=(ADMIN_CLOUDFLARE_ONLINE) { (words::OPEN) }
+            (' ')
+            span.hint { (words::OPEN_HINT) }
+        }
         @if !owner {
             p.hint { (ui.t(Text::OwnerOnlyHint)) }
+        } @else if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::CloudflareNeedsTwoStep))
         }
         @if let Some(problem) = &stored.problem {
             div.notice.notice-important role="status" {
@@ -102,6 +112,7 @@ async fn render(
             }
         }
 
+        (crate::web::ui::gated(&ui, can_change || !owner, html! {
         (crate::web::ui::section(&ui, "cloudflare-token", Text::CloudflareTokenHeading, None, html! {
         p { (ui.t(if stored.token.is_some() { Text::CloudflareTokenSaved } else { Text::CloudflareTokenNone })) }
         @if let Some(zone) = &stored.zone_name {
@@ -228,6 +239,7 @@ async fn render(
             }
             }))
         }
+        }))
 
         (crate::web::ui::section(&ui, "cloudflare-records", Text::CloudflareRecordsHeading, None, html! {
         @if let Some(at) = stored.synced_at {
@@ -274,7 +286,7 @@ async fn render(
 
 /// Records a change in the activity log, and tells the Admin when a
 /// Co-Admin made it.
-fn log(
+pub(super) fn log(
     db: &rusqlite::Connection,
     admin: &AdminSession,
     at: i64,
@@ -429,7 +441,13 @@ pub async fn check(who: TwoStepAdminSession, posted: Posted) -> Response {
 
 /// `POST /admin/cloudflare/mode`: off, tunnel or direct, and Caddy's
 /// address for the tunnel. Confirmed: it changes the owner's DNS.
-pub async fn save_mode(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn save_mode(who: TwoStepAdminSession, posted: Posted) -> Response {
+    // Switching it off publishes nothing (#636).
+    let safe = Mode::parse(answer(&posted.answers, "mode")) == Some(Mode::Off);
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     if !is_owner(&context, who.account_id()).await {
@@ -470,10 +488,36 @@ pub async fn save_mode(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -
     match saved {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
         Ok(()) => {
+            // Without the tunnel, visitors meet Caddy's own certificate:
+            // it gets public ones again (#632).
+            let back = mode == Mode::Tunnel || public_certificates(&context, &who).await;
             cloudflare::sync_soon();
-            redirect(&[ADMIN_CLOUDFLARE, "?notice=saved"].concat())
+            let said = if back {
+                "?notice=saved"
+            } else {
+                "?notice=certificate"
+            };
+            redirect(&[ADMIN_CLOUDFLARE, said].concat())
         }
     }
+}
+
+/// Has Caddy get public certificates again, if it was making its own. False
+/// when Caddy couldn't be told: it stays as it was, and saving again retries.
+async fn public_certificates(context: &Context, who: &TwoStepAdminSession) -> bool {
+    match context.state.db.read(crate::caddy::own_certificate).await {
+        Ok(false) => return true,
+        Err(_) => return false,
+        Ok(true) => {}
+    }
+    matches!(
+        context
+            .state
+            .caddy
+            .set_own_certificate(who, false, context.from, now())
+            .await,
+        Ok(crate::caddy::SendOutcome::Sent)
+    )
 }
 
 /// `POST /admin/cloudflare/tunnel/show`: the `cloudflared` settings with the
@@ -507,13 +551,27 @@ pub async fn show_tunnel(who: TwoStepAdminSession, Confirmed(posted): Confirmed)
     };
     let ui = Ui::current();
     let main = html! {
-        h1 { (ui.t(Text::CloudflareSnippetTitle)) }
-        p { (ui.t(Text::CloudflareSnippetIntro)) }
-        pre { code { (cloudflare::cloudflared_snippet(&token)) } }
-        p { (ui.t(Text::CloudflareTunnelSteps)) }
-        p { a href=(ADMIN_CLOUDFLARE) { (ui.t(Text::CloudflareBack)) } }
+        h1 { (words::RUN_TITLE) }
+        p { (words::RUN_INTRO) }
+        p { (words::RUN_SECRET) }
+        h2 { (words::RUN_PODMAN) }
+        p.hint { (words::RUN_PODMAN_HINT) }
+        pre.config-text tabindex="0" { code { (words::podman_commands(&token, &stored.caddy_address)) } }
+        h2 { (words::RUN_DOCKER) }
+        pre.config-text tabindex="0" { code { (words::docker_commands(&token, &stored.caddy_address)) } }
+        details.field-fold {
+            summary { span.fold-title { (words::RUN_COMPOSE) } }
+            pre.config-text tabindex="0" { code { (cloudflare::cloudflared_snippet(&token)) } }
+        }
+        p { a href=(ADMIN_CLOUDFLARE_ONLINE) { (words::RUN_BACK) } }
     };
-    page(&ui, Text::CloudflareSnippetTitle, false, main)
+    let mut response = page(&ui, Text::CloudflareSnippetTitle, false, main);
+    // It holds the tunnel's token: no browser keeps it.
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 /// `POST /admin/cloudflare/tunnel/remove`: deletes the tunnel at Cloudflare

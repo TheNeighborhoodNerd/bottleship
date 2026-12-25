@@ -29,7 +29,7 @@ pub struct SectionView<'a> {
 }
 
 /// The words the script needs, as attributes.
-fn words(ui: &Ui) -> [(&'static str, String); 7] {
+fn words(ui: &Ui) -> [(&'static str, String); 9] {
     [
         ("name", ui.t(Text::PasskeyNameMissing).into_owned()),
         ("username", ui.t(Text::PasskeyUsernameFirst).into_owned()),
@@ -38,6 +38,8 @@ fn words(ui: &Ui) -> [(&'static str, String); 7] {
         ("working", ui.t(Text::PasskeyWorking).into_owned()),
         ("registered", ui.t(Text::PasskeyAlreadyAdded).into_owned()),
         ("site", ui.t(Text::PasskeyWrongSite).into_owned()),
+        ("password", ui.t(Text::PasskeyPasswordFirst).into_owned()),
+        ("server", ui.t(Text::PasskeyServerProblem).into_owned()),
     ]
 }
 
@@ -51,7 +53,17 @@ fn ceremony(
     auto: Option<(&str, &str)>,
     button: Text,
 ) -> Markup {
-    let [name, username, cancelled, failed, working, registered, site] = words(ui);
+    let [
+        name,
+        username,
+        cancelled,
+        failed,
+        working,
+        registered,
+        site,
+        password,
+        server,
+    ] = words(ui);
     html! {
         div.passkey data-passkey=(mode) data-start=(start) data-finish=(finish)
             data-auto-start=[auto.map(|(start, _)| start)]
@@ -59,9 +71,11 @@ fn ceremony(
             data-word-name=(name.1) data-word-username=(username.1)
             data-word-cancelled=(cancelled.1) data-word-failed=(failed.1)
             data-word-working=(working.1) data-word-registered=(registered.1)
-            data-word-site=(site.1) {
+            data-word-site=(site.1) data-word-password=(password.1)
+            data-word-server=(server.1) {
             p data-passkey-needs { (ui.t(Text::PasskeyNeedsBrowser)) }
-            button.button type="button" hidden data-passkey-go { (ui.t(button)) }
+            // Beside Sign in it is the quieter of the two.
+            button.button.button-secondary[mode == "sign-in"] type="button" hidden data-passkey-go { (ui.t(button)) }
             p.notice role="status" hidden data-passkey-status {}
         }
         script src=(crate::web::assets::SIMPLEWEBAUTHN_SCRIPT_PATH) defer {}

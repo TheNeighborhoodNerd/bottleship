@@ -1,6 +1,6 @@
 //! Machines as a view (#323): how each machine is doing, for admins. A
 //! password is enough (it only shows); pairing, removing, containers,
-//! services, logs and powers stay on Settings → Hosts, behind two-step.
+//! services, logs and powers stay on Settings → Host settings, behind two-step.
 //! Members never see it (2026-11-28).
 
 use axum::response::{IntoResponse, Response};
@@ -23,7 +23,7 @@ const LIVE_WITHIN: i64 = 120;
 
 /// `GET /machines`: a card for each machine (the default), or with
 /// `?view=list` the table, with its search, filter and sort (the same table
-/// as Settings → Hosts).
+/// as Settings → Host settings).
 pub async fn list(who: AdminSession, context: Context) -> Response {
     // Stage 3: until a paired machine gives this page, it says how to pair.
     if let Some(answer) = crate::web::pages::pair_first::needs(&context, None).await {
@@ -259,7 +259,7 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
             div.servers-toolbar {
                 @if !as_list { (view_choice(false)) }
                 (crate::web::pages::machines_tabs::live_controls())
-                a.button.hosts-add href=([crate::web::pages::common::ADMIN_MACHINES, "#add"].concat()) { (words::ADD_HEADING) }
+                a.button.hosts-add href=([crate::web::pages::common::ADMIN_MACHINES, "#add"].concat()) { (words::ADD_HOST_BUTTON) }
             }
             @if as_list {
                 // A host whose containers couldn't be read says why here too
@@ -288,7 +288,12 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
             (panel)
         }
     };
-    page_titled(&ui, words::SERVERS_TITLE, false, main)
+    let title = if top == machines_all::Top::Machines {
+        words::SERVERS_TITLE.to_string()
+    } else {
+        crate::web::ui::tab_title(&ui, top.name(), words::SERVERS_TITLE)
+    };
+    page_titled(&ui, &title, false, main)
 }
 
 /// A row's or card's bell (its alert limits, over the list) and the way to
@@ -501,6 +506,21 @@ pub(crate) async fn table_extra(
             Ok::<_, rusqlite::Error>((out, stacks, ips))
         })
         .await;
+    let newer = context.state.db.read(machines::updates::all).await;
+    if let Ok(rows) = newer {
+        extra.newer = rows
+            .into_iter()
+            .filter(|row| row.state == ghostship_proto::updates::UpdateState::Newer)
+            // Only where updating is still allowed, as on "What is changing".
+            .filter(|row| {
+                found.iter().any(|machine| {
+                    machine.id == row.machine_id
+                        && machine.allowed.iter().any(|word| word == "update")
+                })
+            })
+            .map(|row| (row.machine_id, row.container))
+            .collect();
+    }
     if let Ok((created, stack, ip)) = created {
         extra.created = created;
         extra.stack = stack;
@@ -927,6 +947,9 @@ pub async fn one(who: AdminSession, context: Context) -> Response {
         None
     };
     let ui = Ui::current();
+    // What an action on this host came to (making a container, a pod, a
+    // rename): those come back to this page, so it says so, once.
+    let said = context.query.get("answer").and_then(machines::take_answer);
     let main = html! {
         (crate::web::pages::machine_overview::header(&one, tab, &crate::web::pages::machine_overview::Header {
             state: state_words(&hub, &machine),
@@ -934,13 +957,19 @@ pub async fn one(who: AdminSession, context: Context) -> Response {
             address: address.as_deref(),
         }))
         (tabs::nav(&machine.id, tab, &one.counts()))
-        div.machine-tab data-live="tab" {
+        @if let Some((ok, said)) = &said {
+            @if *ok { p.notice role="status" { (said) } } @else { p.notice.notice-important role="status" { (said) } }
+        }
+        // Read from the host as it is opened, so never refreshed by itself.
+        @if tab == Tab::System {
+            (crate::web::pages::machines_system::body(&context, who.account_id(), &one).await)
+        } @else { div.machine-tab data-live="tab" {
             (tabs::draw(tab, &one))
             (containers)
             @if tab == Tab::Overview && one.view.all {
                 @if let Some(reading) = one.latest { (tabs::host_more(&one, reading)) }
             }
-        }
+        } }
         (host_panel)
         @if tab == Tab::Drives {
             (crate::web::pages::machines_limits::section(&one))
@@ -948,5 +977,10 @@ pub async fn one(who: AdminSession, context: Context) -> Response {
         }
         p { a href=([ADMIN_MACHINE, "?id=", machine.id.as_str()].concat()) { (ui.t(Text::MachinesViewManageLink)) } }
     };
-    page_titled(&ui, &machine.name, false, main)
+    let title = if tab == Tab::Overview {
+        machine.name.clone()
+    } else {
+        crate::web::ui::tab_title(&ui, tab.name(), &machine.name)
+    };
+    page_titled(&ui, &title, false, main)
 }

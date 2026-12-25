@@ -2,7 +2,9 @@
 //! one), Duplicate (a new one from another's settings) and Edit (made again
 //! in its place, put back if the new one fails). Checked again here: the
 //! words, the spec, `stack_powers` for more power, the bind roots, and a
-//! protected container is never edited nor its kept values copied.
+//! protected container is never edited nor its kept values copied, nor
+//! its volumes given to another. Without `console`, kept values go only
+//! into a container that runs what the first one runs.
 
 use std::collections::HashMap;
 
@@ -12,7 +14,7 @@ use bollard::models::{
     RestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{CreateContainerOptionsBuilder, CreateImageOptionsBuilder};
-use ghostship_proto::create::{ContainerSpec, CreateRequest, refusal};
+use ghostship_proto::create::{Bind, ContainerSpec, CreateRequest, refusal};
 
 use crate::containers::{Target, is_protected, is_quadlet};
 use crate::update::Outcome;
@@ -134,12 +136,62 @@ pub fn body_for(
     (body, later)
 }
 
+/// The word that lets hidden values be read on this machine
+/// ([`ghostship_proto::reveal::WORD`]): only the machine's own
+/// `GHOSTSHIP_ALLOW` gives it.
+const VALUES_WORD: &str = ghostship_proto::reveal::WORD;
+
+/// What a container runs and the folders it has, to compare a new one with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Runs {
+    pub image: String,
+    pub entrypoint: Vec<String>,
+    pub command: Vec<String>,
+    /// Each volume's name or folder, and where it sits in the container.
+    pub mounts: Vec<(String, String)>,
+}
+
+/// Why `from`'s hidden values aren't copied into `spec` on a machine
+/// without `console` (2026-12-24): the new container must run what `from`
+/// runs (the same image by name, the same program) with no folder `from`
+/// doesn't have. Otherwise whoever asks could read the values out through
+/// a program or a folder of their own choosing.
+pub fn kept_refusal(spec: &ContainerSpec, from: &str, old: &Runs) -> Option<String> {
+    let same_image = match crate::update::reference(&old.image) {
+        Some(_) => crate::images::plain_name(&spec.image) == crate::images::plain_name(&old.image),
+        None => spec.image.trim() == old.image.trim(),
+    };
+    let plain = |folder: &str| folder.trim_end_matches('/').to_string();
+    let changed = if !same_image {
+        "another image"
+    } else if !(spec.entrypoint.is_empty() || spec.entrypoint == old.entrypoint)
+        || !(spec.command.is_empty() || spec.command == old.command)
+    {
+        "another program"
+    } else if spec.binds.iter().any(|bind| {
+        !old.mounts
+            .iter()
+            .any(|(source, target)| *source == bind.source && plain(target) == plain(&bind.target))
+    }) {
+        "a folder or volume it doesn't have"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{from}'s hidden values aren't copied into a container with {changed} (this machine doesn't allow \"{VALUES_WORD}\"). Write the values out, or keep its image, program and folders as they are"
+    ))
+}
+
 /// The environment of `target` as name to value, for kept values; refused
-/// for a protected container unless it has `ghostship.allow=inspect`.
+/// for a protected container unless it has `ghostship.allow=inspect`, and,
+/// unless the machine allows `console`, for a container that doesn't run
+/// what `target` runs ([`kept_refusal`]).
 async fn kept_values(
     docker: &Docker,
     target: &Target,
     own_id: &str,
+    spec: &ContainerSpec,
+    values_allowed: bool,
 ) -> Result<HashMap<String, String>, String> {
     if is_protected(target, own_id)
         && !crate::inspect::label_lists(target, "ghostship.allow", crate::inspect::WORD)
@@ -156,9 +208,31 @@ async fn kept_values(
         )
         .await
         .map_err(|error| format!("can't read {}'s settings: {error}", target.name))?;
-    Ok(found
-        .config
-        .and_then(|config| config.env)
+    let config = found.config.unwrap_or_default();
+    if !values_allowed {
+        let mut mounts = Vec::new();
+        for mount in found.mounts.unwrap_or_default() {
+            let target = mount.destination.unwrap_or_default();
+            mounts.extend(
+                [mount.name, mount.source]
+                    .into_iter()
+                    .flatten()
+                    .filter(|source| !source.is_empty())
+                    .map(|source| (source, target.clone())),
+            );
+        }
+        let old = Runs {
+            image: config.image.clone().unwrap_or_default(),
+            entrypoint: config.entrypoint.clone().unwrap_or_default(),
+            command: config.cmd.clone().unwrap_or_default(),
+            mounts,
+        };
+        if let Some(why) = kept_refusal(spec, &target.name, &old) {
+            return Err(why);
+        }
+    }
+    Ok(config
+        .env
         .unwrap_or_default()
         .into_iter()
         .filter_map(|line| {
@@ -166,6 +240,451 @@ async fn kept_values(
                 .map(|(name, value)| (name.to_string(), value.to_string()))
         })
         .collect())
+}
+
+/// The volumes protected containers were seen with, by volume name, with
+/// the names of those containers: kept in the data folder
+/// (`protected-volumes.json`), so a volume stays theirs while they are
+/// stopped or being made again (a quadlet's container is removed when its
+/// unit stops; 2026-12-24).
+pub type KeptVolumes = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
+/// The most volumes remembered. A full list takes no new one and drops
+/// none: an entry goes only when the engine says its volume is gone.
+pub const MAX_KEPT_VOLUMES: usize = 300;
+/// The most containers remembered for one volume.
+pub const MAX_KEPT_OWNERS: usize = 8;
+
+fn kept_path(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("protected-volumes.json")
+}
+
+/// The remembered volumes. A file that can't be read is an error, never
+/// "none protected" ([`crate::files::read_kept`]).
+pub fn kept_volumes(data: &std::path::Path) -> Result<KeptVolumes, String> {
+    crate::files::read_kept(&kept_path(data))
+}
+
+static KEPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static KEPT_TROUBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The protected containers whose volumes are in the list already, by id:
+/// each is inspected once, not at every container list.
+static NOTED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn kept_lock() -> std::sync::MutexGuard<'static, ()> {
+    KEPT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn save_kept(data: &std::path::Path, all: &KeptVolumes) -> bool {
+    let saved = serde_json::to_vec(all)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| crate::files::write_private(&kept_path(data), &bytes));
+    if let Err(error) = &saved {
+        eprintln!("The list of protected volumes couldn't be saved: {error}");
+    }
+    saved.is_ok()
+}
+
+/// `all` with the volumes seen `now`, and whether one found no room.
+/// `None`: nothing to save. A volume two protected containers share is
+/// remembered for both, so it stays guarded when one of them goes.
+pub fn with_volumes(all: &KeptVolumes, now: &KeptVolumes) -> (Option<KeptVolumes>, bool) {
+    let mut next = all.clone();
+    let mut full = false;
+    for (volume, containers) in now {
+        if !next.contains_key(volume) && next.len() >= MAX_KEPT_VOLUMES {
+            full = true;
+            continue;
+        }
+        let known = next.entry(volume.clone()).or_default();
+        for container in containers {
+            if known.contains(container) {
+                continue;
+            }
+            if known.len() >= MAX_KEPT_OWNERS {
+                full = true;
+                continue;
+            }
+            known.insert(container.clone());
+        }
+    }
+    ((next != *all).then_some(next), full)
+}
+
+/// What a container that isn't protected gives up: the volumes remembered
+/// for its name that it has now, as (volume, container). One merely named
+/// the same, without the volume, frees nothing.
+pub fn freed_by(all: &KeptVolumes, name: &str, has: &[String]) -> Vec<(String, String)> {
+    has.iter()
+        .filter(|volume| {
+            all.get(*volume)
+                .is_some_and(|containers| containers.contains(name))
+        })
+        .map(|volume| (volume.clone(), name.to_string()))
+        .collect()
+}
+
+/// `all` without `freed` (volume, container). A volume goes when no
+/// container is left for it, so one that another protected container was
+/// seen with stays. `None`: nothing changes.
+pub fn without_owners(all: &KeptVolumes, freed: &[(String, String)]) -> Option<KeptVolumes> {
+    let mut next = all.clone();
+    for (volume, container) in freed {
+        let emptied = next
+            .get_mut(volume)
+            .is_some_and(|containers| containers.remove(container) && containers.is_empty());
+        if emptied {
+            next.remove(volume);
+        }
+    }
+    (next != *all).then_some(next)
+}
+
+/// The named volumes `binds` asks for that the container being edited
+/// doesn't have already (`had`: its named volumes, and whether it can
+/// write to each). One it has is kept, unless the new mount could write
+/// where the old one only read.
+pub fn asked_volumes<'a>(binds: &'a [Bind], had: &HashMap<String, bool>) -> Vec<&'a str> {
+    binds
+        .iter()
+        .filter(|bind| !bind.source.starts_with('/'))
+        .filter(|bind| {
+            !had.get(&bind.source)
+                .is_some_and(|writable| *writable || bind.read_only)
+        })
+        .map(|bind| bind.source.as_str())
+        .collect()
+}
+
+/// Why a container can't be renamed `to`, or `None` (2026-12-24). A
+/// container that has a remembered volume, has the name it is remembered
+/// for and isn't protected frees that volume ([`freed_by`]): the label was
+/// taken off on the machine. So that such a container can't be arranged
+/// through Ghostship, the name isn't given to another container. With
+/// `stack_powers`: any name.
+pub fn name_refusal(
+    data: &std::path::Path,
+    to: &str,
+    powers: bool,
+) -> Result<Option<String>, String> {
+    if powers {
+        return Ok(None);
+    }
+    Ok(kept_volumes(data)?
+        .iter()
+        .find(|(_, containers)| containers.contains(to))
+        .map(|(volume, _)| {
+            format!(
+                "the name {to} is kept: a protected container by that name had the volume {volume} on this machine, and the volume is still guarded. Pick another name"
+            )
+        }))
+}
+
+/// Remembers `now`. `Ok(full)`: whether one found no room. A list that
+/// can't be read or saved is an error and is never written over.
+pub fn remember_volumes(data: &std::path::Path, now: &KeptVolumes) -> Result<bool, String> {
+    let _one = kept_lock();
+    let (next, full) = with_volumes(&kept_volumes(data)?, now);
+    match next {
+        Some(next) if !save_kept(data, &next) => {
+            Err("the list of protected volumes couldn't be saved".to_string())
+        }
+        _ => Ok(full),
+    }
+}
+
+fn forget_volumes(data: &std::path::Path, gone: &[String]) {
+    let _one = kept_lock();
+    if let Ok(mut all) = kept_volumes(data) {
+        all.retain(|volume, _| !gone.contains(volume));
+        save_kept(data, &all);
+    }
+}
+
+fn release_volumes(data: &std::path::Path, freed: &[(String, String)]) {
+    let _one = kept_lock();
+    if let Ok(all) = kept_volumes(data)
+        && let Some(next) = without_owners(&all, freed)
+    {
+        save_kept(data, &next);
+    }
+}
+
+/// The names of a container's named volumes.
+fn named_mounts(found: &bollard::models::ContainerInspectResponse) -> Vec<String> {
+    found
+        .mounts
+        .iter()
+        .flatten()
+        .filter_map(|mount| mount.name.clone())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// Whether the engine still has the volume: `Ok(false)` only when it says
+/// the volume is gone (404).
+async fn volume_exists(docker: &Docker, volume: &str) -> Result<bool, String> {
+    match docker.inspect_volume(volume).await {
+        Ok(_) => Ok(true),
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(false),
+        Err(error) => Err(format!("can't read the volume {volume}: {error}")),
+    }
+}
+
+/// What a container list says about the remembered volumes (`protected`
+/// and `others`: id and name). The protected containers' volumes are
+/// remembered ([`note_volumes`]). Then a container that isn't protected,
+/// has the name a volume is remembered for and has that volume frees it:
+/// the label was taken off on the machine, and the volume is that
+/// container's to edit again. Such a container is never one Bottleship
+/// arranged: a new container with a remembered volume is refused, Edit
+/// keeps the name and only the volumes the old one had, Duplicate is
+/// refused, and Rename onto such a name is refused ([`name_refusal`]).
+pub async fn note_protected(
+    docker: &Docker,
+    data: &std::path::Path,
+    protected: &[(String, String)],
+    others: &[(String, String)],
+) {
+    note_volumes(docker, data, protected).await;
+    let Ok(kept) = kept_volumes(data) else {
+        return;
+    };
+    let mut freed = Vec::new();
+    for (id, name) in others {
+        if !kept.values().any(|containers| containers.contains(name)) {
+            continue;
+        }
+        let Ok(found) = docker.inspect_container(id, None).await else {
+            continue;
+        };
+        freed.extend(freed_by(&kept, name, &named_mounts(&found)));
+    }
+    if !freed.is_empty() {
+        release_volumes(data, &freed);
+    }
+}
+
+/// Remembers the volumes of the protected containers of a container list.
+/// Each container is read once; one that can't be read or remembered is
+/// tried again at the next list. When the list is full, the volumes the
+/// engine says are gone make room.
+async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(String, String)]) {
+    let known = |id: &String| {
+        NOTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(id)
+    };
+    let mut now = KeptVolumes::new();
+    let mut read = Vec::new();
+    for (id, name) in protected.iter().filter(|(id, _)| !known(id)) {
+        let Ok(found) = docker.inspect_container(id, None).await else {
+            continue;
+        };
+        for volume in named_mounts(&found) {
+            now.entry(volume).or_default().insert(name.clone());
+        }
+        read.push(id.clone());
+    }
+    if read.is_empty() {
+        return;
+    }
+    let noted = || {
+        NOTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(read.iter().cloned());
+    };
+    match remember_volumes(data, &now) {
+        Ok(false) => noted(),
+        Ok(true) => {
+            // Full: the volumes the engine says are gone make room, once.
+            let mut gone = Vec::new();
+            for volume in kept_volumes(data).unwrap_or_default().into_keys() {
+                if volume_exists(docker, &volume).await == Ok(false) {
+                    gone.push(volume);
+                }
+            }
+            if !gone.is_empty() {
+                forget_volumes(data, &gone);
+            }
+            if !matches!(remember_volumes(data, &now), Ok(false)) {
+                crate::files::say_once(
+                    &KEPT_TROUBLE,
+                    "The list of protected volumes is full: a newer protected container's volumes are guarded only while that container exists.",
+                );
+            }
+            noted();
+        }
+        Err(why) => crate::files::say_once(&KEPT_TROUBLE, &why),
+    }
+}
+
+/// Why `spec` may not have one of its named volumes, or `None`
+/// (2026-12-24): a volume of a protected container (Ghostship's own,
+/// Bottleship, Caddy, or one labelled `ghostship.protected`) isn't given to
+/// another container. Ghostship's own volume holds this machine's key and
+/// what it allows: never. The others: only with `stack_powers`. A volume a
+/// protected container was seen with ([`KeptVolumes`]) counts while the
+/// engine still has it, whether or not that container exists just now.
+/// `old`: the container an Edit makes again. A volume it has already is
+/// kept ([`asked_volumes`]): a site's files shared with Caddy stay the
+/// site's. Duplicate makes another container, so it asks for each volume.
+async fn volume_refusal(
+    docker: &Docker,
+    data: &std::path::Path,
+    spec: &ContainerSpec,
+    old: Option<&Target>,
+    own_id: &str,
+    powers: bool,
+) -> Result<Option<String>, String> {
+    let named: Vec<&str> = spec
+        .binds
+        .iter()
+        .map(|bind| bind.source.as_str())
+        .filter(|source| !source.starts_with('/'))
+        .collect();
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let mut had = HashMap::new();
+    if let Some(old) = old {
+        let found = docker
+            .inspect_container(&old.id, None)
+            .await
+            .map_err(|error| {
+                format!(
+                    "can't read {}, so the volumes it has aren't known: {error}",
+                    old.name
+                )
+            })?;
+        for mount in found.mounts.iter().flatten() {
+            if let Some(name) = mount.name.clone().filter(|name| !name.is_empty()) {
+                let writable = mount.rw.unwrap_or(true);
+                *had.entry(name).or_insert(false) |= writable;
+            }
+        }
+    }
+    let asked = asked_volumes(&spec.binds, &had);
+    let containers = docker
+        .list_containers(Some(
+            bollard::query_parameters::ListContainersOptionsBuilder::default()
+                .all(true)
+                .build(),
+        ))
+        .await
+        .map_err(|error| format!("can't read this machine's containers: {error}"))?;
+    for container in containers {
+        let Some(id) = container.id else { continue };
+        let found = match docker.inspect_container(&id, None).await {
+            Ok(found) => found,
+            // Removed meanwhile: it has no volume any more.
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => continue,
+            // Any other answer: its volumes aren't known, so nothing is
+            // given away.
+            Err(error) => {
+                return Err(format!(
+                    "can't read one of this machine's containers, so its volumes aren't known: {error}"
+                ));
+            }
+        };
+        let volumes: Vec<String> = found
+            .mounts
+            .iter()
+            .flatten()
+            .filter_map(|mount| mount.name.clone())
+            .filter(|name| named.contains(&name.as_str()))
+            .collect();
+        let Some(volume) = volumes.first() else {
+            continue;
+        };
+        let name = found
+            .name
+            .clone()
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_string();
+        // Ghostship's own volume first, whatever the container is called.
+        if own_id.len() >= 12 && id.starts_with(own_id) {
+            return Ok(Some(format!(
+                "the volume {volume} is {name}'s, which is protected: another container can't have it"
+            )));
+        }
+        // The very container an Edit makes again keeps its own volumes,
+        // and so does one that shares a volume with a protected container.
+        if name == spec.name {
+            continue;
+        }
+        let Some(volume) = volumes
+            .iter()
+            .find(|volume| asked.contains(&volume.as_str()))
+        else {
+            continue;
+        };
+        let config = found.config.unwrap_or_default();
+        let mut images = vec![config.image.unwrap_or_default()];
+        if let Some(image) = found.image.as_deref().filter(|image| !image.is_empty()) {
+            // Its image's names say whether it is protected: unknown is
+            // refused, as above.
+            match docker.inspect_image(image).await {
+                Ok(inspected) => {
+                    images.extend(inspected.repo_tags.unwrap_or_default());
+                    images.extend(inspected.repo_digests.unwrap_or_default());
+                }
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404, ..
+                }) => {}
+                Err(error) => {
+                    return Err(format!(
+                        "can't read the image of {name}, so it isn't known whether its volumes are protected: {error}"
+                    ));
+                }
+            }
+        }
+        let target = Target {
+            id: id.clone(),
+            name: name.clone(),
+            images,
+            labels: config.labels.unwrap_or_default(),
+        };
+        if is_protected(&target, own_id) && !powers {
+            return Ok(Some(format!(
+                "the volume {volume} is {name}'s, which is protected: another container can't have it"
+            )));
+        }
+    }
+    if powers {
+        return Ok(None);
+    }
+    // The ones remembered: an unreadable list refuses.
+    let kept = kept_volumes(data)?;
+    let mut gone = Vec::new();
+    for volume in &asked {
+        let Some(containers) = kept.get(*volume) else {
+            continue;
+        };
+        if volume_exists(docker, volume).await? {
+            let container = containers
+                .first()
+                .map_or("a protected container", String::as_str);
+            return Ok(Some(format!(
+                "the volume {volume} is {container}'s, which is protected: another container can't have it"
+            )));
+        }
+        gone.push((*volume).to_string());
+    }
+    if !gone.is_empty() {
+        forget_volumes(data, &gone);
+    }
+    Ok(None)
 }
 
 pub async fn pull(
@@ -212,9 +731,14 @@ pub async fn create(
         Some(name) => Some(crate::containers::find(docker, name).await?),
         None => None,
     };
+    let has = |word: &str| allowed.iter().any(|allowed| allowed == word);
+    let old = from.as_ref().filter(|_| asked.replace);
+    if let Some(why) = volume_refusal(docker, data, spec, old, own_id, has("stack_powers")).await? {
+        return Err(why);
+    }
     let needs_kept = spec.env.iter().any(|setting| setting.value.is_none());
     let kept = match (&from, needs_kept) {
-        (Some(from), true) => kept_values(docker, from, own_id).await?,
+        (Some(from), true) => kept_values(docker, from, own_id, spec, has(VALUES_WORD)).await?,
         (None, true) => return Err("a value to keep needs the container it came from".to_string()),
         (_, false) => HashMap::new(),
     };

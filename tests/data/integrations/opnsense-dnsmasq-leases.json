@@ -1,0 +1,49 @@
+{
+    "total": 3,
+    "rowCount": 3,
+    "current": 1,
+    "rows": [
+        {
+            "expire": 1797975235,
+            "hwaddr": "b8:27:eb:77:88:99",
+            "iaid": "",
+            "address": "192.168.1.128",
+            "hostname": "*",
+            "client_id": "*",
+            "if": "vtnet0",
+            "if_descr": "LAN",
+            "if_name": "lan",
+            "mac_info": "Raspberry Pi Foundation",
+            "is_reserved": []
+        },
+        {
+            "expire": 1797975232,
+            "hwaddr": "00:1b:a9:44:55:66",
+            "iaid": "",
+            "address": "192.168.1.143",
+            "hostname": "printer",
+            "client_id": "*",
+            "if": "vtnet0",
+            "if_descr": "LAN",
+            "if_name": "lan",
+            "mac_info": "Brother industries, LTD.",
+            "is_reserved": []
+        },
+        {
+            "expire": 1797975229,
+            "hwaddr": "a4:83:e7:11:22:33",
+            "iaid": "",
+            "address": "192.168.1.174",
+            "hostname": "living-room-tv",
+            "client_id": "*",
+            "if": "vtnet0",
+            "if_descr": "LAN",
+            "if_name": "lan",
+            "mac_info": "Apple, Inc.",
+            "is_reserved": []
+        }
+    ],
+    "interfaces": {
+        "lan": "LAN"
+    }
+}

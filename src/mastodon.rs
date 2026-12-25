@@ -130,8 +130,15 @@ impl Trouble {
     }
 }
 
-/// Posts `words` publicly. `once` is what makes a retry the same post: the
-/// announcement's number. Gives the post's address, or what went wrong.
+/// What makes a retry the same post, and no other notice. The number alone
+/// isn't enough: a deleted notice's number is given to the next one, and
+/// Mastodon would answer with the old post instead of making a new one.
+pub fn once(number: i64, made_at: i64) -> String {
+    [number.to_string(), made_at.to_string()].join("-")
+}
+
+/// Posts `words` publicly. `once` is what makes a retry the same post
+/// ([`once`]). Gives the post's address, or what went wrong.
 pub async fn post(poster: &Poster, words: &str, once: &str) -> Result<String, Trouble> {
     if words.chars().count() > MAX_POST_CHARS {
         return Err(Trouble::TooLong);
@@ -172,6 +179,9 @@ pub async fn post(poster: &Poster, words: &str, once: &str) -> Result<String, Tr
             Ok(answer) if matches!(answer.status, 401 | 403) => return Err(Trouble::Key),
             Ok(answer) if answer.status == 422 => return Err(Trouble::Other),
             Ok(answer) if answer.status == 429 => trouble = Trouble::SlowDown,
+            // What the proxy in front of a stopped Mastodon answers: the
+            // server itself didn't.
+            Ok(answer) if matches!(answer.status, 502..=504) => trouble = Trouble::Unreachable,
             Ok(_) => trouble = Trouble::Other,
             Err(_) => trouble = Trouble::Unreachable,
         }

@@ -36,10 +36,11 @@ pub fn indexable(mut response: Response) -> Response {
 /// Bottleship's own addresses that are for signed-in people or for admins, kept
 /// out of search engines by `robots.txt`. (The sign-in screen is not here:
 /// it is listed in the sitemap and wanted in a link preview.)
-const PRIVATE_PATHS: [&str; 11] = [
+const PRIVATE_PATHS: [&str; 12] = [
     "/admin",
     "/account",
     "/join",
+    "/shared",
     "/gate",
     "/.bottleship",
     "/sites",

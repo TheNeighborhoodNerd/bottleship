@@ -51,8 +51,21 @@ pub(crate) fn run_one(
     timeout: Duration,
     cap: u64,
 ) -> std::io::Result<Option<String>> {
+    run_one_with(program, None, args, timeout, cap)
+}
+
+/// [`run_one`] for a program in Ghostship's own image that brings its
+/// libraries in a folder of its own.
+pub(crate) fn run_one_with(
+    program: &str,
+    libraries: Option<&str>,
+    args: &[&str],
+    timeout: Duration,
+    cap: u64,
+) -> std::io::Result<Option<String>> {
     let mut child = Command::new(program)
         .args(args)
+        .envs(libraries.map(|folder| ("LD_LIBRARY_PATH", folder)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

@@ -235,15 +235,20 @@
     if (bell && !bell.contains(event.target)) bell.removeAttribute("open");
   });
 
-  // The bell: pick several alerts and delete them after being asked (#587).
-  // The list is drawn by the server; this only shows the boxes and fills in
+  // Pick several alerts and delete them after being asked (#587): in the
+  // bell, and on a dashboard's Alerts item that shows a person's own. The
+  // lists are drawn by the server; this only shows the boxes and fills in
   // which ones the delete form sends.
   var bellMenu = document.querySelector(".bell-menu");
-  var pickButton = bellMenu && bellMenu.querySelector(".bell-pick");
-  var pickBar = bellMenu && bellMenu.querySelector(".bell-pick-bar");
   var soundForm = bellMenu && bellMenu.querySelector(".bell-sound");
-  if (pickButton && pickBar) {
-    var pickTicks = Array.prototype.slice.call(bellMenu.querySelectorAll(".bell-tick"));
+  var pickIn = function (root, whenPicking) {
+    var pickButton = root.querySelector(".bell-pick");
+    var pickBar = root.querySelector(".bell-pick-bar");
+    if (!pickButton || !pickBar) return;
+    // Asked each time: a dashboard draws its list again every 30 seconds.
+    var ticks = function () {
+      return Array.prototype.slice.call(root.querySelectorAll(".bell-tick"));
+    };
     var allButton = pickBar.querySelector(".bell-pick-all");
     var askButton = pickBar.querySelector(".bell-pick-ask");
     var pickChoose = pickBar.querySelector(".bell-pick-choose");
@@ -256,7 +261,7 @@
     };
     var pickOn = false;
     var pickedTicks = function () {
-      return pickTicks.filter(function (tick) { return tick.checked; });
+      return ticks().filter(function (tick) { return tick.checked; });
     };
     var pickedCount = function () {
       return pickedTicks().reduce(function (sum, tick) {
@@ -271,28 +276,33 @@
       askButton.disabled = n === 0;
       askButton.textContent = n ? askButton.dataset.many.replace("{n}", n) : pickWords.ask;
       allButton.textContent =
-        pickedTicks().length === pickTicks.length ? allButton.dataset.none : pickWords.all;
+        pickedTicks().length === ticks().length ? allButton.dataset.none : pickWords.all;
       pickSure.hidden = true;
       pickChoose.hidden = false;
     };
     var setPick = function (on) {
       pickOn = on;
-      bellMenu.classList.toggle("bell-picking", on);
+      root.classList.toggle("bell-picking", on);
       pickButton.textContent = on ? pickButton.dataset.done : pickWords.select;
-      pickTicks.forEach(function (tick) {
+      ticks().forEach(function (tick) {
         tick.hidden = !on;
         tick.checked = false;
       });
       pickBar.hidden = !on;
-      if (soundForm) soundForm.hidden = on;
+      if (whenPicking) whenPicking(on);
       showPick();
     };
-    pickButton.hidden = false;
+    // Nothing to pick from: no button.
+    var offer = function () { pickButton.hidden = ticks().length === 0; };
+    offer();
+    root.addEventListener("alerts-drawn", offer);
     pickButton.addEventListener("click", function () { setPick(!pickOn); });
-    pickTicks.forEach(function (tick) { tick.addEventListener("change", showPick); });
+    root.addEventListener("change", function (event) {
+      if (event.target.classList.contains("bell-tick")) showPick();
+    });
     allButton.addEventListener("click", function () {
-      var on = pickedTicks().length !== pickTicks.length;
-      pickTicks.forEach(function (tick) { tick.checked = on; });
+      var on = pickedTicks().length !== ticks().length;
+      ticks().forEach(function (tick) { tick.checked = on; });
       showPick();
     });
     askButton.addEventListener("click", function () {
@@ -307,9 +317,16 @@
       showPick();
       askButton.focus();
     });
+  };
+  if (bellMenu) {
+    pickIn(bellMenu, function (on) { if (soundForm) soundForm.hidden = on; });
   }
+  document.querySelectorAll("[data-own-alerts]").forEach(function (list) {
+    pickIn(list.parentNode);
+  });
 
-  // A sound for new alerts (#587), each person's own choice. While it is on,
+  // A sound for new alerts (#587), each person's own choice, or that of a
+  // dashboard's Alerts item while it is open. While it is on,
   // the page asks every 30 seconds for the newest alert's id: one sound for
   // however many arrived since, and none for those already there when the
   // page was drawn. Open tabs share which one they last sounded for. A
@@ -318,6 +335,8 @@
     var soundBox = soundForm.querySelector("input[name=sound]");
     var SoundContext = window.AudioContext || window.webkitAudioContext;
     var soundContext = null;
+    var itemSounds = !!document.querySelector("[data-own-alerts][data-sound]");
+    var soundOn = function () { return soundBox.checked || itemSounds; };
     var soundWake = function () {
       if (!SoundContext) return;
       if (!soundContext) soundContext = new SoundContext();
@@ -352,7 +371,7 @@
             (found.latest === soundSeen && found.at !== soundSeenAt);
           soundSeen = found.latest;
           soundSeenAt = found.at;
-          if (!fresh || !soundBox.checked) return;
+          if (!fresh || !soundOn()) return;
           var key = found.latest + ":" + found.at;
           try {
             if (window.localStorage.getItem("alert-sounded") === key) return;
@@ -364,7 +383,7 @@
     };
     var soundWatch = function () {
       window.clearInterval(soundTimer);
-      if (!soundBox.checked) return;
+      if (!soundOn()) return;
       soundTimer = window.setInterval(soundLook, 30000);
     };
     soundForm.hidden = false;
@@ -384,8 +403,8 @@
         .then(soundWatch);
     });
     soundForm.querySelector("button").addEventListener("click", soundPlay);
-    document.addEventListener("pointerdown", function () { if (soundBox.checked) soundWake(); });
-    document.addEventListener("keydown", function () { if (soundBox.checked) soundWake(); });
+    document.addEventListener("pointerdown", function () { if (soundOn()) soundWake(); });
+    document.addEventListener("keydown", function () { if (soundOn()) soundWake(); });
     soundWatch();
   }
 
@@ -541,7 +560,7 @@
     var fitNamed = function () {
       if (root.dir === "rtl" || getComputedStyle(strip).display === "none") return;
       var shown = squeeze("");
-      if (stripStyle === "both" && shown < 4) shown = squeeze("letters");
+      if (stripStyle === "both" && shown < 4 && shown < named.length) shown = squeeze("letters");
       moreItem.hidden = shown === named.length;
       panel.querySelectorAll("ul").forEach(function (list) {
         var empty = list.children.length === 0;
@@ -551,13 +570,25 @@
       });
     };
     var fitNamedSoon = null;
-    window.addEventListener("resize", function () {
+    var refit = function () {
       if (fitNamedSoon) return;
       fitNamedSoon = requestAnimationFrame(function () { fitNamedSoon = null; fitNamed(); });
-    });
+    };
+    window.addEventListener("resize", refit);
     fitNamed();
     // The names change width once their font has loaded.
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitNamed);
+    // Opening or folding the menu changes the strip's width while the
+    // window stays the same, and so can a first picture still moving into
+    // place (seen in Safari).
+    if (window.ResizeObserver) {
+      var stripWidth = strip.clientWidth;
+      new ResizeObserver(function () {
+        if (strip.clientWidth === stripWidth) return;
+        stripWidth = strip.clientWidth;
+        refit();
+      }).observe(strip);
+    }
   }
 
   // ----- a little light (UI overhaul) ---------------------------------------
@@ -680,6 +711,12 @@
       status = make("p", { class: "visually-hidden", role: "status" });
       var close = make("button", { type: "button", class: "button button-secondary search-close" }, opener.dataset.close);
       close.addEventListener("click", function () { dialog.close(); });
+      // Back to the button where the browser would leave it nowhere (Safari
+      // doesn't focus what is clicked).
+      dialog.addEventListener("close", function () {
+        var on = document.activeElement;
+        if (!on || on === document.body || dialog.contains(on)) opener.focus();
+      });
       dialog.append(input, make("p", { class: "hint", id: "search-hint" }, opener.dataset.hint), list, status, close);
       document.body.append(dialog);
       input.addEventListener("input", function () {
@@ -833,6 +870,32 @@
   });
 })();
 
+// Runs `part` once the page's stylesheets are in. Safari runs a deferred
+// script before they are, and a part that asks the theme's CSS whether it
+// is wanted then hears nothing (Rainbow Vomit had no unicorn there). A
+// stylesheet that fails to load doesn't hold it up past the page's load.
+function whenStyled(part) {
+  var waiting = Array.prototype.filter.call(
+    document.querySelectorAll('link[rel="stylesheet"]'),
+    function (link) { return !link.sheet; }
+  );
+  var left = waiting.length;
+  var ran = false;
+  var run = function () { if (!ran) { ran = true; part(); } };
+  if (!left) { run(); return; }
+  waiting.forEach(function (link) {
+    var done = function () {
+      link.removeEventListener("load", done);
+      link.removeEventListener("error", done);
+      left -= 1;
+      if (!left) run();
+    };
+    link.addEventListener("load", done);
+    link.addEventListener("error", done);
+  });
+  window.addEventListener("load", run);
+}
+
 // One copy for the whole site: window.bsCopy(text) answers true only when the text was
 // copied. Browsers give navigator.clipboard to https and localhost only, and most people open
 // Bottleship at home on plain http, so without it a hidden box is selected and copied the old
@@ -887,6 +950,284 @@
     });
   });
 })();
+
+// Rainbow Vomit's unicorn (#478; redrawn 2026-12-09). It stands in the
+// corner and blinks now and then; each poke (click, tap, or the keyboard: a
+// real button with words for screen readers) moves it on: queasy, then
+// throwing up a rainbow that falls, pools and splashes, then standing again.
+// Only a scene that says it has one (--unicorn: 1, the theme's scene.css);
+// the frames are one WebP sheet, fetched only once the unicorn shows. The
+// rainbow and its pool take the colour set's colours. With less motion
+// nothing moves: a poke shows the next pose, still. Without JavaScript there
+// is no unicorn.
+whenStyled(function () {
+  var root = document.documentElement;
+  var scene = document.querySelector(".scene");
+  if (!scene || getComputedStyle(scene).getPropertyValue("--unicorn").trim() !== "1") return;
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var still = function () { return calm.matches || root.classList.contains("a11y-calm"); };
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "unicorn-button";
+  button.setAttribute("aria-label", scene.getAttribute("data-unicorn") || "");
+  var c = document.createElement("canvas");
+  c.setAttribute("aria-hidden", "true");
+  button.appendChild(c);
+  document.body.appendChild(button);
+  var W = 620, H = 420, X = 230, Y = 23, BOX = 380, FRAME = 356, COLS = 6;
+  var res = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+  c.width = W * res; c.height = H * res;
+  var g = c.getContext("2d");
+  g.scale(res, res);
+  var fx = document.createElement("canvas");
+  fx.width = W * res; fx.height = H * res;
+  var fg = fx.getContext("2d");
+  fg.scale(res, res);
+  // The drawing's frame numbers, to their place on the sheet.
+  var at = { 0: 0, 1: 1, 49: 2, 6: 3, 34: 4, 16: 5, 35: 6, 17: 7, 36: 8, 7: 9, 37: 10, 18: 11, 38: 12, 19: 13, 39: 14, 8: 15, 10: 16 };
+  // Between two poses, the drawn in-between.
+  var mid = { "0,1": 49, "6,16": 34, "16,17": 35, "7,17": 36, "7,18": 37, "18,19": 38, "8,19": 39 };
+  var pose = function (seq, k) {
+    var i = Math.floor(k / 2) % seq.length, a = seq[i], b = seq[(i + 1) % seq.length];
+    return k % 2 ? (mid[Math.min(a, b) + "," + Math.max(a, b)] || a) : a;
+  };
+  // The colour set's colours, as canvas colours with see-through.
+  var paint = {};
+  var probe = document.createElement("canvas").getContext("2d");
+  var colour = function (name, fallback) {
+    probe.fillStyle = fallback;
+    probe.fillStyle = getComputedStyle(root).getPropertyValue("--scene-" + name).trim() || fallback;
+    return probe.fillStyle;
+  };
+  var see = function (hex, alpha) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+    if (!m) return hex;
+    return "rgba(" + parseInt(m[1], 16) + "," + parseInt(m[2], 16) + "," + parseInt(m[3], 16) + "," + alpha + ")";
+  };
+  var colours = function () {
+    paint.rainbow = ["a", "b", "c", "d", "e", "f"].map(function (k, i) {
+      return colour("rainbow-" + k, ["#ff2d95", "#ff8a1c", "#ffe14d", "#2ee6a6", "#2ec5ff", "#9b5cff"][i]);
+    });
+    paint.pink = colour("pink", "#ff1fa0");
+    paint.glow = colour("glow", "#ff9ad6");
+    paint.ball = colour("ball", "#ffd6ee");
+    paint.holo = colour("holo-a", "#ffb3e6");
+  };
+  colours();
+  // Where the rainbow lands: a pool, rings, drops and froth.
+  var pool = function (t) {
+    var ground = 382, bx = X - 5 * BOX / FRAME, my = Y + 142 * BOX / FRAME;
+    var progress = Math.min(1, t / 280);
+    fg.save();
+    fg.beginPath();
+    fg.rect(0, 0, W, my + 17 + (ground - my + 30) * progress);
+    fg.clip();
+    if (progress === 1) {
+      var grad = fg.createRadialGradient(bx, ground, 5, bx, ground, 85);
+      grad.addColorStop(0, paint.ball);
+      grad.addColorStop(0.6, see(paint.pink, 0.67));
+      grad.addColorStop(1, see(paint.pink, 0));
+      fg.save();
+      fg.translate(bx, ground); fg.scale(1, 0.26); fg.translate(-bx, -ground);
+      fg.fillStyle = grad;
+      fg.fillRect(bx - 90, ground - 90, 180, 180);
+      fg.restore();
+      for (var j = 0; j < 3; j++) {
+        var q = (t / 700 + j / 3) % 1;
+        fg.strokeStyle = see(paint.holo, 1 - q);
+        fg.lineWidth = 2;
+        fg.beginPath();
+        fg.ellipse(bx, ground + 3, 20 + q * 64, 4 + q * 12, 0, 0, Math.PI * 2);
+        fg.stroke();
+      }
+      for (j = 0; j < 15; j++) {
+        q = (t / 650 + j * 0.173) % 1;
+        var x = bx + Math.sin(j * 12.3) * q * 90, y = ground - 4 - Math.sin(q * Math.PI) * (20 + j % 5 * 12);
+        fg.fillStyle = j % 3 ? paint.glow : paint.rainbow[j % 6];
+        fg.beginPath();
+        fg.ellipse(x, y, 3 + 2 * (1 - q), 5 + 3 * (1 - q), Math.sin(j), 0, Math.PI * 2);
+        fg.fill();
+      }
+      for (j = 0; j < 12; j++) {
+        fg.fillStyle = paint.ball;
+        fg.beginPath();
+        fg.arc(bx - 49 + j * 9, ground - 4 + Math.sin(t * 0.009 + j) * 3, 7 + j % 3 * 2, 0, Math.PI * 2);
+        fg.fill();
+      }
+    }
+    fg.restore();
+  };
+  // The rainbow itself: six bands from the mouth, curving down to the pool.
+  var stream = function (t) {
+    var S = BOX / FRAME;
+    g.save();
+    g.translate(X, Y);
+    g.scale(S, S);
+    var ground = (382 - Y) / S, p = Math.min(1, t / 280);
+    g.beginPath();
+    g.rect(-230, 0, 600, 130 + (ground - 130) * p);
+    g.clip();
+    var edges = [[72, 129], [79, 131], [84, 135], [87, 140], [88, 146], [85, 151], [80, 155]], bottom = -5;
+    var edge = function (i, u) {
+      var a = edges[i], v = i / 6, w = Math.sin(u * 12 - t * 0.013) * 1.3 * Math.sin(Math.PI * u), z = 1 - u;
+      return [
+        z * z * z * a[0] + 3 * z * z * u * (a[0] - 50) + 3 * z * u * u * (bottom - 35 + v * 60) + u * u * u * (bottom - 32 + v * 64) + w,
+        z * z * z * a[1] + 3 * z * z * u * (a[1] + 20) + 3 * z * u * u * (ground - 95) + u * u * u * ground
+      ];
+    };
+    for (var i = 0; i < 6; i++) {
+      g.beginPath();
+      for (var side = 0; side < 2; side++) {
+        for (var k = 0; k <= 70; k++) {
+          var q = edge(i + side, (side ? 70 - k : k) / 70);
+          if (!side && !k) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]);
+        }
+      }
+      g.closePath();
+      g.fillStyle = paint.rainbow[i];
+      g.fill();
+      g.strokeStyle = paint.rainbow[i];
+      g.lineWidth = 0.3;
+      g.stroke();
+    }
+    g.restore();
+  };
+  var sheet = null, state = 0, start = 0, last = -1, running = false, shown = -1;
+  // Which drawn frame step k of the current pose shows.
+  var frame = function (k) {
+    if (state === 0) {
+      var q = k % 173;
+      return q >= 43 && q < 49 ? pose([0, 1, 0], q - 43) : 0;
+    }
+    if (state === 1) return k < 12 ? pose([6, 16, 17, 7, 18, 19, 8], k) : 8;
+    return 10;
+  };
+  var draw = function (k) {
+    var t = k * 1000 / 24, f = frame(k);
+    shown = f;
+    g.clearRect(0, 0, W, H);
+    if (state === 2) {
+      fg.clearRect(0, 0, W, H);
+      pool(t);
+      g.drawImage(fx, 0, 0, W, H);
+    }
+    var n = at[f];
+    g.drawImage(sheet, (n % COLS) * FRAME, Math.floor(n / COLS) * FRAME, FRAME, FRAME, X, Y, BOX, BOX);
+    if (state === 2) {
+      stream(t);
+      g.drawImage(fx, 0, 0, W, H);
+    }
+  };
+  var tick = function (now) {
+    if (button.hidden || !sheet || still()) { running = false; return; }
+    requestAnimationFrame(tick);
+    var k = Math.floor((now - start) * 24 / 1000);
+    if (k === last) return;
+    last = k;
+    // Standing or queasy, nothing changes between frames: draw only a new one.
+    if (state !== 2 && frame(k) === shown) return;
+    draw(k);
+  };
+  var go = function () {
+    if (!sheet || button.hidden) return;
+    // Still: the pose each poke leads to, the rainbow already landed.
+    if (still()) { draw(state === 1 ? 12 : 48); return; }
+    if (!running) { running = true; last = -1; requestAnimationFrame(tick); }
+  };
+  var load = function () {
+    if (sheet) return;
+    var picture = new Image();
+    picture.onload = function () { sheet = picture; go(); };
+    picture.src = "/static/art/glitter-3-unicorn.webp";
+  };
+  // Never over the page's own content (review, #478): where the page is
+  // too wide to leave the unicorn room beside it, it goes. The owner
+  // wants it 15% bigger than it was (scene.css --unicorn-h); where that
+  // doesn't fit it shrinks to the room there is, but never below its
+  // old size: smaller than that, it goes too.
+  // Pages fill the whole width (desktop first, 2026-12-13). Where the page
+  // reaches the unicorn's corner, it keeps a gutter for it on the right
+  // (html.has-unicorn, scene.css) and the unicorn is measured against the
+  // page's content, not that padding. A page that leaves room (the scene's
+  // card) keeps its width.
+  var main = document.querySelector("main");
+  var meets = function (a) {
+    var b = main.getBoundingClientRect();
+    var edge = b.right - (parseFloat(getComputedStyle(main).paddingRight) || 0);
+    // A table too wide for its box sticks out past that edge unless the box
+    // scrolls it (Settings, Apps), and the unicorn would sit on its buttons.
+    main.querySelectorAll("table").forEach(function (table) {
+      if (getComputedStyle(table.parentNode).overflowX === "visible") edge = Math.max(edge, table.getBoundingClientRect().right);
+    });
+    return { edge: edge, overlaps: a.left < edge && b.left < a.right };
+  };
+  var room = function () {
+    button.hidden = false;
+    button.style.removeProperty("--unicorn-h");
+    root.classList.remove("has-unicorn");
+    if (getComputedStyle(button).display === "none") {
+      button.hidden = true;
+      return;
+    }
+    if (main) {
+      var a = button.getBoundingClientRect();
+      var m = meets(a);
+      if (m.overlaps) {
+        root.classList.add("has-unicorn");
+        m = meets(a);
+      }
+      if (m.overlaps) {
+        var fit = Math.floor(a.right - m.edge - 8);
+        if (fit >= a.width / 1.15) button.style.setProperty("--unicorn-h", fit + "px");
+        else {
+          button.hidden = true;
+          root.classList.remove("has-unicorn");
+        }
+      }
+    }
+    if (!button.hidden) { load(); go(); }
+  };
+  room();
+  window.addEventListener("resize", room);
+  button.addEventListener("click", function () {
+    state = (state + 1) % 3;
+    shown = -1;
+    start = performance.now();
+    colours();
+    go();
+  });
+});
+
+// Punk's page headings as ransom notes (#478). Only when the live look asks for it (--punk-ransom: 1,
+// the theme's scene.css), only headings that are plain words, and the
+// words stay whole for screen readers: the letters are hidden from them.
+// Without JavaScript the headings are simply plain.
+whenStyled(function () {
+  var root = document.documentElement;
+  if (getComputedStyle(root).getPropertyValue("--punk-ransom").trim() !== "1") return;
+  document.querySelectorAll("main h1, main h2, main .how-title").forEach(function (heading) {
+    // A side panel's small label (aside) is not a page heading.
+    if (heading.closest(".home-intro, aside") || heading.classList.contains("visually-hidden") || heading.children.length) return;
+    var words = heading.textContent.trim();
+    if (!words || words.length > 48) return;
+    var whole = document.createElement("span");
+    whole.className = "visually-hidden";
+    whole.textContent = words;
+    var cut = document.createElement("span");
+    cut.className = "ransom";
+    cut.setAttribute("aria-hidden", "true");
+    Array.from(words).forEach(function (letter) {
+      var scrap = document.createElement("span");
+      var gap = /\s/.test(letter);
+      scrap.className = gap ? "ransom-gap" : "ransom-letter";
+      scrap.textContent = gap ? " " : letter;
+      cut.appendChild(scrap);
+    });
+    heading.textContent = "";
+    heading.appendChild(whole);
+    heading.appendChild(cut);
+  });
+});
 
 // A page that comes back with something to fix, or with how a change went,
 // starts a screen reader there: a new page otherwise reads only its title,
@@ -982,8 +1323,250 @@
   });
 })();
 
+// "Add 3 hosts" (Settings, Hosts, through Portainer) follows the ticks.
+(function () {
+  var said = document.querySelector("[data-hosts-ticked]");
+  if (!said) return;
+  var form = said.closest("form");
+  var word = form.querySelector("[data-hosts-word]");
+  var count = function () {
+    var on = form.querySelectorAll("input[name=host]:checked").length;
+    said.textContent = on;
+    word.textContent = on === 1 ? "host" : "hosts";
+  };
+  form.addEventListener("change", count);
+  window.addEventListener("pageshow", count);
+})();
+
+// "Add a host": three ready-made choices tick the boxes below them (#629).
+// Only the boxes are sent. A box changed by hand is "Choose myself".
+(function () {
+  "use strict";
+  var choice = document.querySelector("#main .add-allow .allow-choice");
+  if (!choice) return;
+  var picks = Array.from(choice.querySelectorAll('input[type="radio"]'));
+  var boxes = Array.from(choice.closest(".add-allow").querySelectorAll('input[name="allow"]'));
+  var ticking = false;
+
+  function words(pick) { return pick.value ? pick.value.split(",") : null; }
+
+  // The browser may bring back ticks of its own after a reload.
+  function settle() {
+    var on = boxes.filter(function (box) { return box.checked; }).map(function (box) { return box.value; });
+    var fits = picks.find(function (pick) {
+      var list = words(pick);
+      return list && list.length === on.length && list.every(function (word) { return on.indexOf(word) !== -1; });
+    });
+    (fits || picks[picks.length - 1]).checked = true;
+  }
+
+  choice.addEventListener("change", function (event) {
+    var list = words(event.target);
+    if (!list) return;
+    ticking = true;
+    boxes.forEach(function (box) {
+      var on = list.indexOf(box.value) !== -1;
+      if (box.checked === on) return;
+      box.checked = on;
+      // As if ticked by hand, so "Select all" hears of it.
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    ticking = false;
+  });
+  boxes.forEach(function (box) {
+    box.addEventListener("change", function () { if (!ticking) picks[picks.length - 1].checked = true; });
+  });
+  window.addEventListener("pageshow", settle);
+  settle();
+  choice.hidden = false;
+})();
+
+// A list of tick boxes sent under one name (groups, tags, days, what a host
+// may do) gets one "Select all" above it. A single on/off setting is not a
+// list, and the tables with a select all of their own (`.pick-box`) keep it.
+// A part folded away (a host's more powerful permissions) is a list of its
+// own, so nothing out of sight is ever ticked; only groups folded under a
+// count of what is ticked belong to the list around them.
+(function () {
+  "use strict";
+  var words = document.body.getAttribute("data-select-all");
+  var page = document.getElementById("main");
+  if (!words || !page) return;
+  var lists = [];
+  var made = 0;
+
+  // One the page advises against (`data-alone`): ticked only by itself, but
+  // unticked with the rest.
+  function alone(box) { return box.hasAttribute("data-alone"); }
+
+  function show(list) {
+    var on = list.boxes.filter(function (box) { return box.checked; }).length;
+    var off = list.boxes.some(function (box) { return !box.checked && !alone(box); });
+    list.all.checked = on > 0 && !off;
+    list.all.indeterminate = on > 0 && off;
+  }
+
+  function control(list) {
+    var row = document.createElement("div");
+    // The same size of box as the list it heads.
+    var like = list.boxes[0].closest(".choice, .perm");
+    row.className = "select-all" + (like ? like.classList.contains("choice") ? " choice" : " perm" : "");
+    list.all = document.createElement("input");
+    list.all.type = "checkbox";
+    list.all.autocomplete = "off";
+    made += 1;
+    list.all.id = "select-all-" + made;
+    var label = document.createElement("label");
+    label.htmlFor = list.all.id;
+    // A second list in the same table says what it is of.
+    label.textContent = list.boxes[0].getAttribute("data-select-all") || words;
+    row.append(list.all, label);
+    list.all.addEventListener("change", function () {
+      var on = list.all.checked;
+      list.boxes.forEach(function (box) {
+        if (box.checked === on || (on && alone(box))) return;
+        box.checked = on;
+        // As if ticked by hand, so counts and save bars hear of it.
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    });
+    return row;
+  }
+
+  // Above the first box of the list: inside whatever holds all of them, but
+  // above the whole table when they run down a column of one.
+  function place(boxes, row) {
+    var holder = boxes[0].parentElement;
+    while (!boxes.every(function (box) { return holder.contains(box); })) holder = holder.parentElement;
+    if (/^(TABLE|THEAD|TBODY|TR|UL|OL)$/.test(holder.tagName)) {
+      var whole = holder.closest("table, ul, ol");
+      var wrap = whole.closest(".table-wrap") || whole;
+      wrap.before(row);
+      return;
+    }
+    var first = boxes[0];
+    while (first.parentElement !== holder) first = first.parentElement;
+    first.before(row);
+  }
+
+  function scan() {
+    // A part of the page drawn again takes its old lists with it.
+    lists = lists.filter(function (list) {
+      if (list.boxes.every(function (box) { return box.isConnected; })) return true;
+      list.row.remove();
+      list.boxes.forEach(function (box) { delete box.bottleshipListed; });
+      return false;
+    });
+    var found = [];
+    page.querySelectorAll('input[type="checkbox"][name]').forEach(function (box) {
+      if (box.bottleshipListed || box.disabled || box.hidden || box.classList.contains("pick-box") || box.getAttribute("role") === "switch") return;
+      var owner = box.form || page;
+      var part = box.closest("details:not(.folded-group)");
+      var list = found.find(function (one) { return one.owner === owner && one.part === part && one.name === box.name; });
+      if (!list) {
+        list = { owner: owner, part: part, name: box.name, boxes: [] };
+        found.push(list);
+      }
+      list.boxes.push(box);
+    });
+    found.forEach(function (list) {
+      if (list.boxes.length < 2) return;
+      list.row = control(list);
+      place(list.boxes, list.row);
+      list.boxes.forEach(function (box) { box.bottleshipListed = true; });
+      lists.push(list);
+      show(list);
+    });
+  }
+
+  function showAll() { lists.forEach(show); }
+  page.addEventListener("change", function (event) {
+    lists.forEach(function (list) { if (list.boxes.indexOf(event.target) !== -1) show(list); });
+  });
+  page.addEventListener("reset", function () { setTimeout(showAll, 0); });
+  window.addEventListener("pageshow", showAll);
+  scan();
+  // Panels that arrive later get theirs too.
+  var soon = null;
+  new MutationObserver(function () {
+    if (soon) return;
+    soon = requestAnimationFrame(function () { soon = null; scan(); });
+  }).observe(page, { childList: true, subtree: true });
+})();
+
+// A choice that shows another side of the page goes there when picked. With
+// the keyboard the arrows pick on the way past, so the button stays then.
+(function () {
+  "use strict";
+  document.querySelectorAll("form.goes-on-pick").forEach(function (form) {
+    var byPointer = false;
+    form.classList.add("goes-by-itself");
+    form.addEventListener("pointerdown", function () { byPointer = true; });
+    form.addEventListener("keydown", function () {
+      byPointer = false;
+      form.classList.remove("goes-by-itself");
+    });
+    form.addEventListener("change", function () { if (byPointer) form.submit(); });
+  });
+})();
+
 // A page's titles and rows rise in when it arrives (the motion's sheet, #547),
 // not again each time a live list is redrawn with new figures.
 setTimeout(function () {
   document.documentElement.classList.add("arrived");
 }, 2500);
+
+// The "i" beside a heading (#606): its text opens under it. Without this it
+// opens in the middle of the screen.
+(function () {
+  "use strict";
+  var open = null;
+  document.addEventListener("toggle", function (event) {
+    var text = event.target;
+    if (!text.classList || !text.classList.contains("how-text")) return;
+    if (event.newState !== "open") {
+      if (open === text) open = null;
+      return;
+    }
+    var button = document.querySelector('[popovertarget="' + text.id + '"]');
+    if (!button) return;
+    open = text;
+    var at = button.getBoundingClientRect();
+    var width = text.offsetWidth;
+    var left = Math.min(at.left, document.documentElement.clientWidth - width - 8);
+    var below = at.bottom + 6;
+    var fits = below + text.offsetHeight <= window.innerHeight;
+    text.style.inset = "auto";
+    text.style.margin = "0";
+    text.style.left = Math.max(8, left) + "px";
+    text.style.top = (fits ? below : Math.max(8, at.top - 6 - text.offsetHeight)) + "px";
+  }, true);
+  // It is placed once, so it goes when the page moves under it.
+  window.addEventListener("scroll", function (event) {
+    if (open && !open.contains(event.target)) open.hidePopover();
+  }, true);
+})();
+
+// Settings, Apps: where the chosen app keeps its key, under the key's box.
+(function () {
+  "use strict";
+  var kind = document.getElementById("kind");
+  var hint = document.querySelector("[data-key-hints]");
+  if (!kind || !hint) return;
+  var hints = JSON.parse(hint.getAttribute("data-key-hints"));
+  // Boxes only some apps use (#633). Off as well as hidden, so nothing typed
+  // for another app is sent along.
+  var some = document.querySelectorAll("[data-for-kinds]");
+  function show() {
+    some.forEach(function (box) {
+      var used = JSON.parse(box.getAttribute("data-for-kinds")).indexOf(kind.value) !== -1;
+      box.hidden = !used;
+      box.querySelectorAll("input").forEach(function (input) { input.disabled = !used; });
+    });
+  }
+  show();
+  kind.addEventListener("change", function () {
+    hint.textContent = hints[kind.value] || "";
+    show();
+  });
+})();

@@ -17,6 +17,8 @@ disallowed-methods = [
     { path = "bottleship::auth::service::Auth::reset_password_from_server_shell", reason = "gives anyone a new password without proof; only the bottleship command on the server itself may call it, never a web page" },
     { path = "bottleship::auth::Auth::plugins_off_from_server", reason = "switches plugins off with no sign-in; only the bottleship command on the server itself may call it, never a web page" },
     { path = "bottleship::caddy::Caddy::connect_from_server_shell", reason = "chooses the domain and changes Caddy without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::traefik::Traefik::connect_from_server_shell", reason = "chooses the domain and writes Traefik's settings without proof; only the bottleship command on the server itself may call it, never a web page" },
+    { path = "bottleship::traefik::Traefik::take_away_from_server_shell", reason = "takes the sign-in off apps without proof; only the bottleship command on the server itself may call it, never a web page" },
     { path = "bottleship::auth::service::Auth::unblock_name_from_server_shell", reason = "lifts a name's guessing block without proof; only the bottleship command on the server itself may call it, never a web page" },
     { path = "bottleship::auth::service::Auth::unblock_from_server_shell", reason = "lifts guessing blocks without proof; only the bottleship command on the server itself may call it, never a web page" },
 ]

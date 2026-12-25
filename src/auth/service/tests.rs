@@ -207,3 +207,76 @@ async fn first_admin_uses_up_the_code() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// The password counts for 10 minutes after the last admin action, an hour at
+/// most, in that browser only, and nothing but the password brings it back
+/// (#636).
+#[tokio::test]
+async fn admin_work_keeps_the_password_fresh_for_an_hour_at_most() {
+    const MINUTE: i64 = 60;
+    const PASSWORD: &str = "correct horse battery staple";
+    let folder = tempfile::tempdir().unwrap();
+    let db = crate::db::open(&Config::with_data_dir(folder.path()))
+        .await
+        .unwrap();
+    let auth = Auth::new(db, SecretKey::random().unwrap());
+    let from = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let start = 1_800_000_000;
+    let NewAccountOutcome::Created(account) = auth
+        .create_first_admin("owner", PASSWORD, start)
+        .await
+        .unwrap()
+    else {
+        panic!("the first admin wasn't made");
+    };
+    let mut tokens = Vec::new();
+    for _ in 0..3 {
+        match auth
+            .start_login("owner", PASSWORD, from, start)
+            .await
+            .unwrap()
+        {
+            LoginOutcome::LoggedIn(logged_in) => tokens.push(logged_in.token),
+            other => panic!("unexpected login outcome: {other:?}"),
+        }
+    }
+    let (busy, idle, late) = (&tokens[0], &tokens[1], &tokens[2]);
+
+    // At work every 9 minutes: never asked, until the hour is over.
+    for minutes in [9, 18, 27, 36, 45, 54] {
+        let at = start + minutes * MINUTE;
+        assert!(auth.confirmed_lately(busy, at).await.unwrap(), "{minutes}");
+        auth.note_admin_action(busy, at).await.unwrap();
+    }
+    let hour = start + 60 * MINUTE;
+    assert!(auth.confirmed_lately(busy, hour - 1).await.unwrap());
+    assert!(!auth.confirmed_lately(busy, hour).await.unwrap());
+    auth.note_admin_action(busy, hour).await.unwrap();
+    assert!(!auth.confirmed_lately(busy, hour).await.unwrap());
+
+    // The same person's other browser got nothing from that work.
+    let ten = start + 10 * MINUTE;
+    assert!(auth.confirmed_lately(idle, ten - 1).await.unwrap());
+    assert!(!auth.confirmed_lately(idle, ten).await.unwrap());
+
+    // Once the 10 minutes are over, an action doesn't bring them back.
+    auth.note_admin_action(late, ten).await.unwrap();
+    assert!(!auth.confirmed_lately(late, ten).await.unwrap());
+    assert!(!auth.confirmed_lately(late, ten + 1).await.unwrap());
+    assert!(
+        !auth
+            .confirmed_lately("no such session", start)
+            .await
+            .unwrap()
+    );
+
+    // The password does, for that browser, and the hour starts again.
+    assert_eq!(
+        auth.confirm_it_is_you(account, late, PASSWORD, from, hour)
+            .await
+            .unwrap(),
+        crate::auth::Proof::Proved
+    );
+    assert!(auth.confirmed_lately(late, hour + 1).await.unwrap());
+    assert!(!auth.confirmed_lately(idle, hour + 1).await.unwrap());
+}

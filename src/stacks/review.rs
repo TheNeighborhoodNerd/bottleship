@@ -471,6 +471,25 @@ pub fn shared_elsewhere(
 /// A stack's place from a page's address, every part checked: the machine
 /// id, the kind and folder role words, the folder number and the name.
 pub fn place_from_query<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Option<(String, StackPlace)> {
+    place(&get).filter(|(_, place)| place.folder <= 3)
+}
+
+/// The folder number Ghostship gives a compose project it found only by its
+/// containers: no file of it is in a folder the host names.
+pub const CONTAINERS_ONLY: u8 = u8::MAX;
+
+/// [`place_from_query`] for the stack's own page, which also shows (and only
+/// shows) a project known by its containers alone. Nothing that changes or
+/// reads files takes one.
+pub fn place_to_show<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Option<(String, StackPlace)> {
+    place(&get).filter(|(_, place)| {
+        place.folder <= 3
+            || (place.folder == CONTAINERS_ONLY
+                && place.kind == ghostship_proto::stacks::StackKind::Compose)
+    })
+}
+
+fn place<'a>(get: &impl Fn(&str) -> Option<&'a str>) -> Option<(String, StackPlace)> {
     let machine = get("machine")?.trim();
     if machine.is_empty() || machine.len() > 64 {
         return None;
@@ -478,9 +497,6 @@ pub fn place_from_query<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Option<(St
     let kind = kind_of(get("kind")?)?;
     let role = role_of(get("role")?)?;
     let folder: u8 = get("folder")?.parse().ok()?;
-    if folder > 3 {
-        return None;
-    }
     let name = get("name")?;
     if name != ghostship_proto::stacks::LOOSE_FILES && !stack_name_ok(name) {
         return None;

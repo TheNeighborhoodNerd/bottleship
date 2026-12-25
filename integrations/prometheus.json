@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "key": "prometheus",
+  "name": "Prometheus",
+  "version": "1.0.0",
+  "find": {
+    "images": ["prom/prometheus", "quay.io/prometheus/prometheus"],
+    "port": 9090,
+    "key_hint": "No key needed, or user:password if it asks for one"
+  },
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "health": {
+    "path": "/-/healthy"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/query?query=up",
+      "rows": "data.result",
+      "only": ["{value.1|is:1}"],
+      "summary": true,
+      "expect": ["{status|is:success}"],
+      "lines": [
+        {
+          "main": ["up"],
+          "detail": ["up_label"],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/query?query=up",
+      "rows": "data.result",
+      "only": ["{value.1|is:0}"],
+      "summary": true,
+      "lines": [
+        {
+          "main": ["down"],
+          "detail": ["down_label"],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/alerts",
+      "rows": "data.alerts",
+      "only": ["{state|is:firing}"],
+      "summary": true,
+      "lines": [
+        {
+          "main": ["firing"],
+          "detail": ["firing_label"],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "up": "{count}",
+    "up_label": "Targets up",
+    "down": "{count}",
+    "down_label": "Targets down",
+    "firing": "{count}",
+    "firing_label": "Alerts firing"
+  },
+  "actions": []
+}

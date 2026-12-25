@@ -1,4 +1,6 @@
-//! The admin's own Home becomes a page (#464, 2026-12-03).
+//! The admin's own Home becomes a page (#464, 2026-12-03: "Your own
+//! Home" becomes an ordinary HTML page, and an own Home uploaded before moves over
+//! as a page).
 //!
 //! Until 0.0.2 an admin could upload one HTML file or a zip on Settings ->
 //! Homepage as "Your own Home", shown sandboxed at `/`. Every page can hold

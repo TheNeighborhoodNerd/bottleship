@@ -257,6 +257,13 @@ pub fn set_with(
     Ok(true)
 }
 
+/// Whether any machine has a limit of its own.
+pub fn any(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS (SELECT 1 FROM machine_limits)", [], |row| {
+        row.get(0)
+    })
+}
+
 /// Back to the standard limits, all of them.
 pub fn reset(db: &Connection, machine: &str) -> rusqlite::Result<()> {
     db.execute(

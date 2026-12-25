@@ -1,4 +1,5 @@
--- Migration 122. Report to Admin (#468, 2026-12-04). Each report belongs
+-- Migration 122. Report to Admin (#468, 2026-12-04: a way for users to
+-- report problems and ask for features). Each report belongs
 -- to the account that sent it and goes with it. Admins reply, and mark it
 -- New, Seen or Done. Text is capped here as well as in Rust.
 CREATE TABLE reports (

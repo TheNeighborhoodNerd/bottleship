@@ -217,11 +217,71 @@ pub fn caddy_why(why: crate::caddy::bring::Why) -> &'static str {
         Why::NoApp => "no app, only a redirect or an answer",
         Why::OtherFile => "in another file, which you can import too",
         Why::TooMany => "there are more sites than Bottleship reads at once",
+        Why::Pattern => "a pattern of names, not one address",
+        Why::Rule => "its rule is written in a way Bottleship can't read",
+        Why::NoAddress => "its rule names no web address",
+        Why::OnlyAPart => "only a part of that address leads there",
+        Why::NotWorking => "Traefik has no working app behind it now",
+        Why::NotWeb => "not a web page",
     }
 }
 
+/// Empty for what is known by its name alone.
 pub fn caddy_line(line: usize) -> String {
-    format!("Line {line}: ")
+    if line == 0 {
+        String::new()
+    } else {
+        format!("Line {line}: ")
+    }
+}
+
+pub const TRAEFIK: &str = "Traefik";
+pub const TRAEFIK_LEAD: &str =
+    "Bring in the apps your Traefik already sends visitors to, with their addresses and icons.";
+pub const TRAEFIK_HOW: &str = "Bottleship asks your Traefik once what it serves, from container labels and settings files alike. You see every address first and choose which to add. Nothing in Traefik changes, and passwords in its settings are never shown or kept.";
+pub const TRAEFIK_ADDRESS: &str = "Traefik's dashboard address";
+pub const TRAEFIK_ADDRESS_HINT: &str =
+    "As this server reaches it, such as http://traefik:8080. The dashboard must be on.";
+pub const TRAEFIK_LOGIN: &str = "The dashboard asks for a password";
+pub const TRAEFIK_NAME: &str = "User name";
+pub const TRAEFIK_PASS: &str = "Password";
+pub const TRAEFIK_PASS_HINT: &str = "Used for this one question and not kept.";
+pub const TRAEFIK_READ: &str = "Show its addresses";
+pub const TRAEFIK_ADDRESS_BAD: &str = "That isn't an address Bottleship can use. It looks like http://traefik:8080, without a name or password in it.";
+pub const TRAEFIK_PASSWORD: &str =
+    "Traefik's dashboard asks for a user name and password, or doesn't accept the ones you gave.";
+pub const TRAEFIK_CERTIFICATE: &str = "This server doesn't trust the certificate at that address, so nothing was sent. Use the name the certificate is for, or an http:// address on your own network.";
+pub const TRAEFIK_MOVED: &str = "That address sends visitors on to another one. Give the address you end up at in the browser when the dashboard is open.";
+pub const TRAEFIK_NO_API: &str = "Something answers there, but not Traefik's dashboard. Is it turned on in Traefik, and is this its address?";
+pub const TRAEFIK_NOT_ONE: &str =
+    "What answers there isn't a Traefik that Bottleship can read. Traefik 2 and 3 work.";
+pub const TRAEFIK_TITLE: &str = "Addresses in your Traefik";
+pub const TRAEFIK_INTRO: &str = "Untick what you don't want. Nothing changes until you press Add ticked apps, and nothing in Traefik changes at all.";
+pub const TRAEFIK_NOTHING_USABLE: &str = "None of the addresses in Traefik can be added.";
+pub const TRAEFIK_NONE: &str = "This Traefik serves no web addresses yet.";
+pub const TRAEFIK_ITSELF: &str = "Traefik's own dashboard";
+pub const TRAEFIK_LEFT_INTRO: &str =
+    "These aren't in the list above. They stay in Traefik and keep working as they do now.";
+pub const TRAEFIK_SWITCH: &str = "To put Bottleship's sign-in in front of these apps, connect Traefik on the Proxy page. First take their old routers out of Traefik.";
+pub const TRAEFIK_SWITCH_LINK: &str = "Connect Traefik";
+
+pub fn traefik_no_answer(why: &str) -> String {
+    format!("Bottleship couldn't ask Traefik: {why}.")
+}
+
+pub fn traefik_answered(status: u16) -> String {
+    format!("Traefik answered with error {status}. Try again, or look in Traefik's log.")
+}
+
+/// [`caddy_sign_in`], for an address Traefik serves.
+pub fn traefik_sign_in(sign_in: crate::caddy::bring::SignIn) -> &'static str {
+    use crate::caddy::bring::SignIn;
+    match sign_in {
+        SignIn::None => "None in Traefik",
+        SignIn::Password => "A password in Traefik",
+        SignIn::Unknown => "Can't tell: a Traefik plugin",
+        other => caddy_sign_in(other),
+    }
 }
 
 pub fn caddy_skipped_main(site: &str) -> String {
@@ -241,7 +301,7 @@ pub fn caddy_switch_one(name: &str) -> String {
 }
 
 /// The done page's title: the apps added, and those Bottleship had already
-/// (testbench, 2026-12-17 when all 3 were there).
+/// (testbench, 2026-12-17: "3 apps added" when all 3 were there).
 pub fn caddy_done(new: usize, had: usize, place: &str) -> String {
     let apps = |count: usize| if count == 1 { "app" } else { "apps" };
     let were = if had == 1 { "was" } else { "were" };
@@ -256,8 +316,8 @@ pub fn caddy_done(new: usize, had: usize, place: &str) -> String {
     }
 }
 
-pub const HOST: &str = "From your server";
-pub const HOST_LEAD: &str = "Bottleship found these apps on your hosts. Import brings the app's own file over for you. You see what is in it before anything is added.";
+/// Above the apps found on paired hosts.
+pub const HOST: &str = "Found on your hosts";
 pub const HOST_HOW: &str = "The app keeps running and isn't changed. Ghostship copies that one file, Bottleship reads it, and both copies are deleted straight after. A big status history can take a minute.";
 pub const HOST_IMPORT: &str = "Import";
 pub const HOST_NOT_ALLOWED: &str = "This host doesn't allow it yet. Such a file can hold the app's passwords, so only someone on the host can turn it on: put this line in Ghostship's settings there, then restart Ghostship.";
@@ -283,6 +343,8 @@ pub fn host_app(app: ghostship_proto::app_files::App) -> &'static str {
         App::Portainer => "Portainer",
         App::Dozzle => "Dozzle",
         App::Caddy => "Caddy",
+        App::Homelable => "Homelable",
+        App::Beszel => "Beszel",
     }
 }
 
@@ -296,6 +358,8 @@ pub fn host_app_brings(app: ghostship_proto::app_files::App) -> &'static str {
         App::Portainer => "the stacks made in it",
         App::Dozzle => "its container alerts",
         App::Caddy => "the sites in its Caddyfile",
+        App::Homelable => "its network map",
+        App::Beszel => "its hosts, alert limits, network monitors and alert addresses",
     }
 }
 
@@ -330,6 +394,405 @@ pub const COLON: &str = ": ";
 pub const CADDY_THE_MENU: &str = "the menu";
 pub const CADDY_HERE_NAME: &str = "Bottleship";
 pub const CADDY_GATE_LINE: &str = "import bottleship_gate";
+
+pub const HOMELABLE: &str = "Network map from Homelable";
+pub const HOMELABLE_LEAD: &str = "Bring the names, types and places from your Homelable map to your devices on Network and \"My diagram\".";
+pub const HOMELABLE_HOW: &str = "Choose Homelable's database (homelab.db), or its YAML export. The database matches devices by hardware address and keeps your layout; the export matches by IP address and has no layout. Notes come over where a device has none here, and links you drew there become your own links on the Hardware Map. The file isn't kept.";
+pub const HOMELABLE_FILE: &str = "Homelable's database or export";
+pub const HOMELABLE_TITLE: &str = "Found in your Homelable map";
+pub const HOMELABLE_ADD: &str = "Bring these over";
+pub const HOMELABLE_NOT_READ: &str = "That isn't a Homelable database or export that can be read.";
+pub const HOMELABLE_NONE: &str = "Nothing to bring over: no device in the file is on Network and still missing something the file has.";
+pub const HOMELABLE_NAME: &str = "New name";
+pub const HOMELABLE_TYPE: &str = "Type";
+pub const HOMELABLE_PLACE: &str = "Place on My diagram";
+pub const HOMELABLE_PLACED: &str = "As in Homelable";
+pub const HOMELABLE_LABEL: &str = "Line label";
+pub const HOMELABLE_NOTES: &str = "Notes";
+pub const HOMELABLE_LINKS: &str = "Links you drew in Homelable";
+pub const HOMELABLE_FROM: &str = "From";
+pub const HOMELABLE_TO: &str = "To";
+pub const HOMELABLE_LINK_LABEL: &str = "Label";
+pub const HOMELABLE_BRING: &str = "Bring over";
+
+/// The first line of a note, and how much more there is.
+pub fn homelable_note(notes: &str) -> String {
+    let mut lines = notes.lines();
+    let first = lines.next().unwrap_or_default();
+    let mut said: String = first.chars().take(60).collect();
+    if said.len() < first.len() {
+        said.push('\u{2026}');
+    }
+    let all = notes.lines().count();
+    if all > 1 {
+        said.push_str(&format!(" ({all} lines)"));
+    }
+    said
+}
+
+pub fn homelable_link(from: &str, to: &str) -> String {
+    format!("Bring over the link from {from} to {to}")
+}
+
+/// What the file holds that stays behind, and what is kept as it is here.
+pub fn homelable_left(found: &super::homelable::Matched) -> Vec<String> {
+    let mut said = Vec::new();
+    let mut say = |count: usize, one: &str, many: &str| match count {
+        0 => {}
+        1 => said.push(format!("1 {one}")),
+        _ => said.push(format!("{count} {many}")),
+    };
+    say(
+        found.links_left,
+        "link ends at something that isn't on Network and isn't brought in.",
+        "links end at something that isn't on Network and aren't brought in.",
+    );
+    say(
+        found.notes_kept,
+        "device keeps the notes it has here.",
+        "devices keep the notes they have here.",
+    );
+    say(
+        found.long_labels,
+        "link label is too long for a line.",
+        "link labels are too long for a line.",
+    );
+    say(
+        found.other_canvases,
+        "other canvas isn't read, only the first.",
+        "other canvases aren't read, only the first.",
+    );
+    say(
+        found.missing,
+        "device in the file isn't on Network.",
+        "devices in the file aren't on Network.",
+    );
+    say(
+        found.names_kept,
+        "name given here stays.",
+        "names given here stay.",
+    );
+    say(
+        found.types_kept,
+        "type chosen here stays.",
+        "types chosen here stay.",
+    );
+    say(
+        found.places_kept,
+        "device keeps its place on My diagram.",
+        "devices keep their place on My diagram.",
+    );
+    said
+}
+
+pub fn homelable_more(most: usize) -> String {
+    format!(
+        "Only the first {most} devices are shown. Choose the file again afterwards for the rest."
+    )
+}
+
+pub fn log_homelable(count: usize, links: usize) -> String {
+    let devices = if count == 1 { "device" } else { "devices" };
+    let drawn = if links == 1 { "link" } else { "links" };
+    format!("{count} {devices} updated and {links} {drawn} added from Homelable's map")
+}
+
+/// The list at the top of the Import page, and what each app in it is called.
+pub const FROM: &str = "Import from";
+/// The choices that share a part of the page.
+pub const FROM_APPS: &str = "homarr homepage organizr";
+pub const FROM_USERS: &str = "jellyfin plex";
+pub const FROM_BESZEL: &str = "Beszel";
+pub const FROM_CADDY: &str = "Caddy";
+pub const FROM_DOZZLE: &str = "Dozzle";
+pub const FROM_HOMARR: &str = "Homarr";
+pub const FROM_HOMELABLE: &str = "Homelable";
+pub const FROM_HOMEPAGE: &str = "Homepage";
+pub const FROM_JELLYFIN: &str = "Jellyfin";
+pub const FROM_ORGANIZR: &str = "Organizr";
+pub const FROM_PLEX: &str = "Plex";
+pub const FROM_PORTAINER: &str = "Portainer";
+pub const FROM_SCANOPY: &str = "Scanopy";
+pub const FROM_KUMA: &str = "Uptime Kuma";
+
+pub const BESZEL: &str = "Import from Beszel";
+pub const BESZEL_FILE: &str = "Beszel's data.db";
+pub const BESZEL_FILE_HINT: &str = "Stop Beszel before you copy it, or take the file from one of Beszel's own backups. While it runs, its newest settings are in another file.";
+pub const BESZEL_NOT_READ: &str = "That isn't Beszel's data.db, or it was copied while Beszel was running, when most of it is in another file. Stop Beszel, copy data.db again, then choose it here.";
+pub const BESZEL_NO_HOSTS: &str = "There are no hosts in that file. If Beszel was running when it was copied, stop Beszel, copy data.db again, then choose it here.";
+pub const BESZEL_TOO_BIG: &str = "That file is too big to read.";
+pub const BESZEL_EXPIRED: &str =
+    "That list waited too long, or was used already. Read the file again.";
+pub const BESZEL_LEAD: &str = "Nothing is saved yet. Untick what you don't want.";
+pub const BESZEL_HOSTS: &str = "Hosts and alert limits";
+pub const BESZEL_HOSTS_HINT: &str = "Beszel has one limit; here there are two: a warning, then critical. Beszel's becomes the warning, and the critical one is suggested.";
+pub const BESZEL_REPLACES: &str =
+    "Where a host here already has limits of its own, these replace them.";
+pub const BESZEL_THERE: &str = "In Beszel";
+pub const BESZEL_HERE: &str = "In Bottleship";
+pub const BESZEL_LATER: &str = "Not in Bottleship yet";
+pub const BESZEL_LEAVE: &str = "Leave out";
+pub const BESZEL_CHECKS: &str = "Network monitors, as status checks";
+pub const BESZEL_USE: &str = "Bring over";
+pub const BESZEL_WHAT: &str = "What";
+pub const BESZEL_KIND: &str = "Kind";
+pub const BESZEL_OFTEN: &str = "How often";
+pub const BESZEL_STATE: &str = "State";
+pub const BESZEL_NEW: &str = "New";
+pub const BESZEL_HAVE: &str = "You have this one";
+pub const BESZEL_PLACES: &str = "Where alerts are sent";
+pub const BESZEL_SERVICE: &str = "Service";
+pub const BESZEL_ADDRESS: &str = "Address";
+pub const BESZEL_PLACES_HINT: &str =
+    "Each gets the alerts a new place starts with. Change them later in Settings, Alerts.";
+pub const BESZEL_CANT_SEND: &str = "Bottleship can't send there yet";
+pub const BESZEL_NO_MAIL: &str = "Set up Email in Settings first, or nothing is sent.";
+pub const BESZEL_STAYS: &str = "Stays behind";
+pub const BESZEL_STAYS_HINT: &str =
+    "Past readings, accounts and passwords, and quiet hours (set those in Settings, Alerts).";
+pub const BESZEL_CANCEL: &str = "Cancel";
+pub const BESZEL_NOTHING: &str = "Nothing was chosen, so nothing was saved.";
+pub const BESZEL_IMPORTED: &str = "Imported.";
+pub const BESZEL_WAITS: &str = "Its limits are waiting for it";
+pub const BESZEL_BY_THEMSELVES: &str =
+    "Disks and containers show up by themselves once Ghostship runs there.";
+pub const BESZEL_LOG_SUBJECT: &str = "import";
+pub const BESZEL_TO_CHECKS: &str = "Status checks";
+pub const BESZEL_TO_ALERTS: &str = "Alerts";
+
+pub fn beszel_host(name: &str) -> String {
+    format!("{name} in Bottleship")
+}
+
+/// The heading of a kind of limit.
+pub fn beszel_limit(kind: crate::machines::limits::Kind) -> &'static str {
+    use crate::machines::limits::Kind;
+    match kind {
+        Kind::Disk => "Disk",
+        Kind::Hot => "Temperature",
+        Kind::Cpu => "Processor",
+        Kind::Memory => "Memory",
+        Kind::Load => "Load",
+        Kind::Network => "Network",
+    }
+}
+
+/// A warning and a critical level: "80 % / 95 %".
+pub fn beszel_pair(limit: &super::beszel::Limit) -> String {
+    use crate::machines::limits::Kind;
+    let unit = match limit.kind {
+        Kind::Hot => "\u{b0}C",
+        Kind::Network => "MB/s",
+        Kind::Disk | Kind::Cpu | Kind::Memory | Kind::Load => "%",
+    };
+    format!(
+        "{}\u{a0}{unit} / {}\u{a0}{unit}",
+        limit.pair.warning, limit.pair.critical
+    )
+}
+
+pub fn beszel_after(minutes: u32) -> String {
+    format!("after {minutes} min")
+}
+
+/// Hosts with no match here. Their limits wait for their name.
+pub fn beszel_later(names: &[&str]) -> String {
+    match names {
+        [one] => format!(
+            "{one} needs Ghostship first. Its limits are kept and used when a host with that name is added."
+        ),
+        _ => format!(
+            "{} need Ghostship first. Their limits are kept and used when hosts with those names are added.",
+            names.join(", ")
+        ),
+    }
+}
+
+pub fn beszel_every(minutes: i64) -> String {
+    match minutes {
+        1 => "every minute".to_owned(),
+        _ => format!("every {minutes} minutes"),
+    }
+}
+
+/// What differs from the monitor in Beszel, if it is worth saying.
+pub fn beszel_note(note: &crate::uptime::kuma::Note) -> Option<String> {
+    use crate::uptime::kuma::Note;
+    Some(match note {
+        Note::Every { seconds, .. } => format!("Every {seconds} seconds in Beszel"),
+        Note::Paused => "Switched off in Beszel, so it comes in paused".to_owned(),
+        Note::AnyCertificate => {
+            "Beszel accepted any certificate here, so only the front page is checked".to_owned()
+        }
+        Note::Renamed(name) => format!("The name was taken, so it is called {name}"),
+        Note::SharedWith(name) => format!("Shares its address's check with {name}"),
+        Note::PublicResolver => {
+            "Asks a public DNS server, so it checks the internet rather than your network"
+                .to_owned()
+        }
+        Note::Shortened
+        | Note::RetriesCapped
+        | Note::RetryPace
+        | Note::WordRules
+        | Note::CodesDropped => return None,
+    })
+}
+
+/// What a monitor looks at.
+pub fn beszel_what(check: &crate::uptime::kuma::KumaCheck) -> String {
+    match check.kind.as_str() {
+        "http" if !check.url.is_empty() => check.url.clone(),
+        "port" => match check.port {
+            Some(port) => format!("{}, port {port}", check.name),
+            None => check.name.clone(),
+        },
+        "dns" if !check.dns_server.is_empty() => {
+            format!("{}, asked of {}", check.name, check.dns_server)
+        }
+        _ => check.name.clone(),
+    }
+}
+
+pub fn beszel_kind(check: &crate::uptime::kuma::KumaCheck) -> &str {
+    match check.kind.as_str() {
+        "http" => "Web address",
+        "port" => "Port",
+        "ping" => "Ping",
+        "dns" => "DNS",
+        other => other,
+    }
+}
+
+/// A service of an alert address, by the word it starts with.
+pub fn beszel_service(word: &str) -> String {
+    match word {
+        "ntfy" => "ntfy".to_owned(),
+        _ if word.starts_with("generic") => "Webhook".to_owned(),
+        _ => {
+            let mut letters = word.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    }
+}
+
+/// Beszel's alerts that have no limit here, each with its host. "Status" (a
+/// host going offline) isn't one: Bottleship tells that by itself.
+pub fn beszel_other_alerts(hosts: &[super::beszel::Host]) -> Option<String> {
+    let mut names: Vec<&str> = hosts
+        .iter()
+        .flat_map(|host| host.other_alerts.iter().map(String::as_str))
+        .filter(|name| *name != "Status")
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    (!names.is_empty()).then(|| {
+        let load = if names.iter().any(|name| name.starts_with("LoadAvg")) {
+            " A load limit needs the number of cores, which the file doesn't have for every host."
+        } else {
+            ""
+        };
+        format!(
+            "Alerts that can't be set the same way here: {}.{load}",
+            names.join(", ")
+        )
+    })
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        _ => format!("{count} {many}"),
+    }
+}
+
+/// "Limits for 2 hosts, 2 status checks and 2 alert addresses."
+fn beszel_sum(done: &super::beszel_save::Done) -> Option<String> {
+    let mut parts = Vec::new();
+    if done.limits > 0 {
+        parts.push(format!(
+            "limits for {}",
+            counted(done.limits, "host", "hosts")
+        ));
+    }
+    if done.checks() > 0 {
+        parts.push(counted(done.checks(), "status check", "status checks"));
+    }
+    if done.places > 0 {
+        parts.push(counted(done.places, "alert address", "alert addresses"));
+    }
+    let last = parts.pop()?;
+    Some(if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    })
+}
+
+pub fn beszel_done(done: &super::beszel_save::Done) -> String {
+    let said = beszel_sum(done).unwrap_or_else(|| "limits for hosts still to be added".to_owned());
+    let mut letters = said.chars();
+    let first: String = letters
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    format!("{first}{}.", letters.as_str())
+}
+
+pub fn beszel_log(done: &super::beszel_save::Done) -> String {
+    let waiting = done.missing.iter().filter(|(_, _, waits)| *waits).count();
+    let mut said = beszel_sum(done).unwrap_or_default();
+    if waiting > 0 {
+        if !said.is_empty() {
+            said.push_str("; ");
+        }
+        said.push_str(&format!(
+            "limits kept for {} to be added",
+            counted(waiting, "host", "hosts")
+        ));
+    }
+    format!("from Beszel: {said}")
+}
+
+pub fn co_admin_beszel(co_admin: &str, words: &str) -> String {
+    format!("{co_admin} imported {words}")
+}
+
+pub fn beszel_missing(count: usize) -> String {
+    match count {
+        1 => "One host is still missing".to_owned(),
+        _ => format!("{count} hosts are still missing"),
+    }
+}
+
+pub fn beszel_by_hand(count: usize) -> &'static str {
+    if count == 1 {
+        "Add it by hand"
+    } else {
+        "Add them by hand"
+    }
+}
+
+pub fn beszel_through_portainer(count: usize) -> &'static str {
+    if count == 1 {
+        "Add it through Portainer"
+    } else {
+        "Add them through Portainer"
+    }
+}
+
+pub fn beszel_refused(names: &[String]) -> String {
+    format!(
+        "Limits not set, because the chosen host is gone, isn't yours to change, or was chosen twice: {}.",
+        names.join(", ")
+    )
+}
+
+pub fn beszel_checks_refused(names: &[String]) -> String {
+    format!("Status checks not added: {}.", names.join(", "))
+}
 
 #[cfg(test)]
 mod tests {

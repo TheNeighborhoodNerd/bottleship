@@ -34,7 +34,9 @@ sh setup.sh
 ```
 
 (With Docker, start the first line with `docker`.) It installs Bottleship, installs and connects
-Caddy if you don't have it, and offers to set up Ghostship. It shows every change first and asks
+Caddy if you don't have it, and offers to set up Ghostship. If the machine has other disks, it offers to
+let Ghostship show those too, read-only. If you already run
+[Traefik 3 in a container](TRAEFIK.md), it uses that instead of Caddy. It shows every change first and asks
 once. `sh setup.sh plan` only shows what it would do, and `sh setup.sh undo` takes it all out.
 Nothing is on the internet until you press **Go online** yourself.
 
@@ -335,6 +337,11 @@ like they are at home. That is a safety net, not a firewall:
 - On some setups every visitor, from outside as well as from home, looks like it comes from the
   container's gateway address (for example `10.0.2.100`). Then home-network mode can't tell your
   home from the internet. Bottleship's overview page warns you when it sees this.
+- At a plain address like `http://192.168.1.10:8585`, a browser sends Bottleship's sign-in
+  cookie to every other app on that same address, whatever its port. An app you don't trust on
+  the same server could then act as you in Bottleship. If you run such apps, open Bottleship by
+  a name of its own (for example `bottleship.home.arpa` on your home router's DNS), or go online
+  through Caddy, where the cookie is kept to Bottleship's own address.
 - Podman 4 does this by default for rootless containers. Add `Network=pasta` to the quadlet's
   `[Container]` section (with `podman run`, add `--network=pasta`), or move to Podman 5, which
   uses pasta already. Then Bottleship sees each visitor's real address.

@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 /// (`units`) and starting, stopping or restarting them (`unit_control`).
 pub use ghostship_proto::ALLOW_WORDS as KNOWN;
 
+/// Words this machine's own code turns on and off, never a passkey (see
+/// [`ghostship_proto::CODE_ONLY_WORDS`]).
+pub use ghostship_proto::CODE_ONLY_WORDS as CODE_ONLY;
 /// Allow words only the host's own `GHOSTSHIP_ALLOW` can give (see
 /// [`ghostship_proto::HOST_ONLY_WORDS`]).
 pub use ghostship_proto::HOST_ONLY_WORDS as HOST_ONLY;
@@ -41,6 +44,13 @@ pub struct Settings {
     pub proc_dir: PathBuf,
     pub sys_dir: PathBuf,
     pub disks_dir: PathBuf,
+    /// The host's journal folder, mounted read only (`GHOSTSHIP_JOURNAL`),
+    /// for `system_logs`.
+    pub journal: PathBuf,
+    /// The host's system bus (`GHOSTSHIP_SYSTEM_BUS`), for its disks,
+    /// network settings and accounts. Not `GHOSTSHIP_SYSTEMD`, which is the
+    /// user's own bus with rootless Podman.
+    pub system_bus: String,
     /// The Docker or Podman socket.
     pub socket: String,
     /// systemd's bus, for quadlets (`GHOSTSHIP_SYSTEMD`, like
@@ -126,14 +136,13 @@ pub fn effective_uid(status: &str) -> Option<u32> {
         .ok()
 }
 
-/// `unit_control` only when Ghostship isn't root: polkit's rule names the
+/// `unit_control` and the changes to the host itself only when Ghostship isn't root: polkit's rule names the
 /// `ghostship` user, and root is never checked by polkit.
-pub fn control_user_ok(uid: Option<u32>) -> Result<(), String> {
+pub fn control_user_ok(word: &str, uid: Option<u32>) -> Result<(), String> {
     match uid {
-        Some(0) | None => Err(
-            "GHOSTSHIP_ALLOW has \"unit_control\", which needs Ghostship to run as the ghostship user, not root (polkit never checks root, so the rule would protect nothing); see the guide"
-                .to_string(),
-        ),
+        Some(0) | None => Err(format!(
+            "GHOSTSHIP_ALLOW has \"{word}\", which needs Ghostship to run as the ghostship user, not root (polkit never checks root, so the rule would protect nothing); see the guide"
+        )),
         Some(_) => Ok(()),
     }
 }
@@ -527,10 +536,14 @@ impl Settings {
             );
         }
         // polkit never checks root, so control would be no boundary at all.
-        if allowed.iter().any(|word| word == "unit_control") {
-            control_user_ok(effective_uid(
-                &std::fs::read_to_string("/proc/self/status").unwrap_or_default(),
-            ))?;
+        let controls = |word: &&String| {
+            *word == "unit_control" || ghostship_proto::host_changes::WORDS.contains(&word.as_str())
+        };
+        if let Some(word) = allowed.iter().find(controls) {
+            control_user_ok(
+                word,
+                effective_uid(&std::fs::read_to_string("/proc/self/status").unwrap_or_default()),
+            )?;
         }
         let snmp = crate::snmp::parse_list(&get("GHOSTSHIP_SNMP", ""))?;
         if allowed.iter().any(|word| word == "snmp") && snmp.is_empty() {
@@ -595,6 +608,11 @@ impl Settings {
             proc_dir: PathBuf::from(get("GHOSTSHIP_PROC", "/proc")),
             sys_dir: PathBuf::from(get("GHOSTSHIP_SYS", "/sys")),
             disks_dir: PathBuf::from(get("GHOSTSHIP_DISKS", "/disks")),
+            journal: PathBuf::from(get("GHOSTSHIP_JOURNAL", "/journal")),
+            system_bus: get(
+                "GHOSTSHIP_SYSTEM_BUS",
+                "unix:path=/run/dbus/system_bus_socket",
+            ),
             socket: get("GHOSTSHIP_SOCKET", "/var/run/docker.sock"),
             systemd,
         })
@@ -602,6 +620,21 @@ impl Settings {
 
     pub fn allows(&self, what: &str) -> bool {
         self.allowed.iter().any(|word| word == what)
+    }
+
+    /// Waits until this word is allowed, looking every 15 seconds.
+    pub async fn wait_for(&self, what: &str) {
+        while !self.allows_now(what) {
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    }
+
+    /// Whether it is allowed right now, with what was changed from
+    /// Bottleship: for work that goes on apart from the connection. Not
+    /// paired: no.
+    pub fn allows_now(&self, what: &str) -> bool {
+        Paired::load(&self.state_file())
+            .is_some_and(|paired| paired.allowed(self).iter().any(|word| word == what))
     }
 
     pub fn state_file(&self) -> PathBuf {
@@ -625,6 +658,13 @@ pub struct Paired {
     /// `GHOSTSHIP_ALLOW`.
     #[serde(default)]
     pub allowed: Option<Vec<String>>,
+    /// The [`CODE_ONLY`] words the code turned on that `GHOSTSHIP_ALLOW`
+    /// doesn't have, and those it turned off that it has (#628). Apart from
+    /// `allowed`, so a list saved before these existed takes nothing away.
+    #[serde(default)]
+    pub code_on: Vec<String>,
+    #[serde(default)]
+    pub code_off: Vec<String>,
     /// Changes to `allowed` are open until then.
     #[serde(default)]
     pub unlocked_until: Option<i64>,
@@ -652,8 +692,7 @@ fn shown_while_pairing() -> bool {
 }
 
 /// Why a code is refused before `ghostship qr` has been run (#444 B).
-pub const NO_AUTHENTICATOR_YET: &str =
-    "no authenticator is set up for this machine yet: run ghostship qr on the machine and scan it";
+pub const NO_AUTHENTICATOR_YET: &str = "this host's own Ghostship code isn't set up yet (it is a separate code, not the one for signing in to Bottleship): run ghostship qr on the host and scan it";
 
 impl std::fmt::Debug for Paired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -665,26 +704,70 @@ impl std::fmt::Debug for Paired {
 }
 
 /// The answer to a change asked for while changes are locked.
-pub const LOCKED: &str = "changes are locked: give a code from the authenticator first";
+pub const LOCKED: &str = "changes are locked: give this host's own Ghostship code first";
+
+/// Removes the trial files of [`Paired::can_save`] beside `path`.
+fn remove_trials(path: &Path) {
+    let start = path.with_extension("json.trial");
+    let (Some(folder), Some(start)) = (path.parent(), start.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(start))
+        {
+            // One that stays only matters if its name comes up again.
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
 
 impl Paired {
-    /// What is allowed now: the changed list, or the host's own.
     /// What it allows now: the changed list if there is one, else
-    /// `GHOSTSHIP_ALLOW`. `sweep` and `suricata` are always the host's own
-    /// setting (review, 2026-11-19; step 50): no code from Bottleship turns
-    /// them on or off.
+    /// `GHOSTSHIP_ALLOW`. The [`HOST_ONLY`] words are always the host's own
+    /// setting: nothing from Bottleship turns them on or off.
     pub fn allowed(&self, settings: &Settings) -> Vec<String> {
         let mut list = self
             .allowed
             .clone()
             .unwrap_or_else(|| settings.allowed.clone());
-        list.retain(|word| !HOST_ONLY.contains(&word.as_str()));
+        list.retain(|word| {
+            !HOST_ONLY.contains(&word.as_str()) && !CODE_ONLY.contains(&word.as_str())
+        });
         for word in HOST_ONLY {
             if settings.allows(word) {
                 list.push(word.to_string());
             }
         }
+        for word in CODE_ONLY {
+            if self.code_word_on(word, settings) {
+                list.push(word.to_string());
+            }
+        }
         list
+    }
+
+    fn code_word_on(&self, word: &str, settings: &Settings) -> bool {
+        let among = |list: &[String]| list.iter().any(|one| one == word);
+        if settings.allows(word) {
+            !among(&self.code_off)
+        } else {
+            among(&self.code_on)
+        }
+    }
+
+    /// Forgets what the code turned off once `GHOSTSHIP_ALLOW` no longer has
+    /// it: written there again later, it counts again. Whether any was.
+    pub fn forget_old_offs(&mut self, settings: &Settings) -> bool {
+        let before = self.code_off.len();
+        self.code_off.retain(|word| settings.allows(word));
+        self.code_off.len() != before
     }
 
     pub fn unlocked(&self, now: i64) -> bool {
@@ -752,21 +835,108 @@ impl Paired {
                 "A wrong authenticator code came from Bottleship ({} in the last day).",
                 self.wrong_codes.len()
             );
-            Err("that code isn't right")
+            Err(ghostship_proto::CODE_WRONG)
         }
     }
 
+    /// Checks a code for one change to the host itself: it opens nothing, and
+    /// a code used before is refused even while other changes are unlocked.
+    /// The caller saves the result.
+    pub fn code_for_one(&mut self, code: &str, now: i64) -> Result<(), &'static str> {
+        let was = self.unlocked_until.take();
+        let answer = self.try_unlock(code, now);
+        self.unlocked_until = was;
+        answer
+    }
+
     /// A new allow list, only while unlocked and only known words.
-    pub fn set_allowed(&mut self, words: &[String], now: i64) -> Result<(), String> {
+    ///
+    /// `ready`: the [`CODE_ONLY`] words this machine has what they need for
+    /// ([`crate::by_code::ready`]). Refused, nothing has changed.
+    pub fn set_allowed(
+        &mut self,
+        words: &[String],
+        settings: &Settings,
+        ready: &[String],
+        now: i64,
+    ) -> Result<(), String> {
         if !self.unlocked(now) {
             return Err(LOCKED.to_string());
         }
+        let changed = self.code_words_changed(words, settings);
+        let asked = |word: &str| {
+            words
+                .iter()
+                .any(|one| one.trim().eq_ignore_ascii_case(word))
+        };
+        for word in changed.iter().filter(|word| asked(word)) {
+            if !ready.iter().any(|one| one == word) {
+                return Err(format!(
+                    "\"{word}\" needs something this machine's Ghostship isn't given yet: put the file from this host's page on it first"
+                ));
+            }
+            let with = match *word {
+                "identify" => "services",
+                "sweep" | "services" => "devices",
+                _ => continue,
+            };
+            if !asked(with) {
+                return Err(format!("\"{word}\" also needs \"{with}\": tick both"));
+            }
+        }
+        self.set_list(words)?;
+        for word in changed {
+            let (on, by_host) = (asked(word), settings.allows(word));
+            self.code_on.retain(|one| one != word);
+            self.code_off.retain(|one| one != word);
+            if on && !by_host {
+                self.code_on.push(word.to_string());
+            } else if !on && by_host {
+                self.code_off.push(word.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// The new list once a passkey approved it (#610). It never turns a
+    /// [`CODE_ONLY`] word on or off: a Bottleship that is broken into could
+    /// ask for the passkey during a sign-in.
+    pub fn set_approved(&mut self, words: &[String], settings: &Settings) -> Result<(), String> {
+        self.passkey_may(words, settings)?;
+        self.set_list(words)
+    }
+
+    /// Whether a passkey may approve this list at all.
+    pub fn passkey_may(&self, words: &[String], settings: &Settings) -> Result<(), String> {
+        match self.code_words_changed(words, settings).first() {
+            Some(word) => Err(format!(
+                "only this host's own Ghostship code turns \"{word}\" on or off, not a passkey"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The [`CODE_ONLY`] words this list has otherwise than they are now.
+    fn code_words_changed(&self, words: &[String], settings: &Settings) -> Vec<&'static str> {
+        CODE_ONLY
+            .into_iter()
+            .filter(|word| {
+                let asked = words
+                    .iter()
+                    .any(|one| one.trim().eq_ignore_ascii_case(word));
+                asked != self.code_word_on(word, settings)
+            })
+            .collect()
+    }
+
+    /// Keeps the list, without the words that aren't in its power.
+    fn set_list(&mut self, words: &[String]) -> Result<(), String> {
         let mut list: Vec<String> = Vec::new();
         for word in words {
             let word = word.trim().to_ascii_lowercase();
-            // Only the machine's own GHOSTSHIP_ALLOW says whether it sweeps
-            // reads Suricata's alerts, or watches itself.
-            if HOST_ONLY.contains(&word.as_str()) {
+            // Only the machine's own GHOSTSHIP_ALLOW gives the first ones;
+            // the others are kept apart (`code_on`, `code_off`).
+            if HOST_ONLY.contains(&word.as_str()) || CODE_ONLY.contains(&word.as_str()) {
                 continue;
             }
             if !KNOWN.contains(&word.as_str()) {
@@ -800,17 +970,21 @@ impl Paired {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        // Made and removed, so a leftover or a link is never written through.
-        let trial = path.with_extension("json.trial");
-        match std::fs::remove_file(&trial) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
+        // Its own name for each process: `ghostship status` may ask while
+        // another one pairs. One left behind by a process that was cut off
+        // is removed.
+        let trial = path.with_extension(format!("json.trial-{}", std::process::id()));
+        remove_trials(path);
+        // Made and removed, never written through a leftover or a link.
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&trial)?;
-        std::fs::remove_file(&trial)
+        match std::fs::remove_file(&trial) {
+            // Another process cleaned up at this moment: it was made.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        }
     }
 
     /// Written to a new file, owner-only, then moved into place.
@@ -933,6 +1107,8 @@ mod tests {
             totp_secret: "AAAA".into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: None,
             wrong_codes: Vec::new(),
             codes_refused: false,
@@ -963,6 +1139,8 @@ mod tests {
             totp_secret: secret.into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: None,
             wrong_codes: Vec::new(),
             codes_refused: false,
@@ -1031,12 +1209,34 @@ mod tests {
             totp_secret: secret.into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: None,
             wrong_codes: Vec::new(),
             codes_refused: false,
             last_code_step: None,
             qr_shown: true,
         }
+    }
+
+    #[test]
+    fn a_change_to_the_host_needs_a_code_of_its_own() {
+        let made = base32(&[7u8; 20]);
+        let mut paired = paired_with(&made);
+        let now = 1_800_000_000;
+        let code = crate::totp::code_for(&made, now).unwrap();
+        assert!(paired.code_for_one(&code, now).is_ok());
+        // It unlocked nothing.
+        assert!(!paired.unlocked(now));
+        // Even while other changes are unlocked, a used one is refused.
+        let next = crate::totp::code_for(&made, now + 30).unwrap();
+        assert!(paired.try_unlock(&next, now + 30).is_ok());
+        let until = paired.unlocked_until;
+        assert_eq!(
+            paired.code_for_one(&next, now + 31),
+            Err(ghostship_proto::CODE_USED_ALREADY)
+        );
+        assert_eq!(paired.unlocked_until, until);
     }
 
     #[test]
@@ -1085,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_host_turns_sweeping_on_or_off() {
+    fn the_hosts_code_or_file_turns_sweeping_on_or_off() {
         let pair = Keypair::generate().unwrap();
         let mut paired = Paired {
             bottleship: "http://x".into(),
@@ -1096,6 +1296,8 @@ mod tests {
             totp_secret: "AAAA".into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: Some(100),
             wrong_codes: Vec::new(),
             codes_refused: false,
@@ -1109,6 +1311,8 @@ mod tests {
             proc_dir: PathBuf::new(),
             sys_dir: PathBuf::new(),
             disks_dir: PathBuf::new(),
+            journal: PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: None,
             subnets: Vec::new(),
@@ -1131,26 +1335,48 @@ mod tests {
             stack_bind_roots: Vec::new(),
             stacks_host: Vec::new(),
         };
-        // Bottleship asks for sweep with a good unlock: not taken.
+        // The machine has nothing to sweep: refused, and nothing changed.
+        let ready = words(&["hostwatch"]);
+        let sweep = words(&["stats", "devices", "sweep"]);
+        assert!(paired.set_allowed(&sweep, &host, &ready, 50).is_err());
+        assert_eq!(paired.allowed(&host), vec!["stats"]);
+        // It has: the code turns it on, and off again.
+        let ready = words(&["sweep", "services", "identify", "hostwatch"]);
+        paired.set_allowed(&sweep, &host, &ready, 50).unwrap();
+        assert_eq!(paired.allowed(&host), vec!["stats", "devices", "sweep"]);
         paired
-            .set_allowed(&["stats".into(), "devices".into(), "sweep".into()], 50)
+            .set_allowed(&words(&["stats"]), &host, &ready, 50)
             .unwrap();
-        assert_eq!(paired.allowed(&host), vec!["stats", "devices"]);
-        // The host allows it: there whatever Bottleship's list says.
-        host.allowed.push("sweep".into());
-        paired.set_allowed(&["stats".into()], 60).unwrap();
-        assert_eq!(paired.allowed(&host), vec!["stats", "sweep"]);
-        // Host watch is the host's alone too.
-        paired
-            .set_allowed(&["stats".into(), "hostwatch".into()], 50)
-            .unwrap();
-        assert_eq!(paired.allowed(&host), vec!["stats", "sweep"]);
+        assert_eq!(paired.allowed(&host), vec!["stats"]);
+        // Never without what it needs beside it.
+        for alone in ["sweep", "services", "identify"] {
+            let asked = words(&["stats", alone]);
+            assert!(paired.set_allowed(&asked, &host, &ready, 50).is_err());
+        }
+        // One the host's own file has: the code turns it off too, until the
+        // file has lost it and got it back.
         host.allowed.push("hostwatch".into());
-        assert_eq!(paired.allowed(&host), vec!["stats", "sweep", "hostwatch"]);
+        assert_eq!(paired.allowed(&host), vec!["stats", "hostwatch"]);
+        paired
+            .set_allowed(&words(&["stats"]), &host, &ready, 60)
+            .unwrap();
+        assert_eq!(paired.allowed(&host), vec!["stats"]);
+        assert!(!paired.forget_old_offs(&host));
+        host.allowed.retain(|word| word != "hostwatch");
+        assert!(paired.forget_old_offs(&host));
+        host.allowed.push("hostwatch".into());
+        assert_eq!(paired.allowed(&host), vec!["stats", "hostwatch"]);
+        // A passkey changes the rest of the list, never one of these.
+        assert!(paired.set_approved(&words(&["stats"]), &host).is_err());
+        let kept = words(&["stats", "devices", "hostwatch"]);
+        paired.set_approved(&kept, &host).unwrap();
+        assert_eq!(paired.allowed(&host), kept);
         // The stack words (C3) too: never from Bottleship, even unlocked.
         paired
             .set_allowed(
-                &["stats".into(), "stack_read".into(), "stack_write".into()],
+                &words(&["stats", "hostwatch", "stack_read", "stack_write"]),
+                &host,
+                &ready,
                 50,
             )
             .unwrap();
@@ -1161,7 +1387,9 @@ mod tests {
                 .any(|word| word.starts_with("stack"))
         );
         host.allowed.push("stack_read".into());
-        paired.set_allowed(&["stats".into()], 60).unwrap();
+        paired
+            .set_allowed(&words(&["stats"]), &host, &ready, 60)
+            .unwrap();
         assert!(
             paired
                 .allowed(&host)
@@ -1171,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_host_turns_suricata_on_or_off() {
+    fn only_the_hosts_code_or_file_turns_suricata_on_or_off() {
         let pair = Keypair::generate().unwrap();
         let mut paired = Paired {
             bottleship: "http://x".into(),
@@ -1182,6 +1410,8 @@ mod tests {
             totp_secret: "AAAA".into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: None,
             wrong_codes: Vec::new(),
             codes_refused: false,
@@ -1195,6 +1425,8 @@ mod tests {
             proc_dir: PathBuf::new(),
             sys_dir: PathBuf::new(),
             disks_dir: PathBuf::new(),
+            journal: PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: None,
             subnets: Vec::new(),
@@ -1217,19 +1449,31 @@ mod tests {
             stack_bind_roots: Vec::new(),
             stacks_host: Vec::new(),
         };
-        // Locked: no change at all without a code.
-        assert!(paired.set_allowed(&["suricata".into()], 10).is_err());
-        // Unlocked with a code: asking for it still doesn't turn it on.
+        let ready = words(&["suricata"]);
+        let with = words(&["stats", "suricata"]);
+        // Locked: no change at all without a code, nor with a passkey.
+        assert!(paired.set_allowed(&with, &host, &ready, 10).is_err());
+        assert!(paired.set_approved(&with, &host).is_err());
+        // Unlocked with a code.
         paired.unlocked_until = Some(100);
-        paired
-            .set_allowed(&["stats".into(), "suricata".into()], 50)
-            .unwrap();
-        assert_eq!(paired.allowed(&host), vec!["stats"]);
-        // The host allows it: a list from Bottleship without it can't turn
+        paired.set_allowed(&with, &host, &ready, 50).unwrap();
+        assert_eq!(paired.allowed(&host), with);
+        // In the host's file as well: there once, and the code still turns
         // it off.
         host.allowed.push("suricata".into());
-        paired.set_allowed(&["stats".into()], 60).unwrap();
-        assert_eq!(paired.allowed(&host), vec!["stats", "suricata"]);
+        assert_eq!(paired.allowed(&host), with);
+        paired
+            .set_allowed(&words(&["stats"]), &host, &ready, 60)
+            .unwrap();
+        assert_eq!(paired.allowed(&host), vec!["stats"]);
+        // A list saved before these words could change takes nothing away.
+        let old: Paired = serde_json::from_value(serde_json::json!({
+            "bottleship": "http://x", "machine": "m1", "bottleship_key": pair.public,
+            "own_private": pair.private, "own_public": pair.public,
+            "totp_secret": "AAAA", "paired_at": 1, "allowed": ["stats"],
+        }))
+        .unwrap();
+        assert_eq!(old.allowed(&host), with);
         assert!(KNOWN.contains(&"suricata"));
     }
 
@@ -1237,12 +1481,12 @@ mod tests {
     fn control_is_refused_for_root_or_an_unreadable_user() {
         let status = "Name:\tghostship\nUid:\t1001\t1001\t1001\t1001\n";
         assert_eq!(effective_uid(status), Some(1001));
-        assert!(control_user_ok(effective_uid(status)).is_ok());
+        assert!(control_user_ok("unit_control", effective_uid(status)).is_ok());
         let root = "Uid:\t0\t0\t0\t0\n";
-        assert!(control_user_ok(effective_uid(root)).is_err());
+        assert!(control_user_ok("unit_control", effective_uid(root)).is_err());
         // A setuid-style mix: the effective one counts.
-        assert!(control_user_ok(effective_uid("Uid:\t1000\t0\t0\t0\n")).is_err());
-        assert!(control_user_ok(effective_uid("")).is_err());
+        assert!(control_user_ok("unit_control", effective_uid("Uid:\t1000\t0\t0\t0\n")).is_err());
+        assert!(control_user_ok("unit_control", effective_uid("")).is_err());
     }
 
     #[test]
@@ -1274,6 +1518,8 @@ mod tests {
             totp_secret: "AAAA".into(),
             paired_at: 1,
             allowed: None,
+            code_on: Vec::new(),
+            code_off: Vec::new(),
             unlocked_until: Some(100),
             wrong_codes: Vec::new(),
             codes_refused: false,
@@ -1287,6 +1533,8 @@ mod tests {
             proc_dir: PathBuf::new(),
             sys_dir: PathBuf::new(),
             disks_dir: PathBuf::new(),
+            journal: PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: None,
             subnets: Vec::new(),
@@ -1311,11 +1559,13 @@ mod tests {
         };
         // Bottleship may ask for units (read), never for control.
         paired
-            .set_allowed(&["stats".into(), "units".into(), "unit_control".into()], 50)
+            .set_allowed(&words(&["stats", "units", "unit_control"]), &host, &[], 50)
             .unwrap();
         assert_eq!(paired.allowed(&host), vec!["stats", "units"]);
         host.allowed.push("unit_control".into());
-        paired.set_allowed(&["stats".into()], 60).unwrap();
+        paired
+            .set_allowed(&words(&["stats"]), &host, &[], 60)
+            .unwrap();
         assert_eq!(paired.allowed(&host), vec!["stats", "unit_control"]);
         assert!(KNOWN.contains(&"units") && KNOWN.contains(&"unit_control"));
     }

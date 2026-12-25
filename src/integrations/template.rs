@@ -230,12 +230,17 @@ const MOST_ROUNDED: f64 = 1e12;
 /// The longest value `encode` takes: an app's item id or picture path.
 const MAX_ENCODED: usize = 400;
 
-/// Every byte but `A-Z a-z 0-9 - _ ~` as `%XX` (`.` too, so a value is
-/// never `.` or `..`), so a value placed in a path stays one piece of it.
+/// Every byte but `A-Z a-z 0-9 - _ ~ .` as `%XX`, so a value placed in a
+/// path stays one piece of it. A value of dots alone has them written as
+/// `%2E` too, so it is never `.` or `..` (Frigate's ids have one inside).
 pub fn encode(text: &str) -> String {
+    let dots_stay = text.bytes().any(|byte| byte != b'.');
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
+        if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'~')
+            || (byte == b'.' && dots_stay)
+        {
             out.push(char::from(byte));
         } else {
             out.push_str(&format!("%{byte:02X}"));
@@ -284,7 +289,8 @@ pub(super) fn as_words(value: &Value) -> Option<String> {
     }
 }
 
-/// A date and time in an answer: RFC 3339 text, or seconds since 1970.
+/// A date and time in an answer: RFC 3339 text, or seconds since 1970
+/// (Frigate sends parts of a second too, which are dropped).
 pub fn moment(value: &Value) -> Option<i64> {
     match value {
         Value::String(text) => text
@@ -303,6 +309,12 @@ pub fn moment(value: &Value) -> Option<i64> {
         // Seconds since 1970, only within the dates a clock can show.
         Value::Number(number) => number
             .as_i64()
+            .or_else(|| {
+                number
+                    .as_f64()
+                    .filter(|seconds| seconds.abs() < 1e12)
+                    .map(|seconds| seconds.floor() as i64)
+            })
             .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
             .map(jiff::Timestamp::as_second),
         _ => None,

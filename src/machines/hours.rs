@@ -78,7 +78,9 @@ fn sum(db: &Connection, machine: &str, hour: i64, pick: Pick) -> rusqlite::Resul
     else {
         return Ok(None);
     };
+    // No history of the signal: a past hour has none.
     let network = first.network_total().map(|(receive, send)| NetworkRate {
+        signal: None,
         name: ALL.to_string(),
         receive: whole(receive),
         send: whole(send),

@@ -429,7 +429,12 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
     };
     let counts = counts(&context, &machine_list, host.as_deref());
     let main = frame(part, host.as_deref(), &machine_list, counts, body);
-    page_titled(&ui, words::SECTION_TITLE, false, main)
+    let title = if part == Part::Containers {
+        words::SECTION_TITLE.to_string()
+    } else {
+        crate::web::ui::tab_title(&ui, part.name(), words::SECTION_TITLE)
+    };
+    page_titled(&ui, &title, false, main)
 }
 
 /// The shared list's place from the address (`page`, `per`, `cols`).
@@ -514,15 +519,18 @@ pub(crate) async fn containers_part(
         back: "section",
         view: &view,
     };
+    let show = machines_all::Show::from_key(context.query.get("show").unwrap_or(""));
+    let search = context.query.get("q").unwrap_or("");
+    let buttons = machines_all::update_buttons(place, shown, &extra, show, search, arrange);
     html! {
-        (crate::web::pages::machines_tabs::live_controls())
+        (crate::web::pages::machines_tabs::live_controls_after(&buttons))
         div data-live="all-containers" {
             (machines_all::containers(
                 place,
                 shown,
                 &|machine, reading| hub.is_connected(&machine.id) && reading.is_some_and(|r| at - r.at <= LIVE_WITHIN),
-                machines_all::Show::from_key(context.query.get("show").unwrap_or("")),
-                context.query.get("q").unwrap_or(""),
+                show,
+                search,
                 arrange,
                 context.query.get("all") == Some("1"),
                 &extra,

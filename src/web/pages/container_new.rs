@@ -385,7 +385,7 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         &context,
         &who,
         &loaded.machine,
-        words::outcome_log(&words::create_log(mode == Mode::Edit, &name), &came),
+        words::outcome_log_with_reason(&words::create_log(mode == Mode::Edit, &name), &came),
     )
     .await;
     let (ok, said) = words::answer(&came);

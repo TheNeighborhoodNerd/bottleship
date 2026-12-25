@@ -6,7 +6,7 @@
 //! per group. The same page says what isn't brought over. Nothing is saved before Confirm; the file
 //! itself is never kept.
 //! What was read waits in memory (never on disk) under a one-time ticket, for
-//! its admin only, for 30 minutes. No script is needed: Tick all and Untick
+//! its admin only, for 30 minutes. No script is needed: without one, Tick all and Untick
 //! all are ordinary form buttons, after "Add ticked apps", so pressing Enter
 //! in the list adds what is ticked.
 //!
@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::response::Response;
+use ghostship_proto::app_files::App;
 use maud::html;
 
 use crate::access::Access;
@@ -31,8 +32,10 @@ use crate::dashboards::{
 };
 use crate::homepage::{self, Found, Refused, Skipped, Source, homarr_db};
 use crate::icons::mdi::Symbol;
+use crate::imports::words;
 use crate::sidebar::{NewLink, Sidebar};
 use crate::web::pages::admin_homepage_done as done;
+use crate::web::pages::admin_import_host::OnHosts;
 use crate::web::pages::common::{
     ADMIN_HOMEPAGE_IMPORT, ADMIN_HOMEPAGE_IMPORT_CONFIRM, ADMIN_HOMEPAGE_IMPORT_TICK, ADMIN_IMPORT,
     answer, redirect, server_error,
@@ -41,7 +44,7 @@ use crate::web::pages::waiting::Waiting;
 use crate::web::text::Text;
 use crate::web::ui::{
     FileField, NoticeKind, PageHead, Ui, file_field, hidden_field, notice, page, page_head,
-    section, submit_button,
+    submit_button,
 };
 use crate::web::{Context, PostedList, Uploaded, now};
 
@@ -112,7 +115,39 @@ fn first_choice(source: Source) -> &'static str {
     }
 }
 
-/// Settings → Server → Import: the apps' upload and what isn't brought over.
+/// The "Import from" list: each choice's word, its name, and the app looked
+/// for on the hosts. Choices of one part share its forms (`data-from` lists
+/// them); the style sheet shows only the chosen one's part.
+const FROM: [(&str, &str, Option<App>); 13] = [
+    ("beszel", words::FROM_BESZEL, Some(App::Beszel)),
+    ("caddy", words::FROM_CADDY, Some(App::Caddy)),
+    ("dozzle", words::FROM_DOZZLE, Some(App::Dozzle)),
+    ("homarr", words::FROM_HOMARR, Some(App::Homarr)),
+    ("homelable", words::FROM_HOMELABLE, Some(App::Homelable)),
+    ("homepage", words::FROM_HOMEPAGE, Some(App::Homepage)),
+    ("jellyfin", words::FROM_JELLYFIN, None),
+    ("organizr", words::FROM_ORGANIZR, None),
+    ("plex", words::FROM_PLEX, None),
+    ("portainer", words::FROM_PORTAINER, Some(App::Portainer)),
+    ("scanopy", words::FROM_SCANOPY, None),
+    ("traefik", words::TRAEFIK, None),
+    ("uptime-kuma", words::FROM_KUMA, Some(App::UptimeKuma)),
+];
+
+/// The choice to start with: the one asked for, else the first app that runs
+/// on a host, else the first of the list.
+fn start_with(asked: Option<&str>, on_hosts: &OnHosts) -> &'static str {
+    if let Some((word, ..)) = FROM.iter().find(|(word, ..)| asked == Some(*word)) {
+        return word;
+    }
+    FROM.iter()
+        .find(|(_, _, app)| app.is_some_and(|app| on_hosts.has(app)))
+        .or(FROM.first())
+        .map_or("", |(word, ..)| *word)
+}
+
+/// Settings → Server → Import: one list of apps, and what the chosen one
+/// needs (mockup approved 2026-12-23).
 /// Users are here and where they always were (Users, and Sign-in options),
 /// on purpose: 2026-12-14.
 async fn upload_page(
@@ -123,19 +158,36 @@ async fn upload_page(
     message: Option<Text>,
 ) -> Response {
     let users = super::admin_users::import_buttons(ui, who, context, true).await;
+    let on_hosts = OnHosts::look(context).await;
+    // A problem or a used-up list is about the apps' file.
+    let asked = if problem.is_some() || message.is_some() {
+        Some("homepage")
+    } else {
+        context.query.get("from")
+    };
+    let start = start_with(asked, &on_hosts);
     let main = html! {
         (page_head(ui, &ui.t(Text::ImportPageTitle), PageHead::lead(ui.t(Text::ImportPageLead))))
         @if let Some(message) = message {
             (notice(ui, NoticeKind::Important, message))
         }
-        (super::admin_import_host::part(context, who, None).await)
-        // Server first and What isn't brought over last, each the page's
-        // width; the cards between are equal, two or three across (layout
-        // picture approved 2026-12-17).
-        div.import-grid {
-            (section(ui, "import-apps", Text::ImportAppsHeading, None, html! {
+        section.card.part.import-from {
+            div.field {
+                label.label for="import-from" { (words::FROM) }
+                select #import-from autocomplete="off" {
+                    @for (word, name, _) in FROM { option value=(word) selected[word == start] { (name) } }
+                }
+            }
+            div.import-piece data-from="beszel" {
+                (on_hosts.headed(ui, App::Beszel))
+                @if on_hosts.has(App::Beszel) { h2 { (words::FROM_HERE) } }
+                (super::admin_import_beszel::file_form(None))
+            }
+            (super::admin_imports::piece(ui, words::FROM_APPS, "import-apps", &ui.t(Text::ImportAppsHeading), html! { (ui.t(Text::HomepageImportIntro)) }, html! {
                 p { (ui.t(Text::HomepageImportLead)) }
-                (crate::web::ui::how(ui, html! { (ui.t(Text::HomepageImportIntro)) }))
+                @for (word, app) in [("homarr", App::Homarr), ("homepage", App::Homepage)] {
+                    div data-from=(word) { (on_hosts.headed(ui, app)) }
+                }
                 form method="post" action=(ADMIN_HOMEPAGE_IMPORT) enctype="multipart/form-data" novalidate {
                     div.file-drop { (file_field(ui, &FileField {
                         name: "services",
@@ -146,21 +198,24 @@ async fn upload_page(
                     })) }
                     (submit_button(ui, Text::HomepageReadButton))
                 }
+                h2 { (ui.t(Text::ImportNotBroughtHeading)) }
+                p { (ui.t(Text::ImportNotBrought)) }
             }))
-            (super::admin_import_caddy::part(ui, None, super::admin_import_host::caddy_rows(context).await))
-            (section(ui, "import-users", Text::ImportUsersHeading, None, html! {
+            (super::admin_import_caddy::piece(ui, super::admin_import_host::caddy_rows(context).await))
+            (super::admin_import_caddy::traefik_piece(ui))
+            div.import-piece data-from=(words::FROM_USERS) role="group" aria-labelledby="import-users" {
+                h2 #import-users { (ui.t(Text::ImportUsersHeading)) }
                 p { (ui.t(Text::ImportUsersLead)) }
                 (users)
-            }))
-            (section(ui, "import-checks", Text::ImportChecksHeading, None, html! {
+            }
+            div.import-piece data-from="uptime-kuma" role="group" aria-labelledby="import-checks" {
+                h2 #import-checks { (ui.t(Text::ImportChecksHeading)) }
                 p { (ui.t(Text::ImportChecksLead)) }
+                (on_hosts.headed(ui, App::UptimeKuma))
                 a.button href=(crate::web::pages::common::ADMIN_UPTIME_IMPORT) { (ui.t(Text::KumaImportLink)) }
-            }))
-            (super::admin_imports::parts(ui))
+            }
+            (super::admin_imports::parts(ui, &on_hosts))
         }
-        (section(ui, "import-not-brought", Text::ImportNotBroughtHeading, None, html! {
-            p { (ui.t(Text::ImportNotBrought)) }
-        }))
     };
     page(ui, Text::ImportPageTitle, problem.is_some(), main)
 }
@@ -663,14 +718,17 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
                 p {
                     (submit_button(ui, Text::HomepageConfirmButton))
                     (' ')
-                    button.button.button-secondary type="submit"
-                        formaction=(ADMIN_HOMEPAGE_IMPORT_TICK) name="tick" value="all" {
-                        (ui.t(Text::HomepageTickAll))
-                    }
-                    (' ')
-                    button.button.button-secondary type="submit"
-                        formaction=(ADMIN_HOMEPAGE_IMPORT_TICK) name="tick" value="none" {
-                        (ui.t(Text::HomepageUntickAll))
+                    // With scripts, "Select all" above the list does this.
+                    noscript {
+                        button.button.button-secondary type="submit"
+                            formaction=(ADMIN_HOMEPAGE_IMPORT_TICK) name="tick" value="all" {
+                            (ui.t(Text::HomepageTickAll))
+                        }
+                        (' ')
+                        button.button.button-secondary type="submit"
+                            formaction=(ADMIN_HOMEPAGE_IMPORT_TICK) name="tick" value="none" {
+                            (ui.t(Text::HomepageUntickAll))
+                        }
                     }
                 }
             }
@@ -713,6 +771,7 @@ fn review_page(ui: &Ui, review: &Review<'_>) -> Response {
                                             @let id = ["icon-", &index.to_string()].concat();
                                             (crate::web::shell::item_icon(&matched.icon()))
                                             input type="checkbox" id=(id) name="icon" value=(index)
+                                                data-select-all=(ui.t(Text::HomepageUseEveryIcon))
                                                 checked[icons_ticked.contains(&index)];
                                             label.visually-hidden for=(id) { (ui.t(Text::HomepageUseIconLabel)) (' ') (item.name) }
                                             (' ')

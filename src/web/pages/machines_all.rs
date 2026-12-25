@@ -10,7 +10,7 @@ use maud::{Markup, html};
 use crate::machines::range::Range;
 use crate::machines::usage::{self, By};
 use crate::machines::{Machine, Reading, words};
-use crate::web::pages::common::{MACHINES, MACHINES_ONE};
+use crate::web::pages::common::{CONTAINERS_CHANGES, MACHINES, MACHINES_ONE};
 use crate::web::pages::machines_cards::{self, MachineContainers, has_problem};
 use crate::web::pages::machines_tabs::{Tab, tab_address};
 
@@ -126,6 +126,8 @@ pub enum Show {
     Running,
     Stopped,
     Problems,
+    /// A newer image is waiting: the "Needs update" button, not the menu.
+    Updates,
 }
 
 impl Show {
@@ -134,6 +136,7 @@ impl Show {
             "running" => Show::Running,
             "stopped" => Show::Stopped,
             "problems" => Show::Problems,
+            "updates" => Show::Updates,
             _ => Show::All,
         }
     }
@@ -146,6 +149,7 @@ impl Show {
             Show::Running => words::FILTER_RUNNING,
             Show::Stopped => words::FILTER_STOPPED,
             Show::Problems => words::FILTER_PROBLEMS,
+            Show::Updates => words::CT_NEEDS_UPDATE,
         }
     }
 
@@ -155,6 +159,7 @@ impl Show {
             Show::Running => "running",
             Show::Stopped => "stopped",
             Show::Problems => "problems",
+            Show::Updates => "updates",
         }
     }
 
@@ -164,6 +169,21 @@ impl Show {
             Show::Running => container.state == words::TILE_RUNNING && !has_problem(container),
             Show::Stopped => container.state != words::TILE_RUNNING && !has_problem(container),
             Show::Problems => has_problem(container),
+            // Asked of the update reports: see [`Show::lists`].
+            Show::Updates => false,
+        }
+    }
+
+    /// Whether the list shows this container.
+    fn lists(
+        self,
+        machine: &Machine,
+        container: &ghostship_proto::Container,
+        extra: &TableExtra,
+    ) -> bool {
+        match self {
+            Show::Updates => extra.newer(machine, &container.name),
+            _ => self.keeps(container),
         }
     }
 }
@@ -309,6 +329,8 @@ pub struct TableExtra {
     pub disk: std::collections::HashMap<(String, String), u64>,
     pub stack: std::collections::HashMap<(String, String), String>,
     pub ip: std::collections::HashMap<(String, String), String>,
+    /// The containers with a newer image waiting, as the Updates tab has them.
+    pub newer: std::collections::HashSet<(String, String)>,
     /// Whether the quick links may open a published port: the link names the
     /// host's address, so it is for a two-step session only.
     pub open_ports: bool,
@@ -326,6 +348,10 @@ impl TableExtra {
         self.stack
             .get(&(machine.id.clone(), name.to_owned()))
             .map(String::as_str)
+    }
+
+    fn newer(&self, machine: &Machine, name: &str) -> bool {
+        self.newer.contains(&(machine.id.clone(), name.to_owned()))
     }
 
     fn ip(&self, machine: &Machine, name: &str) -> Option<&str> {
@@ -387,6 +413,23 @@ fn rows_of<'a>(
     rows
 }
 
+/// Where a container's state comes in the list: what needs a look first, and
+/// the same word together. By the chip's own word, so an unhealthy container
+/// is not lost among the running ones.
+fn state_order(container: &ghostship_proto::Container) -> (u8, &'static str) {
+    use crate::web::pieces::chips::State;
+    let (state, word) = machines_cards::container_state(container);
+    let place = match state {
+        State::Problem => 0,
+        State::Warning => 1,
+        State::Paused => 2,
+        State::Stopped => 3,
+        State::Unknown => 4,
+        State::Good => 5,
+    };
+    (place, word)
+}
+
 fn sorted(rows: &mut [Row<'_>], extra: &TableExtra, arrange: Arrange) {
     rows.sort_by(|a, b| {
         // Rows with nothing in the sorted column go last, either way round,
@@ -414,7 +457,7 @@ fn sorted(rows: &mut [Row<'_>], extra: &TableExtra, arrange: Arrange) {
             Column::Stack => extra
                 .stack(a.0, &a.1.name)
                 .cmp(&extra.stack(b.0, &b.1.name)),
-            Column::State => a.1.state.cmp(&b.1.state),
+            Column::State => state_order(a.1).cmp(&state_order(b.1)),
             Column::Status => a.1.status.cmp(&b.1.status),
             Column::Image => a.1.image.to_lowercase().cmp(&b.1.image.to_lowercase()),
             Column::Ports => a.1.ports.first().cmp(&b.1.ports.first()),
@@ -547,7 +590,8 @@ fn state_menu(
             .iter()
             .flat_map(|(machine, _)| machine.containers.iter().map(move |c| (machine, c)))
             .filter(|(machine, c)| {
-                choice.keeps(c) && matches(search, machine, c, extra.stack(machine, &c.name))
+                choice.lists(machine, c, extra)
+                    && matches(search, machine, c, extra.stack(machine, &c.name))
             })
             .count()
     };
@@ -562,6 +606,47 @@ fn state_menu(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// "Needs update" and "Update all", in the row with the page's pause button,
+/// while something in the list has a newer image.
+pub fn update_buttons(
+    place: Place<'_>,
+    machines: &[(Machine, Option<Reading>)],
+    extra: &TableExtra,
+    show: Show,
+    search: &str,
+    arrange: Arrange,
+) -> Markup {
+    let count = machines
+        .iter()
+        .flat_map(|(machine, _)| machine.containers.iter().map(move |c| (machine, c)))
+        .filter(|(machine, c)| extra.newer(machine, &c.name))
+        .count();
+    let on = show == Show::Updates;
+    let other = if on { Show::All } else { Show::Updates };
+    let changes = match place.host {
+        Some(host) => [
+            CONTAINERS_CHANGES,
+            "?host=",
+            &crate::web::form::percent_encode(host),
+        ]
+        .concat(),
+        None => CONTAINERS_CHANGES.to_string(),
+    };
+    html! {
+        div.ct-updates data-live="update-buttons" {
+            @if count > 0 || on {
+                a.button.button-secondary.ct-needs-update href=(tab_link(place, other, search, arrange))
+                    aria-current=[on.then_some("true")] {
+                    (words::CT_NEEDS_UPDATE) span.ct-count { (count) }
+                }
+            }
+            @if count > 0 {
+                a.button.button-secondary href=(changes) { (words::CT_UPDATE_ALL) }
             }
         }
     }
@@ -600,7 +685,7 @@ pub fn containers(
                 .containers
                 .iter()
                 .filter(|container| {
-                    show.keeps(container)
+                    show.lists(machine, container, extra)
                         && matches(
                             search,
                             machine,
@@ -741,6 +826,12 @@ fn cell(
         },
         Column::Image => html! {
             td.image title=(container.image) {
+                // Before the name, so a long one never cuts it off.
+                @if extra.newer(machine, &container.name) {
+                    a.ct-newer href=([CONTAINERS_CHANGES, "#", &crate::web::pages::machines_changes::anchor(&machine.id, &container.name)].concat()) title=(words::CT_IMAGE_UPDATE) aria-label=(words::CT_IMAGE_UPDATE) {
+                        (crate::web::shell::icon("circle-arrow-up"))
+                    }
+                }
                 a href=(section(Part::Images, Some(&machine.id))) { (words::image_short(&container.image)) }
             }
         },

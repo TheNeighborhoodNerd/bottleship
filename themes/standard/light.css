@@ -1,0 +1,141 @@
+/* Default's light side (2026-12-23, picked by the owner from a mock-up): the dark side turned
+   inside out. Black words and black icons, and the colour is in the backgrounds: the menu and
+   the top are a solid band of the part you are in, cards are white with a filled title bar.
+   App pictures keep their own colours. Added after colour.css, for Default itself only.
+   LIGHT is not CSS: src/theme/look.rs writes this sheet twice, once for a person who chose
+   light and once for a light device where nothing was chosen, and puts the selector there.
+   White is written #ffffff: a test of what reaches a stylesheet looks for the short form. */
+LIGHT {
+  color-scheme: light; --text: #000000; --muted: #16161a; --quiet: #16161a; --background: #ffffff; --surface: #ffffff; --border: #000000; --hairline: rgb(0 0 0 / 0.28);
+  --link: #000000; --focus-outline: #000000; --problem: #8a0016; --done: #0b5e2b; --important: #573700; --button: #000000; --button-text: #ffffff;
+  --on-lit: #000000; --own-ink: 0%; --punch: 0; --tone: transparent; --shine: 0 0 #0000; --glow: none;
+  /* The colours as fills, under black words (6.8:1 on violet, the darkest; 10:1 or more on the rest). */
+  --lit-violet: #9d7dff; --lit-sky: #7fd4ff; --lit-orange: #ffb067; --lit-pink: #ff9ec0; --lit-amber: #ffd257; --lit-green: #7ee2a3; --lit-blue: #9cc0ff; --lit-red: #ff9a9a; --lit-teal: #63e0d3; --lit-lime: #c6ef7c; --lit-slate: #c3cee0;
+  --dash-violet: var(--lit-violet);
+  /* The same colours where they are thin lines on white. */
+  --ink-violet: var(--app-violet); --ink-pink: var(--app-pink); --ink-green: var(--app-green); --ink-blue: var(--app-blue); --ink-red: var(--app-red); --ink-slate: var(--app-slate); --ink-sky: #0b6ea3; --ink-orange: #b4540a; --ink-amber: #94610a; --ink-teal: #0b7a73; --ink-lime: #4f7d1f;
+}
+/* A globe colour the owner picked (globe.js writes it on the body) is a dark one here: the bands
+   take a pale shade of it, so black words still read. */
+LIGHT body[style*="--here"] { --band-share: 40%; }
+LIGHT body { --link: #000000; --button: #000000; --button-text: #ffffff; --accent: #000000; --accent-soft: rgb(0 0 0 / 0.09); --layer-3: #ffffff; accent-color: #000000; }
+
+/* --- The page and its bands --- */
+LIGHT body.with-sidebar:not(.public) { --ground: color-mix(in srgb, color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff) 34%, #ffffff); background: var(--ground); }
+LIGHT body .sidebar.sidebar.sidebar { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; --muted: #000000; }
+LIGHT body .sidebar .side-head { background: transparent; }
+LIGHT body .sidebar a:not(.icon-button) { color: #000000; font-weight: 550; }
+LIGHT body .sidebar.sidebar.sidebar a[aria-current]:not(.icon-button), LIGHT body .sidebar.sidebar.sidebar a[aria-current]:not(.icon-button):hover { background: #ffffff; border-radius: 999px; }
+LIGHT body .sidebar :is(.side-main, .side-bottom) a[aria-current]::before { background: #000000; box-shadow: none; }
+LIGHT body .sidebar a.status-down > svg.icon { color: #000000; fill: none; filter: none; }
+LIGHT body .sidebar a.status-down > .count, LIGHT body .bell-count { background: #000000; color: #ffffff; }
+LIGHT body :is(.site-header, .top-tabs) { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
+LIGHT body .day { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
+LIGHT body .globe-stage canvas, LIGHT body .globe-stage svg { filter: brightness(0); opacity: 0.35; }
+
+/* --- Black icons; inside a button or a filter they follow its words --- */
+LIGHT body :is(.sidebar, .site-header, .settings-menu, .top-tabs, .board-head, main) svg.icon:has(> use) { color: #000000; }
+LIGHT body :is(.button, .choice a, .machine-tabs a, .net-filters a, .board-pills a, .view-switch a, .tabs a) svg.icon.icon:has(> use) { color: inherit; }
+/* The one blue icon among the black ones: it says a newer image waits. */
+LIGHT body main a.ct-newer svg.icon.icon:has(> use) { color: var(--update-mark); }
+
+/* --- Cards: white, lifted by a soft shadow --- */
+LIGHT body :is(.tile, .home-tile):not(.kind-heading) { background: #ffffff; border: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body :is(.tile, .home-tile):not(.kind-heading)::before { content: none; }
+LIGHT body .board-grid > .tile:not(.kind-app, .kind-link, .kind-heading) > :is(.widget-title, .tile-title) { background: var(--own); margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s2); padding: var(--s2) var(--s3); border-radius: var(--radius) var(--radius) 0 0; }
+/* An app's tile is its colour. As its surface, so a board's own see-through setting still works. */
+LIGHT body :is(.tile.kind-app, .tile.kind-link) { --surface: var(--own); background: var(--surface); }
+LIGHT body main :is(.card, .admin-group, .table-wrap, .empty-state, main > dl, .home-box, .theme-card, .net-side, .monitor-pane, .machine-card, .monitor-row > .monitor-row-link) { background: #ffffff; border: 0; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body main :is(.monitor-row > .monitor-row-link, .machine-card) { border-block-start: 10px solid var(--here); }
+/* A check's edge says how it is, not where you are: grey until it has been asked. */
+LIGHT body main .monitor-row > .monitor-row-link { border-block-start-color: var(--lit-slate); }
+LIGHT body main .monitor-row:has(.status-up) > .monitor-row-link { border-block-start-color: var(--lit-green); }
+LIGHT body main .monitor-row.monitor-down > .monitor-row-link { border-block-start-color: #ff6b6b; }
+LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form)) { background: #ffffff; border: 0; border-block-start: 10px solid var(--here); padding: var(--s3) var(--s4) var(--s4); box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form))::before { content: none; }
+LIGHT body.in-settings .save-bar { border-block-start: 2px solid #000000; }
+
+/* --- Quiet hours: the night and the chosen days are fills, edged in black --- */
+LIGHT body .quiet-hours .quiet-now { background: var(--here); border-color: #000000; }
+LIGHT body .quiet-hours .quiet-line { border-color: #000000; }
+LIGHT body .quiet-hours .quiet-night { background: var(--here); border-color: #000000; }
+LIGHT body .quiet-hours .quiet-grip::after { background: #000000; }
+LIGHT body .quiet-hours .quiet-days label { border: 2px solid #000000; }
+LIGHT body .quiet-hours .quiet-days label:has(:checked) { background: var(--here); }
+
+/* --- Buttons: black, or white with a black edge --- */
+LIGHT body main :is(button, a, summary).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex, :disabled) { background: #000000; border: 2px solid #000000; color: #ffffff; }
+LIGHT body main :is(button, a, summary).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex, :disabled):hover { background: #3a3b45; border-color: #3a3b45; }
+LIGHT body main :is(button, a, summary).button.button-secondary:not(:disabled) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(button, a, summary).button.button-secondary:not(:disabled):hover { background: var(--here); }
+LIGHT body main button.button:disabled, LIGHT body main button.button:disabled:hover { background: #ececf0; border: 2px solid rgb(0 0 0 / 0.28); color: #55565e; }
+LIGHT body :is(.text-input, select, textarea) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body :is(.text-input, select, textarea):focus-visible { outline: 3px solid #000000; outline-offset: 2px; }
+
+/* --- Filters, choices and tabs: the chosen one is black --- */
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .view-switch strong, .net-pill-btn) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover { background: var(--here); }
+LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] { background: #000000; color: #ffffff; }
+LIGHT body main .choice a[aria-current] * { color: #ffffff; }
+LIGHT body .tabs a { color: #000000; }
+LIGHT body .tabs a[aria-current] { background: #000000; color: #ffffff; border-color: #000000; }
+LIGHT body main p a:not([class]) { text-decoration: underline; }
+LIGHT body main :is(.choice, .tabs) a { text-decoration: none; }
+LIGHT body .settings-menu a[aria-current] { background: var(--here); box-shadow: none; }
+LIGHT body :is(.list-pages a[aria-current="page"], .bell-tabs a[aria-current]) { box-shadow: inset 0 0 0 1px #000000; }
+LIGHT body :is(.local-badge, .theme-in-use, .net-side-toggle, .net-ib, .net-flow-on) { border-color: #000000; }
+LIGHT body .net-side .net-flow-styles button { border: 2px solid #000000; }
+LIGHT body .net-side .net-flow-styles button[aria-pressed="true"] { background: #000000; color: #ffffff; }
+LIGHT body .tab-count { background: rgb(0 0 0 / 0.09); }
+LIGHT body.in-settings main form:has(.look-more) .choice > label { border: 2px solid #000000; }
+LIGHT body.in-settings main form:has(.look-more) .choice > input:checked + label { background: #000000; color: #ffffff; }
+LIGHT body.in-settings main form:has(.look-more) .choice > input:focus-visible + label { outline-color: #000000; }
+LIGHT body :is(.pick.pick, .pick) input:checked + label { border-color: #000000; background: #000000; color: #ffffff; }
+LIGHT body .pick input:checked + label * { color: #ffffff; }
+LIGHT body.in-settings main input[type="color"] { border: 2px solid #000000; }
+LIGHT body.in-settings main :is(input[type="range"], input[type="checkbox"]) { accent-color: #000000; }
+
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"] + label { background: #ffffff; border: 2px solid #000000; color: #000000; }
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label { background: #000000; color: #ffffff; }
+LIGHT body main :is(.choices, fieldset):not(:has(br, small, .hint, .rule-sentence, .mode-what, .choice > div)) > .choice > input[type="radio"]:checked + label * { color: #ffffff; }
+LIGHT body main :is(.pick.pick label, .host-ways.host-ways a, .net-shape.net-shape button) { border: 2px solid #000000; }
+LIGHT body main .host-ways.host-ways a[aria-current] { background: #000000; color: #ffffff; }
+LIGHT body main .net-shape.net-shape button[aria-pressed="true"] { background: #000000; color: #ffffff; }
+LIGHT body :is(.tile-refresh-button, .bell-read) { border-color: #000000; }
+@media (min-width: 48rem) {
+  LIGHT body main .mode-segments .choice > label:not(#bt):not(#bt) { background: #ffffff; border: 2px solid #000000; color: #000000; }
+  LIGHT body main .mode-segments .choice:has(input:checked) > label:not(#bt):not(#bt) { background: #000000; color: #ffffff; }
+  LIGHT body main .mode-segments.mode-segments .choice:has(input:focus-visible) > label { outline-color: #000000; }
+}
+/* Focus outlines are black on white; the band inside them is the part's colour. */
+LIGHT body :focus-visible { outline-color: #000000; }
+
+/* --- Ticks and dots --- */
+LIGHT body :is(input[type="checkbox"]:not(.switch *), input[type="radio"]) { border: 2px solid #000000; }
+LIGHT body input[type="checkbox"]:not(.switch *):checked { background: #000000; }
+LIGHT body input[type="checkbox"]:not(.switch *):checked::after { border-color: #ffffff; }
+LIGHT body input[type="radio"]:checked { background: radial-gradient(circle, #000000 0 42%, transparent 46%); }
+LIGHT body :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):focus-visible { outline-color: #000000; }
+
+/* --- State, and lines and bars that must show on white --- */
+LIGHT body .status-light { border: 1.5px solid #000000; color: #000000; background: #ffffff; }
+LIGHT body .status-light.status-up { background: #7ee2a3; }
+LIGHT body .status-light.status-down { background: #ff6b6b; }
+LIGHT body progress.widget-bar { accent-color: #000000; }
+LIGHT body progress.widget-bar::-webkit-progress-value { background: #000000; }
+LIGHT body progress.widget-bar::-moz-progress-bar { background: #000000; }
+LIGHT body .busy-strip { color: #000000; }
+LIGHT body .month-busy time { box-shadow: inset 0 -0.1875rem 0 #000000; }
+LIGHT body .month-events li { border-color: #000000; }
+LIGHT body .ring:nth-child(1) .ring-ok .ring-fill { stroke: var(--ink-violet); }
+LIGHT body .ring:nth-child(2) .ring-ok .ring-fill { stroke: var(--ink-sky); }
+LIGHT body .ring:nth-child(3) .ring-ok .ring-fill { stroke: var(--ink-amber); }
+LIGHT body .chart-card.chart-card { --chart-2: var(--ink-amber); --chart-3: var(--ink-teal); --chart-4: var(--ink-pink); --chart-5: var(--ink-sky); --chart-6: var(--ink-lime); }
+LIGHT body .usage-card.usage-card { --use-1: var(--ink-blue); --use-2: var(--ink-orange); --use-3: var(--ink-violet); --use-4: var(--ink-green); }
+LIGHT body :is(.net-graph, .net-table) {
+  --net-down: var(--ink-teal); --net-up: var(--ink-amber);
+  --net-k-internet: var(--ink-sky); --net-k-router: var(--ink-pink); --net-k-switch: var(--ink-green);
+  --net-k-ap: var(--ink-amber); --net-k-wireless: var(--ink-teal); --net-k-wired: var(--ink-orange); --net-k-unknown: var(--ink-slate);
+  --net-good: var(--ink-green); --net-good-quiet: var(--ink-green); --net-back: var(--ink-sky);
+  --net-on-fill: #ffffff;
+}

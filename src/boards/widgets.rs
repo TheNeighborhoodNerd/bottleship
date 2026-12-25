@@ -416,6 +416,12 @@ const LATEST: &[OptionSpec] = &[
     select("face", "Look", "list", &["list", "rich"]),
 ];
 
+const CAMERAS: &[OptionSpec] = &[
+    connections("Frigate", 5),
+    count("maximum", "At most this many", 12, 50),
+    select("face", "Look", "list", &["list", "rich"]),
+];
+
 const DNS: &[OptionSpec] = &[connections("DNS blockers", 5)];
 const REQUESTS: &[OptionSpec] = &[connections("Request apps", 5)];
 const INDEXERS: &[OptionSpec] = &[connections("Indexer managers", 5)];
@@ -433,9 +439,12 @@ pub const APP_NEWS_APPS: &[&str] = &[
     "coolify",
     "dockhand",
     "forgejo",
+    "freshrss",
+    "frigate",
     "geometrikks",
     "glances",
     "gluetun",
+    "grafana",
     "grimoire",
     "homeassistant",
     "immich",
@@ -453,6 +462,7 @@ pub const APP_NEWS_APPS: &[&str] = &[
     "mikrotik",
     "minecraft",
     "netdata",
+    "recasaos",
     "nextcloud",
     "nextcloud-calendar",
     "nextcloud-info",
@@ -468,6 +478,7 @@ pub const APP_NEWS_APPS: &[&str] = &[
     "pfsense",
     "pihole",
     "plex",
+    "prometheus",
     "prowlarr",
     "proxmox",
     "qbittorrent",
@@ -492,6 +503,7 @@ pub const APP_NEWS_APPS: &[&str] = &[
     "umami",
     "unifi",
     "unifi-os",
+    "omada",
     "vaultwarden",
     "warpgate",
     "wazuh",
@@ -513,17 +525,39 @@ const CHECKS: &[OptionSpec] = &[
 ];
 
 // Homarr's Beszel and system disks items, read from Bottleship's machines.
-const MACHINES: &[OptionSpec] = &[select(
-    "face",
-    "Look",
-    "table",
-    &["table", "list", "drives"],
-)];
+const MACHINES: &[OptionSpec] = &[
+    select(
+        "face",
+        "Look",
+        "table",
+        &["table", "list", "drives", "compare"],
+    ),
+    select(
+        "reading",
+        "Compare look shows",
+        "processor",
+        &["processor", "memory", "disk"],
+    ),
+];
 
 // Homarr's Docker item, without its start and stop buttons.
 const CONTAINERS: &[OptionSpec] = &[
     switch("runningOnly", "Only the running ones", false),
     select("face", "Look", "table", &["table", "list"]),
+];
+
+const ALERTS: &[OptionSpec] = &[
+    select(
+        "show",
+        "Show",
+        "What is wrong now",
+        &["What is wrong now", "My alerts, as in the bell"],
+    ),
+    switch(
+        "sound",
+        "Play a sound for new alerts while this dashboard is open",
+        false,
+    ),
 ];
 
 const GRAPH: &[OptionSpec] = &[
@@ -754,11 +788,21 @@ pub const DEFINITIONS: &[Definition] = &[
         refresh: Some(30),
     },
     Definition {
+        kind: "cameras",
+        name: "Cameras",
+        description: "Which cameras are online, and what they saw last.",
+        width: 3,
+        height: 3,
+        options: CAMERAS,
+        integrations: &["frigate"],
+        refresh: Some(30),
+    },
+    Definition {
         kind: "dnshole",
         name: "DNS blocking",
         description: "How many look-ups were blocked.",
         width: 3,
-        height: 2,
+        height: 3,
         options: DNS,
         integrations: &["pihole"],
         refresh: Some(30),
@@ -816,20 +860,20 @@ pub const DEFINITIONS: &[Definition] = &[
     Definition {
         kind: "graph",
         name: "Graph",
-        description: "Up to four readings from hosts and apps over the last hour, 12 hours or day.",
+        description: "Up to four readings from hosts, apps and saved graphs over the last hour, 12 hours or day.",
         width: 6,
         height: 4,
         options: GRAPH,
-        integrations: &["pihole", "qbittorrent", "jellyfin"],
+        integrations: &["pihole", "qbittorrent", "jellyfin", "unifi", "unifi-os"],
         refresh: Some(30),
     },
     Definition {
         kind: "alerts",
         name: "Alerts",
-        description: "What is wrong now: host warnings and checks that are down.",
+        description: "What is wrong now (host warnings and checks that are down), or each person's own alerts, as in the bell.",
         width: 3,
         height: 3,
-        options: NONE,
+        options: ALERTS,
         integrations: &[],
         refresh: Some(30),
     },
@@ -884,6 +928,9 @@ pub const DEFINITIONS: &[Definition] = &[
             "weather",
             "airquality",
             "geometrikks",
+            "prometheus",
+            "grafana",
+            "freshrss",
             "speedtest-tracker",
             "paperless-ngx",
             "traefik",
@@ -905,6 +952,8 @@ pub const DEFINITIONS: &[Definition] = &[
             "gluetun",
             "coolify",
             "dockhand",
+            "frigate",
+            "recasaos",
             "youtarr",
             "sabnzbd",
             "whisparr",
@@ -949,6 +998,7 @@ impl Definition {
                 | "downloads"
                 | "mediamissing"
                 | "latest"
+                | "cameras"
                 | "dnshole"
                 | "requests"
                 | "indexers"

@@ -184,6 +184,7 @@ const ON_ANOTHER_DOMAIN_PREFIX: &[&str] = &[
 const SENT_TO_THE_MAIN_DOMAIN: &[&str] = &[
     crate::web::pages::common::SIGN_IN,
     crate::web::pages::common::JOIN,
+    crate::web::pages::common::SHARED_MAP,
     crate::web::pages::common::ACCOUNT,
     crate::web::pages::common::ADMIN_HOME,
     crate::web::pages::common::SITES_MENU,
