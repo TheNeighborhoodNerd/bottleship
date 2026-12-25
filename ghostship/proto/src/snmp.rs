@@ -127,6 +127,87 @@ pub fn checked(switch: &Switch) -> Option<Switch> {
     Some(Switch { name, ports })
 }
 
+/// A Ghostship that lists this in its Hello can be asked for the bytes its
+/// switches counted on each port ([`SnmpCountersAsk`]). Not an allow word:
+/// the host's `snmp` covers it, and nothing more is read than the switches
+/// in the host's own `GHOSTSHIP_SNMP`.
+pub const FEATURE_SNMP_COUNTERS: &str = "snmp_counters";
+
+/// Asks for the bytes counted on each port now, for the rate at the switch
+/// port while someone looks at the map. Ghostship answers at its own pace
+/// (see `ghostship/src/snmp.rs`), whatever it is asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnmpCountersAsk {
+    pub id: u64,
+    pub at: i64,
+}
+
+/// The bytes each switch counted, as of the ask.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnmpCounters {
+    pub id: u64,
+    pub at: i64,
+    pub switches: Vec<SwitchCounters>,
+}
+
+/// One switch's counters, and when it gave them: milliseconds on
+/// Ghostship's own steady clock (it only ever goes forward while Ghostship
+/// runs), so the time between two readings doesn't depend on how long the
+/// answer travelled.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwitchCounters {
+    pub name: String,
+    pub ms: u64,
+    pub ports: Vec<PortCounters>,
+}
+
+/// One port, by the same name as in [`SwitchPort`]: the bytes the switch
+/// received on it (`rx`: what the device there sent) and sent out of it
+/// (`tx`: what the device there got), and the port's speed in megabits a
+/// second when the switch says it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortCounters {
+    pub name: String,
+    pub rx: u64,
+    pub tx: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<u32>,
+}
+
+/// Counters fit to send or keep: a plain switch name, at most [`MAX_PORTS`]
+/// ports, each with a plain name that no earlier port has. What is over is
+/// dropped. `None` when the switch's name is not plain.
+pub fn checked_counters(switch: &SwitchCounters) -> Option<SwitchCounters> {
+    let name = crate::lldp::plain(&switch.name)?;
+    let mut ports: Vec<PortCounters> = Vec::new();
+    for port in &switch.ports {
+        if ports.len() >= MAX_PORTS {
+            break;
+        }
+        let Some(port_name) = crate::lldp::plain(&port.name) else {
+            continue;
+        };
+        if ports.iter().any(|seen| seen.name == port_name) {
+            continue;
+        }
+        ports.push(PortCounters {
+            name: port_name,
+            rx: port.rx,
+            tx: port.tx,
+            speed: port.speed,
+        });
+    }
+    Some(SwitchCounters {
+        name,
+        ms: switch.ms,
+        ports,
+    })
+}
+
 /// Whether `aa:bb:...` is one device's address: not a group address (the
 /// lowest bit of its first byte) and not all zeros.
 pub fn is_unicast(mac: &str) -> bool {
@@ -145,6 +226,39 @@ mod tests {
             neighbour: neighbour.map(Into::into),
             macs: macs.iter().map(|mac| (*mac).to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn counters_are_cut_to_plain_names_and_the_port_limit() {
+        let counted = |name: &str| PortCounters {
+            name: name.into(),
+            rx: 1,
+            tx: 2,
+            speed: Some(1000),
+        };
+        let mut ports = vec![
+            counted("ge-0/0/1"),
+            counted("ge-0/0/1"),
+            counted("bad\u{7}name"),
+        ];
+        ports.extend((0..MAX_PORTS + 5).map(|n| counted(&format!("Port {n}"))));
+        let kept = checked_counters(&SwitchCounters {
+            name: " core ".into(),
+            ms: 5,
+            ports,
+        })
+        .unwrap();
+        assert_eq!(kept.name, "core");
+        assert_eq!(kept.ports.len(), MAX_PORTS);
+        assert_eq!(kept.ports[1].name, "Port 0");
+        let unnamed = SwitchCounters {
+            name: "\u{1}".into(),
+            ..Default::default()
+        };
+        assert!(checked_counters(&unnamed).is_none());
+        // An answer without a speed, as a switch that doesn't say it gives.
+        let read: PortCounters = serde_json::from_str(r#"{"name":"1","rx":3,"tx":4}"#).unwrap();
+        assert_eq!(read.speed, None);
     }
 
     #[test]

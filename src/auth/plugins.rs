@@ -18,6 +18,8 @@ use super::activity::{self, Event, Record};
 use super::service::{Auth, AuthError};
 use super::{AccountId, AdminSession};
 use crate::plugins::Plugin;
+use crate::theme::template::Side;
+use crate::theme::template::picture::Shades;
 
 /// How long an upload waits on the "This plugin wants to…" page.
 pub const STAGED_SECONDS: i64 = 60 * 60;
@@ -118,9 +120,13 @@ pub(super) fn settle_looks(db: &Connection) -> Result<(), AuthError> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (site, id, theme) in themes {
+        // A theme taken out of Bottleship already shows as Default
+        // (`settings::read_look`); the choice itself is kept.
         let offered = crate::theme::builtin::get(&theme).is_some()
-            // A removed theme shows as Default; the saved choice is kept.
             || crate::theme::builtin::retired(&theme).is_some()
+            || db
+                .prepare("SELECT EXISTS (SELECT 1 FROM downloaded_themes WHERE key = ?1)")?
+                .query_row([&theme], |row| row.get::<_, bool>(0))?
             || super::templates::find(db, crate::hub_site::HubSiteId(site), &theme)?.is_some()
             || db
                 .prepare(
@@ -183,11 +189,15 @@ fn store(
     for theme in &plugin.themes {
         let (preview_type, preview) = split(theme.preview.as_ref());
         let (background_type, background) = split(theme.background.as_ref());
+        let [light_shades, dark_shades] = theme.shades.map(|found| found.map(Shades::stored));
+        // Kept once it was drawn again, which every upload's is.
+        let dark = dark_shades.as_ref().and(theme.picture(Side::Dark));
         db.prepare(
             "INSERT INTO theme_packages
                  (key, manifest, preview_type, preview, font, background_type, background,
-                  installed_at, plugin)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                  installed_at, plugin, background_shades, background_dark,
+                  background_dark_shades)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )?
         .execute((
             &theme.manifest.key,
@@ -199,6 +209,9 @@ fn store(
             background,
             now,
             &manifest.key,
+            light_shades,
+            dark,
+            dark_shades,
         ))?;
     }
     let mut add_file = db.prepare(
@@ -485,6 +498,15 @@ impl Auth {
                     .optional()?;
                 if let Some(owner) = owner
                     && owner.as_deref() != Some(key.as_str())
+                {
+                    return Ok(Err(InstallRefused::ThemeKeyTaken(
+                        theme.manifest.key.clone(),
+                    )));
+                }
+                // Nor one that was downloaded: two themes would share a card.
+                if db
+                    .prepare("SELECT EXISTS (SELECT 1 FROM downloaded_themes WHERE key = ?1)")?
+                    .query_row([&theme.manifest.key], |row| row.get::<_, bool>(0))?
                 {
                     return Ok(Err(InstallRefused::ThemeKeyTaken(
                         theme.manifest.key.clone(),

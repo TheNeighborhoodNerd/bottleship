@@ -18,7 +18,7 @@ On the Appearance page, choose:
 
 | Choice | What it does |
 |---|---|
-| **Theme** | The colours. Built in: **Default** (dark, or light grey for anyone who picks light or whose device is set to light, never white; near-black and lit by colour: each app lights its own tile with its picture as its makers drew it, each kind of dashboard item and every page icon has its own colour, made darker on light grey where needed, and Dashboards, Hosts, Network, Status and Settings each have a light of their own at the top of the page; the top of a dashboard says how its apps are and which were down in the last 24 hours, unless the board's settings turn that off; with icons on one colour Default keeps its earlier, quieter look, and with high contrast the light and the fades go; pages come in out of a soft blur and their items rise in one after another, except with Less motion or on a device set to reduce motion). Themes you add (below) appear here too. |
+| **Theme** | The colours. Built in: **Default** (near-black, or for anyone who picks light or whose device is set to light, black words and icons on colour: the menu and the top are a solid band of the colour of the part you are in, cards are white with a filled title bar, and an app's tile is its own colour; dark is near-black and lit by colour: each app lights its own tile with its picture as its makers drew it, each kind of dashboard item and every page icon has its own colour, and Dashboards, Hosts, Network, Status and Settings each have a light of their own at the top of the page; the top of a dashboard says how its apps are and which were down in the last 24 hours, unless the board's settings turn that off; with icons on one colour Default keeps its earlier, quieter look, and with high contrast the light and the fades go; pages come in out of a soft blur and their items rise in one after another, except with Less motion or on a device set to reduce motion). Themes you add (below) appear here too. |
 | **Accent colour** | Optional: pick a ready-made colour, use the colour picker, or write one like `#1a4fbf`. Links, buttons and "important" notices use it. Bottleship tells you as you type whether it can be read on the theme ("Readable." or "Too faint"), and refuses a colour that can't, suggesting the nearest one that can. On a theme with a light and a dark side, a colour that reads on either side is taken, and on the other side Bottleship picks a readable shade of it by itself. |
 | **Font** | The theme's own, your device's usual font, or one of the fonts that come with Bottleship: **Atkinson Hyperlegible** (made to be easy to read), **Literata** (like a book), **Nunito** (rounded), **Geist** (plain, the Default theme's own) and **OpenDyslexic** (heavier at the bottom, for readers with dyslexia). |
 | **Corners** | The theme's own, square, small, or round (Default is round). |
@@ -30,7 +30,7 @@ Your logo and site name are on the **Branding** tab of **Settings → Appearance
 
 ### The pictures of each theme
 
-Each built-in theme on the Appearance page shows a real screenshot of Bottleship in that theme: a light and a dark one where a theme has both. The theme in use is shown large
+Default on the Appearance page shows real screenshots of Bottleship in it, a light and a dark one. The theme in use is shown large
 above the list. Uploaded theme packages show their own `preview.png` or `preview.webp`, or a small
 drawing in their colours.
 
@@ -41,8 +41,8 @@ changing a theme's colours or fonts, take them again on a computer with Chromium
 cargo build && scripts/theme-previews.sh
 ```
 
-It starts a throwaway Bottleship on port 8599, photographs the sign-in screen in every theme
-and mode with motion off, saves small WebP files (about 25 KB each, 3 MB in all at most) and writes
+It starts a throwaway Bottleship on port 8599, photographs the sign-in screen in
+each mode with motion off, saves small WebP files (about 25 KB each, 3 MB in all at most) and writes
 the list Bottleship builds them in from (`src/theme/previews_list.rs`). A test fails when a theme
 has no picture or the pictures grow past that size, so CI catches a forgotten one.
 
@@ -62,7 +62,7 @@ If a look ever hides the Appearance page's own buttons (for example custom CSS),
 **Settings → Appearance → Theme Template** makes a theme in the browser. It always has Default's
 layout, menu and shapes; the colours, font, corners and pictures are yours.
 
-1. Under **Make a theme**, give it a name and pick the theme or colour set to start from.
+1. Under **Make a theme**, give it a name and pick the theme to start from.
 2. Pick three colours for the light side and three for the dark side: the background, the boxes and
    bars, and the accent (links and buttons). Bottleship works out the other ten, readable, and the
    sample beside the form changes as you pick. An accent too faint to read becomes the nearest shade
@@ -170,6 +170,8 @@ A package holds only these files (anything else is refused, so a mistake is noti
 | `background-dark.png`, `.jpg` or `.webp` | Optional, up to 4 MB: the dark side's own picture (0.0.5 and newer) |
 
 The whole package may be up to 10 MB, with at most 8 files. There is never CSS in a package.
+Background pictures are drawn again when a package is added, which removes hidden details such as
+where they were taken, and dimmed as much as the words on them need.
 
 ```json
 {
@@ -199,6 +201,84 @@ The whole package may be up to 10 MB, with at most 8 files. There is never CSS i
 - With a `dark` set, each person's light/dark button switches between the two.
 
 The built-in themes are written the same way, in `themes/<key>/theme.json` in Bottleship's code.
+
+### Full themes (0.0.6)
+
+A theme such as Gothic also has its own CSS, pictures and fonts. That doesn't fit in the package
+above, and a file you add by hand still can't hold CSS. A **full theme package** can. It is made for
+the signed list of downloads, on Settings → Appearance, under **Get more themes**. The list is at
+`bottleship.tech`, and the key that checks it is built in. To use a list of your own instead, set both
+`BOTTLESHIP_THEMES_URL` (an `https://` address) and `BOTTLESHIP_THEMES_KEY` (its public key).
+With only one of the two set, the tab is not shown, no site is asked, and the log says so at start.
+
+Only Bottleship asks that site, and only when an admin opens the tab; visitors' browsers never do. Getting a
+theme changes nothing until you apply it. Updating one is different: every site that uses it shows the new
+version at once. Removing it puts every site that uses it back on Default.
+
+| File | |
+|---|---|
+| `theme.json` | As above |
+| `about.json` | `format` (1), `version`, `artist`, `licence` (its short name) and `needs` (the oldest Bottleship it works with) |
+| `LICENSE.txt` | The theme's licence in full |
+| `licences/<name>.txt` | Licences of parts made by others, such as fonts |
+| `scene.json` | `format` (1), the font lists for headings (`display`) and words (`body`) under `light`, and the `fonts` |
+| `scene.css` | The theme's CSS, up to 256 KB |
+| `dark.css` | The dark side, for a theme with a light and a dark side instead of colour sets |
+| `sets.json` | The colour sets. None may be called `dashboard`, `dashboard-light` or `dashboard-dark` |
+| `art/<name>.svg`, `art/<name>.webp` | Pictures, up to 64 KB for an SVG and 512 KB for a WebP |
+| `fonts/<name>.woff2` | Up to 512 KB each |
+| `previews/<set>.webp` | One picture for each colour set (or `light.webp` and `dark.webp`) |
+| `previews/dashboard.webp` | Optional: a dashboard in the theme, with made-up apps (or `dashboard-light.webp` and `dashboard-dark.webp`) |
+
+The zip may be up to 10 MB and unpack to 16 MB, with at most 160 files. Names are lower-case letters,
+digits and hyphens. A full theme holds no programs: no scripts and no HTML. Its CSS names only its own
+pictures, as `url(art/<name>)`, and nothing on another site. Its SVG pictures hold only drawing: no
+scripts, styles, text, links or animation.
+
+To check one, on a computer with Bottleship:
+
+```sh
+bottleship theme-check my-theme.zip
+```
+
+It lists everything that is wrong, and changes nothing. It ends with 0 for a good package and 1 for a
+refused one; `--json` gives the same answer to another program.
+
+### A list of your own
+
+The address in `BOTTLESHIP_THEMES_URL` is a folder on an `https://` site. It holds `themes.json`, its
+signature `themes.json.sig`, and every file the list names, side by side.
+
+```json
+{ "format": 1, "serial": 1, "made": "2026-12-25", "themes": [{
+  "key": "harbour-lights", "name": "Harbour Lights", "description": "Lamps.", "artist": "Robin",
+  "versions": [{
+    "version": "1.0.0", "needs": "0.0.6", "published": "2026-12-25",
+    "file": "harbour-lights-1.0.0.zip", "bytes": 12345, "sha256": "…",
+    "licence": "CC BY 4.0",
+    "licence_file": { "file": "harbour-lights-1.0.0.txt", "bytes": 345, "sha256": "…" },
+    "previews": [{ "name": "Night", "file": "harbour-lights-night.webp", "bytes": 4567, "sha256": "…" }]
+  }]
+}] }
+```
+
+- No other fields are accepted. `bytes` and `sha256` (in lower case) are those of the file.
+- `serial` goes up with every list you publish. Bottleship refuses a lower one than it has seen.
+- A theme's `key`, `artist`, `version`, `needs` and `licence` must be the same as in its package.
+- A published file keeps its contents: a change is a new version.
+- The list may be 1 MB, a licence 64 KB and a picture (WebP) 256 KB. A theme may have 50 versions,
+  and a version 40 pictures.
+
+Make a key once, keep it off the web server, and sign the list each time you change it:
+
+```sh
+openssl genpkey -algorithm ed25519 -aes-256-cbc -out theme-key.pem
+openssl pkeyutl -sign -rawin -inkey theme-key.pem -in themes.json -out themes.json.sig
+openssl pkey -in theme-key.pem -pubout -outform DER | tail -c 32 | base64 | tr '+/' '-_' | tr -d '='
+```
+
+The last line prints what goes in `BOTTLESHIP_THEMES_KEY`: URL-safe base64 with no `=` at the end.
+In ordinary base64 Bottleship says the list isn't signed as it should be.
 
 ### Keep it readable
 

@@ -62,7 +62,11 @@ pub async fn show(context: Context) -> Response {
         Some("account_deleted") => Some((NoticeKind::Done, Text::AccountDeletedNotice)),
         _ => None,
     };
-    form_with(&context, &Ui::current(), message, "", &next, &[], true).await
+    let shown = Shown {
+        shared: true,
+        more_open: matches!(message, Some((_, Text::PlexExpiredNotice))),
+    };
+    form_with(&context, &Ui::current(), message, "", &next, &[], shown).await
 }
 
 /// `POST /login`: the username and password.
@@ -230,6 +234,18 @@ pub async fn submit_jellyfin(posted: Posted) -> Response {
 
 /// The sign-in screen again, with a message about signing in with Plex.
 pub(super) async fn plex_problem(
+    context: &Context,
+    message: Option<(NoticeKind, Text)>,
+) -> Response {
+    let shown = Shown {
+        shared: false,
+        more_open: true,
+    };
+    form_with(context, &Ui::current(), message, "", "", &[], shown).await
+}
+
+/// The same with a message about another service, whose button is never folded.
+pub(super) async fn provider_problem(
     context: &Context,
     message: Option<(NoticeKind, Text)>,
 ) -> Response {
@@ -426,12 +442,23 @@ async fn form(
     next: &str,
     problems: &[Problem],
 ) -> Response {
-    form_with(context, ui, message, username, next, problems, false).await
+    let shown = Shown::default();
+    form_with(context, ui, message, username, next, problems, shown).await
 }
 
-/// The sign-in screen. When `shared` (a plain visit to the page, not an
-/// answer to a form) it also carries the tags for search engines and link
-/// previews: the screen is public, and is listed in the sitemap.
+/// How the sign-in screen is shown.
+#[derive(Clone, Copy, Default)]
+struct Shown {
+    /// A plain visit to the page, not an answer to a form.
+    shared: bool,
+    /// "More ways to sign in" is open: Plex sent the person back, and the way
+    /// to try again is in there.
+    more_open: bool,
+}
+
+/// The sign-in screen. When shared it also carries the tags for search
+/// engines and link previews: the screen is public, and is listed in the
+/// sitemap.
 async fn form_with(
     context: &Context,
     ui: &Ui,
@@ -439,10 +466,19 @@ async fn form_with(
     username: &str,
     next: &str,
     problems: &[Problem],
-    shared: bool,
+    shown: Shown,
 ) -> Response {
-    let main = form_main(context, ui, message, username, next, problems).await;
-    if shared {
+    let main = form_main(
+        context,
+        ui,
+        message,
+        username,
+        next,
+        problems,
+        shown.more_open,
+    )
+    .await;
+    if shown.shared {
         let title = ui.t(Text::SignInTitle);
         let meta = crate::web::seo::public_meta(context, ui, SIGN_IN, &title, "").await;
         return crate::web::seo::indexable(page_with_meta(
@@ -469,7 +505,7 @@ pub(super) async fn over_page(
     let ui = Ui::current();
     let path = context.here.split('?').next().unwrap_or("/");
     let next = if path == "/" { "" } else { path };
-    let main = form_main(context, &ui, None, "", next, &[]).await;
+    let main = form_main(context, &ui, None, "", next, &[], false).await;
     let body = html! {
         main #main.sign-in-box.(place.class()) tabindex="-1" {
             (main)
@@ -501,6 +537,7 @@ pub(super) async fn form_main(
     username: &str,
     next: &str,
     problems: &[Problem],
+    more_open: bool,
 ) -> Markup {
     // Passkeys only once Bottleship is online with its domain (step 39).
     let passkeys_here = matches!(context.state.auth.passkey_domain().await, Ok(Some(_)));
@@ -569,39 +606,46 @@ pub(super) async fn form_main(
         }
         p { a href=(FORGOT) { (ui.t(Text::ForgotPasswordLink)) } }
         p { a href=(JOIN) { (ui.t(Text::HaveInviteCodeLink)) } }
-        @if jellyfin {
-            h2 #jellyfin-heading { (ui.t(Text::JellyfinSignInHeading)) }
-            p { (ui.t(Text::JellyfinSignInIntro)) }
-            form method="post" action=(SIGN_IN_JELLYFIN) novalidate {
-                @if !next.is_empty() {
-                    (hidden_field("next", next))
+        // Folded, so Sign in leads; open again when Jellyfin's own form has
+        // something to say, or Plex sent the person back.
+        @if jellyfin || plex {
+            details.more-ways open[more_open || problems.iter().any(|problem| problem.field.starts_with("jellyfin_"))] {
+                summary { (ui.t(Text::SignInMoreWays { jellyfin, plex })) }
+                @if jellyfin {
+                    h2 #jellyfin-heading { (ui.t(Text::JellyfinSignInHeading)) }
+                    p { (ui.t(Text::JellyfinSignInIntro)) }
+                    form method="post" action=(SIGN_IN_JELLYFIN) novalidate {
+                        @if !next.is_empty() {
+                            (hidden_field("next", next))
+                        }
+                        (text_field(ui, &TextField {
+                            name: "jellyfin_username",
+                            label: Text::JellyfinUsernameLabel,
+                            hint: None,
+                            value: "",
+                            problem: problem_for(problems, "jellyfin_username"),
+                            autocomplete: "username",
+                            input: InputKind::Username,
+                        }))
+                        (text_field(ui, &TextField {
+                            name: "jellyfin_password",
+                            label: Text::JellyfinPasswordLabel,
+                            hint: None,
+                            value: "",
+                            problem: problem_for(problems, "jellyfin_password"),
+                            autocomplete: "current-password",
+                            input: InputKind::Password,
+                        }))
+                        (brand_button(ui, Brand::Jellyfin, Text::JellyfinSignInButton))
+                    }
                 }
-                (text_field(ui, &TextField {
-                    name: "jellyfin_username",
-                    label: Text::JellyfinUsernameLabel,
-                    hint: None,
-                    value: "",
-                    problem: problem_for(problems, "jellyfin_username"),
-                    autocomplete: "username",
-                    input: InputKind::Username,
-                }))
-                (text_field(ui, &TextField {
-                    name: "jellyfin_password",
-                    label: Text::JellyfinPasswordLabel,
-                    hint: None,
-                    value: "",
-                    problem: problem_for(problems, "jellyfin_password"),
-                    autocomplete: "current-password",
-                    input: InputKind::Password,
-                }))
-                (brand_button(ui, Brand::Jellyfin, Text::JellyfinSignInButton))
-            }
-        }
-        @if plex {
-            h2 #plex-heading { (ui.t(Text::PlexSignInHeading)) }
-            p { (ui.t(Text::PlexSignInIntro)) }
-            form method="post" action=(SIGN_IN_PLEX) novalidate {
-                (brand_button(ui, Brand::Plex, Text::PlexSignInButton))
+                @if plex {
+                    h2 #plex-heading { (ui.t(Text::PlexSignInHeading)) }
+                    p { (ui.t(Text::PlexSignInIntro)) }
+                    form method="post" action=(SIGN_IN_PLEX) novalidate {
+                        (brand_button(ui, Brand::Plex, Text::PlexSignInButton))
+                    }
+                }
             }
         }
         (super::other_logins::sign_in_buttons(ui, &providers))

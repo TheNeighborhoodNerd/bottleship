@@ -1,4 +1,4 @@
--- No Google or YouTube search (2026-11-25).
+-- No Google or YouTube search (decided 2026-11-25).
 -- Migration 89 added Google (!g) and YouTube (!yt) beside DuckDuckGo. Rust
 -- code run in the same transaction right after this file (db.rs,
 -- `search::remove_google`) deletes them and any other Google or YouTube

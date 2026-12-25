@@ -2,7 +2,7 @@
   "format": 1,
   "key": "opnsense",
   "name": "OPNsense",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "needs_key": true,
   "private": true,
   "sign_in": {
@@ -55,6 +55,86 @@
           "ip"
         ],
         "maker": "manufacturer"
+      }
+    },
+    {
+      "path": "/api/kea/leases4/search",
+      "rows": "rows",
+      "optional": true,
+      "devices": {
+        "remembered": true,
+        "mac": "hwaddr",
+        "name": "hostname",
+        "ips": [
+          "address"
+        ],
+        "maker": "mac_info"
+      }
+    },
+    {
+      "path": "/api/dnsmasq/leases/search",
+      "rows": "rows",
+      "optional": true,
+      "devices": {
+        "remembered": true,
+        "mac": "hwaddr",
+        "name": "hostname",
+        "ips": [
+          "address"
+        ],
+        "maker": "mac_info"
+      }
+    },
+    {
+      "path": "/api/diagnostics/traffic/interface",
+      "rows": "interfaces",
+      "keyed": "id",
+      "optional": true,
+      "match": {
+        "id": "wan"
+      },
+      "devices": {
+        "of_router": true,
+        "now": {
+          "down_total": "bytes received",
+          "up_total": "bytes transmitted"
+        }
+      }
+    },
+    {
+      "path": "/api/diagnostics/interface/search_arp/",
+      "rows": "rows",
+      "optional": true,
+      "match": {
+        "expires": "-1"
+      },
+      "join": {
+        "path": "/api/diagnostics/traffic/interface",
+        "rows": "interfaces",
+        "on": "intf",
+        "by": "device",
+        "keyed": "id",
+        "as": "line"
+      },
+      "devices": {
+        "mac": "mac",
+        "kind_from": "line.id",
+        "kinds": {
+          "lan": "router"
+        },
+        "maybe_own_ports": true
+      }
+    },
+    {
+      "path": "/api/diagnostics/system/system_information",
+      "rows": "",
+      "optional": true,
+      "devices": {
+        "of_router": true,
+        "name": "name",
+        "now": {
+          "firmware": "versions.0"
+        }
       }
     }
   ],

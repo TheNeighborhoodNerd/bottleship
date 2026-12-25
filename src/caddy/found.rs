@@ -128,7 +128,7 @@ fn add_first<'a>(addresses: impl Iterator<Item = &'a str>, found: &mut Vec<Strin
 
 /// `home-assistant.example.com` is "Home Assistant"; an address with nothing
 /// in front (`example.com`, `www.example.com`) is called by its address.
-pub(super) fn name_for(address: &str) -> String {
+pub(crate) fn name_for(address: &str) -> String {
     let labels: Vec<&str> = address.split('.').collect();
     match labels.as_slice() {
         [first, _, _, ..] if *first != "www" => {
@@ -186,6 +186,69 @@ fn add_new(db: &Connection, addresses: &[String], now: i64) -> rusqlite::Result<
         crate::uptime::check_soon();
     }
     Ok(added)
+}
+
+/// An address as the look above would see it: a plain name, without its
+/// scheme, port or path. `None` for a wildcard, a number or a placeholder.
+pub(crate) fn plain_name(address: &str) -> Option<String> {
+    let bare = address
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let bare = bare.split_once('/').map_or(bare, |(name, _)| name);
+    let bare = match bare.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => bare,
+    };
+    check_address(bare, None).ok()
+}
+
+/// A site in the Caddyfile is given other addresses (2026-12-24). When one
+/// of its old ones belongs to an app, the new ones are remembered as seen,
+/// in the same step as the save: else the next look would take the new
+/// address for a new site and add a second app, and the first could no
+/// longer be changed to it. The app itself is left alone: its address is
+/// the Admin's to change. A site with no app is found as before. An old
+/// address written as a placeholder (`{$TV_HOST}`) hides its name from the
+/// file, so whether it has an app can't be told: the new ones are
+/// remembered then too. Gives the addresses it remembered, to [`forget`]
+/// if the save fails.
+pub(super) fn remember_moved(
+    db: &Connection,
+    old: &[String],
+    new: &[String],
+    now: i64,
+) -> rusqlite::Result<Vec<String>> {
+    // Only Caddy knows what a placeholder stands for.
+    let mut has_app = old.iter().any(|address| address.contains('{'));
+    for address in old.iter().filter_map(|address| plain_name(address)) {
+        has_app |= db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM apps WHERE address = ?1)",
+            [&address],
+            |row| row.get::<_, bool>(0),
+        )?;
+    }
+    let mut remembered = Vec::new();
+    if !has_app {
+        return Ok(remembered);
+    }
+    for address in new.iter().filter_map(|address| plain_name(address)) {
+        let first_time = db.execute(
+            "INSERT OR IGNORE INTO caddy_found (address, found_at) VALUES (?1, ?2)",
+            (&address, now),
+        )? == 1;
+        if first_time {
+            remembered.push(address);
+        }
+    }
+    Ok(remembered)
+}
+
+/// Takes back what [`remember_moved`] remembered: the save didn't happen.
+pub(super) fn forget(db: &Connection, addresses: &[String]) -> rusqlite::Result<()> {
+    for address in addresses {
+        db.execute("DELETE FROM caddy_found WHERE address = ?1", [address])?;
+    }
+    Ok(())
 }
 
 /// A found site with `import bottleship_gate` is Bottleship's to guard, and
@@ -340,6 +403,90 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_site_given_a_new_address_is_not_added_as_a_second_app() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let list = |all: &[&str]| all.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        let apps = |db: &Connection| -> i64 {
+            db.query_row("SELECT COUNT(*) FROM apps", [], |row| row.get(0))
+                .unwrap()
+        };
+        // Found once, as an app.
+        assert_eq!(
+            add_new(&db, &list(&["jellyfin.example.com"]), 1).unwrap(),
+            ["jellyfin.example.com"]
+        );
+        let app: i64 = db
+            .query_row("SELECT id FROM apps", [], |row| row.get(0))
+            .unwrap();
+        // Its site gets other addresses, in every spelling the box takes.
+        let old = list(&["https://jellyfin.example.com:443"]);
+        let new = list(&[
+            "films.example.com",
+            "http://www.films.example.com:8080",
+            "*.example.com",
+            "{$HOME_NAME}",
+        ]);
+        let remembered = remember_moved(&db, &old, &new, 2).unwrap();
+        assert_eq!(remembered, ["films.example.com", "www.films.example.com"]);
+        // The next look adds nothing, whichever of them Caddy puts first.
+        for found in ["films.example.com", "www.films.example.com"] {
+            assert!(add_new(&db, &list(&[found]), 3).unwrap().is_empty());
+        }
+        assert_eq!(apps(&db), 1);
+        // And the app can be given the new address: nothing else has it.
+        let free = |db: &Connection, address: &str| {
+            in_use(db, address, Saving::App(Some(app)))
+                .unwrap()
+                .is_none()
+        };
+        assert!(free(&db, "films.example.com"));
+        // A save that failed takes it back: the site is found like any other.
+        forget(&db, &remembered).unwrap();
+        assert_eq!(
+            add_new(&db, &list(&["films.example.com"]), 4).unwrap(),
+            ["films.example.com"]
+        );
+        assert!(!free(&db, "films.example.com"));
+        // A site with no app is found as before.
+        let none = remember_moved(
+            &db,
+            &list(&["old.example.net"]),
+            &list(&["new.example.net"]),
+            5,
+        )
+        .unwrap();
+        assert!(none.is_empty());
+        assert_eq!(
+            add_new(&db, &list(&["new.example.net"]), 6).unwrap(),
+            ["new.example.net"]
+        );
+        // A path doesn't hide the name of the app's site.
+        let with_path = remember_moved(
+            &db,
+            &list(&["jellyfin.example.com/films/*"]),
+            &list(&["https://shows.example.com/films/*"]),
+            7,
+        )
+        .unwrap();
+        assert_eq!(with_path, ["shows.example.com"]);
+        // A placeholder does: there may be an app, so the new one is remembered.
+        let hidden =
+            remember_moved(&db, &list(&["{$TV_HOST}"]), &list(&["tv.example.org"]), 8).unwrap();
+        assert_eq!(hidden, ["tv.example.org"]);
+        assert!(
+            add_new(&db, &list(&["shows.example.com", "tv.example.org"]), 9)
+                .unwrap()
+                .is_empty()
+        );
+        // A wildcard or a bare port names no app.
+        for old in ["*.example.org", ":8080"] {
+            let none = remember_moved(&db, &list(&[old]), &list(&["other.example.org"]), 10);
+            assert!(none.unwrap().is_empty(), "{old}");
+        }
     }
 
     #[test]

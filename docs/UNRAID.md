@@ -22,7 +22,7 @@ health, and it alerts like it does everywhere else (see [Ghostship](GHOSTSHIP.md
 
 ## 1. In Bottleship
 
-Settings → Hosts → add the machine, and keep the pairing code. Use the address Bottleship has
+Settings → Host settings → add the machine, and keep the pairing code. Use the address Bottleship has
 on your network (like `http://192.168.1.10:8585`).
 
 ## 2. On Unraid, in a terminal

@@ -2,7 +2,7 @@
   "format": 1,
   "key": "pfsense",
   "name": "pfSense",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "needs_key": true,
   "private": true,
   "sign_in": {
@@ -80,6 +80,43 @@
         "ips": [
           "ip"
         ]
+      }
+    },
+    {
+      "path": "/api/v2/status/interfaces",
+      "rows": "data",
+      "optional": true,
+      "devices": {
+        "mac": "macaddr",
+        "kind_from": "name",
+        "kinds": {
+          "lan": "router"
+        },
+        "own_ports": true
+      }
+    },
+    {
+      "path": "/api/v2/status/interfaces",
+      "rows": "data",
+      "optional": true,
+      "match": {
+        "name": "wan"
+      },
+      "devices": {
+        "of_router": true,
+        "now": {
+          "down_total": "inbytes",
+          "up_total": "outbytes"
+        }
+      }
+    },
+    {
+      "path": "/api/v2/system/hostname",
+      "rows": "data",
+      "optional": true,
+      "devices": {
+        "of_router": true,
+        "name": "hostname"
       }
     }
   ],

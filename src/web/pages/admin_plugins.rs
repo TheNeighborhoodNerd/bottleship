@@ -16,7 +16,11 @@ use maud::{Markup, html};
 
 use crate::auth::{AdminSession, InstallRefused, Installed, PluginInfo, TwoStepAdminSession};
 use crate::plugins::{self, MAX_PLUGIN_BYTES, MAX_PLUGIN_FILES, Plugin, PluginRefused};
+use crate::theme::package::{Package, PackageRefused};
+use crate::theme::template::Side;
+use crate::theme::template::picture::Refused;
 use crate::web::confirm::{Confirmed, HighRisk};
+use crate::web::pages::admin_look_template::{drawn, palette_of};
 use crate::web::pages::common::{
     ADMIN_PLUGINS, ADMIN_PLUGINS_CANCEL, ADMIN_PLUGINS_CONFIRM, ADMIN_PLUGINS_INSTALL,
     ADMIN_PLUGINS_LIBRARY, ADMIN_PLUGINS_LIBRARY_GET, ADMIN_PLUGINS_OFF, ADMIN_PLUGINS_ON,
@@ -418,10 +422,42 @@ fn refusal_text(refused: &PluginRefused) -> (Text, Option<String>) {
     (text, None)
 }
 
-async fn read_checked(bytes: Vec<u8>) -> Result<Result<Plugin, PluginRefused>, Box<Response>> {
-    tokio::task::spawn_blocking(move || plugins::read(&bytes))
+/// Reads an upload. Its themes' pictures are drawn again, as on the Theme
+/// Template tab: without hidden details, and dimmed where words need it.
+async fn read_checked(
+    context: &Context,
+    bytes: Vec<u8>,
+) -> Result<Result<Plugin, PluginRefused>, Box<Response>> {
+    let mut read = tokio::task::spawn_blocking(move || plugins::read(&bytes))
         .await
-        .map_err(|_| Box::new(server_error(crate::auth::AuthError::Interrupted)))
+        .map_err(|_| Box::new(server_error(crate::auth::AuthError::Interrupted)))?;
+    if let Ok(plugin) = &mut read {
+        for theme in &mut plugin.themes {
+            if let Err(refused) = draw_pictures(context, theme).await {
+                let key = theme.manifest.key.clone();
+                return Ok(Err(PluginRefused::Theme(key, refused)));
+            }
+        }
+    }
+    Ok(read)
+}
+
+async fn draw_pictures(context: &Context, theme: &mut Package) -> Result<(), PackageRefused> {
+    for side in Side::ALL {
+        let Some(sent) = theme.picture(side).map(<[u8]>::to_vec) else {
+            continue;
+        };
+        let drawn = drawn(context, sent, palette_of(&theme.manifest, side))
+            .await
+            .ok_or(PackageRefused::Busy)?
+            .map_err(|refused| match refused {
+                Refused::NotAPicture => PackageRefused::PictureBad,
+                Refused::TooBig => PackageRefused::PictureTooBig,
+                Refused::TooLarge => PackageRefused::PictureTooLarge,
+            })?;
+        theme.keep_drawn(side, drawn);
+    }
+    Ok(())
 }
 
 /// `POST /admin/plugins`: checks an uploaded plugin and shows what it wants
@@ -473,7 +509,7 @@ pub(crate) async fn wants_page(
             text,
         }]
     };
-    let plugin = match read_checked(bytes.clone()).await {
+    let plugin = match read_checked(context, bytes.clone()).await {
         Err(response) => return *response,
         Ok(Err(refused)) => {
             let (text, about) = refusal_text(&refused);
@@ -602,7 +638,7 @@ pub async fn install(who: TwoStepAdminSession, posted: Posted) -> Response {
         Ok(Some(staged)) => staged,
     };
     // Checked again: a later Bottleship (after an update) may be stricter.
-    let plugin = match read_checked(bytes).await {
+    let plugin = match read_checked(&context, bytes).await {
         Err(response) => return *response,
         Ok(Err(refused)) => {
             let (text, about) = refusal_text(&refused);

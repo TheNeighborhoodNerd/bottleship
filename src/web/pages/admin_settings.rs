@@ -433,6 +433,7 @@ fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Resp
         // Where this Bottleship stands. "Check now" is its own form, so it
         // sits outside the page's one form.
         div.setting-status {
+            (crate::web::ui::donate_button(ui, crate::web::ui::DONATE_ADDRESS))
             p {
                 strong { (ui.t(Text::GeneralVersionNow)) (' ') (crate::exact_version()) }
                 @if part.settings.enabled {

@@ -359,7 +359,7 @@ pub fn new_connections(
             continue;
         };
         let chosen = super::reads::chosen(options);
-        if chosen.is_empty() {
+        if chosen.is_empty() && crate::dashboards::graph::saved(options).is_empty() {
             // Bottleship's own items show what only admins should see: a
             // new one starts for admins only, and an admin can open it up.
             if super::reads::local_starts_private(kind) && matches!(item.id, Ref::New(_)) {
@@ -382,17 +382,23 @@ pub fn new_connections(
                 .optional()?,
         };
         let before = match before.as_deref().map(serde_json::from_str) {
-            Some(Ok(Value::Object(options))) => super::reads::chosen(&options),
-            _ => Vec::new(),
+            Some(Ok(Value::Object(options))) => options,
+            _ => serde_json::Map::new(),
         };
         // The check knows every kind by now.
         let Some(definition) = super::widgets::definition(kind) else {
             continue;
         };
-        match super::reads::check_new(db, definition, options, &before, two_step)? {
-            NewChoice::Refused(refused) => found.refused.push((item.id.clone(), refused)),
-            NewChoice::Fine { private: true } => found.private.push(item.id.clone()),
-            NewChoice::Fine { private: false } => {}
+        let ids = super::reads::chosen(&before);
+        for checked in [
+            super::reads::check_new(db, definition, options, &ids, two_step)?,
+            super::reads::check_new_graphs(definition, options, &before, two_step),
+        ] {
+            match checked {
+                NewChoice::Refused(refused) => found.refused.push((item.id.clone(), refused)),
+                NewChoice::Fine { private: true } => found.private.push(item.id.clone()),
+                NewChoice::Fine { private: false } => {}
+            }
         }
     }
     Ok(found)

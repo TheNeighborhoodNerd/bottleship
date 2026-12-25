@@ -8,6 +8,7 @@ use maud::{Markup, html};
 use crate::caddy::edge::{EdgeEvent, EdgeKind};
 use crate::caddy::self_test::{Check, Line, Report, Verdict};
 use crate::web::confirm::Confirmed;
+use crate::web::pages::admin::look_line;
 use crate::web::pages::common::ADMIN_CADDY;
 use crate::web::pages::common::{
     ADMIN_CADDY_EDGE_PLACE, ADMIN_CADDY_EDGE_SEEN, ADMIN_CADDY_FRONT_PROXY, ADMIN_CADDY_SELF_TEST,
@@ -64,30 +65,27 @@ fn mark_seen_form(ui: &Ui) -> Markup {
     }
 }
 
-/// The Settings overview's notice: one line saying how many addresses have
-/// warnings not yet seen, and where to read them. Nothing when there are
-/// none.
-pub fn overview_notice(ui: &Ui, events: &[EdgeEvent], can_mark_seen: bool) -> Markup {
+/// The Settings overview's line: how many addresses have warnings not yet
+/// seen, and where to read them. Nothing when there are none.
+pub fn overview_line(ui: &Ui, events: &[EdgeEvent], can_mark_seen: bool) -> Option<Markup> {
     let addresses: std::collections::HashSet<&str> = events
         .iter()
         .filter(|event| !event.seen)
         .map(|event| event.address.as_str())
         .collect();
     let count = i64::try_from(addresses.len()).unwrap_or(i64::MAX);
-    html! {
-        @if !addresses.is_empty() {
-            section.notice.notice-important.notice-line #edge-notice aria-labelledby="edge-notice-heading" {
-                p {
-                    strong #edge-notice-heading { (ui.t(Text::EdgeNoticeHeading { count })) }
-                    (' ') (ui.t(Text::EdgeNoticeIntro)) (' ')
-                    a href=(ADMIN_CADDY_EDGE_PLACE) { (ui.t(Text::EdgeSeeAllLink)) }
-                }
-                @if can_mark_seen {
-                    (mark_seen_form(ui))
-                }
-            }
-        }
-    }
+    (!addresses.is_empty()).then(|| {
+        look_line(
+            ui,
+            Some("edge-notice"),
+            html! { (ui.t(Text::EdgeNoticeHeading { count })) (' ') (ui.t(Text::EdgeNoticeIntro)) },
+            html! {
+                a href=(ADMIN_CADDY_EDGE_PLACE) { (ui.t(Text::EdgeSeeAllLink)) }
+                @if can_mark_seen { (mark_seen_form(ui)) }
+            },
+            None,
+        )
+    })
 }
 
 /// The Caddy page's section: every warning kept, and the "proxy in front
@@ -188,6 +186,11 @@ fn line_words(line: &Line) -> Text {
         (Check::Answers, _) => Text::SelfTestAnswersPassed,
         (Check::CaddySetup, Verdict::Passed) => Text::SelfTestSetupPassed,
         (Check::CaddySetup, _) => Text::SelfTestSetupChanged,
+        (Check::TraefikSetup, Verdict::Passed) => Text::SelfTestTraefikPassed,
+        (Check::TraefikSetup, Verdict::OtherRouter) => Text::SelfTestTraefikOther,
+        (Check::TraefikSetup, Verdict::BelievesVisitors) => Text::SelfTestTraefikBelieves,
+        (Check::TraefikSetup, Verdict::TraefikUnreachable) => Text::SelfTestTraefikUnreachable,
+        (Check::TraefikSetup, _) => Text::SelfTestTraefikChanged,
     }
 }
 
@@ -248,7 +251,7 @@ pub fn self_test_section(
     )
 }
 
-/// The Settings overview's notice when the last self-test failed.
+/// The Caddy or Traefik page's own notice while the last self-test failed.
 pub fn self_test_notice(ui: &Ui, report: Option<&Report>) -> Markup {
     html! {
         @if report.is_some_and(Report::failed) {
@@ -261,17 +264,31 @@ pub fn self_test_notice(ui: &Ui, report: Option<&Report>) -> Markup {
     }
 }
 
-/// The Settings overview's notice when every visitor seems to come from one
+/// The Settings overview's notice when the last self-test failed.
+pub fn self_test_line(ui: &Ui, report: Option<&Report>) -> Option<Markup> {
+    report.is_some_and(Report::failed).then(|| {
+        look_line(
+            ui,
+            Some("self-test-notice"),
+            html! { (ui.t(Text::SelfTestOverviewHeading)) },
+            html! { a href=(ADMIN_CADDY_SELF_TEST_PLACE) { (ui.t(Text::SelfTestSeeDetails)) } },
+            Some(html! { p { (ui.t(Text::SelfTestOverviewIntro)) } }),
+        )
+    })
+}
+
+/// The Settings overview's line when every visitor seems to come from one
 /// container gateway (#497). Only shown in home-network mode.
-pub fn masked_addresses_notice(ui: &Ui, masked: bool) -> Markup {
-    html! {
-        @if masked {
-            section.notice.notice-important #masked-notice aria-labelledby="masked-notice-heading" {
-                h2 #masked-notice-heading { (ui.t(Text::MaskedAddressesHeading)) }
-                p { (ui.t(Text::MaskedAddressesBody)) }
-            }
-        }
-    }
+pub fn masked_addresses_line(ui: &Ui, masked: bool) -> Option<Markup> {
+    masked.then(|| {
+        look_line(
+            ui,
+            Some("masked-notice"),
+            html! { (ui.t(Text::MaskedAddressesHeading)) },
+            html! {},
+            Some(html! { p { (ui.t(Text::MaskedAddressesBody)) } }),
+        )
+    })
 }
 
 /// `POST /admin/caddy/self-test`: "Check now".
@@ -279,9 +296,9 @@ pub async fn run_self_test(
     _who: crate::auth::TwoStepAdminSession,
     posted: Posted,
 ) -> axum::response::Response {
-    match posted.context.state.caddy.run_self_tests(now()).await {
+    match super::admin_traefik::test(&posted.context.state).await {
         Err(error) => server_error(error),
-        Ok(_) => redirect(ADMIN_CADDY_SELF_TEST_PLACE),
+        Ok(()) => redirect(ADMIN_CADDY_SELF_TEST_PLACE),
     }
 }
 

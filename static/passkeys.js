@@ -28,7 +28,11 @@
       body: body
     }).then(function (answer) {
       var json = (answer.headers.get("content-type") || "").indexOf("application/json") === 0;
-      return answer.ok && json ? answer.json() : { failed: true };
+      if (answer.ok && json) { return answer.json(); }
+      // Not the passkey's fault, and the page says which it is: sent to
+      // choose a password first, or the server could not answer.
+      var first = answer.redirected && answer.url.indexOf("notice=choose_password") !== -1;
+      return { failed: true, why: first ? "password" : answer.status >= 500 ? "server" : "failed" };
     });
   }
 
@@ -82,6 +86,74 @@
       error.code === "ERROR_CEREMONY_ABORTED");
   }
 
+  // A host's permissions (#610): the passkey signs the ticked list, the form
+  // carries the answer to the host, and the host checks it.
+  document.querySelectorAll("[data-approve]").forEach(function (box) {
+    var form = box.closest("form");
+    var dialog = box.querySelector("dialog");
+    if (!form || !dialog || !dialog.showModal) { return; }
+    var status = box.querySelector("[data-approve-status]");
+    var bar = box.closest(".save-bar");
+    var others = bar ? Array.prototype.filter.call(bar.children, function (child) {
+      return child !== box && !child.classList.contains("save-bar-note");
+    }) : [];
+    others.forEach(function (child) { child.hidden = true; });
+    box.hidden = false;
+    function say(text) { status.textContent = text; status.hidden = !text; }
+    function part(name) { return box.querySelector("[data-approve-" + name + "]"); }
+    part("code").addEventListener("click", function () {
+      others.forEach(function (child) { child.hidden = false; });
+      box.hidden = true;
+    });
+    function changed(wasTicked) {
+      return Array.prototype.filter.call(
+        form.querySelectorAll("input[type=checkbox][name=allow]:not(:disabled)"),
+        function (tick) { return tick.checked !== tick.defaultChecked && tick.defaultChecked === wasTicked; }
+      ).map(function (tick) {
+        var label = form.querySelector("label[for='" + tick.id + "']");
+        return label ? label.textContent : tick.value;
+      });
+    }
+    function list(name, words) {
+      var line = part(name);
+      line.hidden = !words.length;
+      line.querySelector("span").textContent = words.join(", ");
+    }
+    part("go").addEventListener("click", function () {
+      var allow = changed(false);
+      var stop = changed(true);
+      if (!allow.length && !stop.length) { say(box.getAttribute("data-nothing")); return; }
+      say("");
+      list("allow", allow);
+      list("stop", stop);
+      dialog.showModal();
+    });
+    part("no").addEventListener("click", function () { dialog.close(); });
+    part("yes").addEventListener("click", function () {
+      dialog.close();
+      var body = new URLSearchParams(new FormData(form));
+      body.delete("code");
+      fetch(box.getAttribute("data-approve"), {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body
+      }).then(function (answer) { return answer.json(); }).then(function (started) {
+        if (!started.options) { throw ours(started.error || ""); }
+        return lib.startAuthentication({ optionsJSON: started.options.publicKey });
+      }).then(function (result) {
+        form.elements.authenticator_data.value = result.response.authenticatorData;
+        form.elements.client_data.value = result.response.clientDataJSON;
+        form.elements.signature.value = result.response.signature;
+        form.elements.code.value = "";
+        form.requestSubmit();
+      }).catch(function (error) {
+        say(error && error.plain ? error.message : String((error && error.message) || error));
+      });
+    });
+  });
+
   document.querySelectorAll("[data-passkey]").forEach(function (box) {
     var mode = box.getAttribute("data-passkey");
     var button = box.querySelector("[data-passkey-go]");
@@ -134,11 +206,11 @@
       say(word("working"));
       var ceremony = "";
       post(box.getAttribute("data-start"), fields)
-        .catch(function () { throw ours(word("failed")); })
+        .catch(function () { throw ours(word("server")); })
         .then(function (started) {
           if (started.next) { window.location.assign(started.next); return null; }
           if (started.failed || started.error || !started.options || !started.options.publicKey) {
-            throw ours(started.error || word("failed"));
+            throw ours(started.error || word(started.why || "failed"));
           }
           ceremony = started.ceremony;
           var optionsJSON = started.options.publicKey;
@@ -156,7 +228,7 @@
           if (!finished) { return; }
           if (finished.next) { window.location.assign(finished.next); return; }
           if (finished.confirmed && form) { form.submit(); return; }
-          throw ours(finished.error || word("failed"));
+          throw ours(finished.error || word(finished.why || "failed"));
         })
         .catch(function (error) {
           say(why(error));
@@ -207,7 +279,7 @@
           if (!finished) { return; }
           if (finished.next) { window.location.assign(finished.next); return; }
           busy = false;
-          say(finished.error || word("failed"));
+          say(finished.error || word(finished.why || "failed"));
           offerPasskeys();
         })
         .catch(function (error) {

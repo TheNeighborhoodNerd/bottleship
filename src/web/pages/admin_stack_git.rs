@@ -546,7 +546,7 @@ pub async fn approve(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Re
 
 /// `POST /admin/stack/git/check`: looks for a new version now. It runs on
 /// its own; the stack's page shows how it went.
-pub async fn check_now(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn check_now(who: TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let loaded = match posted_stack(&context, &who, &answers).await {
         Ok(loaded) => loaded,

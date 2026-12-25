@@ -1,5 +1,6 @@
 -- Email (roadmap step 16, f14 and f41). Everything here is optional: Bottleship
--- works as before with no mail service and no addresses (2026-11-15).
+-- works as before with no mail service and no addresses (2026-11-15:
+-- nobody ever has to give an email address).
 
 -- The mail service Bottleship sends through. One row, or none until an admin
 -- sets it up. The password is sealed with the key file, never stored as

@@ -26,7 +26,8 @@ use x509_parser::x509::X509Name;
 const HANDSHAKE_MILLIS: u64 = 2000;
 
 /// Takes every certificate, because the point is to read it, not to trust it.
-/// Nothing is ever sent over a connection made with it.
+/// The only thing ever sent over a connection made with it is a fixed
+/// question that holds nothing secret ([`ghostship_proto::apps`]).
 #[derive(Debug)]
 struct TakeAny(WebPkiSupportedAlgorithms);
 
@@ -108,10 +109,40 @@ pub fn parse(port: u16, der: &[u8]) -> Option<PortCert> {
     .checked()
 }
 
+/// A connection taken on to TLS, whatever the certificate, within
+/// [`HANDSHAKE_MILLIS`]: for asking an https port which app it is. Never for
+/// anything secret, since the other side could be anyone.
+pub async fn unchecked(
+    stream: tokio::net::TcpStream,
+    ip: Ipv4Addr,
+) -> Option<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    let connector = tokio_rustls::TlsConnector::from(config()?);
+    let name = ServerName::IpAddress(IpAddr::V4(ip).into());
+    let limit = Duration::from_millis(HANDSHAKE_MILLIS);
+    tokio::time::timeout(limit, connector.connect(name, stream))
+        .await
+        .ok()?
+        .ok()
+}
+
 /// The certificate a device offers on a connection already open to `port`,
 /// within [`HANDSHAKE_MILLIS`]. The connection is closed after.
 pub async fn read(stream: tokio::net::TcpStream, ip: Ipv4Addr, port: u16) -> Option<PortCert> {
     read_within(stream, ip, port, Duration::from_millis(HANDSHAKE_MILLIS)).await
+}
+
+/// The organisational unit in the certificate a device offers, for the one
+/// port known by it ([`ghostship_proto::apps::asks::by_certificate`]).
+/// Nothing is sent after the TLS hello.
+pub async fn unit(stream: tokio::net::TcpStream, ip: Ipv4Addr) -> Option<String> {
+    let tls = unchecked(stream, ip).await?;
+    let (_, connection) = tls.get_ref();
+    let first = connection.peer_certificates()?.first()?;
+    let (_, certificate) = x509_parser::parse_x509_certificate(first.as_ref()).ok()?;
+    certificate
+        .subject()
+        .iter_organizational_unit()
+        .find_map(|part| part.as_str().ok().map(str::to_string))
 }
 
 async fn read_within(

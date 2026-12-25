@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use ghostship_proto::updates::{UpdateReport, UpdateSource, UpdateState};
+use ghostship_proto::updates::{Change, UpdateReport, UpdateSource, UpdateState};
 use rusqlite::Connection;
 
 use super::words;
@@ -16,6 +16,8 @@ const MAX_CONTAINER: usize = 128;
 const MAX_IMAGE: usize = 300;
 const MAX_WHY_NOT: usize = 300;
 const MAX_ERROR: usize = 300;
+const MAX_LABEL: usize = ghostship_proto::updates::MAX_LABEL;
+const MAX_PROJECT: usize = ghostship_proto::updates::MAX_PROJECT;
 
 /// One kept row, with its machine's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,10 +33,51 @@ pub struct UpdateRow {
     pub quadlet: bool,
     pub volumes: Vec<String>,
     pub checked_at: i64,
+    /// What the images say about themselves.
+    pub change: Change,
 }
 
 fn cut(text: &str, most: usize) -> String {
     words::redact(text).chars().take(most).collect()
+}
+
+/// What an image says about itself, checked again on arrival: no control
+/// characters, a build day written as one, a project page only over https.
+fn checked_change(change: Option<&Change>) -> Change {
+    let Some(change) = change else {
+        return Change::default();
+    };
+    let words = |text: &Option<String>, most: usize| {
+        text.as_deref()
+            .map(|text| {
+                cut(text, most)
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+            })
+            .filter(|text| !text.trim().is_empty())
+    };
+    Change {
+        have: words(&change.have, MAX_LABEL),
+        will: words(&change.will, MAX_LABEL),
+        built: change
+            .built
+            .clone()
+            .filter(|day| day.len() == 10 && day.bytes().all(|b| b.is_ascii_digit() || b == b'-')),
+        project: change.project.clone().filter(|address| {
+            address.starts_with("https://")
+                && address.chars().count() <= MAX_PROJECT
+                && address.chars().all(|c| c.is_ascii_graphic())
+                // Browsers read a backslash as "/", so it ends the host there.
+                && !address.contains('\\')
+                // "github.com@elsewhere" reads as one host and goes to another.
+                && !address["https://".len()..]
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .contains('@')
+        }),
+    }
 }
 
 pub fn state_word(state: UpdateState) -> &'static str {
@@ -88,6 +131,31 @@ pub fn store(
 ) -> rusqlite::Result<()> {
     keep_podman_error(machine, report.podman_error.as_deref());
     let checked_at = report.checked_at.clamp(0, now);
+    let named = |state: UpdateState| -> Vec<String> {
+        report
+            .items
+            .iter()
+            .take(ghostship_proto::updates::MAX_ITEMS)
+            .filter(|item| item.state == state)
+            .map(|item| cut(&item.container, MAX_CONTAINER))
+            .filter(|name| !name.is_empty())
+            .collect()
+    };
+    let unknown = named(UpdateState::Unknown);
+    let newer: Vec<super::told::Newer> = named(UpdateState::Newer)
+        .into_iter()
+        .map(|name| {
+            let version = report
+                .items
+                .iter()
+                .find(|item| cut(&item.container, MAX_CONTAINER) == name)
+                .and_then(|item| item.version.clone())
+                .filter(|version| {
+                    !version.is_empty() && version.bytes().all(|b| b.is_ascii_alphanumeric())
+                });
+            (name, version)
+        })
+        .collect();
     let transaction = db.unchecked_transaction()?;
     transaction.execute(
         "DELETE FROM container_updates WHERE machine_id = ?1",
@@ -96,8 +164,9 @@ pub fn store(
     {
         let mut insert = transaction.prepare(
             "INSERT OR REPLACE INTO container_updates
-             (machine_id, container, image, state, source, can_update, why_not, quadlet, volumes, checked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             (machine_id, container, image, state, source, can_update, why_not, quadlet, volumes, checked_at,
+              version_here, version_new, built, project)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )?;
         for item in report
             .items
@@ -119,6 +188,7 @@ pub fn store(
                 UpdateSource::Registry => "registry",
                 UpdateSource::Podman => "podman",
             };
+            let change = checked_change(item.change.as_ref());
             insert.execute(rusqlite::params![
                 machine,
                 container,
@@ -134,8 +204,16 @@ pub fn store(
                     "[]".to_string()
                 },
                 checked_at,
+                change.have,
+                change.will,
+                change.built,
+                change.project,
             ])?;
         }
+    }
+    // An empty report is what comes when the containers couldn't be listed.
+    if !report.items.is_empty() {
+        super::told::tell_app_updates(&transaction, machine, &newer, &unknown, now)?;
     }
     transaction.commit()
 }
@@ -144,7 +222,8 @@ pub fn store(
 pub fn all(db: &Connection) -> rusqlite::Result<Vec<UpdateRow>> {
     let mut statement = db.prepare(
         "SELECT u.machine_id, m.name, u.container, u.image, u.state, u.source, u.can_update,
-                u.why_not, u.quadlet, u.volumes, u.checked_at
+                u.why_not, u.quadlet, u.volumes, u.checked_at,
+                u.version_here, u.version_new, u.built, u.project
          FROM container_updates u JOIN machines m ON m.id = u.machine_id
          ORDER BY m.name, u.container",
     )?;
@@ -167,6 +246,12 @@ pub fn all(db: &Connection) -> rusqlite::Result<Vec<UpdateRow>> {
             quadlet: row.get(8)?,
             volumes: serde_json::from_str(&volumes).unwrap_or_default(),
             checked_at: row.get(10)?,
+            change: Change {
+                have: row.get(11)?,
+                will: row.get(12)?,
+                built: row.get(13)?,
+                project: row.get(14)?,
+            },
         })
     })?;
     rows.collect()

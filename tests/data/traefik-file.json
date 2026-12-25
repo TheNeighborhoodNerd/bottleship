@@ -1,0 +1,429 @@
+{
+  "routers": {
+    "any@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "photos",
+      "rule": "HostRegexp(`^.+\\.example\\.com$`)",
+      "priority": 32,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "api@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "photos",
+      "rule": "Host(`photos.example.com`) && PathPrefix(`/api`)",
+      "priority": 48,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "api@internal": {
+      "entryPoints": [
+        "traefik"
+      ],
+      "service": "api@internal",
+      "rule": "PathPrefix(`/api`)",
+      "ruleSyntax": "v3",
+      "priority": 9223372036854775806,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "traefik"
+      ]
+    },
+    "both@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "middlewares": [
+        "pw@file"
+      ],
+      "service": "photos",
+      "rule": "Host(`a.example.com`) || Host(`b.example.com`)",
+      "priority": 46,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "broken@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "nothere",
+      "rule": "Host(`e.example.com`)",
+      "priority": 21,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "error": [
+        "the service \"nothere@file\" does not exist"
+      ],
+      "status": "disabled",
+      "using": [
+        "web"
+      ]
+    },
+    "dashboard@internal": {
+      "entryPoints": [
+        "traefik"
+      ],
+      "middlewares": [
+        "dashboard_redirect@internal",
+        "dashboard_stripprefix@internal"
+      ],
+      "service": "dashboard@internal",
+      "rule": "PathPrefix(`/`)",
+      "ruleSyntax": "v3",
+      "priority": 9223372036854775805,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "traefik"
+      ]
+    },
+    "gate@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "middlewares": [
+        "chain@file"
+      ],
+      "service": "photos",
+      "rule": "Host(`films.example.com`)",
+      "priority": 25,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "not@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "weighted",
+      "rule": "Host(`c.example.com`) && !Host(`d.example.com`)",
+      "priority": 47,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "numbers@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "photos",
+      "rule": "Host(`192.0.2.7`)",
+      "priority": 17,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "path@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "photos",
+      "rule": "PathPrefix(`/x`)",
+      "priority": 16,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "photos@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "middlewares": [
+        "login@file"
+      ],
+      "service": "photos",
+      "rule": "Host(`photos.example.com`)",
+      "priority": 26,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "redir@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "middlewares": [
+        "away@file"
+      ],
+      "service": "noop@internal",
+      "rule": "Host(`old.example.com`)",
+      "priority": 23,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    },
+    "ship@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "bottleship",
+      "rule": "Host(`ship.example.com`)",
+      "priority": 24,
+      "observability": {
+        "accessLogs": true,
+        "tracing": true,
+        "metrics": true
+      },
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    }
+  },
+  "middlewares": {
+    "away@file": {
+      "redirectRegex": {
+        "regex": ".*",
+        "replacement": "https://new.example.com"
+      },
+      "status": "enabled",
+      "usedBy": [
+        "redir@file"
+      ]
+    },
+    "bottleship-gate@file": {
+      "forwardAuth": {
+        "address": "http://bottleship:8585/.bottleship/gate",
+        "maxBodySize": -1
+      },
+      "status": "enabled"
+    },
+    "chain@file": {
+      "chain": {
+        "middlewares": [
+          "bottleship-gate@file"
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "gate@file"
+      ]
+    },
+    "dashboard_redirect@internal": {
+      "redirectRegex": {
+        "regex": "^(http:\\/\\/(\\[[\\w:.]+\\]|[\\w\\._-]+)(:\\d+)?)\\/$",
+        "replacement": "${1}/dashboard/",
+        "permanent": true
+      },
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "dashboard_stripprefix@internal": {
+      "stripPrefix": {
+        "prefixes": [
+          "/dashboard/",
+          "/dashboard"
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "login@file": {
+      "forwardAuth": {
+        "address": "http://authelia:9091/api/authz/forward-auth",
+        "maxBodySize": -1
+      },
+      "status": "enabled",
+      "usedBy": [
+        "photos@file"
+      ]
+    },
+    "pw@file": {
+      "basicAuth": {
+        "users": [
+          "invented:$2y$05$abcdefghijklmnopqrstuuJ3M7Q9x0q2s1Yd1m3k5n7p9r1t3v5"
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "both@file"
+      ]
+    }
+  },
+  "services": {
+    "api@internal": {
+      "status": "enabled",
+      "usedBy": [
+        "api@internal"
+      ]
+    },
+    "bottleship@file": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "url": "http://bottleship:8585"
+          }
+        ],
+        "passHostHeader": true,
+        "responseForwarding": {
+          "flushInterval": "100ms"
+        }
+      },
+      "status": "enabled",
+      "usedBy": [
+        "ship@file"
+      ],
+      "serverStatus": {
+        "http://bottleship:8585": "UP"
+      }
+    },
+    "dashboard@internal": {
+      "status": "enabled",
+      "usedBy": [
+        "dashboard@internal"
+      ]
+    },
+    "noop@internal": {
+      "status": "enabled",
+      "usedBy": [
+        "redir@file"
+      ]
+    },
+    "photos@file": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "url": "http://photos:2283"
+          }
+        ],
+        "passHostHeader": true,
+        "responseForwarding": {
+          "flushInterval": "100ms"
+        }
+      },
+      "status": "enabled",
+      "usedBy": [
+        "any@file",
+        "api@file",
+        "both@file",
+        "gate@file",
+        "numbers@file",
+        "path@file",
+        "photos@file"
+      ],
+      "serverStatus": {
+        "http://photos:2283": "UP"
+      }
+    },
+    "weighted@file": {
+      "weighted": {
+        "services": [
+          {
+            "name": "photos",
+            "weight": 1
+          }
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "not@file"
+      ]
+    }
+  },
+  "tcpRouters": {
+    "db@file": {
+      "entryPoints": [
+        "web"
+      ],
+      "service": "db",
+      "rule": "HostSNI(`*`)",
+      "priority": -1,
+      "status": "enabled",
+      "using": [
+        "web"
+      ]
+    }
+  },
+  "tcpServices": {
+    "db@file": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "address": "db:5432"
+          }
+        ]
+      },
+      "status": "enabled",
+      "usedBy": [
+        "db@file"
+      ]
+    }
+  }
+}

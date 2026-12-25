@@ -69,7 +69,7 @@ pub async fn recreate(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         &context,
         &who,
         &loaded.machine,
-        words::outcome_log(&words::recreate_log(&container, pull), &came),
+        words::outcome_log_with_reason(&words::recreate_log(&container, pull), &came),
     )
     .await;
     let (ok, said) = words::answer(&came);

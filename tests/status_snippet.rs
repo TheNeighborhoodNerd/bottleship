@@ -148,6 +148,7 @@ impl Server {
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
         let caddy = bottleship::caddy::Caddy::new(db.clone(), Default::default());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(
                 db.clone(),
@@ -163,6 +164,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),

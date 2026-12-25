@@ -28,11 +28,13 @@ fn an_answer_becomes_a_reading_the_charts_already_draw() {
                 name: "eth0".into(),
                 receive: 100,
                 send: 10,
+                signal: None,
             },
             NetworkRate {
                 name: "wlan0".into(),
                 receive: 50,
                 send: 5,
+                signal: None,
             },
         ],
         disk_io: vec![DiskRate {

@@ -2,7 +2,7 @@
   "format": 1,
   "key": "unifi",
   "name": "UniFi Network",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "needs_key": true,
   "sign_in": {
     "style": "login",
@@ -97,10 +97,45 @@
       }
     }
   ],
+  "views": {
+    "graph": [
+      {
+        "path": "/api/s/default/stat/device",
+        "rows": "data",
+        "summary": true,
+        "only": [
+          "{type|word:gateway}",
+          "{uplink.rx_bytes-r|count}",
+          "{uplink.tx_bytes-r|count}"
+        ],
+        "sums": {
+          "download": "uplink.rx_bytes-r",
+          "upload": "uplink.tx_bytes-r"
+        },
+        "lines": [
+          {
+            "require": [
+              "{count|not:0}"
+            ],
+            "main": [
+              "graph_line"
+            ],
+            "needed": true
+          }
+        ]
+      }
+    ]
+  },
   "words": {
     "count": "{count|count|grouped}",
     "devices_label": "UniFi devices",
-    "clients_label": "Clients connected"
+    "clients_label": "Clients connected",
+    "graph_line": "{count|count}",
+    "graph_download": "Internet download speed",
+    "graph_upload": "Internet upload speed",
+    "gateway_ugw": "Gateway",
+    "gateway_udm": "Gateway",
+    "gateway_uxg": "Gateway"
   },
   "actions": []
 }

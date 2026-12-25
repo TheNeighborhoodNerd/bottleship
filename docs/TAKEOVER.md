@@ -13,7 +13,7 @@ plenty. Pick one of the ways below.
 
 ## The page
 
-On **Settings → Hosts**, choose **Download the stand-in page** (`ship-down.html`). It is one
+On **Settings → Host settings**, choose **Download the stand-in page** (`ship-down.html`). It is one
 file with its look inside, so it needs nothing else. Put it on the stand-in machine as
 `/srv/standin/index.html`.
 

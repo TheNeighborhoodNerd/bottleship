@@ -79,7 +79,7 @@ fn colour_name(key: &str) -> Text {
 }
 
 /// The palette of a side; a template without a dark one shows its light one.
-fn palette_of(manifest: &Manifest, side: Side) -> &Palette {
+pub(super) fn palette_of(manifest: &Manifest, side: Side) -> &Palette {
     match side {
         Side::Light => &manifest.light,
         Side::Dark => manifest.dark.as_ref().unwrap_or(&manifest.light),
@@ -899,7 +899,7 @@ pub async fn shown_picture(who: AdminSession, context: Context) -> Response {
 }
 
 /// Draws a sent picture on a thread of its own, a few at a time.
-async fn drawn(
+pub(super) async fn drawn(
     context: &Context,
     bytes: Vec<u8>,
     palette: &Palette,

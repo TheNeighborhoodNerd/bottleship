@@ -986,7 +986,8 @@ const SITE_HEADERS: [(HeaderName, &str); 5] = [
 /// site's pages may load scripts, styles, pictures and fonts from.
 ///
 /// From the site itself, and from the outside sites an admin allowed for it,
-/// one at a time (#464, 2026-12-03), over `https` only. Inline scripts and styles, and `eval`, are
+/// one at a time (#464, 2026-12-03: allowed per domain, never all of
+/// https:), over `https` only. Inline scripts and styles, and `eval`, are
 /// allowed: most hand-made and generated sites use them. Never plugins
 /// (`object-src 'none'`), never another `<base>`, and forms only to the site
 /// itself or to an `https:` address (a contact-form service). Only the site

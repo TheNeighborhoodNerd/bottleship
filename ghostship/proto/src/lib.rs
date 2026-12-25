@@ -12,13 +12,16 @@
 
 pub mod alerts;
 pub mod app_files;
+pub mod apps;
 pub mod conditions;
 pub mod create;
 pub mod custom_templates;
 pub mod drives;
 pub mod engine_info;
 pub mod events;
+pub mod host_changes;
 pub mod host_live;
+pub mod host_sheets;
 pub mod hostwatch;
 pub mod images;
 pub mod inspect;
@@ -28,6 +31,7 @@ pub mod labels;
 pub mod lldp;
 pub mod logs;
 pub mod net;
+pub mod passkey;
 pub mod podman;
 pub mod processes;
 pub mod protected;
@@ -40,6 +44,7 @@ pub mod snmp;
 pub mod stacks;
 pub mod storage;
 pub mod storage_create;
+pub mod system;
 pub mod terminal;
 pub mod totp;
 pub mod trouble;
@@ -143,31 +148,52 @@ pub const ALLOW_WORDS: &[&str] = &[
     // Listing the virtual machines of a libvirt host, read only (S4, 2026-12-17).
     // Machine only.
     "vms",
+    // The host itself (0.0.6): its system logs (a journal can hold anything
+    // the machine's programs say), disks, network settings and accounts.
+    // Machine only.
+    "system_logs",
+    "disks_read",
+    "network_read",
+    "accounts_read",
+    "disks_change",
+    "network_change",
+    "accounts_change",
 ];
 
-/// Allow words only the host's own `GHOSTSHIP_ALLOW` can give: Bottleship
-/// can neither add nor remove them, not even with the authenticator code (a
-/// sweep of the network, Suricata's alerts, host watch, the service check,
-/// controlling system services, removing unused volumes, reading lldpd,
-/// asking app ports what they are, reading and writing stacks, a shell in a
-/// container, copying an app's file, and listing a libvirt host's virtual
-/// machines).
-pub const HOST_ONLY_WORDS: [&str; 15] = [
-    "sweep",
-    "suricata",
-    "hostwatch",
-    "services",
+/// Words only the host's own `GHOSTSHIP_ALLOW` can give: with these a
+/// Bottleship that is broken into could change the host, or read secrets
+/// from it.
+pub const HOST_ONLY_WORDS: [&str; 10] = [
     "unit_control",
     "prune_volumes",
-    "lldp",
-    "identify",
-    "snmp",
     "stack_read",
     "stack_write",
     "stack_powers",
     "console",
     "app_files",
+    "disks_change",
+    "network_change",
+    "accounts_change",
+];
+
+/// Words that only look (#628): the host's own Ghostship code turns them on
+/// and off from Bottleship, where the host has what they need. A passkey
+/// can't: a Bottleship that is broken into could ask for one during a
+/// sign-in. The host says which ones it can do
+/// ([`FromGhostship::Allowed`], `by_code`).
+pub const CODE_ONLY_WORDS: [&str; 12] = [
+    "sweep",
+    "suricata",
+    "hostwatch",
+    "services",
+    "lldp",
+    "identify",
+    "snmp",
     "vms",
+    "system_logs",
+    "disks_read",
+    "network_read",
+    "accounts_read",
 ];
 
 /// Why something on the channel was refused.
@@ -666,6 +692,21 @@ pub enum FromGhostship {
     Allowed {
         allowed: Vec<String>,
         unlocked_until: Option<i64>,
+        /// The passkeys that may approve a change (their public `pk1:`
+        /// lines, #610), and the number the next approval must name.
+        #[serde(default)]
+        passkeys: Vec<String>,
+        #[serde(default)]
+        passkey_once: Option<String>,
+        /// Whether `ghostship qr` has shown this host's own code (#622):
+        /// before that, nobody has one to give. Missing from an older one.
+        #[serde(default)]
+        code_ready: Option<bool>,
+        /// Which of [`CODE_ONLY_WORDS`] the host's own code can turn on and
+        /// off here (#628). Missing from an older Ghostship, where only the
+        /// host's file does.
+        #[serde(default)]
+        by_code: Option<Vec<String>>,
     },
     /// Log alert rules matched (C6): at most [`alerts::MAX_MATCHES_PER_MESSAGE`], after
     /// [`ToGhostship::WatchRules`].
@@ -691,6 +732,16 @@ pub enum FromGhostship {
         container: String,
         outcome: UpdateOutcome,
         message: String,
+        /// "Recreate" without a download that didn't bring the container up to
+        /// date (the same image, or one older than the newest): what was said
+        /// of a newer image stands. Older ends leave it out. Sent as
+        /// `same_image`, which nightly builds already use.
+        #[serde(
+            default,
+            rename = "same_image",
+            skip_serializing_if = "updates::is_false"
+        )]
+        keeps_mark: bool,
     },
     /// What happened while Ghostship couldn't reach Bottleship (step 44e):
     /// sent once, after Hello, on the first connection back.
@@ -723,6 +774,9 @@ pub enum FromGhostship {
     /// The answer to [`ToGhostship::SnmpAsk`] (Scanopy port, S2): at most
     /// [`snmp::MAX_SWITCHES`], each checked.
     Snmp(snmp::SnmpReport),
+    /// The answer to [`ToGhostship::SnmpCountersAsk`]: the bytes each
+    /// switch counted on its ports, each switch checked.
+    SnmpCounters(snmp::SnmpCounters),
     /// The state of the units the host named (step 49d-2), with `units`
     /// allowed and only after [`ToGhostship::UnitsWanted`]: at most
     /// [`units::MAX_UNITS`].
@@ -789,6 +843,12 @@ pub enum FromGhostship {
     Processes {
         id: u64,
         list: processes::ProcessList,
+    },
+    /// A part of the host itself, answering [`ToGhostship::System`]. Never
+    /// stored.
+    System {
+        id: u64,
+        part: system::SystemPart,
     },
     /// The host's figures right now, answering [`ToGhostship::HostLive`].
     HostLive {
@@ -1018,6 +1078,11 @@ pub const MAX_NEIGHBOURS: usize = 1000;
 /// is never shown as something it isn't.
 pub const MAX_DEVICE_NAME: usize = 64;
 
+/// In a Hello: this Ghostship runs with an older file, to be replaced by the
+/// one Bottleship shows. Not a thing it can do, but this list is stored for
+/// each machine already.
+pub const FEATURE_OLD_FILE: &str = "old_file";
+
 /// In a Hello: this Ghostship can send device names (step 52), once
 /// Bottleship asks with [`ToGhostship::NamesWanted`].
 pub const FEATURE_NAMES: &str = "names";
@@ -1191,6 +1256,9 @@ pub enum ToGhostship {
     Unlock(UnlockRequest),
     /// A new allow list (only while unlocked).
     SetAllowed(AllowedRequest),
+    /// A new allow list approved with a passkey (#610), no unlock needed.
+    /// Only to a Ghostship listing [`passkey::FEATURE_PASSKEY`].
+    ApproveAllowed(passkey::ApprovedRequest),
     /// A container's recent log lines (step 44c), with `logs` allowed.
     Logs(LogsRequest),
     /// The summary with this id is stored: Ghostship may forget it (step
@@ -1248,6 +1316,9 @@ pub enum ToGhostship {
     /// What the switches named in the host's `GHOSTSHIP_SNMP` say, only to a
     /// Ghostship whose Hello lists [`snmp::FEATURE_SNMP`].
     SnmpAsk(snmp::SnmpAsk),
+    /// The bytes the switches counted on each port, only to a Ghostship
+    /// whose Hello lists [`snmp::FEATURE_SNMP_COUNTERS`].
+    SnmpCountersAsk(snmp::SnmpCountersAsk),
     /// Wake a device (step 52), only to a Ghostship whose Hello lists
     /// [`services::FEATURE_WAKE`].
     Wake(services::WakeRequest),
@@ -1313,6 +1384,13 @@ pub enum ToGhostship {
     /// A container's processes (C5 Task 6), only to a Ghostship whose
     /// Hello lists [`processes::FEATURE_PROCESSES`]; needs `processes`.
     Processes(processes::ProcessesRequest),
+    /// Something about the host itself (its System tab), only to a
+    /// Ghostship whose Hello lists the part's feature; needs the part's own
+    /// word ([`system::SystemAsk::word`]).
+    System(system::SystemRequest),
+    /// A change to the host itself; needs its own word and a code. Answered
+    /// by a Result.
+    SystemChange(host_changes::SystemChangeRequest),
     /// The host's figures right now, for the 1 minute view, only with
     /// [`host_live::FEATURE_HOST_LIVE`]; needs `stats`.
     HostLive(host_live::HostLiveRequest),
@@ -1446,6 +1524,7 @@ pub fn home_host(host: &str) -> bool {
 
 /// What Ghostship says to a code it has seen before (a step already used).
 /// Bottleship doesn't count that as a wrong code (#220).
+pub const CODE_WRONG: &str = "that code isn't right";
 pub const CODE_USED_ALREADY: &str = "that code was used already: wait for the next one";
 
 /// A service's address the watcher may send to: `https://host[:port]`
@@ -1743,6 +1822,7 @@ impl ToGhostship {
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
             Self::SetAllowed(request) => request.at,
+            Self::ApproveAllowed(request) => request.at,
             Self::Logs(request) => request.at,
             Self::AwayKept(kept) => kept.at,
             Self::Watch(watch) => watch.at,
@@ -1754,6 +1834,7 @@ impl ToGhostship {
             Self::VmsAsk(request) => request.at,
             Self::ScanAsk(request) => request.at,
             Self::SnmpAsk(request) => request.at,
+            Self::SnmpCountersAsk(request) => request.at,
             Self::Wake(request) => request.at,
             Self::UnitAction(request) => request.at,
             Self::Inspect(request) => request.at,
@@ -1765,6 +1846,8 @@ impl ToGhostship {
             Self::Recreate(request) => request.at,
             Self::ContainerStats(request) => request.at,
             Self::HostLive(request) => request.at,
+            Self::System(request) => request.at,
+            Self::SystemChange(request) => request.at,
             Self::Storage(request) => request.at,
             Self::Prune(request) => request.at,
             Self::LogsRange(request) => request.at,
@@ -1823,6 +1906,7 @@ impl ToGhostship {
             Self::Action(request) => Some(request.id),
             Self::Unlock(request) => Some(request.id),
             Self::SetAllowed(request) => Some(request.id),
+            Self::ApproveAllowed(request) => Some(request.id),
             Self::Logs(request) => Some(request.id),
             Self::Inventory(request) => Some(request.id),
             Self::HostWatch(request) => Some(request.id),
@@ -1831,6 +1915,7 @@ impl ToGhostship {
             Self::VmsAsk(request) => Some(request.id),
             Self::ScanAsk(request) => Some(request.id),
             Self::SnmpAsk(request) => Some(request.id),
+            Self::SnmpCountersAsk(request) => Some(request.id),
             Self::Wake(request) => Some(request.id),
             Self::UnitAction(request) => Some(request.id),
             Self::Inspect(request) => Some(request.id),
@@ -1842,6 +1927,8 @@ impl ToGhostship {
             Self::Recreate(request) => Some(request.id),
             Self::ContainerStats(request) => Some(request.id),
             Self::HostLive(request) => Some(request.id),
+            Self::System(request) => Some(request.id),
+            Self::SystemChange(request) => Some(request.id),
             Self::Storage(request) => Some(request.id),
             Self::Prune(request) => Some(request.id),
             Self::LogsRange(request) => Some(request.id),
@@ -2104,6 +2191,10 @@ pub struct NetworkRate {
     pub name: String,
     pub receive: u64,
     pub send: u64,
+    /// The signal of a Wi-Fi card joined to a network, in dBm. Missing for
+    /// any other interface and from an older Ghostship.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i8>,
 }
 
 /// One disk's speed, in bytes a second.
@@ -2342,6 +2433,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeps_mark_goes_over_the_wire_by_the_name_nightlies_use() {
+        let text = r#"{"kind":"updated","container":"web","outcome":"updated","message":"","same_image":true}"#;
+        let read: FromGhostship = serde_json::from_str(text).unwrap();
+        assert!(matches!(
+            read,
+            FromGhostship::Updated {
+                keeps_mark: true,
+                ..
+            }
+        ));
+        assert!(
+            serde_json::to_string(&read)
+                .unwrap()
+                .contains("\"same_image\":true")
+        );
+    }
+
+    #[test]
     fn a_container_list_can_carry_why_it_failed_and_older_ones_still_read() {
         // Without a problem nothing extra is sent, so an older Bottleship
         // reads it as before.
@@ -2372,8 +2481,8 @@ mod tests {
     fn device_names_are_plain_host_names() {
         assert_eq!(device_name("NAS.home.").as_deref(), Some("nas.home"));
         assert_eq!(
-            device_name("sams-macbook-pro.local").as_deref(),
-            Some("sams-macbook-pro.local")
+            device_name("sams-laptop.local").as_deref(),
+            Some("sams-laptop.local")
         );
         assert_eq!(device_name("printer").as_deref(), Some("printer"));
         let longest = ["a".repeat(31), ".".into(), "b".repeat(32)].concat();

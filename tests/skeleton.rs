@@ -18,6 +18,7 @@ use tower::ServiceExt;
 fn app(db: Db) -> Router {
     let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
     router(AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         mail: bottleship::mail::Mail::new(
             db.clone(),
@@ -33,6 +34,7 @@ fn app(db: Db) -> Router {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db,
         auth,

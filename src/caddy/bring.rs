@@ -73,6 +73,16 @@ impl Site {
     pub fn name(&self) -> String {
         super::found::name_for(&self.address)
     }
+    /// A site another proxy serves: Bottleship changes nothing there.
+    pub fn listed(address: String, to: Option<String>, sign_in: SignIn) -> Self {
+        Self {
+            address,
+            to,
+            sign_in,
+            line: 0,
+            switch: None,
+        }
+    }
     pub fn can_switch(&self) -> bool {
         self.switch.is_some() && matches!(self.sign_in, SignIn::None | SignIn::Organizr(_))
     }
@@ -102,6 +112,18 @@ pub enum Why {
     OtherFile,
     /// Past [`MAX_SITES`].
     TooMany,
+    /// A pattern of names, not one name (Traefik, as all below).
+    Pattern,
+    /// A rule Bottleship can't read.
+    Rule,
+    /// Its rule names no address.
+    NoAddress,
+    /// Only a part of an address leads there, such as `/api`.
+    OnlyAPart,
+    /// Traefik says it is broken, or nothing is behind it.
+    NotWorking,
+    /// Not a web page at all (TCP or UDP).
+    NotWeb,
 }
 
 /// Something in the file that isn't brought in.
@@ -111,6 +133,17 @@ pub struct Left {
     /// The address or file it names, cut short.
     pub what: String,
     pub why: Why,
+}
+
+impl Left {
+    /// One known by a name and not by a line.
+    pub fn named(what: &str, why: Why) -> Self {
+        Self {
+            line: 0,
+            what: shortened(what),
+            why,
+        }
+    }
 }
 
 /// What a Caddyfile holds.
@@ -232,8 +265,15 @@ fn asked(line: &Line<'_>) -> SignIn {
         }
         stack.extend(inner.inside());
     }
+    asked_at(uri)
+}
+
+/// The sign-in service that answers at this path, whichever proxy asks it.
+pub fn asked_at(uri: &str) -> SignIn {
     let path = uri.split('?').next().unwrap_or_default();
-    if let Some((_, group)) = path.split_once("/api/v2/auth") {
+    if path == "/.bottleship/gate" {
+        SignIn::Bottleship
+    } else if let Some((_, group)) = path.split_once("/api/v2/auth") {
         // `/api/v2/auth/1`, or `/api/v2/auth?group=1`.
         let number = group.trim_matches('/').parse().ok().or_else(|| {
             uri.split_once("group=")

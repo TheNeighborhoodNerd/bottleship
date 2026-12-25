@@ -42,12 +42,15 @@ pub struct StackWrite {
     pub deploy: bool,
     pub put_back_on_failure: bool,
 }
+use ghostship_proto::system::{SystemAsk, SystemPart};
+
 use super::{Machine, words};
 
 /// The feature word a Ghostship must list for `request`, for the requests
 /// of C1 and C5; `None` for every other request.
 pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
     match request {
+        ToGhostship::ApproveAllowed(_) => Some(ghostship_proto::passkey::FEATURE_PASSKEY),
         ToGhostship::Inspect(_) => Some(FEATURE_INSPECT),
         ToGhostship::RawInspect(_) => Some(ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT),
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),
@@ -71,6 +74,8 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
         | ToGhostship::TerminalResize(_)
         | ToGhostship::TerminalClose(_) => Some(ghostship_proto::terminal::FEATURE_CONSOLE),
         ToGhostship::ContainerStats(_) => Some(FEATURE_CONTAINER_STATS),
+        ToGhostship::System(request) => Some(request.ask.feature()),
+        ToGhostship::SystemChange(_) => Some(ghostship_proto::host_changes::FEATURE_CHANGES),
         ToGhostship::HostLive(_) => Some(ghostship_proto::host_live::FEATURE_HOST_LIVE),
         ToGhostship::Storage(_) => Some(FEATURE_STORAGE),
         ToGhostship::Prune(_) => Some(FEATURE_PRUNE),
@@ -621,6 +626,143 @@ impl Hub {
         match reply {
             Reply::Processes(list) => Ok(list),
             other => Err(unexpected(other)),
+        }
+    }
+
+    /// Something about the host itself (its System tab).
+    async fn system(&self, machine: &str, ask: SystemAsk) -> Result<SystemPart, Answer> {
+        self.system_within(machine, super::live::ANSWER_SECONDS, ask)
+            .await
+    }
+
+    async fn system_within(
+        &self,
+        machine: &str,
+        seconds: u64,
+        ask: SystemAsk,
+    ) -> Result<SystemPart, Answer> {
+        self.checked(machine, ask.feature(), ask.word()).await?;
+        let reply = self
+            .ask_reply_within(machine, seconds, |id| {
+                ToGhostship::System(ghostship_proto::system::SystemRequest {
+                    id,
+                    at: crate::web::now(),
+                    ask,
+                })
+            })
+            .await?;
+        match reply {
+            Reply::System(part) => Ok(*part),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// One change to the host itself, with a code of its own.
+    pub async fn system_change(
+        &self,
+        machine: &str,
+        code: String,
+        change: ghostship_proto::host_changes::SystemChange,
+    ) -> Answer {
+        use ghostship_proto::host_changes::{CHANGE_SECONDS, FEATURE_CHANGES, SystemChangeRequest};
+        for word in change.words() {
+            if let Err(refused) = self.checked(machine, FEATURE_CHANGES, word).await {
+                return refused;
+            }
+        }
+        // Keep and Go back are quick, and pressed while someone watches.
+        let seconds = if change.needs_code() {
+            CHANGE_SECONDS + 10
+        } else {
+            15
+        };
+        let came = self
+            .ask_reply_within(machine, seconds, |id| {
+                ToGhostship::SystemChange(SystemChangeRequest {
+                    id,
+                    at: crate::web::now(),
+                    code,
+                    change,
+                })
+            })
+            .await;
+        match came {
+            Ok(Reply::Result(true, said)) => Answer::Done(said),
+            Ok(Reply::Result(false, why)) => {
+                if why == ghostship_proto::CODE_WRONG {
+                    self.wrong_code(machine).await;
+                }
+                Answer::Refused(why)
+            }
+            Ok(_) => Answer::NoAnswer,
+            Err(answer) => answer,
+        }
+    }
+
+    /// Lines of the host's journal, newest first.
+    pub async fn journal(
+        &self,
+        machine: &str,
+        ask: ghostship_proto::system::JournalAsk,
+    ) -> Result<ghostship_proto::system::JournalPage, Answer> {
+        match self.system(machine, SystemAsk::Logs(ask)).await? {
+            SystemPart::Logs(found) => Ok(found),
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// How many messages the host's journal has over time.
+    pub async fn journal_bars(
+        &self,
+        machine: &str,
+        ask: ghostship_proto::system::BarsAsk,
+    ) -> Result<ghostship_proto::system::Bars, Answer> {
+        match self.system(machine, SystemAsk::LogBars(ask)).await? {
+            SystemPart::LogBars(found) => Ok(found),
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// The host's disks and what is on them.
+    pub async fn host_disks(
+        &self,
+        machine: &str,
+    ) -> Result<ghostship_proto::host_sheets::DiskSheet, Answer> {
+        match self.system(machine, SystemAsk::Disks).await? {
+            SystemPart::Disks(found) => Ok(found),
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// The host's network settings. While new ones may be starting
+    /// (`moving`) it isn't waited for long: the page looks again.
+    pub async fn host_network(
+        &self,
+        machine: &str,
+        moving: bool,
+    ) -> Result<ghostship_proto::host_sheets::NetworkSheet, Answer> {
+        let seconds = if moving {
+            4
+        } else {
+            super::live::ANSWER_SECONDS
+        };
+        match self
+            .system_within(machine, seconds, SystemAsk::Network)
+            .await?
+        {
+            SystemPart::Network(found) => Ok(found),
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// The people with an account on the host.
+    pub async fn host_accounts(
+        &self,
+        machine: &str,
+    ) -> Result<ghostship_proto::host_sheets::AccountSheet, Answer> {
+        match self.system(machine, SystemAsk::Accounts).await? {
+            SystemPart::Accounts(found) => Ok(found),
+            _ => Err(Answer::NoAnswer),
         }
     }
 

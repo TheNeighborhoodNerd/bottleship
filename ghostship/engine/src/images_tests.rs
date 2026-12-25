@@ -117,3 +117,223 @@ fn moves_keep_room_on_the_disk() {
     assert!(!room_for(0, 0));
     assert!(room_for(u64::MAX, u64::MAX - KEEP_FREE_BYTES));
 }
+
+fn held(name: &str, made_from: &str, image: Option<&str>) -> Held {
+    Held {
+        name: name.to_string(),
+        container: "web".to_string(),
+        made_from: made_from.to_string(),
+        image: image.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_name_a_container_uses_is_found_however_it_is_written() {
+    let names = [held("docker.io/library/nginx:latest", "a", Some("a"))];
+    for same in [
+        "nginx",
+        "nginx:latest",
+        "library/nginx",
+        "docker.io/library/nginx:latest",
+        "index.docker.io/library/nginx",
+        "localhost/nginx",
+        " nginx ",
+    ] {
+        assert_eq!(holder(&names, same), Some("web"), "{same}");
+    }
+    for other in [
+        "nginx:1.27",
+        "nginx2",
+        "team/nginx",
+        "registry.example/nginx",
+    ] {
+        assert_eq!(holder(&names, other), None, "{other}");
+    }
+    let local = [held("localhost/app:keep", "a", Some("a"))];
+    assert_eq!(holder(&local, "app:keep"), Some("web"));
+    assert_eq!(holder(&local, "app"), None);
+}
+
+#[test]
+fn a_held_name_has_moved_only_onto_another_image() {
+    // The same image, and the image its container runs, are no move.
+    let one = held("app:latest", "a", Some("a"));
+    assert!(!moved(&one, Some("a")));
+    assert!(moved(&one, Some("b")));
+    assert!(!moved(&one, None));
+    // After an update the name says a newer image than an old container runs.
+    let newer = held("app:latest", "a", Some("b"));
+    assert!(!moved(&newer, Some("b")));
+    assert!(!moved(&newer, Some("a")));
+    assert!(moved(&newer, Some("c")));
+    // A name no image had: only its container's own image may take it.
+    let gone = held("app:latest", "a", None);
+    assert!(!moved(&gone, Some("a")));
+    assert!(moved(&gone, Some("b")));
+}
+
+#[test]
+fn saving_a_container_as_an_image_needs_console() {
+    use ghostship_proto::images::ImageAct;
+    let commit = ImageAct::Commit {
+        container: "web".into(),
+        image: "web:kept".into(),
+        comment: String::new(),
+    };
+    let images = vec![WORD.to_string()];
+    let both = vec![WORD.to_string(), "console".to_string()];
+    assert!(act_refusal(&commit, &images).is_some());
+    assert_eq!(act_refusal(&commit, &both), None);
+    let tag = ImageAct::Tag {
+        source: "a".into(),
+        target: "b".into(),
+    };
+    assert_eq!(act_refusal(&tag, &images), None);
+}
+
+fn stack_file(name: &str, text: &str) -> crate::stacks::FoundFile {
+    crate::stacks::FoundFile {
+        role: ghostship_proto::stacks::FolderRole::Quadlets,
+        folder: 0,
+        dir: None,
+        name: name.to_string(),
+        text: text.to_string(),
+        hmac: String::new(),
+    }
+}
+
+#[test]
+fn a_name_a_stack_file_uses_is_held_with_no_container() {
+    let files = [
+        stack_file("web.container", "[Container]\nImage=app\n"),
+        stack_file("web.env", "IMAGE=other:1\n"),
+        stack_file(
+            "compose.yaml",
+            "services:\n  db:\n    image: example.com/db:16\n  web:\n    image: app\n",
+        ),
+        stack_file("notes.txt", "Image=never:1\n"),
+    ];
+    let named = names_in_files(&files);
+    let names: Vec<&str> = named.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["app", "example.com/db:16"]);
+    assert_eq!(named[0].by, "the stack file web.container");
+    // As held names they stop a move however the name is written.
+    let held: Vec<Held> = named
+        .iter()
+        .map(|one| Held {
+            name: crate::update::reference(&one.name).unwrap(),
+            container: one.by.clone(),
+            made_from: String::new(),
+            image: None,
+        })
+        .collect();
+    assert_eq!(
+        holder(&held, "docker.io/library/app:latest"),
+        Some("the stack file web.container")
+    );
+    assert_eq!(holder(&held, "app:2"), None);
+    // No image had the name: any image that takes it has moved it.
+    assert!(moved(&held[0], Some("uploaded")));
+}
+
+fn listed(name: &str, image: &str, unit: Option<&str>) -> bollard::models::ContainerSummary {
+    bollard::models::ContainerSummary {
+        names: Some(vec![format!("/{name}")]),
+        image: Some(image.to_string()),
+        labels: unit
+            .map(|unit| HashMap::from([("PODMAN_SYSTEMD_UNIT".to_string(), unit.to_string())])),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_quadlets_container_is_remembered_with_its_name() {
+    let now = quadlets_in(&[
+        listed("web", "example.com/web", Some("web.service")),
+        listed("plain", "example.com/plain:1", None),
+        listed(
+            "composed",
+            "example.com/c:1",
+            Some("podman-compose@media.service"),
+        ),
+        listed("pinned", "sha256:abc", Some("pinned.service")),
+    ]);
+    assert_eq!(now.len(), 1);
+    assert_eq!(
+        now.get("web"),
+        Some(&SeenQuadlet {
+            unit: "web.service".to_string(),
+            image: "example.com/web:latest".to_string(),
+        })
+    );
+    // New: saved. The same again: nothing to save. A stopped one stays.
+    let (first, full) = with_seen(&Seen::new(), &now);
+    let first = first.unwrap();
+    assert!(!full);
+    assert_eq!(with_seen(&first, &now), (None, false));
+    assert_eq!(with_seen(&first, &Seen::new()), (None, false));
+    // Its image changed in the file: the new name takes the old one's place.
+    let changed = quadlets_in(&[listed("web", "example.com/web:2", Some("web.service"))]);
+    let (second, _) = with_seen(&first, &changed);
+    assert_eq!(
+        second.unwrap().get("web").unwrap().image,
+        "example.com/web:2"
+    );
+}
+
+#[test]
+fn a_full_list_of_quadlets_takes_no_new_one_and_drops_none() {
+    let mut all = Seen::new();
+    for number in 0..MAX_SEEN {
+        all.insert(
+            format!("app{number}"),
+            SeenQuadlet {
+                unit: format!("app{number}.service"),
+                image: "example.com/app:1".to_string(),
+            },
+        );
+    }
+    let new = quadlets_in(&[listed("late", "example.com/late:1", Some("late.service"))]);
+    assert_eq!(with_seen(&all, &new), (None, true));
+    // One already in it still follows its file.
+    let known = quadlets_in(&[listed("app0", "example.com/app:2", Some("app0.service"))]);
+    let (next, full) = with_seen(&all, &known);
+    assert!(!full);
+    assert_eq!(next.unwrap().len(), MAX_SEEN);
+}
+
+#[test]
+fn remembered_quadlets_are_kept_in_the_data_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = quadlets_in(&[listed("web", "example.com/web:1", Some("web.service"))]);
+    assert!(!remember_seen(dir.path(), &now));
+    // Its container is gone (the unit stopped): still held.
+    assert!(!remember_seen(dir.path(), &Seen::new()));
+    let named = names_seen(dir.path()).unwrap();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].name, "example.com/web:1");
+    assert_eq!(named[0].by, "web (web.service)");
+}
+
+#[test]
+fn a_broken_list_of_quadlets_is_an_error_and_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    // No file yet: nothing remembered.
+    assert_eq!(names_seen(dir.path()).unwrap(), Vec::new());
+    let path = dir.path().join("quadlet-images.json");
+    std::fs::write(&path, "{ not what Ghostship wrote").unwrap();
+    // Never "nothing remembered": no name may be moved while it reads so.
+    let why = names_seen(dir.path()).unwrap_err();
+    assert!(why.contains("quadlet-images.json"), "{why}");
+    // And it isn't written over by what is seen now.
+    let now = quadlets_in(&[listed("web", "example.com/web:1", Some("web.service"))]);
+    assert!(!remember_seen(dir.path(), &now));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "{ not what Ghostship wrote"
+    );
+    // A folder where the file should be can't be read either.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(names_seen(dir.path()).is_err());
+}

@@ -46,6 +46,27 @@ pub fn day(seconds: i64, zone: &TimeZone) -> String {
     strtime::format("%Y-%m-%d", &moment.to_zoned_datetime(zone.clone())).unwrap_or_default()
 }
 
+/// The time of day of `seconds` (`18:04`), for lists under a day's heading.
+pub fn time_of_day(seconds: i64, zone: &TimeZone) -> String {
+    written(seconds, zone, "%H:%M")
+}
+
+/// The weekday of `seconds` (`Tuesday`), and its date (`22 December`, with
+/// the year when it isn't `now`'s).
+pub fn day_words(seconds: i64, now: i64, zone: &TimeZone) -> (String, String) {
+    let date = if written(seconds, zone, "%Y") == written(now, zone, "%Y") {
+        "%-d %B"
+    } else {
+        "%-d %B %Y"
+    };
+    (written(seconds, zone, "%A"), written(seconds, zone, date))
+}
+
+fn written(seconds: i64, zone: &TimeZone, format: &str) -> String {
+    let moment = Timestamp::from_second(seconds.max(0)).unwrap_or(Timestamp::UNIX_EPOCH);
+    strtime::format(format, &moment.to_zoned_datetime(zone.clone())).unwrap_or_default()
+}
+
 /// Reads a date and time typed, or picked in a browser's date box, in the
 /// site's time zone: `2026-11-20T18:00` or `2026-11-20 18:00`. `None` for
 /// anything else.
@@ -134,6 +155,17 @@ mod tests {
             Moment::in_zone(1_794_420_249, &new_york).machine,
             "2026-11-11T18:04:09Z"
         );
+    }
+
+    #[test]
+    fn a_days_heading_has_the_year_only_when_it_is_another() {
+        let utc = TimeZone::UTC;
+        // 2026-11-11 18:04 UTC and the first second of 2027.
+        let (at, later) = (1_794_420_249, 1_798_761_600);
+        assert_eq!(time_of_day(at, &utc), "18:04");
+        let words = |now| day_words(at, now, &utc);
+        assert_eq!(words(at), ("Wednesday".into(), "11 November".into()));
+        assert_eq!(words(later).1, "11 November 2026");
     }
 
     #[test]

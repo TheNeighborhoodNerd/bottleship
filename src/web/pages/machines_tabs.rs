@@ -30,6 +30,8 @@ pub enum Tab {
     Usage,
     /// The host's own network cards and checks (was "Network").
     Traffic,
+    /// The host itself: its system logs (0.0.6).
+    System,
     /// Not in the row: the old address, which container pages, pods and
     /// images still link back to. The row's Containers link goes to the
     /// Containers list instead.
@@ -38,7 +40,7 @@ pub enum Tab {
 
 impl Tab {
     /// The tabs in the row, in order.
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::Overview,
         Tab::Network,
         Tab::Disk,
@@ -46,6 +48,7 @@ impl Tab {
         Tab::Containers,
         Tab::Services,
         Tab::Drives,
+        Tab::System,
         Tab::Traffic,
     ];
 
@@ -61,6 +64,7 @@ impl Tab {
             Tab::Drives => "drives",
             Tab::Usage => "usage",
             Tab::Traffic => "traffic",
+            Tab::System => "system",
             Tab::Containers => "containers",
         }
     }
@@ -81,7 +85,7 @@ impl Tab {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Tab::Overview => words::TAB_CORE,
             Tab::Network => words::TAB_NET,
@@ -91,6 +95,7 @@ impl Tab {
             Tab::Drives => words::TAB_DRIVES,
             Tab::Usage => words::TAB_USAGE,
             Tab::Traffic => words::TAB_TRAFFIC,
+            Tab::System => crate::machines::system_words::TAB,
             Tab::Containers => words::TAB_CONTAINERS,
         }
     }
@@ -286,6 +291,20 @@ pub struct One<'a> {
     pub view: super::machine_overview::HostView,
 }
 
+/// A drive's health in one chip, an admin's own limits taken into account.
+pub fn verdict_chip(one: &One<'_>, drive: &ghostship_proto::Drive) -> Markup {
+    use crate::web::pieces::chips::{self, State};
+    let judged = one.judged(drive);
+    let (state, word) = match judged.verdict() {
+        Verdict::Failing => (State::Problem, words::DRIVE_FAILING),
+        Verdict::Watch => (State::Warning, words::DRIVE_WATCH),
+        Verdict::Unknown => (State::Unknown, words::DRIVE_UNKNOWN),
+        Verdict::Healthy if !judged.within.is_empty() => (State::Unknown, words::DRIVE_WITHIN),
+        Verdict::Healthy => (State::Good, words::DRIVE_HEALTHY),
+    };
+    chips::state(state, word)
+}
+
 impl One<'_> {
     /// A drive with an admin's own limits taken into account.
     pub fn judged(
@@ -318,6 +337,9 @@ pub fn draw(tab: Tab, one: &One<'_>) -> Markup {
         }
         // The page draws the Containers section's own list under the tabs.
         Tab::Containers => html! {},
+        // Asked of the host itself (machines_system.rs), not drawn from what
+        // is stored.
+        Tab::System => html! {},
         Tab::Services => services(one),
         Tab::Drives => drives_tab(one),
         Tab::Usage => usage(one),
@@ -564,6 +586,7 @@ fn drives_tab(one: &One<'_>) -> Markup {
         @if !space.is_empty() {
             h2 { (words::DRIVES_SPACE) }
             (crate::web::pages::machines_shared::disk_meters(reading))
+            p.hint { (words::SPACE_MISSING) }
         }
         @if !reading.pools.is_empty() {
             h2 { (words::DRIVES_POOLS) }
@@ -793,7 +816,10 @@ fn traffic(one: &One<'_>) -> Markup {
         } @else {
             ul.network-rates {
                 @for rate in &reading.network {
-                    li { strong { (rate.name) } (' ') (words::network_line(rate.receive, rate.send)) }
+                    li {
+                        strong { (rate.name) } (' ') (words::network_line(rate.receive, rate.send))
+                        @if let Some(dbm) = rate.signal { (' ') (words::wifi_line(dbm)) }
+                    }
                 }
             }
         }
@@ -864,11 +890,20 @@ pub fn live_controls_from(source: Option<&str>) -> Markup {
 /// The same for the 1 minute view: asked every second (`rapid`), and only
 /// while the page is looked at.
 pub fn live_controls_with(source: Option<&str>, rapid: bool) -> Markup {
+    live_row(source, rapid, &html! {})
+}
+
+/// [`live_controls`] with a page's own buttons before Pause, in its row.
+pub fn live_controls_after(buttons: &Markup) -> Markup {
+    live_row(None, false, buttons)
+}
+
+fn live_row(source: Option<&str>, rapid: bool, buttons: &Markup) -> Markup {
     html! {
         div.live-controls data-live-controls data-source=[source] data-rapid[rapid]
             data-pause=(words::LIVE_PAUSE) data-resume=(words::LIVE_RESUME)
             data-failed=(words::LIVE_FAILED) data-idle=(words::LIVE_IDLE)
-            data-every=(words::LIVE_EVERY) data-every-choices=(words::LIVE_EVERY_CHOICES) {}
+            data-every=(words::LIVE_EVERY) data-every-choices=(words::LIVE_EVERY_CHOICES) { (buttons) }
         script src=(crate::web::assets::MACHINES_LIVE_SCRIPT_PATH) defer {}
     }
 }

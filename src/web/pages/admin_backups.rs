@@ -19,6 +19,8 @@ use tokio::io::AsyncReadExt;
 
 use crate::auth::{AdminSession, AuthError, Event, Session, TwoStepAdminSession};
 use crate::backup::lock::{MIN_PASSPHRASE_CHARS, PassphraseRefused, check_new_passphrase};
+use crate::backup::other_disk::{self, Runs};
+use crate::backup::words;
 use crate::backup::{BackupError, KEEP_DAILY, Kept, LONG_DAYS, Settings};
 use crate::web::clock::Moment;
 use crate::web::pages::admin::table_box;
@@ -254,6 +256,10 @@ async fn render(
         zone: &zone,
         folder: &backups.folder().display().to_string(),
         same_disk: backups.same_disk(),
+        wanted: context
+            .query
+            .get("folder")
+            .map(|folder| folder.trim().to_string()),
         typed,
     };
     let main = html! {
@@ -280,6 +286,8 @@ struct View<'a> {
     zone: &'a jiff::tz::TimeZone,
     folder: &'a str,
     same_disk: bool,
+    /// The folder typed for the lines of [`other_disk`]; never saved.
+    wanted: Option<String>,
     typed: Option<(bool, String, bool)>,
 }
 
@@ -413,6 +421,7 @@ fn schedule_section(ui: &Ui, view: &View<'_>, problems: &[Problem]) -> Markup {
                 (submit_button(ui, Text::SaveBackupScheduleButton))
             }
         }))
+        @if view.same_disk { (other_disk(other_disk::here(), view.wanted.as_deref())) }
         (crate::web::ui::section(ui, "kept-heading", Text::BackupsKeptHeading, None, html! {
             @if view.kept.is_empty() {
                 (crate::web::ui::empty_state(ui, Text::BackupsNoneKept, Text::BackupsNoneKeptHow, None))
@@ -447,6 +456,68 @@ fn schedule_section(ui: &Ui, view: &View<'_>, problems: &[Problem]) -> Markup {
     }
 }
 
+/// The finished lines that put the backups on another disk (#634).
+fn other_disk((runs, selinux): (Runs, bool), wanted: Option<&str>) -> Markup {
+    let usable = wanted.filter(|folder| other_disk::usable(folder));
+    let wrong = wanted.is_some() && usable.is_none();
+    let folder = usable.unwrap_or(words::EXAMPLE_FOLDER);
+    let one = |runs: Runs| {
+        let steps = other_disk::steps(runs, selinux, folder);
+        let copied = |part: &str, text: &str| {
+            let id = format!("disk-{part}-{}", steps.file.map_or("docker", |_| "podman"));
+            html! {
+                pre.snippet id=(id) { code { (text) } }
+                p {
+                    button.button.button-secondary type="button" data-copy=(id) data-copied=(words::COPIED) hidden { (words::COPY) }
+                }
+            }
+        };
+        html! {
+            p { (words::MAKE) }
+            (copied("make", &steps.make))
+            @if let Some(file) = steps.file {
+                p { (words::PODMAN_ADD) (' ') code { (file) } }
+            } @else {
+                p { (words::DOCKER_ADD) }
+            }
+            (copied("lines", &steps.lines))
+            p.hint {
+                @if steps.file.is_none() { (words::DOCKER_MERGE) (' ') }
+                (words::ALREADY)
+            }
+            p { @if steps.file.is_some() { (words::RESTART) } @else { (words::DOCKER_RESTART) } }
+            (copied("restart", steps.restart))
+        }
+    };
+    html! {
+        section.card.part aria-labelledby="other-disk" {
+            h2 #other-disk { (words::HEADING) }
+            p { @if runs == Runs::Unknown { (words::INTRO_UNKNOWN) } @else { (words::INTRO) } }
+            form method="get" action={ (ADMIN_BACKUPS) "#other-disk" } {
+                div.field.field-has-problem[wrong] {
+                    label.label for="other-folder" { (words::FOLDER_LABEL) }
+                    p.hint #other-folder-hint { (words::FOLDER_HINT) }
+                    @if wrong { p.field-problem #other-folder-problem { (words::FOLDER_WRONG) } }
+                    input.text-input #other-folder type="text" name="folder" value=(wanted.unwrap_or(folder)) maxlength="200"
+                        autocomplete="off" spellcheck="false" aria-invalid=[wrong.then_some("true")] aria-describedby="other-folder-hint";
+                }
+                button.button.button-secondary type="submit" { (words::FOLDER_BUTTON) }
+            }
+            @if !wrong {
+                @if runs == Runs::Unknown {
+                    h3 { (words::WITH_PODMAN) }
+                    (one(Runs::OwnPodman))
+                    h3 { (words::WITH_DOCKER) }
+                    (one(Runs::Docker))
+                } @else {
+                    (one(runs))
+                }
+                p.hint { (words::AFTER) }
+            }
+        }
+    }
+}
+
 /// Writes the change to the activity log. The change itself is already
 /// made, so a log that can't be written is reported on the server, not to
 /// the admin as a failed change.
@@ -464,6 +535,24 @@ async fn log(context: &Context, who: &TwoStepAdminSession, event: Event, after: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lines_for_another_disk_fit_how_it_runs() {
+        let podman = other_disk((Runs::OwnPodman, false), Some("/mnt/disk2/b")).into_string();
+        let folder = "/mnt/disk2/b";
+        assert!(
+            podman.contains(&format!("{folder}:{}", words::INSIDE)),
+            "{podman}"
+        );
+        assert!(!podman.contains("compose"), "{podman}");
+        let wrong = other_disk((Runs::Docker, false), Some("/mnt/a\"; reboot")).into_string();
+        assert!(
+            wrong.contains(words::FOLDER_WRONG) && !wrong.contains("snippet"),
+            "{wrong}"
+        );
+        let unknown = other_disk((Runs::Unknown, false), None).into_string();
+        assert!(unknown.contains(words::WITH_PODMAN) && unknown.contains(words::WITH_DOCKER));
+    }
 
     #[test]
     fn times_are_read_as_hours_and_minutes() {

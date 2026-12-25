@@ -10,9 +10,31 @@ use crate::web::pages::common::{
     ADMIN_ALERTS_DISMISS, ADMIN_HOME, ADMIN_UPDATES_HIDE, SIGN_IN, redirect, server_error,
 };
 use crate::web::text::Text;
-use crate::web::ui::{NEW_TAB_REL, NoticeKind, Ui, notice, page, secondary_button};
+use crate::web::ui::{NEW_TAB_REL, Ui, page, secondary_button};
 
-/// `GET /admin`.
+/// One line of the "things to look at" box on the Settings home: what it is,
+/// the way on, and the rest folded under it.
+pub(super) fn look_line(
+    ui: &Ui,
+    id: Option<&str>,
+    what: Markup,
+    way_on: Markup,
+    more: Option<Markup>,
+) -> Markup {
+    html! {
+        li id=[id] {
+            span.look-what { (what) }
+            div.look-acts { (way_on) }
+            @if let Some(more) = more {
+                details {
+                    summary { (ui.t(Text::LookAtMore)) }
+                    (more)
+                }
+            }
+        }
+    }
+}
+
 /// People asking an admin for a new password (E3): shown on the admin home
 /// and the Users page until dismissed or the password is reset.
 pub fn alerts_section(ui: &Ui, alerts: &[crate::auth::AdminAlert]) -> Markup {
@@ -179,6 +201,7 @@ pub async fn dismiss_alert(who: AdminSession, posted: crate::web::Posted) -> Res
     }
 }
 
+/// `GET /admin`.
 pub async fn show(who: AdminSession, context: Context) -> Response {
     let ui = Ui::current();
     let summary = match context.state.auth.account_summary(&who.as_member()).await {
@@ -253,8 +276,83 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         context.state.caddy.gate_settings().await,
         Ok(gate) if !gate.admin_home_only
     );
+    // What is worth a look, a line each with its way on; the whole story
+    // folds out under it (2026-12-24: the notices filled the first screen).
+    let mut look_at: Vec<Markup> = [
+        crate::web::pages::admin_edge::self_test_line(&ui, self_test.as_ref()),
+        crate::web::pages::admin_edge::masked_addresses_line(&ui, masked),
+        crate::web::pages::admin_edge::overview_line(&ui, &edge_events, owner),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if matches!(summary.second_step, SecondStep::NotSetUp) {
+        let address = crate::web::pages::common::set_up_two_factor(&ui.came_from);
+        look_at.push(look_line(
+            &ui,
+            None,
+            html! { (ui.t(Text::LookAtNoSecondStep)) },
+            html! { a href=(address) { (ui.t(Text::SetUpTwoFactorLink)) } },
+            Some(html! { p { (ui.t(Text::SecondStepOffNotice)) } }),
+        ));
+    }
+    if summary.role == crate::auth::Role::Admin && summary.second_step_ways == 1 {
+        look_at.push(look_line(
+            &ui,
+            None,
+            html! { (ui.t(Text::LookAtOneWay)) },
+            html! { a href="/account#passkeys" { (ui.t(Text::PasskeyAddButton)) } },
+            Some(html! { p { (ui.t(Text::OneSecondStepWayNotice)) } }),
+        ));
+    }
+    if context.state.auth.second_step_rule() == crate::auth::SecondStepRule::NotAtHome {
+        look_at.push(look_line(
+            &ui,
+            None,
+            html! { (ui.t(Text::LookAtNotAtHome)) },
+            html! {},
+            Some(html! { p { (ui.t(Text::SecondStepRuleNotAtHomeNotice)) } }),
+        ));
+    }
+    if suggest_home_only {
+        look_at.push(look_line(
+            &ui,
+            Some("admin-home-only-suggestion"),
+            html! { (ui.t(Text::LookAtHomeOnly)) },
+            html! {
+                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
+            },
+            Some(html! { p { (ui.t(Text::AdminHomeOnlySuggestion)) } }),
+        ));
+    }
+    if let Some(update) = &update {
+        look_at.push(look_line(
+            &ui,
+            Some("update-notice"),
+            html! { (ui.t_with(Text::UpdateIsOut, &update.tag)) (' ') (ui.t_with(Text::UpdateYouRun, crate::VERSION)) },
+            html! {
+                @if let Some(url) = &update.url {
+                    a href=(url) rel=(NEW_TAB_REL) { (ui.t(Text::UpdateNotesLink)) }
+                }
+                form method="post" action=(ADMIN_UPDATES_HIDE) {
+                    (secondary_button(&ui, Text::UpdateHideButton, None))
+                }
+            },
+            Some(html! { p { (ui.t(Text::UpdateHow)) } }),
+        ));
+    }
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::AdminHomeTitle), crate::web::ui::PageHead::lead(ui.t(Text::AdminHomeIntro))))
+        @if words.is_empty() {
+            div.signed-in-line {
+                span { (ui.t_with(Text::SignedInAsLine, &summary.username)) }
+                @if matches!(summary.second_step, SecondStep::SetUp) {
+                    span { (ui.t(Text::SecondStepOnShort)) }
+                }
+                span { (ui.t(Text::RunningVersionLabel)) (' ') (crate::exact_version()) }
+                (crate::web::ui::donate_button(&ui, crate::web::ui::DONATE_ADDRESS))
+            }
+        }
         // First, so it is found at once (review 2026-12-14). While looking
         // for something, only what was found is shown.
         form.settings-find method="get" action=(ADMIN_HOME) role="search" {
@@ -265,53 +363,14 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
             (crate::web::ui::submit_button(&ui, Text::SettingsFindButton))
         }
         @if words.is_empty() {
-        dl {
-            dt { (ui.t(Text::SignedInAsLabel)) }
-            dd { (summary.username) }
-            dt { (ui.t(Text::RunningVersionLabel)) }
-            dd { (crate::exact_version()) }
-        }
-        @if context.state.auth.second_step_rule() == crate::auth::SecondStepRule::NotAtHome {
-            p.notice.notice-important role="status" {
-                strong.notice-label { (ui.t(Text::NoticeImportant)) }
-                (' ') (ui.t(Text::SecondStepRuleNotAtHomeNotice))
-            }
-        }
-        @match summary.second_step {
-            SecondStep::SetUp => {
-                (notice(&ui, NoticeKind::Done, Text::SecondStepOnNotice))
-            }
-            SecondStep::NotSetUp => {
-                (crate::web::ui::two_factor_gate(&ui, Text::SecondStepOffNotice))
-            }
-        }
-        @if suggest_home_only {
-            p.hint #admin-home-only-suggestion {
-                (ui.t(Text::AdminHomeOnlySuggestion)) (' ')
-                a href="/admin/caddy?tab=home#admin-home-only-heading" { (ui.t(Text::AdminHomeOnlySuggestionLink)) }
-            }
-        }
-        @if summary.role == crate::auth::Role::Admin && summary.second_step_ways == 1 {
-            (notice(&ui, NoticeKind::Important, Text::OneSecondStepWayNotice))
-        }
-        @if let Some(update) = &update {
-            section.notice.notice-important #update-notice aria-labelledby="update-notice-heading" {
-                h2 #update-notice-heading { (ui.t_with(Text::UpdateIsOut, &update.tag)) }
-                p { (ui.t_with(Text::UpdateYouRun, crate::VERSION)) }
-                p { (ui.t(Text::UpdateHow)) }
-                @if let Some(url) = &update.url {
-                    p {
-                        a href=(url) rel=(NEW_TAB_REL) { (ui.t(Text::UpdateNotesLink)) }
-                    }
-                }
-                form method="post" action=(ADMIN_UPDATES_HIDE) {
-                    (secondary_button(&ui, Text::UpdateHideButton, None))
+        @if !look_at.is_empty() {
+            section.notice.notice-important.look-at aria-labelledby="look-at-heading" {
+                h2 #look-at-heading { (ui.t(Text::LookAtHeading { count: look_at.len() })) }
+                ul {
+                    @for line in &look_at { (line) }
                 }
             }
         }
-        (crate::web::pages::admin_edge::overview_notice(&ui, &edge_events, owner))
-        (crate::web::pages::admin_edge::self_test_notice(&ui, self_test.as_ref()))
-        (crate::web::pages::admin_edge::masked_addresses_notice(&ui, masked))
         (alerts_section(&ui, &alerts))
         }
         // Every settings page, by group, each saying what it holds, with a

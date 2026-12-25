@@ -5,18 +5,19 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
+use crate::alerts::quiet::words as quiet_words;
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
 use crate::uptime::{self, maintenance};
 use crate::web::clock::{self, Moment};
 use crate::web::pages::common::{
-    ADMIN_MONITOR, ADMIN_MONITOR_MAINTENANCE, ADMIN_MONITOR_MAINTENANCE_DELETE, answer, redirect,
-    server_error,
+    ADMIN_ALERTS_PAGE, ADMIN_MONITOR, ADMIN_MONITOR_MAINTENANCE, ADMIN_MONITOR_MAINTENANCE_DELETE,
+    answer, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Ui, hidden_field, notice, page, submit_button};
 use crate::web::{Context, Posted, now};
 
-const DAYS: [Text; 7] = [
+pub(super) const DAYS: [Text; 7] = [
     Text::MaintenanceMon,
     Text::MaintenanceTue,
     Text::MaintenanceWed,
@@ -69,6 +70,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         p { a href=(ADMIN_MONITOR) { (ui.t(Text::MonitorBackLink)) } }
         h1 { (ui.t(Text::CheckMaintenanceTitle)) }
         p { (ui.t(Text::CheckMaintenanceIntro)) }
+        p.hint { (quiet_words::FROM_MAINTENANCE) a href=([ADMIN_ALERTS_PAGE, "#quiet-hours"].concat()) { (quiet_words::LINK) } "." }
         p.hint { (ui.t_with(Text::MaintenanceZoneHint, zone.iana_name().unwrap_or(uptime::words::UTC))) }
         @if let Some((kind, text)) = message { (notice(&ui, kind, text)) }
         @if windows.is_empty() {

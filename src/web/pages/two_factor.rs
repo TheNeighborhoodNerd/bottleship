@@ -13,8 +13,8 @@ use crate::auth::{RemoveOutcome, SetUpConfirm, SetUpDetails, SetUpStart, UserSes
 use crate::web::confirm::HighRisk;
 use crate::web::pages::account;
 use crate::web::pages::common::{
-    ACCOUNT, HOME, SIGN_IN, TWO_FACTOR_CONFIRM, answer, redirect, server_error, start_session,
-    with_cookie, with_status,
+    ACCOUNT, HOME, SIGN_IN, TWO_FACTOR_CONFIRM, answer, next_page, redirect, server_error,
+    start_session, with_cookie, with_status,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -167,12 +167,8 @@ pub fn account_wait_text(wait_seconds: i64) -> Text {
 pub async fn start(who: UserSession, posted: Posted) -> Response {
     // Codes for an account that so far only has a passkey: the passkey must
     // agree (#514), or a stolen password could add its own way past it.
-    let posted = match crate::web::confirm::if_it_has_a_second_step(
-        posted,
-        crate::web::pages::common::TWO_FACTOR_START,
-    )
-    .await
-    {
+    let here = posted.context.here.clone();
+    let posted = match crate::web::confirm::if_it_has_a_second_step(posted, &here).await {
         Err(ask) => return ask,
         Ok(posted) => posted,
     };
@@ -189,6 +185,7 @@ pub async fn start(who: UserSession, posted: Posted) -> Response {
         return *response;
     }
     let auth = &context.state.auth;
+    let then = next_page(context.query.get("then").unwrap_or("")).unwrap_or_default();
     match auth.start_second_step(&who, now()).await {
         Err(error) => server_error(error),
         Ok(SetUpStart::Started(details)) => set_up_page(&SetUpView {
@@ -197,7 +194,7 @@ pub async fn start(who: UserSession, posted: Posted) -> Response {
             details: &details,
             action: TWO_FACTOR_CONFIRM,
             pending: None,
-            next: "",
+            next: &then,
             problem: None,
         }),
         Ok(SetUpStart::AlreadySetUp) => redirect(ACCOUNT),
@@ -213,6 +210,7 @@ pub async fn confirm(who: UserSession, posted: Posted) -> Response {
         return redirect(SIGN_IN);
     };
     let code = answer(&answers, "code").trim();
+    let then = next_page(answer(&answers, "next")).unwrap_or_default();
     let auth = &context.state.auth;
 
     let problem = if code.is_empty() {
@@ -237,7 +235,7 @@ pub async fn confirm(who: UserSession, posted: Posted) -> Response {
                 )
                 .await
                 {
-                    Ok(cookie) => with_cookie(recovery_page(&recovery_codes, ""), &cookie),
+                    Ok(cookie) => with_cookie(recovery_page(&recovery_codes, &then), &cookie),
                     Err(error) => server_error(error),
                 };
             }
@@ -245,17 +243,22 @@ pub async fn confirm(who: UserSession, posted: Posted) -> Response {
             Ok(SetUpConfirm::TooManyTries { wait_seconds }) => {
                 return with_status(
                     StatusCode::TOO_MANY_REQUESTS,
-                    again(&context, &who, wait_text(wait_seconds)).await,
+                    again(&context, &who, &then, wait_text(wait_seconds)).await,
                 );
             }
             Ok(SetUpConfirm::NothingToConfirm) => return redirect(ACCOUNT),
         }
     };
-    again(&context, &who, problem).await
+    again(&context, &who, &then, problem).await
 }
 
 /// The set-up page again, with the same key, and what went wrong.
-async fn again(context: &crate::web::Context, who: &UserSession, problem: Text) -> Response {
+async fn again(
+    context: &crate::web::Context,
+    who: &UserSession,
+    then: &str,
+    problem: Text,
+) -> Response {
     match context.state.auth.second_step_in_progress(who, now()).await {
         Err(error) => server_error(error),
         Ok(None) => redirect(ACCOUNT),
@@ -265,7 +268,7 @@ async fn again(context: &crate::web::Context, who: &UserSession, problem: Text) 
             details: &details,
             action: TWO_FACTOR_CONFIRM,
             pending: None,
-            next: "",
+            next: then,
             problem: Some(problem),
         }),
     }

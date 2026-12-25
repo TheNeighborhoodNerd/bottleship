@@ -13,7 +13,7 @@ use maud::{Markup, html};
 use crate::auth::{AccountId, AdminSession, Event, TwoStepAdminSession, record_admin_change};
 use crate::machines::{self, Machine};
 use crate::stacks::drafts::{self, Draft};
-use crate::stacks::review::{self, place_from_query};
+use crate::stacks::review::{self, CONTAINERS_ONLY, place_from_query, place_to_show};
 use crate::stacks::store::{self, Source, kind_word, role_word};
 use crate::stacks::words;
 use crate::web::confirm::{Confirmed, HighRisk};
@@ -336,7 +336,7 @@ fn warning_line(
 
 /// `GET /admin/stack?machine=…&kind=…&role=…&folder=…&name=…`
 pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
-    let Some((machine, place)) = place_from_query(|name| context.query.get(name)) else {
+    let Some((machine, place)) = place_to_show(|name| context.query.get(name)) else {
         return crate::web::pages::not_found::missing(&context).await;
     };
     let loaded = match load(&context, who.account_id(), machine, place).await {
@@ -352,6 +352,9 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         "&tab=stacks",
     ]
     .concat();
+    if loaded.place.folder == CONTAINERS_ONLY {
+        return containers_only(&context, &ui, &title, &loaded, &back_link);
+    }
     let Some(summary) = loaded.summary.clone() else {
         let main = html! {
             h1 { (title) }
@@ -521,6 +524,38 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         p { a href=(back_link) { (crate::machines::words::TAB_STACKS) } }
     };
     page_titled(&ui, &title, false, main)
+}
+
+/// The page of a project known only by its running containers: what they
+/// are and their logs. There is no file to show and nothing to change.
+fn containers_only(
+    context: &Context,
+    ui: &Ui,
+    title: &str,
+    loaded: &Loaded,
+    back_link: &str,
+) -> Response {
+    let names: Vec<&str> = loaded
+        .summary
+        .iter()
+        .flat_map(|summary| summary.containers.iter().map(String::as_str))
+        .collect();
+    let main = html! {
+        h1 { (title) }
+        (notice(context))
+        @if names.is_empty() {
+            p { (words::NOT_FOUND) }
+        } @else {
+            p.notice role="note" { (words::CONTAINERS_ONLY) }
+            h2 { (crate::machines::words::TAB_CONTAINERS) }
+            ul.plain-list { @for name in &names { li { code { (name) } } } }
+            @if loaded.allows("logs") {
+                p { a.button.button-secondary href=(crate::web::pages::merged_logs::merged_address(&loaded.machine.id, &names)) { (crate::machines::words::LOGS_ALL) } }
+            }
+        }
+        p { a href=(back_link) { (crate::machines::words::TAB_STACKS) } }
+    };
+    page_titled(ui, title, false, main)
 }
 
 fn action_of(word: &str) -> Option<(StackAction, &'static str)> {

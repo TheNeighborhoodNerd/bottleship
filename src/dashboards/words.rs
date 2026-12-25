@@ -3,11 +3,27 @@
 
 /// The option names the local items read.
 pub const OPTION_RUNNING_ONLY: &str = "runningOnly";
+/// An alerts item: what is wrong now, or the person's own alerts.
+pub const OPTION_ALERTS_SHOW: &str = "show";
+pub const ALERTS_SHOW_OWN: &str = "My alerts, as in the bell";
+pub const OPTION_ALERTS_SOUND: &str = "sound";
 pub const OPTION_SORT_BY: &str = "sortBy";
 pub const OPTION_SHOW_UPTIME: &str = "showUptime";
 pub const OPTION_SHOW_RESPONSE_TIME: &str = "showResponseTime";
 pub const OPTION_SHOW_BARS: &str = "showBars";
 pub const OPTION_FIRST_DAY_OF_WEEK: &str = "firstDayOfWeek";
+
+/// What the activity log calls a graph saved on the Graphs page.
+pub const QUERY_GRAPH: &str = "graph";
+
+/// The same log's words for saving one, and what that did to dashboards.
+pub fn query_graph_saved(name: &str, narrowed: usize) -> String {
+    match narrowed {
+        0 => name.to_string(),
+        1 => format!("{name} (1 dashboard item set back to admins only)"),
+        many => format!("{name} ({many} dashboard items set back to admins only)"),
+    }
+}
 
 /// Parts of a line's second row are joined with this.
 pub const JOIN: &str = " · ";
@@ -55,4 +71,15 @@ pub fn milliseconds(ms: i64) -> String {
 /// What is wrong, and for how long.
 pub fn detail_for(detail: &str, ago: &str) -> String {
     format!("{detail}{JOIN}{ago}")
+}
+
+/// Under the Hosts item's comparison chart.
+pub const LAST_DAY: &str = "Last 24 hours";
+
+/// A host in the comparison's key, with its reading now.
+pub fn compared(name: &str, now: Option<u8>) -> String {
+    now.map_or_else(
+        || name.to_string(),
+        |percent| format!("{name} {percent}% now"),
+    )
 }

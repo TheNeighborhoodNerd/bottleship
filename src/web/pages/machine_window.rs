@@ -9,7 +9,6 @@ use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
 use crate::machines::update_window::{self, Queued, Window};
 use crate::machines::{self, Machine, words};
 use crate::web::Posted;
-use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{
     ADMIN_MACHINE, ADMIN_MACHINES, ADMIN_MACHINES_QUEUE_CANCEL, ADMIN_MACHINES_WINDOW, answer,
@@ -134,7 +133,7 @@ async fn log(
 }
 
 /// `POST /admin/machines/window`: save or remove the window.
-pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn save(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
@@ -187,7 +186,7 @@ pub async fn save(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Res
 }
 
 /// `POST /admin/machines/queue-cancel`: cancels one waiting update.
-pub async fn cancel(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn cancel(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();

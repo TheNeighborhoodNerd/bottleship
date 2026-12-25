@@ -62,6 +62,7 @@
   function colours() {
     // --on-dark is the stylesheet's own word for which side the page is on.
     dark = getComputedStyle(root).getPropertyValue("--on-dark").trim() !== "0";
+    stage.classList.toggle("on-light", !dark);
     if (tint !== "theme") {
       const own = dark ? tint : "color-mix(in srgb, " + tint + " 76%, black)";
       body.style.setProperty("--here", own);
@@ -185,7 +186,8 @@
     ctx.clearRect(0, 0, W, H);
     const proj = d3.geoOrthographic().translate([cx, cy]).scale(R).rotate([-lon, -lat])
       .clipAngle(90).clipExtent([[-4, -4], [W + 4, H + 4]]);
-    const k = strength * (dark ? 1.45 : 1);
+    // On a light page the lines are dark, as the words are: drawn faintly.
+    const k = strength * (dark ? 1.45 : 0.5);
     // Each shape is worked out once, then filled or stroked as often as needed.
     const shape = (thing) => { const made = new Path2D(); d3.geoPath(proj, made)(thing); return made; };
     const stroke = (made, alpha, width) => {

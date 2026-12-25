@@ -1,11 +1,11 @@
-//! Tonight's moon, for the Gothic scene's moon (2026-12-03).
+//! Tonight's moon, for a scene that has one (2026-12-03: its phase is the
+//! real moon's).
 //!
 //! The moon's age is the angle between the sun and the moon, worked out from
 //! their average motions and corrected by the biggest wobbles in their
 //! orbits: within an hour of the real phase, much closer than the one frame
-//! a day the picture has. The scene's picture (`themes/gothic/art/gothic-4-phases.svg`, drawn
-//! by `scripts/gothic_moon.py`) has one frame for each of the month's 30
-//! days; the page names tonight's in `data-moon`.
+//! a day the picture has. A scene's phase picture has one frame for each of
+//! the month's 30 days; the page names tonight's in `data-moon`.
 //!
 //! The picture is the moon as seen from the northern half of the world
 //! (it waxes from the right). South of the equator it is the other way

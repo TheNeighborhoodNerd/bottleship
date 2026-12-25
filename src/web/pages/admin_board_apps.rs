@@ -82,7 +82,7 @@ async fn render(
         }
         @if apps.is_empty() {
             (empty_state(&ui, Text::BoardAppsNone, Text::BoardAppsNoneHow, Some("#app-form")))
-            (crate::web::ui::import_link(crate::imports::words::LINK_APPS, crate::web::pages::common::ADMIN_IMPORT))
+            (crate::web::ui::import_link(crate::imports::words::LINK_APPS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=homepage"].concat()))
         } @else {
             (table_box("apps-heading", html! {
                 table.slim {

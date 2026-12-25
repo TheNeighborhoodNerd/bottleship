@@ -251,9 +251,8 @@ async fn render_new(
             }
             @if let Some(zone) = &zone {
                 section.notice.notice-important aria-labelledby="site-dns-heading" {
-                    h2 #site-dns-heading { (ui.t(Text::SiteNewDnsHeading)) }
+                    (crate::web::ui::h2_explained(&ui, "site-dns-heading", &ui.t(Text::SiteNewDnsHeading), html! { (ui.t_with(Text::SiteNewDnsBody, zone)) }))
                     p { (ui.t(Text::SiteNewDnsLead)) }
-                    (crate::web::ui::how(&ui, html! { (ui.t_with(Text::SiteNewDnsBody, zone)) }))
                 }
             }
         }

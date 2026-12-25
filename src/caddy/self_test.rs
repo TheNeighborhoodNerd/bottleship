@@ -41,6 +41,12 @@ pub const FORGED_ADDRESS: &str = "198.51.100.66";
 /// reported itself"). Only believed while that run lasts.
 pub const MARKER_HEADER: &str = "x-bottleship-self-test";
 const FORGED_KEY: &str = "not-the-key";
+/// The headers Bottleship reads from Traefik, made up too.
+const FORGED_FOR_TRAEFIK: &[(&str, &str)] = &[
+    ("x-real-ip", FORGED_ADDRESS),
+    ("x-forwarded-proto", "http"),
+    (crate::net::PROXY_HEADER, "caddy"),
+];
 /// How long one request may take.
 const WAIT: Duration = Duration::from_secs(15);
 /// How long a probe's code works.
@@ -58,6 +64,8 @@ pub enum Check {
     AppShut,
     Answers,
     CaddySetup,
+    /// Traefik's own answers about what it runs, when it is the proxy.
+    TraefikSetup,
 }
 
 /// How one test went.
@@ -77,6 +85,12 @@ pub enum Verdict {
     SetupChanged,
     /// Caddy's admin API couldn't be asked.
     CaddyUnreachable,
+    /// Traefik's API couldn't be asked.
+    TraefikUnreachable,
+    /// Someone else's router could answer for the address, past the sign-in.
+    OtherRouter,
+    /// An entry point takes a visitor's word for their address.
+    BelievesVisitors,
 }
 
 /// One line of the report.
@@ -154,16 +168,37 @@ impl Caddy {
     /// Runs every test now and keeps the report. Only while online (there is
     /// no domain to test before).
     pub async fn run_self_tests(&self, now: i64) -> Result<Option<Report>, AuthError> {
+        self.run_tests(now, None).await
+    }
+
+    /// The same, with Traefik in Caddy's place.
+    pub async fn run_self_tests_with(
+        &self,
+        traefik: &crate::traefik::Traefik,
+        now: i64,
+    ) -> Result<Option<Report>, AuthError> {
+        self.run_tests(now, Some(traefik)).await
+    }
+
+    async fn run_tests(
+        &self,
+        now: i64,
+        traefik: Option<&crate::traefik::Traefik>,
+    ) -> Result<Option<Report>, AuthError> {
         let _one_at_a_time = self.testing.lock().await;
         let facts = self
             .read(|db| {
                 let online = read(db, "exposure")?.as_deref() == Some("online");
                 let domain = read(db, DOMAIN_SETTING)?;
                 let key = read(db, KEY_SETTING)?;
-                Ok((online, domain, key, shut_apps(db)?, websites(db)?))
+                // With certificates of its own, Caddy is only reached the
+                // right way through the tunnel (#632).
+                let outside = super::own_certificate(db)?;
+                let names = (shut_apps(db)?, websites(db)?);
+                Ok((online, domain, key, names, outside))
             })
             .await?;
-        let (true, Some(domain), Some(key), apps, sites) = facts else {
+        let (true, Some(domain), Some(key), (apps, sites), outside) = facts else {
             return Ok(None);
         };
         let Some(marker) = super::new_key() else {
@@ -172,16 +207,22 @@ impl Caddy {
         if let Ok(mut kept) = self.self_test_marker.lock() {
             *kept = Some(marker.clone());
         }
-        let mut lines = vec![self.through_caddy(&domain, now, &marker).await];
+        let mut lines = vec![match traefik {
+            None => self.through_caddy(&domain, now, &marker, outside).await,
+            Some(_) => {
+                self.through_proxy(&domain, now, &marker, outside, FORGED_FOR_TRAEFIK)
+                    .await
+            }
+        }];
         let mut asked = tokio::task::JoinSet::new();
         for app in apps {
             let domain = domain.clone();
             let marker = marker.clone();
-            asked.spawn(async move { app_shut(&app, &domain, &marker).await });
+            asked.spawn(async move { app_shut(&app, &domain, &marker, outside).await });
         }
         for site in std::iter::once(domain.clone()).chain(sites) {
             let marker = marker.clone();
-            asked.spawn(async move { answers(&site, &marker).await });
+            asked.spawn(async move { answers(&site, &marker, outside).await });
         }
         let mut more = Vec::new();
         while let Some(done) = asked.join_next().await {
@@ -191,7 +232,10 @@ impl Caddy {
         }
         more.sort_by(|a, b| (a.check as u8, &a.subject).cmp(&(b.check as u8, &b.subject)));
         lines.extend(more);
-        lines.push(caddy_setup(&self.paths.admin, &key).await);
+        match traefik {
+            None => lines.push(caddy_setup(&self.paths.admin, &key).await),
+            Some(traefik) => lines.extend(traefik.setup_lines(now).await?),
+        }
         if let Ok(mut kept) = self.self_test_marker.lock() {
             *kept = None;
         }
@@ -217,7 +261,18 @@ impl Caddy {
         })
     }
 
-    async fn through_caddy(&self, domain: &str, now: i64, marker: &str) -> Line {
+    async fn through_caddy(&self, domain: &str, now: i64, marker: &str, outside: bool) -> Line {
+        self.through_proxy(domain, now, marker, outside, &[]).await
+    }
+
+    async fn through_proxy(
+        &self,
+        domain: &str,
+        now: i64,
+        marker: &str,
+        outside: bool,
+        more: &[(&str, &str)],
+    ) -> Line {
         let line = |verdict, detail: String| Line {
             check: Check::ThroughCaddy,
             subject: domain.to_string(),
@@ -231,12 +286,17 @@ impl Caddy {
             domain,
             &format!("{PROBE_PREFIX}{code}"),
             &[
-                (crate::net::CLIENT_IP_HEADER, FORGED_ADDRESS),
-                (crate::net::PROXY_KEY_HEADER, FORGED_KEY),
-                (crate::net::SCHEME_HEADER, "http"),
-                ("x-forwarded-for", FORGED_ADDRESS),
-                (MARKER_HEADER, marker),
-            ],
+                &[
+                    (crate::net::CLIENT_IP_HEADER, FORGED_ADDRESS),
+                    (crate::net::PROXY_KEY_HEADER, FORGED_KEY),
+                    (crate::net::SCHEME_HEADER, "http"),
+                    ("x-forwarded-for", FORGED_ADDRESS),
+                    (MARKER_HEADER, marker),
+                ],
+                more,
+            ]
+            .concat(),
+            outside,
         )
         .await;
         let arrived = self
@@ -277,7 +337,7 @@ fn websites(db: &Connection) -> rusqlite::Result<Vec<String>> {
         .collect())
 }
 
-async fn app_shut(address: &str, domain: &str, marker: &str) -> Line {
+async fn app_shut(address: &str, domain: &str, marker: &str, outside: bool) -> Line {
     let line = |verdict, detail: String| Line {
         check: Check::AppShut,
         subject: address.to_string(),
@@ -291,6 +351,7 @@ async fn app_shut(address: &str, domain: &str, marker: &str) -> Line {
             (crate::web::gate::USER_HEADER, "forged-admin"),
             (MARKER_HEADER, marker),
         ],
+        outside,
     )
     .await
     {
@@ -321,14 +382,14 @@ async fn app_shut(address: &str, domain: &str, marker: &str) -> Line {
     }
 }
 
-async fn answers(address: &str, marker: &str) -> Line {
+async fn answers(address: &str, marker: &str, outside: bool) -> Line {
     let line = |verdict, detail: String| Line {
         check: Check::Answers,
         subject: address.to_string(),
         verdict,
         detail,
     };
-    match https_get(address, "/", &[(MARKER_HEADER, marker)]).await {
+    match https_get(address, "/", &[(MARKER_HEADER, marker)], outside).await {
         Err(error) => line(Verdict::NoAnswer, error),
         Ok(answer) if answer.status >= 500 => line(Verdict::NoAnswer, answer.status.to_string()),
         Ok(answer) => line(Verdict::Passed, answer.status.to_string()),
@@ -430,21 +491,29 @@ fn gate_routes(node: &serde_json::Value, found: &mut Vec<(Vec<Vec<String>>, ())>
     }
 }
 
-struct HttpsAnswer {
-    status: u16,
+pub(super) struct HttpsAnswer {
+    pub(super) status: u16,
     location: Option<String>,
 }
 
 /// One https GET to `host`, with a good certificate, following nothing.
-async fn https_get(
+///
+/// `outside`: to the address the internet knows it by, whatever the home
+/// network's own name server says ([`super::outside`]).
+pub(super) async fn https_get(
     host: &str,
     path: &str,
     headers: &[(&str, &str)],
+    outside: bool,
 ) -> Result<HttpsAnswer, String> {
     let asked = async {
-        let places = crate::fetch::vet(host, 443)
-            .await
-            .map_err(|error| format!("{error:?}"))?;
+        let places = if outside {
+            super::outside::public_places(host).await?
+        } else {
+            crate::fetch::vet(host, 443)
+                .await
+                .map_err(|error| format!("{error:?}"))?
+        };
         let tcp = tokio::net::TcpStream::connect(&places[..])
             .await
             .map_err(|error| format!("connect: {error}"))?;
@@ -486,7 +555,7 @@ async fn https_get(
 }
 
 /// Once a day while online, for as long as Bottleship runs.
-pub async fn keep_testing(caddy: Caddy) {
+pub async fn keep_testing(caddy: Caddy, traefik: crate::traefik::Traefik) {
     loop {
         tokio::time::sleep(Duration::from_secs(60 * 60)).await;
         let now = crate::web::now();
@@ -495,7 +564,14 @@ pub async fn keep_testing(caddy: Caddy) {
             Ok(None) => true,
             Err(_) => false,
         };
-        if due && let Err(error) = caddy.run_self_tests(now).await {
+        if !due {
+            continue;
+        }
+        let ran = match traefik.is_on().await {
+            Ok(true) => caddy.run_self_tests_with(&traefik, now).await,
+            _ => caddy.run_self_tests(now).await,
+        };
+        if let Err(error) = ran {
             eprintln!("Bottleship could not run its self-tests: {error}");
         }
     }

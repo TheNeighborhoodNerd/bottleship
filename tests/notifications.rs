@@ -96,6 +96,7 @@ impl Server {
             mail.clone(),
         ));
         let state = AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -107,6 +108,7 @@ impl Server {
             caddy: caddy.clone(),
             events: events.clone(),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -294,6 +296,7 @@ fn event(kind: EventKind, subject: &str, address: Option<&str>) -> Event {
         subject: subject.to_string(),
         at: 0,
         address: address.map(str::to_string),
+        urgent: false,
     }
 }
 
@@ -752,6 +755,148 @@ async fn the_bell_shows_only_the_persons_own_and_marks_them_read_when_asked() {
     assert!(sam_home.body.contains("1 unread"));
 }
 
+/// #619: Activity → Alerts has the admin's own alerts, whole, those close
+/// together as one card; the old address goes there, and the bell links to
+/// it.
+#[tokio::test]
+async fn activity_has_an_alerts_tab_with_the_whole_message() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let (sam_id, robin_id) = (server.id_of("Sam").await, server.id_of("Robin").await);
+    server
+        .insert(sam_id, "backup_failed", "Backupbroke", 100, false)
+        .await;
+    server
+        .insert(sam_id, "backup_failed", "Backupbroke", 101, false)
+        .await;
+    server
+        .insert(sam_id, "backup_failed", "Backupagain", 90_000, true)
+        .await;
+    server
+        .insert(robin_id, "access_ends", "Robinsnotice", 100, false)
+        .await;
+
+    let sent = server.get(&mut sam, "/alerts").await;
+    assert_eq!(sent.location(), "/admin/activity/alerts");
+    let tab = server.get(&mut sam, "/admin/activity/alerts").await;
+    assert_eq!(tab.status, StatusCode::OK);
+    let cards: Vec<&str> = tab.body.split("class=\"alerts-card\"").skip(1).collect();
+    assert_eq!(cards.len(), 2, "two close together, one a day later");
+    let list = cards.concat();
+    // Newest first, and the two on one card with both ids on its buttons.
+    assert!(cards[0].contains("Backupagain</h3>"), "{list}");
+    assert!(cards[1].contains("2 alerts within a minute."), "{list}");
+    assert_eq!(cards[1].matches("alerts-mark is-problem").count(), 2);
+    assert!(cards[1].contains("Delete all 2"), "{list}");
+    let old = server
+        .get(&mut sam, "/admin/activity/alerts?order=old&page=9")
+        .await;
+    let (first, second) = (
+        old.body.find("Delete all 2").unwrap(),
+        old.body.find("Backupagain</h3>").unwrap(),
+    );
+    assert!(first < second, "oldest first, on the only page there is");
+    let new = server
+        .get(&mut sam, "/admin/activity/alerts?show=new")
+        .await;
+    assert!(!new.body.contains("Backupagain</h3>"));
+    assert!(!list.contains("Robinsnotice"));
+    assert!(tab.body.contains("class=\"bell-all\""));
+
+    // Members have the bell only.
+    let refused = server.get(&mut robin, "/admin/activity/alerts").await;
+    assert_ne!(refused.status, StatusCode::OK);
+    let home = server.get(&mut robin, "/home?bell=all").await;
+    assert!(!home.body.contains("/admin/activity/alerts"));
+    assert!(bell_list(&home.body).contains("bell-ends"));
+}
+
+/// "Still going" counts from when it began, is left off an alert about an
+/// earlier time, and off an app that is no longer checked.
+#[tokio::test]
+async fn still_going_is_only_said_of_what_is_wrong_now() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let (hour, now) = (3600, now());
+    let down = |kind, name, address| event(kind, name, Some(address));
+    let immich = "http://immich.test";
+    for (kind, name, address, hours) in [
+        // Its "answering again" was deleted.
+        (EventKind::AppDown, "Immich", immich, 96),
+        (EventKind::AppDown, "Immich", immich, 5),
+        (EventKind::AppStillDown, "Immich", immich, 1),
+        (EventKind::AppDown, "Kavita", "http://kavita.test", 20),
+    ] {
+        server
+            .alert(down(kind, name, address), now - hours * hour)
+            .await;
+    }
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO monitors (address, name, up, since, seen_at) VALUES
+                     ('http://immich.test', 'Immich', 0, ?1, ?2),
+                     ('http://kavita.test', 'Kavita', 0, ?3, ?3)",
+                [now - 5 * hour, now, now - 20 * hour],
+            )
+        })
+        .await
+        .unwrap();
+    let tab = server.get(&mut sam, "/admin/activity/alerts").await;
+    assert_eq!(tab.body.matches("still going, 5 h").count(), 2);
+    assert_eq!(tab.body.matches("still going").count(), 2);
+}
+
+/// A host's problem and its end are worded differently: they match by what
+/// they are about, kept beside the alert.
+#[tokio::test]
+async fn a_problem_and_its_end_are_matched_on_the_timeline() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let thing = Some("host:a1/offline/");
+    let at = now() - 3600;
+    server
+        .alert(
+            event(
+                EventKind::MachineWarning,
+                "attic: Not heard from (critical)",
+                thing,
+            ),
+            at,
+        )
+        .await;
+    server
+        .alert(
+            event(EventKind::AppDown, "Immich", Some("http://immich.test")),
+            at + 60,
+        )
+        .await;
+    let tab = server.get(&mut sam, "/admin/activity/alerts").await;
+    assert!(tab.body.contains("attic first, then Immich"));
+    assert!(
+        !tab.body.contains("still going"),
+        "neither is known to be wrong now"
+    );
+    assert!(!tab.body.contains("All back to normal."));
+    server
+        .alert(
+            event(EventKind::MachineCleared, "attic is answering again", thing),
+            at + 840,
+        )
+        .await;
+    server
+        .alert(
+            event(EventKind::AppUp, "Immich", Some("http://immich.test")),
+            at + 900,
+        )
+        .await;
+    let tab = server.get(&mut sam, "/admin/activity/alerts").await;
+    assert_eq!(tab.body.matches("lasted 14 min").count(), 2);
+    assert!(tab.body.contains("All back to normal."));
+}
+
 #[tokio::test]
 async fn delete_and_delete_all_read_act_only_on_the_persons_own() {
     let server = Server::new().await;
@@ -828,6 +973,48 @@ async fn delete_and_delete_all_read_act_only_on_the_persons_own() {
         .await;
     assert_ne!(refused.status, StatusCode::SEE_OTHER);
     assert_eq!(server.rows_of(robin_id).await.len(), 1);
+}
+
+/// A dashboard is shared, its Alerts item isn't: each person sees their own,
+/// on the page and in what the page asks every 30 seconds.
+#[tokio::test]
+async fn an_alerts_item_shows_each_person_only_their_own() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let (sam_id, robin_id) = (server.id_of("Sam").await, server.id_of("Robin").await);
+    server
+        .insert(sam_id, "backup_failed", "Sams own", 100, false)
+        .await;
+    server
+        .insert(robin_id, "access_ends", "Robins own", 100, false)
+        .await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                r#"INSERT INTO dashboards (id, name, visibility, created_at)
+                   VALUES (1, 'Shared', 'signed_in', 0);
+                   INSERT INTO tiles (dashboard_id, kind, title, options)
+                   VALUES (1, 'alerts', '', '{"show":"My alerts, as in the bell"}');"#,
+            )
+        })
+        .await
+        .unwrap();
+    // The bell is on the page too, so the item is looked at by its own box.
+    let item = |body: &str| -> String {
+        let (_, after) = body.split_once("data-own-alerts").unwrap();
+        after.split_once("bell-pick-bar").unwrap().0.to_owned()
+    };
+    let shown = item(&server.get(&mut sam, "/dashboard?id=1").await.body);
+    assert!(shown.contains("Sams own"), "{shown}");
+    assert!(!shown.contains("Robins own"), "{shown}");
+    let shown = item(&server.get(&mut robin, "/dashboard?id=1").await.body);
+    assert!(shown.contains("Robins own"), "{shown}");
+    assert!(!shown.contains("Sams own"), "{shown}");
+    let asked = server.get(&mut robin, "/dashboard/status?id=1").await.body;
+    assert!(asked.contains("Robins own"), "{asked}");
+    assert!(!asked.contains("Sams own"), "{asked}");
 }
 
 #[tokio::test]

@@ -116,6 +116,56 @@ fn a_volume_folder_stays_inside_the_bind_roots() {
 }
 
 #[test]
+fn a_volume_option_is_given_once() {
+    // The engine keeps the last of two; the check must not read the first.
+    let twice = volume(&[
+        ("type", "tmpfs"),
+        ("o", "rw"),
+        ("device", "/"),
+        ("type", "none"),
+        ("o", "bind"),
+    ]);
+    assert!(problem(&twice, &limits(false)).is_some());
+    assert!(problem(&twice, &limits(true)).is_some());
+    let harmless = volume(&[("o", "size=64m"), ("o", "size=64m")]);
+    assert!(problem(&harmless, &limits(false)).is_some());
+}
+
+#[test]
+fn a_volume_device_that_is_a_path_is_a_folder_of_the_machine() {
+    // With no type, with tmpfs as the type, and with a bind spaced out.
+    for options in [
+        vec![("device", "/dev/sda1")],
+        vec![("type", "tmpfs"), ("device", "/etc")],
+        vec![("type", "tmpfs"), ("o", "rw, bind"), ("device", "/etc")],
+        vec![("o", "rw, rbind "), ("device", "/etc")],
+        vec![("device", "etc")],
+        vec![("type", "none")],
+    ] {
+        assert!(
+            problem(&volume(&options), &limits(false)).is_some(),
+            "{options:?}"
+        );
+    }
+    // A network share and a memory volume name no folder of the machine.
+    for options in [
+        vec![
+            ("type", "nfs"),
+            ("o", "addr=192.0.2.5,rw"),
+            ("device", ":/export"),
+        ],
+        vec![("type", "tmpfs"), ("device", "tmpfs"), ("o", "size=64m")],
+        vec![("device", "/srv/data/web")],
+    ] {
+        assert_eq!(
+            problem(&volume(&options), &limits(false)),
+            None,
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
 fn storage_create_needs_its_word() {
     let request = StorageCreateRequest {
         id: 1,

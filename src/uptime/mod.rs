@@ -28,6 +28,7 @@ pub mod probes;
 pub mod pulse;
 pub mod pulse_shape;
 pub mod schedule;
+mod slow;
 pub mod timing;
 pub mod web;
 pub mod why;
@@ -1297,6 +1298,9 @@ pub async fn keep_checking(db: Db, caddy: crate::caddy::Caddy) {
             .is_some();
         let now = jiff::Timestamp::now().as_second();
         check_round(&db, online, now, true).await;
+        if let Err(error) = db.call(move |db| slow::look(db, now)).await {
+            eprintln!("Bottleship could not look for slow apps: {error}");
+        }
         if let Err(error) = db.call(move |db| heartbeats::check(db, now)).await {
             eprintln!("Bottleship could not check its heartbeats: {error}");
         }

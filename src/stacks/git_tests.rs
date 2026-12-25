@@ -351,6 +351,101 @@ fn more_power_is_held() {
 }
 
 #[test]
+fn more_power_in_a_spelling_the_review_does_not_name_is_held() {
+    let db = db();
+    let source = approved_with(&db, &[file("web.container", WEB)]);
+    for stronger in [
+        "PodmanArgs=--privileged=True",
+        "PodmanArgs=--cap-add=ALL",
+        "PodmanArgs=--pid host",
+        "PodmanArgs=--device=/dev/sda",
+        "PodmanArgs=--security-opt label=disable",
+        "SecurityLabelDisable=true",
+        "UserNS=host",
+        "Rootfs=/",
+    ] {
+        let text = format!("{WEB}{stronger}\n");
+        assert_eq!(
+            decided(&source, &text),
+            Decision::Hold(Held::Powers),
+            "{stronger}"
+        );
+    }
+    // A new file of another kind, with a folder of the host in it.
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  containers:\n    - name: c\n      image: docker.io/library/nginx:1.27\n      volumeMounts:\n        - name: host\n          mountPath: /host\n  volumes:\n    - name: host\n      hostPath:\n        path: /\n";
+    let files = vec![
+        file("web.container", WEB),
+        file("p.kube", "[Kube]\nYaml=p.yaml\n"),
+        file("p.yaml", pod),
+    ];
+    assert_eq!(
+        decide(
+            &source,
+            &version_hash(&files),
+            &Ok(files.clone()),
+            None,
+            true
+        ),
+        Decision::Hold(Held::Powers)
+    );
+}
+
+#[test]
+fn a_stack_with_powers_changes_only_its_free_keys_on_its_own() {
+    let db = db();
+    let strong = "[Container]\nImage=docker.io/library/nginx:1.27\nEnvironment=A=1\nPodmanArgs=--privileged\n";
+    let source = approved_with(&db, &[file("web.container", strong)]);
+    // The image, a value, a port: deployed on its own.
+    let newer = "[Container]\nImage=docker.io/library/nginx:1.28\nEnvironment=A=2\nPublishPort=8080:80\nPodmanArgs=--privileged\n";
+    assert_eq!(decided(&source, newer), Decision::Deploy);
+    // Anything else waits, known to the review or not.
+    for other in [
+        strong.replace("--privileged", "--privileged --cap-add=ALL"),
+        strong.replace("--privileged", "--privileged -v /:/host"),
+        format!("{strong}SecurityLabelDisable=true\n"),
+        format!("{strong}Label=ghostship.allow=console\n"),
+    ] {
+        assert_eq!(
+            decided(&source, &other),
+            Decision::Hold(Held::Powers),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn a_compose_stack_with_powers_holds_a_spelling_the_review_does_not_name() {
+    let strong =
+        "services:\n  web:\n    image: docker.io/library/nginx:1.27\n    privileged: true\n";
+    let approved = power_lines(&[file("compose.yaml", strong)]);
+    let more = |text: &str| {
+        power_lines(&[file("compose.yaml", text)])
+            .into_iter()
+            .any(|line| !approved.contains(&line))
+    };
+    // The image and a value change freely.
+    assert!(!more(&strong.replace("1.27", "1.28")));
+    assert!(!more(&format!("{strong}    environment:\n      A: b\n")));
+    // More power, however it is written, is a new line.
+    for added in [
+        "    userns_mode: host\n",
+        "    security_opt:\n      - label=disable\n",
+        "    volumes_from:\n      - other\n",
+        "    devices:\n      - source: /dev/sda\n        target: /dev/sda\n",
+    ] {
+        assert!(more(&format!("{strong}{added}")), "{added}");
+    }
+    // And from no power: a truth written as a word.
+    let plain = "services:\n  web:\n    image: docker.io/library/nginx:1.27\n";
+    let plain_lines = power_lines(&[file("compose.yaml", plain)]);
+    let worded = power_lines(&[file(
+        "compose.yaml",
+        &format!("{plain}    privileged: \"true\"\n"),
+    )]);
+    assert!(worded.iter().any(|line| !plain_lines.contains(line)));
+}
+
+#[test]
 fn same_power_deploys() {
     let db = db();
     let mounted = "[Container]\nImage=docker.io/library/nginx:1.27\nVolume=/etc/nginx:/c:ro\n";

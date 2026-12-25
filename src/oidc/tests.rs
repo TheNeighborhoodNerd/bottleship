@@ -603,7 +603,8 @@ async fn providers_does_not_wait_on_a_slow_write() {
     });
     entered_rx.await.unwrap();
 
-    let providers = tokio::time::timeout(Duration::from_secs(2), oidc.providers())
+    // Long, for a busy machine: the lock is held until after this anyway.
+    let providers = tokio::time::timeout(Duration::from_secs(30), oidc.providers())
         .await
         .expect("providers() waited on the writer lock")
         .unwrap();

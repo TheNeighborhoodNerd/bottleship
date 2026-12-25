@@ -1076,7 +1076,12 @@ async fn openwrt_signs_in_and_sends_its_session_inside_each_call() {
     let macs: Vec<&str> = found.devices.iter().map(|d| d.mac.as_str()).collect();
     assert_eq!(macs, vec!["aa:bb:cc:00:11:22", "02:00:00:00:00:09"]);
     let seen = seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 3, "a sign-in and two calls, no sign-out");
+    // The device lists, then what the router says about itself and its
+    // Wi-Fi: this pretend router answers none of those, and they are
+    // skipped.
+    // The second answer a read wants beside its own was already given
+    // to an earlier read: it is not asked for again.
+    assert_eq!(seen.len(), 8, "a sign-in and seven calls, no sign-out");
     // The password went in escaped, inside the JSON.
     let login: Value = serde_json::from_str(&seen[0].3).unwrap();
     assert_eq!(login["params"][3]["password"], "pa\"ss:wörd");
@@ -1119,6 +1124,491 @@ async fn openwrt_signs_in_and_sends_its_session_inside_each_call() {
     )
     .await;
     assert!(matches!(bare, Err(Problem::NoKey)));
+}
+
+#[test]
+fn openwrt_names_its_router_and_counts_the_internet_line() {
+    use bottleship::integrations::devices::{Kind, OwnRouter, merge};
+    use bottleship::integrations::{devices_from, each_gathered, joined};
+    let integration = built_in("openwrt").unwrap();
+    let shape = |read: usize| integration.reads[read].devices.as_ref().unwrap();
+    let mut own = OwnRouter::default();
+    // Recorded from OpenWrt 25.12.7 in a virtual machine on 2026-12-23, as
+    // the read-only user of docs/NETWORK.md, with invented devices.
+    let all = recorded("openwrt-25-devices.json");
+    // The host list has the router three times, once for each of its ports
+    // with an address, and one real device.
+    let hosts = serde_json::json!({"result": [0, {
+        "52:54:00:AA:00:01": {"ipaddrs": ["192.168.1.1"]},
+        "52:54:00:AA:00:02": {"ipaddrs": ["10.0.2.15"]},
+        "52:54:00:AA:00:03": {"ipaddrs": ["192.168.8.1"], "name": "attic-router.lan"},
+        "52:54:00:BB:01:02": {"ipaddrs": ["192.168.8.120"], "name": "living-room-tv.lan"}}]});
+    let mut found = devices_from(&integration.reads[0], &hosts).unwrap();
+    assert_eq!(found.len(), 4);
+    let ports = devices_from(&integration.reads[2], &all).unwrap();
+    assert!(ports.len() > 4, "every port with a hardware address");
+    let ports = own.take(shape(2), ports);
+    assert_eq!(ports.len(), 1, "only the home network's bridge is a device");
+    assert_eq!(ports[0].mac, "52:54:00:aa:00:03");
+    assert_eq!(ports[0].kind, Some(Kind::Router));
+    for device in ports {
+        merge(&mut found, device);
+    }
+    // The interface that leads to the internet, with its counters from the
+    // second answer beside it.
+    let line = &integration.reads[3];
+    let mut interfaces = recorded("openwrt-25-interfaces.json");
+    joined(&mut interfaces, line, line.join.as_ref().unwrap(), &all);
+    let more = devices_from(line, &interfaces).unwrap();
+    assert_eq!(more.len(), 1, "one interface has the default route");
+    assert_eq!(more[0].now.internet, Some(true));
+    assert_eq!(more[0].now.down_total, Some(267_902));
+    assert_eq!(more[0].now.up_total, Some(4_530));
+    found.extend(own.take(shape(3), more));
+    for (read, answer) in [(4, "openwrt-25-board.json"), (5, "openwrt-25-info.json")] {
+        let more = devices_from(&integration.reads[read], &recorded(answer)).unwrap();
+        for device in own.take(shape(read), more) {
+            merge(&mut found, device);
+        }
+    }
+    // A device the router gave its address to, and one that set its own.
+    let leases = serde_json::json!({"result": [0, {"dhcp_leases": [
+        {"macaddr": "52:54:00:BB:01:02", "hostname": "living-room-tv", "ipaddr": "192.168.8.120"}]}]});
+    let leases = devices_from(&integration.reads[1], &leases).unwrap();
+    for device in own.take(shape(1), leases) {
+        merge(&mut found, device);
+    }
+    merge(
+        &mut found,
+        devices_from(
+            &integration.reads[0],
+            &serde_json::json!({"result": [0, {
+                "52:54:00:BB:02:02": {"ipaddrs": ["192.168.8.169"]}}]}),
+        )
+        .unwrap()
+        .remove(0),
+    );
+    // A device on the router's Wi-Fi.
+    let wifi = serde_json::json!([{"mac": "02:00:00:00:09:09", "signal": -20}]);
+    let wifi = devices_from(&each_gathered(&integration.reads[6]), &wifi).unwrap();
+    for device in own.take(shape(6), wifi) {
+        merge(&mut found, device);
+    }
+    own.settle(&mut found);
+    // The router once, the television and the Wi-Fi device: what the router
+    // says of itself is no device of its own, and neither are its ports.
+    let macs: Vec<&str> = found.iter().map(|device| device.mac.as_str()).collect();
+    assert_eq!(
+        macs,
+        vec![
+            "52:54:00:aa:00:03",
+            "52:54:00:bb:01:02",
+            "52:54:00:bb:02:02",
+            "02:00:00:00:09:09"
+        ]
+    );
+    // Wi-Fi devices and those with an address from the router hang off it;
+    // where a device with its own address connects is not known.
+    assert_eq!(found[3].uplink.as_deref(), Some("52:54:00:aa:00:03"));
+    assert_eq!(found[1].uplink.as_deref(), Some("52:54:00:aa:00:03"));
+    assert_eq!(found[2].uplink, None);
+    // The host list calls the router by its lease name; its own name wins.
+    let router = &found[0];
+    assert_eq!(router.name.as_deref(), Some("attic-router"));
+    assert_eq!(router.now.firmware.as_deref(), Some("25.12.7"));
+    assert_eq!(router.now.uptime, Some(125));
+    assert_eq!(router.now.internet, Some(true));
+    assert_eq!(router.now.down_total, Some(267_902));
+    // Counters are never kept, only the rate worked out from them.
+    assert!(!router.now.to_stored().unwrap().contains("267902"));
+    // Without a device called a router, what the router says goes nowhere.
+    let mut alone =
+        devices_from(&integration.reads[4], &recorded("openwrt-25-board.json")).unwrap();
+    OwnRouter::default().settle(&mut alone);
+    assert!(alone.is_empty());
+    // Access denied (a read-only user made before these rights were asked
+    // for) is an error for that read only: each of them may be skipped.
+    let denied: Value = serde_json::from_str(
+        r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Access denied"}}"#,
+    )
+    .unwrap();
+    for read in &integration.reads[2..] {
+        assert!(read.optional);
+        assert!(read.lines.is_empty());
+        if read.each.is_none() {
+            assert!(devices_from(read, &denied).is_err());
+        }
+    }
+}
+
+/// An OpenWrt box that only passes its home network on (no line of its own
+/// to the internet: its default route goes out through `br-lan`) is an
+/// access point on the map, not a second router. Made from the recorded
+/// answers by moving the default route; not tried on such a box.
+#[test]
+fn an_openwrt_box_without_a_line_of_its_own_is_an_access_point() {
+    use bottleship::integrations::devices::{Kind, OwnRouter, merge};
+    use bottleship::integrations::{devices_from, each_gathered, joined};
+    let integration = built_in("openwrt").unwrap();
+    let shape = |read: usize| integration.reads[read].devices.as_ref().unwrap();
+    let all = recorded("openwrt-25-devices.json");
+    let mut interfaces = recorded("openwrt-25-interfaces.json");
+    let list = interfaces["result"][1]["interface"].as_array_mut().unwrap();
+    let route = list
+        .iter_mut()
+        .find(|interface| interface["interface"] == "wan")
+        .unwrap()["route"]
+        .take();
+    list.iter_mut()
+        .find(|interface| interface["interface"] == "lan")
+        .unwrap()["route"] = route;
+    let mut own = OwnRouter::default();
+    let mut found = own.take(shape(2), devices_from(&integration.reads[2], &all).unwrap());
+    let line = &integration.reads[3];
+    joined(&mut interfaces, line, line.join.as_ref().unwrap(), &all);
+    let more = devices_from(line, &interfaces).unwrap();
+    assert_eq!(more.len(), 1);
+    assert_eq!(more[0].kind, Some(Kind::AccessPoint));
+    found.extend(own.take(shape(3), more));
+    let wifi = serde_json::json!([{"mac": "02:00:00:00:09:09", "signal": -20}]);
+    let wifi = devices_from(&each_gathered(&integration.reads[6]), &wifi).unwrap();
+    for device in own.take(shape(6), wifi) {
+        merge(&mut found, device);
+    }
+    own.settle(&mut found);
+    let ap = &found[0];
+    assert_eq!(ap.mac, "52:54:00:aa:00:03");
+    assert_eq!(ap.kind, Some(Kind::AccessPoint));
+    // Its home network's bytes are not the internet's.
+    assert_eq!(ap.now.internet, None);
+    assert_eq!(ap.now.down_total, None);
+    assert_eq!(ap.now.up_total, None);
+    // Its Wi-Fi devices still hang off it.
+    assert_eq!(found[1].uplink.as_deref(), Some("52:54:00:aa:00:03"));
+}
+
+#[test]
+fn openwrt_wifi_devices_come_from_each_access_point_with_their_counters() {
+    use bottleship::integrations::devices::Kind;
+    use bottleship::integrations::{devices_from, each_gathered, each_rows};
+    let integration = built_in("openwrt").unwrap();
+    let read = &integration.reads[6];
+    let each = read.each.as_ref().unwrap();
+    // Recorded as above: one access point with one device on it, and the
+    // same router's second radio joined to a network as a client.
+    let rows = each_rows(
+        &integration,
+        read,
+        each,
+        &recorded("openwrt-25-wifi-ap.json"),
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    // A radio that is itself a client lists the access point it joined:
+    // that is no device of this home's Wi-Fi.
+    assert!(
+        each_rows(
+            &integration,
+            read,
+            each,
+            &recorded("openwrt-25-wifi-client.json")
+        )
+        .is_none()
+    );
+    let found = devices_from(&each_gathered(read), &Value::Array(rows)).unwrap();
+    assert_eq!(found.len(), 1);
+    let laptop = &found[0];
+    assert_eq!(laptop.mac, "02:00:00:00:01:00");
+    assert_eq!(laptop.kind, Some(Kind::Wireless));
+    assert_eq!(laptop.signal, Some(-20));
+    assert_eq!(laptop.now.wifi.as_deref(), Some("Maple-Home"));
+    assert_eq!(laptop.now.uptime, Some(554));
+    // What the access point sent it is what it took down.
+    assert_eq!(laptop.now.down_total, Some(513));
+    assert_eq!(laptop.now.up_total, Some(1_917));
+    assert_eq!(laptop.now.down, None, "one reading is no rate yet");
+    // No Wi-Fi devices is an empty list, not an error.
+    assert!(
+        devices_from(&each_gathered(read), &Value::Array(Vec::new()))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// A pretend OpenWrt that answers as the recorded 25.12.7 did, with the
+/// internet line's counters moved on by `moved` bytes.
+async fn pretend_openwrt_25(
+    moved: &'static std::sync::atomic::AtomicU64,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    static SAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static NO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pretend_openwrt_25_with(moved, &SAME, &NO).await
+}
+
+/// The same, where raising `restarts` ends every session made before (the
+/// router's service restarted), and `no_wifi` takes the rights for the
+/// Wi-Fi calls away (a user made with the earlier rights file).
+async fn pretend_openwrt_25_with(
+    moved: &'static std::sync::atomic::AtomicU64,
+    restarts: &'static std::sync::atomic::AtomicU64,
+    no_wifi: &'static std::sync::atomic::AtomicBool,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(move |request| {
+        let session = format!(
+            "5e5510000000000000000000000{:05}",
+            restarts.load(std::sync::atomic::Ordering::SeqCst)
+        );
+        let body: Value = serde_json::from_str(&request.3).unwrap_or(Value::Null);
+        let one = |call: &Value| -> Value {
+            let params = &call["params"];
+            let name = |method: &str| params[2] == method;
+            if name("login") {
+                return serde_json::json!({"jsonrpc":"2.0","id":1,
+                    "result":[0,{"ubus_rpc_session":session}]});
+            }
+            if params[0] != session.as_str()
+                || (params[1] == "iwinfo" && no_wifi.load(std::sync::atomic::Ordering::SeqCst))
+            {
+                return serde_json::json!({"jsonrpc":"2.0","id":2,
+                    "error":{"code":-32002,"message":"Access denied"}});
+            }
+            if name("getHostHints") {
+                recorded("openwrt-hints.json")
+            } else if name("getDHCPLeases") {
+                recorded("openwrt-leases.json")
+            } else if name("getNetworkDevices") {
+                let mut all = recorded("openwrt-25-devices.json");
+                // The trial router's second radio played the Wi-Fi device.
+                // Listed as a port of the router it would be no device.
+                all["result"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("phy1-sta0");
+                let stats = &mut all["result"][1]["eth1"]["stats"];
+                let moved = moved.load(std::sync::atomic::Ordering::SeqCst);
+                stats["rx_bytes"] = (stats["rx_bytes"].as_u64().unwrap() + moved).into();
+                all
+            } else if name("dump") {
+                recorded("openwrt-25-interfaces.json")
+            } else if name("board") {
+                recorded("openwrt-25-board.json")
+            } else if params[1] == "system" && name("info") {
+                recorded("openwrt-25-info.json")
+            } else if name("devices") {
+                recorded("openwrt-25-wifi-list.json")
+            } else if params[3]["device"] == "phy0-ap0" {
+                let both = recorded("openwrt-25-wifi-ap.json");
+                both[if name("info") { 0 } else { 1 }].clone()
+            } else {
+                let both = recorded("openwrt-25-wifi-client.json");
+                both[if name("info") { 0 } else { 1 }].clone()
+            }
+        };
+        let answer = match &body {
+            Value::Array(calls) => Value::Array(calls.iter().map(one).collect()),
+            call => one(call),
+        };
+        (
+            "200 OK\r\nContent-Type: application/json".into(),
+            answer.to_string(),
+        )
+    })
+    .await
+}
+
+#[tokio::test]
+async fn openwrt_gives_the_map_its_router_and_a_rate_from_two_readings() {
+    use bottleship::integrations::devices::Kind;
+    use bottleship::integrations::{run_again, run_all};
+    use bottleship::network::counters::{Asker, Readings};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    static MOVED: AtomicU64 = AtomicU64::new(0);
+    let integration = built_in("openwrt").unwrap();
+    // What a join posts is written out again like what a read posts, so
+    // the two are seen to be the same question (they were not, and the
+    // router was asked for its ports twice in every look).
+    assert_eq!(
+        integration.reads[3].join.as_ref().unwrap().post,
+        integration.reads[2].post
+    );
+    let (address, seen) = pretend_openwrt_25(&MOVED).await;
+    let key = Some("bottleship:trial-pass-7");
+    let mut found = run_all(&integration, &target(&address), key, RECORDED_AT, None)
+        .await
+        .unwrap();
+    // A sign-in, the two lists, the router's four answers (the second
+    // answer one of them wants beside it is not asked twice), the list of
+    // radios and one call for each.
+    assert_eq!(seen.lock().unwrap().len(), 10);
+    assert!(found.devices.iter().all(|device| !device.mac.is_empty()));
+    let router = |devices: &[bottleship::integrations::devices::Device]| {
+        devices
+            .iter()
+            .find(|device| device.kind == Some(Kind::Router))
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(router(&found.devices).name.as_deref(), Some("attic-router"));
+    assert_eq!(router(&found.devices).mac, "52:54:00:aa:00:03");
+    assert_eq!(
+        found
+            .devices
+            .iter()
+            .filter(|device| device.kind == Some(Kind::Wireless))
+            .count(),
+        1,
+        "the access point's device, not the client radio's access point"
+    );
+    let on_wifi = found
+        .devices
+        .iter()
+        .find(|device| device.kind == Some(Kind::Wireless))
+        .unwrap();
+    assert_eq!(on_wifi.uplink.as_deref(), Some("52:54:00:aa:00:03"));
+    // The first reading is no rate; three seconds and 600 000 bytes later
+    // the internet line is at 200 000 bytes a second.
+    let mut readings = Readings::default();
+    let start = Instant::now();
+    readings.settle(Asker::Live, 1, &mut found.devices, start);
+    assert_eq!(router(&found.devices).now.down, None);
+    MOVED.store(600_000, Ordering::SeqCst);
+    // The map asks again within seconds: the same session, no new sign-in,
+    // and only what gives a rate (the router's ports, the line to the
+    // internet, the radios), not the names and leases.
+    let lean = bottleship::network::live::for_rates(&integration);
+    assert_eq!(lean.reads.len(), 3);
+    let mut kept = None;
+    for _ in 0..2 {
+        let before = seen.lock().unwrap().len();
+        found = run_again(&lean, &target(&address), key, RECORDED_AT, &mut kept)
+            .await
+            .unwrap();
+        let calls = seen.lock().unwrap().len() - before;
+        assert!(calls <= 6, "{calls} calls for one look of the open map");
+    }
+    let sign_ins = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.3.contains("\"login\""))
+        .count();
+    assert_eq!(
+        sign_ins, 2,
+        "one for the first run, one kept for the next two"
+    );
+    readings.settle(
+        Asker::Live,
+        1,
+        &mut found.devices,
+        start + Duration::from_secs(3),
+    );
+    assert_eq!(router(&found.devices).now.down, Some(200_000));
+    assert_eq!(router(&found.devices).now.up, Some(0));
+}
+
+/// The open map against a router whose service restarts, and against a
+/// user without the Wi-Fi rights (review, 2026-12-24).
+#[tokio::test]
+async fn the_open_map_signs_in_again_after_a_restart_and_leaves_out_what_it_may_not_read() {
+    use bottleship::integrations::devices::{Device, Kind};
+    use bottleship::network::counters::{Asker, Readings};
+    use bottleship::network::live::{Held, for_rates};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+    static MOVED: AtomicU64 = AtomicU64::new(0);
+    static RESTARTS: AtomicU64 = AtomicU64::new(0);
+    static NO_WIFI: AtomicBool = AtomicBool::new(false);
+    let lean = for_rates(&built_in("openwrt").unwrap());
+    let (address, seen) = pretend_openwrt_25_with(&MOVED, &RESTARTS, &NO_WIFI).await;
+    let target = target(&address);
+    let key = Some("bottleship:trial-pass-7");
+    let sign_ins = || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.3.contains("\"login\""))
+            .count()
+    };
+    let down = |devices: &[Device]| {
+        devices
+            .iter()
+            .find(|device| device.kind == Some(Kind::Router))
+            .and_then(|router| router.now.down)
+    };
+    let start = Instant::now();
+    let after = |seconds: u64| start + Duration::from_secs(seconds);
+    let mut held = Held::default();
+    let mut readings = Readings::default();
+    // Two looks three seconds apart: one sign-in, and a rate.
+    let mut found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(0))
+        .await
+        .unwrap();
+    readings.settle(Asker::Live, 1, &mut found, after(0));
+    MOVED.store(300_000, Ordering::SeqCst);
+    let mut found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(3))
+        .await
+        .unwrap();
+    readings.settle(Asker::Live, 1, &mut found, after(3));
+    assert_eq!(down(&found), Some(100_000));
+    assert_eq!(sign_ins(), 1);
+    // The router's service restarts: the session is gone. That look gives
+    // nothing, the next signs in afresh, and the one after has a rate again.
+    RESTARTS.store(1, Ordering::SeqCst);
+    let found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(6))
+        .await
+        .unwrap();
+    assert!(found.is_empty());
+    assert_eq!(sign_ins(), 1);
+    assert!(!held.waits());
+    let mut found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(9))
+        .await
+        .unwrap();
+    readings.settle(Asker::Live, 1, &mut found, after(9));
+    assert_eq!(sign_ins(), 2);
+    MOVED.store(900_000, Ordering::SeqCst);
+    let mut found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(12))
+        .await
+        .unwrap();
+    readings.settle(Asker::Live, 1, &mut found, after(12));
+    assert_eq!(down(&found), Some(200_000));
+    assert_eq!(sign_ins(), 2);
+    // The Wi-Fi rights are taken away. The look that meets it drops the
+    // session; the next, freshly signed in, learns the key may not read
+    // that; from then on the rest is asked with one session and still
+    // gives the internet line's rate.
+    NO_WIFI.store(true, Ordering::SeqCst);
+    for seconds in [15, 18, 21] {
+        let mut found = held
+            .look("Router", &lean, &target, key, RECORDED_AT, after(seconds))
+            .await
+            .unwrap();
+        readings.settle(Asker::Live, 1, &mut found, after(seconds));
+    }
+    assert_eq!(sign_ins(), 4);
+    let before = seen.lock().unwrap().len();
+    MOVED.store(1_200_000, Ordering::SeqCst);
+    let mut found = held
+        .look("Router", &lean, &target, key, RECORDED_AT, after(24))
+        .await
+        .unwrap();
+    readings.settle(Asker::Live, 1, &mut found, after(24));
+    assert_eq!(down(&found), Some(100_000));
+    assert_eq!(
+        sign_ins(),
+        4,
+        "no new sign-in once the Wi-Fi read is left out"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len() - before,
+        2,
+        "the ports and the line to the internet, no Wi-Fi call"
+    );
 }
 
 #[test]
@@ -1192,8 +1682,8 @@ async fn pretend_unifi() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>
         }
         "/api/logout" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[]}"#.into()),
         "/api/s/default/stat/device" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
-            {"mac":"fc:ec:da:00:00:01","ip":"192.168.1.2","name":"Gateway","type":"ugw"},
-            {"mac":"fc:ec:da:00:00:02","ip":"192.168.1.3","name":"Office switch","type":"usw","uplink":{"uplink_mac":"fc:ec:da:00:00:01"}},
+            {"mac":"fc:ec:da:00:00:01","ip":"192.168.1.2","name":"Gateway","type":"ugw","uplink":{"rx_bytes-r":1250000.5,"tx_bytes-r":250000}},
+            {"mac":"fc:ec:da:00:00:02","ip":"192.168.1.3","name":"Office switch","type":"usw","uplink":{"uplink_mac":"fc:ec:da:00:00:01","rx_bytes-r":900,"tx_bytes-r":800}},
             {"mac":"fc:ec:da:00:00:03","ip":"192.168.1.4","name":"Hall AP","type":"uap","uplink":{"uplink_mac":"fc:ec:da:00:00:02"}}]}"#.into()),
         "/api/s/default/stat/sta" => ("200 OK".into(), r#"{"meta":{"rc":"ok"},"data":[
             {"mac":"3c:22:fb:12:34:56","ip":"192.168.1.23","hostname":"robins-phone","is_wired":false,"ap_mac":"fc:ec:da:00:00:03","signal":-58},
@@ -1267,6 +1757,66 @@ async fn unifi_signs_in_with_a_cookie_and_maps_devices_and_clients() {
     .await;
     assert!(matches!(wrong, Err(Problem::Refused)));
     assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_unifi_graph_reads_the_gateways_internet_speed_only() {
+    use bottleship::integrations::{lines_and_numbers, run_graph};
+    use bottleship::widgets::Problem;
+    let integration = built_in("unifi").unwrap();
+    let (address, seen) = pretend_unifi().await;
+    let mut found = run_graph(
+        &integration,
+        &target(&address),
+        Some("bottleship:ui pass\"word"),
+        RECORDED_AT,
+    )
+    .await
+    .unwrap();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    // The switch's own link is not the internet.
+    assert_eq!(
+        found,
+        [
+            ("download".to_string(), 1_250_000.5),
+            ("upload".to_string(), 250_000.0)
+        ]
+    );
+    // One list is read, not the clients'.
+    let asked: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|one| one.1.clone())
+        .collect();
+    assert_eq!(
+        asked,
+        ["/api/login", "/api/s/default/stat/device", "/api/logout"]
+    );
+
+    // No gateway, or one that says no speed: no reading, never a 0.
+    for key in ["unifi", "unifi-os"] {
+        let integration = built_in(key).unwrap();
+        let read = &integration.views["graph"][0];
+        let numbers = |answer: &str| {
+            let answer: Value = serde_json::from_str(answer).unwrap();
+            lines_and_numbers(&integration, read, &answer, RECORDED_AT).map(|found| found.1)
+        };
+        for nothing in [
+            r#"{"data":[]}"#,
+            r#"{"data":[{"type":"usw","uplink":{"rx_bytes-r":9,"tx_bytes-r":8}}]}"#,
+            r#"{"data":[{"type":"udm","uplink":{"up":false}}]}"#,
+        ] {
+            assert!(
+                matches!(numbers(nothing), Err(Problem::Unreadable)),
+                "{key}: {nothing}"
+            );
+        }
+        // A gateway whose line is quiet does say 0.
+        let quiet =
+            numbers(r#"{"data":[{"type":"uxg","uplink":{"rx_bytes-r":0,"tx_bytes-r":0}}]}"#);
+        assert!(quiet.unwrap().contains(&("download".to_string(), 0.0)));
+    }
 }
 
 // ----- step 52 (f151): UniFi OS consoles (Dream Machine, Cloud Gateway) -----
@@ -2754,6 +3304,38 @@ fn shown_read(key: &str, index: usize, answer: &Value) -> Vec<(String, String)> 
         .collect()
 }
 
+/// A list of what came out lately stays on the tile: only what is still to
+/// come leaves once its moment has passed.
+#[test]
+fn a_newest_list_stays_after_an_hour() {
+    for (key, moment) in [("freshrss", "published"), ("thingport", "created_at")] {
+        let integration = built_in(key).unwrap();
+        let item = serde_json::json!({
+            "title": "Made up", "name": "Made up", "origin": {"title": "Feed"},
+            "published": RECORDED_AT - 86_400, "created_at": "2026-11-01T10:00:00Z",
+            "view_count": 5, "print_count": 1
+        });
+        let read = integration
+            .reads
+            .iter()
+            .find(|read| read.path.contains("limit=5") || read.path.contains("reading-list?n=5"))
+            .unwrap();
+        let answer = if key == "freshrss" {
+            serde_json::json!({ "items": [item] })
+        } else {
+            serde_json::json!([item])
+        };
+        let lines = lines_from(&integration, read, &answer, RECORDED_AT).unwrap();
+        assert_eq!(lines.len(), 1, "{key}");
+        assert!(lines[0].at.is_some(), "{key}: {moment} was not read");
+        assert_eq!(
+            bottleship::widgets::showing(&lines, 4, RECORDED_AT).len(),
+            1,
+            "{key}"
+        );
+    }
+}
+
 fn pair(main: &str, sub: &str) -> (String, String) {
     (main.to_string(), sub.to_string())
 }
@@ -2776,6 +3358,8 @@ fn the_new_apps_are_built_in_and_private_as_decided() {
         ("worldmonitor", false),
         ("glances", true),
         ("netdata", true),
+        ("prometheus", true),
+        ("grafana", true),
     ] {
         let integration = built_in(key).unwrap();
         assert_eq!(integration.private, private, "{key}");
@@ -2790,6 +3374,8 @@ fn the_new_apps_are_built_in_and_private_as_decided() {
         ("worldmonitor", Some("/api/health?compact=1")),
         ("glances", Some("/status")),
         ("netdata", Some("/api/v1/info")),
+        ("prometheus", Some("/-/healthy")),
+        ("grafana", Some("/api/health")),
         ("proxmox", None),
         ("matomo", None),
         ("octoprint", None),
@@ -4099,6 +4685,140 @@ fn speedtest_tracker_reads_the_current_and_the_older_field_names() {
     );
 }
 
+/// Its history (#588), from a throwaway 1.15.3 holding results written by
+/// hand: a heading with the three lines, and the graph from the results.
+#[test]
+fn speedtest_tracker_shows_its_history() {
+    let tracker = built_in("speedtest-tracker").unwrap();
+    let week = lines_from(
+        &tracker,
+        &tracker.reads[2],
+        &recorded("speedtest-stats.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    assert_eq!(week.len(), 3);
+    assert!(
+        week.iter()
+            .all(|line| line.heading.as_deref() == Some("Last 7 days · 46 results"))
+    );
+    assert_eq!(week[0].main, "702.89 Mbps");
+    assert_eq!(
+        week[0].sub,
+        "Download · best 836.00 Mbps · worst 444.60 Mbps"
+    );
+    assert_eq!(week[2].main, "16 ms");
+    let graph = lines_from(
+        &tracker,
+        &tracker.reads[3],
+        &recorded("speedtest-results.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    // Oldest first, in megabits.
+    assert_eq!(graph[0].graph, [445, 798, 836]);
+}
+
+/// #589: ReCasaOS, read with its Read only token. The answer is recorded from
+/// ReCasaOS 0.5.339 in a virtual machine, as it was given; the network rate is
+/// in bytes a second, and is null until the second reading after a start.
+#[test]
+fn recasaos_shows_processor_memory_network_and_volumes() {
+    let answer: serde_json::Value =
+        serde_json::from_str(&recorded_text("recasaos-summary.json")).unwrap();
+    let lines = shown("recasaos", &answer);
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(
+        lines.iter().any(|(main, _)| main == "Processor"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|(main, _)| main == "1.3 KB/s"),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|(main, _)| main == "System"), "{lines:?}");
+    assert!(bottleship::integrations::private_by_default("recasaos"));
+    assert!(built_in("recasaos").unwrap().needs_key);
+}
+
+#[test]
+fn frigate_shows_its_cameras_and_what_they_saw() {
+    let read =
+        |name: &str| -> serde_json::Value { serde_json::from_str(&recorded_text(name)).unwrap() };
+    let integration = built_in("frigate").unwrap();
+    let lines = lines_from(
+        &integration,
+        &integration.reads[0],
+        &read("frigate-stats.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    let said: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|line| (line.main.as_str(), line.sub.as_str()))
+        .collect();
+    assert_eq!(said, [("driveway", "online"), ("garden", "offline")]);
+    let lines = lines_from(
+        &integration,
+        &integration.reads[1],
+        &read("frigate-events.json"),
+        RECORDED_AT,
+    )
+    .unwrap();
+    assert_eq!(lines[0].main, "Cat");
+    assert_eq!(lines[0].sub, "driveway \u{b7} left_side \u{b7} gate");
+    assert_eq!(lines[0].at, Some(1_798_029_505));
+    assert_eq!(
+        lines[0].picture.as_deref(),
+        Some("/api/events/1798029505.495821-mbb5yg/thumbnail.jpg")
+    );
+    assert!(bottleship::integrations::private_by_default("frigate"));
+}
+
+/// Frigate's sign-in as the real one answers: the cookie, and nothing else.
+async fn pretend_frigate() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(|request| {
+        if request.1 == "/api/login" {
+            return if request.3.contains("a made-up pass:word 1") {
+                (
+                    "200 OK\r\nSet-Cookie: frigate_token=a.long.token; HttpOnly; Path=/".into(),
+                    String::new(),
+                )
+            } else {
+                (
+                    "401 Unauthorized".into(),
+                    r#"{"message":"Login failed"}"#.into(),
+                )
+            };
+        }
+        if header(request, "cookie") != Some("frigate_token=a.long.token") {
+            return ("401 Unauthorized".into(), String::new());
+        }
+        match request.1.split('?').next().unwrap_or("") {
+            "/api/stats" => ("200 OK".into(), recorded_text("frigate-stats.json")),
+            "/api/events" => ("200 OK".into(), recorded_text("frigate-events.json")),
+            _ => ("404 Not Found".into(), String::new()),
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn frigate_signs_in_with_a_cookie_and_an_empty_answer() {
+    use bottleship::widgets::Problem;
+    let integration = built_in("frigate").unwrap();
+    let (address, _) = pretend_frigate().await;
+    let key = Some("looker:a made-up pass:word 1");
+    let lines = bottleship::integrations::run(&integration, &target(&address), key, RECORDED_AT)
+        .await
+        .unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let wrong = Some("looker:something else");
+    let refused =
+        bottleship::integrations::run(&integration, &target(&address), wrong, RECORDED_AT).await;
+    assert_eq!(refused, Err(Problem::Refused));
+}
+
 // Mastodon (#525) ---------------------------------------------------------------
 
 /// A made-up Mastodon: the server's page is open, the admin pages answer
@@ -4542,8 +5262,14 @@ fn opnsense_and_pfsense_arp_and_leases_become_checked_devices() {
     // Hand-written from OPNsense's and pfSense's documented answers (their
     // own field names, made-up values), not recorded from a firewall.
     let opn = built_in("opnsense").unwrap();
-    assert_eq!(opn.reads.len(), 3);
-    assert!(opn.reads[2].optional && opn.reads[2].lines.is_empty());
+    // The ARP table and the two kinds of leases, then three for the map:
+    // the line to the internet, the firewall itself and its name.
+    assert_eq!(opn.reads.len(), 8);
+    assert!(
+        opn.reads[2..]
+            .iter()
+            .all(|read| read.optional && read.lines.is_empty())
+    );
     let found = devices_from(&opn.reads[2], &recorded("opnsense-arp.json")).unwrap();
     let macs: Vec<&str> = found.iter().map(|d| d.mac.as_str()).collect();
     assert_eq!(
@@ -4568,8 +5294,14 @@ fn opnsense_and_pfsense_arp_and_leases_become_checked_devices() {
     assert!(devices_from(&opn.reads[2], &denied).is_err());
 
     let pf = built_in("pfsense").unwrap();
-    assert_eq!(pf.reads.len(), 4);
-    assert!(pf.reads[2].optional && pf.reads[3].optional);
+    // The ARP table and the leases, then three for the map: the firewall
+    // itself, its line to the internet and its name.
+    assert_eq!(pf.reads.len(), 7);
+    assert!(
+        pf.reads[2..]
+            .iter()
+            .all(|read| read.optional && read.lines.is_empty())
+    );
     let arp = devices_from(&pf.reads[2], &recorded("pfsense-arp.json")).unwrap();
     // The row with no hardware address makes no device.
     let macs: Vec<&str> = arp.iter().map(|d| d.mac.as_str()).collect();
@@ -4596,6 +5328,115 @@ fn opnsense_and_pfsense_arp_and_leases_become_checked_devices() {
         .collect();
     assert_eq!(flags, [true, true]);
     assert!(devices_from(&pf.reads[2], &serde_json::json!({"code": 403})).is_err());
+}
+
+/// The firewall itself and the bytes on its line to the internet, from a
+/// real OPNsense 26.7 in a virtual machine on 2026-12-24 with one invented
+/// device behind it.
+#[test]
+fn opnsense_is_the_router_on_the_map_and_counts_the_internet_line() {
+    use bottleship::integrations::devices::{Kind, OwnRouter, merge};
+    use bottleship::integrations::{devices_from, joined};
+    let integration = built_in("opnsense").unwrap();
+    let shape = |read: usize| integration.reads[read].devices.as_ref().unwrap();
+    let arp = recorded("opnsense-26-arp.json");
+    let traffic = recorded("opnsense-26-traffic.json");
+    let mut own = OwnRouter::default();
+    // The ARP table lists the firewall's own two ports among the devices.
+    let mut found = devices_from(&integration.reads[2], &arp).unwrap();
+    assert_eq!(found.len(), 5);
+    // The WAN's counters, written as text under names with spaces.
+    let line = devices_from(&integration.reads[5], &traffic).unwrap();
+    assert_eq!(line.len(), 1, "only the interface listed as wan");
+    assert_eq!(line[0].now.down_total, Some(8_214_944));
+    assert_eq!(line[0].now.up_total, Some(67_395));
+    found.extend(own.take(shape(5), line));
+    // The ARP entries that never run out, each with the interface it is on
+    // beside it: the firewall's own ports. The only one on `lan` is the
+    // router.
+    let ports = &integration.reads[6];
+    let mut own_rows = arp.clone();
+    joined(&mut own_rows, ports, ports.join.as_ref().unwrap(), &traffic);
+    let ports = own.take(shape(6), devices_from(ports, &own_rows).unwrap());
+    assert_eq!(ports.len(), 1);
+    assert_eq!(ports[0].mac, "52:54:00:cc:00:01");
+    assert_eq!(ports[0].kind, Some(Kind::Router));
+    for device in ports {
+        merge(&mut found, device);
+    }
+    let about = serde_json::json!({"name": "attic-firewall.internal",
+        "versions": ["OPNsense 26.7-amd64", "FreeBSD 15.1-RELEASE-p1"]});
+    let about = devices_from(&integration.reads[7], &about).unwrap();
+    for device in own.take(shape(7), about) {
+        merge(&mut found, device);
+    }
+    own.settle(&mut found);
+    // The firewall once; the device behind it, and what is on the WAN side
+    // (its own port there too: nothing is taken off the list on a guess).
+    let macs: Vec<&str> = found.iter().map(|device| device.mac.as_str()).collect();
+    assert_eq!(
+        macs,
+        vec![
+            "52:54:00:cc:00:01",
+            "52:54:00:dd:01:02",
+            "52:54:00:cc:00:02",
+            "52:55:0a:00:02:02",
+            "52:55:0a:00:02:64"
+        ]
+    );
+    let router = &found[0];
+    assert_eq!(router.name.as_deref(), Some("attic-firewall.internal"));
+    assert_eq!(router.now.firmware.as_deref(), Some("OPNsense 26.7-amd64"));
+    assert_eq!(router.now.down_total, Some(8_214_944));
+    // Nothing is said to hang off the firewall: OPNsense doesn't know.
+    assert!(found.iter().all(|device| device.uplink.is_none()));
+    // The open map asks for the counters and the ports only.
+    let lean = bottleship::network::live::for_rates(&integration);
+    assert_eq!(lean.reads.len(), 2);
+    // The same firewall after two devices were given fixed entries on the
+    // home network (recorded the same day): they look exactly like the
+    // firewall's own port, so none is called the router, and all stay.
+    let fixed = recorded("opnsense-26-arp-fixed.json");
+    let mut own = OwnRouter::default();
+    let mut found = devices_from(&integration.reads[2], &fixed).unwrap();
+    assert_eq!(found.len(), 7);
+    let ports = &integration.reads[6];
+    let mut own_rows = fixed.clone();
+    joined(&mut own_rows, ports, ports.join.as_ref().unwrap(), &traffic);
+    let ports = own.take(shape(6), devices_from(ports, &own_rows).unwrap());
+    assert!(ports.is_empty(), "three entries that never run out on lan");
+    own.settle(&mut found);
+    assert_eq!(found.len(), 7);
+    assert!(found.iter().all(|device| device.kind.is_none()));
+}
+
+/// The leases of a real OPNsense 26.7 (a VM; its LAN clients were DHCP
+/// requests sent by a script, with made-up addresses), from Kea and from
+/// Dnsmasq, and its ARP table.
+#[test]
+fn opnsense_dhcp_leases_become_devices_with_their_names_and_makers() {
+    use bottleship::integrations::devices_from;
+    let opn = built_in("opnsense").unwrap();
+    assert_eq!(opn.reads[3].path, "/api/kea/leases4/search");
+    assert_eq!(opn.reads[4].path, "/api/dnsmasq/leases/search");
+    let kea = devices_from(&opn.reads[3], &recorded("opnsense-kea-leases.json")).unwrap();
+    assert_eq!(kea.len(), 2);
+    assert_eq!(kea[0].mac, "00:11:32:aa:bb:cc");
+    assert_eq!(kea[0].name.as_deref(), Some("nas"));
+    assert_eq!(kea[0].ips[0].to_string(), "192.168.1.100");
+    assert_eq!(kea[0].maker.as_deref(), Some("Synology Incorporated"));
+    // A client that sent no name: Kea answers "", Dnsmasq "*"; neither is one.
+    assert_eq!(kea[1].name, None);
+    let dnsmasq = devices_from(&opn.reads[4], &recorded("opnsense-dnsmasq-leases.json")).unwrap();
+    let names: Vec<Option<&str>> = dnsmasq.iter().map(|d| d.name.as_deref()).collect();
+    assert_eq!(dnsmasq.len(), 3);
+    assert!(names.contains(&Some("printer")) && names.contains(&Some("living-room-tv")));
+    assert!(names.contains(&None) && !names.contains(&Some("*")));
+    let arp = devices_from(&opn.reads[2], &recorded("opnsense-arp-26-7.json")).unwrap();
+    assert_eq!(arp.len(), 3);
+    // A lease alone doesn't say the device is there; the ARP table does.
+    assert!(kea.iter().chain(&dnsmasq).all(|d| d.seen_ago.is_none()));
+    assert!(arp.iter().all(|d| d.seen_ago == Some(0)));
 }
 
 /// A pretend OPNsense: its two status calls always answer; the ARP table only
@@ -4658,6 +5499,151 @@ async fn an_opnsense_key_without_the_arp_right_still_shows_its_numbers_and_with_
     }
 }
 
+/// The router itself and the bytes on its line to the internet, from a
+/// real RouterOS 7.25.3 (CHR) in a virtual machine on 2026-12-24, as a
+/// user with `read,api,rest-api`, with one invented device behind it.
+#[test]
+fn mikrotik_is_the_router_on_the_map_and_counts_the_internet_line() {
+    use bottleship::integrations::devices::{Kind, OwnRouter, merge};
+    use bottleship::integrations::{devices_from, joined};
+    let integration = built_in("mikrotik").unwrap();
+    let shape = |read: usize| integration.reads[read].devices.as_ref().unwrap();
+    let interfaces = recorded("mikrotik-7-interface.json");
+    let members = recorded("mikrotik-7-interface-list-member.json");
+    let mut own = OwnRouter::default();
+    // The device with a lease, which the ARP table lists too.
+    let leases = recorded("mikrotik-7-ip-dhcp-server-lease.json");
+    let mut found = own.take(
+        shape(1),
+        devices_from(&integration.reads[1], &leases).unwrap(),
+    );
+    assert_eq!(found.len(), 1);
+    for device in devices_from(&integration.reads[2], &recorded("mikrotik-7-ip-arp.json")).unwrap()
+    {
+        merge(&mut found, device);
+    }
+    // The interface in the list LAN is the router, with its hardware
+    // address from the list of interfaces beside it.
+    let lan = &integration.reads[3];
+    let mut rows = members.clone();
+    joined(&mut rows, lan, lan.join.as_ref().unwrap(), &interfaces);
+    let router = own.take(shape(3), devices_from(lan, &rows).unwrap());
+    assert_eq!(router.len(), 1);
+    assert_eq!(router[0].mac, "52:54:00:ee:00:02");
+    assert_eq!(router[0].kind, Some(Kind::Router));
+    found.extend(router);
+    // The interface in the list WAN is the line to the internet; RouterOS
+    // writes its counters and its yes and no as text.
+    let wan = &integration.reads[4];
+    let mut rows = members.clone();
+    joined(&mut rows, wan, wan.join.as_ref().unwrap(), &interfaces);
+    let line = devices_from(wan, &rows).unwrap();
+    assert_eq!(line.len(), 1);
+    assert_eq!(line[0].now.internet, Some(true));
+    assert_eq!(line[0].now.down_total, Some(66_108));
+    assert_eq!(line[0].now.up_total, Some(22_127));
+    found.extend(own.take(shape(4), line));
+    let name = serde_json::json!({"name": "attic-mikrotik"});
+    for device in own.take(
+        shape(5),
+        devices_from(&integration.reads[5], &name).unwrap(),
+    ) {
+        merge(&mut found, device);
+    }
+    own.settle(&mut found);
+    let router = found
+        .iter()
+        .find(|device| device.kind == Some(Kind::Router))
+        .unwrap();
+    assert_eq!(router.name.as_deref(), Some("attic-mikrotik"));
+    assert_eq!(router.now.down_total, Some(66_108));
+    assert_eq!(router.now.counts_line, Some(true));
+    assert!(found.iter().all(|device| !device.mac.is_empty()));
+    // The device with a lease hangs off the router; the neighbours on the
+    // internet side hang off nothing.
+    let by = |mac: &str| found.iter().find(|device| device.mac == mac).unwrap();
+    assert_eq!(
+        by("52:54:00:ff:01:02").uplink.as_deref(),
+        Some("52:54:00:ee:00:02")
+    );
+    assert_eq!(by("52:55:0a:00:02:02").uplink, None);
+    // Two interfaces in the list LAN: which is the router isn't known,
+    // so none is.
+    let mut two = members.clone();
+    two.as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"interface": "ether1", "list": "LAN"}));
+    joined(&mut two, lan, lan.join.as_ref().unwrap(), &interfaces);
+    let none = OwnRouter::default().take(shape(3), devices_from(lan, &two).unwrap());
+    assert!(none.is_empty());
+    // The open map asks for the two lists only.
+    let lean = bottleship::network::live::for_rates(&integration);
+    assert_eq!(lean.reads.len(), 2);
+}
+
+/// pfSense as the router, with the bytes on its line to the internet. The
+/// answer has the field names of the REST API package's own source
+/// (InterfaceStats, SystemHostname) and made-up values: not a real firewall.
+#[test]
+fn pfsense_is_the_router_on_the_map_and_counts_the_internet_line() {
+    use bottleship::integrations::devices::{Kind, OwnRouter, merge};
+    use bottleship::integrations::devices_from;
+    let integration = built_in("pfsense").unwrap();
+    let shape = |read: usize| integration.reads[read].devices.as_ref().unwrap();
+    let interfaces = serde_json::json!({"code": 200, "status": "ok", "data": [
+        {"name": "wan", "descr": "WAN", "hwif": "igb0", "macaddr": "02:00:00:00:0a:01",
+         "status": "up", "inbytes": 8214944, "outbytes": 67395},
+        {"name": "lan", "descr": "LAN", "hwif": "igb1", "macaddr": "02:00:00:00:0a:02",
+         "status": "up", "inbytes": 90212, "outbytes": 8271734},
+        {"name": "opt1", "descr": "GUESTS", "hwif": "igb1.30", "macaddr": "02:00:00:00:0a:02",
+         "status": "up", "inbytes": 5, "outbytes": 7}]});
+    // The ARP table lists the firewall's own ports beside the television.
+    let arp = serde_json::json!({"data": [
+        {"mac_address": "02:00:00:00:0a:01", "ip_address": "203.0.113.20"},
+        {"mac_address": "02:00:00:00:0a:02", "ip_address": "192.168.1.1"},
+        {"mac_address": "02:00:00:00:0b:09", "ip_address": "192.168.1.40",
+         "hostname": "living-room-tv"}]});
+    let mut own = OwnRouter::default();
+    let mut found = devices_from(&integration.reads[2], &arp).unwrap();
+    assert_eq!(found.len(), 3);
+    let ports = own.take(
+        shape(4),
+        devices_from(&integration.reads[4], &interfaces).unwrap(),
+    );
+    assert_eq!(ports.len(), 1, "the port of the home network is the router");
+    assert_eq!(ports[0].kind, Some(Kind::Router));
+    for device in ports {
+        merge(&mut found, device);
+    }
+    let line = devices_from(&integration.reads[5], &interfaces).unwrap();
+    assert_eq!(line.len(), 1, "only the interface named wan");
+    found.extend(own.take(shape(5), line));
+    let name = serde_json::json!({"data": {"hostname": "attic-firewall", "domain": "home.arpa"}});
+    for device in own.take(
+        shape(6),
+        devices_from(&integration.reads[6], &name).unwrap(),
+    ) {
+        merge(&mut found, device);
+    }
+    own.settle(&mut found);
+    // The firewall once (its WAN port is no device; a VLAN on the home
+    // network's port has the same address and changes nothing), and the
+    // television.
+    let macs: Vec<&str> = found.iter().map(|device| device.mac.as_str()).collect();
+    assert_eq!(macs, vec!["02:00:00:00:0a:02", "02:00:00:00:0b:09"]);
+    let router = &found[0];
+    assert_eq!(router.kind, Some(Kind::Router));
+    assert_eq!(router.name.as_deref(), Some("attic-firewall"));
+    assert_eq!(router.now.down_total, Some(8_214_944));
+    assert_eq!(router.now.up_total, Some(67_395));
+    assert_eq!(router.now.counts_line, Some(true));
+    // A key that may not read the interfaces: the read is skipped and the
+    // map stays as it was.
+    assert!(devices_from(&integration.reads[4], &serde_json::json!({"code": 403})).is_err());
+    let lean = bottleship::network::live::for_rates(&integration);
+    assert_eq!(lean.reads.len(), 2);
+}
+
 #[test]
 fn mikrotik_leases_and_arp_become_checked_devices() {
     use bottleship::integrations::devices_from;
@@ -4666,8 +5652,14 @@ fn mikrotik_leases_and_arp_become_checked_devices() {
     // router.
     let integration = built_in("mikrotik").unwrap();
     assert!(bottleship::integrations::private_by_default("mikrotik"));
-    assert_eq!(integration.reads.len(), 3);
-    assert!(integration.reads[1].optional && integration.reads[2].optional);
+    // The lists, then four for the map: the router itself, its line to the
+    // internet, its name and what it is.
+    assert_eq!(integration.reads.len(), 7);
+    assert!(
+        integration.reads[1..]
+            .iter()
+            .all(|read| read.optional && read.lines.is_empty())
+    );
     assert_eq!(
         shown_read("mikrotik", 0, &recorded("mikrotik-resource.json")),
         [pair("7.16 (stable)", "RB5009UG+S+")]
@@ -4690,7 +5682,7 @@ fn mikrotik_leases_and_arp_become_checked_devices() {
     let macs: Vec<&str> = arp.iter().map(|d| d.mac.as_str()).collect();
     assert_eq!(macs, ["02:00:00:cc:00:01", "02:00:00:cc:00:05"]);
     // Something that isn't a list (an empty answer, a page) is an error.
-    for read in &integration.reads[1..] {
+    for read in &integration.reads[1..3] {
         assert!(devices_from(read, &serde_json::json!("nope")).is_err());
     }
 }
@@ -4787,4 +5779,374 @@ async fn a_mikrotik_read_user_shows_its_version_and_adds_devices_from_leases_and
     )
     .await;
     assert!(failed.is_err());
+}
+
+/// 0.0.6: FreshRSS, read through its Google Reader-compatible API. The three
+/// answers in tests/data are recorded from a real FreshRSS (edge, 2026-12-21)
+/// with two public feeds added to the three it started with; the feeds
+/// themselves answered, the articles are whatever they held that day.
+#[test]
+fn freshrss_shows_unread_feeds_and_the_newest_articles() {
+    let counts = recorded("freshrss-unread-count.json");
+    let feeds = recorded("freshrss-subscription-list.json");
+    let stream = recorded("freshrss-stream.json");
+    // The total is the "reading list" row, not a feed's or a folder's.
+    assert_eq!(
+        shown_read("freshrss", 0, &counts),
+        [pair("40", "Unread articles")]
+    );
+    // Three of the five feeds hold something unread.
+    assert_eq!(
+        shown_read("freshrss", 1, &counts),
+        [pair("3", "Feeds with something new")]
+    );
+    assert_eq!(shown_read("freshrss", 2, &feeds), [pair("5", "Feeds")]);
+    assert_eq!(
+        shown_read("freshrss", 3, &stream),
+        [
+            pair(
+                "docs: add Claes Norin to CREDITS.md (#9861)",
+                "FreshRSS commits"
+            ),
+            pair(
+                "i18n(sv): add Swedish translation (#9860)",
+                "FreshRSS commits"
+            ),
+            pair("PHPStan: remove dead code (#9858)", "FreshRSS commits"),
+        ]
+    );
+    // What people read is theirs: a new tile starts admins-only.
+    assert!(bottleship::integrations::private_by_default("freshrss"));
+}
+
+/// FreshRSS signs in with the user and API password (0.0.6): a form post to
+/// `ClientLogin`, a text answer, the `Auth=` line sent as `GoogleLogin auth=`
+/// on every read. The fake app answers as the real one does (recorded
+/// 2026-12-21: `SID=`, `LSID=null`, `Auth=` lines; 401 for a wrong password).
+fn freshrss_app() -> (
+    impl Fn(&Seen) -> (String, String) + Send + Sync + 'static,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let logins = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = logins.clone();
+    let app = move |request: &Seen| {
+        let (counts, feeds, stream) = (
+            recorded_text("freshrss-unread-count.json"),
+            recorded_text("freshrss-subscription-list.json"),
+            recorded_text("freshrss-stream.json"),
+        );
+        if request.1 == "/api/greader.php/accounts/ClientLogin" {
+            return if request.3 == "Email=admin&Passwd=Api%20pass%261" {
+                // A new token each time, as a changed API password would give.
+                let number = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                (
+                    "200 OK".to_string(),
+                    format!("SID=admin/tok{number}\nLSID=null\nAuth=admin/tok{number}\n"),
+                )
+            } else {
+                ("401 Unauthorized".to_string(), "Unauthorized!".to_string())
+            };
+        }
+        let number = count.load(std::sync::atomic::Ordering::SeqCst);
+        if header(request, "authorization")
+            != Some(format!("GoogleLogin auth=admin/tok{number}").as_str())
+        {
+            return ("401 Unauthorized".to_string(), "Unauthorized!".to_string());
+        }
+        let reply = match request.1.as_str() {
+            path if path.starts_with("/api/greader.php/reader/api/0/unread-count") => counts,
+            path if path.starts_with("/api/greader.php/reader/api/0/subscription/list") => feeds,
+            path if path.starts_with("/api/greader.php/reader/api/0/stream/contents") => stream,
+            _ => return ("404 Not Found".to_string(), String::new()),
+        };
+        ("200 OK".to_string(), reply)
+    };
+    (app, logins)
+}
+
+#[tokio::test]
+async fn freshrss_signs_in_with_its_api_password_and_sends_the_token_it_is_given() {
+    let (app, logins) = freshrss_app();
+    let (address, seen) = pretend_app(app).await;
+    let integration = built_in("freshrss").unwrap();
+    // A password with characters a form must encode.
+    let lines = bottleship::integrations::run(
+        &integration,
+        &target(&address),
+        Some("admin:Api pass&1"),
+        RECORDED_AT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&lines)[..3],
+        [
+            pair("40", "Unread articles"),
+            pair("3", "Feeds with something new"),
+            pair("5", "Feeds"),
+        ]
+    );
+    assert_eq!(texts(&lines).len(), 6);
+    let seen = seen.lock().unwrap().clone();
+    let login = &seen[0];
+    assert_eq!(
+        (login.0.as_str(), login.1.as_str()),
+        ("POST", "/api/greader.php/accounts/ClientLogin")
+    );
+    assert_eq!(
+        header(login, "content-type"),
+        Some("application/x-www-form-urlencoded")
+    );
+    assert_eq!(login.3, "Email=admin&Passwd=Api%20pass%261");
+    // Every read after it carries the token, and no cookie; nothing is
+    // asked at sign-out (FreshRSS has none).
+    assert_eq!(seen.len(), 5);
+    assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), 1);
+    for read in &seen[1..] {
+        assert_eq!(
+            header(read, "authorization"),
+            Some("GoogleLogin auth=admin/tok1")
+        );
+        assert_eq!(header(read, "cookie"), None);
+    }
+}
+
+#[tokio::test]
+async fn freshrss_with_a_wrong_password_is_refused_and_nothing_is_read() {
+    use bottleship::widgets::Problem;
+    let integration = built_in("freshrss").unwrap();
+    let (app, _) = freshrss_app();
+    let (address, seen) = pretend_app(app).await;
+    let refused = bottleship::integrations::run(
+        &integration,
+        &target(&address),
+        Some("admin:the wrong one"),
+        RECORDED_AT,
+    )
+    .await;
+    assert_eq!(refused, Err(Problem::Refused));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "no read after a refused sign-in"
+    );
+    // A 200 that holds no `Auth=` line is refused too, and so is a token
+    // that would break the header.
+    for reply in ["SID=x\nLSID=null\n", "Auth=two words\n", "Auth=\n"] {
+        let (address, _) = pretend_app(move |_| ("200 OK".into(), reply.into())).await;
+        let refused = bottleship::integrations::run(
+            &integration,
+            &target(&address),
+            Some("admin:x"),
+            RECORDED_AT,
+        )
+        .await;
+        assert_eq!(refused, Err(Problem::Refused), "{reply:?}");
+    }
+    // No colon: not a user and an API password.
+    let (address, _) = pretend_app(|_| ("200 OK".into(), String::new())).await;
+    let no_key =
+        bottleship::integrations::run(&integration, &target(&address), Some("nocolon"), 0).await;
+    assert_eq!(no_key, Err(Problem::NoKey));
+}
+
+#[tokio::test]
+async fn freshrss_signs_in_again_on_the_next_look_and_a_token_it_stops_accepting_is_refused() {
+    use bottleship::widgets::Problem;
+    let integration = built_in("freshrss").unwrap();
+    // A token FreshRSS no longer accepts (the API password was changed
+    // between sign-in and read): the read is refused, not retried in a loop.
+    let (address, seen) = pretend_app(|request| {
+        if request.1 == "/api/greader.php/accounts/ClientLogin" {
+            ("200 OK".into(), "Auth=admin/old\n".into())
+        } else {
+            ("401 Unauthorized".into(), "Unauthorized!".into())
+        }
+    })
+    .await;
+    let refused = bottleship::integrations::run(
+        &integration,
+        &target(&address),
+        Some("admin:Api pass&1"),
+        RECORDED_AT,
+    )
+    .await;
+    assert_eq!(refused, Err(Problem::Refused));
+    let signed_in = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.1 == "/api/greader.php/accounts/ClientLogin")
+        .count();
+    assert_eq!(signed_in, 1, "one sign-in, never a loop");
+    // The next look signs in again and gets a fresh token.
+    let (app, logins) = freshrss_app();
+    let (address, _) = pretend_app(app).await;
+    for round in 1..=2 {
+        let lines = bottleship::integrations::run(
+            &integration,
+            &target(&address),
+            Some("admin:Api pass&1"),
+            RECORDED_AT,
+        )
+        .await
+        .unwrap();
+        assert_eq!(texts(&lines)[0], pair("40", "Unread articles"));
+        assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), round);
+    }
+}
+
+// Omada (#590). The answers are made up after the controller's own API
+// description (5.15); no real switch or access point was read.
+async fn pretend_omada() -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_omada_saying(None).await
+}
+
+/// With `clients`, that is all the client list answers.
+async fn pretend_omada_saying(
+    clients: Option<&'static str>,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Seen>>>) {
+    pretend_app(move |request| {
+        let ok = |body: &str| ("200 OK".to_string(), body.to_string());
+        let signed_in = header(request, "authorization") == Some("AccessToken=AT-made-up-token");
+        match request.1.as_str() {
+            "/api/info" => ok(r#"{"errorCode":0,"result":{"omadacId":"0mada1d"}}"#),
+            "/openapi/authorize/token?grant_type=client_credentials" => {
+                if request.3.contains("\"client_secret\":\"s3cretFromOmada\"") {
+                    ok(r#"{"errorCode":0,"result":{"accessToken":"AT-made-up-token"}}"#)
+                } else {
+                    ok(r#"{"errorCode":-44106,"msg":"The Client Id Or Client Secret is Invalid."}"#)
+                }
+            }
+            "/openapi/v1/0mada1d/sites?page=1&pageSize=1" if signed_in => ok(
+                r#"{"errorCode":0,"result":{"data":[{"siteId":"s1te","name":"Default"}]}}"#,
+            ),
+            "/openapi/v1/0mada1d/sites/s1te/devices?page=1&pageSize=1000" if signed_in => ok(
+                r#"{"errorCode":0,"result":{"data":[
+                {"mac":"24-5A-4C-00-00-01","name":"Gateway","type":"gateway","ip":"192.168.1.1","status":1},
+                {"mac":"24-5A-4C-00-00-02","name":"Hall AP","type":"ap","ip":"192.168.1.5","status":1,"uplinkDeviceMac":"24-5A-4C-00-00-01"},
+                {"mac":"24-5A-4C-00-00-03","name":"Unplugged","type":"switch","status":0}]}}"#,
+            ),
+            "/openapi/v1/0mada1d/sites/s1te/clients?page=1&pageSize=1000"
+                if signed_in && clients.is_some() =>
+            {
+                ok(clients.unwrap_or_default())
+            }
+            "/openapi/v1/0mada1d/sites/s1te/clients?page=1&pageSize=1000" if signed_in => ok(
+                r#"{"errorCode":0,"result":{"data":[
+                {"mac":"3C-22-FB-12-34-56","name":"3C-22-FB-12-34-56","ip":"192.168.1.23","wireless":true,"apMac":"24-5A-4C-00-00-02","rssi":-61},
+                {"mac":"3C-22-FB-12-34-57","name":"desk","ip":"192.168.1.24","wireless":false,"gatewayMac":"24-5A-4C-00-00-01"}]}}"#,
+            ),
+            _ => ("404 Not Found".into(), String::new()),
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_omada_controller_gives_its_gear_and_clients() {
+    use bottleship::integrations::devices::Kind;
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    let integration = built_in("omada").unwrap();
+    let (address, seen) = pretend_omada().await;
+    let found = run_all(
+        &integration,
+        &target(&address),
+        Some("cl1ent:s3cretFromOmada"),
+        RECORDED_AT,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(&found.lines),
+        vec![
+            ("2".to_string(), "Omada devices".to_string()),
+            ("2".to_string(), "Clients connected".to_string()),
+        ]
+    );
+    let by = |mac: &str| found.devices.iter().find(|d| d.mac == mac).unwrap();
+    assert_eq!(found.devices.len(), 4);
+    assert_eq!(by("24:5a:4c:00:00:01").kind, Some(Kind::Router));
+    let phone = by("3c:22:fb:12:34:56");
+    assert_eq!((phone.name.as_deref(), phone.signal), (None, Some(-61)));
+    assert_eq!(phone.uplink.as_deref(), Some("24:5a:4c:00:00:02"));
+    let desk = by("3c:22:fb:12:34:57");
+    assert_eq!(desk.kind, Some(Kind::Wired));
+    assert_eq!(desk.uplink.as_deref(), Some("24:5a:4c:00:00:01"));
+    // The one POST is the sign-in; everything else only reads.
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().filter(|s| s.0 != "GET").count(), 1);
+    let (address, _) = pretend_omada().await;
+    let wrong = run_all(
+        &integration,
+        &target(&address),
+        Some("cl1ent:wr0ng"),
+        RECORDED_AT,
+        None,
+    )
+    .await;
+    assert_eq!(wrong.unwrap_err(), Problem::Refused);
+}
+
+#[tokio::test]
+async fn an_omada_error_inside_a_200_is_not_an_empty_network() {
+    use bottleship::integrations::run_all;
+    use bottleship::widgets::Problem;
+    let integration = built_in("omada").unwrap();
+    for (answer, problem) in [
+        (
+            r#"{"errorCode":-1005,"msg":"Operation forbidden."}"#,
+            Problem::Refused,
+        ),
+        (
+            r#"{"errorCode":-44112,"result":{"data":[]}}"#,
+            Problem::Refused,
+        ),
+        (
+            r#"{"errorCode":-1001,"result":{"data":[]}}"#,
+            Problem::Unreadable,
+        ),
+    ] {
+        let (address, _) = pretend_omada_saying(Some(answer)).await;
+        let found = run_all(
+            &integration,
+            &target(&address),
+            Some("cl1ent:s3cretFromOmada"),
+            RECORDED_AT,
+            None,
+        )
+        .await;
+        assert_eq!(found.unwrap_err(), problem, "{answer}");
+    }
+}
+
+/// 0.0.6: the shapes a real Prometheus 3 and Grafana 13 answered on
+/// 2026-12-22, with invented targets.
+#[test]
+fn prometheus_and_grafana_say_what_is_up_and_firing() {
+    let up = serde_json::json!({"status": "success", "data": {"resultType": "vector", "result": [
+        {"metric": {"instance": "nas:9100"}, "value": [1_797_946_795.716, "1"]},
+        {"metric": {"instance": "desk:9100"}, "value": [1_797_946_795.716, "1"]},
+        {"metric": {"instance": "old:9100"}, "value": [1_797_946_795.716, "0"]},
+    ]}});
+    assert_eq!(shown_read("prometheus", 0, &up), [pair("2", "Targets up")]);
+    assert_eq!(
+        shown_read("prometheus", 1, &up),
+        [pair("1", "Targets down")]
+    );
+    let alerts = serde_json::json!({"status": "success", "data": {"alerts": [
+        {"state": "firing"}, {"state": "pending"},
+    ]}});
+    assert_eq!(
+        shown_read("prometheus", 2, &alerts),
+        [pair("1", "Alerts firing")]
+    );
+    let boards = serde_json::json!([{"uid": "homedash", "title": "Home lab"}]);
+    assert_eq!(shown_read("grafana", 0, &boards), [pair("1", "Dashboards")]);
+    assert_eq!(
+        shown_read("grafana", 1, &serde_json::json!([])),
+        [pair("0", "Alerts firing")]
+    );
 }

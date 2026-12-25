@@ -27,12 +27,12 @@ use crate::web::pages::admin::table_box;
 use crate::web::pages::admin_homepage::{INTO_MENU, Matched, match_icons, tile_form};
 use crate::web::pages::common::{
     ADMIN_CADDYFILE_PREVIEW, ADMIN_IMPORT, ADMIN_IMPORT_CADDY, ADMIN_IMPORT_CADDY_CONFIRM,
-    ADMIN_IMPORT_CADDY_HERE, ADMIN_IMPORT_CADDY_TEXT, ADMIN_IMPORT_CADDY_TICK, ADMIN_SIDEBAR,
-    answer, is_owner, redirect, server_error,
+    ADMIN_IMPORT_CADDY_HERE, ADMIN_IMPORT_CADDY_TEXT, ADMIN_IMPORT_CADDY_TICK,
+    ADMIN_IMPORT_TRAEFIK, ADMIN_SIDEBAR, TRAEFIK_SIDE, answer, is_owner, redirect, server_error,
 };
 use crate::web::pages::dashboards::dashboard_url;
 use crate::web::pages::waiting::Waiting;
-use crate::web::ui::{Ui, hidden_field, page_titled, section_titled};
+use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Context, Posted, PostedList, Uploaded, now};
 
 pub const UPLOAD: usize = bring::MAX_BYTES + 16 * 1024;
@@ -70,11 +70,21 @@ fn who_access(word: &str) -> Access {
     }
 }
 
-/// A read Caddyfile, waiting for Add.
+/// Where a list comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum From {
+    /// The Caddyfile on this server, which Bottleship may be able to change.
+    Here,
+    /// Another Caddyfile.
+    File,
+    /// A running Traefik.
+    Traefik,
+}
+
+/// What was read, waiting for Add.
 struct Listing {
     file: File,
-    /// It is the one on this server, which Bottleship may be able to change.
-    here: bool,
+    from: From,
     icons: Vec<Option<Matched>>,
     icons_off: bool,
     /// Apps an admin already said who may open, by address.
@@ -91,7 +101,19 @@ fn back() -> Markup {
 }
 
 /// The part on the Import page.
-pub(super) fn part(ui: &Ui, problem: Option<&str>, on_hosts: Markup) -> Markup {
+pub(super) fn piece(ui: &Ui, on_hosts: Markup) -> Markup {
+    super::admin_imports::piece(
+        ui,
+        "caddy",
+        "import-caddy",
+        words::CADDY,
+        html! { (words::CADDY_HOW) },
+        body(None, on_hosts),
+    )
+}
+
+/// The same by itself, saying why a file can't be used.
+fn part(ui: &Ui, problem: Option<&str>, on_hosts: Markup) -> Markup {
     part_titled(ui, words::CADDY, problem, on_hosts)
 }
 
@@ -114,14 +136,20 @@ pub(super) fn here_button() -> Markup {
 /// `on_hosts`: Caddy found on paired hosts, read from there instead
 /// ([`super::admin_import_host::caddy_rows`]).
 fn part_titled(ui: &Ui, title: &str, problem: Option<&str>, on_hosts: Markup) -> Markup {
-    let said = problem.map(|_| "import-caddy-problem");
-    section_titled(
+    crate::web::ui::section_explained(
+        ui,
         "import-caddy",
         title,
+        html! { (words::CADDY_HOW) },
         None,
-        html! {
+        body(problem, on_hosts),
+    )
+}
+
+fn body(problem: Option<&str>, on_hosts: Markup) -> Markup {
+    let said = problem.map(|_| "import-caddy-problem");
+    html! {
             p { (words::CADDY_LEAD) }
-            (crate::web::ui::how(ui, html! { (words::CADDY_HOW) }))
             @if let Some(problem) = problem {
                 p.notice.notice-important #import-caddy-problem role="alert" { (problem) }
             }
@@ -147,8 +175,7 @@ fn part_titled(ui: &Ui, title: &str, problem: Option<&str>, on_hosts: Markup) ->
                     button.button.button-secondary type="submit" { (words::CADDY_TEXT_BUTTON) }
                 }
             }
-        },
-    )
+    }
 }
 
 fn refused(problem: &str) -> Response {
@@ -166,7 +193,7 @@ pub async fn upload(who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
         return refused(words::NO_FILE);
     };
     match String::from_utf8(file.bytes) {
-        Ok(text) => read(&who, &uploaded.context, text, false).await,
+        Ok(text) => read(&who, &uploaded.context, text, From::File).await,
         Err(_) => refused(words::CADDY_NOT_TEXT),
     }
 }
@@ -174,13 +201,13 @@ pub async fn upload(who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
 /// `POST /admin/import/caddyfile/text`: pasted text.
 pub async fn text(who: TwoStepAdminSession, posted: Posted) -> Response {
     let text = answer(&posted.answers, "text").to_string();
-    read(&who, &posted.context, text, false).await
+    read(&who, &posted.context, text, From::File).await
 }
 
 /// `POST /admin/import/caddyfile/here`: the one on this server.
 pub async fn here(who: TwoStepAdminSession, posted: Posted) -> Response {
     match posted.context.state.caddy.text_to_bring().await {
-        Ok(text) => read(&who, &posted.context, text, true).await,
+        Ok(text) => read(&who, &posted.context, text, From::Here).await,
         Err(problem) => {
             crate::web::log_problem(&problem);
             refused(words::CADDY_NONE_HERE)
@@ -261,11 +288,87 @@ fn as_found(site: &Site, access: TileAccess) -> Found {
     }
 }
 
+/// What "Import from" shows for a running Traefik.
+pub(super) fn traefik_piece(ui: &Ui) -> Markup {
+    super::admin_imports::piece(
+        ui,
+        "traefik",
+        "import-traefik",
+        words::TRAEFIK,
+        html! { (words::TRAEFIK_HOW) },
+        traefik_body(None, "", ""),
+    )
+}
+
+/// The same by itself, saying why Traefik couldn't be asked.
+fn traefik_part(ui: &Ui, problem: &str, address: &str, name: &str) -> Markup {
+    crate::web::ui::section_explained(
+        ui,
+        "import-traefik",
+        words::TRAEFIK,
+        html! { (words::TRAEFIK_HOW) },
+        None,
+        traefik_body(Some(problem), address, name),
+    )
+}
+
+fn traefik_body(problem: Option<&str>, address: &str, name: &str) -> Markup {
+    let said = problem.map(|_| "import-traefik-problem");
+    html! {
+            p { (words::TRAEFIK_LEAD) }
+            @if let Some(problem) = problem {
+                p.notice.notice-important #import-traefik-problem role="alert" { (problem) }
+            }
+            form method="post" action=(ADMIN_IMPORT_TRAEFIK) novalidate {
+                div.field {
+                    label.label for="traefik-address" { (words::TRAEFIK_ADDRESS) }
+                    p.hint #traefik-address-hint { (words::TRAEFIK_ADDRESS_HINT) }
+                    input.text-input #traefik-address type="url" name="address" value=(address) maxlength="300"
+                        autocomplete="off" spellcheck="false" aria-describedby=(said.unwrap_or("traefik-address-hint"));
+                }
+                details open[!name.is_empty()] {
+                    summary { (words::TRAEFIK_LOGIN) }
+                    div.field {
+                        label.label for="traefik-name" { (words::TRAEFIK_NAME) }
+                        input.text-input #traefik-name type="text" name="name" value=(name) maxlength="200"
+                            autocomplete="off" autocapitalize="off" spellcheck="false";
+                    }
+                    div.field {
+                        label.label for="traefik-password" { (words::TRAEFIK_PASS) }
+                        p.hint #traefik-password-hint { (words::TRAEFIK_PASS_HINT) }
+                        input.text-input #traefik-password type="password" name="password" maxlength="500"
+                            autocomplete="off" aria-describedby="traefik-password-hint";
+                    }
+                }
+                button.button type="submit" { (words::TRAEFIK_READ) }
+            }
+    }
+}
+
+/// `POST /admin/import/traefik`: asks a Traefik what it serves.
+pub async fn traefik(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let (address, name) = (answer(&answers, "address").trim(), answer(&answers, "name"));
+    let own = context.state.caddy.paths().upstream.clone();
+    match crate::imports::traefik::ask(address, name, answer(&answers, "password"), &own).await {
+        Ok(file) => offer(&who, &context, file, From::Traefik).await,
+        Err(problem) => {
+            let ui = Ui::current();
+            let main = html! {
+                (back())
+                h1 { (words::TRAEFIK) }
+                (traefik_part(&ui, &problem, address, name))
+            };
+            page_titled(&ui, words::TRAEFIK, true, main)
+        }
+    }
+}
+
 pub(super) async fn read(
     who: &TwoStepAdminSession,
     context: &Context,
     text: String,
-    here: bool,
+    from: From,
 ) -> Response {
     let own = context.state.caddy.paths().upstream.clone();
     // Parsing is CPU work: off the request threads.
@@ -280,6 +383,11 @@ pub(super) async fn read(
             });
         }
     };
+    offer(who, context, file, from).await
+}
+
+/// Shows what was read, with a tick for each site.
+async fn offer(who: &TwoStepAdminSession, context: &Context, file: File, from: From) -> Response {
     let apps = context.state.apps().in_site(Ui::chosen_site());
     let had = match apps.said_access().await {
         Err(error) => return server_error(error),
@@ -298,7 +406,7 @@ pub(super) async fn read(
     };
     let listing = Arc::new(Listing {
         file,
-        here,
+        from,
         icons,
         icons_off,
         had,
@@ -376,21 +484,38 @@ async fn list_page(
         Ok(dashboards) => dashboards,
         Err(error) => return server_error(error),
     };
+    let (title, intro, nothing) = match listing.from {
+        From::Traefik if listing.file.left.is_empty() => (
+            words::TRAEFIK_TITLE,
+            words::TRAEFIK_INTRO,
+            words::TRAEFIK_NONE,
+        ),
+        From::Traefik => (
+            words::TRAEFIK_TITLE,
+            words::TRAEFIK_INTRO,
+            words::TRAEFIK_NOTHING_USABLE,
+        ),
+        _ => (
+            words::CADDY_TITLE,
+            words::CADDY_INTRO,
+            words::CADDY_NOTHING_USABLE,
+        ),
+    };
     let main = html! {
         (back())
-        h1 #caddy-sites { (words::CADDY_TITLE) }
-        p.lead { (words::CADDY_INTRO) }
+        h1 #caddy-sites { (title) }
+        p.lead { (intro) }
         @if let Some(problem) = problem {
             p.notice.notice-important role="alert" { (problem) }
         }
         @if listing.file.sites.is_empty() {
-            p.notice.notice-important { (words::CADDY_NOTHING_USABLE) }
+            p.notice.notice-important { (nothing) }
             (left_part(listing))
         } @else {
             (list_form(ticket, listing, chosen, &dashboards))
         }
     };
-    page_titled(&Ui::current(), words::CADDY_TITLE, problem.is_some(), main)
+    page_titled(&Ui::current(), title, problem.is_some(), main)
 }
 
 fn list_form(
@@ -416,8 +541,12 @@ fn list_form(
             // The first submit button of the form: what Enter presses.
             p.row-tools {
                 button.button type="submit" { (words::CADDY_ADD) }
-                button.button.button-secondary type="submit" formaction=(ADMIN_IMPORT_CADDY_TICK) name="tick" value="all" { (words::CADDY_TICK_ALL) }
-                button.button.button-secondary type="submit" formaction=(ADMIN_IMPORT_CADDY_TICK) name="tick" value="none" { (words::CADDY_UNTICK_ALL) }
+                // With scripts, "Select all" above the list does this.
+                noscript {
+                    button.button.button-secondary type="submit" formaction=(ADMIN_IMPORT_CADDY_TICK) name="tick" value="all" { (words::CADDY_TICK_ALL) }
+                    (words::SPACE)
+                    button.button.button-secondary type="submit" formaction=(ADMIN_IMPORT_CADDY_TICK) name="tick" value="none" { (words::CADDY_UNTICK_ALL) }
+                }
             }
             (table_box("caddy-sites", html! {
                 table.import-preview {
@@ -447,7 +576,11 @@ fn left_part(listing: &Listing) -> Markup {
     crate::web::ui::not_read(
         "caddy-left",
         words::CADDY_LEFT,
-        Some(words::CADDY_LEFT_INTRO),
+        Some(if listing.from == From::Traefik {
+            words::TRAEFIK_LEFT_INTRO
+        } else {
+            words::CADDY_LEFT_INTRO
+        }),
         html! {
             @for left in &listing.file.left {
                 li { (words::caddy_line(left.line)) code { (left.what) } (words::COMMA) (words::caddy_why(left.why)) }
@@ -466,7 +599,9 @@ fn list_row(listing: &Listing, chosen: &Chosen<'_>, index: usize, site: &Site) -
         tr {
             td {
                 @let main = matches!(listing.looks.get(index), Some(Looks::Main(_)));
-                input type="checkbox" id=(tick) name="add" value=(index) checked[chosen.ticked.contains(&index)] disabled[main];
+                // Most likely a main address: ticked only by itself.
+                @let alone = matches!(listing.looks.get(index), Some(Looks::LooksMain));
+                input type="checkbox" id=(tick) name="add" value=(index) checked[chosen.ticked.contains(&index)] disabled[main] data-alone[alone];
                 label.visually-hidden for=(tick) { (words::caddy_add_one(&name)) }
             }
             th scope="row" {
@@ -484,9 +619,13 @@ fn list_row(listing: &Listing, chosen: &Chosen<'_>, index: usize, site: &Site) -
                 }
             }
             td {
-                @if let Some(to) = &site.to { code { (to) } } @else { (words::CADDY_FILES) }
+                @if let Some(to) = &site.to { code { (to) } } @else if listing.from == From::Traefik { (words::TRAEFIK_ITSELF) }
+                @else { (words::CADDY_FILES) }
             }
-            td { (words::caddy_sign_in(site.sign_in)) }
+            td {
+                @if listing.from == From::Traefik { (words::traefik_sign_in(site.sign_in)) }
+                @else { (words::caddy_sign_in(site.sign_in)) }
+            }
             td {
                 label.visually-hidden for=(who) { (words::caddy_who_one(&name)) }
                 select.text-input id=(who) name=(who) {
@@ -682,7 +821,7 @@ async fn done_page(
     };
     let online = matches!(context.state.auth.exposure().await, Ok(Exposure::Online));
     // The editor is the owner's, and only where Bottleship is started with it.
-    let may_change = listing.here
+    let may_change = listing.from == From::Here
         && context.state.caddy.paths().edit
         && is_owner(context, who.account_id()).await;
     let main = html! {
@@ -721,6 +860,15 @@ fn switch_part(listing: &Listing, added: &[(usize, &Site)], may_change: bool) ->
         .into_iter()
         .filter(|site| matches!(site.sign_in, SignIn::Organizr(_)))
         .collect();
+    if listing.from == From::Traefik {
+        return html! {
+            @if !by_hand.is_empty() {
+                h2 { (words::CADDY_BY_HAND) }
+                p { (words::TRAEFIK_SWITCH) (words::SPACE) a href=(TRAEFIK_SIDE) { (words::TRAEFIK_SWITCH_LINK) } }
+                ul { @for site in &by_hand { li { (site.name()) (words::COLON) code { (site.address) } } } }
+            }
+        };
+    }
     html! {
         @if !ready.is_empty() {
             h2 #caddy-switch { (words::CADDY_SWITCH) }
@@ -755,7 +903,7 @@ fn switch_part(listing: &Listing, added: &[(usize, &Site)], may_change: bool) ->
             h2 { (words::CADDY_BY_HAND) }
             p {
                 @if may_change { (words::CADDY_BY_HAND_INTRO) }
-                @else if listing.here { (words::CADDY_EDIT_OFF) }
+                @else if listing.from == From::Here { (words::CADDY_EDIT_OFF) }
                 @else { (words::CADDY_OTHER_FILE) }
             }
             pre.config-text tabindex="0" { code { (words::CADDY_GATE_LINE) } }

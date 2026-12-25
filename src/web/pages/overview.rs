@@ -2,8 +2,8 @@
 //! services answer, the apps, the home server, 30 days of uptime and what
 //! happened lately, laid out as the website's picture. 2026-11-26:
 //! Home is a landing page for users, not a place with management
-//! information: "That's what the dashboard is for. I generally don't think
-//! dashboards should be for users. Just admins." The facts come from
+//! information: the dashboard is for that, and dashboards are for
+//! admins, not for users. The facts come from
 //! [`crate::overview`]; only the drawing is here.
 //!
 //! The boxes show what Settings shows, so they ask for what Settings asks

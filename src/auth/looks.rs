@@ -10,6 +10,8 @@
 use std::net::IpAddr;
 
 use crate::hub_site::HubSiteId;
+use crate::theme::template::Side;
+use crate::theme::template::picture::{KIND, Shades};
 use rusqlite::{Connection, OptionalExtension};
 
 use super::activity::{self, Event, Record};
@@ -115,18 +117,37 @@ pub(super) fn read_row(
     let Some(mut look) = row else {
         return Ok(None);
     };
-    // A look saved with a theme that is not built in is Default, which has no
-    // colour set.
-    if let Some(theme) = crate::theme::builtin::retired(&look.theme) {
+    // A look saved with a retired theme after its migration ran, such as
+    // from an older backup's settings: Kraken and Bloodtide are Pirate's two
+    // sides; Paper, Plain and the eight themes once folded into Plain are
+    // Default (2026-12-20). None of them has a colour set now.
+    // Once one of them has been downloaded (0.0.6) it can be picked again, so
+    // it is read as saved. A choice from before the download was forgotten
+    // then (`keep_downloaded_theme`).
+    if let Some(theme) = crate::theme::builtin::retired(&look.theme)
+        && !db
+            .prepare("SELECT EXISTS (SELECT 1 FROM downloaded_themes WHERE key = ?1)")?
+            .query_row([&look.theme], |row| row.get::<_, bool>(0))?
+    {
         look.theme = theme.to_string();
         look.colour_set = None;
     }
     if !look.has_background {
-        look.has_background = db
-            .prepare("SELECT background IS NOT NULL FROM theme_packages WHERE key = ?1")?
-            .query_row([&look.theme], |row| row.get(0))
+        (look.has_background, look.package_shades) = db
+            .prepare(
+                "SELECT background IS NOT NULL OR background_dark IS NOT NULL,
+                        background_shades, background_dark_shades
+                 FROM theme_packages WHERE key = ?1",
+            )?
+            .query_row([&look.theme], |row| {
+                let shades = |at| -> rusqlite::Result<Option<Shades>> {
+                    let stored: Option<String> = row.get(at)?;
+                    Ok(stored.and_then(|text| Shades::read(&text)))
+                };
+                Ok((row.get(0)?, [shades(1)?, shades(2)?]))
+            })
             .optional()?
-            .unwrap_or(false);
+            .unwrap_or_default();
     }
     Ok(Some(look))
 }
@@ -196,6 +217,39 @@ impl Auth {
                         data: data?,
                     })
                 }))
+        })
+        .await
+    }
+
+    /// One side's picture of the live look's theme package. The dark side
+    /// without one of its own shows the other.
+    pub async fn package_picture(&self, side: Side) -> Result<Option<Picture>, AuthError> {
+        let site = self.site();
+        self.read(move |db, _| {
+            let found = db
+                .prepare(
+                    "SELECT p.background_type, p.background, p.background_dark
+                     FROM site_looks l JOIN theme_packages p ON p.key = l.theme
+                     WHERE l.hub_site_id = ?1 AND l.id = 1",
+                )?
+                .query_row([site], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<Vec<u8>>>(1)?,
+                        row.get::<_, Option<Vec<u8>>>(2)?,
+                    ))
+                })
+                .optional()?;
+            Ok(found.and_then(|(kind, light, dark)| {
+                if let (Side::Dark, Some(data)) = (side, dark) {
+                    let content_type = KIND.to_string();
+                    return Some(Picture { content_type, data });
+                }
+                Some(Picture {
+                    content_type: kind?,
+                    data: light?,
+                })
+            }))
         })
         .await
     }

@@ -16,6 +16,7 @@ use maud::{Markup, html};
 use crate::auth::{AdminSession, BackgroundChange, Look, LookChoice, PackageInfo};
 use crate::theme::board::{self, Board, ChipColour, Strength};
 use crate::theme::builtin;
+use crate::theme::downloaded::Downloaded;
 use crate::theme::globe::Globe;
 use crate::theme::look::{ICONS_ONE, MAX_BACKGROUND_BYTES, accent_reads_on, nearest_readable};
 use crate::theme::manifest::{Corners, FontChoice, Manifest, Motion, Palette, is_colour};
@@ -24,8 +25,9 @@ use crate::web::form::FormAnswers;
 use crate::web::pages::admin_look_globe::GlobeForm;
 use crate::web::pages::admin_page_html::ai_prompt;
 use crate::web::pages::common::{
-    ADMIN_LOOK, ADMIN_LOOK_APPLY, ADMIN_LOOK_CSS, ADMIN_LOOK_CSS_REMOVE, ADMIN_LOOK_UNDO, HOME,
-    answer, problem_for, redirect, server_error, with_cookie,
+    ADMIN_LOOK, ADMIN_LOOK_APPLY, ADMIN_LOOK_CSS, ADMIN_LOOK_CSS_REMOVE, ADMIN_LOOK_MORE,
+    ADMIN_LOOK_MORE_REMOVE, ADMIN_LOOK_PACKAGE_PREVIEW, ADMIN_LOOK_UNDO, HOME, answer, problem_for,
+    redirect, server_error, with_cookie,
 };
 use crate::web::text::Text;
 use crate::web::theme::{
@@ -236,15 +238,41 @@ impl Form {
 pub(super) struct ThemeOffer {
     pub manifest: Manifest,
     pub package: Option<PackageInfo>,
+    /// From the signed list (0.0.6).
+    pub downloaded: Option<Downloaded>,
 }
 
 impl ThemeOffer {
+    /// Its colour sets, none for a theme without them.
+    fn sets(&self) -> &[crate::theme::scene::ColourSet] {
+        match (&self.downloaded, &self.package) {
+            (Some(downloaded), _) => &downloaded.sets,
+            (None, Some(_)) => &[],
+            (None, None) => crate::theme::scene::sets(&self.manifest.key),
+        }
+    }
+
+    /// Its screenshot in colour set (or side) `name`, else a small drawing
+    /// in its colours.
+    fn picture(&self, name: &str, colours: &Palette) -> Markup {
+        if self.downloaded.is_some() {
+            let src = format!(
+                "{}/{}/preview/{name}.webp",
+                crate::theme::downloaded::FILES_PATH,
+                self.manifest.key
+            );
+            return html! {
+                img.theme-preview.theme-picture src=(src) alt=""
+                    width="500" height="300" loading="lazy" decoding="async";
+            };
+        }
+        picture_or_drawing(&self.manifest.key, name, colours)
+    }
+
     /// The colours an accent must read on: those of colour set `set` when
     /// this is a fun theme, or the theme's own (the first set).
     fn palette(&self, set: &str) -> &Palette {
-        if self.package.is_none()
-            && let Some(set) = crate::theme::scene::chosen(&self.manifest.key, None, Some(set))
-        {
+        if let Some(set) = crate::theme::scene::chosen_of(self.sets(), None, Some(set)) {
             return &set.colours;
         }
         &self.manifest.light
@@ -253,9 +281,7 @@ impl ThemeOffer {
     /// The other side of those colours, when they have one: the theme's
     /// dark side (Default, Paper, Harbour) or a Plain set's dark half.
     fn other_side(&self, set: &str) -> Option<&Palette> {
-        if self.package.is_none()
-            && let Some(set) = crate::theme::scene::chosen(&self.manifest.key, None, Some(set))
-        {
+        if let Some(set) = crate::theme::scene::chosen_of(self.sets(), None, Some(set)) {
             return set.dark.as_ref();
         }
         self.manifest.dark.as_ref()
@@ -292,9 +318,17 @@ pub(super) async fn offers(context: &Context) -> Result<Vec<ThemeOffer>, crate::
         .map(|manifest| ThemeOffer {
             manifest: manifest.clone(),
             package: None,
+            downloaded: None,
         })
         .collect();
     let auth = &context.site_auth();
+    for downloaded in auth.downloaded_themes().await? {
+        offers.push(ThemeOffer {
+            manifest: downloaded.manifest.clone(),
+            package: None,
+            downloaded: Some(downloaded),
+        });
+    }
     for package in auth.packages().await? {
         if let Some(manifest) = Manifest::parse(package.manifest.as_bytes())
             .ok()
@@ -303,12 +337,14 @@ pub(super) async fn offers(context: &Context) -> Result<Vec<ThemeOffer>, crate::
             offers.push(ThemeOffer {
                 manifest,
                 package: Some(package),
+                downloaded: None,
             });
         }
     }
     offers.extend(auth.templates().await?.into_iter().map(|made| ThemeOffer {
         manifest: made.manifest,
         package: None,
+        downloaded: None,
     }));
     Ok(offers)
 }
@@ -322,22 +358,19 @@ pub async fn old_address(_who: AdminSession) -> Response {
 /// The tabs at the top of Appearance: the theme, the branding, and the theme
 /// template. `current` is the address of the tab being shown.
 pub fn look_tabs(ui: &Ui, current: &str) -> Markup {
-    crate::web::ui::tabs(
-        ui,
-        Text::LookTabsLabel,
-        &[
-            (ADMIN_LOOK, Text::LookTabTheme),
-            (
-                crate::web::pages::common::ADMIN_BRANDING,
-                Text::BrandingTitle,
-            ),
-            (
-                crate::web::pages::common::ADMIN_LOOK_TEMPLATE,
-                Text::LookTabTemplate,
-            ),
-        ],
-        current,
-    )
+    let mut all = vec![(ADMIN_LOOK, Text::LookTabTheme)];
+    if ui.theme_downloads {
+        all.push((ADMIN_LOOK_MORE, Text::MoreThemesTab));
+    }
+    all.push((
+        crate::web::pages::common::ADMIN_BRANDING,
+        Text::BrandingTitle,
+    ));
+    all.push((
+        crate::web::pages::common::ADMIN_LOOK_TEMPLATE,
+        Text::LookTabTemplate,
+    ));
+    crate::web::ui::tabs(ui, Text::LookTabsLabel, &all, current)
 }
 
 /// `GET /admin/look`.
@@ -349,6 +382,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         Some("package_added") => Some((NoticeKind::Done, Text::PackageAddedNotice)),
         Some("package_replaced") => Some((NoticeKind::Done, Text::PackageReplacedNotice)),
         Some("package_removed") => Some((NoticeKind::Done, Text::PackageRemovedNotice)),
+        Some("theme_got") => Some((NoticeKind::Done, Text::MoreThemesGotNotice)),
+        Some("theme_updated") => Some((NoticeKind::Done, Text::MoreThemesUpdatedNotice)),
+        Some("theme_taken") => Some((NoticeKind::Important, Text::MoreThemesTakenNotice)),
         Some("css_saved") => Some((NoticeKind::Done, Text::CustomCssSavedNotice)),
         Some("css_removed") => Some((NoticeKind::Done, Text::CustomCssRemovedNotice)),
         _ => None,
@@ -407,6 +443,13 @@ pub(super) async fn render(
             p { a href=(THEME_ON_PATH) { (ui.t(Text::ThemeOnLink)) } }
         }
         (look_form(&ui, &form, to_edit.has_background, &offers, problems, suggestion.as_deref()))
+        // Outside the look's own form; the Remove buttons in it name these.
+        @for offer in offers.iter().filter(|offer| offer.downloaded.is_some()) {
+            @let key = &offer.manifest.key;
+            form id=(["remove-", key.as_str()].concat()) method="post" action=(ADMIN_LOOK_MORE_REMOVE) {
+                (crate::web::ui::hidden_field("theme", key))
+            }
+        }
 
         p { a href=(crate::web::pages::common::ADMIN_PLUGINS) { (ui.t(Text::LookPluginsNote)) } }
 
@@ -646,7 +689,9 @@ fn look_form(
         form method="post" action=(ADMIN_LOOK_APPLY) enctype="multipart/form-data" novalidate {
             fieldset.field {
                 legend.label { (ui.t(Text::LookThemeLegend)) }
-                p.hint { (ui.t(Text::LookColourSetHint)) }
+                @if offers.iter().any(|offer| !offer.sets().is_empty()) {
+                    p.hint { (ui.t(Text::LookColourSetHint)) }
+                }
                 @if let Some(problem) = problem_for(problems, "theme").or_else(|| problem_for(problems, "colour_set")) {
                     p.field-problem { (ui.t(problem)) }
                 }
@@ -656,8 +701,8 @@ fn look_form(
                 input #look-theme type="hidden" name="theme" value=(form.picked())
                     data-grounds=(current_grounds(offers, form));
                 // The theme in use, large (#469).
-                @if let Some(preview) = in_use_picture(form) {
-                    img.theme-picture.theme-picture-large src=(crate::theme::previews::address(preview)) alt=""
+                @if let Some(src) = in_use_picture(offers, form) {
+                    img.theme-picture.theme-picture-large src=(src) alt=""
                         width="1000" height="600" decoding="async";
                 }
                 // Every theme in its own place, whichever is in use (#442),
@@ -754,25 +799,28 @@ fn look_form(
             (form.globe.section(ui, &form.theme, problems))
             // Cyberpunk's board (2026-12-03), folded away unless the
             // theme in use is Cyberpunk or one of its numbers has a problem.
-            details.look-more open[form.theme == board::THEME || board_problem] {
-                summary { (ui.t(Text::LookBoardHeading)) }
-                p.hint { (ui.t(Text::LookBoardIntro)) }
-                div.look-pair {
-                    @for (strength, label, value) in &strengths {
-                        (text_field(ui, &TextField {
-                            name: strength.field,
-                            label: *label,
-                            hint: Some(Text::LookBoardRangeHint { max: strength.max, default: strength.default }),
-                            value,
-                            problem: problem_for(problems, strength.field),
-                            autocomplete: "off",
-                            input: InputKind::Digits,
-                        }))
+            // Not there at all until that theme has been downloaded.
+            @if offers.iter().any(|offer| offer.manifest.key == board::THEME) {
+                details.look-more open[form.theme == board::THEME || board_problem] {
+                    summary { (ui.t(Text::LookBoardHeading)) }
+                    p.hint { (ui.t(Text::LookBoardIntro)) }
+                    div.look-pair {
+                        @for (strength, label, value) in &strengths {
+                            (text_field(ui, &TextField {
+                                name: strength.field,
+                                label: *label,
+                                hint: Some(Text::LookBoardRangeHint { max: strength.max, default: strength.default }),
+                                value,
+                                problem: problem_for(problems, strength.field),
+                                autocomplete: "off",
+                                input: InputKind::Digits,
+                            }))
+                        }
                     }
-                }
-                (choices(ui, "board_chip_colour", Text::LookBoardChipColourLegend, &chip_colours, &form.board_chip_colour))
-                @if let Some(problem) = problem_for(problems, "board_chip_colour") {
-                    p.field-problem { (ui.t(problem)) }
+                    (choices(ui, "board_chip_colour", Text::LookBoardChipColourLegend, &chip_colours, &form.board_chip_colour))
+                    @if let Some(problem) = problem_for(problems, "board_chip_colour") {
+                        p.field-problem { (ui.t(problem)) }
+                    }
                 }
             }
             // Folded away until wanted; open when there is a picture or a
@@ -825,11 +873,7 @@ fn current_grounds(offers: &[ThemeOffer], form: &Form) -> String {
 fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
     let ui = Ui::current();
     let key = offer.manifest.key.as_str();
-    let sets = if offer.package.is_none() {
-        crate::theme::scene::sets(key)
-    } else {
-        &[]
-    };
+    let sets = offer.sets();
     let this_theme = form.theme == key;
     let own = form.colour_set.is_empty() || form.colour_set == OWN;
     let shown_set = sets
@@ -854,16 +898,21 @@ fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
         div.theme-card.in-use[this_theme] id=(format!("theme-{key}")) data-theme=(key) {
             div.theme-previews {
                 @match shown_set {
+                    // A package's own picture, when it brings one.
+                    None if offer.package.as_ref().is_some_and(|package| package.has_preview) => {
+                        img.theme-preview.theme-picture src=(package_picture(offer)) alt=""
+                            width="500" height="300" loading="lazy" decoding="async";
+                    }
                     Some(set) => {
-                        (picture_or_drawing(key, &set.key, &set.colours))
+                        (offer.picture(&set.key, &set.colours))
                         @if let Some(dark) = &set.dark {
-                            (picture_or_drawing(key, &[set.key.as_str(), "-dark"].concat(), dark))
+                            (offer.picture(&[set.key.as_str(), "-dark"].concat(), dark))
                         }
                     }
                     None => {
-                        (picture_or_drawing(key, "light", &offer.manifest.light))
+                        (offer.picture("light", &offer.manifest.light))
                         @if let Some(dark) = &offer.manifest.dark {
-                            (picture_or_drawing(key, "dark", dark))
+                            (offer.picture("dark", dark))
                         }
                     }
                 }
@@ -874,6 +923,9 @@ fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
                     @if this_theme {
                         span.theme-in-use { (ui.t(Text::LookThemeInUse)) }
                     }
+                }
+                @if let Some(downloaded) = &offer.downloaded {
+                    p.hint { (ui.t_with(Text::MoreThemesBy, &downloaded.about.artist)) }
                 }
                 p.hint { (offer.manifest.description) }
             }
@@ -898,7 +950,7 @@ fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
                             @let value = format!("{key}/{}", set.key);
                             @let in_use = this_theme && (form.colour_set == set.key || (own && index == 0));
                             li.set-choice.in-use[in_use] data-theme=(value) {
-                                (picture_or_drawing(key, &set.key, &set.colours))
+                                (offer.picture(&set.key, &set.colours))
                                 span.set-name { (set.name) }
                                 @if in_use {
                                     span.theme-in-use { (ui.t(Text::LookThemeInUse)) }
@@ -912,6 +964,15 @@ fn theme_card(offer: &ThemeOffer, form: &Form) -> Markup {
                             }
                         }
                     }
+                }
+                @if offer.downloaded.is_some() {
+                    @let hint = ["remove-hint-", key].concat();
+                    p {
+                        button.button.button-secondary type="submit" form=(["remove-", key].concat()) aria-describedby=(hint) {
+                            (ui.t_with(Text::MoreThemesRemove, name))
+                        }
+                    }
+                    p.hint id=(hint) { (ui.t(Text::MoreThemesRemoveHint)) }
                 }
             }
         }
@@ -1087,10 +1148,7 @@ pub(super) fn check(
     let colour_set = match form.colour_set.as_str() {
         "" | OWN => None,
         key => {
-            if crate::theme::scene::sets(&form.theme)
-                .iter()
-                .any(|set| set.key == key)
-            {
+            if offer.is_some_and(|offer| offer.sets().iter().any(|set| set.key == key)) {
                 Some(key.to_string())
             } else {
                 problems.push(Problem {
@@ -1338,17 +1396,33 @@ fn picture_or_drawing(
     }
 }
 
+/// The address of a package's `preview.png` or `.webp`. It carries the time
+/// the package was added, so a newer one is fetched again.
+fn package_picture(offer: &ThemeOffer) -> String {
+    let added = offer
+        .package
+        .as_ref()
+        .map_or(0, |package| package.installed_at);
+    let (key, added) = (offer.manifest.key.as_str(), added.to_string());
+    [ADMIN_LOOK_PACKAGE_PREVIEW, "?key=", key, "&v=", &added].concat()
+}
+
 /// The screenshot of the theme and colour set in use, for the top of the
-/// list (#469).
-fn in_use_picture(form: &Form) -> Option<&'static crate::theme::previews::Preview> {
+/// list (#469): its address, for a built-in or a downloaded theme.
+fn in_use_picture(offers: &[ThemeOffer], form: &Form) -> Option<String> {
     let theme = form.theme.as_str();
-    let sets = crate::theme::scene::sets(theme);
+    let offer = offers.iter().find(|offer| offer.manifest.key == theme)?;
+    let sets = offer.sets();
     let name = sets
         .iter()
         .find(|set| set.key == form.colour_set)
         .or_else(|| sets.first())
         .map_or("light", |set| set.key.as_str());
-    crate::theme::previews::find(theme, name)
+    if offer.downloaded.is_some() {
+        let files = crate::theme::downloaded::FILES_PATH;
+        return Some(format!("{files}/{theme}/preview/{name}.webp"));
+    }
+    crate::theme::previews::find(theme, name).map(crate::theme::previews::address)
 }
 
 #[cfg(test)]
@@ -1361,6 +1435,7 @@ mod tests {
         ThemeOffer {
             manifest: builtin::get(key).unwrap().clone(),
             package: None,
+            downloaded: None,
         }
     }
 
@@ -1385,5 +1460,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_two_sided_theme_takes_an_accent_that_reads_on_either_side() {
+        // #478: Sky's deep shade can't be read on Default's light grey,
+        // but its pale shade reads on the dark side, so it is accepted;
+        // the light side gets a readable shade of it.
+        let offers = [offer("standard")];
+        let sky_pale = "#00c2f2";
+        assert!(!accent_reads_on(sky_pale, &offers[0].manifest.light));
+        let form = Form {
+            theme: "standard".to_string(),
+            accent: sky_pale.to_string(),
+            font: OWN.to_string(),
+            corners: OWN.to_string(),
+            icons: ICONS_MANY.to_string(),
+            ..Form::default()
+        };
+        assert!(check(&form, &offers).is_ok());
+        let light = crate::theme::look::with_accent(&offers[0].manifest.light, sky_pale);
+        assert!(accent_reads_on(&light.link, &offers[0].manifest.light));
+        // Both sides go to the browser's check.
+        assert_eq!(offers[0].grounds(OWN).matches(';').count(), 1);
     }
 }

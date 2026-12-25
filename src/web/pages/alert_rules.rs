@@ -6,7 +6,8 @@
 use maud::{Markup, html};
 
 use crate::web::pages::common::{
-    ADMIN_CONTAINER_ALERTS, ADMIN_STATUS_HEARTBEATS, ADMIN_TILE_HISTORY, ADMIN_UPTIME, MACHINES_ONE,
+    ADMIN_CONNECTIONS_EDIT, ADMIN_CONTAINER_ALERTS, ADMIN_NETWORK_DEVICE, ADMIN_STATUS_HEARTBEATS,
+    ADMIN_TILE_HISTORY, ADMIN_UPTIME, MACHINES_ONE,
 };
 use crate::web::pieces::chips::{self, State};
 use crate::web::text::Text;
@@ -28,6 +29,10 @@ pub struct Found {
     limits: Vec<(String, String)>,
     containers: Vec<crate::machines::alert_rules::Saved>,
     numbers: Vec<crate::history::rules::NamedRule>,
+    /// Frigate connections with zones picked: id, name, how many.
+    cameras: Vec<(i64, String, i64)>,
+    /// Devices told when they go offline: hardware address and name.
+    devices: Vec<(String, String)>,
     checks: usize,
     beats: usize,
 }
@@ -42,6 +47,8 @@ pub fn read(db: &rusqlite::Connection, at: i64) -> rusqlite::Result<Found> {
             .collect(),
         containers: crate::machines::alert_rules::list(db)?,
         numbers: crate::history::rules::all_named(db)?,
+        cameras: crate::integrations::cameras::watched(db)?,
+        devices: crate::network::watched::list(db)?,
         checks: crate::uptime::monitors(db, at)?.len(),
         beats: crate::uptime::heartbeats::list(db)?.len(),
     })
@@ -79,6 +86,24 @@ pub fn section(ui: &Ui, found: &Found, domain_on: bool) -> Markup {
             name: name.clone(),
             detail: number_rule_words(ui, *above, *value, *minutes),
             href: Some([ADMIN_TILE_HISTORY, "?id=", &tile.to_string()].concat()),
+            on: true,
+        });
+    }
+    for (id, name, zones) in &found.cameras {
+        rows.push(Row {
+            what: Text::AlertRulesCameras,
+            name: name.clone(),
+            detail: ui.t_with(Text::AlertRulesCamerasDetail, &zones.to_string()),
+            href: Some([ADMIN_CONNECTIONS_EDIT, "?id=", &id.to_string(), "#zones"].concat()),
+            on: true,
+        });
+    }
+    for (mac, name) in &found.devices {
+        rows.push(Row {
+            what: Text::AlertRulesDevice,
+            name: name.clone(),
+            detail: ui.t(Text::AlertRulesDeviceDetail).into_owned(),
+            href: Some([ADMIN_NETWORK_DEVICE, "?mac=", mac].concat()),
             on: true,
         });
     }

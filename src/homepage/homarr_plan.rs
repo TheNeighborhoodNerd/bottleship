@@ -106,6 +106,9 @@ pub struct PlanContainer {
     /// Always earlier in the list than itself, when a container.
     pub parent: Parent,
     pub places: Vec<Rect>,
+    /// A card deck: whether it rotates, and the seconds on each card. Its
+    /// cards are the containers that follow it (#583).
+    pub deck: Option<(bool, u16)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +173,13 @@ pub fn service_for(kind: &str) -> Option<&'static str> {
         "sabNzbd" => "sabnzbd",
         "homeAssistant" => "homeassistant",
         "netdata" => "netdata",
-        "peanut" => "peanut",
+        "peaNut" | "peanut" => "peanut",
+        "youtarr" => "youtarr",
+        "frigate" => "frigate",
+        "prometheus" => "prometheus",
+        "dockhand" => "dockhand",
+        "freshrss" => "freshrss",
+        "recasaos" => "recasaos",
         "llamaCpp" | "llamacpp" => "llamacpp",
         "opnsense" => "opnsense",
         "pfsense" => "pfsense",
@@ -1101,6 +1110,67 @@ fn sections_of(
     (tabs, becomes, containers)
 }
 
+/// How deep something in `parent` sits: 1 on a tab.
+fn level_of(containers: &[PlanContainer], parent: Parent) -> usize {
+    let mut at = parent;
+    let mut level = 1;
+    while let Parent::Container(of) = at {
+        let Some(container) = containers.get(of) else {
+            break;
+        };
+        at = container.parent;
+        level += 1;
+    }
+    level
+}
+
+/// The decks that use their last row, so need one more under the names of
+/// their cards: (Homarr's parent, layout, the deck's bottom, its section).
+fn taller_decks(
+    board: &Board,
+    sections: &[(usize, Parent)],
+    layouts: &[(PlanLayout, Option<usize>)],
+    wanted: &impl Fn(usize, u16, usize, &Place) -> Option<(Parent, Rect)>,
+) -> Vec<(Parent, usize, u16, usize)> {
+    let mut taller = Vec::new();
+    for (at, parent) in sections {
+        let section = &board.sections[*at];
+        if section.deck.is_none() {
+            continue;
+        }
+        for (index, (layout, from)) in layouts.iter().enumerate() {
+            let Some(from) = *from else {
+                continue;
+            };
+            let Some(place) = section.places.iter().find(|place| place.layout == from) else {
+                continue;
+            };
+            let full = board.items.iter().any(|item| {
+                item.places.iter().any(|inside| {
+                    inside.layout == from
+                        && inside.section == *at
+                        && inside.y.saturating_add(inside.h) >= place.h
+                })
+            });
+            let as_item = Place {
+                layout: from,
+                section: place.parent,
+                x: place.x,
+                y: place.y,
+                w: place.w,
+                h: place.h,
+            };
+            if let Some((there, rect)) = wanted(from, layout.columns, place.parent, &as_item)
+                && full
+                && there == *parent
+            {
+                taller.push((*parent, index, rect.y.saturating_add(rect.h), *at));
+            }
+        }
+    }
+    taller
+}
+
 /// Where a place is on the one grid, if it fits it.
 fn on_grid(
     board: &Board,
@@ -1174,6 +1244,9 @@ fn look_of(board: &Board) -> (BoardLook, bool) {
         secondary_color: board.secondary.clone(),
         opacity: u8::try_from(board.opacity.clamp(0, 100)).unwrap_or(100),
         item_radius: board.radius.clone(),
+        container_opacity: board
+            .container_opacity
+            .and_then(|solid| u8::try_from(solid.clamp(0, 100)).ok()),
         status_off: board.status_off,
         background_attachment: board.background_attachment.clone(),
         background_repeat: board.background_repeat.clone(),
@@ -1402,15 +1475,61 @@ pub fn plan(
                 }
             }
         };
-    // Containers first, parents before children.
-    let mut containers = Vec::new();
-    for (at, parent) in &sections {
+    // Card decks that need a row more here than they had, for the names of
+    // their cards: (parent, layout, bottom as Homarr had it).
+    let taller = taller_decks(board, &sections, &layouts, &wanted);
+    let lower = |layout: usize, parent: Parent, rect: Rect| {
+        let by = taller
+            .iter()
+            .filter(|deck| deck.0 == parent && deck.1 == layout && deck.2 <= rect.y)
+            .count();
+        Rect::new(
+            rect.x,
+            rect.y.saturating_add(u16::try_from(by).unwrap_or(0)),
+            rect.w,
+            rect.h,
+        )
+    };
+    // Containers first, parents before children. A deck is followed by its
+    // cards, so `made_as` says where each of Homarr's containers ended up.
+    let mut containers: Vec<PlanContainer> = Vec::new();
+    let mut made_as: Vec<usize> = Vec::new();
+    let mut cards_of: HashMap<usize, Vec<usize>> = HashMap::new();
+    // Something inside a deck goes on a card: the one that lists it, else
+    // the first, as in Homarr.
+    let into = |parent: Parent,
+                item: Option<usize>,
+                made_as: &[usize],
+                cards_of: &HashMap<usize, Vec<usize>>| {
+        let Parent::Container(of) = parent else {
+            return parent;
+        };
+        let at = made_as.get(of).copied().unwrap_or(0);
+        let Some(cards) = cards_of.get(&at) else {
+            return Parent::Container(at);
+        };
+        let listed = sections
+            .get(of)
+            .and_then(|(section, _)| board.sections[*section].deck.as_ref())
+            .zip(item)
+            .and_then(|(deck, item)| deck.cards.iter().position(|c| c.items.contains(&item)));
+        Parent::Container(cards[listed.unwrap_or(0).min(cards.len() - 1)])
+    };
+    for (nth, (at, raw)) in sections.iter().enumerate() {
         let section = &board.sections[*at];
+        let parent = into(*raw, None, &made_as, &cards_of);
+        // A deck's cards are one level further in.
+        let deck = section.deck.as_ref().filter(|deck| {
+            level_of(&containers, parent) + 2 <= crate::boards::save::MAX_DEPTH
+                && containers.len() + deck.cards.len() + (sections.len() - nth)
+                    <= crate::boards::save::MAX_CONTAINERS
+        });
         let first = section.places.first();
-        let size = first.map_or((4, 2), |place| (cells(place.w), cells(place.h)));
+        let mut size = first.map_or((4, 2), |place| (cells(place.w), cells(place.h)));
         let wants: Vec<Option<Rect>> = layouts
             .iter()
-            .map(|(layout, from)| {
+            .enumerate()
+            .map(|(index, (layout, from))| {
                 let from = (*from)?;
                 let place = section.places.iter().find(|place| place.layout == from)?;
                 let as_item = Place {
@@ -1422,19 +1541,48 @@ pub fn plan(
                     h: place.h,
                 };
                 wanted(from, layout.columns, place.parent, &as_item)
-                    .filter(|(there, _)| there == parent)
-                    .map(|(_, rect)| rect)
+                    .filter(|(there, _)| there == raw)
+                    .map(|(_, rect)| {
+                        let mut down = lower(index, *raw, rect);
+                        if deck.is_some() && taller.iter().any(|t| t.3 == *at && t.1 == index) {
+                            down.h = down.h.saturating_add(1);
+                        }
+                        down
+                    })
             })
             .collect();
-        let (parent, places) = fitter.fit(*parent, &wants, size);
+        if deck.is_some() && taller.iter().any(|t| t.3 == *at) {
+            size.1 = size.1.saturating_add(1);
+        }
+        let (parent, places) = fitter.fit(parent, &wants, size);
         fitter.boxes.push(places.clone());
         fitter.parents.push(parent);
+        let me = containers.len();
+        made_as.push(me);
         containers.push(PlanContainer {
             name: cut(&section.name, crate::dashboards::MAX_NAME_CHARS),
-            collapsible: section.collapsible,
+            collapsible: section.collapsible && deck.is_none(),
             parent,
-            places,
+            places: places.clone(),
+            deck: deck.map(|deck| (deck.rotate, deck.seconds)),
         });
+        for card in deck.iter().flat_map(|deck| &deck.cards) {
+            // A card fills its deck, under the row of names.
+            let inside: Vec<Rect> = places
+                .iter()
+                .map(|deck| Rect::new(0, 0, deck.w, deck.h.saturating_sub(1).max(1)))
+                .collect();
+            cards_of.entry(me).or_default().push(containers.len());
+            fitter.boxes.push(inside.clone());
+            fitter.parents.push(Parent::Container(me));
+            containers.push(PlanContainer {
+                name: cut(&card.name, crate::dashboards::MAX_NAME_CHARS),
+                collapsible: false,
+                parent: Parent::Container(me),
+                places: inside,
+                deck: None,
+            });
+        }
     }
     let mut planned = Vec::new();
     for (item, turn, count, what) in made {
@@ -1458,14 +1606,18 @@ pub fn plan(
             .and_then(|(place, (layout, _))| {
                 wanted(place.layout, layout.columns, place.section, place)
             })
-            .map_or(Parent::Tab(0), |(parent, _)| parent);
+            .map_or(Parent::Tab(0), |(parent, _)| {
+                into(parent, Some(item), &made_as, &cards_of)
+            });
         let wants: Vec<Option<Rect>> = layouts
             .iter()
-            .map(|(layout, from)| {
+            .enumerate()
+            .map(|(index, (layout, from))| {
                 let from = (*from)?;
                 let place = homarrs.places.iter().find(|place| place.layout == from)?;
                 wanted(from, layout.columns, place.section, place)
-                    .filter(|(there, _)| *there == parent)
+                    .filter(|(there, _)| into(*there, Some(item), &made_as, &cards_of) == parent)
+                    .map(|(there, rect)| (there, lower(index, there, rect)))
                     .and_then(|(_, rect)| shared(rect, count))
                     .and_then(|all| all.get(usize::from(turn)).copied())
             })
@@ -1533,6 +1685,7 @@ mod tests {
             name: String::new(),
             collapsible: false,
             places: Vec::new(),
+            deck: None,
         }
     }
 
@@ -1545,6 +1698,7 @@ mod tests {
             primary: "#7950f2".to_string(),
             secondary: "nonsense".to_string(),
             opacity: 60,
+            container_opacity: None,
             radius: "md".to_string(),
             status_off: false,
             css: true,
@@ -1695,6 +1849,7 @@ mod tests {
             part: Part::Container,
             name: "Box".to_string(),
             collapsible: false,
+            deck: None,
             places: (0..2)
                 .map(|layout| super::super::homarr_db::SectionPlace {
                     layout,
@@ -1708,6 +1863,48 @@ mod tests {
         }
     }
 
+    /// #583: a deck comes as a deck, with a row more for the card names
+    /// when it used its last one.
+    #[test]
+    fn a_card_deck_comes_as_a_deck() {
+        let at = |section, x, y| {
+            item(
+                "clock",
+                json!({}),
+                &[(0, section, x, y, 1, 1), (1, section, x, y, 1, 1)],
+            )
+        };
+        let mut decked = board(vec![at(3, 0, 0), at(3, 0, 5), at(1, 0, 6)]);
+        let mut deck = boxed(1, (0, 0, 6, 6));
+        deck.deck = Some(super::super::homarr_db::Deck {
+            rotate: true,
+            seconds: 20,
+            cards: ["One", "Two"]
+                .iter()
+                .zip([Vec::new(), vec![1]])
+                .map(|(name, items)| {
+                    let mut card = super::super::homarr_db::DeckCard::default();
+                    card.name = (*name).to_string();
+                    card.items = items;
+                    card
+                })
+                .collect(),
+        });
+        decked.sections.push(deck);
+        let plan = planned_board(&decked);
+        let names: Vec<&str> = plan.containers.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Box", "One", "Two"]);
+        assert_eq!(plan.containers[0].deck, Some((true, 20)));
+        assert_eq!(plan.items[0].parent, Parent::Container(1), "listed nowhere");
+        assert_eq!(plan.items[1].parent, Parent::Container(2));
+        assert_eq!(plan.items[1].places[1].y, 5);
+        let deck = plan.containers[0].places[1];
+        assert_eq!(deck.h, 7);
+        assert_eq!(plan.containers[2].places[1], Rect::new(0, 0, deck.w, 6));
+        assert_eq!(plan.items[2].places[1].y, deck.y + deck.h, "moved down");
+        all_fit(&plan);
+    }
+
     fn planned_board(board: &Board) -> BoardPlan {
         plan(&homarr(), board, &[], &jiff::tz::TimeZone::UTC)
     }
@@ -1719,6 +1916,12 @@ mod tests {
             let mut parents: Vec<Parent> = (0..plan.tabs.len()).map(Parent::Tab).collect();
             parents.extend((0..plan.containers.len()).map(Parent::Container));
             for parent in parents {
+                // A deck's cards lie on one another: one shows at a time.
+                if let Parent::Container(at) = parent
+                    && plan.containers[at].deck.is_some()
+                {
+                    continue;
+                }
                 let (columns, rows) = match parent {
                     Parent::Tab(_) => (shape.columns, None),
                     Parent::Container(at) => {
@@ -2232,6 +2435,14 @@ mod tests {
     fn the_newer_apps_and_their_items_are_recognised() {
         for (homarr, ours) in [
             ("peanut", "peanut"),
+            // Homarr spells it so.
+            ("peaNut", "peanut"),
+            ("youtarr", "youtarr"),
+            ("frigate", "frigate"),
+            ("prometheus", "prometheus"),
+            ("dockhand", "dockhand"),
+            ("freshrss", "freshrss"),
+            ("recasaos", "recasaos"),
             ("llamaCpp", "llamacpp"),
             ("opnsense", "opnsense"),
             ("pfsense", "pfsense"),
@@ -2241,7 +2452,10 @@ mod tests {
             ("umami", "umami"),
         ] {
             assert_eq!(service_for(homarr), Some(ours), "{homarr}");
-            assert!(crate::integrations::built_in(ours).is_some(), "{ours}");
+            assert!(
+                crate::integrations::built_in(ours).is_some_and(|app| !app.recognise_only()),
+                "{ours}"
+            );
         }
         for kind in [
             "ups",

@@ -8,7 +8,7 @@
 //! of a shape this doesn't know gives nothing.
 //!
 //! In a container, the host's `/run/lldpd.socket` must be mounted in and
-//! `lldpcli` installed; outside one, Ghostship's user must be in the group
+//! the socket's group given (`lldpcli` is in Ghostship's image); outside one, Ghostship's user must be in the group
 //! that owns the socket (`_lldpd`, or `adm` on Debian and Ubuntu).
 //!
 //! The reading of lldpcli's JSON follows Scanopy's
@@ -27,6 +27,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_OUTPUT: u64 = 1024 * 1024;
 const ARGS: [&str; 4] = ["-f", "json", "show", "neighbors"];
 
+/// lldpd's client in Ghostship's image (ghostship/lldp-files.sh).
+const OURS: &str = "/usr/lib/ghostship/lldp/lldpcli";
+const LIBRARIES: &str = "/usr/lib/ghostship/lldp/lib";
+
 /// Whether the host allows it.
 pub fn allowed(settings: &crate::config::Settings) -> bool {
     settings.allows("lldp")
@@ -35,14 +39,19 @@ pub fn allowed(settings: &crate::config::Settings) -> bool {
 /// What lldpd heard now, or `None` if it couldn't be asked or answered in a
 /// shape this doesn't know. Blocks for up to five seconds.
 pub fn read() -> Option<Vec<LldpNeighbour>> {
-    let output = match crate::gpus::run_one("/usr/sbin/lldpcli", &ARGS, TIMEOUT, MAX_OUTPUT) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::gpus::run_one("lldpcli", &ARGS, TIMEOUT, MAX_OUTPUT)
-                .ok()
-                .flatten()
-        }
-        other => other.ok().flatten(),
-    }?;
+    // The one in Ghostship's image, else the machine's own.
+    let tries = [
+        (OURS, Some(LIBRARIES)),
+        ("/usr/sbin/lldpcli", None),
+        ("lldpcli", None),
+    ];
+    let output =
+        tries.into_iter().find_map(|(program, libraries)| {
+            match crate::gpus::run_one_with(program, libraries, &ARGS, TIMEOUT, MAX_OUTPUT) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                other => Some(other.ok().flatten()),
+            }
+        })??;
     parse(&serde_json::from_str(&output).ok()?)
 }
 

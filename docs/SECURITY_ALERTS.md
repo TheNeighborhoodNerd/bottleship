@@ -18,8 +18,8 @@ Only on the machine, never from Bottleship:
 
 - Both are needed. `suricata` without `GHOSTSHIP_SURICATA_EVE` stops Ghostship with a message,
   like `sweep` without `GHOSTSHIP_SUBNET`.
-- Like `sweep`, Bottleship can't turn it on or off, or change the path, even with the
-  authenticator code. Only `GHOSTSHIP_ALLOW` on the machine decides.
+- Once the path and the mount are there, the machine's own code can turn `suricata` on and off from
+  Bottleship, like `sweep`. A passkey can't, and nothing from Bottleship changes the path.
 - **The log folder must be a read-only mount of its own**, with `eve.json` directly in it (like
   `/suricata/eve.json` with `-v /srv/suricata/log:/suricata:ro`). When it starts, Ghostship asks
   the system whether that folder is mounted read-only, and checks it is a mount of its own (not a

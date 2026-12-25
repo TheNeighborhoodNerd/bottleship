@@ -59,6 +59,7 @@ impl Site {
             .unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(
                 db.clone(),
@@ -74,6 +75,7 @@ impl Site {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -1532,6 +1534,46 @@ async fn major_admin_changes_ask_for_the_password_again() {
     assert!(!again.body.contains("Confirm it"));
 }
 
+/// An admin at work isn't asked every 10 minutes, and another browser gets
+/// nothing from it (#636).
+#[tokio::test]
+async fn admin_work_puts_off_the_password_in_that_browser_only() {
+    let site = Site::new().await;
+    let mut sam = site.signed_in("Sam", PASSWORD).await;
+    let mut other = site.signed_in("Sam", PASSWORD).await;
+    let older = |site: &Site, seconds: i64| {
+        let db = site.db.clone();
+        async move {
+            db.call(move |db| {
+                db.execute(
+                    "UPDATE sessions SET created_at = created_at - ?1,
+                         admin_acted_at = admin_acted_at - ?1",
+                    [seconds],
+                )
+            })
+            .await
+            .unwrap();
+        }
+    };
+    older(&site, 9 * 60).await;
+    // Any admin form counts, also one that never asks.
+    site.post(&mut sam, "/admin/security/unmute", "id=1").await;
+    older(&site, 5 * 60).await;
+    let made = site.post(&mut sam, "/admin/invites", "days=2").await;
+    assert!(!made.body.contains("confirm_it_is_you"), "{}", made.body);
+    let asked = site.post(&mut other, "/admin/invites", "days=2").await;
+    assert!(asked.body.contains("confirm_it_is_you"), "{}", asked.body);
+    // An hour after the password, work or not.
+    older(&site, 9 * 60).await;
+    site.post(&mut sam, "/admin/security/unmute", "id=1").await;
+    site.db
+        .call(|db| db.execute("UPDATE sessions SET created_at = created_at - 3600", []))
+        .await
+        .unwrap();
+    let asked = site.post(&mut sam, "/admin/invites", "days=2").await;
+    assert!(asked.body.contains("confirm_it_is_you"), "{}", asked.body);
+}
+
 /// Only THE Admin acts on a Co-Admin (2026-11-16, #14).
 #[tokio::test]
 async fn co_admins_cannot_delete_demote_or_reset_each_other() {
@@ -1675,6 +1717,29 @@ async fn the_security_page_is_for_admins_and_shows_what_suricata_flagged_as_text
     let mut kit = site.signed_in("Kit", PASSWORD).await;
     site.choose_own_password(&mut kit, PASSWORD).await;
     let mut stranger = Browser::default();
+
+    // Signed in with only a password, an admin reads the page but can't mute
+    // anything or change the lowest level (#638).
+    let page = site.get(&mut admin, "/admin/security").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("can mute alerts"), "{}", page.body);
+    assert!(page.body.contains("<fieldset class=\"gated\" disabled"));
+    for (path, form) in [
+        ("/admin/security/floor", "floor=low"),
+        (
+            "/admin/security/mute",
+            "what=rule&target=9000001&length=good&reason=x",
+        ),
+    ] {
+        let refused = site.post(&mut admin, path, form).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let floor = site.db.read(bottleship::security::floor).await.unwrap();
+    assert_eq!(floor, bottleship::security::Floor::High);
+    site.db
+        .call(|db| db.execute("UPDATE sessions SET passed_second_step = 1", []))
+        .await
+        .unwrap();
 
     let at = now();
     site.db
@@ -4049,6 +4114,7 @@ async fn the_alert_for_a_join_says_which_invite_and_which_apps() {
                 subject: "Blake".to_string(),
                 at: 1,
                 address: None,
+                urgent: false,
             };
             bottleship::notifications::note_alert(db, &event, 1)
         })

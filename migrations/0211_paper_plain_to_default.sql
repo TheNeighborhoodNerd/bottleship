@@ -1,4 +1,5 @@
--- Migration 211. Paper and Plain are removed (2026-12-20). A look on
+-- Migration 211. Paper and Plain are removed (decided 2026-12-20:
+-- they are no longer needed). A look on
 -- either moves to Default with no colour set, on every site and in both
 -- rows: the live look (1) and the one Undo goes back to (2). The accent,
 -- font, corners and motion stay as they were. A person's own colour set that

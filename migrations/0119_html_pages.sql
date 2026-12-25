@@ -41,7 +41,8 @@ CREATE TABLE page_live (
     version_id INTEGER REFERENCES page_versions (id) ON DELETE SET NULL
 ) STRICT;
 
--- Outside sites an admin allowed (#464, 2026-12-03), for one page or one subdomain. Everything else from
+-- Outside sites an admin allowed (#464, 2026-12-03: allowed per domain,
+-- never all of https:), for one page or one subdomain. Everything else from
 -- other sites is blocked by the browser.
 CREATE TABLE outside_allowed (
     id         INTEGER PRIMARY KEY,

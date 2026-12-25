@@ -37,6 +37,25 @@ pub fn health_in_status(status: &str) -> Option<String> {
 }
 
 pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
+    list_seen(docker).await.map(|listed| listed.containers)
+}
+
+/// A container list and what Ghostship remembers from it.
+pub struct Listed {
+    pub containers: Vec<Container>,
+    /// The quadlet containers, with the names they were made from
+    /// ([`crate::images::quadlets_in`]).
+    pub quadlets: crate::images::Seen,
+    /// The protected containers, as (id, name): their volumes are
+    /// remembered ([`crate::create::note_protected`]).
+    pub protected: Vec<(String, String)>,
+    /// The others, as (id, name): one that has a remembered volume under
+    /// the name it is remembered for frees it.
+    pub others: Vec<(String, String)>,
+}
+
+/// [`list`], with what is remembered from it.
+pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
     let options = ListContainersOptionsBuilder::default().all(true).build();
     let found = crate::trouble::within(
         "the container list",
@@ -44,6 +63,7 @@ pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
         docker.list_containers(Some(options)),
     )
     .await?;
+    let quadlets = crate::images::quadlets_in(&found);
     let own = own_id();
     let mut containers: Vec<(Container, String)> = found
         .into_iter()
@@ -119,10 +139,23 @@ pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
             container.oom_killed = was_oom_killed(docker, id).await;
         }
     }
-    Ok(containers
-        .into_iter()
-        .map(|(container, _)| container)
-        .collect())
+    let named = |protected: bool| -> Vec<(String, String)> {
+        containers
+            .iter()
+            .filter(|(container, id)| container.protected == protected && !id.is_empty())
+            .map(|(container, id)| (id.clone(), container.name.clone()))
+            .collect()
+    };
+    let (protected, others) = (named(true), named(false));
+    Ok(Listed {
+        containers: containers
+            .into_iter()
+            .map(|(container, _)| container)
+            .collect(),
+        quadlets,
+        protected,
+        others,
+    })
 }
 
 /// The most inspects one list makes to tell an out-of-memory kill from a stop.
@@ -410,7 +443,7 @@ mod tests {
                 .contains("protected")
         );
         for image in [
-            "registry.example/neighborhoodnerd/bottleship:0.1.0",
+            "registry.example/someone/bottleship:0.1.0",
             "ghcr.io/theneighborhoodnerd/bottleship:0.0.2",
             "ghcr.io/theneighborhoodnerd/ghostship:latest",
             "ghostship:44b",

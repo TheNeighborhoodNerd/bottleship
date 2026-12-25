@@ -9,7 +9,7 @@ What Ghostship is for, how it stays safe, and what's planned, in one place:
 [ghostship/README.md](../ghostship/README.md). This page is the how-to.
 
 **Without Ghostship, Bottleship works as before**, and its Machines and Containers pages stay
-out of the menus until a machine is paired. Settings → Hosts is where you pair one; until
+out of the menus until a machine is paired. Settings → Host settings is where you pair one; until
 then it shows a "Manage your machines and containers" card that says what pairing brings. So
 Ghostship is recommended on the machine that runs Bottleship, at least.
 
@@ -18,7 +18,7 @@ What shows, and when:
 - **Hosts** (the menu item, dashboard items about hosts): once any host has paired.
   A machine that is only added (its code not used yet) does not count; one that is offline still
   does, so nothing disappears while a machine restarts.
-- **Containers** (Settings → Containers, its page and the board's Containers item): once a
+- **Containers** (Settings → Container settings, its page and the board's Containers item): once a
   paired machine allows `containers`.
 - **Security** (the menu item): with the Security feature on and a paired machine allowing
   `suricata`.
@@ -26,7 +26,7 @@ What shows, and when:
   pair, not "not found". Members never get these pages.
 - Removing the last paired machine hides them again. Nothing is deleted: alert history, notes
   and settings stay for when a machine is paired again.
-- A machine whose Ghostship is older than Bottleship says, on its page in Settings → Hosts,
+- A machine whose Ghostship is older than Bottleship says, on its page in Settings → Host settings,
   "Update Ghostship on this host to use ..." for each thing it allows but can't do yet (host
   watch, the service check, wake on LAN, Suricata alerts, system services).
 
@@ -43,16 +43,19 @@ What shows, and when:
   shows as not connected until you pair it again by typing a new code on the machine itself.
 - **It does only what that machine allows**, in `GHOSTSHIP_ALLOW`. Plugins, code plugins and
   program tokens can never reach it.
-- **Be aware:** if you give Ghostship the container socket (for the container list, and later
-  container care), it can in effect do anything on that machine. That is why the safety above
-  matters. Leave the socket out if you only want readings.
+- **Be aware:** if you give Ghostship the container socket (for the container list and container
+  care), or with Podman systemd's bus, it can in effect do anything on that machine (with Podman in
+  your own account: anything that account can). That is why the safety above matters. The files and
+  the command Bottleship shows have them even when you allow only readings, so that you can turn
+  containers on later with a code. If you only want readings,
+  [leave those lines out](#only-readings).
 
 ## Adding a machine
 
 On the machine that runs Bottleship, the [setup command](CADDY.md#the-quick-way-one-command) can do
 it all. For other machines, or by hand:
 
-1. In Bottleship, go to **Settings → Hosts**, give the machine a name, and check the address
+1. In Bottleship, go to **Settings → Host settings**, give the machine a name, and check the address
    Ghostship should use to reach Bottleship (like `http://192.168.1.10:8585`, or your
    `https://` address if it goes through Caddy). Bottleship asks you to confirm it's you.
 2. Bottleship shows how to start Ghostship (a quadlet file for Podman first, then a `docker run`
@@ -60,12 +63,13 @@ it all. For other machines, or by hand:
    Ghostship pairs itself on its first start (#444). The code works once, for 10 minutes. After
    that the line does nothing: a restart never pairs again.
 
-Within a minute the machine shows as **Connected** in Settings → Hosts, with its readings.
+Within a minute the machine shows as **Connected** in Settings → Host settings, with its readings.
 Open its page and check that the host name is your machine's, so you know nobody else used the
 code first.
 
 If it didn't pair, Ghostship's log says why (`podman logs ghostship`) and it keeps running
-unpaired, without calling Bottleship again. Pair it by hand within the 10 minutes, or make a new
+unpaired, without calling Bottleship again. (Only when it can't write in its data folder does it stop,
+and its service starts it again: with Podman 4.9 that happens once, on a new host.) Pair it by hand within the 10 minutes, or make a new
 code:
 
 ```sh
@@ -77,7 +81,7 @@ allowed): `podman exec ghostship ghostship status` (rootful Podman: `sudo podman
 `docker exec ...`). It prints `Container socket ...: Ghostship's account can open it.`, or, when it
 can't, the reason and what it found: the socket path, Ghostship's account and groups, and the socket
 file's owner, group and mode. It exits with an error then, so a script can test it. The same facts
-show on the host's page in Settings → Hosts.
+show on the host's page in Settings → Host settings.
 
 On a machine others can log in to, give the code on standard input instead, so it is in no list of
 running programs: `echo XXXX-XXXX-XXXX-XXXX | podman exec -i ghostship ghostship pair -`. The setup
@@ -87,26 +91,168 @@ script does this.
 `ghostship qr` on the machine once (`podman exec -it ghostship ghostship qr`) and scan the QR
 code with the authenticator app you use for two-factor. Bottleship then asks for its 6-digit code
 before it changes what the machine allows. The secret is made on the machine and stays there.
+This is a second, separate entry in that app: the host's own Ghostship code, not the code you sign in to
+Bottleship with. It is separate so that someone who breaks into Bottleship can't give themselves more
+power over the host. **The two codes**, linked from the host's page, explains both.
 Until it has been shown, Bottleship's codes are refused (and don't count as wrong), but
 `ghostship unlock` on the machine still works. Readings never need it.
+
+**With a passkey instead of codes** (Bottleship online, with a passkey on your account): one
+passkey serves every host. The host is given the passkey's **public** half on its own side, either
+in the start command (`GHOSTSHIP_PASSKEY=pk1:…`: tick it under "Add a host"; it starts unticked) or later:
+
+```
+docker exec ghostship ghostship passkey add pk1:your-domain:es256:…
+```
+
+The host's page then offers **Approve with passkey and save**. The host checks the signature
+itself: it is good for that host, that list, once. Bottleship only passes it on, so it can't swap
+the key. The host holds nothing secret.
+
+**A passkey is weaker than a code against a taken-over Bottleship.** Your browser doesn't show what
+a passkey signs. A taken-over Bottleship could hand it the host's challenge during what looks like
+an ordinary passkey sign-in, and signing in as usual would then approve a new allow list, with no
+approval page shown. A code has to be typed, so it can't be taken that way without you noticing.
+If that matters to you, leave the passkey off the host and use codes. Either way, the words only a
+host can set, and the ones only its code can, stay out of reach: an approval never turns them on or off.
+
+`ghostship passkey list` shows the keys; `ghostship passkey forget`
+removes the added ones (take any in `GHOSTSHIP_PASSKEY` out of the command). Codes keep working,
+and a Bottleship for the home network only uses them. After changing Bottleship's domain, add the
+new line.
 
 **On a NAS?** [Unraid](UNRAID.md) and [TrueNAS SCALE](TRUENAS.md) have their own guides (their
 disks and Docker sockets differ). **Worried about the whole machine going down?** See
 [When a whole machine is down](TAKEOVER.md).
+
+## Adding several machines through Portainer
+
+If Portainer already reaches your machines, it can start Ghostship on all of them:
+
+1. In Portainer: your name, **My account**, **Access tokens**. Make one as an administrator.
+2. In Bottleship: **Settings → Host settings → Several, through Portainer**. Give Portainer's address and the
+   token. If Portainer has a certificate of its own (as installed, it does), Bottleship shows its
+   fingerprint first, and sends the token only after you say it is yours.
+3. Tick the hosts, choose what Bottleship may do on them, and check Bottleship's address as those hosts
+   reach it.
+4. Afterwards, remove the token in Portainer.
+
+**What happens on each host.** Portainer downloads Ghostship and a small helper (`busybox`, one exact
+version). The helper runs once, with no network and no privileges, to read the list of disks and the
+container socket's group from the host's `/` (read-only); then it is removed. Then Ghostship starts with
+the same limits as the start command above, each disk read-only under `/disks`, and pairs itself.
+
+**Each of these hosts gives Ghostship the container socket**, with Docker and with Podman, whatever you
+choose in step 3. For a host that should only give readings, add it under **One host** instead and
+[leave those lines out](#only-readings).
+
+**The token can control every host in Portainer.** Bottleship holds it in memory only: until you press
+Add or 15 minutes pass, and then while the hosts are being added. It is never saved or logged. With an
+`http://` address it crosses your network unencrypted, so prefer `https://`.
+
+**If it fails on a host**, the page says why, and Ghostship's container, its new volume and the host's
+entry in Bottleship are taken away again. A container named `ghostship` that was already there is never
+touched.
+
+What it doesn't do:
+
+- **Rootless Podman or Docker**: add those one by one.
+- **Drive health** (`drives`) and anything else that needs a file, a user or a rule on the host: each
+  host's page shows how.
+- **Podman and restarts.** Podman starts such a container again after the machine restarts only when its
+  own service for that is on. When it isn't, the last page says so, with the one command:
+  `sudo systemctl enable podman-restart.service`.
+- Portainer's edge agents are asked the same way, but this hasn't been tried with them.
 
 ## What the start command mounts
 
 | Line | Why |
 |---|---|
 | `--read-only --cap-drop ALL --security-opt no-new-privileges:true` | Locks the container down |
-| `-v /var/run/docker.sock:…` and `--group-add …` | The container list (needs `containers` in `GHOSTSHIP_ALLOW`). Leave out for readings only |
-| `--mount type=bind,src=/,dst=/disks/system,readonly,bind-recursive=disabled` | Disk space, read-only and without the mounts inside `/` (so not the Docker socket either). Each folder under `/disks` is one disk: add another the same way for each disk |
+| `-v /var/run/docker.sock:…` and `--group-add …` | The container list (needs `containers` in `GHOSTSHIP_ALLOW`). [Leave out for readings only](#only-readings) |
+| `$(for f in machine-id os-release passwd; …)` | The system disk's space and what the machine is. Three files stand for the disk, read-only: `/etc/machine-id`, `/etc/os-release` and `/etc/passwd`, each only if the machine has it. A quadlet file has a line for each |
+| `--mount type=bind,src=/mnt/films,dst=/disks/films,readonly,bind-recursive=disabled` | One line like this for each other disk: its folder, and a name of your choice under `/disks`. In a quadlet file: `Mount=type=bind,src=/mnt/films,dst=/disks/films,ro=true,bind-nonrecursive=true,bind-propagation=private`. Ghostship doesn't start without that folder, so leave out what is plugged in now and then. The [setup command](INSTALL.md) finds the disks and offers to add these lines (with `--yes`, only if you add `--disks`) |
 | `-v ghostship-data:/data` | Its keys (readable by Ghostship only) |
+| `-e GHOSTSHIP_NAME="$(uname -n)"` | The machine's own name, which a container can't see by itself |
+
+**Podman hosts set up before 0.0.6 need a new file once.** The older one gives Ghostship more of the
+host than it needs; the new one leaves that part out. The container socket is still in it, for the
+container list ([only readings](#only-readings) says how to do without). In this order: update Ghostship, then open the host's page, which now says so and
+shows the new file with the commands, with a line for each disk it showed until now. Bottleship
+doesn't change the file by itself. A Podman host added through Portainer before 0.0.6 was finished has
+no file yet: put the one its page shows in place, with a line for each disk, and it takes over.
+
+With Podman in your own account, a disk that gets something mounted inside its folder later stops
+Ghostship from starting after the host's next restart (`journalctl --user -u ghostship` says ``mount `/mnt/films` to
+`disks/films`: Invalid argument``): delete that disk's `Mount=` line from
+`~/.config/containers/systemd/ghostship.container`, then run `systemctl --user daemon-reload`,
+`systemctl --user reset-failed ghostship` and `systemctl --user start ghostship`.
+
+**Docker hosts set up before 0.0.6 need a new command once too.** The new one gives Ghostship three files
+of the system disk instead of the whole disk; the host's page shows the same disks and details as
+before. In this order: update Ghostship, then open the host's page, which now says so and shows the new
+command. Your other disks aren't in it: Bottleship knows their names, not their folders. The page has a
+command that lists what Ghostship is given now, its address for Bottleship too, so you can write those
+lines again before you run the new one. Until then the old command keeps working.
 
 `GHOSTSHIP_ALLOW` is a list of words, one for each thing the machine allows (default:
 `stats,temperatures,disks`). [All the words](#every-allow-word) are in one table below. An unknown
 word stops Ghostship with a message, so a typo never allows more or less than you meant. Podman
 works through its Docker-compatible socket.
+
+### Only readings
+
+For a host that only gives readings, leave out these lines before you start Ghostship:
+
+| How it runs | Leave out |
+|---|---|
+| Podman as root | Every line with `podman.socket`, `/run/podman`, `system_bus_socket`, `/quadlets`, `journal`, `suricata` or `_GROUP` |
+| Podman in your own account | Every line with `/run/podman`, `/run/user-bus`, `/quadlets`, `journal`, `suricata` or `keep-groups` |
+| Docker | Every line with `docker.sock`, `journal`, `suricata` or `system_bus_socket` |
+
+If `GHOSTSHIP_ALLOW` has `containers` in it, take that word out too. To see containers later, put the
+whole file in place again: with the lines left out, a code alone can't turn containers on. The
+[setup command](CADDY.md#the-quick-way-one-command) leaves the lines out by itself with
+`--ghostship readings`.
+
+### What only looks
+
+The files and commands Bottleship shows, and hosts added through Portainer, also have these lines, so
+that the machine's code can turn on what [only looks](#every-allow-word) with no new file. **They are there
+from the start, before you turn anything on.** The words decide what Ghostship reads and sends.
+
+| Line | For |
+|---|---|
+| `/var/log/journal`, read-only, and its group | `system_logs` |
+| `/run/dbus/system_bus_socket`, with Docker and with Podman as root | `disks_read`, `network_read`, `accounts_read` |
+| `/srv/suricata/log`, read-only, its group, and `GHOSTSHIP_SURICATA_EVE` | `suricata` |
+
+Three things aren't there until you tick a word that needs them under **Set on the host only** and put
+the finished file in place:
+
+- **The machine's own network** (`--network host`, and `GHOSTSHIP_SUBNET`), for `sweep`, `services`,
+  `identify` and `hostwatch`. It opens more than it shows: with it Ghostship can also reach programs that listen only on the machine
+  itself. `suricata` works without it, but then doesn't know which addresses are the machine's own.
+- **The system bus** with Podman in your own account, and on Podman hosts added through Portainer, for
+  `disks_read`, `network_read` and `accounts_read`. There it can do more than look.
+- **lldpd's socket** and its group, for `lldp`, and **libvirt's read-only socket**, for `vms`. Both are
+  gone after a restart until lldpd or libvirt makes them again, so have those start by themselves with
+  the machine. If a socket is missing when Ghostship starts, Podman doesn't start Ghostship, and Docker
+  makes a folder in the socket's place. lldpd can't start until you remove that folder
+  (`sudo rmdir /run/lldpd.socket`).
+
+A line for something the machine doesn't have is left out: the Docker command looks by itself, and the
+commands after a Podman file take it out before Ghostship starts. If you install Suricata,
+lldpd or libvirt later, or remove one, put the file in place again. `snmp` always needs a line of your own
+(`GHOSTSHIP_SNMP`), because it holds your switch's community, which never goes through Bottleship. With
+Podman in your own account, Ghostship reads only what your account can: for `system_logs`, `lldp` and
+`suricata` your account may have to join a group first, and the machine's page has the command.
+Podman passes such a group on only when it runs containers with `crun`, its usual helper
+(`podman info --format '{{.Host.OCIRuntime.Name}}'` says which); on a machine with only `runc`, install
+`crun` and start Ghostship again.
+To give a machine less, delete the lines you don't want: those words then can't be turned on from
+Bottleship. A machine added through Portainer has no file to take lines out of: it always gets the ones
+in the table, for what it has.
 
 ## Graphics cards
 
@@ -186,14 +332,37 @@ is the quadlet for that container before acting, so a container can't point it a
 service. An update downloads the new image under the same tag and restarts the unit; if the new
 version fails, the tag goes back to the old image and the unit is restarted again.
 
-Ghostship needs systemd's bus and permission to start, stop and restart units. For **rootful
-Podman** (quadlets in `/etc/containers/systemd/`), once, as root:
+For **rootful Podman** (quadlets in `/etc/containers/systemd/`), Settings → Host settings shows the quadlet
+file to use, and the host needs nothing else: no user, no change to Podman's socket, no rule. Put it in
+`/etc/containers/systemd/ghostship.container`, then
+`systemctl daemon-reload && systemctl start ghostship` as root. What it does, and why:
+
+- `User=0:0` with `DropCapability=ALL` and `NoNewPrivileges=true`: Podman's socket belongs to root
+  alone, so Ghostship runs as root with every capability taken away. Whoever can open that socket can do
+  anything on the machine, whatever user they are, so a separate user would hold nothing back. systemd
+  lets root restart quadlet services without a rule; Ghostship's own check, above, still applies.
+- `Wants=podman.socket`: starting Ghostship turns Podman's socket on.
+- `Volume=/run/dbus/system_bus_socket:…` and `GHOSTSHIP_SYSTEMD`: systemd's bus, to restart containers
+  that run from a quadlet file. As root this too can do anything on the machine.
+- `Volume=…:/data:U`: Podman gives the data folder to Ghostship's user, so there is no `chown`.
+- `SecurityLabelDisable=true`: for SELinux, as for rootless Podman below.
+
+Tried on Podman 5.4 (Debian 13, 2026-12-22): pairing, the container list and leave to restart a
+service. Not yet tried with SELinux.
+
+### A user of its own (rootful Podman, only for some words)
+
+Ghostship refuses to run as root with `unit_control`, `stack_write` (quadlet stacks), `disks_change`,
+`network_change` or `accounts_change`: polkit's rules are what limit those, and polkit never checks root.
+If you tick one under "Add a host", the page shows these steps too. They also suit you if you want
+systemd itself to limit Ghostship to quadlet services. Once, as root:
 
 ```sh
 # A user of its own for Ghostship (not 65532, which many images use), allowed Podman's socket
 # and the folder it is in (Podman makes /run/podman root-only at every boot).
 mkdir -p /etc/containers/systemd
-useradd --system --user-group --no-create-home --shell /usr/sbin/nologin ghostship
+getent group ghostship >/dev/null || groupadd --system --gid 61500 ghostship
+getent passwd ghostship >/dev/null || useradd --system --uid 61500 --gid 61500 --no-create-home --shell /usr/sbin/nologin ghostship
 mkdir -p /etc/systemd/system/podman.socket.d
 printf '[Socket]\nSocketGroup=ghostship\nExecStartPost=/usr/bin/chgrp ghostship /run/podman\nExecStartPost=/usr/bin/chmod 0750 /run/podman\n' > /etc/systemd/system/podman.socket.d/ghostship.conf
 systemctl daemon-reload && systemctl enable --now podman.socket && systemctl restart podman.socket
@@ -224,7 +393,8 @@ polkit.addRule(function(action, subject) {
 RULES
 ```
 
-Then start Ghostship with Podman's socket and systemd's bus, as that user:
+Then start Ghostship with Podman's socket and systemd's bus, as that user (in the quadlet file,
+`User=` with its two numbers):
 
 ```sh
 podman run -d --name ghostship --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -245,17 +415,14 @@ iptables -I DOCKER-USER -i podman0 -j ACCEPT
 iptables -I DOCKER-USER -o podman0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ```
 
-**Already set up before this?** Older quadlet files mounted Podman's single socket file, which a restart of `podman.socket` leaves behind (Ghostship then showed no containers until it was restarted). In `ghostship.container`, replace the `Volume=…/podman.sock:/var/run/docker.sock` line with `Volume=%t/podman:/run/podman` (rootful: `Volume=/run/podman:/run/podman`) and add `Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock`; for rootful Podman also put the two `ExecStartPost` lines above into the socket's drop-in, then run `daemon-reload`, restart `podman.socket` and Ghostship. Docker keeps its single file: its socket is in `/run` itself.
+**Already set up before this?** Older quadlet files mounted Podman's single socket file, which a restart of `podman.socket` leaves behind (Ghostship then showed no containers until it was restarted). In `ghostship.container`, replace the `Volume=…/podman.sock:/var/run/docker.sock` line with `Volume=%t/podman:/run/podman` (rootful: `Volume=/run/podman:/run/podman`) and add `Environment=GHOSTSHIP_SOCKET=/run/podman/podman.sock`; for rootful Podman also put the two `ExecStartPost` lines above into the socket's drop-in, then run `daemon-reload`, restart `podman.socket` and Ghostship. Without the words above, `User=0:0` and `:U` on the `/data` line do instead of the drop-in. Docker keeps its single file: its socket is in `/run` itself.
 
 For a quadlet to be updated, its `.container` file says so with `AutoUpdate=registry` (Podman
 can't confirm where an image came from, so the container must say it comes from its registry).
 Quadlets with `Pull=always` or `Pull=newer` aren't updated by Ghostship (they would download the
 new image again after a put-back); Podman's own `podman auto-update` suits them.
 
-(The stricter rule above, limited to quadlet services, and the user with its own number are the
-recommended set-up; the live test so far used a rule allowing any unit and uid 65532.)
-
-For **rootless Podman** (Bottleship's own install guide uses it), Settings → Hosts shows the
+For **rootless Podman** (Bottleship's own install guide uses it), Settings → Host settings shows the
 quadlet file to use: put it in `~/.config/containers/systemd/ghostship.container` (make the folder
 first on a new account), switch on D-Bus and Podman's socket for the account once
 (`systemctl --user start dbus.socket`, `systemctl --user enable --now podman.socket`), then
@@ -275,8 +442,8 @@ differently from Docker, and why:
   anything your account can, so SELinux confinement held nothing back; Portainer runs the same
   way. It changes nothing where SELinux is off. Tried on Fedora 45 (Podman 6.1, enforcing,
   2026-12-13).
-- `/` is mounted read-only **with** the mounts inside it: rootless Podman can't leave them out.
-  Rootless, that only shows Ghostship what your account can already read.
+- The system disk is three files of it, read-only: `/` itself isn't mounted, because rootless Podman
+  can't leave out the mounts inside it.
 - **On the machine that runs Bottleship**, a rootless container can't reach Bottleship at the
   machine's own address (it reaches itself). Use `http://host.containers.internal:8585` there.
 - If that machine doesn't run Bottleship, run `sudo loginctl enable-linger $USER` once, so
@@ -426,7 +593,7 @@ the lines are logged under `systemd`).
 
 ### Turning it on: rootful Podman
 
-Once, as root (after the [Quadlets](#quadlets-podman-run-by-systemd) steps above):
+Once, as root (after the steps in [A user of its own](#a-user-of-its-own-rootful-podman-only-for-some-words)):
 
 ```sh
 install -d -o ghostship -g ghostship -m 0750 /etc/containers/systemd/bottleship
@@ -498,6 +665,10 @@ mkdir -p /srv/bottleship/compose
 chown 65532:65532 /srv/bottleship/compose   # the user the Ghostship image runs as (it has no `id` to ask)
 ```
 
+If Ghostship runs as its own user on this host (`--user 61500:61500`, for `unit_control` and the
+three `…_change` words), that is `61500:61500`. When you switch between the two, its data and the
+stacks it wrote must change hands too, or it loses its pairing. The host's page writes those lines.
+
 Then start Ghostship with
 `-v /srv/bottleship/compose:/srv/bottleship/compose -e GHOSTSHIP_COMPOSE_STACKS=/srv/bottleship/compose`
 (the **same path** inside and out, so `./data` in a compose file means the same folder) and the
@@ -547,6 +718,9 @@ deployed until you press **Approve and deploy**.
   folder, the host's network, privileged, a socket, devices…), fails the checks or can't be
   converted waits instead (alert: **A stack update waits for you**); the stack's page shows why,
   with **Review the waiting version**.
+  In a stack that holds any power over the host, only these change without you: the image, the
+  environment, the published ports, the command and the health check. Any other change waits,
+  however it is written. After updating Bottleship, such a stack's next version waits once.
 - A `compose.yaml` in the folder of a quadlet stack is converted on each deploy, with the same
   rules as **Convert to quadlets**.
 - Each check and deploy is in Settings → Activity as the admin who set it up. If they are no
@@ -555,7 +729,7 @@ deployed until you press **Approve and deploy**.
 
 ### Scheduled jobs
 
-Settings → Containers → **Scheduled jobs** has two kinds, per machine, and no others: **Remove
+Settings → Container settings → **Scheduled jobs** has two kinds, per machine, and no others: **Remove
 unused images** (off, every day or every week) and **Update in the window** (off or on). Both
 run in that machine's update window (see "The update window"): a machine without one says
 "Set an update window for this host first." Each runs once per window opening, and "every
@@ -617,7 +791,8 @@ before each action. A name that fails stops Ghostship at start with a message sa
 Reading needs no rule. **Controlling needs a polkit rule written by you** that lists the same
 services and allows only start, stop, restart and reset-failed for them, so even a bug in
 Ghostship couldn't touch any other service. On Debian, polkit has to be installed first
-(`apt install polkitd`). As root, with the `ghostship` user from the Quadlets section:
+(`apt install polkitd`). As root, with the `ghostship` user from
+[A user of its own](#a-user-of-its-own-rootful-podman-only-for-some-words):
 
 ```sh
 cat > /etc/polkit-1/rules.d/51-ghostship-services.rules <<'RULES'
@@ -654,12 +829,189 @@ remove the rule file to take the power away from Ghostship altogether.
 A service stopped on purpose by you (`systemctl stop`) alerts once, because Bottleship can't tell
 who did it, and stays flagged until it runs again. Leave out services that are meant to stop
 (one-shot jobs). A service in a restart loop alerts once, not every time, and at most ten alerts
-an hour come from one machine. Service logs (journald) and user services (`systemctl --user`)
-aren't read.
+an hour come from one machine. User services (`systemctl --user`) aren't read; what services write
+to the system log is on the **System** tab ([The host itself](#the-host-itself-the-system-tab)).
+
+## The host itself (the System tab)
+
+A host's page has a **System** tab for the machine itself. Each part is off until its word is allowed,
+with the machine's own code or in its `GHOSTSHIP_ALLOW`. It needs two-factor sign-in, and on
+a host the Admin added, only the Admin can open it. Ghostship reads when you open the page;
+Bottleship keeps nothing.
+
+### System logs
+
+What systemd's journal holds: the messages of the kernel, services and programs. Search them, show
+warnings or errors only, one service, or the last hour, day, week or month; follow new ones live;
+download up to 5,000. A chart counts them over the time you chose, and shows warnings and errors
+only on a machine with too many messages to count in time.
+
+A journal can hold **anything a program writes**, also what your containers write if their logs go
+to the journal (Podman's default), even for a container labelled `ghostship.deny=logs`. Ghostship
+hides the passwords and keys it recognises, but it can't recognise every one. That is why it is off
+until you turn it on, and why a passkey can't.
+
+A file or command from Bottleship has the first two steps in it. By hand:
+
+1. The journal has to be kept on disk: `/var/log/journal` exists on most systems. If not:
+   `sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald`.
+2. Give Ghostship the folder, read only, and the group that may read it (find its number with
+   `stat -c %g /var/log/journal`). In a quadlet:
+
+   ```ini
+   Volume=/var/log/journal:/journal:ro
+   PodmanArgs=--group-add=999
+   ```
+
+   (`GroupAdd=999` says the same, but Podman 4.9, in Ubuntu 24.04, refuses the whole file for it.)
+
+   In compose:
+
+   ```yaml
+       volumes:
+         - /var/log/journal:/journal:ro
+       group_add:
+         - "999"
+   ```
+
+   With **rootless** Podman, add the user that runs Ghostship to the group
+   (`sudo usermod -aG systemd-journal ghostship`, then sign it in again) and use
+   `PodmanArgs=--group-add=keep-groups`. With SELinux, add `SecurityLabelDisable=true`: never relabel the journal
+   with `:z`.
+3. Restart Ghostship, and turn `system_logs` on with the machine's code, or add it to `GHOSTSHIP_ALLOW`.
+
+`GHOSTSHIP_JOURNAL` names the folder if you mount it somewhere other than `/journal`. Ghostship
+reads it with systemd's own `journalctl`, which is in its image, with fixed arguments: what you type
+is only ever text to find or a service's name.
+
+### Disks, network settings and accounts
+
+Ghostship asks the machine's own services for these, over the machine's system bus:
+
+| Part | Word | Who answers | What it shows |
+|---|---|---|---|
+| Disks | `disks_read` | UDisks2 (`udisks2`) | each disk, what is on it, where it is mounted, and disks that work as one (RAID, btrfs) |
+| Network settings | `network_read` | NetworkManager | each network card with its addresses, router and name servers, and the machine's name |
+| Accounts | `accounts_read` | AccountsService (`accountsservice`) | the people with an account, who is an administrator, and when they last signed in |
+
+A machine without one of these services says so on that part; the others still work. Reading needs
+no rights on the machine and no polkit rule; [changing](#changing-them-from-bottleship) does. Passwords and Wi-Fi keys are never read, and accounts
+made for services aren't listed.
+
+1. Give Ghostship the system bus. In a quadlet:
+
+   ```ini
+   Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+   ```
+
+   In compose:
+
+   ```yaml
+       volumes:
+         - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+   ```
+
+   You may have this line already, for quadlets or system services. With SELinux, add
+   `SecurityLabelDisable=true`.
+2. With Docker only: the bus answers no account the machine doesn't know, and the image's is 65532.
+   Give the machine one, once, as root. It has no rights and can't sign in:
+
+   ```sh
+   getent passwd 65532 >/dev/null || useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin ghostship-container
+   ```
+
+   Not needed if Ghostship runs as [a user of its own](#a-user-of-its-own-rootful-podman-only-for-some-words).
+   Until then these three stay under "Set on the host only" for that machine; ticking one there shows
+   this command too.
+3. Restart Ghostship, and turn the words you want on with the machine's code, or add them to
+   `GHOSTSHIP_ALLOW`. A file or command from Bottleship has the first step in it.
+
+How full a place is shows only for the disks Ghostship can see: the system disk, and each other disk
+with its own line
+([What the start command mounts](#what-the-start-command-mounts)). `GHOSTSHIP_SYSTEM_BUS` names the
+bus if it is somewhere other than `unix:path=/run/dbus/system_bus_socket`.
+
+### Changing them from Bottleship
+
+With a second word each, the same three parts also have buttons. **These words are powerful:** who can
+add an administrator, or change a disk, can take over the machine. They are off unless you add them
+here, on the machine, and write the polkit rule below.
+
+| Word (with the one for reading) | What it allows |
+|---|---|
+| `disks_change` | mount and unmount places the system doesn't use; erase and format a disk that isn't in use |
+| `network_change` | the IPv4 address, router and name servers of a cable or Wi-Fi card NetworkManager looks after |
+| `accounts_change` | add, change, lock, unlock and remove people's accounts, administrators too |
+
+- **Every change needs a new six-digit code** from the authenticator you set up with `ghostship qr`.
+  Ghostship checks the code itself, so Bottleship doesn't ask for your password too, and says each
+  change in its own log; Bottleship puts each one in its activity log.
+- **Disks:** a disk the system runs from, one with something mounted, one in a disk group and one
+  with encryption or swap on it can't be formatted. Neither can two disks that look just the same
+  and have no serial number of their own. You type the disk's name to confirm, and Ghostship checks
+  that it is still the very disk the page showed: a restart can swap device names.
+  **Bottleship can't always see that a virtual machine uses a disk.** With `vms` in `GHOSTSHIP_ALLOW`
+  Ghostship asks libvirt and leaves the disks its machines name alone;
+  without it, and for disks handed over another way (a whole controller, a storage pool, Proxmox),
+  check that yourself before you format one. Formatting
+  makes one new part over the whole disk (ext4, XFS, Btrfs, exFAT or FAT; the machine needs that
+  kind's own tools). The machine chooses where a place is mounted: the place `/etc/fstab` names, or
+  else a folder under `/run/media` or `/media`. A mount that isn't in `/etc/fstab` is gone after a
+  restart.
+- **Network:** new settings are **on trial for one minute**. NetworkManager itself goes back to the old
+  ones unless someone presses **Keep them**, even if Ghostship or Bottleship can't be reached, and a
+  restart of the machine during the trial brings the old ones back too. IPv6, Wi-Fi networks, the
+  firewall and cards made by containers or a VPN are shown only.
+- **Accounts:** the last administrator can't be locked, removed or made a normal user. root,
+  `ghostship` and accounts made for services are never touched. Removing an account leaves its files,
+  and is refused while the person is signed in. **Locking stops the password only**: SSH keys the
+  person has on the machine still work. Bottleship sends the password's hash, never the password, and
+  neither keeps nor logs it.
+
+**Ghostship must run as the `ghostship` user** (not root), as for quadlets: it asks the machine's
+services, and polkit decides. Ghostship doesn't start with one of these words if it runs as root.
+As root, with the `ghostship` user from
+[A user of its own](#a-user-of-its-own-rootful-podman-only-for-some-words), write the rule and leave out the lists
+you don't want:
+
+```sh
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/53-ghostship-host.rules <<'RULES'
+polkit.addRule(function(action, subject) {
+    if (subject.user != "ghostship") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var disks = [
+        "org.freedesktop.udisks2.filesystem-mount",
+        "org.freedesktop.udisks2.filesystem-mount-system",
+        "org.freedesktop.udisks2.filesystem-fstab",
+        "org.freedesktop.udisks2.filesystem-unmount-others",
+        "org.freedesktop.udisks2.modify-device",
+        "org.freedesktop.udisks2.modify-device-system"
+    ];
+    var network = [
+        "org.freedesktop.NetworkManager.checkpoint-rollback",
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.system"
+    ];
+    var accounts = [
+        "org.freedesktop.accounts.user-administration"
+    ];
+    // Leave out the lists you don't want.
+    if (disks.concat(network, accounts).indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+RULES
+```
+
+Then add the words to `GHOSTSHIP_ALLOW` and restart Ghostship. A machine that refuses says so on the
+page, and nothing is changed.
 
 ## The container map
 
-**Settings → Containers** (also linked from each machine's page) draws what every machine runs:
+**Settings → Container settings** (also linked from each machine's page) draws what every machine runs:
 its Podman pods and compose projects, their containers, and, for each app Bottleship puts behind
 Caddy, the way in from the internet ("sonarr.example.com → Caddy → through the gate →
 sonarr:8989"). Watchdog warnings sit on the container they are about. Below the map are tables
@@ -713,7 +1065,7 @@ its registry" needs `update` allowed (see below).
 ## A container's page
 
 Click a container's name anywhere in Bottleship (a machine's Containers tab, the Machines table
-and tiles, Settings → Containers) to open its own page. It has three tabs:
+and tiles, Settings → Container settings) to open its own page. It has three tabs:
 
 - **Details** (needs `inspect`): the image, command, restart rule, ports, mounts, networks,
   environment and labels, asked from the machine each time. Values that look like secrets
@@ -729,7 +1081,7 @@ and tiles, Settings → Containers) to open its own page. It has three tabs:
 - **Logs** (needs `logs`): see below.
 
 The page also has **Open in Dozzle** when a Dozzle app is set up on the same machine, and
-**Open in Grafana** when Settings → Containers has a Grafana link template (it must start with
+**Open in Grafana** when Settings → Container settings has a Grafana link template (it must start with
 your Grafana app's address). Opening a container's details or logs goes in Settings → Activity.
 
 ## Reading a container's logs
@@ -831,6 +1183,23 @@ image", "started with --rm"). **Show** picks **Update available**, **Can't updat
 data in named volumes says so: a newer image may change that data so the old version can't read
 it.
 
+The Containers list marks each of these with a blue arrow before the image's name. While there
+is one, two buttons stand beside **Pause updates** (which only pauses the page's own refreshing):
+**Needs update** lists just those containers, and **Update all** opens **What is changing**, as the
+arrow does. Updating a container clears its mark.
+
+**What is changing** (for an admin who has passed the second step) has one card for each image:
+the version now and the newer one, the day it was built, the release notes, the named volumes
+whose data the new version may change, and a tick box for each container. **Update** then works
+like **With selected, Update**, at most 50 at a time.
+
+The versions and the project page come from labels the image's maker put in it
+(`org.opencontainers.image.version` and `.source`), so an image without them shows less.
+Ghostship reads the newer image's labels from its registry, a few files and not the image, for at
+most 20 newer images a check; Docker Hub counts such reads toward its download limit. Release
+notes are asked from GitHub only when you open the screen, and only for images whose project page
+is there; see [PRIVACY.md](PRIVACY.md).
+
 How Ghostship knows:
 
 - **Podman's own check** when Podman has one. Newer Podman answers on its socket and needs
@@ -922,7 +1291,7 @@ problem counts as fixed after five minutes without it, so a crash loop isn't tol
 broken again over and over. At most ten alerts an hour are sent about one machine; past that, one
 summary says to look at its page. A disk or reading that is no longer reported (unmounted, or
 turned off) is simply dropped, not told as fixed. Disk health (SMART) is read by a small timer on
-the machine rather than by Ghostship, which never runs as root: see
+the machine rather than by Ghostship, which has no access to the drives themselves: see
 [Drive health](#drive-health-smart).
 
 ### The watchdog
@@ -999,7 +1368,7 @@ Bottleship can't send an alert while it is down itself. Two things help:
 
 Off unless the machine allows it. With `devices`, Ghostship reads the machine's neighbour table
 (the devices it has talked to recently) every 10 minutes and sends it to Bottleship, which shows
-them on **Settings → Network** with what your router reports. No packets are sent.
+them on **Settings → Network settings** with what your router reports. No packets are sent.
 
 With `sweep` as well, once an hour (or as `GHOSTSHIP_SWEEP_EVERY` says) Ghostship sends one empty packet to each address in **one home
 subnet** you name, so the neighbour table fills with everything that's on. Only `10.x`,
@@ -1075,8 +1444,7 @@ host's network (`network_mode: host`); otherwise it sees only the container's ad
 
 ## Host watch
 
-With `hostwatch` in `GHOSTSHIP_ALLOW` (only the machine's own setting can turn it on or off;
-Bottleship can't), Ghostship reads a few things about the machine every 5 minutes and Bottleship
+With `hostwatch` allowed (in `GHOSTSHIP_ALLOW`, or with the machine's own code), Ghostship reads a few things about the machine every 5 minutes and Bottleship
 warns, through the machine's warnings and your alerts, about:
 
 | Warning | Read from |
@@ -1198,9 +1566,10 @@ yet.
 The machine's page can show each drive's health, like Scrutiny: whether the drive says it is
 failing, its temperature, hours on, wear (NVMe), and sectors it moved or can't read. Bottleship
 alerts you when a drive says it is failing, has a critical warning, or has sectors it can't read.
-Reading SMART needs root, and Ghostship never runs as root, so a small timer on the machine reads
+Reading SMART needs root with raw access to the disks, which Ghostship never has, so a small timer on the machine reads
 it every hour and writes one file Ghostship reads. Serial numbers are never kept. As root, once
-(Debian or Ubuntu: `apt install smartmontools jq`):
+(Debian or Ubuntu: `apt install smartmontools jq`). With **Drive health** ticked, the page that adds a
+host and **Show the file to copy** on the host's page give these steps too:
 
 ```sh
 mkdir -p /var/lib/ghostship-smart
@@ -1268,7 +1637,7 @@ form, and keeps at most 64 drives (the page says how many more there are). A dri
 `smartctl --scan` lists what it can reach.
 
 **What it needs, plainly.** `smartctl` can only read a drive as root (or with the same raw access to
-the disks), which is why the hourly timer above runs as root and Ghostship does not: Ghostship only
+the disks), which is why the hourly timer above does it and Ghostship does not: Ghostship only
 reads the file the timer writes. Run as anyone else, `smartctl` says "permission denied" and the file
 has nothing for that drive. The full SMART attribute table (an ATA drive's attributes, an NVMe
 drive's health log, a SAS or SCSI drive's error counters) is already in the same `smartctl -j -a`
@@ -1316,7 +1685,24 @@ nothing about themselves and are not listed.
 Each power is off until the machine allows it. The words marked **machine only** can be turned on
 only in `GHOSTSHIP_ALLOW` on the machine itself: Bottleship can never add or remove them.
 
-| Word | What it allows | Machine only |
+The words marked **code only** only look at things. `GHOSTSHIP_ALLOW` can have them, and the **6-digit
+code of the machine's own Ghostship** turns them on and off from the machine's page. A passkey can't,
+because a taken-over Bottleship could ask for one during a sign-in. They stay off until you turn
+them on. The files and commands Bottleship shows already give Ghostship what these words read, where
+the machine has it ([What only looks](#what-only-looks)). The page offers only the ones that can work on that
+machine. The rest are listed under **Set on the host only** until the machine has the newer Ghostship and
+the new file. After giving up the code for 15 minutes, anything that controls Bottleship in that time
+can turn them on too, `system_logs` included, and logs can hold passwords.
+
+**You don't have to write that file by hand.** On the host's page, under **Set on the host only**, tick
+what you want and press **Show the file to copy**. Bottleship shows Ghostship's whole file for the way it
+runs there (root Podman, your own account's Podman, or Docker) with every line each word needs, what the
+host must have first, and the commands. It changes nothing itself. The file replaces the one you have,
+so copy over lines you added yourself, such as more disks or a graphics card. `unit_control`,
+`disks_change`, `network_change` and `accounts_change` are left out for Podman in your own account: there,
+the polkit rule would give every program you run the same power.
+
+| Word | What it allows | Who can turn it on |
 |---|---|---|
 | `stats` | Processor, memory, load and uptime readings (on by default) | |
 | `temperatures` | Temperature readings (on by default) | |
@@ -1338,12 +1724,12 @@ only in `GHOSTSHIP_ALLOW` on the machine itself: Bottleship can never add or rem
 | `pause` | Pausing a container and resuming it | |
 | `healthcheck` | Running a container's health check now (Podman; Docker has no call for it) | |
 | `rename` | Renaming a container (not a quadlet: change its file in Stacks) | |
-| `storage_create` | Making volumes (name, labels, and the `local` driver's options: type none, tmpfs, nfs or nfs4; a folder of the machine only inside `GHOSTSHIP_STACK_BIND_ROOTS`, unless `stack_powers`) and networks (bridge, macvlan or ipvlan, with subnet, gateway, range, internal and labels; macvlan and ipvlan name the interface). The engines' own networks can't be made or removed | |
-| `images` | The Images part's tools: download an image (with the machine's own registry logins, never Bottleship's), search Docker Hub through the engine, give an image another name, save a container as an image (not protected ones), download an image as a `.tar` and upload one (up to 8 GiB, in 40 KiB pages through a file in the data folder's `images-moving/`, at most two at once, removed when done or after 30 minutes) | |
+| `storage_create` | Making volumes (name, labels, and the `local` driver's options: type none, tmpfs, nfs or nfs4; a folder of the machine, or any device that is a path, only inside `GHOSTSHIP_STACK_BIND_ROOTS` and never through a symbolic link, unless `stack_powers`; each option once) and networks (bridge, macvlan or ipvlan, with subnet, gateway, range, internal and labels; macvlan and ipvlan name the interface). The engines' own networks can't be made or removed | |
+| `images` | The Images part's tools: download an image (with the machine's own registry logins, never Bottleship's), search Docker Hub through the engine, give an image another name, save a container as an image (not protected ones; this also needs `console`, since the image holds the container's files and hidden values), download an image as a `.tar` and upload one (up to 8 GiB, in 40 KiB pages through a file in the data folder's `images-moving/`, at most two at once, removed when done or after 30 minutes). **Names in use stay on their images:** a name that a container on the machine was made from, that a stack or quadlet file Ghostship reads names, or that a quadlet's container seen running here was made from (remembered in the data folder's `quadlet-images.json`, at most 300, forgotten when systemd no longer knows the unit; if that file can't be read, no name is moved until it is moved away on the machine) can't be given to another image, by a new name, by saving a container or by an upload that carries it. So a stopped quadlet or a compose project taken down doesn't start again from another image. If Ghostship can't read the machine's containers or images, it refuses. Not covered: a stack file over 32 KB or past the first 800, a name written with a variable (`${TAG}`, `%i`), a compose service that builds its image, and a quadlet or compose project in a folder Ghostship can't read that it never saw running. A machine that allows both `stack_write` and `stack_powers` holds no name, since Bottleship can run any image there with any power | |
 | `events` | The engine's events on the machine's Events part: the last hour, then new ones every 5 seconds while the page is open; filter by kind and search by action or name. Only each event's time, kind, action, name and image are sent, never its other attributes | |
 | `console` | Machine only. Showing a container's hidden values one at a time (Details tab, **Show**, with the two-step code; logged by name, never the value, never kept), and a **Console** in a running container: a command (a shell, or another) as a chosen user, or attaching to its own process. Two-step and the password; one per admin per container, at most 4 on a machine; closed after 15 minutes without typing, after an hour at most, when the sign-in ends, or when what the machine allows changes; opening and closing logged, never what was typed or shown. Whoever can open a shell can read the hidden values anyway, so only someone on the machine can allow it. A protected container has neither, unless its label `ghostship.allow` lists `console` | |
-| `app_files` | Copying the one file Bottleship imports from a known app (Uptime Kuma, Homarr, Homepage, Portainer, Dozzle, Caddy), when an admin with two-factor presses **Import** ([Moving from another app](IMPORT.md#from-your-server)). Such a file can hold the app's passwords. Which file is on Ghostship's own list; Bottleship only names the app. The app isn't stopped or changed, and the copy is deleted once it is read. A container labelled `ghostship.deny=app_files` refuses | **machine only** |
-| `create` | Making containers and pods through the engine: **Add container**, **Duplicate**, **Edit** (made again in its place, the old one put back if the new one fails) and **Recreate**. Privileged, devices, extra capabilities, the machine's network and folders outside the bind roots also need `stack_powers` and a second press. On Podman with `stack_write` and `stack_powers`, Add container and Add pod write a `.container` or `.pod` file through Stacks' review instead | |
+| `app_files` | Copying the one file Bottleship imports from a known app (Uptime Kuma, Homarr, Homepage, Portainer, Dozzle, Caddy, Homelable, Beszel), when an admin with two-factor presses **Import** ([Moving from another app](IMPORT.md#found-on-your-hosts)). Such a file can hold the app's passwords. Which file is on Ghostship's own list; Bottleship only names the app. The app isn't stopped or changed, and the copy is deleted once it is read. A container labelled `ghostship.deny=app_files` refuses | **machine only** |
+| `create` | Making containers and pods through the engine: **Add container**, **Duplicate**, **Edit** (made again in its place, the old one put back if the new one fails) and **Recreate**. Privileged, devices, extra capabilities, the machine's network and folders outside the bind roots also need `stack_powers` and a second press. A volume of a protected container isn't given to another container (Ghostship's own never; the others only with `stack_powers`; if the machine's containers can't be read, no volume is given). **Edit** keeps the volumes its container already has, also one it shares with a protected container, but never turns a read-only one into a writable one; **Duplicate** makes another container, so it is refused. A volume stays its protected container's while that container is stopped, removed or being made again: Ghostship remembers the volumes it has seen protected containers with (the data folder's `protected-volumes.json`, at most 300 volumes and 8 containers for each). A volume leaves the list when the engine says it is gone, or when you take the protection off on the machine: once Ghostship sees a container by the remembered name, with that volume and no longer protected, the volume is free again (unless another protected container was seen with it). So that this can't be arranged from Bottleship, a container can't be renamed to a name the list holds. If that list can't be read, no named volume is given until the file is moved away on the machine, which starts the list again. Any other volume on the machine can be given to a new container, so with `create` Bottleship can read and change the data of apps that aren't protected: give a container the label `ghostship.protected=true` to keep its volumes its own (Bottleship then never touches that container either). A folder of the machine is walked from its bind root first, as for stacks: one reached through a symbolic link is refused, and so is one in a bind root Ghostship can't see (mount each bind root into Ghostship's container at the same path, read-only). A link made after that check and before the engine mounts the folder is still followed, so keep the bind roots folders that containers you don't trust can't write to. Without `console`, hidden values are kept only in a container with the same image, the same program and no folder the first one doesn't have; otherwise write them out. On Podman with `stack_write` and `stack_powers`, Add container and Add pod write a `.container` or `.pod` file through Stacks' review instead | |
 | `processes` | The processes inside a container (the engine's `top`), on its Stats tab, sortable and searchable; command lines hidden like log lines | |
 | `reconfigure` | Changing a running container's restart policy, and connecting it to or disconnecting it from a network (not a quadlet: change its file in Stacks; disconnecting its only network asks first) | |
 | `registries` | Registry logins kept on the machine, for update checks and updates ([Private registries](#private-registries)) | |
@@ -1351,24 +1737,31 @@ only in `GHOSTSHIP_ALLOW` on the machine itself: Bottleship can never add or rem
 | `unit_control` | Starting, stopping and restarting those system services | **machine only** |
 | `watch` | This machine may watch Bottleship and tell you when it stops answering ([When Bottleship itself is down](#when-bottleship-itself-is-down)) | |
 | `devices` | Reading this machine's neighbour table, for the network map | |
-| `sweep` | Looking for devices on chosen subnets, and their names ([Finding the devices on your network](#finding-the-devices-on-your-network)) | **machine only** |
-| `services` | The service check: which common ports answer on devices already found | **machine only** |
-| `identify` | With `services`: asking each open app port one plain web question to see which app answers, and the camera (554), remote desktop (3389), UPS monitor (3493) and VNC (5900) ports their protocol's first step, never signing in | **machine only** |
-| `snmp` | Reading the switches named in `GHOSTSHIP_SNMP` over SNMP, read only, to say which port each device is on ([the network map guide](NETWORK.md#which-switch-port-a-device-is-on)); the switches' read passwords stay on the machine | **machine only** |
-| `vms` | Listing the virtual machines of a libvirt (KVM/QEMU) host, read only, from libvirt's read-only socket ([Virtual machines](NETWORK.md#virtual-machines-on-a-libvirt-host)) | **machine only** |
+| `sweep` | Looking for devices on chosen subnets, and their names ([Finding the devices on your network](#finding-the-devices-on-your-network)) | **code only** |
+| `services` | The service check: which common ports answer on devices already found | **code only** |
+| `identify` | With `services`: asking the ports of 316 well-known apps and services (150 ports) a few fixed questions to see which answers, and the camera (554), remote desktop (3389), UPS monitor (3493) and VNC (5900) ports their protocol's first step, never signing in | **code only** |
+| `snmp` | Reading the switches named in `GHOSTSHIP_SNMP` over SNMP, read only, to say which port each device is on ([the network map guide](NETWORK.md#which-switch-port-a-device-is-on)), and, while the map shows traffic, the bytes each port counted; the switches' read passwords stay on the machine | **code only** |
+| `vms` | Listing the virtual machines of a libvirt (KVM/QEMU) host, read only, from libvirt's read-only socket ([Virtual machines](NETWORK.md#virtual-machines-on-a-libvirt-host)) | **code only** |
 | `wake` | Waking a device with Wake-on-LAN | |
-| `hostwatch` | Host watch: new listening ports, risky containers, changed compose and quadlet files, failed SSH logins ([Host watch](#host-watch)) | **machine only** |
-| `suricata` | Reading Suricata's intrusion alerts ([Intrusion alerts from Suricata](#intrusion-alerts-from-suricata)) | **machine only** |
+| `hostwatch` | Host watch: new listening ports, risky containers, changed compose and quadlet files, failed SSH logins ([Host watch](#host-watch)) | **code only** |
+| `system_logs` | Reading the machine's own system logs (systemd's journal) on its System tab ([System logs](#system-logs)) | **code only** |
+| `disks_read` | Listing the machine's disks, what is on them and where, on its System tab ([Disks, network settings and accounts](#disks-network-settings-and-accounts)) | **code only** |
+| `network_read` | Reading the machine's network settings ([Disks, network settings and accounts](#disks-network-settings-and-accounts)) | **code only** |
+| `accounts_read` | Listing the people with an account on the machine ([Disks, network settings and accounts](#disks-network-settings-and-accounts)) | **code only** |
+| `disks_change` | Mounting, unmounting and formatting disks ([Changing them from Bottleship](#changing-them-from-bottleship)) | **machine only** |
+| `network_change` | Changing network settings, on trial for a minute ([Changing them from Bottleship](#changing-them-from-bottleship)) | **machine only** |
+| `accounts_change` | Adding, changing, locking and removing accounts ([Changing them from Bottleship](#changing-them-from-bottleship)) | **machine only** |
+| `suricata` | Reading Suricata's intrusion alerts ([Intrusion alerts from Suricata](#intrusion-alerts-from-suricata)) | **code only** |
 | `stack_read` | Reading stack files in full, including any passwords in them ([Stacks](#stacks-writing-quadlet-and-compose-files-from-bottleship)) | **machine only** |
 | `stack_write` | Writing, deploying and removing stacks, only in Bottleship's own folders ([Stacks](#stacks-writing-quadlet-and-compose-files-from-bottleship)) | **machine only** |
-| `stack_powers` | Stacks with power over the machine itself (privileged, devices, the host's network, any folder): **root on the machine** ([Powers over the machine](#powers-over-the-machine)) | **machine only** |
+| `stack_powers` | Stacks with power over the machine itself (privileged, devices, the host's network, any folder): **root on the machine** ([Powers over the machine](#powers-over-the-machine)). That includes Ghostship's own data: its keys and what the machine allows | **machine only** |
 
 
 The list starts as `GHOSTSHIP_ALLOW` (it knows `stats`, `temperatures`, `disks`, `gpus`, `drives`, `containers`,
 `start`, `stop`, `restart`, `kill`, `pause`, `healthcheck`, `rename`, `reconfigure`, `processes`, `create`, `storage_create`, `events`, `images`, `console` and `app_files` (both machine only), `logs`, `inspect`, `prune`, `prune_volumes`, `pods`, `remove`, `registries`, `update`, `watch`, `devices`, `sweep`, `hostwatch`,
-`suricata`, `services`, `wake`, `units`, `unit_control`, `lldp`, `identify`, `snmp`, `vms`, `stack_read`, `stack_write` and `stack_powers`; see [SECURITY_ALERTS.md](SECURITY_ALERTS.md) for `suricata`, and
+`suricata`, `services`, `wake`, `units`, `unit_control`, `lldp`, `identify`, `snmp`, `vms`, `system_logs`, `disks_read`, `network_read`, `accounts_read`, `disks_change`, `network_change`, `accounts_change`, `stack_read`, `stack_write` and `stack_powers`; see [SECURITY_ALERTS.md](SECURITY_ALERTS.md) for `suricata`, and
 [the network map guide](NETWORK.md#which-devices-answer-and-waking-one) for the service check and
-waking devices, and for `lldp` and `identify`). `sweep`, `hostwatch`, `suricata`, `services`, `unit_control`, `prune_volumes`, `lldp`, `identify`, `snmp`, `vms`, `stack_read`, `stack_write` and `stack_powers` are set only by `GHOSTSHIP_ALLOW`
+waking devices, and for `lldp` and `identify`). `unit_control`, `prune_volumes`, `console`, `app_files`, `disks_change`, `network_change`, `accounts_change`, `stack_read`, `stack_write` and `stack_powers` are set only by `GHOSTSHIP_ALLOW`
 on the machine. To change the rest from Bottleship, go to the machine's page, **What
 this machine allows**, tick what you want, and give the **6-digit code from the authenticator
 app** you scanned when pairing. Ghostship checks the code itself; a right one lets Bottleship
@@ -1379,9 +1772,15 @@ Without the phone, on the machine:
 ```sh
 docker exec ghostship ghostship unlock        # open changes for 15 minutes
 docker exec ghostship ghostship allow reset   # back to GHOSTSHIP_ALLOW
+docker exec ghostship ghostship passkey list  # passkeys that may approve changes
 ```
 
 The changed list is kept in Ghostship's `/data`, so it survives restarts.
+
+**Wi-Fi signal.** A Wi-Fi card that is joined to a network shows its signal in dBm beside its
+speeds (closer to 0 is stronger). It is part of `stats`, only reads, and needs no extra right.
+Ghostship sees the card only on the host's network (`network_mode: host`); otherwise, or with no
+Wi-Fi, nothing is shown. There is no history of it.
 
 ## History
 
@@ -1482,6 +1881,7 @@ charts a row, and tabs or everything on one page.
   tab also stacks each container's disk speed.
 - **Containers**: this machine's containers, the same list as the Containers page.
 - **Services**, **Drives**, **Traffic**.
+- **System**: the machine itself ([The host itself](#the-host-itself-the-system-tab)).
 
 **⋯ → Pick a stretch of time** opens the graphs for any window in the last 7 days, or 3 months of
 daily figures. The host name and Ghostship's version show only after a second step.

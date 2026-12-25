@@ -18,9 +18,11 @@
 pub mod archive;
 pub mod lock;
 pub mod make;
+pub mod other_disk;
 pub mod restore;
 #[cfg(test)]
 mod round_trip;
+pub mod words;
 
 use std::fmt;
 use std::io;
@@ -443,6 +445,8 @@ impl Backups {
                 } else {
                     crate::events::EventKind::BackupFinished
                 };
+                let ok = kind == crate::events::EventKind::BackupFinished;
+                crate::alerts::weekly::note_backup(&transaction, ok, now)?;
                 crate::events::record(&transaction, kind, "scheduled", now)?;
                 transaction.commit()
             })

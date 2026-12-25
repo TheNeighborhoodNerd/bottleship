@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 use super::MAX_TABS;
 use super::grid::{self, Rect};
+use super::shape::ContainerOptions;
 use super::widgets::{self, OptionRefused};
 
 /// Most containers and items one board may have.
@@ -252,12 +253,38 @@ fn new_id_ok(id: &Ref) -> bool {
 
 /// Container options kept: the ones step 48 draws (see `shape.rs`).
 fn clean_container_options(given: &Value) -> Map<String, Value> {
-    let mut clean = Map::new();
-    for (key, default) in [("showLabel", true), ("collapsible", false)] {
-        let on = given.get(key).and_then(Value::as_bool).unwrap_or(default);
-        clean.insert(key.to_string(), Value::Bool(on));
+    match ContainerOptions::from_json(&given.to_string()).to_json() {
+        Value::Object(clean) => clean,
+        _ => Map::new(),
     }
-    clean
+}
+
+/// Puts every card of a deck (#583) where the deck is: the deck's width,
+/// and its height less the row the card names take. Whatever place the page
+/// sent for a card is not used.
+fn fill_decks(containers: &mut [CheckedContainer]) -> HashSet<Ref> {
+    let decks: HashMap<Ref, Vec<(i64, Rect)>> = containers
+        .iter()
+        .filter(|c| c.options.get("deck") == Some(&Value::Bool(true)))
+        .map(|c| (c.id.clone(), c.places.clone()))
+        .collect();
+    for card in containers {
+        if let Some(places) = decks.get(&card.parent) {
+            card.places = places
+                .iter()
+                .map(|(layout, deck)| {
+                    let rows = deck.h.saturating_sub(1).max(1);
+                    (*layout, Rect::new(0, 0, deck.w, rows))
+                })
+                .collect();
+            // A card is not itself a deck.
+            for key in ["deck", "rotate", "seconds"] {
+                card.options.remove(key);
+            }
+        }
+    }
+    // Ones that were cards no longer count.
+    decks.into_keys().collect()
 }
 
 /// Checks a save against the board as stored. Every problem found is
@@ -515,6 +542,14 @@ pub fn check(save: &SaveBoard, existing: &Existing) -> Result<Checked, Vec<SaveR
         return Err(refused);
     }
 
+    let decks = fill_decks(&mut checked_containers);
+    // An item sits on one of a deck's cards, never in the deck itself.
+    for item in &checked_items {
+        if decks.contains(&item.parent) {
+            refused.push(SaveRefused::UnknownParent { id: show(&item.id) });
+        }
+    }
+
     // The grid: per layout and per parent, everything fits and nothing
     // overlaps. A tab has the layout's columns and grows; a container has
     // its own width and height in that layout.
@@ -522,6 +557,8 @@ pub fn check(save: &SaveBoard, existing: &Existing) -> Result<Checked, Vec<SaveR
         let mut by_parent: HashMap<&Ref, Vec<(&Ref, Rect)>> = HashMap::new();
         for (id, parent, places) in checked_containers
             .iter()
+            // Cards share their deck's cells: one is shown at a time.
+            .filter(|c| !decks.contains(&c.parent))
             .map(|c| (&c.id, &c.parent, &c.places))
             .chain(checked_items.iter().map(|i| (&i.id, &i.parent, &i.places)))
         {

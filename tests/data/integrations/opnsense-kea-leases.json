@@ -1,0 +1,51 @@
+{
+    "total": 2,
+    "rowCount": 2,
+    "current": 1,
+    "rows": [
+        {
+            "address": "192.168.1.100",
+            "prefix_len": 128,
+            "type": "",
+            "hwaddr": "00:11:32:aa:bb:cc",
+            "duid": "",
+            "client_id": "",
+            "iaid": "",
+            "valid_lifetime": 4000,
+            "expire": 1797892896,
+            "hostname": "nas",
+            "state": 0,
+            "if": "vtnet0",
+            "if_descr": "LAN",
+            "is_reserved": [],
+            "if_name": "lan",
+            "mac_info": "Synology Incorporated"
+        },
+        {
+            "address": "192.168.1.101",
+            "prefix_len": 128,
+            "type": "",
+            "hwaddr": "b8:27:eb:12:34:56",
+            "duid": "",
+            "client_id": "",
+            "iaid": "",
+            "valid_lifetime": 4000,
+            "expire": 1797892896,
+            "hostname": "",
+            "state": 0,
+            "if": "vtnet0",
+            "if_descr": "LAN",
+            "is_reserved": [],
+            "if_name": "lan",
+            "mac_info": "Raspberry Pi Foundation"
+        }
+    ],
+    "stats": {
+        "active": 2,
+        "inactive": 0,
+        "total": 2
+    },
+    "interfaces": {
+        "lan": "LAN"
+    }
+}

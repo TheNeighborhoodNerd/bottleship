@@ -137,7 +137,8 @@ pub fn check(form: &EngineForm) -> Result<EngineForm, Vec<EngineRefused>> {
 }
 
 /// Whether an engine's address is Google's or YouTube's (any of Google's
-/// country domains too). Bottleship doesn't offer them (2026-11-25), whether typed in Settings or brought in by an
+/// country domains too). Bottleship doesn't offer them (decided
+/// 2026-11-25), whether typed in Settings or brought in by an
 /// import.
 pub fn is_google(template: &str) -> bool {
     let Some(origin) = crate::boards::faces::frame_origin(template) else {

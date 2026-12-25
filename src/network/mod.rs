@@ -6,18 +6,28 @@
 //! Device names and addresses are household members' data: only admins see
 //! them, and only the newest sighting from each source is kept.
 
+pub mod counters;
 pub mod diagram;
 pub mod history;
+pub mod layout;
 pub mod live;
 pub mod lldp;
 pub mod map;
 pub mod oui;
+pub mod own;
+pub mod past;
 pub mod ports;
 pub mod racks;
 pub mod recog;
 pub mod scans;
+pub mod share;
+pub mod speeds;
 pub mod switches;
+pub mod tags;
+pub mod usage;
 pub mod vms;
+pub mod watched;
+pub mod words;
 
 use std::time::Duration;
 
@@ -133,8 +143,10 @@ pub fn record(
     tx.execute("DELETE FROM network_seen WHERE seen < ?1", [stale])?;
     tx.execute(
         "DELETE FROM network_devices
-          WHERE known = 0 AND name IS NULL AND place IS NULL AND last_seen < ?1
-            AND mac NOT IN (SELECT mac FROM network_seen)",
+          WHERE known = 0 AND name IS NULL AND place IS NULL AND notes IS NULL AND last_seen < ?1
+            AND mac NOT IN (SELECT mac FROM network_seen)
+            AND mac NOT IN (SELECT a FROM network_links UNION SELECT b FROM network_links)
+            AND mac NOT IN (SELECT mac FROM network_tag_members)",
         [stale],
     )?;
     let mut kept: i64 =
@@ -198,13 +210,14 @@ pub fn record(
         }
         let ips: Vec<String> = device.ips.iter().map(ToString::to_string).collect();
         tx.execute(
-            "INSERT INTO network_seen (mac, source, name, ips, kind, uplink, signal, seen, maker, name_from, now, announced)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO network_seen (mac, source, name, ips, kind, uplink, signal, seen, maker, name_from, now, announced, sighted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (mac, source) DO UPDATE SET
                 name = excluded.name, ips = excluded.ips, kind = excluded.kind,
                 uplink = excluded.uplink, signal = excluded.signal, seen = excluded.seen,
                 maker = excluded.maker, name_from = excluded.name_from, now = excluded.now,
-                announced = excluded.announced",
+                announced = excluded.announced,
+                sighted = COALESCE(MAX(excluded.sighted, sighted), excluded.sighted, sighted)",
             (
                 &device.mac,
                 source,
@@ -218,6 +231,7 @@ pub fn record(
                 device.name_from.map(NameFrom::key),
                 device.now.to_stored(),
                 (!device.announced.is_empty()).then(|| device.announced.join(",")),
+                sighted,
             ),
         )?;
     }
@@ -236,7 +250,7 @@ pub fn record(
         vec![(
             EventKind::DeviceNew,
             format!(
-                "{} new devices joined the network at once. See Settings, Network.",
+                "{} new devices joined the network at once. See Network settings.",
                 new_devices.len()
             ),
         )]
@@ -250,7 +264,7 @@ pub fn record(
         words.push((
             EventKind::DeviceNew,
             format!(
-                "The device list is full ({MAX_KEPT} devices), so new devices aren't added or alerted. Forget some on Settings, Network."
+                "The device list is full ({MAX_KEPT} devices), so new devices aren't added or alerted. Forget some on Network settings."
             ),
         ));
     }
@@ -258,7 +272,7 @@ pub fn record(
         words.push((
             EventKind::DeviceChanged,
             format!(
-                "{} known devices changed their name or maker at once. See Settings, Network.",
+                "{} known devices changed their name or maker at once. See Network settings.",
                 changed.len()
             ),
         ));
@@ -412,6 +426,21 @@ impl Listed {
     }
 }
 
+/// What a device hangs off, from what its sources say, newest first. A
+/// router that says "under me" only knows that it gave the device its
+/// address or routes for it; a switch or an access point knows where the
+/// device is plugged in or joined. So a router is only the answer when no
+/// source names anything else, whichever answered last: the device never
+/// moves back and forth with the order of the looks (#590).
+fn settled_uplink(
+    said: Vec<String>,
+    routers: &std::collections::HashSet<String>,
+) -> Option<String> {
+    let closer = said.iter().position(|uplink| !routers.contains(uplink));
+    let at = closer.unwrap_or(0);
+    said.into_iter().nth(at)
+}
+
 fn kind_from_key(key: &str) -> Option<crate::integrations::devices::Kind> {
     use crate::integrations::devices::Kind;
     [
@@ -501,6 +530,16 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
         .enumerate()
         .map(|(index, device)| (device.mac.clone(), index))
         .collect();
+    // What each device is said to hang off, newest first, and which devices
+    // any source calls a router (also those not listed here).
+    let mut uplinks: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let routers: std::collections::HashSet<String> = db
+        .prepare("SELECT DISTINCT mac FROM network_seen WHERE kind = ?1")?
+        .query_map([crate::integrations::devices::Kind::Router.key()], |row| {
+            row.get(0)
+        })?
+        .collect::<Result<_, _>>()?;
     for (mac, name, ips, kind, uplink, signal, source, maker, name_from, now, announced) in seen {
         let Some(device) = at.get(&mac).and_then(|index| found.get_mut(*index)) else {
             continue;
@@ -526,7 +565,9 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
             }
         }
         device.kind = device.kind.or(kind.as_deref().and_then(kind_from_key));
-        device.uplink = device.uplink.take().or(uplink);
+        if let Some(uplink) = uplink {
+            uplinks.entry(mac).or_default().push(uplink);
+        }
         device.signal = device.signal.or(signal);
         // Rows come newest first: the newest source that says anything
         // gives all of it, never parts mixed with an older one's (review).
@@ -552,6 +593,9 @@ pub fn list(db: &Connection, only: Option<&str>) -> rusqlite::Result<Vec<Listed>
         if !device.sources.contains(&source) {
             device.sources.push(source);
         }
+    }
+    for device in &mut found {
+        device.uplink = settled_uplink(uplinks.remove(&device.mac).unwrap_or_default(), &routers);
     }
     name_containers(db, &mut found)?;
     for device in &mut found {
@@ -761,7 +805,7 @@ pub fn alert_gone(db: &mut Connection, now: i64) -> rusqlite::Result<usize> {
     let away = format!(" hasn't been seen for {days} days");
     let words: Vec<String> = if gone.len() > ALERTS_PER_LOOK {
         vec![format!(
-            "{} known devices haven't been seen for {days} days. See Settings, Network.",
+            "{} known devices haven't been seen for {days} days. See Network settings.",
             gone.len()
         )]
     } else {
@@ -973,8 +1017,10 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
         };
         let source = connection_source(id);
         let saved = match found {
-            Ok(found) => {
+            Ok(mut found) => {
                 answered = true;
+                // A source that only counts bytes: the rate since the last look.
+                counters::settle(counters::Asker::Look, id, &mut found.devices);
                 db.call(move |db| record(db, &source, &found.devices, now).map(|_| ()))
                     .await
             }
@@ -991,6 +1037,9 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
     // Ghostship machines record what they see as they report; this looks at
     // every source's result together.
     if let Err(error) = db.call(move |db| alert_gone(db, now).map(|_| ())).await {
+        crate::web::log_problem(&error);
+    }
+    if let Err(error) = db.call(move |db| watched::look(db, now)).await {
         crate::web::log_problem(&error);
     }
     // Only when every source answered: with one down, what only it reports
@@ -1145,6 +1194,81 @@ mod tests {
         phone.seen_ago = Some(10 * 86_400 + 299);
         record(&mut db, "connection:1", &[phone], later + 300).unwrap();
         assert_eq!(alert_gone(&mut db, later + 300).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_router_is_what_a_device_hangs_off_only_when_nothing_closer_is_named() {
+        use crate::integrations::devices::Kind as DeviceKind;
+        let mut router = device("02:00:00:00:00:20", "attic-router");
+        router.kind = Some(DeviceKind::Router);
+        let mut switch = device("02:00:00:00:00:21", "hall-switch");
+        switch.kind = Some(DeviceKind::Switch);
+        // The router gave the television its address; the switch's
+        // controller knows which switch it is plugged into.
+        let mut by_router = device("02:00:00:00:00:22", "living-room-tv");
+        by_router.uplink = Some(router.mac.clone());
+        let mut by_switch = by_router.clone();
+        by_switch.uplink = Some(switch.mac.clone());
+        // A laptop only the router knows.
+        let mut laptop = device("02:00:00:00:00:23", "sams-laptop");
+        laptop.uplink = Some(router.mac.clone());
+        let uplink = |db: &Connection, mac: &str| {
+            let listed = list(db, None).unwrap();
+            listed.iter().find(|d| d.mac == mac).unwrap().uplink.clone()
+        };
+        // A second and a third source.
+        let fresh = || {
+            let db = self::db();
+            for name in ["Controller", "Old router"] {
+                db.execute(
+                    "INSERT INTO app_connections (name, kind, address, created_at) VALUES (?1, 'unifi', 'http://192.168.1.2', 1)",
+                    [name],
+                )
+                .unwrap();
+            }
+            db
+        };
+        // The router answers last...
+        let mut db = fresh();
+        record(
+            &mut db,
+            "connection:2",
+            &[switch.clone(), by_switch.clone()],
+            100,
+        )
+        .unwrap();
+        record(
+            &mut db,
+            "connection:1",
+            &[router.clone(), by_router.clone(), laptop.clone()],
+            200,
+        )
+        .unwrap();
+        assert_eq!(uplink(&db, &by_router.mac), Some(switch.mac.clone()));
+        assert_eq!(uplink(&db, &laptop.mac), Some(router.mac.clone()));
+        // ...or first: the same.
+        let mut db = fresh();
+        record(
+            &mut db,
+            "connection:1",
+            &[router.clone(), by_router.clone(), laptop],
+            100,
+        )
+        .unwrap();
+        record(&mut db, "connection:2", &[switch.clone(), by_switch], 200).unwrap();
+        assert_eq!(uplink(&db, &by_router.mac), Some(switch.mac.clone()));
+        // Asked for alone, the television is still on the switch.
+        let alone = list(&db, Some(&by_router.mac)).unwrap();
+        assert_eq!(alone[0].uplink, Some(switch.mac));
+        // Two routers and nothing else: the newest word.
+        let mut other = device("02:00:00:00:00:24", "old-router");
+        other.kind = Some(DeviceKind::Router);
+        let mut by_other = by_router.clone();
+        by_other.uplink = Some(other.mac.clone());
+        let mut db = fresh();
+        record(&mut db, "connection:1", &[router, by_router.clone()], 100).unwrap();
+        record(&mut db, "connection:3", &[other.clone(), by_other], 200).unwrap();
+        assert_eq!(uplink(&db, &by_router.mac), Some(other.mac));
     }
 
     #[test]
@@ -1359,7 +1483,7 @@ mod tests {
         record(&mut db, "connection:1", &many, 400).unwrap();
         assert_eq!(
             alerts(&db),
-            vec!["9 new devices joined the network at once. See Settings, Network."]
+            vec!["9 new devices joined the network at once. See Network settings."]
         );
     }
 

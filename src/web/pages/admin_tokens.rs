@@ -100,6 +100,7 @@ async fn choices(context: &Context, ui: &Ui) -> Result<Choices, crate::auth::Aut
 pub fn group_words(group: crate::events::EventGroup) -> Text {
     use crate::events::EventGroup;
     match group {
+        EventGroup::Bottleship => Text::EventGroupBottleship,
         EventGroup::Accounts => Text::EventGroupAccounts,
         EventGroup::Apps => Text::EventGroupApps,
         EventGroup::Backups => Text::EventGroupBackups,
@@ -153,6 +154,19 @@ pub fn kind_words(kind: EventKind) -> Text {
         EventKind::SuricataStopped => Text::EventSuricataStopped,
         EventKind::SuricataBack => Text::EventSuricataBack,
         EventKind::ReportNew => Text::EventReportNew,
+        EventKind::CameraZone => Text::EventCameraZone,
+        EventKind::AppOpened => Text::EventAppOpened,
+        EventKind::SecurityUpdates => Text::EventSecurityUpdates,
+        EventKind::HostRestarted => Text::EventHostRestarted,
+        EventKind::NewBottleship => Text::EventNewBottleship,
+        EventKind::LinkSlowed => Text::EventLinkSlowed,
+        EventKind::DiskFullSoon => Text::EventDiskFullSoon,
+        EventKind::AppUpdates => Text::EventAppUpdates,
+        EventKind::AppSlow => Text::EventAppSlow,
+        EventKind::InternetOut => Text::EventInternetOut,
+        EventKind::DeviceOffline => Text::EventDeviceOffline,
+        EventKind::MediaRequest => Text::EventMediaRequest,
+        EventKind::WeeklySummary => Text::EventWeeklySummary,
         EventKind::FailedSignIns => Text::EventFailedSignIns,
         EventKind::BackupStale => Text::EventBackupStale,
     }
@@ -217,6 +231,7 @@ async fn render(
             _ => boxes.push((group.clone(), vec![checkbox])),
         }
     }
+    let can_change = crate::web::pages::common::two_step(context);
     let main = html! {
         (problem_list(&ui, problems))
         (crate::web::ui::page_head(&ui, &ui.t(Text::TokensTitle), crate::web::ui::PageHead::lead(ui.t(Text::TokensIntro)).more(ui.t(Text::TokensIntroMore)).id("tokens-heading")))
@@ -224,6 +239,10 @@ async fn render(
             (notice(&ui, NoticeKind::Done, message))
         }
         @if let Some(made) = made { (made) }
+        @if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::TokensNeedTwoStep))
+        }
+        (crate::web::ui::gated(&ui, can_change, html! {
         @if list.is_empty() {
             (crate::web::ui::empty_state(&ui, Text::TokensNone, Text::TokensNoneHow, None))
         } @else {
@@ -341,6 +360,7 @@ async fn render(
                 }
             }))
             p { (ui.t(Text::TokenApiDocs)) }
+        }))
         }))
     };
     page(&ui, Text::TokensTitle, !problems.is_empty(), main)

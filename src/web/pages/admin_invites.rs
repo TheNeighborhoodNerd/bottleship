@@ -113,6 +113,9 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("cancelled") => Some((NoticeKind::Done, Text::InviteCancelledNotice)),
         Some("edited") => Some((NoticeKind::Done, Text::InviteEditedNotice)),
+        Some("edited_elsewhere") => {
+            Some((NoticeKind::Important, Text::InviteSignInElsewhereNotice))
+        }
         Some("gone") => Some((NoticeKind::Important, Text::InviteGoneNotice)),
         _ => None,
     };
@@ -635,6 +638,12 @@ pub async fn make(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
             .unwrap_or_default();
         let options = chosen_options(&known, &apps, &answers);
         let chosen_set = form.set.parse::<i64>().ok();
+        let elsewhere = crate::onboarding::any_signs_in_elsewhere(
+            &context.state.db,
+            &context.state.auth.widget_sealer(),
+            apps.clone(),
+        )
+        .await;
         let saved = context
             .state
             .db
@@ -645,6 +654,7 @@ pub async fn make(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
             .await;
         return match saved {
             Err(error) => server_error(crate::auth::AuthError::Db(error)),
+            Ok(()) if elsewhere => redirect("/admin/invites?notice=edited_elsewhere"),
             Ok(()) => redirect("/admin/invites?notice=edited"),
         };
     }
@@ -698,6 +708,12 @@ pub async fn make(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
         .all("app")
         .filter_map(|app| app.parse().ok())
         .collect();
+    let elsewhere = crate::onboarding::any_signs_in_elsewhere(
+        &context.state.db,
+        &context.state.auth.widget_sealer(),
+        apps.clone(),
+    )
+    .await;
     if !apps.is_empty() {
         let invite = made.id.get();
         let known = context
@@ -771,6 +787,9 @@ pub async fn make(who: AdminSession, Confirmed(posted): Confirmed) -> Response {
             Some(EmailSent::Failed) => (notice(&ui, NoticeKind::Important, Text::InviteEmailFailedNotice)),
             Some(EmailSent::Limit) => (notice(&ui, NoticeKind::Important, Text::InviteEmailLimitNotice)),
             None => {}
+        }
+        @if elsewhere {
+            (notice(&ui, NoticeKind::Important, Text::InviteSignInElsewhereNotice))
         }
         p { (ui.t(Text::InviteMadeBody)) }
         @if let Some(qr) = qr_code(&ui, &link, Text::InviteQrLabel) {

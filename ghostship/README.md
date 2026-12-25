@@ -44,15 +44,20 @@ Ghostship can reach deep into a machine, so its safety rules come first:
   6-digit code from the authenticator app you scanned when pairing; Ghostship checks that code
   itself. The riskiest powers (the network sweep, host watch, intrusion alerts, service checks,
   controlling system services) can only be turned on at the machine, never from Bottleship.
-- **A reinstalled or taken-over Bottleship can't take over your machines.** A new Bottleship has a
+- **A reinstalled Bottleship, or a copy of it, can't reach your machines.** A new Bottleship has a
   new key, so every machine shows as not connected until you pair it again at the machine itself.
+- **A Bottleship that someone has taken over can do what each machine allows, and no more.** It
+  can't add to a machine's list without your code (a passkey is weaker here: see
+  [Ghostship's guide](../docs/GHOSTSHIP.md)). So allow each machine only what you would trust
+  Bottleship's admins with on it.
 - **Plugins, code plugins and program tokens can never reach Ghostship.** Only Bottleship's own
   admin pages talk to it.
-- **The container itself is locked down:** read-only, no extra privileges, the root filesystem
-  mounted read-only for disk space.
-- **Be aware:** giving Ghostship the container socket (for the container list and container care)
-  means it can, in effect, do anything on that machine. That's why the rules above matter. Leave
-  the socket out if you only want readings.
+- **The container itself is locked down:** read-only, no extra privileges. For disk space
+  it gets the system disk read-only with Docker, and three small files on it with Podman.
+- **Be aware:** giving Ghostship the container socket (for the container list and container care),
+  or with Podman systemd's bus, means it can, in effect, do anything on that machine. That's why the
+  rules above matter. If you only want readings, leave
+  [these lines](../docs/GHOSTSHIP.md#only-readings) out.
 
 ## What it does today
 

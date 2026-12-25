@@ -49,7 +49,33 @@ impl Kind {
 #[serde(deny_unknown_fields)]
 pub struct DeviceShape {
     /// The hardware address. A row without a good one makes no record.
+    /// Left out only with `of_router`.
+    #[serde(default)]
     pub mac: String,
+    /// The rows say more about the app's own router and have no hardware
+    /// address (OpenWrt: its name and model in one answer, its internet
+    /// line in another). What they say is added to the device another read
+    /// of the same file calls a router; without one it is dropped.
+    #[serde(default)]
+    pub of_router: bool,
+    /// The rows are the app's own ports (OpenWrt lists itself among the
+    /// hosts, once for each of its ports). The one row given a kind stays,
+    /// as the router; the others' hardware addresses are taken off the
+    /// list, wherever a read found them.
+    #[serde(default)]
+    pub own_ports: bool,
+    /// The rows may be the app's own ports, or devices that only look the
+    /// same (OPNsense: an ARP entry that never runs out is the firewall's
+    /// own port, or a device somebody gave a fixed entry). Only when exactly
+    /// one row is given a kind is that one the router; with more, none is.
+    /// Rows without a kind say nothing, and nothing is taken off the list:
+    /// better a port too many on it than a device missing.
+    #[serde(default)]
+    pub maybe_own_ports: bool,
+    /// Every device of this read hangs off the app's own router (OpenWrt:
+    /// the devices on its Wi-Fi), unless the row names an uplink.
+    #[serde(default)]
+    pub on_router: bool,
     /// The name, or a list holding names (see `name_in`).
     #[serde(default)]
     pub name: Option<String>,
@@ -78,6 +104,9 @@ pub struct DeviceShape {
     /// address for wireless clients, a switch's for wired ones).
     #[serde(default)]
     pub uplink_or: Option<String>,
+    /// ...or then this one (Omada: a client wired to the gateway).
+    #[serde(default)]
+    pub uplink_last: Option<String>,
     /// Signal strength in dBm.
     #[serde(default)]
     pub signal: Option<String>,
@@ -123,6 +152,13 @@ pub struct NowShape {
     pub down: Option<String>,
     #[serde(default)]
     pub up: Option<String>,
+    /// Bytes to it and from it so far, for a source that only counts
+    /// (OpenWrt, #590): the rate is worked out from two readings, see
+    /// [`crate::network::counters`].
+    #[serde(default)]
+    pub down_total: Option<String>,
+    #[serde(default)]
+    pub up_total: Option<String>,
     /// How well it is served, 0 to 100 (UniFi's "experience").
     #[serde(default)]
     pub experience: Option<String>,
@@ -156,6 +192,8 @@ impl NowShape {
             &self.uptime,
             &self.down,
             &self.up,
+            &self.down_total,
+            &self.up_total,
             &self.experience,
             &self.model,
             &self.firmware,
@@ -181,6 +219,15 @@ pub struct Now {
     /// Bytes a second, at most [`MAX_RATE`].
     pub down: Option<i64>,
     pub up: Option<i64>,
+    /// Bytes so far, at most [`MAX_TOTAL`]: a counter, never kept or
+    /// shown, only turned into a rate.
+    pub down_total: Option<i64>,
+    pub up_total: Option<i64>,
+    /// The source counts this device's line (it gave a counter), whether
+    /// or not there is a rate yet: kept, so the choice of the gateway
+    /// doesn't change in a look that has no rate (the first after a
+    /// start, or after a counter began again).
+    pub counts_line: Option<bool>,
     /// 0 to 100.
     pub experience: Option<u8>,
     pub model: Option<String>,
@@ -204,6 +251,9 @@ impl Now {
             uptime: self.uptime.or(other.uptime),
             down: self.down.or(other.down),
             up: self.up.or(other.up),
+            down_total: self.down_total.or(other.down_total),
+            up_total: self.up_total.or(other.up_total),
+            counts_line: self.counts_line.or(other.counts_line),
             experience: self.experience.or(other.experience),
             model: self.model.or(other.model),
             firmware: self.firmware.or(other.firmware),
@@ -219,9 +269,6 @@ impl Now {
 impl Now {
     /// As kept in `network_seen.now`: `None` when there is nothing.
     pub fn to_stored(&self) -> Option<String> {
-        if *self == Now::default() {
-            return None;
-        }
         let mut map = serde_json::Map::new();
         let mut put = |key: &str, value: Option<Value>| {
             if let Some(value) = value {
@@ -245,6 +292,15 @@ impl Now {
         );
         put("network", self.network.clone().map(Value::from));
         put("vlan", self.vlan.map(Value::from));
+        // Counters are not kept: only the rate worked out from them is,
+        // and that there are counters.
+        put(
+            "line",
+            self.counts_line.filter(|counts| *counts).map(Value::from),
+        );
+        if map.is_empty() {
+            return None;
+        }
         Some(Value::Object(map).to_string())
     }
 
@@ -254,13 +310,16 @@ impl Now {
             return Now::default();
         };
         let path = |key: &str| Some(key.to_string());
-        now(
+        let counts_line = (row.get("line") == Some(&Value::Bool(true))).then_some(true);
+        let mut kept = now(
             &NowShape {
                 wifi: path("wifi"),
                 port: path("port"),
                 uptime: path("uptime"),
                 down: path("down"),
                 up: path("up"),
+                down_total: None,
+                up_total: None,
                 experience: path("experience"),
                 model: path("model"),
                 firmware: path("firmware"),
@@ -271,7 +330,9 @@ impl Now {
                 vlan: path("vlan"),
             },
             &row,
-        )
+        );
+        kept.counts_line = counts_line;
+        kept
     }
 }
 
@@ -283,24 +344,52 @@ pub const MAX_VLAN: u16 = 4094;
 pub const MAX_UPTIME: i64 = 10 * 366 * 24 * 3600;
 /// A terabyte a second: anything faster is a wrong number.
 pub const MAX_RATE: i64 = 1_000_000_000_000;
+/// The biggest counter read: every whole number a JSON number holds exactly.
+pub const MAX_TOTAL: i64 = 1 << 53;
 
 impl DeviceShape {
     pub fn check(&self) -> Result<(), &'static str> {
-        let fields = [Some(&self.mac), self.name.as_ref(), self.kind_from.as_ref()]
-            .into_iter()
-            .chain([
-                self.uplink.as_ref(),
-                self.uplink_or.as_ref(),
-                self.signal.as_ref(),
-                self.ip_in.as_ref(),
-                self.maker.as_ref(),
-                self.name_in.as_ref(),
-            ])
-            .flatten()
-            .chain(self.ips.iter())
-            .chain(self.now.paths());
+        // Only a router's extra rows go without a hardware address, and
+        // those are never a device of their own.
+        if self.mac.is_empty() != self.of_router {
+            return Err("a device's hardware address");
+        }
+        if self.own_ports && self.maybe_own_ports {
+            return Err("own ports that are both sure and a guess");
+        }
+        if self.of_router && (self.own_ports || self.maybe_own_ports || self.on_router) {
+            return Err("a router's extra rows that are devices too");
+        }
+        let fields = [
+            (!self.of_router).then_some(&self.mac),
+            self.name.as_ref(),
+            self.kind_from.as_ref(),
+        ]
+        .into_iter()
+        .chain([
+            self.uplink.as_ref(),
+            self.uplink_or.as_ref(),
+            self.uplink_last.as_ref(),
+            self.signal.as_ref(),
+            self.ip_in.as_ref(),
+            self.maker.as_ref(),
+            self.name_in.as_ref(),
+        ])
+        .flatten()
+        .chain(self.ips.iter())
+        .chain(self.now.paths());
         for field in fields {
-            if field.is_empty() || !template::path_ok(field) {
+            // OPNsense names its counters in words ("bytes received").
+            let counter = [&self.now.down_total, &self.now.up_total]
+                .into_iter()
+                .flatten()
+                .any(|total| std::ptr::eq(total, field));
+            let plain = if counter {
+                field.replace(' ', "_")
+            } else {
+                field.clone()
+            };
+            if field.is_empty() || field.contains("  ") || !template::path_ok(&plain) {
                 return Err("a device field");
             }
         }
@@ -398,7 +487,7 @@ pub fn mac(text: &str) -> Option<String> {
 /// Characters that change how text around them looks without showing
 /// themselves: direction overrides, zero-width marks, soft hyphens, line and
 /// paragraph separators, tag characters (review, 2026-11-19).
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
         | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
@@ -436,7 +525,13 @@ fn text_at<'a>(row: &'a Value, path: &str) -> Option<&'a str> {
 
 /// The device a row describes, if it has a good hardware address.
 pub fn device(shape: &DeviceShape, row: &Value) -> Option<Device> {
-    let mac = mac(text_at(row, &shape.mac)?)?;
+    // A router's extra rows have no address: [`OwnRouter::settle`] gives
+    // them the router's.
+    let mac = if shape.of_router {
+        String::new()
+    } else {
+        mac(text_at(row, &shape.mac)?)?
+    };
     // dnsmasq's leases (Pi-hole, step 52d) write `*` for "no host name".
     let named = |text: &str| plain_name(text).filter(|name| name != "*");
     let name = match shape
@@ -454,6 +549,8 @@ pub fn device(shape: &DeviceShape, row: &Value) -> Option<Device> {
         }),
         _ => None,
     };
+    // A hardware address is no name (Omada names an unnamed client by it).
+    let name = name.filter(|name| self::mac(name).as_deref() != Some(mac.as_str()));
     let mut ips: Vec<IpAddr> = Vec::new();
     for path in &shape.ips {
         let found: Vec<&str> = match template::lookup(row, path) {
@@ -492,14 +589,18 @@ pub fn device(shape: &DeviceShape, row: &Value) -> Option<Device> {
             _ => None,
         })
         .or(shape.kind);
-    let uplink = [shape.uplink.as_deref(), shape.uplink_or.as_deref()]
-        .into_iter()
-        .flatten()
-        .find_map(|path| {
-            text_at(row, path)
-                .and_then(self::mac)
-                .filter(|uplink| *uplink != mac)
-        });
+    let uplink = [
+        shape.uplink.as_deref(),
+        shape.uplink_or.as_deref(),
+        shape.uplink_last.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|path| {
+        text_at(row, path)
+            .and_then(self::mac)
+            .filter(|uplink| *uplink != mac)
+    });
     let signal = shape
         .signal
         .as_deref()
@@ -571,6 +672,19 @@ fn now(shape: &NowShape, row: &Value) -> Now {
             .map(|number| number.round() as i64)
     };
     let text = |path: &Option<String>| value(path).and_then(Value::as_str).and_then(plain_name);
+    // A counter may be written as text (OPNsense: "8214944").
+    let count = |path: &Option<String>| {
+        value(path)
+            .and_then(|value| match value {
+                Value::String(digits) if digits.bytes().all(|byte| byte.is_ascii_digit()) => {
+                    digits.parse::<f64>().ok()
+                }
+                other => other.as_f64(),
+            })
+            .filter(|number| number.is_finite() && (0.0..=MAX_TOTAL as f64).contains(number))
+            .map(|number| number.round() as i64)
+    };
+    let (down_total, up_total) = (count(&shape.down_total), count(&shape.up_total));
     Now {
         wifi: text(&shape.wifi),
         port: number(&shape.port, f64::from(MAX_PORT))
@@ -579,11 +693,19 @@ fn now(shape: &NowShape, row: &Value) -> Now {
         uptime: number(&shape.uptime, MAX_UPTIME as f64),
         down: number(&shape.down, MAX_RATE as f64),
         up: number(&shape.up, MAX_RATE as f64),
+        down_total,
+        up_total,
+        counts_line: (down_total.is_some() || up_total.is_some()).then_some(true),
         experience: number(&shape.experience, 100.0).and_then(|value| u8::try_from(value).ok()),
         model: text(&shape.model),
         firmware: text(&shape.firmware),
         clients: number(&shape.clients, MAX_DEVICES as f64),
-        internet: value(&shape.internet).and_then(Value::as_bool),
+        // RouterOS writes its yes and no as text.
+        internet: value(&shape.internet).and_then(|value| match value.as_str() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => value.as_bool(),
+        }),
         wireless_link: match value(&shape.link).and_then(Value::as_str) {
             Some("wireless") => Some(true),
             Some("wire") => Some(false),
@@ -637,6 +759,89 @@ pub fn merge(found: &mut Vec<Device>, device: Device) {
     }
 }
 
+/// What the reads of one run say about the app's own router, gathered as
+/// they come and settled once all are in.
+#[derive(Debug, Default)]
+pub struct OwnRouter {
+    /// Hardware addresses of its own ports.
+    ports: Vec<String>,
+    /// Hardware addresses of the devices that hang off it.
+    on: Vec<String>,
+}
+
+impl OwnRouter {
+    /// Notes what a read's shape says of its devices, and hands back the
+    /// ones that go on the list.
+    pub fn take(&mut self, shape: &DeviceShape, found: Vec<Device>) -> Vec<Device> {
+        if shape.on_router {
+            self.on
+                .extend(found.iter().map(|device| device.mac.clone()));
+        }
+        if shape.maybe_own_ports {
+            let mut routers: Vec<Device> = found
+                .into_iter()
+                .filter(|device| device.kind.is_some())
+                .collect();
+            routers.dedup_by(|a, b| a.mac == b.mac);
+            return if routers.len() == 1 {
+                routers
+            } else {
+                Vec::new()
+            };
+        }
+        if !shape.own_ports {
+            return found;
+        }
+        let (kept, ports): (Vec<Device>, Vec<Device>) =
+            found.into_iter().partition(|device| device.kind.is_some());
+        self.ports
+            .extend(ports.into_iter().map(|device| device.mac));
+        kept
+    }
+
+    /// Gives what a file's `of_router` reads found to the device its other
+    /// reads call a router, and takes it off the list either way. The
+    /// router's own word for itself is its name, whatever a lease or a host
+    /// list calls it. Its other ports are no devices, and what hangs off it
+    /// says so.
+    pub fn settle(self, found: &mut Vec<Device>) {
+        let more = found
+            .iter()
+            .position(|device| device.mac.is_empty())
+            .map(|at| found.remove(at));
+        let router = found
+            .iter()
+            .position(|device| device.kind == Some(Kind::Router));
+        let Some(router) = router else {
+            return;
+        };
+        if let Some(mut more) = more {
+            let router = &mut found[router];
+            // What it says of itself may be that it is no router at all
+            // (an OpenWrt box that only passes its home network on reaches
+            // the internet through that network): then it is what it says,
+            // and has no line to the internet to count.
+            if let Some(kind) = more.kind.filter(|kind| *kind != Kind::Router) {
+                router.kind = Some(kind);
+                more.now.internet = None;
+                more.now.down_total = None;
+                more.now.up_total = None;
+                more.now.counts_line = None;
+            }
+            router.name = more.name.or(router.name.take());
+            router.maker = router.maker.take().or(more.maker);
+            router.now = std::mem::take(&mut router.now).or(more.now);
+        }
+        let address = found[router].mac.clone();
+        found.retain(|device| device.mac == address || !self.ports.contains(&device.mac));
+        for device in found.iter_mut() {
+            if device.uplink.is_none() && device.mac != address && self.on.contains(&device.mac) {
+                device.uplink = Some(address.clone());
+            }
+        }
+    }
+}
+
 /// Drops devices whose name shows any of `secrets` (the key, a session's
 /// token), as lines are.
 /// A name cut to [`MAX_NAME_CHARS`] may hold only the start of a long
@@ -678,6 +883,9 @@ mod tests {
             uptime: Some(3600),
             down: Some(1_048_576),
             up: Some(2048),
+            down_total: None,
+            up_total: None,
+            counts_line: None,
             experience: Some(97),
             model: Some("U6LR".to_string()),
             firmware: Some("6.7.1".to_string()),
@@ -699,6 +907,9 @@ mod tests {
             uptime: Some(MAX_UPTIME),
             down: Some(MAX_RATE),
             up: Some(MAX_RATE),
+            down_total: None,
+            up_total: None,
+            counts_line: None,
             experience: Some(100),
             model: Some(quotes.clone()),
             firmware: Some(quotes.clone()),

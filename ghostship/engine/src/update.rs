@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::{
-    ContainerConfig, ContainerCreateBody, EndpointSettings, HealthStatusEnum, ImageConfig,
-    NetworkConnectRequest, NetworkingConfig,
+    ContainerConfig, ContainerCreateBody, EndpointSettings, HealthStatusEnum, HostConfig,
+    ImageConfig, NetworkConnectRequest, NetworkingConfig,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, RemoveContainerOptionsBuilder,
@@ -99,6 +99,29 @@ pub fn reference(image: &str) -> Option<String> {
 /// cgroupv2"). An engine that doesn't say its version is taken as version 2.
 fn swappiness_for_new(old: Option<i64>, cgroup_version: Option<&str>) -> Option<i64> {
     old.filter(|_| cgroup_version == Some("1"))
+}
+
+/// Leaves out what an engine refuses for a container that shares someone
+/// else's spaces. Inspect shows these values all the same, and making the
+/// container again with them fails (Podman 5.4 and 6.2, tried 2026-12-24):
+/// a hostname or domain name where the hostname space is the host's or
+/// another container's ("cannot set hostname when running in the host UTS
+/// namespace"), and a size for shared memory where that space is the
+/// host's or there is none ("cannot set shmsize when running in the host
+/// IPC Namespace"). Neither was ever this container's own setting. A
+/// container with its own spaces is left exactly as it is.
+fn leave_out_what_shared_spaces_refuse(body: &mut ContainerCreateBody, host: &mut HostConfig) {
+    let own_hostname_space = host
+        .uts_mode
+        .as_deref()
+        .is_none_or(|mode| mode.is_empty() || mode == "private");
+    if !own_hostname_space {
+        body.hostname = None;
+        body.domainname = None;
+    }
+    if matches!(host.ipc_mode.as_deref(), Some("host" | "none")) {
+        host.shm_size = None;
+    }
 }
 
 /// The container's settings for making it again on a new image: what the
@@ -308,7 +331,7 @@ impl Drop for Claim {
 }
 
 /// `docker.io/library/nginx` and `nginx` are the same repository.
-fn normal_repository(repository: &str) -> &str {
+pub(crate) fn normal_repository(repository: &str) -> &str {
     let without = repository
         .strip_prefix("docker.io/")
         .or_else(|| repository.strip_prefix("index.docker.io/"))
@@ -1102,6 +1125,7 @@ async fn prepare(
         &reference,
     );
     let mut host = old.host_config.clone().unwrap_or_default();
+    leave_out_what_shared_spaces_refuse(&mut body, &mut host);
     if host.memory_swappiness.is_some() {
         let version = docker
             .info()
@@ -1627,7 +1651,7 @@ mod tests {
     #[test]
     fn registries_and_say_so() {
         assert_eq!(registry_of("nginx:latest"), "docker.io");
-        assert_eq!(registry_of("alan/tool:1"), "docker.io");
+        assert_eq!(registry_of("sam/tool:1"), "docker.io");
         assert_eq!(registry_of("ghcr.io/x/app:1"), "ghcr.io");
         assert_eq!(
             registry_of("127.0.0.1:5077/gs-app:latest"),
@@ -1663,7 +1687,7 @@ mod tests {
     fn the_same_repository_however_written() {
         assert_eq!(normal_repository("docker.io/library/nginx"), "nginx");
         assert_eq!(normal_repository("nginx"), "nginx");
-        assert_eq!(normal_repository("index.docker.io/alan/tool"), "alan/tool");
+        assert_eq!(normal_repository("index.docker.io/sam/tool"), "sam/tool");
         assert_eq!(
             normal_repository("127.0.0.1:5077/gs-app"),
             "127.0.0.1:5077/gs-app"
@@ -1810,6 +1834,57 @@ mod tests {
         assert_eq!(split_reference("nginx:latest"), ("nginx", "latest"));
         assert_eq!(reference("sha256:abcd"), None);
         assert_eq!(reference(&"a".repeat(64)), None);
+    }
+
+    #[test]
+    fn what_shared_spaces_refuse_is_left_out_and_own_spaces_keep_everything() {
+        let made = |uts: Option<&str>, ipc: Option<&str>| {
+            let mut body = ContainerCreateBody {
+                hostname: Some("box".into()),
+                domainname: Some("example.test".into()),
+                ..Default::default()
+            };
+            let mut host = HostConfig {
+                uts_mode: uts.map(str::to_string),
+                ipc_mode: ipc.map(str::to_string),
+                shm_size: Some(65_536_000),
+                ..Default::default()
+            };
+            leave_out_what_shared_spaces_refuse(&mut body, &mut host);
+            (body.hostname, body.domainname, host.shm_size, host)
+        };
+        // Its own spaces, however the engine words them: nothing changes.
+        for (uts, ipc) in [
+            (None, None),
+            (Some(""), Some("")),
+            (Some("private"), Some("private")),
+            (Some("private"), Some("shareable")),
+        ] {
+            let (hostname, domainname, shm, host) = made(uts, ipc);
+            assert_eq!(hostname.as_deref(), Some("box"), "{uts:?} {ipc:?}");
+            assert_eq!(domainname.as_deref(), Some("example.test"));
+            assert_eq!(shm, Some(65_536_000), "{uts:?} {ipc:?}");
+            assert_eq!(host.uts_mode.as_deref(), uts);
+            assert_eq!(host.ipc_mode.as_deref(), ipc);
+        }
+        // The host's hostname and memory spaces: neither can be set, and the
+        // modes themselves stay.
+        let (hostname, domainname, shm, host) = made(Some("host"), Some("host"));
+        assert_eq!((hostname, domainname, shm), (None, None, None));
+        assert_eq!(host.uts_mode.as_deref(), Some("host"));
+        assert_eq!(host.ipc_mode.as_deref(), Some("host"));
+        // Each on its own.
+        let (hostname, _, shm, _) = made(Some("host"), Some("private"));
+        assert_eq!((hostname, shm), (None, Some(65_536_000)));
+        let (hostname, _, shm, _) = made(None, Some("host"));
+        assert_eq!((hostname.as_deref(), shm), (Some("box"), None));
+        // No shared memory at all can't have a size either.
+        let (_, _, shm, _) = made(None, Some("none"));
+        assert_eq!(shm, None);
+        // Another container's spaces: its hostname can't be set here; the
+        // size of its shared memory is accepted and left alone.
+        let (hostname, _, shm, _) = made(Some("container:abc"), Some("container:abc"));
+        assert_eq!((hostname, shm), (None, Some(65_536_000)));
     }
 
     #[test]

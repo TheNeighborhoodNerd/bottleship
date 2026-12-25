@@ -229,6 +229,25 @@
     return true;
   }
 
+  // ----- card decks (#583): the data -----------------------------------------
+  // A deck is a container whose own containers are its cards. A card fills
+  // its deck, less the row the card names take (as src/boards/save.rs).
+  const isDeck = (id) => Boolean(containers.get(id)?.options.deck);
+  const isCard = (id) => containers.has(id) && isDeck(parentOf(containers.get(id)));
+  const cardsOf = (deck) => Array.from(containers.keys()).filter((id) => parentOf(containers.get(id)) === deck);
+  function syncDecks() {
+    for (const [id, deck] of containers) {
+      if (!deck.options.deck) continue;
+      for (const cardId of cardsOf(id)) {
+        const card = containers.get(cardId);
+        for (const l of layouts) {
+          const p = placeOf(deck, l);
+          if (p) card.places[key(l.id)] = { parent: id, x: 0, y: 0, w: p.w, h: Math.max(1, p.h - 1) };
+        }
+      }
+    }
+  }
+
   // ----- showing it ----------------------------------------------------------
 
   // Every card this page has had, also the ones taken off the board: Undo
@@ -243,6 +262,8 @@
   const gridOf = (section) => document.getElementById("g" + section);
 
   function draw() {
+    syncDecks();
+    drawDecks();
     for (const id of tabs.keys()) {
       const grid = gridOf(id);
       if (grid) grid.style.setProperty("--cols", String(layout.columns));
@@ -280,6 +301,7 @@
   // Call after every change the person made: what was there before it can be
   // brought back.
   function changed() {
+    syncDecks();
     const next = written();
     if (next !== now) {
       past.push(now);
@@ -324,16 +346,20 @@
     const put = (id, thing, kind) => {
       const el = elementOf(id, kind);
       const grid = gridOf(parentOf(thing));
+      // A card's element is put in its deck by drawDecks.
       if (el && grid && el.parentElement !== grid) grid.append(el);
     };
     // Containers can be inside one another, so the outer ones go in first.
+    drawDecks();
     for (let pass = 0; pass < 5; pass++) for (const [id, c] of containers) put(id, c, "container");
+    drawDecks();
     for (const [id, i] of items) {
       put(id, i, "item");
       const el = elementOf(id, "item");
       if (el) wear(el, i.face);
     }
     showTab(currentTab);
+    drawDecks();
     for (const section of sections()) glide(section, before, null);
   }
   const sections = () => Array.from(tabs.keys()).concat(Array.from(containers.keys()));
@@ -478,6 +504,9 @@
     if (kind === "item") {
       tools.append(iconButton("pencil", words.change, () => { menu.open = false; openSettings(id); }));
     }
+    if (kind === "container") {
+      tools.append(iconButton("settings", words.deck_settings, () => { menu.open = false; containerSettings(id); }));
+    }
     if (kind === "item" && kinds.has(thing.kind)) {
       tools.append(iconButton("layout-grid", words.duplicate, () => { menu.open = false; duplicate(id); }));
     }
@@ -560,7 +589,10 @@
     };
     for (const [tabId, tab] of tabs) select.append(make("option", { value: tabId }, words.tab + ": " + (tab.name || tabId)));
     for (const [cId, c] of containers) {
-      if (!inside(cId)) select.append(make("option", { value: cId }, words.container + ": " + (c.name || cId)));
+      if (inside(cId) || c.options.deck) continue;
+      const deck = isCard(cId) && containers.get(parentOf(c));
+      const name = deck ? deck.name + " / " + cardName(cId) : c.name || cId;
+      select.append(make("option", { value: cId }, words.container + ": " + name));
     }
   }
 
@@ -940,7 +972,8 @@
   // Links and buttons inside cards don't work in edit mode, except the
   // editor's own tools.
   board.addEventListener("click", (event) => {
-    if (event.target.closest(".board-card-tools, .board-cell")) return;
+    // A deck's names and buttons work while editing.
+    if (event.target.closest(".board-card-tools, .board-cell, .deck-head")) return;
     if (event.target.closest("a, button, summary")) event.preventDefault();
   });
 
@@ -1035,6 +1068,7 @@
     const grid = gridOf(target);
     if (el && grid) grid.append(el);
     showTabOf(target);
+    if (isCard(target)) shownCards.set(parentOf(containers.get(target)), target);
     changed();
     draw();
     if (el) el.focus();
@@ -1046,6 +1080,7 @@
       items.delete(id);
     } else {
       // What was inside goes to where the container was.
+      if (isDeck(id)) emptyDeck(id);
       const container = containers.get(id);
       const parent = parentOf(container);
       containers.delete(id);
@@ -1060,6 +1095,312 @@
     changed();
     draw();
     say(words.removed);
+  }
+
+  // ----- card decks (#583): their names, tools and settings -------------------
+  const shownCards = new Map();
+  const cardName = (id) => containers.get(id).name
+    || words.deck_card.replace("{number}", cardsOf(parentOf(containers.get(id))).indexOf(id) + 1);
+
+  function showCard(deck, id, focus) {
+    shownCards.set(deck, id);
+    drawDecks();
+    if (focus) document.getElementById("t" + id)?.focus();
+  }
+
+  function cardElement(id) {
+    let card = elementOf(id, "container");
+    if (!card) {
+      card = make("div", { class: "deck-card", id: "c" + id, role: "tabpanel", "aria-labelledby": "t" + id });
+      card.append(make("ul", { class: "board-grid", id: "g" + id }));
+    }
+    els.set("c" + id, card);
+    return card;
+  }
+
+  // Draws each deck's card names and puts its cards inside it. Called with
+  // every draw, so it only touches what has changed.
+  function drawDecks() {
+    for (const [id, c] of containers) {
+      const li = elementOf(id, "container");
+      const section = li?.querySelector(":scope > section, :scope > details");
+      if (!section) continue;
+      const frame = section.querySelector(":scope > .board-frame");
+      if (!c.options.deck) {
+        if (!section.classList.contains("deck")) continue;
+        section.classList.remove("deck");
+        frame.classList.remove("deck-cards");
+        section.querySelector(":scope > .deck-head").remove();
+        frame.replaceChildren(make("ul", { class: "board-grid", id: "g" + id }));
+        section.prepend(make("h2", { class: "board-container-title" }, c.name));
+        section.dataset.drawn = "";
+        continue;
+      }
+      const cards = cardsOf(id);
+      let shown = shownCards.get(id);
+      if (!cards.includes(shown)) shown = cards[0];
+      shownCards.set(id, shown);
+      for (const cardId of cards) cardElement(cardId).classList.toggle("is-shown", cardId === shown);
+      const drawn = JSON.stringify([c.name, c.options.showLabel, shown, cards.map(cardName)]);
+      section.classList.add("deck");
+      frame.classList.add("deck-cards");
+      for (const cardId of cards) {
+        const card = elementOf(cardId, "container");
+        if (card.parentElement !== frame) frame.append(card);
+      }
+      // Its own grid and the server's card headings have no place here.
+      frame.querySelector(":scope > ul.board-grid")?.remove();
+      for (const heading of frame.querySelectorAll(":scope > .deck-card > .deck-card-name")) heading.remove();
+      if (section.dataset.drawn === drawn) continue;
+      section.dataset.drawn = drawn;
+      section.querySelector(":scope > .deck-head")?.remove();
+      section.querySelector(":scope > h2.board-container-title")?.remove();
+      section.prepend(deckHead(id, cards, shown));
+    }
+  }
+
+  function deckHead(deck, cards, shown) {
+    const c = containers.get(deck);
+    const head = make("div", { class: "deck-head" });
+    if (c.options.showLabel && c.name) head.append(make("h2", { class: "board-container-title" }, c.name));
+    const nav = make("nav", { class: "board-pills deck-pills" });
+    const list = make("ul", { role: "tablist", "aria-label": words.deck_cards.replace("{name}", c.name) });
+    for (const id of cards) {
+      const on = id === shown;
+      const name = make("a", { role: "tab", href: "#c" + id, id: "t" + id, "aria-controls": "c" + id, "aria-selected": String(on), tabindex: on ? "0" : "-1" }, cardName(id));
+      name.addEventListener("click", (event) => { event.preventDefault(); showCard(deck, id); });
+      const item = make("li", { role: "presentation" });
+      item.append(name);
+      list.append(item);
+    }
+    nav.append(list);
+    const step = (by, focus) => showCard(deck, cards[(cards.indexOf(shown) + by + cards.length) % cards.length], focus);
+    nav.addEventListener("keydown", (event) => {
+      const back = rtl() ? -1 : 1;
+      const by = { ArrowRight: back, ArrowLeft: -back }[event.key];
+      if (!by) return;
+      event.preventDefault();
+      event.stopPropagation();
+      step(by, true);
+    });
+    const tools = make("div", { class: "deck-tools" });
+    for (const [name, text, by] of [["arrow-left", words.deck_previous, -1], ["arrow-right", words.deck_next, 1]]) {
+      const arrow = button("", () => step(by), { class: "icon-button", "aria-label": text, title: text });
+      arrow.append(icon(name));
+      tools.append(arrow);
+    }
+    tools.append(iconButton("plus", words.deck_add, () => addCard(deck), { class: "button button-secondary deck-add" }));
+    const menu = make("details", { class: "deck-menu" });
+    const summary = make("summary", { class: "icon-button", "aria-label": words.deck_menu, title: words.deck_menu });
+    summary.append(icon("ellipsis"));
+    const choices = make("div", { class: "board-card-menu-list" });
+    const at = cards.indexOf(shown);
+    choices.append(
+      iconButton("plus", words.deck_add, () => addCard(deck), { class: "deck-menu-add" }),
+      iconButton("pencil", words.deck_rename, () => renameCard(shown)),
+      iconButton("arrow-left", words.deck_earlier, () => moveCard(deck, shown, -1), at > 0 ? {} : { disabled: "" }),
+      iconButton("arrow-right", words.deck_later, () => moveCard(deck, shown, 1), at < cards.length - 1 ? {} : { disabled: "" }),
+      iconButton("x", words.deck_remove, () => removeCard(deck, shown), cards.length > 1 ? {} : { disabled: "" }),
+    );
+    menu.append(summary, choices);
+    menu.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && menu.open) { event.stopPropagation(); menu.open = false; summary.focus(); }
+    });
+    tools.append(menu);
+    head.append(nav, tools);
+    return head;
+  }
+
+  function newCardIn(deck) {
+    const id = newId();
+    containers.set(id, { id, name: "", options: { showLabel: true, collapsible: false }, places: { [key(base.id)]: { parent: deck, x: 0, y: 0, w: 1, h: 1 } }, isNew: true });
+    return id;
+  }
+  function addCard(deck) {
+    if (cardsOf(deck).length >= 32) { say(words.full); return; }
+    const id = newCardIn(deck);
+    shownCards.set(deck, id);
+    changed();
+    draw();
+    document.getElementById("t" + id)?.focus();
+  }
+  function renameCard(id) {
+    const deck = parentOf(containers.get(id));
+    ask(words.deck_rename, false, (name) => {
+      containers.get(id).name = name;
+      changed();
+      draw();
+      document.getElementById("t" + id)?.focus();
+    }, cardName(id), words.finished);
+    shownCards.set(deck, id);
+  }
+  function moveCard(deck, id, by) {
+    const cards = cardsOf(deck);
+    const other = cards[cards.indexOf(id) + by];
+    if (!other) return;
+    // The order of the containers is the order of the cards.
+    const all = Array.from(containers);
+    const a = all.findIndex(([at]) => at === id), b = all.findIndex(([at]) => at === other);
+    [all[a], all[b]] = [all[b], all[a]];
+    containers.clear();
+    for (const [at, thing] of all) containers.set(at, thing);
+    const frame = elementOf(deck, "container").querySelector(".deck-cards");
+    for (const card of cardsOf(deck)) frame.append(elementOf(card, "container"));
+    changed();
+    draw();
+    document.getElementById("t" + id)?.focus();
+  }
+  // Puts everything on `from` onto `into`, each in the first free place.
+  // False, with nothing moved, when it doesn't all fit.
+  function moveContents(from, into) {
+    const moving = children(from, base);
+    const before = moving.map((child) => JSON.stringify(child.thing.places));
+    for (const child of moving) {
+      if (!placeIn(child.thing, into, child.p.w, child.p.h)) {
+        moving.forEach((one, i) => { one.thing.places = JSON.parse(before[i]); });
+        return false;
+      }
+    }
+    for (const child of moving) {
+      const el = elementOf(child.id, child.kind);
+      if (el) gridOf(into)?.append(el);
+    }
+    return true;
+  }
+  function removeCard(deck, id) {
+    const cards = cardsOf(deck);
+    const at = cards.indexOf(id);
+    const next = cards[at - 1] || cards[at + 1];
+    if (!next || !moveContents(id, next)) { say(words.full); return; }
+    elementOf(id, "container")?.remove();
+    containers.delete(id);
+    shownCards.set(deck, next);
+    changed();
+    draw();
+    say(words.removed);
+  }
+
+  // How far down a section's cards reach in one layout.
+  const reach = (section, l) => children(section, l).reduce((most, c) => Math.max(most, c.p.y + c.p.h), 0);
+
+  // Makes a container a deck: what was in it becomes the first card, and it
+  // grows by the row the names take. False when it can't grow that far.
+  function makeDeck(id) {
+    const deck = containers.get(id);
+    if (layouts.some((l) => placeOf(deck, l) && reach(id, l) > 23)) return false;
+    const inside = children(id, base);
+    const need = new Map(layouts.map((l) => [l, reach(id, l) + 1]));
+    const card = newCardIn(id);
+    for (const child of inside) setParent(child.thing, card);
+    deck.options.deck = true;
+    deck.options.collapsible = false;
+    for (const l of layouts) {
+      const p = placeOf(deck, l);
+      if (!p) continue;
+      p.h = Math.min(24, Math.max(p.h, need.get(l)));
+      const parent = parentOf(deck);
+      // Whatever it now covers goes below it.
+      settle(parent, deck, null, l);
+    }
+    syncDecks();
+    // Out of the container's own grid before it is taken away.
+    const grid = cardElement(card).querySelector(":scope > ul.board-grid");
+    elementOf(id, "container").querySelector(":scope > section > .board-frame").append(cardElement(card));
+    for (const child of inside) {
+      const el = elementOf(child.id, child.kind);
+      if (el) grid.append(el);
+    }
+    drawDecks();
+    return true;
+  }
+  // Takes a deck's cards apart, one under the other, in the deck itself.
+  // False when they would be taller than a container can be.
+  function emptyDeck(id) {
+    const deck = containers.get(id);
+    const cards = cardsOf(id);
+    const moving = new Map();
+    for (const l of layouts) {
+      let down = 0;
+      for (const card of cards) {
+        for (const child of children(card, l)) {
+          moving.set(child.thing, child);
+          child.p.y += down;
+        }
+        down = reach(card, l);
+      }
+    }
+    for (const thing of moving.keys()) setParent(thing, id);
+    for (const l of layouts) {
+      const p = placeOf(deck, l);
+      if (p) p.h = Math.min(24, Math.max(p.h, reach(id, l)));
+    }
+    deck.options.deck = false;
+    for (const card of cards) {
+      elementOf(card, "container")?.remove();
+      containers.delete(card);
+    }
+    drawDecks();
+    for (const child of moving.values()) {
+      const el = elementOf(child.id, child.kind);
+      if (el) gridOf(id).append(el);
+    }
+    return true;
+  }
+  const tallestAsOne = (id) => Math.max(0, ...layouts.map((l) => cardsOf(id).reduce((sum, card) => sum + reach(card, l), 0)));
+
+  function containerSettings(id) {
+    const c = containers.get(id);
+    const dialog = make("dialog", { class: "board-dialog", "aria-label": words.deck_settings });
+    const form = make("form", { method: "dialog" });
+    form.append(make("h2", {}, words.deck_settings));
+    const field = (text, attributes, first) => {
+      const label = make("label", {}, first ? " " + text : text + " ");
+      const input = make("input", attributes);
+      if (first) label.prepend(input);
+      else label.append(input);
+      form.append(label);
+      return input;
+    };
+    const name = field(words.name, { type: "text", maxlength: "64", required: "" });
+    name.value = c.name;
+    const deck = field(words.deck, { type: "checkbox" }, true);
+    deck.checked = Boolean(c.options.deck);
+    // A card is not itself a deck.
+    deck.disabled = isCard(id);
+    const rotate = field(words.deck_rotate, { type: "checkbox" }, true);
+    rotate.checked = Boolean(c.options.rotate);
+    const seconds = field(words.deck_seconds, { type: "number", min: "3", max: "3600" });
+    seconds.value = c.options.seconds || 10;
+    form.append(make("p", { class: "tile-host" }, words.deck_note));
+    const enable = () => { rotate.disabled = !deck.checked; seconds.disabled = !deck.checked || !rotate.checked; };
+    deck.addEventListener("change", enable);
+    rotate.addEventListener("change", enable);
+    enable();
+    form.append(make("button", { type: "submit", value: "ok" }, words.finished),
+      make("button", { type: "submit", value: "cancel", formnovalidate: "" }, words.close));
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (dialog.returnValue !== "ok" || !name.value.trim()) return;
+      c.name = name.value.trim();
+      if (deck.checked && !c.options.deck && !makeDeck(id)) say(words.full);
+      else if (!deck.checked && c.options.deck) {
+        if (tallestAsOne(id) > 24) say(words.full);
+        else emptyDeck(id);
+      }
+      if (c.options.deck) {
+        c.options.rotate = rotate.checked;
+        c.options.seconds = Math.max(3, Math.min(3600, Math.round(Number(seconds.value)) || 10));
+      }
+      const li = elementOf(id, "container");
+      li.querySelector(":scope > section > h2.board-container-title")?.replaceChildren(c.name);
+      changed();
+      draw();
+      li.focus();
+    });
+    dialog.showModal();
+    name.focus();
   }
 
   // ----- the toolbar ----------------------------------------------------------
@@ -1121,7 +1462,7 @@
 
   // Light dismiss: a press outside, a scroll of the page or a resize closes
   // the open menus (+, ? and cards); Escape closes them and gives focus back.
-  const MENUS = ".board-card-menu[open], .board-add-menu[open], .board-edit-help-menu[open]";
+  const MENUS = ".board-card-menu[open], .board-add-menu[open], .board-edit-help-menu[open], .deck-menu[open]";
   function closeMenus(refocus) {
     for (const menu of document.querySelectorAll(MENUS)) {
       const inside = menu.contains(document.activeElement);
@@ -1625,7 +1966,7 @@
     weather: ["cloud-sun", "info", "sky"], airquality: ["wind", "info", "green"], rss: ["rss", "info", "orange"], calendar: ["calendar", "info", "red"],
     visitormap: ["globe", "network", "teal"], video: ["clapperboard", "basics", "pink"],
     mediaserver: ["tv", "media", "violet"], latest: ["film", "media", "pink"], mediamissing: ["search", "media", "amber"], requests: ["inbox", "media", "indigo"],
-    downloads: ["download", "downloads", "green"], indexers: ["list-ordered", "downloads", "blue"], dnshole: ["shield-check", "network", "lime"],
+    downloads: ["download", "downloads", "green"], indexers: ["list-ordered", "downloads", "blue"], cameras: ["video", "network", "sky"], dnshole: ["shield-check", "network", "lime"],
     appnews: ["layout-grid", "info", "indigo"],
   };
   const groups = ["basics", "info", "media", "downloads", "network", "other"];
@@ -2113,7 +2454,8 @@
   }
   for (const [id] of containers) {
     const el = elementOf(id, "container");
-    if (el) cardTools(el, id, "container");
+    if (el && isCard(id)) els.set("c" + id, el);
+    else if (el) cardTools(el, id, "container");
   }
   // Items made before boards had places: give them one now.
   for (const item of items.values()) {

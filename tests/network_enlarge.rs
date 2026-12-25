@@ -105,6 +105,22 @@ fn the_traffic_flow_is_on_by_default_and_an_off_state_is_visible() {
     assert!(STYLES.contains(".net-flow-chip[hidden] { display: none; }"));
 }
 
+/// The flow can be drawn three ways (#627); the river unless another is chosen.
+#[test]
+fn the_flow_has_three_styles_and_the_river_is_the_default() {
+    let flow = include_str!("../static/network-flow.js");
+    for style in ["lanes", "comets", "river"] {
+        assert!(
+            PAGE.contains(&format!("data-net-flow-style=\"{style}\"")),
+            "page lost the {style} choice"
+        );
+    }
+    assert!(flow.contains("style = \"river\""));
+    // A choice kept in this browser still wins.
+    assert!(flow.contains("if (STYLES.indexOf(saved) >= 0) style = saved;"));
+    assert!(PAGE.contains("data-net-flow-style=\"river\" aria-pressed=\"true\""));
+}
+
 /// Less motion stops the dashes moving; the lanes, glow, bands and rates stay.
 #[test]
 fn less_motion_stops_the_flow_moving_but_never_hides_it() {

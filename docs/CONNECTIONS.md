@@ -34,7 +34,7 @@ surely, by the port it publishes (those are marked "might be").
 - **Add by hand** is always there too.
 
 The suggested address starts with the name the machine calls itself (`nas.lan`). If Bottleship
-can't reach the machine by that name, open the machine's page (**Settings → Hosts**) and
+can't reach the machine by that name, open the machine's page (**Settings → Host settings**) and
 type a name or number in **Address for its apps**, like `192.168.1.20`; found apps then use it.
 A name or number only (no `http://`, port or slash). Only admins with two-factor can set it,
 and on the Admin's own machine only the Admin.

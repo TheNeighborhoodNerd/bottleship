@@ -1,4 +1,5 @@
-//! Importing checks from Uptime Kuma (#486). 2026-12-06
+//! Importing checks from Uptime Kuma (#486), asked for on 2026-12-06:
+//! an import from Uptime Kuma, under Status.
 //!
 //! Kuma 2.x has no export page, so its own database file (`kuma.db`) is
 //! read; Kuma 1.x's JSON backup is read too. Both are somebody's upload:

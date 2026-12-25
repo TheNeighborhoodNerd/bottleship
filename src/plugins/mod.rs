@@ -40,6 +40,8 @@ pub const INTERFACE: u32 = 1;
 pub const MAX_PLUGIN_BYTES: usize = 6 * 1024 * 1024;
 /// The most entries a plugin may hold, folders included.
 pub const MAX_PLUGIN_FILES: usize = 64;
+/// The largest upload: a theme package may be bigger than a plugin.
+pub const MAX_UPLOAD_BYTES: usize = package::MAX_PACKAGE_BYTES;
 /// The most a plugin may unpack to, all files together.
 pub const MAX_UNPACKED_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_CSS_BYTES: usize = 64 * 1024;
@@ -399,9 +401,10 @@ pub fn read_files(files: &[(&str, &[u8])]) -> Result<Plugin, PluginRefused> {
     check(placed)
 }
 
-/// Reads and checks a plugin (or a theme package).
+/// Reads and checks a plugin (or a theme package, with a package's own
+/// limits, as on the Theme Template tab).
 pub fn read(bytes: &[u8]) -> Result<Plugin, PluginRefused> {
-    if bytes.len() > MAX_PLUGIN_BYTES {
+    if bytes.len() > MAX_UPLOAD_BYTES {
         return Err(PluginRefused::TooBig);
     }
     if !bytes.starts_with(b"PK") {
@@ -414,10 +417,22 @@ pub fn read(bytes: &[u8]) -> Result<Plugin, PluginRefused> {
         },
     )?;
     let entries = opened.entries().to_vec();
+    let has = |path: &str| entries.iter().any(|entry| entry.path == path);
+    let max_unpacked = if has("theme.json") && !has("plugin.json") {
+        if entries.len() > package::MAX_PACKAGE_FILES {
+            let refused = package::PackageRefused::TooManyFiles;
+            return Err(PluginRefused::Theme(String::new(), refused));
+        }
+        package::MAX_UNPACKED_BYTES
+    } else if bytes.len() > MAX_PLUGIN_BYTES {
+        return Err(PluginRefused::TooBig);
+    } else {
+        MAX_UNPACKED_BYTES
+    };
     let claimed = entries
         .iter()
         .fold(0u64, |sum, entry| sum.saturating_add(entry.unpacked));
-    if claimed > MAX_UNPACKED_BYTES {
+    if claimed > max_unpacked {
         return Err(PluginRefused::UnpackedTooBig);
     }
     let mut files = Vec::with_capacity(entries.len());
@@ -658,7 +673,7 @@ fn read_code(data: Vec<u8>) -> Result<Vec<u8>, PluginRefused> {
 
 /// Event kinds a code plugin may not hear: they name admins, addresses or
 /// security warnings, which a plugin could republish (review S6).
-pub const PRIVATE_EVENTS: [crate::events::EventKind; 26] = [
+pub const PRIVATE_EVENTS: [crate::events::EventKind; 37] = [
     crate::events::EventKind::AdminSignIn,
     crate::events::EventKind::FailedSignIns,
     crate::events::EventKind::CoAdminAction,
@@ -690,6 +705,20 @@ pub const PRIVATE_EVENTS: [crate::events::EventKind; 26] = [
     crate::events::EventKind::IntrusionAlert,
     crate::events::EventKind::SuricataStopped,
     crate::events::EventKind::SuricataBack,
+    // What a camera saw (0.0.6): admins only, everywhere.
+    crate::events::EventKind::CameraZone,
+    // Which app is open to anyone (0.0.6): admins only.
+    crate::events::EventKind::AppOpened,
+    // A host's updates and restarts, and the home's switches (0.0.6).
+    crate::events::EventKind::SecurityUpdates,
+    crate::events::EventKind::HostRestarted,
+    crate::events::EventKind::LinkSlowed,
+    crate::events::EventKind::DiskFullSoon,
+    crate::events::EventKind::AppUpdates,
+    crate::events::EventKind::InternetOut,
+    crate::events::EventKind::DeviceOffline,
+    crate::events::EventKind::MediaRequest,
+    crate::events::EventKind::WeeklySummary,
 ];
 
 /// Every event kind known, every block key plain, every ask one a code
@@ -892,6 +921,36 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_package_has_a_packages_limits_and_a_plugin_its_own() {
+        let theme = theme_json("lagoon");
+        // Noise after the first bytes: a zip can't make it smaller.
+        let mut picture = PNG.to_vec();
+        let mut noise = 0x9e37_79b9_u32;
+        while picture.len() + 4 <= package::MAX_BACKGROUND_BYTES {
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            picture.extend(noise.to_le_bytes());
+        }
+        let files: [(&str, &[u8]); 3] = [
+            ("theme.json", &theme),
+            ("background.png", &picture),
+            ("background-dark.png", &picture),
+        ];
+        let package = test_zip(&files);
+        assert!(package.len() > MAX_PLUGIN_BYTES);
+        assert!(read(&package).is_ok());
+        let json = plugin_json(|_| {});
+        let plugin = test_zip(&[
+            ("plugin.json", &json),
+            ("themes/lagoon/theme.json", &theme),
+            ("themes/lagoon/background.png", &picture),
+            ("themes/lagoon/background-dark.png", &picture),
+        ]);
+        assert_eq!(read(&plugin), Err(PluginRefused::TooBig));
+    }
+
+    #[test]
     fn a_theme_package_is_read_as_a_plugin_with_one_theme() {
         let theme = theme_json("lagoon");
         // Zipped as a folder, as people do.
@@ -977,15 +1036,15 @@ mod tests {
             Err(PluginRefused::ThemeFolderMismatch("other".into()))
         );
         // A built-in theme's key.
-        let theme = theme_json("harbour");
+        let theme = theme_json("standard");
         let zip = test_zip(&[
             ("plugin.json", &json),
-            ("themes/harbour/theme.json", &theme),
+            ("themes/standard/theme.json", &theme),
         ]);
         assert_eq!(
             read(&zip),
             Err(PluginRefused::Theme(
-                "harbour".into(),
+                "standard".into(),
                 PackageRefused::KeyReserved
             ))
         );
@@ -1047,7 +1106,7 @@ mod tests {
     #[test]
     fn too_big_or_not_a_zip_is_refused() {
         assert_eq!(read(b"not a zip"), Err(PluginRefused::NotAZip));
-        let big = vec![0u8; MAX_PLUGIN_BYTES + 1];
+        let big = vec![0u8; MAX_UPLOAD_BYTES + 1];
         assert_eq!(read(&big), Err(PluginRefused::TooBig));
         let json = plugin_json(|_| {});
         let css = vec![b'a'; MAX_CSS_BYTES + 1];

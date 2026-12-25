@@ -160,6 +160,10 @@ fn stack_words_are_known_and_host_only() {
             .iter()
             .all(|word| crate::ALLOW_WORDS.contains(word))
     );
+    // So is every word the host's code turns on, and none is both.
+    assert!(crate::CODE_ONLY_WORDS.iter().all(
+        |word| crate::ALLOW_WORDS.contains(word) && !crate::HOST_ONLY_WORDS.contains(word)
+    ));
     // A bit each in Bottleship's reach.
     assert!(crate::ALLOW_WORDS.len() <= 64);
 }
@@ -306,6 +310,43 @@ fn system_folders_are_exact() {
     ] {
         assert!(!is_system_folder(path), "{path}");
     }
+}
+
+#[test]
+fn the_names_a_stack_file_can_run_are_all_found() {
+    use files::held_image_names as names;
+    assert_eq!(
+        names("container", "[Container]\nImage=example.com/web:1\n"),
+        ["example.com/web:1"]
+    );
+    // A name that is another quadlet file, or holds a variable, is no
+    // image's name.
+    assert!(names("container", "[Container]\nImage=web.image\n").is_empty());
+    assert!(names("container", "[Container]\nImage=web.build\n").is_empty());
+    assert!(names("container", "[Container]\nImage=example.com/web:%i\n").is_empty());
+    assert_eq!(
+        names("image", "[Image]\nImage=example.com/web:1\n"),
+        ["example.com/web:1"]
+    );
+    assert_eq!(
+        names("build", "[Build]\nImageTag=localhost/web:latest\n"),
+        ["localhost/web:latest"]
+    );
+    let compose = "services:\n  web:\n    image: example.com/web:1\n  db:\n    image: db:${TAG}\n  again:\n    image: example.com/web:1\n";
+    assert_eq!(names("compose", compose), ["example.com/web:1"]);
+    // A pod's YAML: every container, the ones that run first too, in each
+    // document.
+    let pod = "kind: Pod\nspec:\n  initContainers:\n    - name: first\n      image: example.com/first:1\n  containers:\n    - name: web\n      image: example.com/web:1\n---\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - image: example.com/deep:2\n";
+    assert_eq!(
+        names("yaml", pod),
+        [
+            "example.com/deep:2",
+            "example.com/first:1",
+            "example.com/web:1"
+        ]
+    );
+    assert!(names("env", "IMAGE=example.com/web:1\n").is_empty());
+    assert!(names("yaml", ": not yaml : [").is_empty());
 }
 
 #[test]

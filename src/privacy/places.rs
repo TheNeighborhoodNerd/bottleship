@@ -88,6 +88,37 @@ fn clip(text: &str, most: usize) -> String {
         .collect()
 }
 
+/// Whether a sign-in comes from somewhere new for this account, from what is
+/// kept anyway (nothing is kept longer for it). Asked before [`note`] writes
+/// the new row. Its first sign-in isn't new. When every address kept has been
+/// blanked by now, only another country is.
+pub fn is_new(
+    db: &Connection,
+    account: i64,
+    from: IpAddr,
+    country: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let kept: Vec<(Option<String>, Option<String>)> = db
+        .prepare("SELECT DISTINCT address, country FROM member_places WHERE account_id = ?1")?
+        .query_map([account], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut addresses = kept
+        .iter()
+        .filter_map(|(address, _)| address.as_deref()?.parse::<IpAddr>().ok())
+        .peekable();
+    if addresses.peek().is_some() {
+        let here = crate::auth::counted_address(from);
+        return Ok(!addresses.any(|address| crate::auth::counted_address(address) == here));
+    }
+    let mut countries = kept
+        .iter()
+        .filter_map(|(_, country)| country.as_deref())
+        .peekable();
+    Ok(country.is_some_and(|here| {
+        countries.peek().is_some() && !countries.any(|country| country == here)
+    }))
+}
+
 /// Writes one sign-in.
 pub fn note(
     db: &Connection,

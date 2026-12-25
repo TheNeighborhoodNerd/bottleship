@@ -1,4 +1,5 @@
--- Organizr-style ranks (2026-11-12).
+-- Organizr-style ranks (2026-11-12): the same ladder names as
+-- Organizr has. A Co-Admin isn't the original Admin.
 --
 --   Admin       the person who installed Bottleship (accounts.owner = 1)
 --   Co-Admin    any other admin (accounts.role = 'admin')

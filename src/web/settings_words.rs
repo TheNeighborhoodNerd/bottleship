@@ -39,7 +39,9 @@ pub fn extra_words(link: Text) -> Option<&'static str> {
             "caddy,reverse proxy,https,tls,certificate,domain,port,trusted,traefik,nginx"
         }
         Text::AdminCloudflareLink => "tunnel,cloudflared,dns,cdn,zero trust,online",
-        Text::AdminNetworkLink => "devices,lan,scan,unifi,router,switch,nmap,rack,ip,ping",
+        Text::AdminNetworkLink => {
+            "network,networks,devices,lan,scan,unifi,router,switch,nmap,rack,ip,ping"
+        }
         Text::AdminConnectionsLink => {
             "app,apps,app connections,jellyfin,plex,sonarr,radarr,tautulli,pi-hole,adguard,api,api key,integration,integrations,widget,connect,link"
         }
@@ -50,7 +52,7 @@ pub fn extra_words(link: Text) -> Option<&'static str> {
             "ghostship,host,hosts,machine,machines,server,servers,computer,pairing,cpu,memory,disk,temperature,agent"
         }
         Text::AdminContainersLink => {
-            "docker,podman,container,compose,logs,restart,image,stacks,stack,quadlet,deploy,convert"
+            "docker,podman,container,containers,compose,logs,restart,image,stacks,stack,quadlet,deploy,convert"
         }
         Text::AdminSecurityLink => "suricata,intrusion,ids,ips,firewall,attack,break-in",
         Text::AdminMailLink => "email,smtp,gmail,send,mail server,outgoing,password reset",

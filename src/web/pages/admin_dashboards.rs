@@ -210,7 +210,7 @@ async fn render_list(
             }))
         } @else {
             (crate::web::ui::empty_state(&ui, Text::AdminDashboardsNone, Text::AdminDashboardsNoneHow, Some("#dashboard-add")))
-            (crate::web::ui::import_link(&ui.t(Text::HomepageImportLink), crate::web::pages::common::ADMIN_IMPORT))
+            (crate::web::ui::import_link(&ui.t(Text::HomepageImportLink), &[crate::web::pages::common::ADMIN_IMPORT, "?from=homarr"].concat()))
         }
         (crate::web::ui::section(&ui, "dashboard-add", Text::AddDashboardHeading, None, html! {
             form method="post" action=(ADMIN_DASHBOARDS) novalidate {
@@ -508,6 +508,19 @@ async fn render_editor(
             .map(|machine| (machine.id, machine.name))
             .collect(),
     };
+    let connected: Vec<Connected> = match context.state.connections().list().await {
+        Err(error) => return server_error(error),
+        Ok(list) => list
+            .into_iter()
+            .filter(|connection| apps.iter().any(|(key, _)| *key == connection.kind))
+            .map(|connection| Connected {
+                id: connection.id,
+                name: connection.name,
+                address: connection.address,
+                kind: connection.kind,
+            })
+            .collect(),
+    };
     let laid_out = match context.dashboards().shape(id).await {
         Err(error) => return server_error(error),
         Ok(shape) => !shape.layouts.is_empty() && !shape.tabs.is_empty(),
@@ -532,9 +545,10 @@ async fn render_editor(
         (delete_link(&ui, id, &dashboard.name))
         details.add-tile open[dashboard.tiles.is_empty() || !problems.is_empty()] {
             summary { (ui.t(Text::AddTileHeading)) }
-            (add_tile_form(&ui, &dashboard, &editing, typed))
+            (add_tile_form(&ui, &dashboard, &editing, &connected, typed))
         }
         (board(&ui, &dashboard, Some(&editing)))
+        script src=(crate::web::assets::TILE_FORM_SCRIPT_PATH) defer {}
     };
     page(&ui, Text::EditDashboardTitle, !problems.is_empty(), main)
 }
@@ -559,16 +573,25 @@ fn number_select(id: &str, name: &'static str, max: u8, chosen: u8) -> Markup {
     }
 }
 
+/// An app connected under Settings, Apps, offered on the Add a tile form.
+struct Connected {
+    id: i64,
+    name: String,
+    address: String,
+    kind: String,
+}
+
 fn add_tile_form(
     ui: &Ui,
     dashboard: &Dashboard,
     editing: &Editing<'_>,
+    connected: &[Connected],
     typed: &FormAnswers,
 ) -> Markup {
     let groups = editing.groups;
     let kind = TileKind::from_key(answer(typed, "kind")).unwrap_or(TileKind::App);
     html! {
-        form method="post" action=(ADMIN_TILE_ADD) novalidate {
+        form.add-tile-form method="post" action=(ADMIN_TILE_ADD) novalidate {
             (hidden_field("dashboard", &dashboard.id.get().to_string()))
             fieldset.field {
                 legend.label { (ui.t(Text::TileKindLegend)) }
@@ -586,24 +609,26 @@ fn add_tile_form(
                 label.label for="title" { (ui.t(Text::TileTitleLabel)) }
                 input.text-input #title type="text" name="title" value=(answer(typed, "title")) autocomplete="off";
             }
-            div.field {
+            div.field data-part="address" {
                 label.label for="address" { (ui.t(Text::TileAddressLabel)) }
                 p.hint #address-hint { (ui.t(Text::TileAddressHint)) }
                 input.text-input #address type="url" name="address" value=(answer(typed, "address"))
                     aria-describedby="address-hint" autocomplete="off" spellcheck="false";
             }
-            div.field {
+            div.field data-part="description" {
                 label.label for="description" { (ui.t(Text::TileDescriptionLabel)) }
                 input.text-input #description type="text" name="description" value=(answer(typed, "description"))
                     maxlength=(MAX_DESCRIPTION_CHARS) autocomplete="off";
             }
-            div.field {
+            div.field data-part="body" {
                 label.label for="body" { (ui.t(Text::TileNoteLabel)) }
                 p.hint #body-hint { (ui.t(Text::TileNoteHint { max: MAX_NOTE_CHARS })) }
                 textarea.text-input #body name="body" rows="4" aria-describedby="body-hint" { (answer(typed, "body")) }
             }
-            (widget_fields(ui, "new", Service::from_key(answer(typed, "service")).as_ref(), editing.apps, answer(typed, "fetch_from"), false))
-            (machine_field(ui, "machine", editing.machines, answer(typed, "machine")))
+            (widget_fields(ui, "new", Service::from_key(answer(typed, "service")).as_ref(), editing.apps, answer(typed, "fetch_from"), false, (connected, answer(typed, "connection"))))
+            div data-part="machine" {
+                (machine_field(ui, "machine", editing.machines, answer(typed, "machine")))
+            }
             div.field.size-fields {
                 label.label for="width" { (ui.t(Text::TileWidthLabel)) }
                 (number_select("width", "width", MAX_WIDTH, 1))
@@ -640,6 +665,7 @@ fn kind_short_name(kind: TileKind) -> Text {
         TileKind::Downloads => Text::TileKindDownloads,
         TileKind::MediaMissing => Text::TileKindMediaMissing,
         TileKind::Latest => Text::TileKindLatest,
+        TileKind::Cameras => Text::TileKindCameras,
         TileKind::DnsHole => Text::TileKindDnsHole,
         TileKind::Requests => Text::TileKindRequests,
         TileKind::Indexers => Text::TileKindIndexers,
@@ -675,6 +701,7 @@ pub fn kind_name(kind: TileKind) -> Text {
         TileKind::Downloads => Text::TileKindDownloads,
         TileKind::MediaMissing => Text::TileKindMediaMissing,
         TileKind::Latest => Text::TileKindLatest,
+        TileKind::Cameras => Text::TileKindCameras,
         TileKind::DnsHole => Text::TileKindDnsHole,
         TileKind::Requests => Text::TileKindRequests,
         TileKind::Indexers => Text::TileKindIndexers,
@@ -805,7 +832,7 @@ pub fn tile_controls(ui: &Ui, editing: &Editing<'_>, tile: &Tile) -> Markup {
                             input.text-input id=(format!("{prefix}-address")) type="url" name="address"
                                 value=(tile.address) spellcheck="false";
                         }
-                        (widget_fields(ui, &prefix, Some(&widget.service), editing.apps, &widget.fetch_from, widget.has_secret))
+                        (widget_fields(ui, &prefix, Some(&widget.service), editing.apps, &widget.fetch_from, widget.has_secret, (&[], "")))
                     }
                     @if tile.kind == TileKind::Machine {
                         (machine_field(ui, &format!("{prefix}-machine"), editing.machines, tile.machine_id.as_deref().unwrap_or("")))
@@ -852,6 +879,8 @@ fn tile_form(answers: &FormAnswers, kind: TileKind) -> TileForm {
                 "" => SecretChange::Keep,
                 typed => SecretChange::Set(typed.to_string()),
             },
+            // Only the add form offers a pick; `add_tile` sets it.
+            connection: None,
         }),
         machine: (kind == TileKind::Machine).then(|| answer(answers, "machine").to_string()),
     }
@@ -886,11 +915,26 @@ fn widget_fields(
     apps: &[(String, String)],
     fetch_from: &str,
     has_secret: bool,
+    (connected, chosen): (&[Connected], &str),
 ) -> Markup {
     let id = |name: &str| format!("{prefix}-{name}");
     html! {
         fieldset.field.widget-fields {
             legend.label { (ui.t(Text::WidgetSettingsLegend)) }
+            @if !connected.is_empty() {
+                div.field {
+                    label.label for=(id("connection")) { (ui.t(Text::TileConnectionLabel)) }
+                    p.hint id=(id("connection-hint")) { (ui.t(Text::TileConnectionHint)) }
+                    select.text-input id=(id("connection")) name="connection" aria-describedby=(id("connection-hint")) {
+                        option value="" { (ui.t(Text::TileConnectionNone)) }
+                        @for app in connected {
+                            option value=(app.id) data-app=(app.kind) selected[app.id.to_string() == chosen] {
+                                (app.name) (' ') ('(') (app.address) (')')
+                            }
+                        }
+                    }
+                }
+            }
             div.field {
                 label.label for=(id("service")) { (ui.t(Text::WidgetServiceLabel)) }
                 select.text-input id=(id("service")) name="service" {
@@ -906,13 +950,13 @@ fn widget_fields(
                     }
                 }
             }
-            div.field {
+            div.field data-part="typed" {
                 label.label for=(id("fetch_from")) { (ui.t(Text::WidgetFetchFromLabel)) }
                 p.hint id=(id("fetch_from-hint")) { (ui.t(Text::WidgetFetchFromHint)) (' ') (ui.t(Text::WidgetConnectionHint)) }
                 input.text-input id=(id("fetch_from")) type="url" name="fetch_from" value=(fetch_from)
                     aria-describedby=(id("fetch_from-hint")) autocomplete="off" spellcheck="false";
             }
-            div.field {
+            div.field data-part="typed" {
                 label.label for=(id("secret")) { (ui.t(Text::WidgetSecretLabel)) }
                 p.hint id=(id("secret-hint")) {
                     (ui.t(if has_secret { Text::WidgetSecretSavedHint } else { Text::WidgetSecretHint }))
@@ -957,6 +1001,7 @@ pub(super) fn tile_problems(refused: &[TileRefused], field: &'static str) -> Vec
                 TileRefused::SecretOdd => ("new-secret", Text::TileSecretOdd),
                 TileRefused::SecretNeededAgain => ("new-secret", Text::TileSecretNeededAgain),
                 TileRefused::SharedConnectionKey => ("new-secret", Text::TileSharedConnectionKey),
+                TileRefused::ConnectionOtherApp => ("new-connection", Text::TileConnectionOtherApp),
                 TileRefused::FetchFromForbidden => ("new-fetch_from", Text::TileFetchFromForbidden),
                 TileRefused::AddressForbidden => ("address", Text::TileAddressForbidden),
                 TileRefused::NotLookedUp => ("address", Text::TileAddressNotLookedUp),
@@ -987,6 +1032,41 @@ pub async fn add_tile(who: AdminSession, posted: Posted) -> Response {
         return redirect(&editor_url(id, ""));
     };
     let mut form = tile_form(&answers, kind);
+    // A connected app gives its own address; its saved key is then used.
+    let chosen = answer(&answers, "connection");
+    if let Some(widget) = form.widget.as_mut()
+        && !chosen.is_empty()
+    {
+        let found = match chosen.parse() {
+            Err(_) => None,
+            Ok(chosen) => match context.state.connections().get(chosen).await {
+                Err(error) => return server_error(error),
+                Ok(found) => found,
+            },
+        };
+        match found.filter(|found| {
+            widget
+                .service
+                .as_ref()
+                .is_some_and(|service| service.key() == found.kind)
+        }) {
+            Some(found) => {
+                widget.fetch_from = found.address;
+                widget.secret = SecretChange::Keep;
+                // The tile reads through this very connection, not the
+                // first one at that address (#651); checked again where
+                // the tile is saved.
+                widget.connection = Some(found.id);
+            }
+            None => {
+                let problem = Problem {
+                    field: "new-connection",
+                    text: Text::TileConnectionOtherApp,
+                };
+                return render_editor(&who, &context, id, None, &answers, &[problem]).await;
+            }
+        }
+    }
     // An app that shows what people watch, listen to or owe starts
     // admins-only, rather than "whoever sees the dashboard" (step 45).
     // "Everyone who can see the dashboard", however it was sent ("same", or

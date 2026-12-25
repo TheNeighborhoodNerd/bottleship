@@ -19,12 +19,17 @@
 
 pub mod apps;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use crate::dashboards::{Asked, Dashboards};
+use crate::integrations::queries::{self, Trouble};
 use crate::web::text::Text;
 use serde_json::{Value, json};
 
@@ -71,6 +76,7 @@ impl Service {
             | "openwrt"
             | "unifi"
             | "unifi-os"
+            | "omada"
             | "kapowarr"
             | "listenarr"
             | "komga"
@@ -100,7 +106,12 @@ impl Service {
             | "worldmonitor"
             | "glances"
             | "netdata"
+            | "frigate"
+            | "recasaos"
             | "geometrikks"
+            | "freshrss"
+            | "prometheus"
+            | "grafana"
             | "speedtest-tracker"
             | "paperless-ngx"
             | "traefik"
@@ -209,6 +220,11 @@ pub struct Line {
     /// The last day's numbers, oldest first, for a small graph under the
     /// line (0.0.5); empty for none. At most [`MAX_GRAPH`].
     pub graph: Vec<i64>,
+    /// The graph's name, when it isn't the last day's.
+    pub graph_label: Option<String>,
+    /// A heading the line stands under (#588), drawn once over the lines
+    /// that share it. A line with no `main` is only its heading.
+    pub heading: Option<String>,
     /// Where the line says it is from itself: a news feed's own title.
     pub from: Option<String>,
     /// The app it came from, when an item shows several (set when shown,
@@ -238,6 +254,13 @@ impl Line {
         self
     }
 
+    /// Puts the line under a heading.
+    #[must_use]
+    pub fn headed(mut self, heading: Option<String>) -> Self {
+        self.heading = heading.map(|words| words.trim().chars().take(MAX_TEXT_CHARS).collect());
+        self
+    }
+
     /// Says where the line is from, in its own words.
     #[must_use]
     pub fn named_from(mut self, from: Option<String>) -> Self {
@@ -261,6 +284,8 @@ impl Line {
             link: None,
             code: None,
             graph: Vec::new(),
+            graph_label: None,
+            heading: None,
             from: None,
             source: String::new(),
             shared: None,
@@ -395,6 +420,8 @@ pub enum Problem {
     EmailNeeded,
     /// The connection has no account domain, and this app needs one.
     DomainNeeded,
+    /// Another service handles the app's sign-in, so it makes no accounts.
+    SignInElsewhere,
     /// The connection's account domain isn't one the mail server holds
     /// (step 45, Stalwart).
     DomainUnknown,
@@ -425,6 +452,7 @@ impl Problem {
             Self::NameUnfit => "name_unfit".to_string(),
             Self::EmailNeeded => "email_needed".to_string(),
             Self::DomainNeeded => "domain_needed".to_string(),
+            Self::SignInElsewhere => "sign_in_elsewhere".to_string(),
             Self::DomainUnknown => "domain_unknown".to_string(),
             Self::NotTheSame => "not_the_same".to_string(),
             Self::KeyTooStrong => "key_too_strong".to_string(),
@@ -444,6 +472,7 @@ impl Problem {
                 "name_unfit" => Self::NameUnfit,
                 "email_needed" => Self::EmailNeeded,
                 "domain_needed" => Self::DomainNeeded,
+                "sign_in_elsewhere" => Self::SignInElsewhere,
                 "domain_unknown" => Self::DomainUnknown,
                 "not_the_same" => Self::NotTheSame,
                 "key_too_strong" => Self::KeyTooStrong,
@@ -466,6 +495,7 @@ impl Problem {
             Self::NameUnfit => Text::AppAccountNameUnfit,
             Self::EmailNeeded => Text::AppAccountEmailNeeded,
             Self::DomainNeeded => Text::AppAccountDomainNeeded,
+            Self::SignInElsewhere => Text::AppAccountSignInElsewhere,
             Self::DomainUnknown => Text::AppAccountDomainUnknown,
             Self::NotTheSame => Text::AppAccountNotTheSame,
             Self::KeyTooStrong => Text::WidgetProblemKeyTooStrong,
@@ -506,6 +536,7 @@ pub fn to_stored_up_to(lines: &[Line], most: usize) -> String {
                     "look": line.look.key(), "bar": bar,
                     "cells": cells, "total": line.total, "picture": line.picture, "link": line.link,
                     "code": line.code, "graph": line.graph, "from": line.from,
+                    "graph_label": line.graph_label, "heading": line.heading,
                     "shared": line.shared.as_ref().map(|shared| json!({
                         "main": shared.main, "sub": shared.sub, "hidden_cells": shared.hidden_cells })) })
         })
@@ -559,7 +590,8 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
                     })
                 })
                 .collect();
-            Some(
+            let text = |name: &str| line.get(name).and_then(Value::as_str).map(str::to_string);
+            let mut read = Some(
                 Line::new(
                     line.get("main")?.as_str()?,
                     line.get("sub").and_then(Value::as_str).unwrap_or(""),
@@ -583,8 +615,11 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
                         .unwrap_or_default(),
                 )
                 .named_from(line.get("from").and_then(Value::as_str).map(str::to_string))
+                .headed(text("heading"))
                 .shared_as_stored(line.get("shared")),
-            )
+            )?;
+            read.graph_label = text("graph_label");
+            Some(read)
         })
         .take(most)
         .collect()
@@ -774,13 +809,82 @@ pub async fn fetch_connections(dashboards: &Dashboards, now: i64) {
     }
 }
 
+/// How many saved graphs one app is asked for at the same time.
+const GRAPHS_AT_ONCE: usize = 4;
+
+/// Asks for the saved graphs on dashboards (0.0.6) whose answers have aged:
+/// a few at a time from each app, and no more of one that can't be reached.
+/// What failed waits as long as an answer would before it is asked again.
+pub async fn fetch_query_graphs(dashboards: &Dashboards, now: i64) {
+    let jobs = match dashboards.query_graph_jobs(now).await {
+        Ok(jobs) => jobs,
+        Err(error) => {
+            crate::web::log_problem(&error);
+            return;
+        }
+    };
+    let mut apps: HashMap<i64, (Arc<Semaphore>, Arc<AtomicBool>)> = HashMap::new();
+    let mut asking = JoinSet::new();
+    for job in jobs {
+        let (places, gone) = apps
+            .entry(job.connection)
+            .or_insert_with(|| {
+                (
+                    Arc::new(Semaphore::new(GRAPHS_AT_ONCE)),
+                    Arc::new(AtomicBool::new(false)),
+                )
+            })
+            .clone();
+        asking.spawn(async move {
+            let _place = places.acquire_owned().await;
+            // Its turn may come long after `now`.
+            let at = crate::web::now();
+            let drawn = if gone.load(Ordering::Relaxed) {
+                None
+            } else {
+                let drawn = queries::draw(
+                    &job.integration,
+                    &job.target,
+                    job.secret.as_deref(),
+                    &job.query,
+                    at - job.span.seconds(),
+                    at,
+                )
+                .await;
+                if let Err(Trouble::App(Problem::Unreachable(_))) = &drawn {
+                    gone.store(true, Ordering::Relaxed);
+                }
+                drawn.ok()
+            };
+            crate::dashboards::query_graphs::Answered {
+                graph: job.graph,
+                connection: job.connection,
+                query: job.query,
+                span: job.span,
+                address: job.address,
+                drawn,
+            }
+        });
+    }
+    // Each is kept as it comes, so a slow one holds up no other.
+    while let Some(one) = asking.join_next().await {
+        let Ok(answered) = one else { continue };
+        let at = crate::web::now();
+        if let Err(error) = dashboards.record_query_graph(answered, at).await {
+            crate::web::log_problem(&error);
+        }
+    }
+}
+
 static READ_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static GRAPHS_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Reads soon, not at the next beat: an imported board's weather, or any
 /// item that was just given an app, shows at once. Asked for more often, the
 /// reads still go out one round at a time.
 pub fn read_soon() {
     READ_WAKE.notify_one();
+    GRAPHS_WAKE.notify_one();
 }
 
 /// How long an early round waits for the save that asked for it to commit.
@@ -789,13 +893,27 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// Runs for as long as Bottleship does: straight away, then every [`EVERY`],
 /// and soon after [`read_soon`].
 pub async fn keep_fetching(dashboards: Dashboards) {
-    loop {
-        fetch_all(&dashboards, crate::web::now()).await;
-        fetch_connections(&dashboards, crate::web::now()).await;
-        tokio::select! {
-            () = sleep(EVERY) => {}
-            () = READ_WAKE.notified() => sleep(SETTLE).await,
+    let apps = async {
+        loop {
+            fetch_all(&dashboards, crate::web::now()).await;
+            fetch_connections(&dashboards, crate::web::now()).await;
+            next_round(&READ_WAKE).await;
         }
+    };
+    // On their own, so that slow queries hold up no other item.
+    let graphs = async {
+        loop {
+            fetch_query_graphs(&dashboards, crate::web::now()).await;
+            next_round(&GRAPHS_WAKE).await;
+        }
+    };
+    tokio::join!(apps, graphs);
+}
+
+async fn next_round(wake: &tokio::sync::Notify) {
+    tokio::select! {
+        () = sleep(EVERY) => {}
+        () = wake.notified() => sleep(SETTLE).await,
     }
 }
 

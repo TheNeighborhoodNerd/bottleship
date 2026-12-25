@@ -103,6 +103,12 @@ fn read_setting(db: &rusqlite::Connection, key: &str) -> rusqlite::Result<Option
         .optional()
 }
 
+/// Whether there is a status page at all: with "Nobody" its address answers
+/// "not found", so nothing links to it.
+pub(crate) fn status_page_on(db: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    Ok(read_setting(db, STATUS_ON)?.as_deref() == Some("1"))
+}
+
 fn status_settings(db: &rusqlite::Connection) -> rusqlite::Result<StatusSettings> {
     Ok(StatusSettings {
         on: read_setting(db, STATUS_ON)?.as_deref() == Some("1"),
@@ -1127,7 +1133,7 @@ pub async fn status_settings_page(_who: AdminSession, context: Context) -> Respo
     let main = html! {
         // A tab of Status (0.0.5), drawn like the other four: the main
         // layout, Status's title, this tab's words as the lead.
-        (crate::web::ui::page_head(&ui, &ui.t(Text::MonitorTitle), crate::web::ui::PageHead::lead(html! { (ui.t(Text::StatusSettingsIntro)) (' ') a href=(STATUS) { (STATUS) } })))
+        (crate::web::ui::page_head(&ui, &ui.t(Text::MonitorTitle), crate::web::ui::PageHead::lead(html! { (ui.t(Text::StatusSettingsIntro)) (' ') @if settings.on { a href=(STATUS) { (STATUS) } } @else { code { (STATUS) } } })))
         (crate::web::pages::monitor::status_tabs(&ui, crate::web::pages::common::ADMIN_UPTIME_STATUS, &[]))
         // Which checks are listed is chosen on each check, so say where
         // (testbench, 2026-12-18): a page set to Everyone with nothing

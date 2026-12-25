@@ -264,7 +264,7 @@ pub fn stacks_tab(
                 }
                 @if stored.stacks.is_empty() {
                     p { (ui.t(Text::StacksNone)) }
-                    (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, crate::web::pages::common::ADMIN_IMPORT))
+                    (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=portainer"].concat()))
                 } @else {
                     (groups(ui, machine, &stored.stacks, false))
                 }
@@ -372,7 +372,7 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
             (body)
         } @else if search.trim().is_empty() {
             p { (ui.t(Text::StacksNone)) }
-            (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, crate::web::pages::common::ADMIN_IMPORT))
+            (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=portainer"].concat()))
         } @else {
             p { (ui.t(Text::StacksNoneFound)) }
         }

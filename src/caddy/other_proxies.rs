@@ -7,10 +7,10 @@
 //! `X-Bottleship-Proxy`, so Bottleship reads the visitor's address the way that proxy
 //! reports it (see [`crate::net::Proxy`]).
 //!
-//! Tested 2026-11-13 with nginx 1.28 and Traefik 3.3. Traefik can't remove
-//! an app's pass cookie before the app sees it (it has no way to edit one
-//! cookie out of the Cookie header), which the plan's cookie test requires;
-//! its text says so. Each pass only works for its own app.
+//! Tested 2026-11-13 with nginx 1.28 and Traefik 3.3. Traefik has no way to
+//! edit an app's pass out of the Cookie header, so for Traefik the gate
+//! answers with the cookies that are left and Traefik uses those instead
+//! (tried 2026-12-22 with 3.3.7 and 3.8.3, websockets too).
 //!
 //! On every gated app's address, `/.bottleship/pass` goes to Bottleship rather than
 //! the app: that is where a signed-in visitor gets the app's pass.
@@ -242,10 +242,8 @@ pub fn traefik(facts: &Facts<'_>) -> String {
          # isn't answering (its errors middleware needs a page of its own\n\
          # to send to); visitors see Traefik's plain error then.\n\
          #\n\
-         # Warning: Traefik can't remove an app's Bottleship pass cookie before a\n\
-         # visit reaches that app, so each app behind Bottleship's sign-in can see\n\
-         # its own pass. A pass only opens its own app, never another app or\n\
-         # Bottleship's own pages. With Caddy or nginx, apps never see it.\n\
+         # Keep Cookie in authResponseHeaders: Bottleship answers with the visitor's\n\
+         # cookies minus the app's Bottleship pass, so the app never sees it.\n\
          #\n\
          # For an app you configure yourself, give its router:\n\
          #   middlewares: [bottleship-key@file, bottleship-gate@file, bottleship-unkey@file]\n\
@@ -264,7 +262,7 @@ pub fn traefik(facts: &Facts<'_>) -> String {
          \x20   bottleship-gate:\n\
          \x20     forwardAuth:\n\
          \x20       address: \"http://{upstream}{GATE_CHECK_PATH}\"\n\
-         \x20       authResponseHeaders: [\"X-Bottleship-User\", \"X-Bottleship-User-Signature\"]\n\
+         \x20       authResponseHeaders: [\"X-Bottleship-User\", \"X-Bottleship-User-Signature\", \"Cookie\"]\n\
          \x20   bottleship-unkey:\n\
          \x20     headers:\n\
          \x20       customRequestHeaders:\n\
@@ -351,12 +349,14 @@ mod tests {
     }
 
     #[test]
-    fn traefik_settings_hide_the_key_from_apps_and_warn_about_the_cookie() {
+    fn traefik_settings_hide_the_key_and_the_pass_from_apps() {
         let apps = jellyfin();
         let text = traefik(&facts(&apps, &[]));
         assert!(text.contains("middlewares: [bottleship-key, bottleship-gate, bottleship-unkey]"));
         assert!(text.contains("X-Bottleship-Proxy: \"traefik\""));
-        assert!(text.contains("can't remove an app's Bottleship pass cookie"));
+        assert!(text.contains(
+            "authResponseHeaders: [\"X-Bottleship-User\", \"X-Bottleship-User-Signature\", \"Cookie\"]"
+        ));
         assert!(text.contains(
             "bottleship-app-1-pass:\n      rule: \"Host(`tv.example.com`) && Path(`/.bottleship/pass`)\"\n      service: bottleship\n      middlewares: [bottleship-key]\n"
         ));

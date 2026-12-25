@@ -1,4 +1,5 @@
-//! The pulse, drawn (2026-12-11; `uptime::pulse` decides what each result looks like).
+//! The pulse, drawn (2026-12-11: the uptime monitor looks like a
+//! heartbeat; `uptime::pulse` decides what each result looks like).
 //!
 //! The server writes the SVG in theme colours (classes in `bottleship.css`),
 //! so it works without JavaScript, and every spike is one real check. Colour

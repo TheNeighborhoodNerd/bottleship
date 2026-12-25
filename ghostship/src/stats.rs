@@ -9,7 +9,9 @@
 //! machine's processor, memory or network for a single odd line. Those are read
 //! by hand, skipping such a line.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use procfs_core::{DiskStat, FromRead, LoadAverage, Uptime};
 
@@ -425,18 +427,132 @@ fn sorted_entries(folder: &Path) -> Vec<std::path::PathBuf> {
 /// The most disks reported.
 const MAX_DISKS: usize = 32;
 
-/// Each folder under `disks_dir` is one disk (the owner mounts one folder of
-/// each, read-only): its size and use, from `statvfs`.
-pub fn disks(disks_dir: &Path) -> Vec<Disk> {
-    let mut found = Vec::new();
-    for folder in sorted_entries(disks_dir) {
-        let Some(name) = folder
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_string)
+/// One mount, from a line of `/proc/self/mountinfo`.
+struct Mount {
+    place: PathBuf,
+    read_only: bool,
+    kind: String,
+    source: String,
+}
+
+/// `36 35 98:0 /root /place options optional... - kind source options`
+fn mount_of(line: &str) -> Option<Mount> {
+    let (first, last) = line.split_once(" - ")?;
+    let mut last = last.split(' ');
+    let mut first = first.split(' ').skip(4);
+    Some(Mount {
+        place: PathBuf::from(unescape(first.next()?)),
+        read_only: first.next()?.split(',').any(|option| option == "ro"),
+        kind: last.next()?.to_string(),
+        source: unescape(last.next()?),
+    })
+}
+
+/// The kernel writes a space, tab, new line and backslash in a path as three
+/// octal digits.
+fn unescape(text: &str) -> String {
+    text.replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
+}
+
+/// A disk of the machine's own with room to fill. Not a network share (asking
+/// one that is gone can hang), an image, or a ZFS dataset (it doesn't say how
+/// full its pool is).
+fn own_disk(mount: &Mount) -> bool {
+    mount.source.starts_with("/dev/")
+        && !mount.source.starts_with("/dev/loop")
+        && !matches!(
+            mount.kind.as_str(),
+            "squashfs" | "iso9660" | "udf" | "erofs" | "devtmpfs"
+        )
+}
+
+/// The disks' names and where to ask about each: every folder under
+/// `disks_dir` (the owner mounts one folder of each, read-only), then the
+/// machine's other disks that can be seen inside one of those, each once and
+/// named after its place on the machine (only with an older file).
+///
+/// The `system` folder isn't a mount: it holds a few of the host's own files, and the disk they are on is asked through one of them.
+pub fn disk_places(disks_dir: &Path, mountinfo: &str) -> Vec<(String, PathBuf)> {
+    let folders = sorted_entries(disks_dir);
+    let mut mounts: Vec<Mount> = mountinfo.lines().filter_map(mount_of).collect();
+    let system = disks_dir.join("system");
+    let mut system_file = None;
+    if folders.contains(&system) && !mounts.iter().any(|mount| mount.place == system) {
+        // Else what they are on is no `/dev` disk, like a ZFS root. A
+        // machine id can be in memory only.
+        system_file = mounts
+            .iter()
+            .filter(|mount| mount.place.starts_with(&system))
+            .min_by_key(|mount| (!own_disk(mount), mount.kind == "tmpfs"))
+            .map(|mount| mount.place.clone());
+        mounts.retain(|mount| !mount.place.starts_with(&system));
+    }
+    let mut known: HashSet<&str> = mounts
+        .iter()
+        .filter(|mount| folders.contains(&mount.place))
+        .map(|mount| mount.source.as_str())
+        .collect();
+    let mut others: Vec<(String, PathBuf)> = Vec::new();
+    // The shortest place first: a disk mounted twice goes by that one.
+    let mut inside: Vec<&Mount> = mounts.iter().filter(|mount| own_disk(mount)).collect();
+    inside.sort_by_key(|mount| (mount.place.components().count(), &mount.place));
+    for mount in inside {
+        let Some(place) = folders
+            .iter()
+            .find_map(|folder| mount.place.strip_prefix(folder).ok())
+            .and_then(Path::to_str)
         else {
             continue;
         };
+        // The small parts the machine starts from aren't storage.
+        let start = ["boot", "efi"]
+            .iter()
+            .any(|part| Path::new(place).starts_with(part));
+        if place.is_empty() || start || !known.insert(&mount.source) {
+            continue;
+        }
+        others.push((format!("/{place}"), mount.place.clone()));
+    }
+    others.sort();
+    folders
+        .into_iter()
+        .filter_map(|folder| {
+            let name = folder.file_name()?.to_str()?.to_string();
+            let asked = system_file.take_if(|_| folder == system);
+            Some((name, asked.unwrap_or(folder)))
+        })
+        .chain(others)
+        .collect()
+}
+
+/// Whether this Ghostship runs with an older file: the present ones mount
+/// everything under `disks_dir` read-only, and the `system` folder isn't a
+/// mount itself.
+pub fn old_file(disks_dir: &Path, mountinfo: &str) -> bool {
+    let system = disks_dir.join("system");
+    mountinfo.lines().filter_map(mount_of).any(|mount| {
+        mount.place.starts_with(disks_dir) && (!mount.read_only || mount.place == system)
+    })
+}
+
+/// The same for this Ghostship, as it was when it started.
+pub fn started_with_old_file(disks_dir: &Path) -> bool {
+    static OLD: OnceLock<bool> = OnceLock::new();
+    *OLD.get_or_init(|| old_file(disks_dir, &own_mounts()))
+}
+
+/// What this process has mounted, as the kernel says it.
+pub fn own_mounts() -> String {
+    std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()
+}
+
+/// Each disk's size and use, from `statvfs` ([`disk_places`]).
+pub fn disks(disks_dir: &Path, mountinfo: &str) -> Vec<Disk> {
+    let mut found = Vec::new();
+    for (name, folder) in disk_places(disks_dir, mountinfo) {
         let Ok(disk) = rustix::fs::statvfs(&folder) else {
             continue;
         };
@@ -676,6 +792,7 @@ fn fill_now(
                 name,
                 receive,
                 send,
+                signal: None,
             })
             .collect();
         stats.disk_io = rates(was_disk, &disk_io, at - was_at)
@@ -719,7 +836,7 @@ pub fn read(settings: &crate::config::Settings, before: &mut Before, at: i64) ->
         stats.batteries = batteries(&settings.sys_dir);
     }
     if settings.allows("disks") {
-        stats.disks = disks(&settings.disks_dir);
+        stats.disks = disks(&settings.disks_dir, &own_mounts());
         stats.pools = pools(&settings.proc_dir, &settings.sys_dir);
     }
     stats.checks = crate::checks::latest();
@@ -764,6 +881,8 @@ pub(crate) fn test_settings(dir: &std::path::Path) -> crate::config::Settings {
         proc_dir: dir.join("proc"),
         sys_dir: dir.join("sys"),
         disks_dir: std::path::PathBuf::new(),
+        journal: std::path::PathBuf::new(),
+        system_bus: String::new(),
         socket: String::new(),
         systemd: None,
         subnets: Vec::new(),
@@ -1107,9 +1226,99 @@ an odd line
     fn each_folder_under_disks_is_a_disk() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("system")).unwrap();
-        let found = disks(root.path());
+        let found = disks(root.path(), "");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "system");
         assert!(found[0].total > 0 && found[0].used <= found[0].total);
+    }
+
+    #[test]
+    fn other_disks_seen_inside_a_folder_are_listed_once_by_their_place() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["backup", "system"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let at = root.path().to_str().unwrap();
+        let mountinfo = [
+            ("/system", "ext4", "/dev/sda2"),
+            ("/backup", "xfs", "/dev/sdd1"),
+            // The same disk as a folder's, and one mounted twice.
+            ("/system/mnt/backup", "xfs", "/dev/sdd1"),
+            ("/system/srv/films/new", "btrfs", "/dev/sdb1"),
+            ("/system/mnt/my\\040films", "btrfs", "/dev/sdb1"),
+            ("/system/var/lib/containers", "ext4", "/dev/sda2"),
+            // Not the machine's own storage.
+            ("/system/boot/efi", "vfat", "/dev/sda1"),
+            ("/system/snap/core/1", "squashfs", "/dev/loop3"),
+            ("/system/mnt/nas", "nfs4", "nas.example.com:/films"),
+            ("/system/run", "tmpfs", "tmpfs"),
+            ("/system/tank", "zfs", "tank"),
+        ]
+        .map(|(place, kind, source)| {
+            format!("36 35 98:0 / {at}{place} rw,relatime shared:1 - {kind} {source} rw\n")
+        })
+        .concat()
+            + "36 35 98:0 / /elsewhere rw - ext4 /dev/sde1 rw\nnot a mount\n";
+        let names: Vec<String> = disk_places(root.path(), &mountinfo)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["backup", "system", "/mnt/my films"]);
+        assert_eq!(disk_places(root.path(), "").len(), 2);
+    }
+
+    /// The system folder is no mount but holds a few files.
+    #[test]
+    fn the_system_disk_is_asked_through_one_of_its_files() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["films", "system"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let at = root.path().to_str().unwrap();
+        let mountinfo = ["/system/etc/machine-id", "/system/etc/passwd"]
+            .map(|place| format!("36 35 98:0 / {at}{place} ro,relatime - btrfs /dev/vda3 rw\n"))
+            .concat()
+            + &format!("36 35 98:0 / {at}/films ro,relatime - ext4 /dev/sdb1 rw\n");
+        assert_eq!(
+            disk_places(root.path(), &mountinfo),
+            [
+                ("films".to_string(), root.path().join("films")),
+                (
+                    "system".to_string(),
+                    root.path().join("system/etc/machine-id")
+                ),
+            ]
+        );
+        assert!(!old_file(root.path(), &mountinfo));
+        // A ZFS root, with the machine id in memory only.
+        let zfs = [
+            ("machine-id", "tmpfs", "tmpfs"),
+            ("passwd", "zfs", "rpool/ROOT/debian"),
+        ]
+        .map(|(file, kind, source)| {
+            format!("36 35 98:0 / {at}/system/etc/{file} ro,relatime - {kind} {source} rw\n")
+        })
+        .concat();
+        assert_eq!(
+            disk_places(root.path(), &zfs)[1].1,
+            root.path().join("system/etc/passwd")
+        );
+    }
+
+    #[test]
+    fn an_older_file_is_noticed() {
+        let disks = Path::new("/disks");
+        let line = |place: &str, how: &str| {
+            format!("36 35 98:0 / {place} {how},relatime shared:1 - ext4 /dev/sda1 rw\n")
+        };
+        let other = line("/data", "rw") + &line("/disksx", "rw");
+        let old = line("/disks/system", "ro") + &line("/disks/films", "ro") + &other;
+        assert!(old_file(disks, &old));
+        let new = line("/disks/system/etc/passwd", "ro") + &line("/disks/films", "ro") + &other;
+        assert!(!old_file(disks, &new));
+        assert!(old_file(disks, &(new + &line("/disks/system/a", "rw"))));
+        // A NAS with lines for its own disks and none for the system.
+        assert!(!old_file(disks, &(line("/disks/tank", "ro") + &other)));
+        assert!(!old_file(disks, ""));
     }
 }

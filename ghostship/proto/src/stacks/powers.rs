@@ -36,7 +36,10 @@ pub const MAX_BIND_ROOTS: usize = 8;
 /// Writing stacks gives Bottleship's admins root on the machine (the same
 /// as Portainer): for now it needs `stack_powers` as well as `stack_write`.
 /// The checks without powers still run, for the review's warnings, and are
-/// hardened further before writing can go without powers.
+/// hardened further before writing can go without powers. One thing to add
+/// then: compose makes a volume `<stack>_<volume>`, a name that must be
+/// compared with the volumes Ghostship remembers for protected containers
+/// when the stack is run (2026-12-24).
 pub fn writes_stacks(allowed: &[String]) -> bool {
     allowed.iter().any(|word| word == "stack_write")
         && allowed.iter().any(|word| word == ALLOW_STACK_POWERS)

@@ -1,4 +1,4 @@
-//! `/`: Home (the homepage plan, 2026-11-17, replacing the earlier decision).
+//! `/`: Home (the homepage plan, 2026-11-17, replacing "there is no homepage").
 //!
 //! `/` shows what Settings -> Homepage says for the person asking (see
 //! [`crate::home`]): the sign-in screen, Bottleship Home, the admin's own Home,
@@ -12,7 +12,9 @@
 //!
 //! Bottleship Home is a landing page for people: the site's name, a welcome
 //! and what they may open. It shows no status or management information to
-//! anyone, admins included (2026-11-26). Until an admin writes a welcome, an example one says
+//! anyone, admins included (2026-11-26: Home is a landing page for
+//! people, not a place with management information for admins; the
+//! dashboard is for that). Until an admin writes a welcome, an example one says
 //! what the site is for, how to get an account and who to ask.
 
 use axum::response::Response;

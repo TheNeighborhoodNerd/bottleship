@@ -81,7 +81,7 @@ Bottleship's screens and guides use three names (2026-12-03):
 - Dashboards with app tiles and live widgets, with built-in
   [integrations](docs/INTEGRATIONS.md) for more than 40 apps and services.
 - A [homepage](docs/HOMEPAGE.md) for each kind of person, search with Ctrl or Cmd and K,
-  and built-in [themes](docs/THEMES.md), including high contrast.
+  and a [look](docs/THEMES.md) you can make your own, including high contrast.
 - [Import](docs/IMPORT.md) your apps, users, status checks, stacks, alerts and device names from other apps.
 
 ### People and sign-in
@@ -172,6 +172,7 @@ docker compose up -d
 | Test the alpha | [Testing Bottleship](docs/ALPHA.md) |
 | Install a released image | [Installing Bottleship](docs/INSTALL.md) |
 | Put apps behind one sign-in | [Connecting to Caddy](docs/CADDY.md) |
+| Keep the Traefik you already have | [Using Traefik](docs/TRAEFIK.md) |
 | Look after other machines | [Ghostship](docs/GHOSTSHIP.md) ([what it is](ghostship/README.md)) |
 | Back up and restore | [Backups](docs/BACKUPS.md) |
 | Add an app Bottleship doesn't know | [Writing an integration](docs/INTEGRATIONS.md) |
@@ -180,8 +181,8 @@ docker compose up -d
 ## Good to know
 
 - Bottleship uses other login services but doesn't act as one for other apps yet.
-- Caddy is the supported reverse proxy. Settings text for nginx and Traefik is
-  [offered but not supported](docs/CADDY.md#using-nginx-nginx-proxy-manager-or-traefik-instead-not-supported).
+- Caddy is the supported reverse proxy, and so is [the Traefik 3 you already have](docs/TRAEFIK.md). Settings text
+  for nginx is [offered but not supported](docs/CADDY.md#using-nginx-nginx-proxy-manager-or-traefik-2-instead-not-supported).
 - [Known limits](CHANGELOG.md#known-limits) of this version.
 
 ## Contributing

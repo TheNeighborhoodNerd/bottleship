@@ -1,6 +1,6 @@
 [package]
 name = "bottleship"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 rust-version = "1.99"
 description = "Bottleship: a self-hosted website, dashboard, sign-in gate and system monitor for your home server"
@@ -136,6 +136,8 @@ qrcodegen = { version = "=1.8.0", default-features = false }
 # "hooks" bound what reading it may cost (#261).
 rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "hooks", "limits", "serialize"] }
 sha2 = { version = "=0.11.1", default-features = false }
+# Passwords for accounts on a host, as Linux keeps them (0.0.6).
+sha-crypt = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 subtle = { version = "=2.6.1", default-features = false }
 # Reads when an app's certificate runs out (Status, one check's page). Not a
 # new package: already in Cargo.lock at this version through other crates.
@@ -214,7 +216,7 @@ quick-xml = { version = "=0.42.0", default-features = false }
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 
 # Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
-ghostship-proto = { version = "=0.0.5", path = "ghostship/proto" }
+ghostship-proto = { version = "=0.0.6", path = "ghostship/proto" }
 
 [dev-dependencies]
 # Checksums for the hand-made test zips (already in Cargo.lock through zip).

@@ -121,6 +121,16 @@ fn render(
                 input.text-input #opacity type="number" name="opacity" min="0" max="100" step="5"
                     value=(look.opacity) inputmode="numeric";
             }
+            div.field.field-has-problem[problem_for(problems, "container_opacity").is_some()] {
+                label.label for="container_opacity" { (ui.t(Text::BoardSettingsContainerOpacity)) }
+                p.hint #container_opacity-hint { (ui.t(Text::BoardSettingsContainerOpacityHint)) }
+                @if let Some(problem) = problem_for(problems, "container_opacity") {
+                    (field_problem(&ui, None, problem))
+                }
+                input.text-input #container_opacity type="number" name="container_opacity" min="0"
+                    max="100" step="5" inputmode="numeric" aria-describedby="container_opacity-hint"
+                    value=(look.container_opacity.map(|solid| solid.to_string()).unwrap_or_default());
+            }
             div.field.field-has-problem[problem_for(problems, "item_radius").is_some()] {
                 label.label for="item_radius" { (ui.t(Text::BoardSettingsRadius)) }
                 @if let Some(problem) = problem_for(problems, "item_radius") {
@@ -406,6 +416,12 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
             .trim()
             .parse::<u8>()
             .unwrap_or(101),
+        // Empty is the usual look; a form without it changes nothing.
+        container_opacity: match answers.get("container_opacity").map(|typed| typed.trim()) {
+            None => stored.container_opacity,
+            Some("") => None,
+            Some(typed) => Some(typed.parse::<u8>().unwrap_or(101)),
+        },
         item_radius: answer(&answers, "item_radius").to_string(),
         custom_css: answer(&answers, "custom_css").to_string(),
         status_off: answer(&answers, "status_off") == "1",
@@ -437,6 +453,9 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
                         LookRefused::NotAColour { .. } => Text::BoardSettingsNotAColour,
                         LookRefused::PrimaryUnreadable => Text::BoardSettingsUnreadable,
                         LookRefused::OpacityOutOfRange => Text::BoardSettingsOpacityBad,
+                        LookRefused::ContainerOpacityOutOfRange => {
+                            Text::BoardSettingsContainerOpacityBad
+                        }
                         LookRefused::UnknownRadius => Text::BoardSettingsRadiusBad,
                         LookRefused::CssTooBig => Text::BoardSettingsCssTooBig {
                             kilobytes: MAX_CUSTOM_CSS_BYTES / 1024,

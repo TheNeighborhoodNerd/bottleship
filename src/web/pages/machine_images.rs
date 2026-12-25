@@ -92,7 +92,13 @@ pub fn row_tools(machine: &Machine, image: &str) -> Markup {
 
 /// On a container's Details tab: save it as an image.
 pub fn save_form(machine: &Machine, container: &ghostship_proto::Container) -> Markup {
-    if !offered(machine) || container.protected {
+    // The image would hold the container's files and hidden values: only
+    // where the host lets those be read (2026-12-24).
+    let values_read = machine
+        .allowed
+        .iter()
+        .any(|word| word == ghostship_proto::reveal::WORD);
+    if !offered(machine) || container.protected || !values_read {
         return html! {};
     }
     html! {

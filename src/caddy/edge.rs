@@ -3,7 +3,8 @@
 //!
 //! Bottleship already refuses them (online, anything without Caddy's key;
 //! at home, anything that looks like it came from the internet or through a
-//! proxy). 2026-11-18: keep refusing, and say so. Each refusal of that kind is counted here, in
+//! proxy). 2026-11-18: keep refusing (letting them in would undo the
+//! security), and say so. Each refusal of that kind is counted here, in
 //! memory, and written at most once a minute, so a flood can't fill the
 //! disk: one row per kind and address, the 50 most recent kept.
 
@@ -282,6 +283,7 @@ fn add(
 
 /// Writes what was counted once a minute, for as long as Bottleship runs.
 pub async fn keep_writing(caddy: Caddy) {
+    let mut last_look = 0;
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(EVERY_SECONDS)).await;
         if let Err(error) = caddy.write_edge_notes().await {
@@ -289,6 +291,9 @@ pub async fn keep_writing(caddy: Caddy) {
         }
         if let Err(error) = caddy.forget_old_key(crate::web::now()).await {
             eprintln!("Bottleship could not tidy Caddy's old key: {error}");
+        }
+        if let Err(error) = caddy.watch_tunnel(&mut last_look, crate::web::now()).await {
+            eprintln!("Bottleship could not check where the tunnel arrives from: {error}");
         }
     }
 }

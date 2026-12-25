@@ -24,10 +24,12 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use ghostship_proto::snmp::{
-    EMPTY, ERROR, MAX_SWITCHES, NO_ANSWER, SLOW, Switch, SwitchPort, SwitchProblem, checked,
+    EMPTY, ERROR, MAX_SWITCHES, NO_ANSWER, PortCounters, SLOW, Switch, SwitchCounters, SwitchPort,
+    SwitchProblem, checked, checked_counters,
 };
 
 /// The most rows read from one table of one switch.
@@ -46,6 +48,21 @@ const BASE_PORT_IF: &[u64] = &[1, 3, 6, 1, 2, 1, 17, 1, 4, 1, 2];
 const FDB_PORT: &[u64] = &[1, 3, 6, 1, 2, 1, 17, 4, 3, 1, 2];
 const FDB_PORT_Q: &[u64] = &[1, 3, 6, 1, 2, 1, 17, 7, 1, 2, 2, 1, 2];
 const LLDP_REM_NAME: &[u64] = &[1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 9];
+/// The 64-bit byte counters and the speed of each interface (IF-MIB,
+/// ifXTable): ifHCInOctets, ifHCOutOctets, ifHighSpeed.
+const IF_HC_IN: &[u64] = &[1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 6];
+const IF_HC_OUT: &[u64] = &[1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 10];
+const IF_HIGH_SPEED: &[u64] = &[1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15];
+/// The counters are read at most this often, whoever asks and however
+/// often: the pace is this machine's, not Bottleship's.
+pub const COUNT_EVERY: Duration = Duration::from_secs(10);
+/// A switch gets this long for its counters.
+const COUNT_LIMIT: Duration = Duration::from_secs(4);
+/// The port names and speeds are read again this often; in between only
+/// the two counter tables are.
+const NAMES_FOR: Duration = Duration::from_secs(300);
+/// A switch that gave no counters twice running is left alone this long.
+const COUNT_PAUSE: Duration = Duration::from_secs(600);
 
 /// One switch named in `GHOSTSHIP_SNMP`.
 #[derive(Clone, PartialEq, Eq)]
@@ -346,6 +363,187 @@ async fn read_one(target: &Target) -> Result<Switch, &'static str> {
     assemble(target.label.as_deref(), &tables).ok_or(ERROR)
 }
 
+/// What is remembered of one switch between two readings of its counters.
+#[derive(Default)]
+struct Known {
+    /// The name it is told by, as in the port walk.
+    name: Option<String>,
+    names: BTreeMap<u64, String>,
+    /// Megabits a second, by interface.
+    speeds: BTreeMap<u64, u32>,
+    named: Option<Instant>,
+    failed: u8,
+    paused_until: Option<Instant>,
+}
+
+/// The pace of the counter readings, for the whole of Ghostship: one
+/// reading at a time, [`COUNT_EVERY`] apart.
+struct Counting {
+    started: Instant,
+    last: Option<Instant>,
+    known: BTreeMap<SocketAddrV4, Known>,
+}
+
+static COUNTING: LazyLock<tokio::sync::Mutex<Counting>> = LazyLock::new(|| {
+    tokio::sync::Mutex::new(Counting {
+        started: Instant::now(),
+        last: None,
+        known: BTreeMap::new(),
+    })
+});
+
+/// The bytes one switch's tables counted on each interface, under the names
+/// the port walk gives them, checked. `None` without a name or a counter.
+pub fn counters(
+    name: &str,
+    names: &BTreeMap<u64, String>,
+    speeds: &BTreeMap<u64, u32>,
+    ms: u64,
+    received: &Rows,
+    sent: &Rows,
+) -> Option<SwitchCounters> {
+    let by_interface = |rows: &Rows| -> BTreeMap<u64, u64> {
+        rows.iter()
+            .filter_map(|(index, cell)| match (index.as_slice(), number(cell)) {
+                ([interface], Some(bytes)) => Some((*interface, bytes)),
+                _ => None,
+            })
+            .collect()
+    };
+    let (received, sent) = (by_interface(received), by_interface(sent));
+    let ports: Vec<PortCounters> = received
+        .iter()
+        .filter_map(|(interface, rx)| {
+            Some(PortCounters {
+                name: names
+                    .get(interface)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Port {interface}")),
+                rx: *rx,
+                tx: *sent.get(interface)?,
+                speed: speeds.get(interface).copied().filter(|speed| *speed > 0),
+            })
+        })
+        .collect();
+    let checked = checked_counters(&SwitchCounters {
+        name: name.to_string(),
+        ms,
+        ports,
+    })?;
+    (!checked.ports.is_empty()).then_some(checked)
+}
+
+/// One switch's counters. Its names and speeds are read at most every
+/// [`NAMES_FOR`]; the two counter tables each time.
+async fn count_one(target: &Target, known: &mut Known, started: Instant) -> Option<SwitchCounters> {
+    let mut session = snmp2::AsyncSession::new_v2c(target.address, &target.community, 0)
+        .await
+        .ok()?;
+    if known.named.is_none_or(|at| at.elapsed() >= NAMES_FOR) {
+        let name = match &target.label {
+            Some(label) => label.clone(),
+            None => walk(&mut session, SYS_NAME)
+                .await
+                .ok()?
+                .iter()
+                .find(|(index, _)| index.as_slice() == [0])
+                .and_then(|(_, cell)| text(cell))?,
+        };
+        let mut names = BTreeMap::new();
+        for base in [IF_DESCR, IF_NAME] {
+            for (index, cell) in walk(&mut session, base).await.unwrap_or_default() {
+                if let ([interface], Some(name)) = (index.as_slice(), text(&cell)) {
+                    names.insert(*interface, name);
+                }
+            }
+        }
+        known.speeds = walk(&mut session, IF_HIGH_SPEED)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(index, cell)| match (index.as_slice(), number(cell)) {
+                ([interface], Some(speed)) => Some((*interface, u32::try_from(speed).ok()?)),
+                _ => None,
+            })
+            .collect();
+        known.name = Some(name);
+        known.names = names;
+        known.named = Some(Instant::now());
+    }
+    let received = walk(&mut session, IF_HC_IN).await.ok()?;
+    let sent = walk(&mut session, IF_HC_OUT).await.ok()?;
+    // When this switch answered, on this machine's steady clock.
+    let ms = u64::try_from(started.elapsed().as_millis()).ok()?;
+    counters(
+        known.name.as_deref()?,
+        &known.names,
+        &known.speeds,
+        ms,
+        &received,
+        &sent,
+    )
+}
+
+/// The bytes every listed switch counted on its ports. `None` when it was
+/// asked sooner than [`COUNT_EVERY`] after the last time or while a reading
+/// is going on: nothing is sent to a switch then. A switch that gave no
+/// counters twice running (it has no 64-bit counters, or doesn't answer)
+/// is left alone for [`COUNT_PAUSE`].
+pub async fn count_all(targets: &[Target]) -> Option<Vec<SwitchCounters>> {
+    let mut counting = COUNTING.try_lock().ok()?;
+    if counting.last.is_some_and(|at| at.elapsed() < COUNT_EVERY) {
+        return None;
+    }
+    counting.last = Some(Instant::now());
+    let started = counting.started;
+    counting
+        .known
+        .retain(|address, _| targets.iter().any(|target| target.address == *address));
+    let mut set = tokio::task::JoinSet::new();
+    for target in targets.iter().take(MAX_SWITCHES) {
+        let mut known = counting.known.remove(&target.address).unwrap_or_default();
+        if known
+            .paused_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            counting.known.insert(target.address, known);
+            continue;
+        }
+        let target = target.clone();
+        set.spawn(async move {
+            let read = tokio::time::timeout(COUNT_LIMIT, count_one(&target, &mut known, started))
+                .await
+                .ok()
+                .flatten();
+            (target.address, known, read)
+        });
+    }
+    let mut out: Vec<SwitchCounters> = Vec::new();
+    while let Some(done) = set.join_next().await {
+        let Ok((address, mut known, read)) = done else {
+            continue;
+        };
+        match read {
+            Some(switch) => {
+                known.failed = 0;
+                if !out.iter().any(|seen| seen.name == switch.name) {
+                    out.push(switch);
+                }
+            }
+            None => {
+                known.failed = known.failed.saturating_add(1);
+                if known.failed >= 2 {
+                    known.failed = 0;
+                    known.paused_until = Some(Instant::now() + COUNT_PAUSE);
+                }
+            }
+        }
+        counting.known.insert(address, known);
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(out)
+}
+
 /// A table below `base`, by GET-BULK only: at most [`MAX_ROWS`] rows, and
 /// stops at the first answer that isn't below `base` or doesn't move
 /// forward (a switch that loops can't keep this going). The reason if the
@@ -373,6 +571,9 @@ async fn walk(session: &mut snmp2::AsyncSession, base: &[u64]) -> Result<Rows, &
                 snmp2::Value::Unsigned32(n)
                 | snmp2::Value::Counter32(n)
                 | snmp2::Value::Timeticks(n) => Some(Cell::Int(i64::from(n))),
+                // A counter past what fits is left out (nine million
+                // terabytes).
+                snmp2::Value::Counter64(n) => i64::try_from(n).ok().map(Cell::Int),
                 snmp2::Value::OctetString(bytes) => Some(Cell::Bytes(bytes.to_vec())),
                 snmp2::Value::EndOfMibView
                 | snmp2::Value::NoSuchObject
@@ -515,6 +716,47 @@ mod tests {
                 .iter()
                 .any(|port| port.macs.iter().any(|mac| mac.ends_with(":aa")))
         );
+    }
+
+    #[test]
+    fn the_counters_go_by_the_port_names_of_the_walk() {
+        let mut mib = Mib::new();
+        put(&mut mib, IF_HC_IN, &[1], Cell::Int(20_000));
+        put(&mut mib, IF_HC_OUT, &[1], Cell::Int(2_000_000));
+        put(&mut mib, IF_HC_IN, &[2], Cell::Int(7));
+        put(&mut mib, IF_HC_OUT, &[2], Cell::Int(9));
+        // Received but no sent counter: left out.
+        put(&mut mib, IF_HC_IN, &[3], Cell::Int(1));
+        let names: BTreeMap<u64, String> = [(1, "Gi1".to_string())].into();
+        let speeds: BTreeMap<u64, u32> = [(1, 1000), (2, 0)].into();
+        let read = counters(
+            "core",
+            &names,
+            &speeds,
+            61_000,
+            &below(&mib, IF_HC_IN),
+            &below(&mib, IF_HC_OUT),
+        )
+        .unwrap();
+        assert_eq!(read.name, "core");
+        assert_eq!(read.ms, 61_000);
+        assert_eq!(read.ports.len(), 2);
+        // What the switch received and what it sent, not swapped.
+        assert_eq!(
+            read.ports[0],
+            PortCounters {
+                name: "Gi1".into(),
+                rx: 20_000,
+                tx: 2_000_000,
+                speed: Some(1000),
+            }
+        );
+        // Without a name, the name the port walk makes; a speed of nought
+        // is no speed.
+        assert_eq!(read.ports[1].name, "Port 2");
+        assert_eq!(read.ports[1].speed, None);
+        // No counters at all (a switch without the 64-bit ones): nothing.
+        assert!(counters("core", &names, &speeds, 1, &Vec::new(), &Vec::new()).is_none());
     }
 
     #[test]

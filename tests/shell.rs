@@ -168,6 +168,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -179,6 +180,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -529,6 +531,10 @@ async fn a_visitor_gets_a_top_bar_and_no_sidebar() {
     assert!(!has_sidebar(&page.body));
     assert!(page.body.contains("class=\"site-header\""));
     assert!(page.body.contains("Sign in"));
+    // The page's own button leads: the top bar doesn't repeat it.
+    let bar = page.body.split("site-header").nth(1).unwrap();
+    let bar = bar.split("</header>").next().unwrap();
+    assert!(!bar.contains("href=\"/login"), "{bar}");
     assert!(!page.body.contains("menu-open"));
 }
 
@@ -742,7 +748,7 @@ async fn settings_redirects_to_the_overview_and_every_page_has_the_menu() {
         .iter()
         .flat_map(|(_, links)| links.iter())
         .chain(site_links.iter());
-    // Settings → Containers is listed once a paired machine allows them.
+    // Settings → Container settings is listed once a paired machine allows them.
     pair_machine(&server, "stats,containers").await;
     {
         for (path, _, _) in shared {
@@ -2087,6 +2093,54 @@ async fn the_map_draws_wifi_links_dashed_and_says_what_the_lines_mean() {
     );
 }
 
+/// Network, Analytics (2026-12-22): says so while the history is off, adds
+/// up what was kept, and is for admins only.
+#[tokio::test]
+async fn network_analytics_adds_up_the_kept_traffic() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    seen_by_router(
+        &server,
+        vec![a_device("02:00:00:00:00:01", "<b>Living room TV</b>")],
+    )
+    .await;
+    let address = "/admin/network-map?tab=analytics";
+    let off = server.get(&mut admin, address).await;
+    assert_eq!(off.status, StatusCode::OK);
+    assert!(off.body.contains("Network history is off."));
+    server
+        .db
+        .call(|db| {
+            bottleship::network::history::set_days(db, 30)?;
+            let now: i64 = db.query_row("SELECT unixepoch()", [], |row| row.get(0))?;
+            let at = now - now.rem_euclid(300) - 900;
+            db.execute(
+                "INSERT INTO network_samples (at, mac, down, up)
+                 VALUES (?1, '02:00:00:00:00:01', 1048576, 524288)",
+                [at],
+            )
+        })
+        .await
+        .unwrap();
+    for time in ["day", "week", "month"] {
+        let page = server
+            .get(&mut admin, &format!("{address}&time={time}"))
+            .await;
+        assert_eq!(page.status, StatusCode::OK, "{time}");
+        // 1 MB a second for five minutes, and half as much up.
+        assert!(page.body.contains("300 MB"), "{time}: {}", page.body);
+        assert!(page.body.contains("150 MB"), "{time}");
+        assert!(page.body.contains("Biggest devices"), "{time}");
+        assert!(!page.body.contains("<b>Living room TV"), "{time}");
+        // Nothing is known about the time before, so nothing is compared.
+        assert!(!page.body.contains("than the"), "{time}");
+    }
+    let mut robin = server.member(&mut admin, "robin").await;
+    let refused = server.get(&mut robin, address).await;
+    assert_ne!(refused.status, StatusCode::OK);
+    assert!(!refused.body.contains("Biggest devices"));
+}
+
 #[tokio::test]
 async fn the_network_page_lists_devices_for_admins_only_and_names_stay_text() {
     let server = Server::new().await;
@@ -2103,7 +2157,7 @@ async fn the_network_page_lists_devices_for_admins_only_and_names_stay_text() {
         vec![a_device("02:00:00:00:00:01", "<script>alert(1)</script>")],
     )
     .await;
-    // The devices are on the Network page (2026-12-14); Settings, Network
+    // The devices are on the Network page (2026-12-14); Network settings
     // keeps the settings.
     let page = server
         .get(&mut admin, "/admin/network-map?tab=clients")
@@ -2218,6 +2272,218 @@ async fn scanopys_names_go_to_devices_without_one() {
         names,
         [Some("Robin's phone".into()), Some("Porch light".into())]
     );
+}
+
+#[tokio::test]
+async fn homelables_map_is_shown_first_and_fills_only_what_is_unset() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    seen_by_router(&server, vec![a_device("02:00:00:00:00:01", "android-5f2a")]).await;
+    // Matched by the address the router gave it.
+    let address = server
+        .db
+        .read(|db| Ok(bottleship::network::list(db, None)?[0].ips[0].clone()))
+        .await
+        .unwrap();
+    let file = format!("- nodeType: nas\n  label: Attic NAS\n  ipAddress: {address}\n  notes: x\n");
+    let read = server
+        .upload(
+            &mut admin,
+            "/admin/import/homelable",
+            &[Part::File("file", "homelab.yaml", file.as_bytes())],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert!(read.body.contains("Attic NAS"), "{}", read.body);
+    assert!(
+        read.body
+            .contains("name=\"notes\" value=\"02:00:00:00:00:01|x\""),
+        "{}",
+        read.body
+    );
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/import/homelable/confirm",
+            "device=02%3A00%3A00%3A00%3A00%3A01%7C100%7C200%7Cstorage%7C%7CAttic+NAS\
+             &notes=02%3A00%3A00%3A00%3A00%3A01%7Cx",
+        )
+        .await;
+    assert!(saved.status.is_redirection(), "{}", saved.body);
+    let (name, spots) = server
+        .db
+        .read(|db| {
+            Ok((
+                bottleship::network::list(db, None)?[0].name.clone(),
+                bottleship::network::diagram::list(db)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(name.as_deref(), Some("Attic NAS"));
+    assert_eq!((spots[0].x, spots[0].y), (100, 200));
+    let notes = server
+        .db
+        .read(|db| bottleship::network::own::notes(db, "02:00:00:00:00:01"))
+        .await
+        .unwrap();
+    assert_eq!(notes.as_deref(), Some("x"));
+}
+
+#[tokio::test]
+async fn a_device_has_several_tags_and_the_list_can_be_narrowed_to_one() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    seen_by_router(
+        &server,
+        vec![
+            a_device("02:00:00:00:00:01", "attic-nas"),
+            a_device("02:00:00:00:00:02", "printer"),
+        ],
+    )
+    .await;
+    let save = "mac=02%3A00%3A00%3A00%3A00%3A01&name=&place=&notes=";
+    for new in ["Attic", "Backup"] {
+        let tags = server
+            .db
+            .read(bottleship::network::tags::list)
+            .await
+            .unwrap();
+        let ticked: String = tags.iter().map(|tag| format!("&tag={}", tag.id)).collect();
+        let saved = server
+            .post(
+                &mut admin,
+                "/admin/network/device",
+                &format!("{save}{ticked}&new_tag={new}&new_tag_colour=teal"),
+            )
+            .await;
+        assert!(saved.status.is_redirection(), "{}", saved.body);
+    }
+    let tags = server
+        .db
+        .read(bottleship::network::tags::list)
+        .await
+        .unwrap();
+    assert_eq!(tags.len(), 2);
+    let list = server
+        .get(
+            &mut admin,
+            &format!("/admin/network-map?tab=clients&tag={}", tags[0].id),
+        )
+        .await;
+    assert!(
+        list.body.contains("class=\"monitor-tag tag-teal\""),
+        "{}",
+        list.body
+    );
+    assert!(list.body.contains("attic-nas"));
+    assert!(!list.body.contains(">printer<"), "{}", list.body);
+    // A tag only gear has can't narrow a list that has no gear.
+    let mut router = a_device("02:00:00:00:00:03", "core");
+    router.kind = Some(bottleship::integrations::devices::Kind::Router);
+    seen_by_router(&server, vec![router]).await;
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/network/device",
+            "mac=02%3A00%3A00%3A00%3A00%3A03&name=&place=&notes=&new_tag=Cellar&new_tag_colour=red",
+        )
+        .await;
+    assert!(saved.status.is_redirection(), "{}", saved.body);
+    let list = server
+        .get(&mut admin, "/admin/network-map?tab=clients")
+        .await;
+    assert!(list.body.contains(">Attic<"), "{}", list.body);
+    assert!(!list.body.contains("Cellar"), "{}", list.body);
+    let mut member = server.member(&mut admin, "robin").await;
+    let refused = server
+        .get(&mut member, "/admin/network-map?tab=clients")
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(!refused.body.contains("Attic"));
+}
+
+#[tokio::test]
+async fn an_admins_notes_and_links_stay_until_the_device_is_forgotten() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    seen_by_router(
+        &server,
+        vec![
+            a_device("02:00:00:00:00:01", "attic-nas"),
+            a_device("02:00:00:00:00:02", "printer"),
+        ],
+    )
+    .await;
+    let device = "/admin/network/device?mac=02-00-00-00-00-01";
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/network/device",
+            "mac=02%3A00%3A00%3A00%3A00%3A01&name=&place=&notes=Top+shelf%0D%0ABlue+cable",
+        )
+        .await;
+    assert!(saved.status.is_redirection(), "{}", saved.body);
+    let one = server.get(&mut admin, device).await;
+    assert!(one.body.contains("Top shelf\nBlue cable"), "{}", one.body);
+    // Too long: said, and what was there stays.
+    let long = format!(
+        "mac=02%3A00%3A00%3A00%3A00%3A01&name=&place=&notes={}",
+        "x".repeat(1001)
+    );
+    let refused = server
+        .post(&mut admin, "/admin/network/device", &long)
+        .await;
+    assert!(
+        refused
+            .body
+            .contains("Notes can be up to 1,000 characters."),
+        "{}",
+        refused.body
+    );
+    for spot in ["01", "02"] {
+        server
+            .post(
+                &mut admin,
+                "/admin/network/diagram",
+                &format!("do=place&mac=02%3A00%3A00%3A00%3A00%3A{spot}"),
+            )
+            .await;
+    }
+    let linked = server
+        .post(
+            &mut admin,
+            "/admin/network/diagram",
+            "do=link&mac=02%3A00%3A00%3A00%3A00%3A02&to=02%3A00%3A00%3A00%3A00%3A01&label=scans",
+        )
+        .await;
+    assert!(linked.status.is_redirection(), "{}", linked.body);
+    let map = server
+        .get(&mut admin, "/admin/network-map?tab=diagram")
+        .await;
+    assert!(map.body.contains("class=\"diagram-own\""), "{}", map.body);
+    assert!(map.body.contains("scans"));
+    // Members see neither page.
+    let mut member = server.member(&mut admin, "robin").await;
+    for path in [device, "/admin/network-map?tab=diagram"] {
+        let page = server.get(&mut member, path).await;
+        assert_eq!(page.status, StatusCode::FORBIDDEN, "{path}: {}", page.body);
+        assert!(!page.body.contains("Top shelf"), "{}", page.body);
+        assert!(!page.body.contains("diagram-own"), "{}", page.body);
+    }
+    server
+        .post(
+            &mut admin,
+            "/admin/network/forget",
+            "mac=02%3A00%3A00%3A00%3A00%3A01",
+        )
+        .await;
+    let left = server
+        .db
+        .read(bottleship::network::own::links)
+        .await
+        .unwrap();
+    assert!(left.is_empty());
 }
 
 #[tokio::test]
@@ -2355,14 +2621,21 @@ async fn the_network_page_is_a_tree_from_the_internet_down_with_filters() {
     let offline = server
         .get(&mut admin, "/admin/network-map?show=offline")
         .await;
-    assert!(!offline.body.contains("phone 00"));
+    // Hidden from the map, but Find still knows it (#594).
+    let (before, rest) = offline
+        .body
+        .split_once("data-net-find-data")
+        .expect("Find's data");
+    let (find, after) = rest.split_once("</script>").expect("its end");
+    assert!(!before.contains("phone 00") && !after.contains("phone 00"));
+    assert!(find.contains("phone 00"), "{find}");
     let odd = server
         .get(&mut admin, "/admin/network-map?show=%3Cscript%3E")
         .await;
     assert_eq!(odd.status, StatusCode::OK);
     assert!(!odd.body.contains("<script>"));
     assert!(odd.body.contains("phone 00"));
-    // 2026-11-25: the map is its own page; Settings, Network keeps the
+    // 2026-11-25: the map is its own page; Network settings keeps the
     // devices to name and forget, and links to the map.
     assert!(!page.body.contains("settings-layout"), "not in Settings");
     let settings = server.get(&mut admin, "/admin/network").await;
@@ -2487,7 +2760,8 @@ async fn pages_has_tabs_for_pages_subdomains_and_the_menu() {
             "{here}: {tabs}"
         );
         assert!(
-            main.contains(&format!("<h1>{title}</h1>")) || main.contains(&format!(">{title}</h1>")),
+            main.contains("<h1><span class=\"how-title\"")
+                && main.contains(&format!(">{title}</span><button class=\"how-button\"")),
             "{here}: {main}"
         );
         // Pages stays lit in the menu on every tab.
@@ -2698,7 +2972,7 @@ async fn settings_search_hides_containers_until_a_machine_allows_them() {
     );
     let settings = server.get(&mut admin, "/admin").await;
     assert!(!settings.body.contains("href=\"/admin/containers\""));
-    // Settings → Hosts is where pairing happens: always there.
+    // Settings → Host settings is where pairing happens: always there.
     assert!(settings.body.contains("href=\"/admin/machines\""));
     pair_machine(&server, "stats").await;
     let found = server.get(&mut admin, "/search?q=containers").await;
@@ -3105,7 +3379,9 @@ async fn uptime_is_called_status_everywhere() {
     assert!(monitor.body.contains("<h1>Status</h1>"), "{}", monitor.body);
     let checks = server.get(&mut admin, "/admin/uptime").await;
     assert!(
-        checks.body.contains("<h1>Status checks</h1>"),
+        checks
+            .body
+            .contains("<h1><span class=\"how-title\">Status checks</span>"),
         "{}",
         checks.body
     );
@@ -4007,6 +4283,52 @@ async fn a_fresh_install_has_no_strip() {
     let page = server.get(&mut admin, "/admin").await;
     assert!(!page.body.contains("top-tabs"));
     assert!(!page.body.contains("has-top-tabs"));
+}
+
+#[tokio::test]
+async fn turning_the_strip_off_puts_the_items_back_in_the_left_menu() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server
+        .page(&mut admin, "Help", "help", "everyone", false, "")
+        .await;
+    let off = server
+        .post(&mut admin, "/account/view", "top=0&back=%2Faccount")
+        .await;
+    assert_eq!(off.status, StatusCode::SEE_OTHER);
+    let page = server.get(&mut admin, "/dashboards?all=1").await;
+    assert!(!page.body.contains("top-tabs"));
+    let bar = the_sidebar(&page.body);
+    assert!(bar.contains("<li><a href=\"/p/help\""), "{bar}");
+    assert!(!bar.contains("drawer-only"), "{bar}");
+    // Settings, Menubar has the choice: top or side.
+    let menubar = server.get(&mut admin, "/admin/menu").await;
+    // Its Save button sits at the foot, with Reset menu, outside the form.
+    assert!(menubar.body.contains("id=\"menubar-links\""));
+    assert!(menubar.body.contains("form=\"menubar-links\""));
+    assert!(
+        menubar
+            .body
+            .contains("<h1 id=\"menu-heading\">Menubar</h1>")
+    );
+    assert!(
+        menubar
+            .body
+            .contains("id=\"links-0\" name=\"top\" value=\"0\" autocomplete=\"off\" checked")
+    );
+    server.post(&mut admin, "/account/view", "top=1").await;
+    let page = server.get(&mut admin, "/dashboards?all=1").await;
+    assert!(strip_of(&page.body).contains("href=\"/p/help\""));
+    let menubar = server.get(&mut admin, "/admin/menu").await;
+    assert!(
+        menubar
+            .body
+            .contains("id=\"links-1\" name=\"top\" value=\"1\" autocomplete=\"off\" checked")
+    );
+    // A member can't open Settings: theirs is on the account page.
+    let mut robin = server.member(&mut admin, "robin").await;
+    let account = server.get(&mut robin, "/account").await;
+    assert!(account.body.contains("name=\"top\"") && account.body.contains("Menubar"));
 }
 
 #[tokio::test]

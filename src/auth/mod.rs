@@ -196,9 +196,10 @@ mod external;
 pub mod identity;
 mod importing;
 mod invites;
-mod limits;
+pub mod limits;
 mod links;
 mod looks;
+pub mod new_place;
 mod own_data;
 mod passkeys;
 mod password;
@@ -209,6 +210,7 @@ mod settings;
 pub mod setup_code;
 mod shell;
 mod templates;
+pub mod theme_downloads;
 mod totp;
 mod whats_new;
 
@@ -252,15 +254,17 @@ pub use passkeys::{
     Added as PasskeyAdded, MAX_NAME as PASSKEY_NAME_MAX, MAX_PASSKEYS, PasskeyListed,
     Removed as PasskeyRemoved, Started as PasskeyStarted,
 };
-pub use password::{MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, PasswordRefused};
+pub use password::{
+    MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS, PasswordRefused, hash_password, password_matches,
+};
 pub use plugins::{
     InstallRefused, Installed, PluginInfo, PluginTemplate, STAGED_SECONDS, TemplateContent,
 };
 pub use secrets::{
     BackupSealer, CheckSealer, CloudflareSealer, GitSealer, JellyfinSealer, KEY_FILE, KeyError,
-    MailSealer, PiholeSealer, PlexSealer, ProviderSealer, RandomUnavailable, SecretKey,
-    TEMPORARY_PASSWORD_CHARS, WidgetSealer, hex, invite_code_shown, new_token, random_bytes,
-    random_password, temporary_password,
+    MailSealer, MapShareSealer, PiholeSealer, PlexSealer, ProviderSealer, RandomUnavailable,
+    SecretKey, TEMPORARY_PASSWORD_CHARS, TraefikSealer, WidgetSealer, fingerprint, hex,
+    invite_code_shown, new_token, random_bytes, random_password, temporary_password,
 };
 pub use shell::{
     DEFAULT_TAGLINE, IconRefused, MAX_ICON_BYTES, TAGLINE_MAX, TaglineRefused, ViewMode, ViewPrefs,

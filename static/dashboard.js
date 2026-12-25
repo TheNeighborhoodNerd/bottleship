@@ -36,6 +36,69 @@
     if (img.complete && img.naturalWidth === 0) lettered(img);
   }
 
+  // ----- card decks (#583) ------------------------------------------------
+  // One card of a deck shows at a time, picked by name or with the arrows.
+  // A rotating deck waits while it is pointed at or used, and never moves
+  // for someone whose device asks for less motion.
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  for (const deck of document.querySelectorAll(".deck")) {
+    const names = Array.from(deck.querySelectorAll(":scope > .deck-head [role=tab]"));
+    const cards = Array.from(deck.querySelectorAll(":scope > .deck-cards > .deck-card"));
+    if (!cards.length) continue;
+    const pause = deck.querySelector(":scope > .deck-head .deck-pause");
+    const seconds = Number(deck.dataset.rotate) || 0;
+    let shown = 0, paused = false, timer = 0;
+    const held = () => paused || still.matches || document.hidden
+      || deck.matches(":hover") || deck.contains(document.activeElement);
+    const wait = () => {
+      clearTimeout(timer);
+      deck.classList.remove("is-counting");
+      if (pause) pause.hidden = still.matches;
+      if (!seconds || cards.length < 2 || held()) return;
+      void deck.offsetWidth; // starts the progress line again
+      deck.style.setProperty("--deck-time", seconds + "s");
+      deck.classList.add("is-counting");
+      timer = setTimeout(() => show(shown + 1), seconds * 1000);
+    };
+    const show = (at, focus) => {
+      shown = (at + cards.length) % cards.length;
+      cards.forEach((card, i) => card.classList.toggle("is-shown", i === shown));
+      names.forEach((name, i) => {
+        name.setAttribute("aria-selected", String(i === shown));
+        name.tabIndex = i === shown ? 0 : -1;
+      });
+      if (focus && names[shown]) names[shown].focus();
+      wait();
+    };
+    names.forEach((name, i) => name.addEventListener("click", (event) => { event.preventDefault(); show(i); }));
+    deck.querySelector(":scope > .deck-head nav").addEventListener("keydown", (event) => {
+      const back = getComputedStyle(deck).direction === "rtl" ? -1 : 1;
+      const to = { ArrowRight: shown + back, ArrowLeft: shown - back, Home: 0, End: cards.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      show(to, true);
+    });
+    deck.querySelector(":scope > .deck-head .deck-previous").addEventListener("click", () => show(shown - 1));
+    deck.querySelector(":scope > .deck-head .deck-next").addEventListener("click", () => show(shown + 1));
+    if (pause) {
+      const words = [pause.textContent, pause.dataset.resume];
+      // The press leaves the button focused, which would hold the deck: a
+      // press of "resume" is taken as leave to go on.
+      pause.addEventListener("click", () => {
+        paused = !paused;
+        pause.textContent = words[paused ? 1 : 0];
+        if (!paused) pause.blur();
+        wait();
+      });
+    }
+    for (const name of ["pointerenter", "pointerleave", "focusin", "focusout"]) {
+      deck.addEventListener(name, () => setTimeout(wait));
+    }
+    still.addEventListener("change", wait);
+    document.addEventListener("visibilitychange", wait);
+    show(0);
+  }
+
   // ----- edit mode shortcut (step 48) -------------------------------------
   // Ctrl/Cmd+E opens edit mode, as in Homarr. Only admins' pages have the
   // link it follows.
@@ -92,6 +155,24 @@
     const gone = () => { if (held) { window.setTimeout(gone, 2000); } else { toast.remove(); } };
     window.setTimeout(gone, 6000);
   }
+
+  // ----- the month calendar's today -------------------------------------
+  // The server marks the site's day. The clocks show the viewer's own, so the
+  // mark follows the viewer too: the two never disagree in the evening.
+  function markToday() {
+    const now = new Date();
+    const two = (n) => String(n).padStart(2, "0");
+    const today = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+    for (const grid of document.querySelectorAll("table.month-grid")) {
+      const day = grid.querySelector('time[datetime="' + today + '"]');
+      // A day this grid doesn't draw: leave the server's mark.
+      if (!day) continue;
+      for (const cell of grid.querySelectorAll(".month-today")) cell.classList.remove("month-today");
+      day.closest("td").classList.add("month-today");
+    }
+  }
+  markToday();
+  setInterval(markToday, 10000);
 
   // ----- clocks ---------------------------------------------------------
   const clocks = Array.from(document.querySelectorAll("[data-clock-zone]"));
@@ -298,11 +379,14 @@
     // The server draws each widget as the page does (its face, a table or a
     // list); its markup is built and escaped there, never from the app.
     if (typeof widget.html === "string") {
+      // Alerts being picked stay as they are until that is done.
+      if (box.closest(".bell-picking")) return;
       // Only when it changed, so screen readers aren't told the same again.
       if (box.drawnHtml !== widget.html) {
         box.innerHTML = widget.html;
         box.drawnHtml = widget.html;
         localTimes(box);
+        box.dispatchEvent(new CustomEvent("alerts-drawn", { bubbles: true }));
       }
       return;
     }
@@ -370,7 +454,16 @@
     }
   }
   localTimes(board);
-  if (statusUrl) setInterval(refresh, 30000);
+  if (statusUrl) {
+    setInterval(refresh, 30000);
+    // An Alerts item's Refresh: the same reading, now.
+    board.addEventListener("click", (event) => {
+      const link = event.target.closest("[data-refresh-board]");
+      if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      refresh();
+    });
+  }
 
   // ----- editing: drag to move, drag the corner to resize ---------------
   if (!board.classList.contains("editing")) return;

@@ -41,7 +41,8 @@ pub fn dashboard_url(id: DashboardId) -> String {
 }
 
 /// `GET /dashboards`: the visitor's own board, opened straight away
-/// (2026-11-26; #326): their home board if they chose
+/// (2026-11-26: a dashboard is for quick information, and opens on the
+/// one board the person chose; #326): their home board if they chose
 /// one (or their group's or rank's), else the first board they may see.
 /// `?all=1` lists every board they may see.
 pub async fn list(context: Context) -> Response {
@@ -146,6 +147,10 @@ pub async fn show(context: Context) -> Response {
         Ok(None) => return not_found(),
         Ok(Some(dashboard)) => dashboard,
     };
+    let mut dashboard = dashboard;
+    if let Err(error) = load_own_alerts(&context, &mut dashboard).await {
+        return server_error(error);
+    }
     // The boards this visitor may see, for the switcher (#326).
     let boards: Vec<(DashboardId, String)> = match context
         .state
@@ -239,7 +244,8 @@ pub async fn show(context: Context) -> Response {
         }
         // The board's name with its tools beside it, not three links above
         // it (gap list 6): edit on the board first, as Homarr's pencil.
-        // The board is the page, as Homarr's (2026-11-26): its name and the other boards in one switcher, its
+        // The board is the page, as Homarr's (2026-11-26: it looks and acts
+        // the same): its name and the other boards in one switcher, its
         // tools as small buttons, nothing between them and the board.
         div.board-head {
             h1.visually-hidden { (heading) }
@@ -686,6 +692,21 @@ fn edit_words(ui: &Ui) -> Value {
         ("tab", Text::BoardEditTab),
         ("container", Text::BoardEditContainer),
         ("collapsible", Text::BoardEditCollapsible),
+        ("deck", Text::BoardEditDeck),
+        ("deck_rotate", Text::BoardEditDeckRotate),
+        ("deck_seconds", Text::BoardEditDeckSeconds),
+        ("deck_note", Text::BoardEditDeckNote),
+        ("deck_add", Text::BoardEditDeckAdd),
+        ("deck_rename", Text::BoardEditDeckRename),
+        ("deck_earlier", Text::BoardEditDeckEarlier),
+        ("deck_later", Text::BoardEditDeckLater),
+        ("deck_remove", Text::BoardEditDeckRemove),
+        ("deck_settings", Text::BoardEditDeckSettings),
+        ("deck_menu", Text::BoardEditDeckMenu),
+        ("deck_cards", Text::DeckCards),
+        ("deck_card", Text::DeckCard),
+        ("deck_previous", Text::DeckPrevious),
+        ("deck_next", Text::DeckNext),
         ("full", Text::BoardEditFull),
         ("close", Text::BoardEditClose),
         ("picked", Text::BoardEditPicked),
@@ -766,7 +787,9 @@ impl Drawing<'_> {
     fn container(&self, container: &shape::Container, depth: usize) -> Markup {
         let inner = html! { div.board-frame { (self.grid(container.id, depth + 1)) } };
         html! {
-            @if container.options.collapsible {
+            @if container.options.deck {
+                (self.deck(container, depth))
+            } @else if container.options.collapsible {
                 details open {
                     summary { (container.name) }
                     (inner)
@@ -777,6 +800,80 @@ impl Drawing<'_> {
                         h2.board-container-title { (container.name) }
                     }
                     (inner)
+                }
+            }
+        }
+    }
+
+    /// A deck (#583): the containers directly inside are its cards. With the
+    /// page's script one shows at a time; without it they follow each other.
+    fn deck(&self, deck: &shape::Container, depth: usize) -> Markup {
+        let cards: Vec<(i64, String)> = self
+            .shape
+            .cards(deck.id)
+            .iter()
+            .enumerate()
+            .map(|(at, card)| {
+                let name = if card.name.is_empty() {
+                    self.ui
+                        .t(Text::DeckCard)
+                        .replace("{number}", &(at + 1).to_string())
+                } else {
+                    card.name.clone()
+                };
+                (card.id, name)
+            })
+            .collect();
+        let label = self.ui.t(Text::DeckCards).replace("{name}", &deck.name);
+        let rotate = deck.options.rotate.then_some(deck.options.seconds);
+        html! {
+            section.deck aria-label=(deck.name) data-rotate=[rotate] {
+                div.deck-head {
+                    @if deck.options.show_label && !deck.name.is_empty() {
+                        h2.board-container-title { (deck.name) }
+                    }
+                    nav.board-pills.deck-pills {
+                        ul role="tablist" aria-label=(label) {
+                            @for (at, (id, name)) in cards.iter().enumerate() {
+                                li role="presentation" {
+                                    a role="tab" href={ "#" (shape::container_id(*id)) }
+                                        id={ "t" (id) } aria-controls=(shape::container_id(*id))
+                                        aria-selected=(if at == 0 { "true" } else { "false" }) {
+                                        (name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    div.deck-tools {
+                        @if rotate.is_some() {
+                            button.button.button-secondary.deck-pause type="button"
+                                data-resume=(self.ui.t(Text::DeckResume)) {
+                                (self.ui.t(Text::DeckPause))
+                            }
+                        }
+                        button.icon-button.deck-previous type="button"
+                            title=(self.ui.t(Text::DeckPrevious)) {
+                            (crate::web::shell::icon("arrow-left"))
+                            span.visually-hidden { (self.ui.t(Text::DeckPrevious)) }
+                        }
+                        button.icon-button.deck-next type="button"
+                            title=(self.ui.t(Text::DeckNext)) {
+                            (crate::web::shell::icon("arrow-right"))
+                            span.visually-hidden { (self.ui.t(Text::DeckNext)) }
+                        }
+                    }
+                }
+                div.board-frame.deck-cards {
+                    @if depth < MAX_CONTAINER_DEPTH {
+                        @for (at, (id, name)) in cards.iter().enumerate() {
+                            div.deck-card.is-shown[at == 0] id=(shape::container_id(*id))
+                                role="tabpanel" aria-labelledby={ "t" (id) } {
+                                h3.deck-card-name { (name) }
+                                (self.grid(*id, depth + 2))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1121,6 +1218,7 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
         | TileKind::Downloads
         | TileKind::MediaMissing
         | TileKind::Latest
+        | TileKind::Cameras
         | TileKind::DnsHole
         | TileKind::Requests
         | TileKind::Indexers
@@ -1138,6 +1236,9 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
                 (connected_markup(ui, tile, now(), dashboard))
             }
             // Outside `.widget`, which the script fills again at each read.
+            @if showing.acts && tile.kind == TileKind::DnsHole && !tile.reads.is_empty() {
+                (crate::web::pages::board_actions::buttons(dashboard, tile))
+            }
             @if showing.admin && !showing.editing {
                 form.tile-refresh method="post" action=(ADMIN_BOARD_REFRESH) {
                     (hidden_field("board", &dashboard.to_string()))
@@ -1146,10 +1247,7 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
                     }
                 }
             }
-            @if showing.acts
-                && matches!(tile.kind, TileKind::Downloads | TileKind::DnsHole)
-                && !tile.reads.is_empty()
-            {
+            @if showing.acts && tile.kind == TileKind::Downloads && !tile.reads.is_empty() {
                 (crate::web::pages::board_actions::link(ui, dashboard, tile))
             }
         },
@@ -1170,6 +1268,9 @@ fn tile_face(ui: &Ui, tile: &Tile, dashboard: i64, showing: Showing) -> Markup {
                 (widget_body(ui, tile))
             }
         },
+        TileKind::Alerts if crate::dashboards::shows_own_alerts(Some(&tile.options)) => {
+            own_alerts_face(ui, tile)
+        }
         TileKind::Checks | TileKind::Machines | TileKind::Containers | TileKind::Alerts => html! {
             @if !tile.title.is_empty() {
                 h2.tile-title { (tile.title) }
@@ -1557,6 +1658,7 @@ pub(crate) fn local_view(ui: &Ui, tile: &Tile, now: i64) -> WidgetView {
         Some(Local::Machines(machines)) => machines_view(ui, tile, machines, now),
         Some(Local::Containers(rows)) => containers_view(ui, tile, rows),
         Some(Local::Alerts(rows)) => alerts_view(ui, rows),
+        Some(Local::OwnAlerts(rows)) => own_alerts_view(ui, rows),
         Some(Local::Graph(graph)) => {
             WidgetView::Drawn(Box::new(super::dashboard_graph::charts(tile, graph)))
         }
@@ -1601,6 +1703,10 @@ fn machines_view(
     }
     let face = tile.options.get("face").and_then(|value| value.as_str());
     let share = |used: u64, total: u64| used.saturating_mul(100).checked_div(total).unwrap_or(0);
+    if face == Some("compare") {
+        let reading = tile.options.get("reading").and_then(|value| value.as_str());
+        return compare_view(ui, &machines, reading, now);
+    }
     let mut lines = Vec::new();
     for machine in machines {
         let silent = machine.silent(now);
@@ -1755,6 +1861,100 @@ fn containers_view(ui: &Ui, tile: &Tile, rows: &[crate::dashboards::ContainerRow
 }
 
 /// What is wrong now, one line each, worst first.
+/// Puts the alerts of whoever looks into the items that show them. Nobody
+/// signed in: nothing.
+pub(crate) async fn load_own_alerts(
+    context: &Context,
+    dashboard: &mut Dashboard,
+) -> Result<(), crate::auth::AuthError> {
+    let own = |tile: &Tile| {
+        tile.kind == TileKind::Alerts && crate::dashboards::shows_own_alerts(Some(&tile.options))
+    };
+    let Some(session) = &context.session else {
+        return Ok(());
+    };
+    if !dashboard.tiles.iter().any(own) {
+        return Ok(());
+    }
+    let (account, admin) = (session.account_id().get(), is_admin(Some(session)));
+    let (rows, _) = context
+        .state
+        .db
+        .read(move |db| {
+            crate::notifications::page(
+                db,
+                account,
+                admin,
+                None,
+                false,
+                crate::notifications::PER_PAGE,
+            )
+        })
+        .await
+        .map_err(crate::auth::AuthError::Db)?;
+    for tile in dashboard.tiles.iter_mut().filter(|tile| own(tile)) {
+        tile.local = Some(crate::dashboards::Local::OwnAlerts(rows.clone()));
+    }
+    Ok(())
+}
+
+/// An alerts item with the person's own alerts: the bell's lines, picked and
+/// deleted as in the bell (shell.js does both), and Refresh, which without
+/// the script loads the page again.
+fn own_alerts_face(ui: &Ui, tile: &Tile) -> Markup {
+    let sound = tile
+        .options
+        .get(crate::dashboards::words::OPTION_ALERTS_SOUND)
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let title = if tile.title.is_empty() {
+        widget_title(tile)
+    } else {
+        tile.title.as_str()
+    };
+    html! {
+        h2.tile-title.widget-title { (title) }
+        button.bell-read.bell-pick.own-alerts-pick type="button" hidden
+            data-done=(ui.t(Text::BellSelectDone)) {
+            (ui.t(Text::BellSelect))
+        }
+        div.widget.own-alerts data-widget-for=(tile.id.get()) data-own-alerts data-sound[sound]
+            aria-live="polite" {
+            (view_markup(local_view(ui, tile, now())))
+        }
+        (crate::web::shell::bell_pick_bar(ui, &ui.here))
+        div.tile-refresh {
+            a.tile-refresh-button href=(ui.here) data-refresh-board { (ui.t(Text::WidgetRefresh)) }
+        }
+    }
+}
+
+fn own_alerts_view(ui: &Ui, rows: &[crate::notifications::Notification]) -> WidgetView {
+    if rows.is_empty() {
+        return WidgetView::Note(ui.t(Text::BellNone).into_owned());
+    }
+    WidgetView::Drawn(Box::new(html! {
+        ul.bell-list {
+            @for row in rows {
+                @let when = Moment::in_zone(row.created_at, &ui.time_zone);
+                @let words = html! {
+                    span.bell-title { (row.title) }
+                    time.bell-when datetime=(when.machine) { (when.shown) }
+                    span.bell-body { (row.body) }
+                };
+                li.bell-new[row.unread] {
+                    input.bell-tick type="checkbox" hidden data-ids=(row.id) data-count="1"
+                        aria-label={ (ui.t(Text::BellSelect)) (' ') (row.title) };
+                    @match crate::web::pages::common::next_page(&row.link) {
+                        Some(open) => a href=(open) { (words) },
+                        None => div.bell-item { (words) },
+                    }
+                }
+            }
+        }
+    }))
+}
+
 fn alerts_view(ui: &Ui, rows: &[crate::dashboards::AlertRow]) -> WidgetView {
     if rows.is_empty() {
         return WidgetView::Note(ui.t(Text::AlertsItemNone).into_owned());
@@ -1926,7 +2126,7 @@ pub(crate) fn view_markup(view: WidgetView) -> Markup {
                     {
                         li.widget-day { (day) }
                     }
-                    li class=(["look-", look_key(line.look)].concat()) {
+                    @if !line.main.is_empty() { li class=(["look-", look_key(line.look)].concat()) {
                         span.widget-main {
                             @if let Some(address) = &line.link {
                                 a href=(address) target="_blank" rel=(NEW_TAB_REL) {
@@ -1952,7 +2152,7 @@ pub(crate) fn view_markup(view: WidgetView) -> Markup {
                             span.widget-sub { (line.sub) }
                         }
                         (graph_markup(&line.graph))
-                    }
+                    } }
                 }
             },
         }
@@ -2317,11 +2517,65 @@ fn day_graph(numbers: &[i64], title: &str) -> Option<(String, String)> {
     crate::machines::words::number_graph(title, &points, 50.0, "")
 }
 
+/// One reading of every host over the last day, on one chart.
+fn compare_view(
+    ui: &Ui,
+    machines: &[&crate::dashboards::MachineHealth],
+    reading: Option<&str>,
+    now: i64,
+) -> WidgetView {
+    use crate::web::pieces::chart::{self, Chart, Series, Top, Unit};
+    let title = ui.t(match reading {
+        Some("memory") => Text::MachinesColMemory,
+        Some("disk") => Text::MachinesColDisk,
+        _ => Text::MachinesColCpu,
+    });
+    let part = |point: &(i64, u8, u8, Option<u8>)| match reading {
+        Some("memory") => Some(point.2),
+        Some("disk") => point.3,
+        _ => Some(point.1),
+    };
+    let labels: Vec<String> = machines
+        .iter()
+        .map(|machine| {
+            // A host that is silent has no "now".
+            let latest = machine
+                .day
+                .last()
+                .filter(|_| !machine.silent(now))
+                .and_then(part);
+            crate::dashboards::words::compared(&machine.name, latest)
+        })
+        .collect();
+    let series = machines
+        .iter()
+        .zip(&labels)
+        .map(|(machine, label)| Series {
+            label,
+            points: machine
+                .day
+                .iter()
+                .filter_map(|point| part(point).map(|value| (point.0, f64::from(value))))
+                .collect(),
+        })
+        .collect();
+    WidgetView::Drawn(Box::new(chart::card(&Chart {
+        title: &title,
+        subtitle: crate::dashboards::words::LAST_DAY,
+        unit: Unit::Percent,
+        series,
+        from: now - 24 * 60 * 60,
+        to: now,
+        top: Top::Fixed(100.0),
+        low: false,
+    })))
+}
+
 /// A host's last day as a graph, of the processor or of the memory.
 fn host_graph(
     health: &crate::dashboards::MachineHealth,
     title: &str,
-    part: impl Fn(&(i64, u8, u8)) -> u8,
+    part: impl Fn(&(i64, u8, u8, Option<u8>)) -> u8,
 ) -> Graph {
     if health.day.len() < 2 {
         return Graph::None;
@@ -2339,9 +2593,11 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
         lines
             .into_iter()
             .map(|line| ShownLine {
-                day: (line.look == crate::widgets::Look::Day)
-                    .then(|| line.at.map(|at| crate::web::clock::day(at, &ui.time_zone)))
-                    .flatten(),
+                day: line.heading.or_else(|| {
+                    (line.look == crate::widgets::Look::Day)
+                        .then(|| line.at.map(|at| crate::web::clock::day(at, &ui.time_zone)))
+                        .flatten()
+                }),
                 look: line.look,
                 when: line.at.map(|at| {
                     let moment = Moment::in_zone(at, &ui.time_zone);
@@ -2356,7 +2612,12 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
                 picture: line.picture_key,
                 code: line.code,
                 link: line.link,
-                graph: Graph::of(day_graph(&line.graph, &ui.t(Text::WidgetLastDay))),
+                graph: Graph::of(day_graph(
+                    &line.graph,
+                    &line
+                        .graph_label
+                        .unwrap_or_else(|| ui.t(Text::WidgetLastDay).into_owned()),
+                )),
             })
             .collect(),
     )
@@ -2369,15 +2630,21 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
     let note = |text: Text| WidgetView::Note(ui.t(text).into_owned());
     if tile.reads.is_empty() {
         // Neither the missing nor the queued: nothing is asked for.
-        return note(
-            if tile.kind == TileKind::MediaMissing
-                && reads::views_of("mediamissing", &tile.options).is_empty()
-            {
-                Text::WidgetNothingToShow
-            } else {
-                Text::BoardItemNothingConnected
-            },
-        );
+        if tile.kind == TileKind::MediaMissing
+            && reads::views_of("mediamissing", &tile.options).is_empty()
+        {
+            return note(Text::WidgetNothingToShow);
+        }
+        if ui.shell.who != crate::web::shell::Who::Admin {
+            return note(Text::BoardItemNothingConnected);
+        }
+        // An admin gets the way there, not only the words.
+        return WidgetView::Drawn(Box::new(html! {
+            p.widget-note {
+                (ui.t(Text::BoardItemNothingChosen)) (' ')
+                a href=(format!("{}?id={}", ADMIN_BOARD_ITEM, tile.id.get())) { (ui.t(Text::BoardItemChooseLink)) }
+            }
+        }));
     }
     // A library read never answered (a Plex server has no library, so it
     // isn't asked) says nothing about whether the item was checked.
@@ -2722,6 +2989,10 @@ pub async fn status(context: Context) -> Response {
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Ok(Some(dashboard)) => dashboard,
     };
+    let mut dashboard = dashboard;
+    if let Err(error) = load_own_alerts(&context, &mut dashboard).await {
+        return server_error(error);
+    }
     let tiles: Vec<Value> = dashboard
         .tiles
         .iter()

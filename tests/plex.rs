@@ -242,6 +242,7 @@ async fn site() -> Site {
     auth.create_first_admin("Sam", PASSWORD, NOW).await.unwrap();
     let plex = Plex::for_tests(db.clone(), auth.plex_sealer(), &fake.address).unwrap();
     let app = router(AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         mail: bottleship::mail::Mail::new(
@@ -257,6 +258,7 @@ async fn site() -> Site {
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db: db.clone(),
         auth: auth.clone(),
@@ -671,6 +673,16 @@ async fn another_browser_cannot_finish_someone_elses_pin() {
     let none = attacker.get(&site, "/login/plex/back").await;
     assert_eq!(none.status, StatusCode::SEE_OTHER);
     assert_eq!(none.location(), "/login?notice=plex_expired");
+    // The way to try again is in the fold, so the fold is open; on a plain
+    // visit it is not.
+    let again = attacker.get(&site, "/login?notice=plex_expired").await;
+    assert!(
+        again.text.contains("<details class=\"more-ways\" open>"),
+        "{}",
+        again.text
+    );
+    let plain = attacker.get(&site, "/login").await;
+    assert!(plain.text.contains("<details class=\"more-ways\">"));
     attacker
         .cookies
         .lock()

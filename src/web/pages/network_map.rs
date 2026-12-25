@@ -1,4 +1,5 @@
-//! The network page (2026-11-25): the home
+//! The network page (2026-11-25: redesigned, and
+//! one of the main pages in the side bar): the home
 //! network as UniFi draws it, a tree from the internet down. The gateway
 //! first, then each switch and access point as a card with the devices on
 //! it, each with its kind, whether it is online and whether it is new. A
@@ -6,26 +7,28 @@
 //! devices as a table for screen readers and for sorting by eye.
 //!
 //! Admins only: names and addresses are household members' data. Naming,
-//! placing and forgetting devices stays in Settings → Network
+//! placing and forgetting devices stays in Settings → Network settings
 //! ([`super::admin_network`]). Drawn by the server as nested lists, so it is
 //! a real tree without JavaScript, and reads as one.
 
 use std::collections::{HashMap, HashSet};
 
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
 
 use crate::auth::AdminSession;
 use crate::integrations::devices::{Kind, Now};
+use crate::network::layout::{self, Layout};
 use crate::network::{self, Listed};
 use crate::web::pages::common::{
     ADMIN_CONNECTIONS, ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_HISTORY,
-    ADMIN_NETWORK_MAP, ADMIN_NETWORK_TRAFFIC, server_error,
+    ADMIN_NETWORK_LAYOUT, ADMIN_NETWORK_MAP, ADMIN_NETWORK_TRAFFIC, answer, server_error,
 };
 use crate::web::shell::icon;
 use crate::web::text::Text;
-use crate::web::ui::{NoticeKind, Ui, notice, page};
-use crate::web::{Context, now};
+use crate::web::ui::{NoticeKind, Ui, notice};
+use crate::web::{Context, Posted, now};
 
 /// Seen within this many seconds counts as online (routers are read every
 /// five minutes, so two looks and a little).
@@ -143,9 +146,12 @@ pub fn tree<'a>(devices: &'a [Listed]) -> Tree<'a> {
     };
     let mut built = Tree::default();
     let mut ordered: Vec<&Listed> = infra.values().copied().collect();
-    // Gateways first, then switches, then access points, then by name.
+    // The gateway first, then other routers, switches, access points, then
+    // by name.
+    let gateway = crate::network::map::gateway(devices).map(|device| device.mac.as_str());
     ordered.sort_by_key(|device| {
         (
+            Some(device.mac.as_str()) != gateway,
             match device.kind {
                 Some(Kind::Router) => 0,
                 Some(Kind::Switch) => 1,
@@ -310,9 +316,11 @@ pub enum Tab {
     Workloads,
     /// Scan (P3): owned by `network_scan`, shown once it says so.
     Scan,
+    /// Owned by `network_usage`.
+    Analytics,
 }
 
-const TABS: [(Tab, Text); 7] = [
+const TABS: [(Tab, Text); 8] = [
     (Tab::Map, Text::NetworkTabMap),
     (Tab::Clients, Text::NetworkTabClients),
     (Tab::Gear, Text::NetworkTabGear),
@@ -320,6 +328,7 @@ const TABS: [(Tab, Text); 7] = [
     (Tab::Racks, Text::NetworkTabRacks),
     (Tab::Workloads, Text::NetworkTabWorkloads),
     (Tab::Scan, Text::NetworkTabScan),
+    (Tab::Analytics, Text::NetworkTabAnalytics),
 ];
 
 impl Tab {
@@ -331,6 +340,7 @@ impl Tab {
             "racks" => Self::Racks,
             "workloads" => Self::Workloads,
             "scan" if crate::web::pages::network_scan::SHOWN => Self::Scan,
+            "analytics" => Self::Analytics,
             _ => Self::Map,
         }
     }
@@ -344,6 +354,7 @@ impl Tab {
             Self::Racks => "/admin/network-map?tab=racks",
             Self::Workloads => "/admin/network-map?tab=workloads",
             Self::Scan => "/admin/network-map?tab=scan",
+            Self::Analytics => "/admin/network-map?tab=analytics",
         }
     }
 
@@ -356,6 +367,7 @@ impl Tab {
             Self::Racks => "racks",
             Self::Workloads => "workloads",
             Self::Scan => "scan",
+            Self::Analytics => "analytics",
         }
     }
 
@@ -363,7 +375,7 @@ impl Tab {
     fn filters(self) -> &'static [Filter] {
         match self {
             Self::Gear => &[Filter::All, Filter::Online, Filter::Offline],
-            Self::Diagram | Self::Racks | Self::Workloads | Self::Scan => &[],
+            Self::Diagram | Self::Racks | Self::Workloads | Self::Scan | Self::Analytics => &[],
             _ => &[
                 Filter::All,
                 Filter::Online,
@@ -639,21 +651,46 @@ fn none() -> Markup {
 /// The most addresses shown in a cell before "+2 more".
 const ADDRESSES_SHOWN: usize = 2;
 
+/// The devices' tags, and the one the list is narrowed to.
+struct Labels<'a> {
+    tags: &'a [crate::uptime::groups::Tag],
+    tagged: &'a std::collections::HashMap<String, Vec<i64>>,
+    chosen: Option<i64>,
+}
+
+impl Labels<'_> {
+    fn has(&self, device: &Listed, id: i64) -> bool {
+        self.tagged
+            .get(&device.mac)
+            .is_some_and(|own| own.contains(&id))
+    }
+
+    fn keeps(&self, device: &Listed) -> bool {
+        self.chosen.is_none_or(|id| self.has(device, id))
+    }
+}
+
+/// The chosen tag as part of the list's address.
+fn tag_tail(tag: Option<i64>) -> String {
+    tag.map(|id| ["&tag=", &id.to_string()].concat())
+        .unwrap_or_default()
+}
+
 /// The Clients tab (Scanopy's list page): one full-width table under one
 /// strip that holds the search, the count and the download. Values are
 /// pills; a column no device has a value for is left out.
 fn clients_tab(
     ui: &Ui,
-    devices: &[Listed],
-    hosts: &[Host],
+    (devices, hosts): (&[Listed], &[Host]),
+    own_tags: &Labels<'_>,
     filter: Filter,
     view: &crate::web::pieces::list::View,
-    count_of: &dyn Fn(Filter) -> usize,
     at: i64,
 ) -> Markup {
     use crate::web::pieces::list::{self, Bar, Column, Page, Search};
     use crate::web::pieces::tabs::Choice;
-    let all = clients_shown(devices, filter, &view.search, view_sort(view), at);
+    let mut all = clients_shown(devices, filter, &view.search, view_sort(view), at);
+    all.retain(|device| own_tags.keeps(device));
     let has: [bool; 6] = [
         all.iter().any(|d| d.maker.is_some()),
         all.iter().any(|d| d.signal.is_some()),
@@ -696,10 +733,19 @@ fn clients_tab(
                 choice.word(),
                 "&q=",
                 &encoded,
+                &tag_tail(own_tags.chosen),
             ]
             .concat(),
             label,
-            count: Some(count_of(*choice)),
+            // Of this list, so without gear.
+            count: Some(
+                devices
+                    .iter()
+                    .filter(|device| {
+                        !is_infra(device) && own_tags.keeps(device) && choice.keeps(device, at)
+                    })
+                    .count(),
+            ),
             chosen: *choice == filter,
         })
         .collect();
@@ -721,15 +767,52 @@ fn clients_tab(
     let filters_label = ui.t(Text::NetworkFiltersLabel);
     let search_label = ui.t(Text::NetworkSearchLabel);
     let download = [view.page_link(1).as_str(), "&format=csv"].concat();
+    let tag_link = |tag: Option<i64>| {
+        [
+            ADMIN_NETWORK_MAP,
+            "?tab=clients&show=",
+            filter.word(),
+            "&q=",
+            &encoded,
+            &tag_tail(tag),
+        ]
+        .concat()
+    };
     let head = |key: &str, text: Text| list::sort_head(view, key, &ui.t(text));
+    let mut keep = vec![
+        ("tab", "clients".to_string()),
+        ("show", filter.word().to_string()),
+    ];
+    if let Some(id) = own_tags.chosen {
+        keep.push(("tag", id.to_string()));
+    }
     html! {
         (list::bar(view, &Bar {
             choices: Some((&filters_label, choices)),
-            search: Some(Search { label: &search_label, keep: vec![("tab", "clients".to_string()), ("show", filter.word().to_string())] }),
+            search: Some(Search { label: &search_label, keep }),
             columns,
             own_columns: &own,
             actions: html! { a.button.button-secondary href=(download) download { (ui.t(Text::NetworkDownloadCsv)) } },
         }))
+        @if !own_tags.tags.is_empty() {
+            nav.net-filters aria-label=(ui.t(Text::MonitorTagsLabel)) {
+                ul {
+                    li {
+                        a href=(tag_link(None)) aria-current=[own_tags.chosen.is_none().then_some("page")] {
+                            (ui.t(Text::MonitorAllTags))
+                        }
+                    }
+                    @for tag in own_tags.tags {
+                        li {
+                            a href=(tag_link(Some(tag.id))) class=(crate::web::pages::monitor::tag_class(tag))
+                                aria-current=[(own_tags.chosen == Some(tag.id)).then_some("page")] {
+                                (tag.name)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         @if shown.is_empty() {
             p { (ui.t(Text::NetworkNoneMatch)) }
         } @else {
@@ -775,6 +858,13 @@ fn clients_tab(
                                         @if !device.known { span.net-new { (ui.t(Text::NetworkNewBadge)) } }
                                         (host_link(ui, device, hosts))
                                         (container_link(ui, device))
+                                    }
+                                    @if own_tags.tagged.contains_key(&device.mac) {
+                                        span.monitor-row-tags {
+                                            @for tag in own_tags.tags.iter().filter(|tag| own_tags.has(device, tag.id)) {
+                                                span class=(crate::web::pages::monitor::tag_class(tag)) { (tag.name) }
+                                            }
+                                        }
                                     }
                                 }
                                 td {
@@ -1414,7 +1504,7 @@ fn card_words_json(ui: &Ui) -> String {
 fn card_facts(
     ui: &Ui,
     device: &Listed,
-    ports: &HashMap<String, Vec<(u16, bool)>>,
+    ports: &HashMap<String, Vec<network::ports::Answering>>,
     at: i64,
 ) -> serde_json::Value {
     let online = is_online(device, at);
@@ -1428,7 +1518,7 @@ fn card_facts(
         .get(&device.mac)
         .into_iter()
         .flatten()
-        .map(|(port, _)| (*port, network::ports::port_name(*port).unwrap_or_default()))
+        .map(|one| (one.port, one.name))
         .collect();
     serde_json::json!({
         "first": crate::web::clock::day(device.first_seen, &ui.time_zone),
@@ -1447,6 +1537,38 @@ fn kind_word(kind: Option<Kind>) -> &'static str {
         Some(Kind::Wired) => "wired",
         None => "unknown",
     }
+}
+
+/// What Find searches, for every device whether or not the Show filter keeps
+/// it: nothing the page does not already show an admin. `<` is escaped as in
+/// [`graph_json`].
+fn find_json(
+    devices: &[Listed],
+    ports: &HashMap<String, Vec<network::ports::Answering>>,
+) -> String {
+    let found: Vec<serde_json::Value> = devices
+        .iter()
+        .map(|device| {
+            let open: Vec<_> = ports
+                .get(&device.mac)
+                .into_iter()
+                .flatten()
+                .map(|one| (one.port, one.name))
+                .collect();
+            serde_json::json!({
+                "id": device.mac,
+                "name": shown_name(device),
+                "ips": device.ips,
+                "host": device.reported,
+                "maker": device.maker,
+                "model": device.now.model,
+                "ports": open,
+            })
+        })
+        .collect();
+    serde_json::Value::from(found)
+        .to_string()
+        .replace('<', "\\u003c")
 }
 
 /// The drawn map's devices as JSON, for `network-graph.js` (the drawing is
@@ -1656,7 +1778,11 @@ pub async fn history(_who: AdminSession, context: Context) -> Response {
                         .into_iter()
                         .map(|(mac, (down, up))| (mac, serde_json::json!([down, up])))
                         .collect();
-                    Some(serde_json::json!({ "away": then.away, "known": then.known, "rates": rates, "reading": then.reading }))
+                    let differs = network::past::differs(db, when.max(from).min(to))?;
+                    Some(serde_json::json!({
+                        "away": then.away, "known": then.known, "rates": rates, "reading": then.reading,
+                        "later": differs.later, "moved": differs.moved, "links": differs.links_kept,
+                    }))
                 }
                 None => None,
             };
@@ -1694,7 +1820,35 @@ pub async fn history(_who: AdminSession, context: Context) -> Response {
     }
 }
 
-pub async fn show(_who: AdminSession, context: Context) -> Response {
+/// Saves tree or rings for the admin who pressed it. Nothing else changes.
+pub async fn choose_layout(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Some(layout) = Layout::from_word(answer(&answers, "layout")) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let account = who.account_id();
+    let done = context
+        .state
+        .db
+        .call(move |db| layout::save(db, account, layout))
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+pub async fn show(who: AdminSession, context: Context) -> Response {
+    let account = who.account_id();
+    let layout = match context
+        .state
+        .db
+        .call(move |db| layout::load(db, account))
+        .await
+    {
+        Ok(layout) => layout,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
     let filter = Filter::parse(context.query.get("show").unwrap_or("all"));
     let tab = Tab::parse(context.query.get("tab").unwrap_or_default());
     let words = context
@@ -1726,6 +1880,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                     to,
                     network::history::internet_series_bucketed(db, from, to, range.bucket())?,
                     network::history::latency(db, from, to, range.bucket())?,
+                    (network::history::days(db)?, network::past::moments(db)?),
                 ))
             } else {
                 None
@@ -1736,6 +1891,8 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 network::sources(db)?,
                 network::full(db)?,
                 network::diagram::list(db)?,
+                network::own::links(db)?,
+                (network::tags::list(db)?, network::tags::memberships(db)?),
                 network::racks::list(db)?,
                 network::ports::all(db, now())?,
                 // Ghostship machines, to link a device that is one to its
@@ -1756,11 +1913,22 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             ))
         })
         .await;
-    let (history, devices, sources, full, spots, (rack_list, mounts), ports, hosts, workloads) =
-        match found {
-            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-            Ok(found) => found,
-        };
+    let (
+        history,
+        devices,
+        sources,
+        full,
+        spots,
+        own,
+        (tags, tagged),
+        (rack_list, mounts),
+        ports,
+        hosts,
+        workloads,
+    ) = match found {
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        Ok(found) => found,
+    };
     // Workloads: the guests of each Proxmox connection, asked only here, and
     // the virtual machines libvirt lists on each host that allows `vms` (S4),
     // which sit in that host's own card.
@@ -1787,21 +1955,52 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         }));
     }
     let at = now();
+    // Gear isn't on the Clients list, so a tag only gear has can't narrow it.
+    let tags: Vec<_> = tags
+        .into_iter()
+        .filter(|tag| {
+            devices.iter().any(|device| {
+                !is_infra(device)
+                    && tagged
+                        .get(&device.mac)
+                        .is_some_and(|own| own.contains(&tag.id))
+            })
+        })
+        .collect();
+    // One tag to narrow the Clients list by; a tag that isn't there is none.
+    let tag: Option<i64> = context
+        .query
+        .get("tag")
+        .and_then(|id| id.parse().ok())
+        .filter(|id| tags.iter().any(|tag| tag.id == *id));
+    let tail = tag_tail(tag);
+    let labels = Labels {
+        tags: &tags,
+        tagged: &tagged,
+        chosen: tag,
+    };
     let list_view = crate::web::pieces::list::View::read(
-        &[ADMIN_NETWORK_MAP, "?tab=clients&show=", filter.word()].concat(),
+        &[
+            ADMIN_NETWORK_MAP,
+            "?tab=clients&show=",
+            filter.word(),
+            &tail,
+        ]
+        .concat(),
         |key| context.query.get(key).map(str::to_string),
     );
     if tab == Tab::Clients && context.query.get("format") == Some("csv") {
         use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
         use axum::response::IntoResponse;
         let ui = Ui::current();
-        let shown = clients_shown(
+        let mut shown = clients_shown(
             &devices,
             filter,
             &list_view.search,
             view_sort(&list_view),
             at,
         );
+        shown.retain(|device| labels.keeps(device));
         let body = clients_csv(&ui, &devices, &shown, at);
         return (
             [
@@ -1871,7 +2070,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             }
         }
     };
-    let history_cards = history.as_ref().map(|(from, to, series, latency)| {
+    let history_cards = history.as_ref().map(|(from, to, series, latency, _)| {
         history_section(
             &ui,
             range,
@@ -1882,7 +2081,23 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             strip.traffic,
         )
     });
+    let shares = if wants_history {
+        match crate::web::pages::network_share::read(&context, at).await {
+            Err(error) => return server_error(error),
+            Ok(shares) => Some(shares),
+        }
+    } else {
+        None
+    };
     // Scan's body (owned by `network_scan`), worked out before the page.
+    let usage_body = if tab == Tab::Analytics {
+        match crate::web::pages::network_usage::body(&context, &ui, &devices, at).await {
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+            Ok(body) => body,
+        }
+    } else {
+        html! {}
+    };
     let scan_body = if tab == Tab::Scan {
         crate::web::pages::network_scan::tab(&ui, &context, &devices, at).await
     } else {
@@ -1893,7 +2108,11 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         @match context.query.get("notice") {
             Some("saved") => (notice(&ui, NoticeKind::Done, Text::NetworkSavedNotice)),
             Some("forgotten") => (notice(&ui, NoticeKind::Done, Text::NetworkForgottenNotice)),
-            _ => {}
+            Some(other) => {
+                (crate::web::pages::network_past::notice(other))
+                (crate::web::pages::network_share::notice(other))
+            }
+            None => {}
         }
         @if full {
             (notice(&ui, NoticeKind::Important, Text::NetworkFullNotice))
@@ -1901,9 +2120,13 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         @if devices.is_empty() && tab != Tab::Racks && tab != Tab::Workloads && tab != Tab::Scan {
             @if sources.is_empty() {
                 (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some(ADMIN_CONNECTIONS)))
-                (crate::web::ui::import_link(crate::imports::words::LINK_DEVICES, crate::web::pages::common::ADMIN_IMPORT))
+                (crate::web::ui::import_link(crate::imports::words::LINK_DEVICES, &[crate::web::pages::common::ADMIN_IMPORT, "?from=scanopy"].concat()))
             } @else {
                 (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some(ADMIN_NETWORK)))
+            }
+            // A link made while there were devices still works: it can be removed here.
+            @if let Some(shares) = shares.as_ref().filter(|shares| shares.any()) {
+                (crate::web::pages::network_share::cards(&ui, shares, at))
             }
         } @else {
             dl.net-summary {
@@ -1945,6 +2168,12 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             // The drawn map (Network plan, 2026-12-12): laid out by
             // `network-graph.js`, which shows it; without the script the
             // list below is the map.
+            @if let Some((_, _, _, _, (days, moments))) = &history {
+                (crate::web::pages::network_past::bar(&ui, *days, moments, at))
+            }
+            @if let Some(shares) = &shares {
+                (crate::web::pages::network_share::cards(&ui, shares, at))
+            }
             div.net-graph hidden data-net-graph data-live=(ADMIN_NETWORK_TRAFFIC)
                 data-history=(ADMIN_NETWORK_HISTORY) data-settings=(ADMIN_NETWORK)
                 data-down=(ui.t(Text::NetworkRateDown)) data-up=(ui.t(Text::NetworkRateUp))
@@ -1959,7 +2188,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 data-went=(ui.t(Text::NetworkGraphWentAway)) data-came=(ui.t(Text::NetworkGraphCameBack))
                 data-off=(ui.t(Text::NetworkGraphHistoryOff)) data-none=(ui.t(Text::NetworkGraphHistoryNone))
                 data-viewing=(ui.t(Text::NetworkGraphViewing)) data-nobody=(ui.t(Text::NetworkGraphNobodyUsing))
-                data-settings-word=(ui.t(Text::NetworkGraphSettingsLink)) {
+                data-settings-word=(ui.t(Text::NetworkGraphSettingsLink))
+                data-layout=(layout.word()) data-layout-save=(ADMIN_NETWORK_LAYOUT)
+                data-layout-failed=(ui.t(Text::NetworkLayoutNotSaved)) {
                 div.net-graph-stage {
                     svg.net-graph-svg data-net-svg role="group" aria-label=(ui.t(Text::NetworkGraphLabel)) {}
                     div.net-use data-net-use hidden {
@@ -1978,12 +2209,42 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                         span { (ui.t(Text::NetworkFlowOff)) }
                         button.net-flow-on type="button" data-net-flow-on { (ui.t(Text::NetworkFlowTurnOn)) }
                     }
+                    // Tree or rings (#591); the script presses it.
+                    div.net-shape role="group" aria-label=(ui.t(Text::NetworkLayout)) {
+                        button type="button" data-net-layout="tree" aria-pressed=(if layout == Layout::Tree { "true" } else { "false" }) {
+                            (ui.t(Text::NetworkLayoutTree))
+                        }
+                        button type="button" data-net-layout="rings" aria-pressed=(if layout == Layout::Rings { "true" } else { "false" }) {
+                            (ui.t(Text::NetworkLayoutRings))
+                        }
+                    }
                     div.net-graph-ctl {
                         button.net-ib.net-ib-flow type="button" data-net-flow-toggle aria-pressed="true"
                             aria-label=(ui.t(Text::NetworkFlowToggle)) title=(ui.t(Text::NetworkFlowToggle)) { (icon("activity")) }
                         button.net-ib type="button" data-zoom="in" aria-label=(ui.t(Text::NetworkGraphZoomIn)) { "+" }
                         button.net-ib type="button" data-zoom="out" aria-label=(ui.t(Text::NetworkGraphZoomOut)) { "\u{2212}" }
                         button.net-ib type="button" data-zoom="fit" aria-label=(ui.t(Text::NetworkGraphFit)) { "\u{2922}" }
+                    }
+                }
+                // Find (#594): above the options panel. `network-find.js`
+                // searches what the map's own data says, plus what each
+                // device answers on; `data-all` shows everyone when a match
+                // is hidden by the Show filter.
+                div.net-find data-net-find data-all=(link(tab, Filter::All, &words, sort))
+                    data-filtered=[(filter != Filter::All).then_some("1")]
+                    data-one=(ui.t(Text::NetworkFindOne)) data-many=(ui.t(Text::NetworkFindMany))
+                    data-none=(ui.t(Text::NetworkFindNone)) data-hidden=(ui.t(Text::NetworkFindHidden))
+                    data-offline=(ui.t(Text::NetworkGraphOffline)) data-name=(ui.t(Text::NetworkColName))
+                    data-address=(ui.t(Text::NetworkCardAddress)) data-mac=(ui.t(Text::NetworkCardMac))
+                    data-host=(ui.t(Text::NetworkCardHostName)) data-maker=(ui.t(Text::NetworkMaker))
+                    data-model=(ui.t(Text::NetworkFindModel)) data-service=(ui.t(Text::NetworkFindService))
+                    data-port=(ui.t(Text::NetworkFindPort)) {
+                    input type="search" autocomplete="off" role="combobox" aria-expanded="false"
+                        aria-controls="net-find-list" aria-label=(ui.t(Text::NetworkFindLabel))
+                        placeholder=(ui.t(Text::NetworkFindPlaceholder));
+                    ul.net-find-list #net-find-list role="listbox" aria-label=(ui.t(Text::NetworkFindLabel)) hidden {}
+                    script type="application/json" data-net-find-data {
+                        (maud::PreEscaped(find_json(&devices, &ports)))
                     }
                 }
                 // N1: a small panel on the right with the map's switches, the
@@ -1995,6 +2256,16 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                     div.net-side-switches {
                         label.net-switch { span { (ui.t(Text::NetworkGraphTraffic)) } input type="checkbox" data-net-traffic; }
                         label.net-switch { span { (ui.t(Text::NetworkGraphMotion)) } input type="checkbox" data-net-motion checked; }
+                        // How the flow is drawn (#627); `network-flow.js` draws it
+                        // and remembers the choice in this browser.
+                        div.net-flow-style {
+                            span #net-flow-style-label { (ui.t(Text::NetworkFlowStyle)) }
+                            div.net-flow-styles role="group" aria-labelledby="net-flow-style-label" {
+                                button type="button" data-net-flow-style="lanes" aria-pressed="false" { (ui.t(Text::NetworkFlowStyleLanes)) }
+                                button type="button" data-net-flow-style="comets" aria-pressed="false" { (ui.t(Text::NetworkFlowStyleComets)) }
+                                button type="button" data-net-flow-style="river" aria-pressed="true" { (ui.t(Text::NetworkFlowStyleRiver)) }
+                            }
+                        }
                         p.net-graph-note data-net-note hidden role="status" {}
                     }
                     div.net-side-inet data-net-side-inet {}
@@ -2082,19 +2353,26 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             }
             }
             @if tab == Tab::Clients {
-                (clients_tab(&ui, &devices, &hosts, filter, &list_view, &count_of, at))
+                (clients_tab(&ui, (&devices, &hosts), &labels, filter, &list_view, at))
             }
             @if tab == Tab::Gear {
                 (gear_tab(&ui, &devices, &tree, filter, at))
             }
             @if tab == Tab::Diagram {
-                (crate::web::pages::network_diagram::tab(&ui, &devices, &spots, at))
+                (crate::web::pages::network_diagram::tab(&ui, &devices, &spots, &own, at))
             }
             @if tab == Tab::Workloads {
                 (crate::web::pages::network_workloads::tab(&ui, &workloads, &guests))
             }
             @if tab == Tab::Scan {
                 (scan_body)
+            }
+            @if tab == Tab::Analytics {
+                (usage_body)
+            }
+            @if matches!(tab, Tab::Racks | Tab::Workloads) {
+                // The boxes' own names are h3: the tab's name comes between.
+                h2.visually-hidden { (ui.t(if tab == Tab::Racks { Text::NetworkTabRacks } else { Text::NetworkTabWorkloads })) }
             }
             @if tab == Tab::Racks {
                 (crate::web::pages::network_racks::tab(&ui, &devices, &rack_list, &mounts, context.query.get("rack_notice"), at))
@@ -2103,21 +2381,44 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             // The side panel (Network plan, part 4): its words, and the
             // script that opens a device's page beside the map.
             div hidden data-net-panel-close=(ui.t(Text::NetworkPanelClose))
+                data-net-panel-back=(ui.t(Text::NetworkPanelBack))
+                data-net-panel-today=(ui.t(Text::NetworkPanelToday))
                 data-net-panel-full=(ui.t(Text::NetworkPanelFull)) {}
             script src=(crate::web::assets::NETWORK_PANEL_SCRIPT_PATH) defer {}
             @if tab == Tab::Map && group == crate::web::pages::network_groups::GroupBy::Uplink {
                 script src=(crate::web::assets::NETWORK_GRAPH_SCRIPT_PATH) defer {}
+                script src=(crate::web::assets::NETWORK_FLOW_SCRIPT_PATH) defer {}
+                script src=(crate::web::assets::NETWORK_FIND_SCRIPT_PATH) defer {}
             }
         }
         p { a href=(ADMIN_NETWORK) { (ui.t(Text::NetworkManageLink)) } }
     };
-    page(&ui, Text::NetworkMapTitle, false, main)
+    let whole = ui.t(Text::NetworkMapTitle);
+    let title = match TABS.iter().find(|(found, _)| *found == tab) {
+        Some((_, name)) if tab != Tab::Map => crate::web::ui::tab_title(&ui, &ui.t(*name), &whole),
+        _ => whole.into_owned(),
+    };
+    crate::web::ui::page_titled(&ui, &title, false, main)
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    /// #594: Find has every device, and a name can't close the script
+    /// element the data sits in.
+    #[test]
+    fn find_has_every_device_and_never_closes_its_script() {
+        let mut one = device("02:00:00:00:00:01", Some(Kind::Wired), None);
+        one.name = Some("</script>x".to_string());
+        let two = device("02:00:00:00:00:02", None, None);
+        let raw = find_json(&[one, two], &HashMap::new());
+        assert!(!raw.contains('<'), "{raw}");
+        let found: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(found.as_array().map(Vec::len), Some(2));
+        assert_eq!(found[0]["name"], "</script>x");
+    }
 
     fn device(mac: &str, kind: Option<Kind>, uplink: Option<&str>) -> Listed {
         Listed {

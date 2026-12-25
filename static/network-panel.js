@@ -15,6 +15,8 @@
   if (!root || !area || typeof HTMLDialogElement !== "function" || !window.fetch || !window.DOMParser) return;
   var DEVICE = "/admin/network/device?";
   var dialog, body, full, opener, pressed, asked = 0;
+  // The devices stepped through inside the panel, for Back (#594).
+  var trail = [];
 
   var build = function () {
     dialog = document.createElement("dialog");
@@ -41,33 +43,64 @@
       if (event.target === dialog && pressed === dialog) dialog.close();
     });
     // Back to the link that opened it, so keyboard users keep their place.
-    dialog.addEventListener("close", function () { if (opener && opener.isConnected) opener.focus(); });
+    dialog.addEventListener("close", function () { trail = []; if (opener && opener.isConnected) opener.focus(); });
+    // A connected device opens here, and Back returns.
+    body.addEventListener("click", function (event) {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      var link = event.target.closest(".net-conn a[href]");
+      if (!link || link.getAttribute("href").indexOf(DEVICE) !== 0) return;
+      event.preventDefault();
+      var heading = body.querySelector("h1");
+      var from = { href: full.getAttribute("href"), name: heading ? heading.textContent.trim() : "" };
+      open(link, function () { trail.push(from); });
+    });
     document.body.append(dialog);
   };
 
-  var show = function (link, href, text) {
+  var show = function (link, href, text, step) {
     var page = new DOMParser().parseFromString(text, "text/html");
     var main = page.getElementById("main");
     var title = main && main.querySelector("h1");
     if (!title) throw new Error("not a device page");
     if (!dialog) build();
     // The page's own "back to Network" link has no place in the panel.
-    var back = main.querySelector('a[href="/admin/network"]');
+    var back = main.querySelector('a[href="/admin/network-map"], a[href="/admin/network"]');
     if (back && back.parentNode && back.parentNode.tagName === "P") back.parentNode.remove();
     title.id = "net-panel-title";
     var nodes = Array.prototype.slice.call(main.childNodes).map(function (node) {
       return document.adoptNode(node);
     });
     body.replaceChildren.apply(body, nodes);
-    full.href = href;
-    opener = link;
+    full.setAttribute("href", href);
+    // A step inside the panel keeps the link on the page that opened it.
+    if (step) step();
+    else { opener = link; trail = []; }
+    var links = body.querySelector(".net-conn");
+    if (links && trail.length) {
+      var was = trail[trail.length - 1];
+      var again = document.createElement("button");
+      again.type = "button";
+      again.className = "button button-secondary";
+      again.textContent = root.getAttribute("data-net-panel-back").split("{}").join(was.name);
+      again.addEventListener("click", function () {
+        open({ getAttribute: function () { return was.href; } }, function () { trail.pop(); });
+      });
+      links.prepend(again);
+    }
+    // The map may be showing the past; this page is how things are now.
+    if (links && document.querySelector("[data-net-past-note]:not([hidden])")) {
+      var today = document.createElement("p");
+      today.textContent = root.getAttribute("data-net-panel-today");
+      links.prepend(today);
+    }
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
     title.setAttribute("tabindex", "-1");
     title.focus();
   };
 
-  var open = function (link) {
+  var open = function (link, step) {
     var href = link.getAttribute("href");
     var mine = ++asked;
     fetch(href, { credentials: "same-origin", headers: { Accept: "text/html" } })
@@ -77,7 +110,7 @@
       })
       .then(function (text) {
         // A later click wins over a slow earlier one.
-        if (mine === asked) show(link, href, text);
+        if (mine === asked) show(link, href, text, step);
       })
       // Only the latest click may leave the page: an older one failing late
       // must not replace a panel already open.

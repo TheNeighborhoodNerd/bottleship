@@ -1276,7 +1276,8 @@ async fn screen(who: TwoStepAdminSession, context: Context) -> Response {
         counts,
         body,
     );
-    page_titled(&ui, words::SECTION_LOGS, false, framed)
+    let title = crate::web::ui::tab_title(&ui, words::SECTION_LOGS, words::SECTION_TITLE);
+    page_titled(&ui, &title, false, framed)
 }
 
 #[cfg(test)]

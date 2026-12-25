@@ -1,0 +1,121 @@
+{
+  "format": 1,
+  "key": "freshrss",
+  "name": "FreshRSS",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "freshrss/freshrss",
+      "linuxserver/freshrss"
+    ],
+    "key_hint": "Your FreshRSS user name and its API password, written username:password"
+  },
+  "needs_key": true,
+  "health": {
+    "path": "/api/fever.php?api",
+    "expect": "api_version"
+  },
+  "private": true,
+  "sign_in": {
+    "style": "form",
+    "path": "/api/greader.php/accounts/ClientLogin",
+    "username_field": "Email",
+    "password_field": "Passwd",
+    "text_token": {
+      "line": "Auth",
+      "header": "Authorization",
+      "value": "GoogleLogin auth={token}"
+    }
+  },
+  "reads": [
+    {
+      "path": "/api/greader.php/reader/api/0/unread-count?output=json",
+      "rows": "unreadcounts",
+      "match": {
+        "id": "user/-/state/com.google/reading-list"
+      },
+      "lines": [
+        {
+          "main": [
+            "unread"
+          ],
+          "detail": [
+            "unread_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/greader.php/reader/api/0/unread-count?output=json",
+      "rows": "unreadcounts",
+      "match": {
+        "id": "feed/*"
+      },
+      "only": [
+        "{count|not:0}"
+      ],
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "feeds_with_unread"
+          ],
+          "detail": [
+            "feeds_with_unread_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/greader.php/reader/api/0/subscription/list?output=json",
+      "rows": "subscriptions",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "feeds"
+          ],
+          "detail": [
+            "feeds_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/greader.php/reader/api/0/stream/contents/user/-/state/com.google/reading-list?n=5&xt=user/-/state/com.google/read&output=json",
+      "rows": "items",
+      "limit": 5,
+      "newest_first": true,
+      "lines": [
+        {
+          "require": [
+            "{title|string}"
+          ],
+          "main": [
+            "title"
+          ],
+          "detail": [
+            "feed"
+          ],
+          "moment": "published",
+          "look": "past"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "unread": "{count|count|grouped}",
+    "unread_label": "Unread articles",
+    "feeds_with_unread": "{count|count|grouped}",
+    "feeds_with_unread_label": "Feeds with something new",
+    "feeds": "{count|count|grouped}",
+    "feeds_label": "Feeds",
+    "title": "{title|string}",
+    "feed": "{origin.title|string}"
+  },
+  "actions": []
+}

@@ -77,7 +77,8 @@ impl MenuItem {
     }
 
     /// Whether the item is in a new menu. Status is kept in a member's list
-    /// but leads nowhere for them (2026-11-28), so it is never drawn. Dashboards are for admins (2026-11-26):
+    /// but leads nowhere for them (2026-11-28), so it is never drawn. Dashboards are for admins (decided 2026-11-26:
+    /// dashboards are for admins, not for users):
     /// a member can still add the item, and it only leads somewhere once an
     /// admin shares a board with them. Security is not in anyone's new menu:
     /// an admin adds it under Menubar.

@@ -28,7 +28,7 @@
 
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::manifest::{Palette, is_colour};
 
@@ -66,9 +66,9 @@ pub fn is_webp(bytes: &[u8]) -> bool {
 /// One of a scene's bundled fonts, served as `/static/fonts/<file>`.
 #[derive(Debug, Clone, Copy)]
 pub struct SceneFont {
-    /// The name the scene's CSS uses (`"Bottleship Anton"`).
+    /// The name the scene's CSS uses (`"Bottleship Example"`).
     pub family: &'static str,
-    /// The file name (`anton-regular.woff2`).
+    /// The file name (`example-regular.woff2`).
     pub file: &'static str,
     /// 400 or 700.
     pub weight: u16,
@@ -122,9 +122,45 @@ impl Scene {
     }
 }
 
+/// A scene as the stylesheet needs it, built in or downloaded.
+#[derive(Debug, Clone)]
+pub struct Look<'a> {
+    pub theme: &'a str,
+    pub css: &'a str,
+    pub display: &'a str,
+    pub body: &'a str,
+    /// The dark side's CSS, `--font-display` and `--font-body`.
+    pub dark: Option<(&'a str, &'a str, &'a str)>,
+    /// Family, address and weight.
+    pub fonts: Vec<(&'a str, String, u16)>,
+    pub sets: &'a [ColourSet],
+}
+
+impl Scene {
+    /// This scene, in the shape the stylesheet is made from.
+    pub fn look(&self) -> Look<'static> {
+        Look {
+            theme: self.theme,
+            css: self.css,
+            display: self.display,
+            body: self.body,
+            dark: self.dark.map(|side| (side.css, side.display, side.body)),
+            fonts: self
+                .fonts
+                .iter()
+                .map(|font| {
+                    let address = format!("{}/{}", super::look::FONT_PATH, font.file);
+                    (font.family, address, font.weight)
+                })
+                .collect(),
+            sets: sets(self.theme),
+        }
+    }
+}
+
 /// One named colour set of a scene: light or dark, the 13 colours, and the
 /// scene's own colours (sea, sky, glow...).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColourSet {
     /// `a-z` and `-`, at most 24 letters (the database's rule).
     pub key: String,
@@ -148,7 +184,7 @@ pub struct ColourSet {
     pub brightest: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Light,
@@ -228,7 +264,7 @@ pub fn sets(key: &str) -> &'static [ColourSet] {
 /// Whether the live scene of theme `key` cuts the site name on Home into
 /// letters (Punk's ransom note). The whole name stays for screen readers.
 pub fn cuts_letters(key: &str) -> bool {
-    key == "punk" && scene(key).is_some()
+    key == "punk"
 }
 
 /// Whether `key` could be a colour set's key: the database's own rule.
@@ -240,7 +276,15 @@ pub fn is_set_key(key: &str) -> bool {
 /// it, else the site's, else the theme's own (the first). `None` for a
 /// theme without colour sets.
 pub fn chosen(theme: &str, person: Option<&str>, site: Option<&str>) -> Option<&'static ColourSet> {
-    let sets = sets(theme);
+    chosen_of(sets(theme), person, site)
+}
+
+/// [`chosen`] among `sets`.
+pub fn chosen_of<'a>(
+    sets: &'a [ColourSet],
+    person: Option<&str>,
+    site: Option<&str>,
+) -> Option<&'a ColourSet> {
     let find = |key: Option<&str>| key.and_then(|key| sets.iter().find(|set| set.key == key));
     find(person).or_else(|| find(site)).or_else(|| sets.first())
 }

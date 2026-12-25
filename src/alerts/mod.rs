@@ -19,7 +19,11 @@
 //! every change is told (limited per monitor, see [`monitors`]).
 
 pub mod checks;
+pub mod internet;
 pub mod monitors;
+pub mod morning;
+pub mod quiet;
+pub mod weekly;
 
 use std::net::IpAddr;
 
@@ -243,11 +247,37 @@ pub struct Alert {
 
 /// The words for an event (English; f08 adds others).
 pub fn alert_for(event: &Event) -> Alert {
-    let (title, message) = words_for(event.kind);
-    Alert {
-        title: title.to_string(),
-        message: [message, "\n\n", SUBJECT_LABEL, &defanged(&event.subject)].concat(),
+    let (title, message) = title_and_message(event.kind, &defanged(&event.subject));
+    Alert { title, message }
+}
+
+/// An alert's title and message: the kind's words and what it is about, or
+/// the subject alone when that is the whole message. A new Bottleship has its
+/// version in the title ("Bottleship 0.0.7 is out").
+pub(crate) fn title_and_message(kind: EventKind, subject: &str) -> (String, String) {
+    let (title, words) = words_for(kind);
+    if kind == EventKind::NewBottleship
+        && let Some((title, rest)) = subject.split_once(". You have ")
+    {
+        return (title.to_string(), ["You have ", rest].concat());
     }
+    let message = if kind.says_it_all() {
+        subject.to_string()
+    } else {
+        [words, "\n\n", SUBJECT_LABEL, subject].concat()
+    };
+    (title.to_string(), message)
+}
+
+/// Whether any place takes a kind. What is off at first and costs work (or
+/// asks someone else's service) is only looked for while one does.
+pub fn wanted(db: &Connection, kind: EventKind) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM alert_destinations
+                         WHERE instr(',' || kinds || ',', ',' || ?1 || ',') > 0)",
+        [kind.grant_key()],
+        |row| row.get(0),
+    )
 }
 
 /// For "someone joined": which invite brought them (who made it, and the day)
@@ -312,7 +342,7 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::MachineWarning => (
             "Something needs attention on a host",
-            "Ghostship's readings show a problem: a disk nearly full, running hot, a container in trouble, or the host not answering. See Settings, Hosts.",
+            "Ghostship's readings show a problem: a disk nearly full, running hot, a container in trouble, or the host not answering. See Host settings.",
         ),
         EventKind::CloudflareAddress => (
             "Home's address changed",
@@ -336,27 +366,27 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::DeviceNew => (
             "A new device joined the network",
-            "Your router or controller sees a device it hasn't seen before. If you don't know it, see Settings, Network.",
+            "Your router or controller sees a device it hasn't seen before. If you don't know it, see Network settings.",
         ),
         EventKind::DeviceChanged => (
             "A known device changed its name or maker",
-            "A device you marked as known now gives another name or maker. That can be harmless (it was renamed or updated) or a sign of something pretending to be it. See Settings, Network.",
+            "A device you marked as known now gives another name or maker. That can be harmless (it was renamed or updated) or a sign of something pretending to be it. See Network settings.",
         ),
         EventKind::DevicePortNew => (
             "A known device opened a new port",
-            "The daily service check found a known device answering on a port it didn't answer on before. If you didn't just set something up on it, see Settings, Network.",
+            "The daily service check found a known device answering on a port it didn't answer on before. If you didn't just set something up on it, see Network settings.",
         ),
         EventKind::DeviceGone => (
             "A known device has been away a while",
-            "A device you marked as known hasn't been seen on the network for the days you chose on Settings, Network. It may be off, moved or lost.",
+            "A device you marked as known hasn't been seen on the network for the days you chose on Network settings. It may be off, moved or lost.",
         ),
         EventKind::DeviceCertificate => (
             "A known device's certificate is running out",
-            "The daily service check read a certificate on a known device's https port that ends in three weeks or less, in a week or less, or has ended. Bottleship doesn't renew it: the device or the program on it does. See the device on Settings, Network.",
+            "The daily service check read a certificate on a known device's https port that ends in three weeks or less, in a week or less, or has ended. Bottleship doesn't renew it: the device or the program on it does. See the device on Network settings.",
         ),
         EventKind::DeviceExposed => (
             "A device answers where it shouldn't",
-            "The daily service check found a device answering on telnet (which sends passwords with no encryption) or as a Docker or Podman API with no password (which lets whoever connects control that machine). If you didn't set it up on purpose, turn it off or put it behind a password. See Settings, Network.",
+            "The daily service check found a device answering on telnet (which sends passwords with no encryption) or as a Docker or Podman API with no password (which lets whoever connects control that machine). If you didn't set it up on purpose, turn it off or put it behind a password. See Network settings.",
         ),
         EventKind::NumberAlert => (
             "A number needs attention",
@@ -368,7 +398,7 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::ContainerJobFailed => (
             "A scheduled job failed",
-            "Removing unused images or updating in the window didn't work on a host. See Settings, Containers, Scheduled jobs.",
+            "Removing unused images or updating in the window didn't work on a host. See Container settings, Scheduled jobs.",
         ),
         EventKind::StackWaiting => (
             "A stack update waits for you",
@@ -386,6 +416,14 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
             "Suricata flagged something",
             "Suricata, which watches your network traffic, flagged something at or above the level you chose. It may be harmless: rules are cautious. Settings, Security shows what, from where, and lets you mute a rule or a device.",
         ),
+        EventKind::AppOpened => (
+            "An app is open without its sign-in",
+            "Another router in Traefik serves an address that Bottleship guards, so the app can be reached past the sign-in. Remove that router from Traefik (a label or a settings file). A line below names the address and the router.",
+        ),
+        EventKind::CameraZone => (
+            "A camera saw something",
+            "Frigate detected something in a zone you picked. The pictures stay in Frigate: open it to look. To change the zones, edit Frigate in Settings, Apps.",
+        ),
         EventKind::SuricataStopped => (
             "Suricata stopped",
             "Suricata hasn't reported for 5 minutes on a host, so nothing on its network is being watched. Check its container on that host.",
@@ -400,7 +438,7 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::CloudflareProblem => (
             "Cloudflare needs attention",
-            "Bottleship couldn't keep your Cloudflare records right. See Settings, Cloudflare.",
+            "Your Cloudflare records or tunnel need a look. See Settings, Cloudflare.",
         ),
         EventKind::BottleshipDown => (
             "Bottleship isn't answering",
@@ -446,6 +484,18 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
             "Request around Caddy",
             "Bottleship saw a request that didn't come through your Caddy.",
         ),
+        // Their subject is the whole message ([`EventKind::says_it_all`]).
+        EventKind::SecurityUpdates => ("Security updates waiting", ""),
+        EventKind::HostRestarted => ("A host restarted", ""),
+        EventKind::NewBottleship => ("A new version of Bottleship is out", ""),
+        EventKind::LinkSlowed => ("A link slowed down", ""),
+        EventKind::DiskFullSoon => ("A disk is filling up", ""),
+        EventKind::AppUpdates => ("App updates waiting", ""),
+        EventKind::AppSlow => ("An app is slow", ""),
+        EventKind::InternetOut => ("The internet was down", ""),
+        EventKind::DeviceOffline => ("A device went offline", ""),
+        EventKind::MediaRequest => ("A new request", ""),
+        EventKind::WeeklySummary => ("Your week", ""),
     }
 }
 
@@ -785,6 +835,24 @@ pub fn set_sealed(db: &Connection, id: i64, sealed: &[u8]) -> rusqlite::Result<(
     Ok(())
 }
 
+/// [`add`] and [`set_sealed`] in one: `typed` is the address as people write
+/// it, tokens and all. `false`: it couldn't be sealed, so roll back.
+pub fn add_sealed(
+    db: &Connection,
+    sealer: &GitSealer,
+    destination: &Destination,
+    typed: &str,
+    kinds: &[EventKind],
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let id = add(db, destination, kinds, now)?;
+    let Ok(sealed) = sealer.seal(id, SEALED, typed) else {
+        return Ok(false);
+    };
+    set_sealed(db, id, &sealed)?;
+    Ok(true)
+}
+
 pub fn set_kinds(db: &Connection, id: i64, kinds: &[EventKind]) -> rusqlite::Result<bool> {
     Ok(db.execute(
         "UPDATE alert_destinations SET kinds = ?1 WHERE id = ?2",
@@ -869,6 +937,14 @@ pub fn sent_lately(db: &Connection, event: &Event, now: i64) -> rusqlite::Result
 /// Whether an alert counts as a repeat: `alerts_sent` holds a row under
 /// `key` (the kind's key, or the inbox's own `inbox:` one) for the same
 /// subject within the kind's quiet time.
+///
+/// An alert that says a problem is over ([`EventKind::ends`]) is a repeat
+/// only while no such problem was told for the same subject since it was
+/// last told (2026-12-24). A job that was late, came back, and then failed
+/// within the quiet time had its failure told (another kind) and its second
+/// "back" dropped, so the failure stayed open on the Alerts timeline. It is
+/// still at most one "back" for each problem told, and those keep their own
+/// quiet time, so a job that keeps flipping can't flood.
 pub(crate) fn repeats(
     db: &Connection,
     event: &Event,
@@ -885,11 +961,33 @@ pub(crate) fn repeats(
         EventKind::FailedSignIns => BURST_QUIET,
         kind => quiet_seconds(kind),
     };
-    db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM alerts_sent WHERE kind = ?1 AND subject = ?2 AND at > ?3)",
-        (key, repeat_key(event), now - quiet),
-        |row| row.get(0),
-    )
+    let subject = repeat_key(event);
+    // The last time this very alert was told, within its quiet time. Rows
+    // are only ever added and removed, never changed; the row number breaks
+    // a tie within one second.
+    let last: Option<(i64, i64)> = rusqlite::OptionalExtension::optional(db.query_row(
+        "SELECT at, rowid FROM alerts_sent WHERE kind = ?1 AND subject = ?2 AND at > ?3
+         ORDER BY at DESC, rowid DESC LIMIT 1",
+        (key, subject, now - quiet),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ))?;
+    let Some((told_at, told_row)) = last else {
+        return Ok(false);
+    };
+    // The inbox judges by its own rows, the places by theirs.
+    let prefix = key.strip_suffix(event.kind.key()).unwrap_or_default();
+    for ended in event.kind.ends() {
+        let told_since: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM alerts_sent WHERE kind = ?1 AND subject = ?2
+                            AND (at > ?3 OR (at = ?3 AND rowid > ?4)))",
+            ([prefix, ended.key()].concat(), subject, told_at, told_row),
+            |row| row.get(0),
+        )?;
+        if told_since {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Kinds not judged as repeats. Machine warnings and number rules are told
@@ -908,6 +1006,18 @@ fn never_repeat(kind: EventKind) -> bool {
             // Already one per rule and source an hour, at most 10 an hour
             // in all (`crate::security`); their words don't name the rule.
             | EventKind::IntrusionAlert
+            // Already one per zone every 5 minutes, at most 10 an hour in
+            // all (`crate::integrations::cameras`).
+            | EventKind::CameraZone
+            // Each told once by what sees it, and again only when it happens
+            // again: a device was back (`crate::network::watched`), a request
+            // is another one (`crate::integrations::requests`), a link was
+            // faster (`crate::network::speeds`), an app answered as usual (and at
+            // most once an hour each, `crate::uptime::slow`).
+            | EventKind::AppSlow
+            | EventKind::DeviceOffline
+            | EventKind::MediaRequest
+            | EventKind::LinkSlowed
     )
 }
 
@@ -935,7 +1045,7 @@ pub fn release(db: &Connection, row: i64) -> rusqlite::Result<()> {
 
 /// Alerts one place gets in an hour; past this, one "quiet for an hour"
 /// message, then nothing until the hour is over.
-pub const PER_HOUR: i64 = 30;
+pub const PER_HOUR: i64 = 35;
 
 /// What a destination may be sent now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -950,14 +1060,20 @@ pub enum Allowance {
 /// Of [`PER_HOUR`], kept for sign-in and Co-Admin alerts: a flood of others
 /// (one machine that was taken over, say, or Suricata alerts, which a
 /// machine can make up) can't crowd them out (#218).
-pub const KEPT_FOR_URGENT: i64 = 10;
+pub const KEPT_FOR_SIGN_INS: i64 = 10;
 
-/// Alerts the [`KEPT_FOR_URGENT`] part of the hour is for.
-fn urgent(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::AdminSignIn | EventKind::FailedSignIns | EventKind::CoAdminAction
-    )
+/// Of [`PER_HOUR`], kept for urgent alerts ([`Event::urgent`]: a host offline,
+/// a drive failing). Not part of [`KEPT_FOR_SIGN_INS`]: a machine can make up
+/// a failing drive.
+pub const KEPT_FOR_URGENT: i64 = 5;
+
+/// How many alerts a place has had this hour when it is full for this one.
+fn limit(kind: EventKind, urgent: bool) -> i64 {
+    match kind {
+        EventKind::AdminSignIn | EventKind::FailedSignIns | EventKind::CoAdminAction => PER_HOUR,
+        _ if urgent => PER_HOUR - KEPT_FOR_SIGN_INS,
+        _ => PER_HOUR - KEPT_FOR_SIGN_INS - KEPT_FOR_URGENT,
+    }
 }
 
 /// Counts one alert of `kind` against a destination's hour.
@@ -965,6 +1081,7 @@ pub fn take_allowance(
     db: &Connection,
     id: i64,
     kind: EventKind,
+    urgent: bool,
     now: i64,
 ) -> rusqlite::Result<Allowance> {
     let (start, count): (i64, i64) = db.query_row(
@@ -977,11 +1094,7 @@ pub fn take_allowance(
     } else {
         (start, count)
     };
-    let limit = if urgent(kind) {
-        PER_HOUR
-    } else {
-        PER_HOUR - KEPT_FOR_URGENT
-    };
+    let limit = limit(kind, urgent);
     if count >= limit {
         return Ok(Allowance::Quiet);
     }
@@ -1034,11 +1147,9 @@ pub struct Routed {
     pub monitor_hour: Option<(String, i64)>,
 }
 
-/// Which places an event goes to, and whether it is sent at all: the places
-/// that take its kind (an app alert only the ones its monitor chose, when it
-/// chose), not a repeat, and for an app alert within its monitor's hour.
-/// `None`: nothing to send.
-pub fn route(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option<Routed>> {
+/// The places that take an event: its kind (an app alert only the ones its
+/// monitor chose, when it chose).
+fn takers(db: &Connection, event: &Event) -> rusqlite::Result<Vec<i64>> {
     let mut places: Vec<i64> = list(db)?
         .into_iter()
         .filter(|saved| {
@@ -1049,7 +1160,8 @@ pub fn route(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Optio
         })
         .map(|saved| saved.id)
         .collect();
-    if event.kind.is_app_alert()
+    // A slow app goes where its check's other alerts go.
+    if (event.kind.is_app_alert() || event.kind == EventKind::AppSlow)
         && let Some(address) = &event.address
     {
         // Only the places it chose, when it chose: with every one of them
@@ -1059,6 +1171,41 @@ pub fn route(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Optio
             places.retain(|id| chosen.contains(id));
         }
     }
+    Ok(places)
+}
+
+/// Writes the admins' own copy of an event, then plans what is sent, unless
+/// quiet hours hold it back: then that is noted, and nothing is reserved or
+/// counted, so the same trouble after they end is told as new.
+fn note_and_plan(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option<Planned>> {
+    // Not knowing is no reason to stay silent.
+    let quiet = quiet::holds(db, event, now).unwrap_or_else(|error| {
+        eprintln!("Bottleship could not read its quiet hours: {error}");
+        false
+    });
+    // One no place would have been sent isn't held back.
+    let held = quiet && !takers(db, event)?.is_empty();
+    // The admins' own copy first, whatever `plan` decides: it has its own
+    // repeat key and never touches a place's allowance.
+    let written =
+        crate::notifications::note_alert_as(db, event, held, now).unwrap_or_else(|error| {
+            eprintln!("Bottleship could not write a notification: {error}");
+            true
+        });
+    if held && written {
+        quiet::hold(db, event, now)?;
+    }
+    if quiet {
+        return Ok(None);
+    }
+    plan(db, event, now)
+}
+
+/// Which places an event goes to, and whether it is sent at all: the places
+/// that take it ([`takers`]), not a repeat, and for an app alert within its monitor's hour.
+/// `None`: nothing to send.
+pub fn route(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option<Routed>> {
+    let places = takers(db, event)?;
     if places.is_empty() || sent_lately(db, event, now)? {
         return Ok(None);
     }
@@ -1104,7 +1251,7 @@ pub fn plan(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<Option
     };
     let mut granted = Vec::new();
     for &id in &routed.places {
-        let allowance = take_allowance(db, id, event.kind, now)?;
+        let allowance = take_allowance(db, id, event.kind, event.urgent, now)?;
         if allowance != Allowance::Quiet {
             granted.push((id, allowance, hour_start(db, id)?));
         }
@@ -1137,12 +1284,7 @@ pub async fn keep_alerting(events: Events, db: Db, sealer: GitSealer, mail: crat
         let (kept, sealer_for) = (event.clone(), sealer.clone());
         let found = db
             .call(move |db| {
-                // The admins' own copy first, whatever `plan` decides: it has
-                // its own repeat key and never touches a place's allowance.
-                if let Err(error) = crate::notifications::note_alert(db, &kept, now) {
-                    eprintln!("Bottleship could not write a notification: {error}");
-                }
-                let Some(planned) = plan(db, &kept, now)? else {
+                let Some(planned) = note_and_plan(db, &kept, now)? else {
                     return Ok(None);
                 };
                 let routed = planned.routed;
@@ -1234,8 +1376,8 @@ pub async fn keep_alerting(events: Events, db: Db, sealer: GitSealer, mail: crat
 /// that ran out: all 30 for urgent alerts, 20 for the rest (#218, review
 /// of #225: the note said 30 either way).
 fn quiet_note(limit: i64) -> String {
-    let urgent_room = if limit < PER_HOUR {
-        " Room is kept for sign-in, Co-Admin and intrusion alerts."
+    let urgent_room = if limit < PER_HOUR - KEPT_FOR_SIGN_INS {
+        " Room is kept for sign-in and Co-Admin alerts, and for a host going offline or a failing drive."
     } else {
         ""
     };
@@ -1245,7 +1387,8 @@ fn quiet_note(limit: i64) -> String {
 }
 
 /// Notes an admin's sign-in place; raises "signed in from somewhere new"
-/// when they have signed in before, but not from here in 90 days.
+/// when they have signed in before, but not from here in 90 days. That admin
+/// gets an email of their own as well (0.0.6).
 pub fn admin_signed_in(
     db: &Connection,
     account: i64,
@@ -1284,14 +1427,129 @@ pub fn admin_signed_in(
             &[username, " from ", &place].concat(),
             now,
         )?;
+        crate::auth::new_place::queue(db, account, now)?;
     }
     Ok(())
+}
+
+/// Tells a member that their account was signed in to from somewhere new: in
+/// their own bell, nobody else's, and by email when they have a confirmed
+/// address and mail is set up. An admin's is [`admin_signed_in`].
+pub fn member_signed_in_from_new(db: &Connection, account: i64, now: i64) -> rusqlite::Result<()> {
+    let member: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND role = 'member')",
+        [account],
+        |row| row.get(0),
+    )?;
+    if member {
+        crate::notifications::note_own_sign_in(db, account, now)?;
+        crate::auth::new_place::queue(db, account, now)?;
+    }
+    Ok(())
+}
+
+/// A place that takes `kinds` (comma-separated), for other modules' tests.
+#[cfg(test)]
+pub(crate) fn test_place(db: &Connection, kinds: &str) {
+    #![allow(clippy::unwrap_used)]
+    db.execute(
+        "INSERT INTO alert_destinations (service, shown, sealed, kinds, made_at)
+         VALUES ('ntfy', 'x', x'', ?1, 1)",
+        [kinds],
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn the_new_kinds_are_told_in_their_own_words_alone() {
+        let event = |kind, subject: &str| Event {
+            kind,
+            subject: subject.to_string(),
+            at: 1,
+            address: None,
+            urgent: false,
+        };
+        let restarted = "storage-box restarted at 03:12. It had been running for 41 days.";
+        assert_eq!(
+            alert_for(&event(EventKind::HostRestarted, restarted)),
+            Alert {
+                title: "A host restarted".to_string(),
+                message: restarted.to_string(),
+            }
+        );
+        let out = "Bottleship 0.0.7 is out. You have 0.0.6. The release notes are linked on your admin page.";
+        assert_eq!(
+            alert_for(&event(EventKind::NewBottleship, out)),
+            Alert {
+                title: "Bottleship 0.0.7 is out".to_string(),
+                message: "You have 0.0.6. The release notes are linked on your admin page."
+                    .to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_sign_in_from_somewhere_new_is_told_to_that_person_alone() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        db.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, owner, created_at)
+             VALUES (1, 'Sam', 'sam', 'x', 'admin', 1, 1), (2, 'Robin', 'robin', 'x', 'member', 0, 1);",
+        )
+        .unwrap();
+        let count = |sql: &str| -> i64 { db.query_row(sql, [], |row| row.get(0)).unwrap() };
+        member_signed_in_from_new(&db, 2, 30).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM notifications"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM event_outbox"), 0, "no place");
+        assert_eq!(count("SELECT account_id FROM sign_in_mail"), 2);
+        assert_eq!(
+            crate::notifications::unread_count(&db, 2, false).unwrap(),
+            1,
+            "a member sees it"
+        );
+        // An admin's is an alert, as before, and an email of their own.
+        member_signed_in_from_new(&db, 1, 35).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM notifications"), 1);
+        for (from, now) in [("192.0.2.10", 40), ("203.0.113.50", 50)] {
+            admin_signed_in(&db, 1, "Sam", from.parse().unwrap(), now).unwrap();
+        }
+        assert_eq!(count("SELECT COUNT(*) FROM event_outbox"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM sign_in_mail WHERE account_id = 1"),
+            1
+        );
+    }
+
+    #[test]
+    fn places_that_hear_of_trouble_get_the_new_kinds() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate_to(&mut db, 244).unwrap();
+        for kinds in ["machine_warning,backup_failed", "app_down"] {
+            test_place(&db, kinds);
+        }
+        crate::db::migrate(&mut db).unwrap();
+        let kinds: Vec<Vec<String>> = list(&db)
+            .unwrap()
+            .into_iter()
+            .map(|place| place.kinds)
+            .collect();
+        for key in [
+            "security_updates",
+            "host_restarted",
+            "new_bottleship",
+            "disk_full_soon",
+        ] {
+            assert!(kinds[0].iter().any(|kind| kind == key), "{key}");
+        }
+        assert_eq!(kinds[1], ["app_down"], "a place for one thing stays so");
+        assert!(wanted(&db, EventKind::HostRestarted).unwrap());
+        assert!(!wanted(&db, EventKind::LinkSlowed).unwrap());
+    }
 
     /// A made-up Matrix server on this machine: answers each request with
     /// what `answer` says for (method, path, token) and keeps what it got.
@@ -1508,8 +1766,8 @@ mod tests {
             )
             .unwrap()
         };
-        take_allowance(&db, id, EventKind::AppDown, 100).unwrap();
-        take_allowance(&db, id, EventKind::AppDown, 100).unwrap();
+        take_allowance(&db, id, EventKind::AppDown, false, 100).unwrap();
+        take_allowance(&db, id, EventKind::AppDown, false, 100).unwrap();
         assert_eq!(count(&db), 2);
         let start = hour_start(&db, id).unwrap();
         give_back_allowance(&db, id, start).unwrap();
@@ -1518,7 +1776,7 @@ mod tests {
         give_back_allowance(&db, id, start).unwrap();
         assert_eq!(count(&db), 0, "never below zero");
         // A give-back from an hour that is over doesn't touch the new one.
-        take_allowance(&db, id, EventKind::AppDown, 100 + 3_600).unwrap();
+        take_allowance(&db, id, EventKind::AppDown, false, 100 + 3_600).unwrap();
         assert_eq!(count(&db), 1);
         give_back_allowance(&db, id, start).unwrap();
         assert_eq!(count(&db), 1, "the old hour's give-back is ignored");
@@ -1527,11 +1785,11 @@ mod tests {
     #[test]
     fn the_quiet_note_says_which_share_ran_out() {
         // Review of #225: it said 30 for the 20 that other alerts get.
-        let others = quiet_note(PER_HOUR - KEPT_FOR_URGENT);
+        let others = quiet_note(limit(EventKind::AppDown, false));
         assert!(others.contains("That is 20 alerts"), "{others}");
         assert!(others.contains("Room is kept"), "{others}");
         let urgent = quiet_note(PER_HOUR);
-        assert!(urgent.contains("That is 30 alerts"), "{urgent}");
+        assert!(urgent.contains("That is 35 alerts"), "{urgent}");
         assert!(!urgent.contains("Room is kept"), "{urgent}");
     }
 
@@ -1549,12 +1807,12 @@ mod tests {
         )
         .unwrap();
         let now = 1_000;
-        for _ in 0..(PER_HOUR - KEPT_FOR_URGENT) {
-            let taken = take_allowance(&db, id, EventKind::IntrusionAlert, now).unwrap();
+        for _ in 0..limit(EventKind::IntrusionAlert, false) {
+            let taken = take_allowance(&db, id, EventKind::IntrusionAlert, false, now).unwrap();
             assert_ne!(taken, Allowance::Quiet);
         }
         assert_eq!(
-            take_allowance(&db, id, EventKind::IntrusionAlert, now).unwrap(),
+            take_allowance(&db, id, EventKind::IntrusionAlert, false, now).unwrap(),
             Allowance::Quiet,
             "the kept room is not for intrusion alerts"
         );
@@ -1564,11 +1822,30 @@ mod tests {
             EventKind::CoAdminAction,
         ] {
             assert_ne!(
-                take_allowance(&db, id, kind, now).unwrap(),
+                take_allowance(&db, id, kind, false, now).unwrap(),
                 Allowance::Quiet,
                 "{kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_host_offline_has_room_after_a_flood_and_leaves_the_sign_ins_theirs() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let email = Destination::Email {
+            to: "sam@example.com".into(),
+        };
+        let id = add(&db, &email, &[], 1).unwrap();
+        let now = 1_000;
+        let sent = |kind, urgent| {
+            (0..100)
+                .filter(|_| take_allowance(&db, id, kind, urgent, now).unwrap() != Allowance::Quiet)
+                .count()
+        };
+        assert_eq!(sent(EventKind::MachineWarning, false), 20);
+        assert_eq!(sent(EventKind::MachineWarning, true), 5);
+        assert_eq!(sent(EventKind::AdminSignIn, false), 10);
     }
 
     #[test]
@@ -1771,6 +2048,7 @@ mod tests {
             subject: address.into(),
             at,
             address: Some(address.into()),
+            urgent: false,
         }
     }
 
@@ -1800,9 +2078,71 @@ mod tests {
             subject: "x".into(),
             at: 100,
             address: None,
+            urgent: false,
         };
         reserve(&db, &other, 100).unwrap();
         assert!(sent_lately(&db, &other, 101).unwrap());
+    }
+
+    #[test]
+    fn a_back_alert_is_told_again_once_a_problem_was_told_since() {
+        use EventKind::{
+            HeartbeatBack as Back, HeartbeatFailed as Failed, HeartbeatLate as Late,
+            HeartbeatStuck as Stuck,
+        };
+        let db = app_db();
+        let event = |kind: EventKind, subject: &str, at: i64| Event {
+            kind,
+            subject: subject.into(),
+            at,
+            address: None,
+            urgent: false,
+        };
+        let tell = |kind: EventKind, at: i64| {
+            let told = event(kind, "nightly", at);
+            assert!(!sent_lately(&db, &told, at).unwrap(), "{kind:?} at {at}");
+            reserve(&db, &told, at).unwrap();
+        };
+        let dropped =
+            |kind: EventKind, at: i64| sent_lately(&db, &event(kind, "nightly", at), at).unwrap();
+        tell(Late, 100);
+        tell(Back, 200);
+        // A job that keeps flipping: a second "late" within the quiet time
+        // isn't told, so neither is its "back".
+        assert!(dropped(Late, 300));
+        assert!(dropped(Back, 400));
+        // Then it fails: that is another kind and is told, and so is its end.
+        tell(Failed, 500);
+        tell(Back, 600);
+        assert!(dropped(Back, 700));
+        // Another job's problem doesn't open this one's.
+        reserve(&db, &event(Stuck, "weekly", 800), 800).unwrap();
+        assert!(dropped(Back, 900));
+        // Told in the same second, after the "back": the row number decides.
+        reserve(&db, &event(Stuck, "nightly", 600), 600).unwrap();
+        assert!(!dropped(Back, 900));
+        // The inbox judges by its own rows: what the places were told
+        // doesn't count there.
+        let inbox = ["inbox:", Back.key()].concat();
+        let back = event(Back, "nightly", 950);
+        assert!(!repeats(&db, &back, &inbox, 950).unwrap());
+        let add = |kind: String, at: i64| {
+            db.execute(
+                "INSERT INTO alerts_sent (kind, subject, at) VALUES (?1, 'nightly', ?2)",
+                (kind, at),
+            )
+            .unwrap();
+        };
+        add(inbox.clone(), 450);
+        assert!(repeats(&db, &back, &inbox, 950).unwrap());
+        add(["inbox:", Failed.key()].concat(), 460);
+        assert!(!repeats(&db, &back, &inbox, 950).unwrap());
+        // Past its quiet time it is told as before.
+        let later = 600 + quiet_seconds(Back) + 1;
+        assert!(!dropped(Back, later));
+        // A kind that ends nothing is judged as it always was.
+        tell(EventKind::BackupFailed, 100);
+        assert!(dropped(EventKind::BackupFailed, 101));
     }
 
     #[test]
@@ -1945,6 +2285,7 @@ mod tests {
             subject: "m".into(),
             at: 1_200,
             address: None,
+            urgent: false,
         };
         let planned = plan(&db, &machine, 1_200).unwrap();
         assert!(planned.is_some(), "machine alerts still go out");
@@ -2003,6 +2344,80 @@ mod tests {
         );
     }
 
+    /// 2026-12-23: held back from the places, kept for the bell, and nothing
+    /// used up, so the same trouble in the morning is told as new.
+    #[test]
+    fn quiet_hours_hold_back_what_a_place_would_get() {
+        let db = app_db();
+        db.execute_batch(
+            "INSERT INTO accounts (id, username, username_key, password_hash, role, owner, created_at)
+             VALUES (1, 'Sam', 'sam', 'x', 'admin', 1, 0);",
+        )
+        .unwrap();
+        place(
+            &db,
+            "one",
+            &[
+                EventKind::AppDown,
+                EventKind::MachineWarning,
+                EventKind::BackupFailed,
+            ],
+        );
+        assert!(
+            quiet::set(
+                &db,
+                &quiet::Quiet {
+                    on: true,
+                    ..quiet::Quiet::default()
+                }
+            )
+            .unwrap()
+        );
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_second();
+        let night = at("2026-12-23T23:30:00Z");
+        let morning = at("2026-12-24T07:00:00Z");
+        let event = |kind, urgent| Event {
+            kind,
+            subject: "it".into(),
+            at: night,
+            address: None,
+            urgent,
+        };
+        let sent = |event: &Event, now| note_and_plan(&db, event, now).unwrap().is_some();
+        let marks = || -> Vec<bool> {
+            db.prepare("SELECT held FROM notifications ORDER BY id")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let down = app_event(EventKind::AppDown, "http://a", night);
+        assert!(!sent(&down, night));
+        let backup = event(EventKind::BackupFailed, false);
+        assert!(!sent(&backup, night));
+        assert!(!sent(&backup, night + 60), "a repeat isn't held twice");
+        // No place takes this one, so it isn't said to be held back.
+        assert!(!sent(&event(EventKind::DeviceNew, false), night));
+        assert!(
+            sent(&event(EventKind::MachineWarning, true), night),
+            "urgent"
+        );
+        assert_eq!(marks(), [true, true, false, false]);
+        assert_eq!(quiet::held_between(&db, night, morning).unwrap(), 2);
+        assert_eq!(quiet::now(&db, night + 90).unwrap().held, Some(2));
+        assert_eq!(quiet::now(&db, morning).unwrap().held, None);
+        // After they end the same is sent.
+        assert!(sent(&backup, morning));
+        // Urgent ones are held too when they aren't let through.
+        let strict = quiet::Quiet {
+            urgent: false,
+            ..quiet::get(&db).unwrap()
+        };
+        assert!(quiet::set(&db, &strict).unwrap());
+        assert!(!sent(&event(EventKind::MachineWarning, true), night));
+    }
+
     /// Records one round for `http://a` and delivers what it made, as
     /// `keep_alerting` would: the kinds that went to a place.
     fn round_and_deliver(db: &Connection, up: bool, now: i64) -> (usize, Vec<&'static str>) {
@@ -2040,6 +2455,7 @@ mod tests {
                 subject: "a".into(),
                 at: now,
                 address: address.clone(),
+                urgent: false,
             };
             if plan(db, &event, now).unwrap().is_some() {
                 monitors::set_told(db, "http://a", kind == EventKind::AppUp).unwrap();
@@ -2081,6 +2497,37 @@ mod tests {
             let (made, _) = round_and_deliver(&db, false, late + n * 60);
             assert_eq!(made, 0, "no more, the state is told");
         }
+    }
+
+    /// A flapping app's last alert promises its latest state: quiet hours
+    /// put that off, they don't lose it.
+    #[test]
+    fn a_promised_state_waits_for_quiet_hours_to_end() {
+        let db = app_db();
+        place(&db, "one", &[EventKind::AppDown, EventKind::AppUp]);
+        let on = quiet::Quiet {
+            on: true,
+            ..quiet::Quiet::default()
+        };
+        assert!(quiet::set(&db, &on).unwrap());
+        // From 23:00 until 07:00: its hour began at 22:50.
+        let night = 23 * 60 * 60;
+        round_and_deliver(&db, true, night - 3_600);
+        db.execute(
+            "UPDATE monitors SET told_up = 0, alert_held = 1, alert_hour_start = ?1",
+            [night - 600],
+        )
+        .unwrap();
+        for at in [night + 3_600, night + 2 * 3_600] {
+            assert_eq!(round_and_deliver(&db, true, at).0, 0, "not in quiet hours");
+        }
+        let morning = night + 8 * 3_600;
+        assert_eq!(
+            round_and_deliver(&db, true, morning),
+            (1, vec!["app_up"]),
+            "told once they end"
+        );
+        assert_eq!(round_and_deliver(&db, true, morning + 60).0, 0);
     }
 
     #[test]

@@ -545,8 +545,16 @@ impl Auth {
         super::secrets::BackupSealer::new(Arc::clone(&self.key))
     }
 
+    pub fn map_share_sealer(&self) -> super::MapShareSealer {
+        super::secrets::MapShareSealer::new(Arc::clone(&self.key))
+    }
+
     pub fn pihole_sealer(&self) -> super::PiholeSealer {
         super::secrets::PiholeSealer::new(Arc::clone(&self.key))
+    }
+
+    pub fn traefik_sealer(&self) -> super::TraefikSealer {
+        super::secrets::TraefikSealer::new(Arc::clone(&self.key))
     }
 
     /// Signs contact forms' tickets (step 33).
@@ -2036,24 +2044,38 @@ impl Auth {
         let who = who.as_admin();
         let domain = domain.to_string();
         self.run(move |db, _| {
-            let mut statement = db.prepare(
-                "SELECT a.id, a.role,
-                        EXISTS (SELECT 1 FROM second_steps s
-                                WHERE s.account_id = a.id AND s.confirmed_at IS NOT NULL),
-                        EXISTS (SELECT 1 FROM passkeys p
-                                WHERE p.account_id = a.id AND p.domain = ?1)
-                 FROM accounts a WHERE a.role = 'admin'",
-            )?;
-            let admins = statement
-                .query_map([&domain], account_from_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            if let Err(missing) = may_go_online(&admins) {
+            if let Err(missing) = may_go_online(&admins_at(db, &domain)?) {
                 return Ok(Err(missing));
             }
             write_exposure(db, Exposure::Online)?;
             write_setting(db, super::settings::BOTTLESHIP_ADDRESS_SETTING, &domain)?;
             activity::record_admin_change(db, now, &who, Event::WentOnline, &domain, None, from)?;
             Ok(Ok(()))
+        })
+        .await
+    }
+
+    /// How many admins there are, and the names of those who still need
+    /// two-factor before Bottleship can go online at `domain`.
+    pub async fn without_two_factor(
+        &self,
+        domain: &str,
+    ) -> Result<(usize, Vec<String>), AuthError> {
+        let domain = domain.to_string();
+        self.read(move |db, _| {
+            let admins = admins_at(db, &domain)?;
+            let missing = may_go_online(&admins).err().unwrap_or_default();
+            let names = missing
+                .into_iter()
+                .map(|id| {
+                    db.query_row(
+                        "SELECT username FROM accounts WHERE id = ?1",
+                        [id.get()],
+                        |row| row.get(0),
+                    )
+                })
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok((admins.len(), names))
         })
         .await
     }
@@ -2097,6 +2119,20 @@ impl Auth {
         })
         .await
     }
+}
+
+/// Every admin, with the two-factor they would have at `domain`.
+fn admins_at(db: &rusqlite::Connection, domain: &str) -> rusqlite::Result<Vec<Account>> {
+    db.prepare(
+        "SELECT a.id, a.role,
+                EXISTS (SELECT 1 FROM second_steps s
+                        WHERE s.account_id = a.id AND s.confirmed_at IS NOT NULL),
+                EXISTS (SELECT 1 FROM passkeys p
+                        WHERE p.account_id = a.id AND p.domain = ?1)
+         FROM accounts a WHERE a.role = 'admin'",
+    )?
+    .query_map([domain], account_from_row)?
+    .collect()
 }
 
 mod helpers;

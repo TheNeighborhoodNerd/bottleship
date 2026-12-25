@@ -21,6 +21,8 @@ pub const REMOVE_YES: &str = "Yes, remove it";
 pub const CANCEL: &str = "Cancel";
 pub const PROTECTED: &str = "Protected: Bottleship doesn't change Ghostship, Bottleship or Caddy, or anything labelled ghostship.protected=true.";
 pub const VIEW_ONLY: &str = "Written outside Bottleship's folder: view only. To edit it here, move its files into Bottleship's stacks folder on the host (see the guide).";
+/// A project Ghostship knows only by its containers.
+pub const CONTAINERS_ONLY: &str = "Found by its running containers only: its file is not in a folder the host names, so there is nothing here to show or change. To manage it here, add its folder to the host's stack folders (see the guide).";
 pub const TEXT_HIDDEN: &str = "File contents are shown only where the host allows stack_read.";
 pub const WRITE_OFF: &str = "Writing stacks is off on this host. It needs both stack_write and stack_powers in GHOSTSHIP_ALLOW on the host, because writing stacks gives Bottleship's admins root on it (see the guide).";
 pub const WRITE_IS_ROOT: &str = "Writing stacks gives Bottleship's admins root on this host. Only turn it on where you'd give them root.";

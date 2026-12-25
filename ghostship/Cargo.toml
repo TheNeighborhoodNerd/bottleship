@@ -1,15 +1,15 @@
 [package]
 name = "ghostship"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "Ghostship, the Bottleship agent: one per machine, no open port, signed requests only (step 44)."
 
 [dependencies]
-ghostship-proto = { version = "=0.0.5", path = "proto" }
+ghostship-proto = { version = "=0.0.6", path = "proto" }
 # All container engine work (C5 task 1): one library Ghostship imports.
-ghostship-engine = { version = "=0.0.5", path = "engine" }
+ghostship-engine = { version = "=0.0.6", path = "engine" }
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # The outgoing WebSocket to Bottleship (the same version axum uses there). TLS through rustls
 # with the system's certificate authorities, for a Bottleship behind Caddy's https.
@@ -29,11 +29,20 @@ rustls-native-certs = { version = "=0.8.5", default-features = false }
 x509-parser = { version = "=0.18.1", default-features = false }
 snmp2 = { version = "=0.5.3", default-features = false, features = ["tokio"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+# The signal of the host's own Wi-Fi cards: the kernel's nl80211 over netlink (/proc/net/wireless is
+# only there with the old wireless extensions). Only reading, which needs no extra right. The
+# rust-netlink project's library (MIT): a netlink error comes back as an error.
+wl-nl80211 = { version = "=0.4.0", default-features = false, features = ["tokio_socket"] }
+# The message type those answers come in (already part of the library above).
+netlink-packet-generic = { version = "=0.4.0" }
 # The Docker (and Podman, through its Docker-compatible API) client: the mature one. Only the
 # Unix socket is used. Step 44a lists containers; later parts add the allowed actions.
 bollard = { version = "=0.21.1", default-features = false, features = ["pipe"] }
 serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
+# Checking a passkey's signature on the host (#610). Already in the tree (rustls uses it).
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
+data-encoding = { version = "=2.11.1", default-features = false, features = ["alloc"] }
 # Reads /proc/loadavg, /proc/uptime and each line of /proc/diskstats (src/stats.rs, which says why
 # the other files are read there). Only the text reading: no system calls, no chrono.
 procfs-core = { version = "=0.18.0", default-features = false }
