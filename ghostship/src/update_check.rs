@@ -629,6 +629,12 @@ pub fn after_recreate(pull: bool, changed: bool, waits: bool) -> (bool, bool) {
     (keeps_mark, keeps_mark && changed)
 }
 
+/// An image name as it counts when two are compared: "nginx" is made again
+/// as "nginx:latest", which is no other image.
+pub fn counted_name(image: String) -> String {
+    ghostship_engine::update::reference(&image).unwrap_or(image)
+}
+
 /// The newest report, numbered so each session sends a new one once.
 static LATEST: Mutex<Option<(u64, UpdateReport)>> = Mutex::new(None);
 /// When the last check started.

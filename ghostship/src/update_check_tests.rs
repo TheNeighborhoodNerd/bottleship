@@ -318,3 +318,11 @@ fn a_newer_of_the_timer_file_ends_when_the_image_changes() {
     // Made again on the same image after a later file: still waiting.
     assert!(read(900, ran(1000, "latest")));
 }
+
+#[test]
+fn a_name_without_a_tag_is_the_same_as_its_latest() {
+    let counted = |name: &str| counted_name(name.to_string());
+    assert_eq!(counted("nginx"), counted("nginx:latest"));
+    assert_ne!(counted("nginx:1.27"), counted("nginx:latest"));
+    assert_eq!(counted("sha256:ab"), "sha256:ab");
+}

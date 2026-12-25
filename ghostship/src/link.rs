@@ -1961,7 +1961,7 @@ async fn after_made(
     name: &str,
     image: Option<&str>,
     pull: bool,
-    before: Option<String>,
+    before: Option<Runs>,
 ) -> bool {
     // Without a download it moves at most to what the tag holds, which may
     // not be the newest.
@@ -1991,9 +1991,15 @@ async fn forget_pulled(docker: &bollard::Docker, image: &str) {
     }
 }
 
-/// The id of the image a container runs.
-async fn running_image(docker: &bollard::Docker, name: &str) -> Option<String> {
-    docker.inspect_container(name, None).await.ok()?.image
+/// The id of the image a container runs, and the name it was made from.
+type Runs = (Option<String>, Option<String>);
+
+/// Another name counts as a change too: an Edit to another tag of the very
+/// same image has nothing to do with what was said of the old one.
+async fn running_image(docker: &bollard::Docker, name: &str) -> Option<Runs> {
+    let found = docker.inspect_container(name, None).await.ok()?;
+    let name = found.config.and_then(|config| config.image);
+    Some((found.image, name.map(crate::update_check::counted_name)))
 }
 
 #[cfg(test)]
