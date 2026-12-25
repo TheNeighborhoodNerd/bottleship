@@ -1513,7 +1513,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         Ok(said) => {
                                             // An Edit makes the container again, so what was said of a newer image goes as for "Recreate".
                                             if made.replace || made.spec.pull {
-                                                keeps_mark = after_made(&docker, &made.spec.name, Some(&made.spec.image), made.spec.pull, before).await;
+                                                keeps_mark = after_made(&docker, &data, &made.spec.name, Some(&made.spec.image), made.spec.pull, before).await;
                                             }
                                             (ghostship_proto::UpdateOutcome::Updated, said)
                                         }
@@ -1548,7 +1548,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref()).await;
                                             match done {
                                                 crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
-                                                    keeps_mark = after_made(&docker, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
+                                                    keeps_mark = after_made(&docker, &data, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
                                                     (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again"))
                                                 }
                                                 other => {
@@ -1740,7 +1740,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
                                 if matches!(outcome, ghostship_proto::UpdateOutcome::Updated | ghostship_proto::UpdateOutcome::UpToDate) {
-                                    crate::update_check::updated(&target.name, image.map(String::as_str), now());
+                                    crate::update_check::updated(&data, &target.name, image.map(String::as_str), now());
                                 } else {
                                     after_failed(&docker, image, held).await;
                                 }
@@ -1972,6 +1972,7 @@ async fn read_stats(
 /// stands. Where it doesn't, Ghostship's own news is put right too.
 async fn after_made(
     docker: &bollard::Docker,
+    data: &std::path::Path,
     name: &str,
     image: Option<&str>,
     pull: bool,
@@ -1988,7 +1989,7 @@ async fn after_made(
         if let Some(fetched) = fetched {
             forget_pulled(docker, fetched).await;
         }
-        crate::update_check::updated(name, fetched, now());
+        crate::update_check::updated(data, name, fetched, now());
     } else if old_answer && let Some(image) = image {
         crate::registry::forget(image);
     }
