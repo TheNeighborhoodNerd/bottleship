@@ -1242,13 +1242,96 @@ fn away_stored(machine: &str, id: u64) {
     }
 }
 
+/// A disk, sensor or container in an away summary, set against what
+/// Bottleship has already told of it.
+struct AwayCondition {
+    kind: conditions::Kind,
+    /// As the live readings keep it, with how bad it is by this machine's own
+    /// limits. `None`: under them, so not a problem here.
+    found: Option<conditions::Found>,
+    /// The level already told, if it was.
+    kept: Option<conditions::Level>,
+}
+
+impl AwayCondition {
+    /// Not told before, or worse than what was.
+    fn news(&self) -> Option<&conditions::Found> {
+        self.found
+            .as_ref()
+            .filter(|found| self.kept.is_none_or(|kept| found.level > kept))
+    }
+}
+
+/// The condition an away item is about. `None`: not one Bottleship keeps
+/// (host watch, Suricata).
+fn away_condition(
+    db: &Connection,
+    machine: &str,
+    limits: &limits::Limits,
+    item: &ghostship_proto::AwayItem,
+) -> rusqlite::Result<Option<AwayCondition>> {
+    use conditions::{Found, Kind, Level};
+    use ghostship_proto::AwayKind;
+    let (kind, subject) = match item.kind {
+        AwayKind::Disk { .. } => (Kind::Disk, clean(&item.subject, 60)),
+        AwayKind::Temperature { .. } => (Kind::Temperature, clean(&item.subject, 60)),
+        AwayKind::Container { .. } => (Kind::Container, clean(&item.subject, 100)),
+        _ => return Ok(None),
+    };
+    let kept = conditions::levels(db, machine, kind)?
+        .get(&subject)
+        .copied();
+    let judged = match item.kind {
+        AwayKind::Disk { percent } => ghostship_proto::conditions::disk_level_with(
+            percent,
+            kept,
+            limits.disk.warning,
+            limits.disk.critical,
+        )
+        .map(|level| (level, words::condition_disk(&subject, percent))),
+        AwayKind::Temperature { celsius } => {
+            // The host already saw it held; here only the limits differ.
+            let margin = if kept.is_some() {
+                f64::from(ghostship_proto::conditions::HOT_MARGIN)
+            } else {
+                0.0
+            };
+            let reading = f64::from(celsius);
+            if reading >= limits.hot.critical {
+                Some(Level::Critical)
+            } else if reading >= limits.hot.warning - margin {
+                Some(Level::Warning)
+            } else {
+                None
+            }
+            .map(|level| (level, words::condition_hot(&subject, celsius)))
+        }
+        AwayKind::Container { trouble } => {
+            Some((item.worst, words::condition_trouble(&subject, trouble)))
+        }
+        _ => None,
+    };
+    Ok(Some(AwayCondition {
+        kind,
+        found: judged.map(|(level, detail)| Found {
+            subject,
+            level,
+            detail,
+        }),
+        kept,
+    }))
+}
+
 /// What happened while a machine's Ghostship couldn't reach Bottleship
 /// (step 44e): one activity entry for the whole time, in Bottleship's words
-/// from Ghostship's facts, and one alert if anything is still wrong or got
-/// critical (within the machine's hourly limit). Updates that finished
-/// meanwhile are in the same entry; their alerts go out only for updates
-/// Bottleship asked for, like live ones. Only for the machine whose key this
-/// connection proved.
+/// from Ghostship's facts, and one alert (within the machine's hourly limit)
+/// for what is news. A disk, sensor or container already told of, and no
+/// worse, stays out of it; a new or worse one is in it if it is still so or
+/// got critical (a warning that came and went is only in the activity log).
+/// Anything else is in the alert, which goes out if something is still wrong
+/// or got critical. Updates that finished meanwhile are in the same entry; their
+/// alerts go out only for updates Bottleship asked for, like live ones. Only
+/// for the machine whose key this connection proved.
 fn record_away(
     db: &Connection,
     machine: &str,
@@ -1274,7 +1357,14 @@ fn record_away(
         )
         .optional()?
         .is_some_and(|allowed| allowed.split(',').any(|word| word == "hostwatch"));
+    let limits = limits::get(&transaction, machine)?;
+    let longest = 366 * 24 * 60 * 60;
     let mut lines: Vec<words::AwayLine> = Vec::new();
+    // What the alert says, whether that is worth one, and the conditions it
+    // tells of as still so (with when each began).
+    let mut news: Vec<words::AwayLine> = Vec::new();
+    let mut worth_an_alert = false;
+    let mut still_so: Vec<(conditions::Kind, conditions::Found, i64)> = Vec::new();
     // Suricata's alerts are one count in the words (no rule names: the
     // words go in the activity log and, as an alert's subject, to tokens
     // and webhooks); the rules are only on the Security page.
@@ -1300,7 +1390,6 @@ fn record_away(
                 severity,
             } if suricata => {
                 let times = item.times.clamp(1, 1_000_000);
-                let longest = 366 * 24 * 60 * 60;
                 transaction.execute(
                     "INSERT INTO security_alerts (machine_id, kind, event_at, first_at, last_at,
                          times, signature_id, signature, category, severity, proto, in_iface,
@@ -1327,20 +1416,46 @@ fn record_away(
             }
             _ => continue,
         };
-        lines.push(words::AwayLine {
+        let mut line = words::AwayLine {
             detail,
             level: item.worst,
             times: item.times.min(10_000),
             still: item.still,
-        });
+        };
+        match away_condition(&transaction, machine, &limits, item)? {
+            Some(condition) => {
+                if let Some(found) = &condition.found {
+                    line.level = found.level;
+                }
+                // One that is over again is worth it only if it got critical.
+                if let Some(found) = condition.news()
+                    && (item.still || found.level == Level::Critical)
+                {
+                    worth_an_alert = true;
+                    news.push(line.clone());
+                    if item.still {
+                        let began = now - item.first_ago.clamp(0, longest);
+                        still_so.push((condition.kind, found.clone(), began));
+                    }
+                }
+            }
+            None => {
+                worth_an_alert |= line.still || line.level == Level::Critical;
+                news.push(line.clone());
+            }
+        }
+        lines.push(line);
     }
     if intrusions > 0 {
-        lines.push(words::AwayLine {
+        let line = words::AwayLine {
             detail: words::away_intrusions(intrusions),
             level: intrusion_level,
             times: 1,
             still: false,
-        });
+        };
+        worth_an_alert |= line.level == Level::Critical;
+        news.push(line.clone());
+        lines.push(line);
     }
     let updates: Vec<&ghostship_proto::AwayUpdate> = summary
         .updates
@@ -1368,26 +1483,36 @@ fn record_away(
         (&name, &text),
         None,
     )?;
-    // Something still wrong, critical, or an update put back or broken:
-    // one alert for the whole summary.
-    let worth_an_alert = lines
-        .iter()
-        .any(|line| line.still || line.level == Level::Critical)
-        || updates.iter().any(|update| {
-            matches!(
-                update.outcome,
-                ghostship_proto::UpdateOutcome::PutBack | ghostship_proto::UpdateOutcome::Broken
-            )
-        });
+    // News, or an update put back or broken: one alert for the whole summary.
+    worth_an_alert |= updates.iter().any(|update| {
+        matches!(
+            update.outcome,
+            ghostship_proto::UpdateOutcome::PutBack | ghostship_proto::UpdateOutcome::Broken
+        )
+    });
     if worth_an_alert {
-        conditions::alert(
+        // About one ongoing problem and nothing else: its later "fixed" is
+        // matched to it, as for one told as it happened. Otherwise the host
+        // alone, which the alert then opens.
+        let about = match still_so.as_slice() {
+            [(kind, found, _)] if news.len() == 1 && update_words.is_empty() => {
+                conditions::thing(machine, *kind, &found.subject)
+            }
+            _ => [crate::events::HOST, machine].concat(),
+        };
+        conditions::alert_as(
             &transaction,
             machine,
             &name,
             crate::events::EventKind::MachineWarning,
-            &text,
+            &words::away_summary(&name, seconds, now, &news, &update_words),
+            &about,
+            false,
             now,
         )?;
+        for (kind, found, began) in &still_so {
+            conditions::told(&transaction, machine, *kind, found, *began, now)?;
+        }
     }
     transaction.commit()?;
     Ok(true)
