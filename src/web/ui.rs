@@ -444,6 +444,9 @@ pub fn page_with_meta(
                 @if ui.motion_script {
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
                 }
+                @if !ui.personal.less_motion {
+                    script src=(crate::web::assets::ARRIVE_SCRIPT_PATH) {}
+                }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
                 // Futurism's line work: the shapes first, then the script that
                 // draws them (deferred scripts run in this order). Only a
@@ -580,6 +583,9 @@ pub fn bare_page(ui: &Ui, title: &str, body_class: &str, body: Markup) -> Respon
                 link rel="icon" href=(favicon);
                 @if ui.motion_script {
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
+                }
+                @if !ui.personal.less_motion {
+                    script src=(crate::web::assets::ARRIVE_SCRIPT_PATH) {}
                 }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
                 // Futurism's line work: the shapes first, then the script that

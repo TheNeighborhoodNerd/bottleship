@@ -4415,12 +4415,14 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
 }
 
 /// Bottleship's own script tags: `static/shell.js`, which only makes the top
-/// bar's buttons instant, and the files of Default's globe behind a signed-in
-/// page. Tests that look for scripts written by a visitor take exactly these
-/// out first, once each. Any other `<script` still fails them.
+/// bar's buttons instant, `static/arrive.js`, which passes a press on while a
+/// page comes in, and the files of Default's globe behind a signed-in page.
+/// Tests that look for scripts written by a visitor take exactly these out
+/// first, once each. Any other `<script` still fails them.
 fn without_shell_script(html: &str) -> String {
     let own = std::iter::once("/static/shell.js").chain(bottleship::web::assets::GLOBE_SCRIPTS);
-    own.fold(html.to_string(), |left, script| {
+    let html = html.replacen("<script src=\"/static/arrive.js\"></script>", "", 1);
+    own.fold(html, |left, script| {
         left.replacen(&format!("<script src=\"{script}\" defer></script>"), "", 1)
     })
 }

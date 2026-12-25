@@ -15,6 +15,8 @@ pub const SPRITE_PATH: &str = "/static/icons/ui.svg";
 pub const SHELL_SCRIPT_PATH: &str = "/static/shell.js";
 /// The pixel motions (#547); does nothing unless the motion's sheet names it.
 pub const MOTION_SCRIPT_PATH: &str = "/static/motion.js";
+/// Passes a press on while a page comes in with an animation.
+pub const ARRIVE_SCRIPT_PATH: &str = "/static/arrive.js";
 /// Futurism's line work (`static/futurism.js`) and the shapes it draws
 /// (`static/futurism-lib.js`), loaded on Futurism's pages only: a downloaded
 /// theme holds no programs, so they stay in Bottleship.
@@ -142,6 +144,11 @@ const ASSETS: &[Asset] = &[
         path: FUTURISM_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/futurism.js"),
+    },
+    Asset {
+        path: ARRIVE_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/arrive.js"),
     },
     Asset {
         path: MOTION_SCRIPT_PATH,

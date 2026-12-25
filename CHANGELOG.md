@@ -27,6 +27,7 @@
 - **Apps get their icon, and keep it (fix).** Adding or importing an app now looks for its icon: in the icon library by the app's name, then the app's own favicon. If there is none, the first letter stays, and **Get its icon** on the app tries again and says why. An app on a subdomain and the same app on a dashboard share one icon. The search runs behind the page, so saving an app never waits for it. With **Download app icons** off (Settings, General), nothing is asked. (#673)
 - **Clicks right after a page opens are no longer lost in LibreWolf (fix).** They landed on the animation from page to page, for up to a second. The animation is the same.
 - **"Less motion" on the account page also stops the animation from page to page (fix).** It hid the movement, but clicks were still held back for about half a second.
+- **In Chrome, Edge and other Chromium browsers, a click right after a page opens reaches links, tabs and menus (fix).** It was lost on the animation from page to page; now a press ends that. A button that does something, a list or a text field needs a second click.
 
 ## 0.0.6 (2026-12-25)
 
