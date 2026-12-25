@@ -9,8 +9,9 @@
  *    grid and move aside; Close, Escape, Back or a click outside shut it (S4);
  *  - once a minute the list is read again and a change of state is said
  *    once, politely (S6).
- * Less motion asked for, or more checks than MOST_MOVING: a still trace and
- * no animation (with many, a check opened still moves).
+ * Less motion asked for, on the device or on the account page: a still trace
+ * and no animation. Otherwise every trace on screen moves, however many
+ * checks there are; a device that can't keep up draws fewer pictures a second.
  * (Allowed by the page's rules because it is Bottleship's own file.)
  */
 (function () {
@@ -18,7 +19,8 @@
   var split = document.querySelector(".monitor-split");
   if (!split) return;
   var root = document.documentElement;
-  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var still = root.classList.contains("a11y-calm") ||
+    (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   var said = document.getElementById("monitor-said");
 
   function words(name, value) {
@@ -58,19 +60,19 @@
   var COLOURS = { s: "--beat-up", w: "--beat-slow", b: "--beat-retry", f: "--beat-down" };
   var paint = null; // the theme's colours, read once
   var traces = [];
-  // More checks than this and the list stands still (#611), so a long list
-  // costs a slow device nothing.
-  var MOST_MOVING = 20;
 
   function colours(canvas) {
     if (paint) return paint;
     paint = { glow: parseFloat(getComputedStyle(root).getPropertyValue("--beat-glow")) || 0 };
+    // Less motion gives everything a very short transition: the colour read
+    // would still be the one before.
+    canvas.style.transition = "none";
     Object.keys(COLOURS).forEach(function (mark) {
       // Through a real property, so a mixed colour arrives worked out.
       canvas.style.color = "var(" + COLOURS[mark] + ")";
       paint[mark] = getComputedStyle(canvas).color;
     });
-    canvas.style.color = "";
+    canvas.style.color = canvas.style.transition = "";
     paint.quiet = token("--muted", "grey");
     return paint;
   }
@@ -206,8 +208,7 @@
       canvas.height = Math.round(h * ratio);
       trace.drawnStill = false;
     }
-    var flat = still || (traces.length > MOST_MOVING && !trace.row.classList.contains("is-open"));
-    var resting = flat || trace.down || trace.paused;
+    var resting = still || trace.down || trace.paused;
     if (resting && trace.drawnStill) return false;
     trace.drawnStill = resting;
     var ink = colours(canvas);
@@ -238,7 +239,7 @@
     }
     var count = trace.checks.length;
     var span = tip / Math.max(4, Math.min(10, Math.round(w / 80)));
-    if (flat) {
+    if (still) {
       // Standing still, all of the beats have been drawn.
       line(pen, ink, trace, h, span, tip - count * span, Math.max(0, count - 1 - Math.ceil(tip / span)), count, true);
       pen.beginPath();
@@ -292,6 +293,21 @@
   // moves and stops when nothing does.
   // Thirty pictures a second is smooth for a line this slow (as for the globe).
   var OFTEN = 32;
+  var SELDOM = 250; // four a second, and never fewer by choice
+  var wait = OFTEN;
+  var cost = 0; // how long one picture keeps this device busy, evened out
+  var drew = 0; // when the last moving picture was drawn, until it is timed
+  // How much a device can take is measured, not guessed from the number of
+  // checks (#611): the next frame comes late when a picture is hard work. It
+  // gets a rest of half as long as each picture takes, so other things on the
+  // page keep their turn. Up to 40 ms is no sign of trouble (some screens show
+  // only thirty a second), and one long wait, such as a computer that slept,
+  // counts for little.
+  function pace(took) {
+    took = Math.min(took, SELDOM);
+    cost = cost ? cost + (took - cost) / 5 : took;
+    wait = cost > 40 ? Math.min(SELDOM, cost * 1.5) : OFTEN;
+  }
   var last = 0;
   var fresh = false; // asked for by something else than the last frame
   var queued = false;
@@ -306,13 +322,19 @@
   }
   function frame(ms) {
     queued = false;
-    if (!fresh && ms - last < OFTEN - 2) return next();
+    if (drew) {
+      pace(ms - drew);
+      drew = 0;
+    }
+    if (!fresh && ms - last < wait - 2) return next();
     fresh = false;
     last = ms;
     var now = ms / 1000;
     var moving = false;
     traces.forEach(function (trace) { if (trace.seen && draw(trace, now)) moving = true; });
-    if (moving) next();
+    if (!moving) return;
+    drew = ms;
+    next();
   }
   function repaint() {
     paint = null;
@@ -321,7 +343,10 @@
   }
   document.querySelectorAll(".monitor-row").forEach(traceRow);
   wake();
-  document.addEventListener("visibilitychange", wake);
+  document.addEventListener("visibilitychange", function () {
+    drew = 0; // the time away says nothing about the device
+    wake();
+  });
   window.addEventListener("resize", wake);
   // Light turns dark, by the device or the button at the top: read the
   // colours again.
@@ -383,8 +408,6 @@
       row.classList.remove("is-open");
       var box = row.querySelector(".monitor-opened");
       if (box) box.remove();
-      // Shut, it stands still again where there are many.
-      traces.forEach(function (trace) { if (trace.row === row) trace.drawnStill = false; });
       wake();
     });
     if (goBack && history.state && history.state.monitor) history.back();
@@ -433,7 +456,6 @@
       nameRows();
       change(function () {
         if (opened && opened !== row) {
-          traces.forEach(function (trace) { if (trace.row === opened) trace.drawnStill = false; });
           opened.classList.remove("is-open");
           var old = opened.querySelector(".monitor-opened");
           if (old) old.remove();

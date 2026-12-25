@@ -28,9 +28,9 @@ takes the whole screen with a link back.
 - The heartbeat is real: every beat is one saved result. A sharp beat answered, a lower one
   answered slowly, a tiny bump missed and is tried again, and a flat line is down. In the list
   the last 48 results play again and again, with a break in the line where they start over; a
-  check that is down stands still. With less motion asked for, nothing moves. With more than 20
-  checks the list stands still too, so a slow device isn't busy drawing it; a check you open
-  moves.
+  check that is down stands still. With less motion asked for, on the device or on your account
+  page, nothing moves. Otherwise they all move, however many there are: a slow device draws
+  fewer pictures a second.
 - Under the line on a check's own page are the same results as bars: solid answered, stripes
   rising missed, stripes falling down. Hover one, or Tab to them and use the arrow keys, to
   read the time and the answer. Time up, downtime and missed checks are for the last 24 hours;
