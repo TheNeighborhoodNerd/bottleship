@@ -566,8 +566,13 @@ html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.st
 :root .tab-count, :root .section-tabs .tab-count { border-radius: 0.375rem; background: color-mix(in srgb, var(--here) 16%, transparent); color: var(--text); }
 :root .bell-tabs a { border-radius: var(--radius-sm); }
 :root .bell-tabs a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
-/* The bell's count: a small tag in the bell's own pink, not a white pill. */
-:root .bell-count { border-radius: 0.375rem; background: var(--lit-pink); color: var(--on-lit); }
+/* The bell is red on every page, like a dashboard's Alerts item: its panel opens over
+   any page, so it doesn't take that page's colour (2026-12-25). --link again, because
+   the page's own is worked out from the page's colour. */
+:root:root .bell-menu { --here: var(--lit-red); --here-2: var(--lit-orange); --link: color-mix(in srgb, var(--here) calc(var(--own-ink) * 0.78), var(--text)); accent-color: var(--link); }
+:root .bell-menu > summary svg.icon:has(> use[href$="#bell"]) { --own: var(--lit-red); }
+/* Its count: a small tag in the same red, not a white pill. */
+:root .bell-count { border-radius: 0.375rem; background: var(--lit-red); color: var(--on-lit); }
 /* Badges and tags: small corners; up and done are green, a check that isn't running is quiet. */
 :root :is(.status-light, .monitor-tag, .net-pill, .net-vlan, .users-chip, .wl-chip, .jp-tag, .kind-pills li, .port-recognised, .net-tall-port, .choice-pill) { border-radius: 0.375rem; }
 :root .status-light.status-unknown { border-color: color-mix(in srgb, var(--here) 40%, transparent); color: var(--muted); }
@@ -714,7 +719,7 @@ html.a11y-contrast.a11y-contrast body :is(:is(.choices, fieldset):not(:has(br, s
 :root:root :is(.swatch, .sample-button, .net-flow-chip) { border-radius: var(--radius-sm); }
 /* The focus band is the part's colour (its dark edge is --focus-outline). More contrast keeps its own. */
 @media not all and (prefers-contrast: more) {
-  :root:root:not(.a11y-contrast) body { --focus: var(--here); }
+  :root:root:not(.a11y-contrast) body, :root:root:not(.a11y-contrast) .bell-menu { --focus: var(--here); }
 }
 /* What still had the old violet and indigo glints (look.css): bars, the overview's chart and the account button. */
 :root progress.widget-bar { accent-color: var(--own, var(--here)); }
