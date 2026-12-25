@@ -1,6 +1,6 @@
 [package]
 name = "bottleship"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 rust-version = "1.99"
 description = "Bottleship: a self-hosted website, dashboard, sign-in gate and system monitor for your home server"
@@ -216,7 +216,7 @@ quick-xml = { version = "=0.42.0", default-features = false }
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 
 # Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
-ghostship-proto = { version = "=0.0.6", path = "ghostship/proto" }
+ghostship-proto = { version = "=0.0.7", path = "ghostship/proto" }
 
 [dev-dependencies]
 # Checksums for the hand-made test zips (already in Cargo.lock through zip).

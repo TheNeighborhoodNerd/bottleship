@@ -24,6 +24,7 @@ use semver::Version;
 /// Every version's notes, as written. Add a line here with each release
 /// (the `the_running_version_has_notes` test fails without one).
 const FILES: &[(&str, &str)] = &[
+    ("0.0.7", include_str!("../whats-new/0.0.7.md")),
     ("0.0.6", include_str!("../whats-new/0.0.6.md")),
     ("0.0.5", include_str!("../whats-new/0.0.5.md")),
     ("0.0.4", include_str!("../whats-new/0.0.4.md")),
