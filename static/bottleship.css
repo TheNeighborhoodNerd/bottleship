@@ -6684,6 +6684,11 @@ main > dl, main .card:has(> dl) { max-inline-size: 60rem; }
 /* Picking several (#587): a box beside each, its own buttons out of the way. */
 .bell-picking .bell-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
 .bell-picking .bell-acts { display: none; }
+/* A cut or shared line's whole message (#616), folded as on Activity, Alerts. */
+.bell-list .bell-whole { margin: 0; padding-inline: var(--s2); }
+.bell-list .bell-whole > summary, .bell-list .bell-whole p { font-size: 0.8125rem; }
+.bell-list .bell-whole p { margin: 0 0 var(--s2); max-inline-size: none; }
+.bell-picking .bell-list .bell-whole { grid-column: 2; }
 .bell-tick { inline-size: 1.05rem; block-size: 1.05rem; margin: var(--s3) 0 0 var(--s2); }
 .bell-tick[hidden] { display: none; }
 /* A dashboard's Alerts item with the person's own alerts: the list scrolls,

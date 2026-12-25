@@ -379,8 +379,10 @@
     // The server draws each widget as the page does (its face, a table or a
     // list); its markup is built and escaped there, never from the app.
     if (typeof widget.html === "string") {
-      // Alerts being picked stay as they are until that is done.
-      if (box.closest(".bell-picking")) return;
+      // Alerts being picked, or a message being read, stay as they are until
+      // that is done. A fold left open that shell.js has hidden since (the
+      // line fits again) is not being read.
+      if (box.closest(".bell-picking") || box.querySelector(".bell-whole[open]:not([hidden])")) return;
       // Only when it changed, so screen readers aren't told the same again.
       if (box.drawnHtml !== widget.html) {
         box.innerHTML = widget.html;
