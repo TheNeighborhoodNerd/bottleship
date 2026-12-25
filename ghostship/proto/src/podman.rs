@@ -89,6 +89,10 @@ pub const MAX_POD_PORTS: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PodPort {
+    /// The address of the machine it is published on: empty for every
+    /// address, left out when the sender doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ip: Option<String>,
     pub host_port: u16,
     pub container_port: u16,
     /// tcp or udp.
@@ -135,6 +139,7 @@ pub fn parse_pod_ports(text: &str) -> Option<Vec<PodPort>> {
         let host_port: u16 = host.trim().parse().ok().filter(|port| *port > 0)?;
         let container_port: u16 = inside.trim().parse().ok().filter(|port| *port > 0)?;
         ports.push(PodPort {
+            host_ip: None,
             host_port,
             container_port,
             protocol: protocol.to_owned(),

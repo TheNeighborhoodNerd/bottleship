@@ -387,6 +387,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 ghostship_proto::reveal::FEATURE_REVEAL.to_string(),
                 ghostship_proto::podman::FEATURE_POD_CREATE.to_string(),
                 ghostship_proto::create::FEATURE_CREATE.to_string(),
+                ghostship_proto::create::FEATURE_PORT_ADDRESSES.to_string(),
                 ghostship_proto::terminal::FEATURE_CONSOLE.to_string(),
                 ghostship_proto::engine_info::FEATURE_ENGINE_INFO.to_string(),
                 ghostship_proto::storage_create::FEATURE_STORAGE_CREATE.to_string(),

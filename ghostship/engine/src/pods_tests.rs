@@ -237,6 +237,12 @@ fn pod_create_needs_pods_and_create() {
     assert!(create_refusal(&asked, &words(&["create"])).is_some());
     assert!(create_refusal(&asked, &words(&["pods", "create"])).is_none());
     assert!(create_refusal(&new_pod("-x", ""), &words(&["pods", "create"])).is_some());
+    // A pod can't publish on one address: one that names any is refused.
+    for address in ["127.0.0.1", ""] {
+        let mut named = new_pod("media", "8080:80");
+        named.ports[0].host_ip = Some(address.to_owned());
+        assert!(create_refusal(&named, &words(&["pods", "create"])).is_some());
+    }
 }
 
 #[test]

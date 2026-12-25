@@ -810,6 +810,7 @@ pub(super) fn ports_table(d: &ContainerDetails) -> Markup {
                             td { (port.container_port) "/" (port.protocol) }
                             td {
                                 @match port.host_port {
+                                    Some(0) => span.muted { (words::DETAILS_NO_FIXED_PORT) },
                                     Some(host) => { @if !port.host_ip.is_empty() { (port.host_ip) ":" } (host) },
                                     None => span.muted { (words::DETAILS_NOT_PUBLISHED) },
                                 }

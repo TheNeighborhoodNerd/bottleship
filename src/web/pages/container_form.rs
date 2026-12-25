@@ -16,6 +16,17 @@ use crate::web::form::FormAnswers;
 use crate::web::pages::common::answer;
 use crate::web::ui::hidden_field;
 
+/// Says that the form posting this shows each port's address, so that a
+/// port without one means every address.
+pub fn shows_addresses() -> Markup {
+    hidden_field("addresses", "shown")
+}
+
+/// Whether what was posted says so.
+pub fn from_this_form(answers: &FormAnswers) -> bool {
+    answer(answers, "addresses") == "shown"
+}
+
 /// The form's text, as typed or as filled from a container.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fields {
@@ -114,6 +125,7 @@ impl Fields {
             @if self.pull { (hidden_field("pull", "yes")) }
             @if self.start { (hidden_field("start", "yes")) }
             (hidden_field("pod", &self.pod))
+            (shows_addresses())
         }
     }
 
@@ -124,7 +136,7 @@ impl Fields {
             image: self.image.clone(),
             command: split_command(&self.command).ok_or(words::FORM_BAD_COMMAND)?,
             entrypoint: split_command(&self.entrypoint).ok_or(words::FORM_BAD_COMMAND)?,
-            ports: parse_ports(&self.ports).ok_or(words::POD_PORTS_BAD)?,
+            ports: parse_ports(&self.ports).ok_or(words::FORM_PORTS_BAD)?,
             binds: parse_binds(&self.binds).ok_or(words::FORM_BAD_BINDS)?,
             env: parse_env(&self.env).ok_or(words::FORM_BAD_ENV)?,
             labels: parse_labels(&self.labels).ok_or(words::FORM_BAD_LABELS)?,
@@ -147,17 +159,35 @@ impl Fields {
 
     /// The fields from a container's details (Duplicate, Edit). Hidden
     /// values are the name alone; hidden labels are left out.
-    pub fn from_details(details: &ContainerDetails) -> Self {
+    /// `podman`: it lists a port on every address as 0.0.0.0 alone.
+    pub fn from_details(details: &ContainerDetails, podman: bool) -> Self {
         let words_of = ghostship_proto::create::shell_words;
-        let ports = details
-            .ports
-            .iter()
-            .filter_map(|port| {
-                let host = port.host_port?;
-                Some(format!("{host}:{}/{}", port.container_port, port.protocol))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut written: Vec<String> = Vec::new();
+        for port in &details.ports {
+            let Some(host) = port.host_port else {
+                continue;
+            };
+            // Docker lists a port on every address once for each kind.
+            let pair = |ip: &str| {
+                details.ports.iter().any(|other| {
+                    (other.container_port, &other.protocol, other.host_port)
+                        == (port.container_port, &port.protocol, port.host_port)
+                        && other.host_ip == ip
+                })
+            };
+            let address = match port.host_ip.as_str() {
+                "" => String::new(),
+                "0.0.0.0" if podman || pair("::") => String::new(),
+                "::" if pair("0.0.0.0") => String::new(),
+                ip if ip.contains(':') => format!("[{ip}]:"),
+                ip => format!("{ip}:"),
+            };
+            let line = format!("{address}{host}:{}/{}", port.container_port, port.protocol);
+            if !written.contains(&line) {
+                written.push(line);
+            }
+        }
+        let ports = written.join("\n");
         let binds = details
             .mounts
             .iter()
@@ -269,7 +299,7 @@ pub fn fields(form: &Fields, podman: bool) -> Markup {
             }
             fieldset {
                 legend { (words::FORM_CONNECT) }
-                (area_field("c-ports", "ports", words::POD_PORTS_LABEL, words::POD_PORTS_HINT, &form.ports))
+                (area_field("c-ports", "ports", words::POD_PORTS_LABEL, words::FORM_PORTS_HINT, &form.ports))
                 (text_field("c-networks", "networks", words::FORM_NETWORKS, words::FORM_NETWORKS_HINT, &form.networks, false))
                 (text_field("c-hostname", "hostname", words::FORM_HOSTNAME, "", &form.hostname, false))
                 @if podman {

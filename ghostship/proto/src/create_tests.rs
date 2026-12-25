@@ -111,3 +111,24 @@ fn create_request_refuses_unknown_fields() {
     let wrong = serde_json::json!({ "id": 1, "at": 0, "container": "web", "pull": true, "x": 1 });
     assert!(serde_json::from_value::<RecreateRequest>(wrong).is_err());
 }
+
+#[test]
+fn a_ports_address_is_an_address_or_nothing() {
+    let with = |ip: &str| {
+        let mut asked = spec();
+        asked.ports = parse_ports("8080:80").unwrap();
+        asked.ports[0].host_ip = Some(ip.to_string());
+        spec_problem(&asked)
+    };
+    for ip in ["", "127.0.0.1", "::1", "0.0.0.0"] {
+        assert_eq!(with(ip), None, "{ip:?}");
+    }
+    for ip in [
+        "127.0.0.1\nVolume=/:/host",
+        "localhost",
+        " 127.0.0.1",
+        "[::1]",
+    ] {
+        assert!(with(ip).is_some(), "{ip:?}");
+    }
+}

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use ghostship_proto::create::{parse_binds, parse_env, parse_ports};
+use ghostship_proto::create::{parse_binds, parse_env, parse_ports, quadlet_text};
 
 fn spec() -> ContainerSpec {
     ContainerSpec {
@@ -298,4 +298,128 @@ fn remembered_volumes_are_kept_and_a_broken_list_is_never_empty() {
     // The right shape with the wrong kind of thing in it is broken too.
     std::fs::write(&path, "[1, 2]").unwrap();
     assert!(kept_volumes(dir.path()).is_err());
+}
+
+#[test]
+fn a_port_is_published_on_the_address_asked() {
+    let asked = ContainerSpec {
+        ports: parse_ports("127.0.0.1:8080:80\n[::1]:8080:80\n9090:80").unwrap(),
+        ..spec()
+    };
+    let (body, _) = body_for(&asked, &HashMap::new());
+    let bindings = body.host_config.unwrap().port_bindings.unwrap();
+    let said: Vec<_> = bindings["80/tcp"]
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|one| (one.host_ip.as_deref(), one.host_port.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("127.0.0.1"), Some("8080")),
+            (Some("::1"), Some("8080")),
+            (None, Some("9090"))
+        ]
+    );
+    let text = quadlet_text(&asked);
+    assert!(
+        text.contains("PublishPort=127.0.0.1:8080:80/tcp\n"),
+        "{text}"
+    );
+    assert!(text.contains("PublishPort=[::1]:8080:80/tcp\n"), "{text}");
+    assert!(text.contains("PublishPort=9090:80/tcp\n"), "{text}");
+}
+
+#[test]
+fn what_an_older_bottleship_asks_keeps_the_old_addresses() {
+    // Ports as (container port and protocol, address, host port).
+    let bindings = |list: &[(&str, &str, &str)]| {
+        let mut map: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
+        for (key, ip, port) in list {
+            map.entry((*key).to_string())
+                .or_insert_with(|| Some(Vec::new()))
+                .get_or_insert_default()
+                .push(PortBinding {
+                    host_ip: (!ip.is_empty()).then(|| (*ip).to_string()),
+                    host_port: Some((*port).to_string()),
+                });
+        }
+        HostConfig {
+            port_bindings: Some(map),
+            ..HostConfig::default()
+        }
+    };
+    let kept = |asked: &[(&str, &str)], old: &[(&str, &str, &str)], podman: bool| {
+        let asked: Vec<_> = asked.iter().map(|(key, port)| (*key, "", *port)).collect();
+        let mut host = bindings(&asked);
+        keep_addresses(&mut host, &bindings(old), podman)?;
+        let mut said = Vec::new();
+        for (key, list) in host.port_bindings.unwrap() {
+            for one in list.unwrap() {
+                said.push(format!(
+                    "{key} {}|{}",
+                    one.host_ip.unwrap_or_default(),
+                    one.host_port.unwrap_or_default()
+                ));
+            }
+        }
+        said.sort();
+        Ok::<_, String>(said)
+    };
+    let after = |asked: &[(&str, &str)], old: &[(&str, &str, &str)]| kept(asked, old, false);
+    let refused = |asked: &[(&str, &str)], old: &[(&str, &str, &str)]| {
+        after(asked, old)
+            .unwrap_err()
+            .starts_with("update Bottleship first")
+    };
+    let local = [("80/tcp", "127.0.0.1", "8080"), ("80/tcp", "::1", "8080")];
+    assert_eq!(
+        after(&[("80/tcp", "8080"), ("80/tcp", "8080")], &local).unwrap(),
+        ["80/tcp 127.0.0.1|8080", "80/tcp ::1|8080"]
+    );
+    let one = [("80/tcp", "127.0.0.1", "8080")];
+    assert_eq!(
+        after(&[("80/tcp", "8080")], &one).unwrap(),
+        ["80/tcp 127.0.0.1|8080"]
+    );
+    // Another container port, protocol or host port: it can't be placed.
+    assert!(refused(&[("81/tcp", "8080")], &one));
+    assert!(refused(&[("80/udp", "8080")], &one));
+    assert!(refused(&[("80/tcp", "9090")], &one));
+    let mixed = [("80/tcp", "127.0.0.1", "8080"), ("80/tcp", "", "9090")];
+    assert!(refused(&[("80/tcp", "7070"), ("80/tcp", "9090")], &mixed));
+    let swapped = [("80/tcp", "127.0.0.1", "8080"), ("81/tcp", "", "9090")];
+    assert!(refused(&[("80/tcp", "9090"), ("81/tcp", "8080")], &swapped));
+    let both = [("80/tcp", "::1", "8080"), ("81/tcp", "0.0.0.0", "8080")];
+    assert!(refused(&[("82/tcp", "8080")], &both));
+    // Every port open before: saved as asked.
+    let open = [("80/tcp", "", "8080")];
+    assert_eq!(
+        after(&[("80/tcp", "9090")], &open).unwrap(),
+        ["80/tcp |9090"]
+    );
+    assert_eq!(
+        after(&[("81/udp", "8080")], &open).unwrap(),
+        ["81/udp |8080"]
+    );
+    assert_eq!(after(&[("80/tcp", "8080")], &[]).unwrap(), ["80/tcp |8080"]);
+    // Podman gives 0.0.0.0 for every address; on Docker it is one.
+    let four = [("80/tcp", "0.0.0.0", "8080")];
+    assert_eq!(
+        kept(&[("80/tcp", "9090")], &four, true).unwrap(),
+        ["80/tcp |9090"]
+    );
+    assert!(refused(&[("80/tcp", "9090")], &four));
+}
+
+#[test]
+fn a_request_names_every_ports_address_or_none() {
+    let ports = |text: &str| parse_ports(text).unwrap();
+    assert_eq!(addresses_unsaid(&ports("8080:80\n9090:90")), Ok(true));
+    assert_eq!(
+        addresses_unsaid(&ports("127.0.0.1:8080:80\n[::1]:9090:90")),
+        Ok(false)
+    );
+    assert!(addresses_unsaid(&ports("127.0.0.1:8080:80\n9090:90")).is_err());
 }
