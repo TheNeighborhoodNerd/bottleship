@@ -1083,7 +1083,49 @@ pub async fn add_tile(who: AdminSession, posted: Posted) -> Response {
         }
     };
     // A connected app gives its own address; its saved key is then used.
-    let chosen = answer(&answers, "connection");
+    let mut chosen = answer(&answers, "connection").to_string();
+    // Typed once (0.0.7): with no app picked and no address or key typed, the
+    // one set up under Apps is used. With several of that app, only the one at
+    // the typed Address: never a guess at whose numbers are shown.
+    if chosen.is_empty()
+        && let Some(widget) = &form.widget
+        && widget.fetch_from.trim().is_empty()
+        && matches!(widget.secret, SecretChange::Keep)
+        && let Some(service) = &widget.service
+    {
+        let list = match context.state.connections().list().await {
+            Err(error) => return server_error(error),
+            Ok(list) => list,
+        };
+        let same: Vec<_> = list
+            .iter()
+            .filter(|app| app.kind == service.key())
+            .collect();
+        match same.as_slice() {
+            [] => {}
+            [only] => chosen = only.id.to_string(),
+            several => {
+                let kept = |address: &str| {
+                    crate::fetch::AppAddress::parse_connection(address)
+                        .map(|address| address.to_string())
+                };
+                let typed = kept(&form.address);
+                let mut there = several
+                    .iter()
+                    .filter(|app| typed.is_some() && kept(&app.address) == typed);
+                match (there.next(), there.next()) {
+                    (Some(app), None) => chosen = app.id.to_string(),
+                    _ => {
+                        let problem = Problem {
+                            field: "new-connection",
+                            text: Text::TileConnectionPick,
+                        };
+                        return render_editor(&who, &context, id, None, &answers, &[problem]).await;
+                    }
+                }
+            }
+        }
+    }
     if let Some(widget) = form.widget.as_mut()
         && !chosen.is_empty()
     {
