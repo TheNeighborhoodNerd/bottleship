@@ -1436,6 +1436,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "update_change",
         sql: include_str!("../migrations/0250_update_change.sql"),
     },
+    // Default's glow around a dashboard's widgets can be turned off.
+    Migration {
+        version: 251,
+        name: "board_glow_off",
+        sql: include_str!("../migrations/0251_board_glow_off.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so

@@ -162,6 +162,12 @@ fn render(
                 label for="top_off" { (ui.t(Text::BoardSettingsTopOff)) }
                 p.hint #top_off-hint { (ui.t(Text::BoardSettingsTopOffHint)) }
             }
+            div.field.choice {
+                input #glow_off type="checkbox" name="glow_off" value="1" checked[look.glow_off]
+                    aria-describedby="glow_off-hint";
+                label for="glow_off" { (ui.t(Text::BoardSettingsGlowOff)) }
+                p.hint #glow_off-hint { (ui.t(Text::BoardSettingsGlowOffHint)) }
+            }
             @if look.background.is_some() {
                 h2 { (ui.t(Text::BoardSettingsBackground)) }
                 (choice(&ui, "background_size", Text::BoardBackgroundSize, pictures::SIZES, &look.background_size))
@@ -427,6 +433,7 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         status_off: answer(&answers, "status_off") == "1",
         frames_on: answer(&answers, "frames_on") == "1",
         top_off: answer(&answers, "top_off") == "1",
+        glow_off: answer(&answers, "glow_off") == "1",
         background_attachment: kept("background_attachment", stored.background_attachment),
         background_repeat: kept("background_repeat", stored.background_repeat),
         background_size: kept("background_size", stored.background_size),
