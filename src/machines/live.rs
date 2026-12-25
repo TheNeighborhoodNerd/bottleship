@@ -660,10 +660,12 @@ impl Hub {
             .db
             .call(move |db| {
                 let name = machine_name(db, &id)?;
-                crate::events::record(
+                crate::events::record_about(
                     db,
                     crate::events::EventKind::MachineWarning,
                     &words::wrong_codes_alert(&name, for_the_day),
+                    &[crate::events::HOST, id.as_str()].concat(),
+                    false,
                     now,
                 )
             })

@@ -1017,6 +1017,138 @@ async fn an_alerts_item_shows_each_person_only_their_own() {
     assert!(!asked.contains("Sams own"), "{asked}");
 }
 
+/// 2026-12-25: a line starts with what it is about and opens it; several
+/// apps under one title are all named, and deleting them asks first.
+#[tokio::test]
+async fn the_bell_names_and_opens_what_each_alert_is_about() {
+    let server = Server::new().await;
+    let sam = server.id_of("Sam").await;
+    let mut browser = server.signed_in("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO monitors (address, name, up, since, seen_at) VALUES
+                     ('http://immich.test', 'Immich', 0, 1, 1),
+                     ('http://immich-two.test', 'Immich', 0, 1, 1),
+                     ('http://kavita.test', 'Kavita', 0, 1, 1);
+                 INSERT INTO machines (id, name, made_at, allowed)
+                 VALUES ('machine-0001', 'Pi', 1, 'stats');",
+            )
+        })
+        .await
+        .unwrap();
+    let down = |name: &str, address: &str| event(EventKind::AppDown, name, Some(address));
+    server
+        .alert(down("Immich", "http://immich.test"), 100)
+        .await;
+    let one = bell_list(&server.get(&mut browser, "/home").await.body);
+    let immich = "href=\"/admin/monitor/item?address=http%3A";
+    assert!(one.contains(immich), "one alert is a link: {one}");
+    assert!(
+        one.contains("<span class=\"bell-about\">Immich</span>. An app"),
+        "{one}"
+    );
+    assert!(!one.contains("bell-sure"), "one is deleted at once: {one}");
+
+    server
+        .alert(down("Kavita", "http://kavita.test"), 101)
+        .await;
+    // One no longer checked is named, without a link to a page that isn't there.
+    server.alert(down("Gone", "http://gone.test"), 102).await;
+    let several = bell_list(&server.get(&mut browser, "/home").await.body);
+    assert!(several.contains("bell-names\">Gone, <a href="), "{several}");
+    assert!(several.contains(">Kavita</a>, <a href="), "{several}");
+    assert!(several.contains(">Immich</a>"), "{several}");
+    assert_eq!(several.matches(immich).count(), 2, "{several}");
+    assert!(several.contains("Delete 3 alerts?"), "{several}");
+    // A second app of the same name is named too, with its own link; the
+    // same app again is not.
+    server
+        .alert(down("Immich", "http://immich-two.test"), 102)
+        .await;
+    server
+        .alert(down("Kavita", "http://kavita.test"), 102)
+        .await;
+    let twins = bell_list(&server.get(&mut browser, "/home").await.body);
+    assert_eq!(twins.matches(">Immich</a>").count(), 2, "{twins}");
+    assert_eq!(twins.matches(">Kavita</a>").count(), 1, "{twins}");
+
+    server
+        .alert(
+            event(
+                EventKind::MachineWarning,
+                "Pi: disk / is 93 % full (warning)",
+                Some("host:machine-0001/disk//"),
+            ),
+            103,
+        )
+        .await;
+    let host = bell_list(&server.get(&mut browser, "/home").await.body);
+    assert!(
+        host.contains("href=\"/machines/one?id=machine-0001\""),
+        "{host}"
+    );
+    assert!(host.contains("bell-about\">Pi: disk / is 93"), "{host}");
+    assert_eq!(server.rows_of(sam).await.len(), 6);
+    // The whole messages, on Activity, open the same pages.
+    let tab = server.get(&mut browser, "/admin/activity/alerts").await;
+    assert!(tab.body.contains(immich));
+}
+
+/// Alerts whose message says it all have no name beside it: each host's own
+/// is there. Two alerts about one host are one thing, however it is worded.
+#[tokio::test]
+async fn the_bell_tells_every_host_that_restarted_and_one_host_once() {
+    let server = Server::new().await;
+    let mut browser = server.signed_in("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO machines (id, name, made_at, allowed)
+                 VALUES ('machine-0001', 'Pi', 1, 'stats'), ('machine-0002', 'NAS', 1, 'stats');",
+            )
+        })
+        .await
+        .unwrap();
+    let pi = "href=\"/machines/one?id=machine-0001\"";
+    let nas = "href=\"/machines/one?id=machine-0002\"";
+    let restarted = |said: &str, host: &str| event(EventKind::HostRestarted, said, Some(host));
+    server
+        .alert(
+            restarted("Pi restarted at 03:12.", "host:machine-0001"),
+            100,
+        )
+        .await;
+    server
+        .alert(
+            restarted("NAS restarted at 03:14.", "host:machine-0002"),
+            101,
+        )
+        .await;
+    let both = bell_list(&server.get(&mut browser, "/home").await.body);
+    assert!(
+        both.contains(&format!(
+            "bell-names\"><a {nas}>NAS restarted at 03:14.</a> <a {pi}>Pi restarted at 03:12.</a>"
+        )),
+        "{both}"
+    );
+
+    let cleared = |said: &str| event(EventKind::MachineCleared, said, Some("host:machine-0002"));
+    server
+        .alert(cleared("NAS: disk / has room again"), 102)
+        .await;
+    server.alert(cleared("NAS is answering again"), 103).await;
+    let once = bell_list(&server.get(&mut browser, "/home").await.body);
+    assert_eq!(once.matches("bell-names").count(), 1, "{once}");
+    assert!(
+        once.contains("bell-about\">NAS is answering again</span>"),
+        "{once}"
+    );
+    assert_eq!(once.matches(nas).count(), 2, "{once}");
+}
+
 #[tokio::test]
 async fn the_bell_is_twenty_at_a_time_with_older_and_newest() {
     let server = Server::new().await;

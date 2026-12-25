@@ -354,7 +354,9 @@ pub fn alert(
     said: &str,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    alert_as(db, machine, machine_name, kind, said, None, false, now)
+    // The host alone: nothing says this one is over.
+    let host = [crate::events::HOST, machine].concat();
+    alert_as(db, machine, machine_name, kind, said, &host, false, now)
 }
 
 /// Whether a condition is worth waking someone for: quiet hours can let it
@@ -375,7 +377,7 @@ fn alert_as(
     machine_name: &str,
     kind: crate::events::EventKind,
     said: &str,
-    about: Option<&str>,
+    about: &str,
     urgent: bool,
     now: i64,
 ) -> rusqlite::Result<bool> {
@@ -387,16 +389,13 @@ fn alert_as(
         may_alert(machine, now)
     };
     match counted {
-        Ok(()) => match about {
-            Some(thing) => crate::events::record_about(db, kind, said, thing, urgent, now),
-            None if urgent => crate::events::record_urgent(db, kind, said, now),
-            None => crate::events::record(db, kind, said, now),
-        }
-        .map(|()| true),
-        Err(true) => crate::events::record(
+        Ok(()) => crate::events::record_about(db, kind, said, about, urgent, now).map(|()| true),
+        Err(true) => crate::events::record_about(
             db,
             crate::events::EventKind::MachineWarning,
             &words::condition_too_many(machine_name),
+            &[crate::events::HOST, machine].concat(),
+            false,
             now,
         )
         .map(|()| false),
@@ -462,7 +461,7 @@ pub fn apply(
                     machine_name,
                     EventKind::MachineWarning,
                     &said,
-                    Some(&thing(machine, kind, &item.subject)),
+                    &thing(machine, kind, &item.subject),
                     is_urgent(kind, item.level),
                     now,
                 )?;
@@ -488,7 +487,7 @@ pub fn apply(
                         machine_name,
                         EventKind::MachineWarning,
                         &said,
-                        Some(&thing(machine, kind, &item.subject)),
+                        &thing(machine, kind, &item.subject),
                         is_urgent(kind, item.level),
                         now,
                     )?;
@@ -536,7 +535,7 @@ pub fn apply(
                 machine_name,
                 EventKind::MachineCleared,
                 &said,
-                Some(&thing(machine, kind, subject)),
+                &thing(machine, kind, subject),
                 woke,
                 now,
             )?;

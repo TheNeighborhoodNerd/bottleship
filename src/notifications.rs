@@ -47,10 +47,60 @@ pub struct Notification {
     pub body: String,
     pub created_at: i64,
     pub unread: bool,
-    /// A page on this server the alert is about (a report), or empty.
+    /// A page on this server the alert is about (an app, a host, a report),
+    /// or empty.
     pub link: String,
     /// Quiet hours kept it from the places alerts are sent.
     pub held: bool,
+}
+
+impl Notification {
+    /// What it is about, as it was told (empty when it doesn't say), and its
+    /// message without that.
+    pub fn parts(&self) -> (String, String) {
+        let (message, subject) = timeline::split(&self.body);
+        (subject, message)
+    }
+
+    /// The app, host or job it is about, or empty.
+    pub fn name(&self) -> String {
+        timeline::name_of(EventKind::from_key(&self.kind), &self.parts().0)
+    }
+}
+
+/// The page an alert opens: its own `link`, else that of the app or host it
+/// is about (`thing`, [`crate::events::record_about`]) while there is one.
+fn opens(db: &Connection, link: &str, kind: &str, thing: Option<&str>) -> rusqlite::Result<String> {
+    let page = |sql: &str, id: &str, address: &str| -> rusqlite::Result<String> {
+        let there: bool = db.prepare(sql)?.query_row([id], |row| row.get(0))?;
+        Ok(if there {
+            [address, &crate::web::form::percent_encode(id)].concat()
+        } else {
+            String::new()
+        })
+    };
+    let Some(thing) = thing.filter(|_| link.is_empty()) else {
+        return Ok(link.to_string());
+    };
+    // "An app is slow" keeps the app's address as it is.
+    let app = thing
+        .strip_prefix(crate::events::APP)
+        .or((kind == EventKind::AppSlow.key()).then_some(thing));
+    if let Some(address) = app {
+        return page(
+            "SELECT EXISTS (SELECT 1 FROM monitors WHERE address = ?1)",
+            address,
+            &[crate::web::pages::common::ADMIN_MONITOR_ITEM, "?address="].concat(),
+        );
+    }
+    if let Some(host) = thing.strip_prefix(crate::events::HOST) {
+        return page(
+            "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?1)",
+            host.split('/').next().unwrap_or(host),
+            &[crate::web::pages::common::MACHINES_ONE, "?id="].concat(),
+        );
+    }
+    Ok(String::new())
 }
 
 fn capped(text: &str, most: usize) -> String {
@@ -288,7 +338,7 @@ pub fn page(
         ""
     };
     let mut statement = db.prepare(&format!(
-        "SELECT id, kind, title, body, created_at, read_at IS NULL, link, held FROM notifications
+        "SELECT id, kind, title, body, created_at, read_at IS NULL, link, held, thing FROM notifications
           WHERE {VISIBLE} AND id < ?3{unread}
           ORDER BY id DESC LIMIT ?4"
     ))?;
@@ -296,14 +346,17 @@ pub fn page(
         .query_map(
             params![account, admin, before.unwrap_or(i64::MAX), most + 1],
             |row| {
+                let kind: String = row.get(1)?;
+                let link: String = row.get(6)?;
+                let thing: Option<String> = row.get(8)?;
                 Ok(Notification {
                     id: row.get(0)?,
-                    kind: row.get(1)?,
+                    link: opens(db, &link, &kind, thing.as_deref())?,
+                    kind,
                     title: row.get(2)?,
                     body: row.get(3)?,
                     created_at: row.get(4)?,
                     unread: row.get(5)?,
-                    link: row.get(6)?,
                     held: row.get(7)?,
                 })
             },
