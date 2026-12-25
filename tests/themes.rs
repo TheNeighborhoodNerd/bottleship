@@ -1893,6 +1893,26 @@ async fn a_broken_plugin_stylesheet_stays_in_its_own_file_and_uploads_dont_pile_
     assert_eq!(waiting, 1);
 }
 
+/// With the animation from page to page comes the script that passes a press on
+/// through it in Chromium: before the first frame, so not deferred.
+#[tokio::test]
+async fn a_press_while_a_page_comes_in_has_its_script() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "robin").await;
+    let script = "<script src=\"/static/arrive.js\"></script>";
+    let page = server.get(&mut robin, "/account").await;
+    assert!(page.body.contains(script), "{}", page.body);
+    let sent = server.get(&mut robin, "/static/arrive.js").await;
+    assert!(sent.body.contains("skipTransition"));
+    // Nothing moves for who asked for less.
+    server
+        .post(&mut robin, "/account/look", "look=less_motion")
+        .await;
+    let still = server.get(&mut robin, "/account").await;
+    assert!(!still.body.contains("arrive.js"), "{}", still.body);
+}
+
 // ----- personal switches on the account page (task 10) ----------------------
 
 #[tokio::test]

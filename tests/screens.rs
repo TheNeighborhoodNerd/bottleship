@@ -615,12 +615,14 @@ fn screens_contain_no_words_typed_straight_in() {
     );
 }
 
-/// Bottleship's own script tag (`static/shell.js`, which only makes the top
-/// bar's buttons instant). It is the one script a page may carry, so tests
-/// that look for scripts written by a visitor take exactly this out first.
-/// Any other `<script` still fails them.
+/// Bottleship's own script tags: `static/shell.js`, which only makes the top
+/// bar's buttons instant, and `static/arrive.js`, which passes a press on
+/// while a page comes in. They are the only scripts a page may carry, so tests
+/// that look for scripts written by a visitor take exactly these out first,
+/// once each. Any other `<script` still fails them.
 fn without_shell_script(html: &str) -> String {
-    html.replacen("<script src=\"/static/shell.js\" defer></script>", "", 1)
+    html.replacen("<script src=\"/static/arrive.js\"></script>", "", 1)
+        .replacen("<script src=\"/static/shell.js\" defer></script>", "", 1)
 }
 
 #[test]
