@@ -5,6 +5,7 @@
 - **A number an app leaves out is missing, not 0 (fix).** A dashboard graph (Pi-hole, qBittorrent) fell to 0 when the app answered without the number; now nothing is kept for that moment, and a longer stretch shows as a gap. The same goes for the totals on app tiles, their history and alerts: a tile whose main total is missing now says the app can't be read, where it showed 0. Zeros already saved stay as they are.
 - **The bell says which app or host an alert is about, and opens it.** Several under one title are
   all named, each a link, and deleting them together asks first. Today's alerts show only the time.
+- **Dark logos on dashboards show properly in light mode (fix).** A mostly black logo could look washed out or disappear.
 
 ## 0.0.6 (2026-12-25)
 

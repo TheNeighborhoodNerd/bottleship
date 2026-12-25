@@ -556,7 +556,8 @@ html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.st
 :root .site-header .search-open > svg.icon { color: var(--own); }
 /* --- App pictures exactly as their designers made them: no outline, no shadow, no tint. The
        tile's light is at its lower edge, so it never sits on top of the picture. --- */
-:root :is(.tile, .home-tile) :is(.item-icon, .tile-icon, img) { filter: none; opacity: 1; mix-blend-mode: normal; }
+/* Not the two copies of a dark logo: bottleship.css shows one of them by `--on-dark` (#674). */
+:root :is(.tile, .home-tile) :is(.item-icon, .tile-icon, img:not(:where(.two-tone > img))) { filter: none; opacity: 1; mix-blend-mode: normal; }
 :root :is(.tile.kind-app, .tile.kind-link, .home-tile)::before {
   background:
     radial-gradient(120% 55% at 50% 118%, color-mix(in srgb, var(--own) calc(var(--punch) * 40%), transparent), transparent),
