@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "key": "prowlarr",
+  "name": "Prowlarr",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "linuxserver/prowlarr",
+      "lscr.io/linuxserver/prowlarr",
+      "ghcr.io/linuxserver/prowlarr",
+      "ghcr.io/hotio/prowlarr"
+    ],
+    "port": 9696,
+    "key_hint": "In Prowlarr: Settings, General"
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/indexer",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "indexers"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/indexerstatus",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "failing"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "count": "{count|count|grouped}",
+    "indexers": "Indexers",
+    "failing": "Failing now"
+  },
+  "actions": [],
+  "privacy": {
+    "records": [
+      "It keeps a history of searches and downloads: what was searched for, when, and which app and address asked.",
+      "Its log has a line for each failed sign-in and each sign-out, with the IP address and the name used."
+    ],
+    "why": "So the admin can see what was searched for and who tried to get in.",
+    "how_long": "The history is kept for 30 days unless the admin changed it in the app. The oldest log lines are deleted when the log files are full.",
+    "member_accounts": false,
+    "evidence": [
+      "2026-12-app-data-sheets#prowlarr-history-fields",
+      "2026-12-app-data-sheets#prowlarr-history-days",
+      "2026-12-app-data-sheets#prowlarr-sign-in-log",
+      "2026-12-app-data-sheets#prowlarr-log-size",
+      "2026-12-app-data-sheets#prowlarr-one-account"
+    ]
+  }
+}

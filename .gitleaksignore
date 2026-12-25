@@ -1,0 +1,17 @@
+# Findings gitleaks reports that are not secrets. One line each, with why.
+# The cipher name "chacha20-poly1305" in the Beszel dissection (generic-api-key rule).
+ee3703bd52c5197b3e48752e111abace352275e0:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656
+# The same line after develop's history was rewritten (2026-11-29), under its new commit.
+0d02bbe6e4189f2624dcb3bc22d75d1225a4c004:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656
+# The same line again after the history was rewritten for publishing (2026-12-02), under its new commit.
+f04758f7949b5dab6848d88ee526f65391b12f2d:docs/plans/reference/2026-11-25-beszel-0.21.2-dissection.md:generic-api-key:656
+# Test strings in the Mastodon and mail tests (#525): a made-up header value in the tests, not a secret (2026-12-13).
+# The same words in the first version of this comment (commit e0bf1803, now reworded), which the history scan also reads.
+e0bf180373e2d5aa1b8ff4440e25dab2d401af6f:.gitleaksignore:generic-api-key:8
+e0bf180373e2d5aa1b8ff4440e25dab2d401af6f:.gitleaksignore:env-style-token:8
+ca9c99286de56a04b8ddf656644a156dade3d35f:src/mastodon/tests.rs:generic-api-key:63
+ca9c99286de56a04b8ddf656644a156dade3d35f:src/mastodon/tests.rs:env-style-token:63
+ca9c99286de56a04b8ddf656644a156dade3d35f:tests/mail.rs:env-style-token:1827
+96b2e804acdf322ef39056103f4a82b2b98765ce:ghostship/engine/src/inspect_tests.rs:env-style-token:24
+96b2e804acdf322ef39056103f4a82b2b98765ce:ghostship/engine/src/inspect_tests.rs:generic-api-key:24
+844a6a0a66edd2c4d4d48afb46e6c9ac53f06ee2:ghostship/proto/src/inspect_tests.rs:jwt:42

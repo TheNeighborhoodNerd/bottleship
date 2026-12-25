@@ -1,0 +1,850 @@
+[
+{
+"line": "{\"level\":10,\"msg\":\"trace message\"}",
+"level": "trace"
+},
+{
+"line": "{\"level\":20,\"msg\":\"debug message\"}",
+"level": "debug"
+},
+{
+"line": "{\"level\":30,\"time\":1788571152988,\"pid\":1,\"hostname\":\"example\",\"msg\":\"Service started\"}",
+"level": "info"
+},
+{
+"line": "{\"level\":40,\"msg\":\"warning message\"}",
+"level": "warn"
+},
+{
+"line": "{\"level\":50,\"msg\":\"error message\"}",
+"level": "error"
+},
+{
+"line": "{\"level\":60,\"msg\":\"fatal message\"}",
+"level": "fatal"
+},
+{
+"line": "{\"level\":30.0}",
+"level": "info"
+},
+{
+"line": "{\"level\":35}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":30.5}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":0}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":-10}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":70}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":null}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":true}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":\"30\"}",
+"level": "unknown"
+},
+{
+"line": "{\"severity\":30}",
+"level": "unknown"
+},
+{
+"line": "{\"@l\":30}",
+"level": "unknown"
+},
+{
+"line": "{\"log.level\":30}",
+"level": "unknown"
+},
+{
+"line": "{\"@l\":\"error\",\"level\":30}",
+"level": "error"
+},
+{
+"line": "{\"level\":30,\"severity\":\"error\"}",
+"level": "info"
+},
+{
+"line": "{\"level\":35,\"severity\":\"warn\"}",
+"level": "warn"
+},
+{
+"line": "{\"level\":\"panic\",\"msg\":\"zerolog panic\"}",
+"level": "fatal"
+},
+{
+"line": "{\"message\":\"Matched route\",\"level\":100,\"level_name\":\"DEBUG\",\"channel\":\"request\"}",
+"level": "debug"
+},
+{
+"line": "{\"message\":\"x\",\"level\":200,\"level_name\":\"INFO\"}",
+"level": "info"
+},
+{
+"line": "{\"message\":\"x\",\"level\":250,\"level_name\":\"NOTICE\"}",
+"level": "info"
+},
+{
+"line": "{\"message\":\"x\",\"level\":300,\"level_name\":\"WARNING\"}",
+"level": "warn"
+},
+{
+"line": "{\"message\":\"x\",\"level\":400,\"level_name\":\"ERROR\"}",
+"level": "error"
+},
+{
+"line": "{\"message\":\"x\",\"level\":500,\"level_name\":\"CRITICAL\"}",
+"level": "fatal"
+},
+{
+"line": "{\"message\":\"x\",\"level\":550,\"level_name\":\"ALERT\"}",
+"level": "fatal"
+},
+{
+"line": "{\"message\":\"x\",\"level\":600,\"level_name\":\"EMERGENCY\"}",
+"level": "fatal"
+},
+{
+"line": "{\"level\":150}",
+"level": "unknown"
+},
+{
+"line": "{\"severityText\":\"TRACE\",\"body\":\"trace message\"}",
+"level": "trace"
+},
+{
+"line": "{\"severityText\":\"DEBUG\",\"body\":\"debug message\"}",
+"level": "debug"
+},
+{
+"line": "{\"severityText\":\"INFO\",\"body\":\"info message\"}",
+"level": "info"
+},
+{
+"line": "{\"severityText\":\"WARN\",\"body\":\"warn message\"}",
+"level": "warn"
+},
+{
+"line": "{\"severityText\":\"ERROR\",\"body\":\"error message\"}",
+"level": "error"
+},
+{
+"line": "{\"severityText\":\"FATAL\",\"body\":\"fatal message\"}",
+"level": "fatal"
+},
+{
+"line": "{\"severityText\":\"information\",\"body\":\"lower case\"}",
+"level": "info"
+},
+{
+"line": "{\"severityText\":\"bogus\",\"body\":\"not a level\"}",
+"level": "unknown"
+},
+{
+"line": "{\"severityText\":\"TRACE2\"}",
+"level": "trace"
+},
+{
+"line": "{\"severityText\":\"DEBUG3\"}",
+"level": "debug"
+},
+{
+"line": "{\"severityText\":\"INFO4\"}",
+"level": "info"
+},
+{
+"line": "{\"severityText\":\"WARN2\"}",
+"level": "warn"
+},
+{
+"line": "{\"severityText\":\"ERROR3\"}",
+"level": "error"
+},
+{
+"line": "{\"severityText\":\"FATAL4\"}",
+"level": "fatal"
+},
+{
+"line": "{\"severityText\":\"INFO5\"}",
+"level": "unknown"
+},
+{
+"line": "{\"severityText\":\"WARN2\",\"severityNumber\":14}",
+"level": "warn"
+},
+{
+"line": "{\"severityText\":\"Notice\",\"severityNumber\":9}",
+"level": "info"
+},
+{
+"line": "{\"severityText\":\"\",\"severityNumber\":17}",
+"level": "error"
+},
+{
+"line": "{\"severityText\":\"bogus\",\"severityNumber\":0}",
+"level": "unknown"
+},
+{
+"line": "{\"severityText\":42,\"severityNumber\":21}",
+"level": "fatal"
+},
+{
+"line": "{\"severityNumber\":1}",
+"level": "trace"
+},
+{
+"line": "{\"severityNumber\":4}",
+"level": "trace"
+},
+{
+"line": "{\"severityNumber\":5}",
+"level": "debug"
+},
+{
+"line": "{\"severityNumber\":8}",
+"level": "debug"
+},
+{
+"line": "{\"severityNumber\":9}",
+"level": "info"
+},
+{
+"line": "{\"severityNumber\":12}",
+"level": "info"
+},
+{
+"line": "{\"severityNumber\":13}",
+"level": "warn"
+},
+{
+"line": "{\"severityNumber\":16}",
+"level": "warn"
+},
+{
+"line": "{\"severityNumber\":17}",
+"level": "error"
+},
+{
+"line": "{\"severityNumber\":20}",
+"level": "error"
+},
+{
+"line": "{\"severityNumber\":21}",
+"level": "fatal"
+},
+{
+"line": "{\"severityNumber\":24}",
+"level": "fatal"
+},
+{
+"line": "{\"severityNumber\":0}",
+"level": "unknown"
+},
+{
+"line": "{\"severityNumber\":25}",
+"level": "unknown"
+},
+{
+"line": "{\"severityNumber\":-5}",
+"level": "unknown"
+},
+{
+"line": "{\"severityNumber\":9.5}",
+"level": "unknown"
+},
+{
+"line": "{\"severityNumber\":\"17\"}",
+"level": "error"
+},
+{
+"line": "{\"severityNumber\":\"nope\"}",
+"level": "unknown"
+},
+{
+"line": "{\"severityNumber\":true}",
+"level": "unknown"
+},
+{
+"line": "{\"level\":30,\"severityText\":\"ERROR\"}",
+"level": "info"
+},
+{
+"line": "{\"level\":50,\"severityNumber\":9}",
+"level": "error"
+},
+{
+"line": "{\"severity\":\"warn\",\"severityText\":\"ERROR\"}",
+"level": "warn"
+},
+{
+"line": "2024/12/30 12:21AM INF this is a test",
+"level": "info"
+},
+{
+"line": "2025-01-07 22:00:08,059: DEBUG/MainProcess TaskPool: ",
+"level": "debug"
+},
+{
+"line": "Some test with error-test",
+"level": "error"
+},
+{
+"line": "2024-12-30T17:43:16Z DBG loggging debug from here",
+"level": "debug"
+},
+{
+"line": "2025-01-07 15:40:15,784 LL=\"ERROR\" some message",
+"level": "error"
+},
+{
+"line": "2025-01-07 15:40:15,784 LL=\"WARN\" some message",
+"level": "warn"
+},
+{
+"line": "2025-01-07 15:40:15,784 LL=\"INFO\" some message",
+"level": "info"
+},
+{
+"line": "2025-01-07 15:40:15,784 LL=\"DEBUG\" some message",
+"level": "debug"
+},
+{
+"line": "ERROR: Something went wrong",
+"level": "error"
+},
+{
+"line": "WARN: Something might be wrong",
+"level": "warn"
+},
+{
+"line": "INFO: Something happened",
+"level": "info"
+},
+{
+"line": "debug: Something happened",
+"level": "debug"
+},
+{
+"line": "debug Something happened",
+"level": "debug"
+},
+{
+"line": "TRACE: Something happened",
+"level": "trace"
+},
+{
+"line": "FATAL: Something happened",
+"level": "fatal"
+},
+{
+"line": "fail: Microsoft.AspNetCore.Server.Kestrel[13]",
+"level": "error"
+},
+{
+"line": "crit: Microsoft.Hosting.Lifetime[0]",
+"level": "fatal"
+},
+{
+"line": "dbug: Microsoft.AspNetCore.Routing[1]",
+"level": "debug"
+},
+{
+"line": "trce: Microsoft.AspNetCore.Hosting[2]",
+"level": "trace"
+},
+{
+"line": "2025-01-07 12:00:00 [FAIL] check",
+"level": "error"
+},
+{
+"line": "Connection failed: timeout",
+"level": "unknown"
+},
+{
+"line": "INFO: entering fail-safe mode",
+"level": "info"
+},
+{
+"line": "[ERROR] Something went wrong",
+"level": "error"
+},
+{
+"line": "[error] Something went wrong",
+"level": "error"
+},
+{
+"line": "[ ERROR ] Something went wrong",
+"level": "error"
+},
+{
+"line": "[error] Something went wrong",
+"level": "error"
+},
+{
+"line": "[test] [error] Something went wrong",
+"level": "error"
+},
+{
+"line": "[foo] [ ERROR] Something went wrong",
+"level": "error"
+},
+{
+"line": "123 ERROR Something went wrong",
+"level": "error"
+},
+{
+"line": "123 Something went wrong",
+"level": "unknown"
+},
+{
+"line": "DBG Something went wrong",
+"level": "debug"
+},
+{
+"line": "DBG with more error=msg",
+"level": "debug"
+},
+{
+"line": "inf Something went wrong",
+"level": "info"
+},
+{
+"line": "crit: Something went wrong",
+"level": "fatal"
+},
+{
+"line": "[21:01:45] [WRN] this is a test",
+"level": "warn"
+},
+{
+"line": "[2026-09-28 09:58:00.046 ERR] [MalwareBlocker] [Radarr] Error creating download service for qBittorrent",
+"level": "error"
+},
+{
+"line": "[09:58:00 INF] Starting up",
+"level": "info"
+},
+{
+"line": "[09:58:00 WRN] Retrying",
+"level": "warn"
+},
+{
+"line": "[2026-09-28 09:58:00.046 +00:00 DBG] handler started",
+"level": "debug"
+},
+{
+"line": "[Connection error] retrying",
+"level": "unknown"
+},
+{
+"line": "[2026-10-25 06:44:27] ERROR[1]: res_config_ldap.c:1769 load_module: Cannot load LDAP RealTime driver.",
+"level": "error"
+},
+{
+"line": "[2026-10-25 06:44:27] WARNING[1]: res_odbc.c:577 load_odbc_config: Unable to load config file res_odbc.conf",
+"level": "warn"
+},
+{
+"line": "[2026-10-25 06:44:27] NOTICE[1]: res_statsd.c:399 load_module: Could not load statsd config; using defaults",
+"level": "info"
+},
+{
+"line": "[2026-10-25 06:44:27] DEBUG[871]: res_pjsip_session.c:4027 new_invite: Call is being authenticated",
+"level": "debug"
+},
+{
+"line": "[2026-10-25 07:12:03] WARNING[2271][C-0000000a]: chan_pjsip.c:2567 request: Failed to authenticate, error 401",
+"level": "warn"
+},
+{
+"line": "[Oct 25 06:44:27] ERROR[1]: config_options.c:710 aco_process_config: Unable to load config file 'statsd.conf'",
+"level": "error"
+},
+{
+"line": "[2026-10-25 06:44:28]     -- Reloading module 'extconfig' (Configuration)",
+"level": "unknown"
+},
+{
+"line": "E0806 14:55:55.980915       1 fsHandler.go:121] failed to collect filesystem stats",
+"level": "error"
+},
+{
+"line": "W0806 14:54:52.068675       1 info.go:52] Couldn't collect info from any of the files",
+"level": "warn"
+},
+{
+"line": "I0808 13:37:10.853121       1 cadvisor.go:182] Starting cAdvisor version: v0.60.5",
+"level": "info"
+},
+{
+"line": "F0806 14:55:55.980915       1 main.go:10] exiting",
+"level": "fatal"
+},
+{
+"line": "E0806 is not a klog line",
+"level": "unknown"
+},
+{
+"line": "Warning0806 14:55:55.980915 not klog either",
+"level": "warn"
+},
+{
+"line": "2026-01-05 12:13:24,566 - retry.api                        (7fd8ad34eb30) :  WARNING (api:40) - HTTPSConnectionPool(host='podnapisi.net', port=443): Max retries exceeded",
+"level": "warn"
+},
+{
+"line": "2026-01-05 08:21:16,511 - root                             (7fd8bf822b30) :  INFO (get_providers:408) - Throttling podnapisi for 10 minutes",
+"level": "info"
+},
+{
+"line": "[2025-12-22 12:00:00] info: \tz2m: started",
+"level": "info"
+},
+{
+"line": "[2025-12-22 12:00:00] warn: \tz2m: queue full",
+"level": "warn"
+},
+{
+"line": "[2025-12-22 12:00:00] error: \tz2m: connection failed",
+"level": "error"
+},
+{
+"line": "[2025-12-22 12:00:00] debug: \tz2m: handling message",
+"level": "debug"
+},
+{
+"line": "Zigbee2MQTT:info  2025-12-22 12:00:00: started",
+"level": "info"
+},
+{
+"line": "Zigbee2MQTT:warn  2025-12-22 12:00:00: queue full",
+"level": "warn"
+},
+{
+"line": "Zigbee2MQTT:error  2025-12-22 12:00:00: failure",
+"level": "error"
+},
+{
+"line": "2026-08-22 21:29:25,119::INFO::[newswrapper:229] Connecting 1@news.newshosting.com finished",
+"level": "info"
+},
+{
+"line": "2026-08-22 21:29:25,119::ERROR::[newswrapper:229] Connecting 1@news.newshosting.com failed",
+"level": "error"
+},
+{
+"line": "2026-08-22 21:29:25,119::WARNING::[newswrapper:229] Connecting slowly",
+"level": "warn"
+},
+{
+"line": "2026-08-22 21:29:25,119::DEBUG::[newswrapper:229] Connecting",
+"level": "debug"
+},
+{
+"line": "[8/21/2026] [9:58:28 PM] [SSL      ] › ℹ  info      Renewing SSL certs expiring within 30 days ...",
+"level": "info"
+},
+{
+"line": "[8/22/2026] [12:58:28 AM] [Nginx    ] › ⚠  warning   Reloading Nginx",
+"level": "warn"
+},
+{
+"line": "[8/22/2026] [12:58:28 AM] [SSL      ] › ✖  error     Renew failed",
+"level": "error"
+},
+{
+"line": "[8/22/2026] [12:58:28 AM] [SSL      ] › ℹ  info      Fetch failed with error: timeout",
+"level": "info"
+},
+{
+"line": "2024-01-01 12:00:00 | ERROR | something went wrong",
+"level": "error"
+},
+{
+"line": "2024-01-01 12:00:00 | INFO | starting up",
+"level": "info"
+},
+{
+"line": "app INFO| starting up",
+"level": "info"
+},
+{
+"line": "[I] starting up",
+"level": "info"
+},
+{
+"line": "[E] something went wrong",
+"level": "error"
+},
+{
+"line": "[W] something might be wrong",
+"level": "warn"
+},
+{
+"line": "[D] debugging info",
+"level": "debug"
+},
+{
+"line": "[F] fatal error",
+"level": "fatal"
+},
+{
+"line": "[T] trace message",
+"level": "trace"
+},
+{
+"line": "[V] verbose message",
+"level": "trace"
+},
+{
+"line": "12:00:00 [I] starting up",
+"level": "info"
+},
+{
+"line": "   at NzbDrone.Common.Http.HttpClient.GetAsync[T](HttpRequest request) in ./HttpClient.cs:line 333",
+"level": "unknown"
+},
+{
+"line": "value = items[I] + 1",
+"level": "unknown"
+},
+{
+"line": "INFO: connection established, retrying after error: timeout",
+"level": "info"
+},
+{
+"line": "INFO handling request failed with error: bad gateway",
+"level": "info"
+},
+{
+"line": "2024-12-30T17:43:16Z INF some message about an error: foo",
+"level": "info"
+},
+{
+"line": "INFO request completed but contained ERROR token",
+"level": "info"
+},
+{
+"line": "WARN: connection error: retrying",
+"level": "warn"
+},
+{
+"line": "ERROR: handler failed, info: will retry",
+"level": "error"
+},
+{
+"line": "Information: service started",
+"level": "info"
+},
+{
+"line": "[Information] service started",
+"level": "info"
+},
+{
+"line": "2024-12-30T17:43:16Z Information starting up",
+"level": "info"
+},
+{
+"line": "saw info: here and error: there",
+"level": "unknown"
+},
+{
+"line": "[INFO] [DEBUG] both bracketed",
+"level": "unknown"
+},
+{
+"line": "2026-10-04 08:30:00,124 fail2ban.server         [1]: INFO    Starting Fail2ban v1.1.0",
+"level": "info"
+},
+{
+"line": "2026-10-04 08:31:02,111 fail2ban.filters        [1]: NOTICE  [sshd] Ready to monitor log file /var/log/auth.log",
+"level": "info"
+},
+{
+"line": "2026-10-04 08:32:15,004 fail2ban.filter         [1]: DEBUG   [sshd] Processing line: Oct  4 08:32:14 server sshd[1234]: Failed password for invalid user admin from 192.168.1.150 port 54321 ssh2",
+"level": "debug"
+},
+{
+"line": "2026-10-04 08:32:15,005 fail2ban.filter         [1]: TRACEDEBUG [sshd] Regex match found for <HOST> (192.168.1.150)",
+"level": "trace"
+},
+{
+"line": "2026-10-04 08:32:15,006 fail2ban.filter         [1]: HEAVYDEBUG [sshd] Current failures for 192.168.1.150: 1",
+"level": "trace"
+},
+{
+"line": "2026-10-04 08:35:40,299 fail2ban.filter         [1]: WARNING [sshd] 'ignoreregex' not defined in 'Definition'. Using default one: ''",
+"level": "warn"
+},
+{
+"line": "2026-10-04 08:40:12,842 fail2ban.filter         [1]: INFO    [sshd] Found 192.168.1.150 - 2026-10-04 08:40:12",
+"level": "info"
+},
+{
+"line": "2026-10-04 08:40:14,210 fail2ban.actions        [1]: NOTICE  [sshd] Ban 192.168.1.150",
+"level": "info"
+},
+{
+"line": "2026-10-04 08:40:14,350 fail2ban.action         [1]: ERROR   [sshd] Failed to execute ban action 'iptables-multiport' for 192.168.1.150: command returned 1",
+"level": "error"
+},
+{
+"line": "2026-10-04 08:45:00,001 fail2ban.database       [1]: CRITICAL Database connection lost unexpectedly. Attempting emergency SQLite recovery.",
+"level": "fatal"
+},
+{
+"line": "2026-10-04 08:30:00,124 fail2ban.server         [1]: INFO    retrying after error: timeout",
+"level": "info"
+},
+{
+"line": "fail2ban.server         [1]: INFO    Starting Fail2ban v1.1.0",
+"level": "info"
+},
+{
+"line": "fail2ban                [1]: INFO    Using socket file /var/run/fail2ban/fail2ban.sock",
+"level": "info"
+},
+{
+"line": "fail2ban.actions        [1]: NOTICE  Ban 192.168.1.150",
+"level": "info"
+},
+{
+"line": "[Nest] 7  - 10/12/2026, 10:00:00 AM     LOG [Api:EventRepository] Websocket Connect: abc",
+"level": "info"
+},
+{
+"line": "[Nest] 7  - 10/12/2026, 10:00:00 AM    WARN [Microservices:StorageService] Error: EROFS: read-only file system, unlink '/x'",
+"level": "warn"
+},
+{
+"line": "[Nest] 25  - 10/11/2026, 10:30:32 PM   DEBUG [Api:Bootstrap] Socket error: read ECONNRESET",
+"level": "debug"
+},
+{
+"line": "[Nest] 7  - 10/12/2026, 10:00:00 AM   ERROR [Microservices:JobService] Unable to run job handler",
+"level": "error"
+},
+{
+"line": "[Nest] 7  - 10/12/2026, 10:00:00 AM VERBOSE [Api:LoggingInterceptor] GET /api/server/ping 200",
+"level": "trace"
+},
+{
+"line": "[Nest] 7  - 10/12/2026, 10:00:00 AM     LOG [Microservices:MetadataService] Error reading exif, falling back",
+"level": "info"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] LOG:  database system is ready to accept connections",
+"level": "info"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] LOG:  could not receive data from client: Connection reset by peer",
+"level": "info"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] WARNING:  there is no transaction in progress",
+"level": "warn"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] ERROR:  relation \"x\" does not exist",
+"level": "error"
+},
+{
+"line": "2026-10-05 01:35:24.746 EDT [148304] FATAL:  connection to client lost",
+"level": "fatal"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] PANIC:  could not write to file \"pg_wal/xlogtemp.1\": No space left on device",
+"level": "fatal"
+},
+{
+"line": "2026-10-08 19:37:00.681 +03 [61] LOG:  checkpoint starting: time",
+"level": "info"
+},
+{
+"line": "2026-10-08 19:37:00.681 UTC [61] STATEMENT:  select * from users",
+"level": "unknown"
+},
+{
+"line": "LOG:  database system is ready to accept connections",
+"level": "info"
+},
+{
+"line": "PANIC:  could not locate a valid checkpoint record",
+"level": "fatal"
+},
+{
+"line": "Login failed for user",
+"level": "unknown"
+},
+{
+"line": "[api] info: upstream returned ERROR 502",
+"level": "info"
+},
+{
+"line": "[worker] warn: retrying, FAIL count=2",
+"level": "warn"
+},
+{
+"line": "panic: runtime error: index out of range [3] with length 3",
+"level": "error"
+},
+{
+"line": "http: recovered from panic: runtime error: invalid memory address",
+"level": "error"
+},
+{
+"line": "2026-10-12 10:00:00 0 [Note] mariadbd: ready for connections.",
+"level": "info"
+},
+{
+"line": "ordinary prose containing notice",
+"level": "unknown"
+},
+{
+"line": "ordinary prose containing critical",
+"level": "unknown"
+},
+{
+"line": "ordinary prose containing note",
+"level": "unknown"
+},
+{
+"line": "ordinary prose containing panic",
+"level": "unknown"
+},
+{
+"line": "failed to write log: disk full",
+"level": "unknown"
+},
+{
+"line": "ordinary prose containing fail",
+"level": "unknown"
+},
+{
+"line": "msg: error handling enabled",
+"level": "unknown"
+},
+{
+"line": "config loaded: critical=false",
+"level": "unknown"
+},
+{
+"line": "user: info requested",
+"level": "unknown"
+}
+]

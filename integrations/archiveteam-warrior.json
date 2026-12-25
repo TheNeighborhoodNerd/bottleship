@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "key": "archiveteam-warrior",
+  "name": "Archive Team Warrior",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "none"
+  },
+  "every": 30,
+  "find": {
+    "images": [
+      "atdr.meo.ws/archiveteam/warrior-dockerfile",
+      "archiveteam/warrior-dockerfile"
+    ],
+    "port": 8001
+  },
+  "reads": [
+    {
+      "path": "/",
+      "reader": "warrior",
+      "lines": [
+        {
+          "main": [
+            "status"
+          ],
+          "detail": [
+            "status_label"
+          ],
+          "needed": true
+        },
+        {
+          "require": [
+            "{project|present}"
+          ],
+          "main": [
+            "project"
+          ],
+          "detail": [
+            "project_label"
+          ]
+        },
+        {
+          "main": [
+            "working"
+          ],
+          "detail": [
+            "working_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{completed|not:0}"
+          ],
+          "main": [
+            "done"
+          ],
+          "detail": [
+            "done_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{failed|not:0}"
+          ],
+          "main": [
+            "lost"
+          ],
+          "detail": [
+            "lost_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{receiving|present}"
+          ],
+          "main": [
+            "down"
+          ],
+          "detail": [
+            "down_label"
+          ]
+        },
+        {
+          "require": [
+            "{broadcast|present}"
+          ],
+          "main": [
+            "broadcast"
+          ],
+          "detail": [
+            "broadcast_label"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "status": "{status}",
+    "status_label": "Warrior",
+    "project": "{project}",
+    "project_label": "Project",
+    "working": "{running|count}",
+    "working_label": "Items in progress",
+    "done": "{completed|count}",
+    "done_label": "Items finished",
+    "lost": "{failed|count}",
+    "lost_label": "Items that failed",
+    "down": "{receiving|speed}",
+    "down_label": "Downloading",
+    "broadcast": "{broadcast}",
+    "broadcast_label": "Message"
+  },
+  "actions": []
+}

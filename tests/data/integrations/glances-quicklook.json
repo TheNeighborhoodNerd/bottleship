@@ -1,0 +1,13 @@
+{
+ "cpu_name": "Test CPU",
+ "cpu_hz_current": 2395498000.0,
+ "cpu_hz": null,
+ "cpu": 9.4,
+ "mem": 35.5,
+ "swap": 43.8,
+ "cpu_log_core": 16,
+ "cpu_phys_core": 16,
+ "load": 16.3,
+ "gpu_mem": 0,
+ "gpu_proc": 0
+}

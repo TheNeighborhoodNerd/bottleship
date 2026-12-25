@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "key": "jellyfin",
+  "name": "Jellyfin",
+  "description": "Media server for your films, shows and music.",
+  "category": "media",
+  "integration": "jellyfin",
+  "note": "Open the port once to finish Jellyfin's own setup and make its first account.",
+  "fields": [
+    {
+      "key": "media",
+      "label": "Media folder",
+      "kind": "folder",
+      "default": "/srv/media/library",
+      "required": true,
+      "help": "Jellyfin reads it, never changes it."
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "8096",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    }
+  ],
+  "quadlet": {
+    "jellyfin.container": "[Unit]\nDescription=Jellyfin\n\n[Container]\nImage=docker.io/jellyfin/jellyfin:latest\nContainerName={{stack}}\nPublishPort={{port}}:8096\nVolume=jellyfin-config.volume:/config\nVolume=jellyfin-cache.volume:/cache\nVolume={{media}}:/media{{ro_shared}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "jellyfin-config.volume": "[Volume]\n",
+    "jellyfin-cache.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  jellyfin:\n    image: docker.io/jellyfin/jellyfin:latest\n    restart: unless-stopped\n    ports:\n      - target: 8096\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\n      - type: volume\n        source: cache\n        target: /cache\n      - type: bind\n        source: {{media}}\n        target: /media\n        read_only: true\nvolumes:\n  config: {}\n  cache: {}\n"
+}

@@ -1,0 +1,19 @@
+{
+ "photos": 2,
+ "videos": 0,
+ "usage": 138,
+ "usagePhotos": 138,
+ "usageVideos": 0,
+ "usageByUser": [
+  {
+   "userId": "00000000-0000-0000-0000-000000000001",
+   "userName": "Person One",
+   "photos": 2,
+   "videos": 0,
+   "usage": 138,
+   "usagePhotos": 138,
+   "usageVideos": 0,
+   "quotaSizeInBytes": null
+  }
+ ]
+}

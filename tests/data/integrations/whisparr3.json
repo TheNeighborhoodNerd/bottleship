@@ -1,0 +1,24 @@
+[
+ {
+  "title": "Feature one",
+  "sizeOnDisk": 0,
+  "status": "released",
+  "releaseDate": "2026-11-20T00:00:00Z",
+  "year": 2002,
+  "studioTitle": "Studio B",
+  "qualityProfileId": 1,
+  "hasFile": false,
+  "movieFileId": 0,
+  "monitored": true,
+  "isAvailable": true,
+  "runtime": 79,
+  "added": "2026-11-20T09:07:59Z",
+  "searchCredits": [],
+  "performerNames": [
+   "Person One",
+   "Person Two"
+  ],
+  "itemType": "movie",
+  "id": 1
+ }
+]

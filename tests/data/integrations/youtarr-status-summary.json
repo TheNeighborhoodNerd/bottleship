@@ -1,0 +1,51 @@
+{
+  "version": "1.97.2",
+  "ytDlp": {
+    "version": "2026.11.23"
+  },
+  "library": {
+    "channels": 3,
+    "videos": 4,
+    "storageBytes": 4274834636
+  },
+  "downloads": {
+    "paused": true,
+    "activeJob": null,
+    "queuedJobs": 0,
+    "videosDownloading": 0,
+    "videosQueued": 0
+  },
+  "lastRun": {
+    "status": "success",
+    "finishedAt": null,
+    "lastCheckedAt": null,
+    "downloaded": 3,
+    "failed": 1
+  },
+  "recentDownloads": [
+    {
+      "youtubeId": "cccccccccc1",
+      "title": "Fifth test video",
+      "channel": "Test channel three",
+      "downloadedAt": "2026-12-21T07:45:00.000Z"
+    },
+    {
+      "youtubeId": "bbbbbbbbbb1",
+      "title": "Third test video",
+      "channel": "Test channel two",
+      "downloadedAt": "2026-12-21T06:10:00.000Z"
+    },
+    {
+      "youtubeId": "aaaaaaaaaa2",
+      "title": "Second test video",
+      "channel": "Test channel one",
+      "downloadedAt": "2026-12-20T19:30:00.000Z"
+    },
+    {
+      "youtubeId": "aaaaaaaaaa1",
+      "title": "First test video",
+      "channel": "Test channel one",
+      "downloadedAt": "2026-12-20T18:00:00.000Z"
+    }
+  ]
+}

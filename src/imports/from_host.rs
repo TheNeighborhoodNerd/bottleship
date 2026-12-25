@@ -1,0 +1,342 @@
+//! An app's own file, brought from the host it runs on by that host's
+//! Ghostship (2026-12-17), so nobody has to find it and carry it to
+//! their own computer first. See [`ghostship_proto::app_files`].
+//!
+//! The copy is kept in a folder of its own in Bottleship's data folder,
+//! which goes when [`Copied`] is dropped, and the host drops its own copy as
+//! soon as it has been read.
+//!
+//! A database is copied while its app runs. SQLite then keeps the newest
+//! changes in a log beside it, and now and then writes them into the
+//! database. So the log is copied before and after: if both are of the same
+//! round (the same salts, bytes 16 to 24 of its header), every page the
+//! database may have been missing or halfway through is in the second log
+//! too, and SQLite puts the two together. Otherwise it is copied again.
+
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use ghostship_proto::app_files::{App, MAX_BYTES, Part};
+use ghostship_proto::images::PAGE_BYTES;
+
+use super::tar::first_file;
+use crate::machines::{Answer, Hub};
+
+/// How often a database that changed under the copy is tried.
+const TRIES: usize = 3;
+/// Pages asked for at once.
+const AT_ONCE: usize = 4;
+/// What a copy's folder is called, for [`clear_old`].
+const FOLDER: &str = "import-";
+/// A tar file around it.
+const AROUND: u64 = 64 * 1024;
+
+/// A copy, deleted with this.
+pub struct Copied {
+    folder: tempfile::TempDir,
+}
+
+impl Copied {
+    pub fn path(&self) -> PathBuf {
+        self.folder.path().join("file")
+    }
+    /// The archive as it came: for Portainer, a folder of files.
+    pub fn archive(&self) -> PathBuf {
+        self.folder.path().join("file.tar")
+    }
+}
+
+#[derive(Debug)]
+pub enum Problem {
+    /// What the host, or the way to it, said.
+    Host(Answer),
+    /// The app has no such file there.
+    Missing,
+    /// It kept changing while it was copied.
+    Busy,
+    /// Not a file that can be read.
+    Odd,
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Problem {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<Answer> for Problem {
+    fn from(answer: Answer) -> Self {
+        Self::Host(answer)
+    }
+}
+
+/// Copies an app's file here.
+pub async fn fetch(
+    hub: &Hub,
+    data_dir: &Path,
+    machine: &str,
+    container: &str,
+    app: App,
+) -> Result<Copied, Problem> {
+    clear_old(data_dir);
+    // Only this account can open it: it can hold the app's passwords.
+    let folder = tempfile::Builder::new()
+        .prefix(FOLDER)
+        .tempdir_in(data_dir)?;
+    let copied = Copied { folder };
+    let from = Source {
+        hub,
+        machine,
+        container,
+        app,
+        into: copied.folder.path(),
+    };
+    if !app.is_database() {
+        if !from.part(Part::File, "file", false).await? {
+            return Err(Problem::Missing);
+        }
+        if app != App::Portainer {
+            unpack(copied.folder.path().to_path_buf(), "file").await?;
+        }
+        return Ok(copied);
+    }
+    for _ in 0..TRIES {
+        let before = from.log_start("before").await?;
+        if !from.part(Part::File, "file", false).await? {
+            return Err(Problem::Missing);
+        }
+        let after = from.log("file-wal").await?;
+        if !same_round(before.as_deref(), after.as_deref()) {
+            continue;
+        }
+        let into = copied.folder.path().to_path_buf();
+        unpack(into.clone(), "file").await?;
+        let whole = tokio::task::spawn_blocking(move || put_together(&into.join("file")))
+            .await
+            .map_err(|_| Problem::Odd)?;
+        if whole {
+            return Ok(copied);
+        }
+    }
+    Err(Problem::Busy)
+}
+
+struct Source<'a> {
+    hub: &'a Hub,
+    machine: &'a str,
+    container: &'a str,
+    app: App,
+    into: &'a Path,
+}
+
+impl Source<'_> {
+    /// Copies one part to `name.tar`; whether the container has it.
+    async fn part(&self, part: Part, name: &str, start_only: bool) -> Result<bool, Problem> {
+        let copy = crate::auth::random_bytes::<16>()
+            .map(|bytes| crate::auth::hex(&bytes))
+            .map_err(|_| Problem::Odd)?;
+        let started = self
+            .hub
+            .app_file_start(self.machine, self.container, self.app, part, &copy)
+            .await?;
+        let Some(size) = started else {
+            return Ok(false);
+        };
+        // Only the first page: enough for how a log begins.
+        let size = if start_only {
+            size.min(PAGE_BYTES as u64)
+        } else {
+            size
+        };
+        let read = self.pages(&copy, size, name).await;
+        self.hub.app_file_end(self.machine, &copy).await;
+        read.map(|()| true)
+    }
+
+    /// A few pages are asked for at once: a long status history comes in
+    /// thousands of them.
+    async fn pages(&self, copy: &str, size: u64, name: &str) -> Result<(), Problem> {
+        use tokio::io::AsyncWriteExt;
+        if size > MAX_BYTES + AROUND {
+            return Err(Problem::Odd);
+        }
+        let path = self.into.join([name, ".tar"].concat());
+        let mut file = tokio::fs::File::create(path).await?;
+        let whole = PAGE_BYTES as u64;
+        let mut pages = futures_util::stream::iter(0..size.div_ceil(whole))
+            .map(|number| self.page(copy, number * whole, size))
+            .buffered(AT_ONCE);
+        while let Some(page) = pages.next().await {
+            file.write_all(&page?).await?;
+        }
+        file.flush().await?;
+        Ok(())
+    }
+
+    /// The page at `offset`, as long as it should be.
+    async fn page(&self, copy: &str, offset: u64, size: u64) -> Result<Vec<u8>, Problem> {
+        let (page, _) = self.hub.app_file_page(self.machine, copy, offset).await?;
+        let expected = (size - offset).min(PAGE_BYTES as u64);
+        if page.len() as u64 == expected {
+            Ok(page)
+        } else {
+            Err(Problem::Odd)
+        }
+    }
+
+    /// The start of a database's log, or `None` when there is none.
+    async fn log_start(&self, name: &str) -> Result<Option<Vec<u8>>, Problem> {
+        if !self.part(Part::Log, name, true).await? {
+            return Ok(None);
+        }
+        let path = self.into.join([name, ".tar"].concat());
+        let page = tokio::fs::read(&path).await?;
+        tokio::fs::remove_file(path).await?;
+        // As much of the file as the page has; none if SQLite emptied it.
+        let mut start = Vec::new();
+        first_file(page.as_slice(), &mut start)?;
+        Ok(start.get(..32).map(<[u8]>::to_vec))
+    }
+
+    /// Copies a database's log and unpacks it; the start of it, or `None`
+    /// when there is none.
+    async fn log(&self, name: &str) -> Result<Option<Vec<u8>>, Problem> {
+        let path = self.into.join(name);
+        let _ = tokio::fs::remove_file(&path).await;
+        if !self.part(Part::Log, name, false).await? {
+            return Ok(None);
+        }
+        unpack(self.into.to_path_buf(), name).await?;
+        let start = tokio::task::spawn_blocking(move || {
+            let mut start = Vec::new();
+            std::fs::File::open(path)?
+                .take(32)
+                .read_to_end(&mut start)?;
+            Ok::<_, std::io::Error>(start)
+        })
+        .await
+        .map_err(|_| Problem::Odd)??;
+        // SQLite empties it when it is done with it.
+        Ok((start.len() == 32).then_some(start))
+    }
+}
+
+/// Unpacks `name.tar`'s one file to `name`, and deletes the archive.
+async fn unpack(folder: PathBuf, name: &str) -> Result<(), Problem> {
+    let name = name.to_string();
+    tokio::task::spawn_blocking(move || {
+        let from = folder.join([&name, ".tar"].concat());
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(folder.join(&name))?;
+        let found = first_file(
+            std::io::BufReader::new(std::fs::File::open(&from)?),
+            &mut out,
+        )?;
+        out.flush()?;
+        std::fs::remove_file(from)?;
+        found.map(|_| ()).ok_or(Problem::Odd)
+    })
+    .await
+    .map_err(|_| Problem::Odd)?
+}
+
+/// Whether the database copied between these two logs goes with the second.
+fn same_round(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
+    match (before, after) {
+        // Nothing waiting, or the first changes of a new round: the
+        // database was still.
+        (None, _) => true,
+        // Written into the database in between.
+        (Some(_), None) => false,
+        (Some(before), Some(after)) => before.get(16..24) == after.get(16..24),
+    }
+}
+
+/// Has SQLite put a database and its log together; whether the result is
+/// whole. The file is somebody else's: the same care as an uploaded one.
+fn put_together(path: &Path) -> bool {
+    crate::upload_db::put_log_in(path, Duration::from_secs(120)).unwrap_or(false)
+}
+
+/// Folders a stop in the middle of an import left behind.
+fn clear_old(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_string_lossy().starts_with(FOLDER);
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(60 * 60));
+        if ours && old && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_database_goes_only_with_a_log_of_the_same_round() {
+        let log = |salt: u8| {
+            let mut log = vec![0u8; 32];
+            log[16..24].fill(salt);
+            log
+        };
+        assert!(same_round(None, None));
+        assert!(same_round(None, Some(&log(1))));
+        assert!(same_round(Some(&log(1)), Some(&log(1))));
+        assert!(!same_round(Some(&log(1)), Some(&log(2))));
+        assert!(!same_round(Some(&log(1)), None));
+    }
+
+    #[test]
+    fn changes_still_in_the_log_come_along() {
+        let folder = tempfile::tempdir().unwrap();
+        let (live, copy) = (folder.path().join("live"), folder.path().join("file"));
+        let db = rusqlite::Connection::open(&live).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+             CREATE TABLE monitor (name TEXT); INSERT INTO monitor VALUES ('new')",
+        )
+        .unwrap();
+        // As copied while the app has it open.
+        std::fs::copy(&live, &copy).unwrap();
+        std::fs::copy(
+            folder.path().join("live-wal"),
+            folder.path().join("file-wal"),
+        )
+        .unwrap();
+        assert!(put_together(&copy));
+        let there: String = crate::upload_db::open_upload(&copy, 1_000_000, Duration::from_secs(5))
+            .unwrap()
+            .query_row("SELECT name FROM monitor", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(there, "new");
+        // Not a database at all.
+        std::fs::write(&copy, "hello").unwrap();
+        assert!(!put_together(&copy));
+    }
+
+    #[test]
+    fn only_old_leftovers_are_cleared() {
+        let folder = tempfile::tempdir().unwrap();
+        let mine = folder.path().join("import-abc");
+        std::fs::create_dir(&mine).unwrap();
+        clear_old(folder.path());
+        assert!(mine.is_dir(), "another import may be using it");
+    }
+}

@@ -1,0 +1,51 @@
+{
+ "items": [
+  {
+   "id": "s-1",
+   "username": "alice",
+   "protocol": "SSH",
+   "remote_address": "198.51.100.7:51234",
+   "started": "2026-11-20T10:00:00Z",
+   "ended": null,
+   "target_sessions": [
+    {
+     "target_id": "t-1",
+     "target": {
+      "id": "t-1",
+      "name": "nas-ssh"
+     },
+     "started": "2026-11-20T10:00:05Z"
+    }
+   ]
+  },
+  {
+   "id": "s-2",
+   "username": "bob",
+   "protocol": "HTTP",
+   "remote_address": "198.51.100.8:40000",
+   "started": "2026-11-20T10:01:00Z",
+   "ended": null,
+   "target_sessions": []
+  },
+  {
+   "id": "s-3",
+   "username": "carol",
+   "protocol": "HTTP",
+   "remote_address": "198.51.100.9:40001",
+   "started": "2026-11-20T10:02:00Z",
+   "ended": null,
+   "target_sessions": [
+    {
+     "target_id": "t-2",
+     "target": {
+      "id": "t-2",
+      "name": "wiki"
+     },
+     "started": "2026-11-20T10:02:05Z"
+    }
+   ]
+  }
+ ],
+ "offset": 0,
+ "total": 3
+}

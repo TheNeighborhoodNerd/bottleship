@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "key": "nextcloud",
+  "name": "Nextcloud",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "headers": [
+    {
+      "name": "OCS-APIRequest",
+      "value": "true"
+    }
+  ],
+  "reads": [
+    {
+      "path": "/ocs/v2.php/apps/serverinfo/api/v1/info?format=json&skipApps=true&skipUpdate=true",
+      "expect": [
+        "{ocs.meta.statuscode|is:200}"
+      ],
+      "lines": [
+        {
+          "main": [
+            "free"
+          ],
+          "detail": [
+            "free_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "active"
+          ],
+          "detail": [
+            "active_label",
+            "users"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "free": "{ocs.data.nextcloud.system.freespace|size}",
+    "free_label": "Free",
+    "active": "{ocs.data.activeUsers.last24hours|count}",
+    "active_label": "Active today",
+    "users": "Accounts: {ocs.data.nextcloud.storage.num_users|count}"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "POST",
+      "path": "/ocs/v2.php/cloud/users?format=json",
+      "body_form": {
+        "userid": "{username}",
+        "password": "{password}"
+      },
+      "id": "ocs.data.id"
+    },
+    "remove": {
+      "method": "PUT",
+      "path": "/ocs/v2.php/cloud/users/{id}/disable?format=json",
+      "style": "lock"
+    }
+  }
+}

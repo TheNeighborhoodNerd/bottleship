@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "key": "timetable",
+  "name": "Public transport timetable (search.ch)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "path"
+  },
+  "every": 60,
+  "reads": [
+    {
+      "path": "/timetable/api/stationboard.en.json?stop={key}&limit=8",
+      "rows": "connections",
+      "limit": 8,
+      "lines": [
+        {
+          "require": [
+            "{terminal.name}"
+          ],
+          "main": [
+            "to"
+          ],
+          "detail": [
+            "line_time"
+          ],
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "to": "{terminal.name}",
+    "line_time": "{line|maybe} {time}"
+  },
+  "actions": []
+}

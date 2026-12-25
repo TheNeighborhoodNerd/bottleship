@@ -1,0 +1,39 @@
+{
+ "ocs": {
+  "meta": {
+   "status": "ok",
+   "statuscode": 200,
+   "message": "OK"
+  },
+  "data": {
+   "nextcloud": {
+    "system": {
+     "version": "34.0.6.2",
+     "freespace": 44075712512
+    },
+    "storage": {
+     "num_users": 1,
+     "num_disabled_users": 0,
+     "num_files": 0,
+     "num_storages": 0,
+     "num_storages_local": 1,
+     "num_storages_home": 1,
+     "num_storages_other": 0,
+     "size_appdata_storage": 0,
+     "num_files_appdata": 0
+    }
+   },
+   "activeUsers": {
+    "last5minutes": 1,
+    "last1hour": 1,
+    "last24hours": 1,
+    "last7days": 1,
+    "last1month": 1,
+    "last3months": 1,
+    "last6months": 1,
+    "lastyear": 1,
+    "total": 1
+   }
+  }
+ }
+}

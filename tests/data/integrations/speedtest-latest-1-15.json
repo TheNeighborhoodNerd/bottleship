@@ -1,0 +1,36 @@
+{
+  "data": {
+    "id": 65,
+    "service": "ookla",
+    "ping": 11.3,
+    "download": 104500000,
+    "upload": 11880000,
+    "download_bits": 836000000,
+    "upload_bits": 95040000,
+    "download_bits_human": "836.00 Mbps",
+    "upload_bits_human": "95.04 Mbps",
+    "download_bytes": 4180000000,
+    "upload_bytes": 475200000,
+    "download_bytes_human": "4 GB",
+    "upload_bytes_human": "453 MB",
+    "benchmarks": null,
+    "healthy": true,
+    "status": "completed",
+    "scheduled": true,
+    "dispatched_by": null,
+    "comments": null,
+    "data": {
+      "type": "result",
+      "ping": {
+        "latency": 11.3
+      },
+      "server": {
+        "id": 1,
+        "name": "Test"
+      }
+    },
+    "created_at": "2026-12-21 17:04:53",
+    "updated_at": "2026-12-21 17:04:53"
+  },
+  "message": "ok"
+}

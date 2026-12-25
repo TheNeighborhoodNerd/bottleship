@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "key": "gluetun",
+  "name": "Gluetun (VPN)",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/v1/vpn/status",
+      "lines": [
+        {
+          "main": [
+            "status"
+          ],
+          "detail": [
+            "status_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/v1/publicip/ip",
+      "lines": [
+        {
+          "require": [
+            "{public_ip|string}"
+          ],
+          "main": [
+            "ip"
+          ],
+          "detail": [
+            "where"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "status": "{status|word:state}",
+    "status_label": "VPN",
+    "state_running": "Connected",
+    "state_stopped": "Off",
+    "state_starting": "Starting",
+    "state_stopping": "Stopping",
+    "state_crashed": "Crashed",
+    "ip": "{public_ip}",
+    "where": "{city}, {country}"
+  },
+  "actions": []
+}

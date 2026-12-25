@@ -1,0 +1,134 @@
+{
+  "format": 1,
+  "key": "radarr",
+  "name": "Radarr",
+  "version": "1.1.0",
+  "find": {
+    "images": [
+      "linuxserver/radarr",
+      "lscr.io/linuxserver/radarr",
+      "ghcr.io/linuxserver/radarr",
+      "ghcr.io/hotio/radarr"
+    ],
+    "port": 7878,
+    "key_hint": "In Radarr: Settings, General"
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v3/calendar?start={time:-3600}&end={time:+2678400}",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{title|string}"
+          ],
+          "main": [
+            "title"
+          ],
+          "detail": [
+            "release"
+          ],
+          "moment": {
+            "soonest": [
+              [
+                "inCinemas",
+                "in_cinemas"
+              ],
+              [
+                "digitalRelease",
+                "digital_release"
+              ],
+              [
+                "physicalRelease",
+                "on_disc"
+              ]
+            ],
+            "not_before": -3600
+          },
+          "link": "/movie/{titleSlug|encode}"
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "views": {
+    "missing": [
+      {
+        "path": "/api/v3/wanted/missing?pageSize=50&sortKey=movieMetadata.year&sortDirection=descending",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "missing_film",
+              "missing_title"
+            ],
+            "detail": [
+              "missing_status"
+            ],
+            "link": "/movie/{titleSlug|encode}"
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "queue": [
+      {
+        "path": "/api/v3/queue?pageSize=50&includeMovie=true",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "queue_film",
+              "queue_title"
+            ],
+            "detail": [
+              "queue_status",
+              "queue_left"
+            ],
+            "link": "/movie/{movie.titleSlug|encode}"
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "title": "{title|string}",
+    "release": "{@soonest}",
+    "in_cinemas": "In cinemas",
+    "digital_release": "Digital release",
+    "on_disc": "On disc",
+    "missing_film": "{title} ({year})",
+    "missing_title": "{title}",
+    "missing_status": "{status|string}",
+    "queue_film": "{movie.title}",
+    "queue_title": "{title}",
+    "queue_status": "{status}",
+    "queue_left": "{sizeleft|size} left"
+  },
+  "actions": [],
+  "privacy": {
+    "records": [
+      "Its log has a line for each failed sign-in and each sign-out, with the IP address and the name used."
+    ],
+    "why": "So the admin can see who tried to get in.",
+    "how_long": "No number of days: the oldest log lines are deleted when the log files are full.",
+    "member_accounts": false,
+    "evidence": [
+      "2026-12-app-data-sheets#radarr-sign-in-log",
+      "2026-12-app-data-sheets#radarr-log-size",
+      "2026-12-app-data-sheets#radarr-one-account"
+    ]
+  }
+}

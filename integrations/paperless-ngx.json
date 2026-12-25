@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "key": "paperless-ngx",
+  "name": "Paperless-ngx",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "header",
+    "name": "Authorization",
+    "value": "Token {key}"
+  },
+  "reads": [
+    {
+      "path": "/api/statistics/",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{documents_inbox|not:0}"
+          ],
+          "main": [
+            "inbox"
+          ],
+          "detail": [
+            "inbox_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{documents_total|count}",
+    "total_label": "Documents",
+    "inbox": "{documents_inbox|count}",
+    "inbox_label": "In the inbox"
+  },
+  "actions": []
+}

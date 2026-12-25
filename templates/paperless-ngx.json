@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "key": "paperless-ngx",
+  "name": "Paperless-ngx",
+  "description": "Scans and files your paper documents so you can search them.",
+  "category": "documents",
+  "integration": "paperless-ngx",
+  "note": "Runs as a pod: the app and Redis, its small helper, side by side. Put files in the inbox folder and Paperless-ngx takes them in.",
+  "fields": [
+    {
+      "key": "consume",
+      "label": "Inbox folder",
+      "kind": "folder",
+      "default": "/srv/paperless/consume",
+      "required": true,
+      "help": "Files put here are taken in and removed from it."
+    },
+    {
+      "key": "export",
+      "label": "Export folder",
+      "kind": "folder",
+      "default": "/srv/paperless/export",
+      "required": true
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "8000",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "admin_user",
+      "label": "Admin account name",
+      "kind": "text",
+      "default": "admin",
+      "required": true
+    },
+    {
+      "key": "admin_password",
+      "label": "Admin password",
+      "kind": "password",
+      "required": false,
+      "help": "Leave empty and Bottleship makes one."
+    },
+    {
+      "key": "secret_key",
+      "label": "Secret key",
+      "kind": "password",
+      "required": false,
+      "help": "Leave empty and Bottleship makes one."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "paperless.pod": "[Pod]\nPodName={{stack}}\nPublishPort={{port}}:8000\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "paperless-redis.container": "[Unit]\nDescription=Paperless-ngx Redis\n\n[Container]\nImage=docker.io/library/redis:7\nContainerName={{stack}}-redis\nPod=paperless.pod\nVolume=paperless-redis.volume:/data\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "paperless-app.container": "[Unit]\nDescription=Paperless-ngx\nRequires=paperless-redis.service\nAfter=paperless-redis.service\n\n[Container]\nImage=ghcr.io/paperless-ngx/paperless-ngx:latest\nContainerName={{stack}}-app\nPod=paperless.pod\nEnvironment=PAPERLESS_REDIS=redis://localhost:6379\nEnvironment=PAPERLESS_SECRET_KEY={{secret_key}}\nEnvironment=PAPERLESS_ADMIN_USER={{admin_user}}\nEnvironment=PAPERLESS_ADMIN_PASSWORD={{admin_password}}\nEnvironment=PAPERLESS_TIME_ZONE={{timezone}}\nVolume=paperless-data.volume:/usr/src/paperless/data\nVolume=paperless-media.volume:/usr/src/paperless/media\nVolume={{consume}}:/usr/src/paperless/consume{{label_private}}\nVolume={{export}}:/usr/src/paperless/export{{label_private}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "paperless-redis.volume": "[Volume]\n",
+    "paperless-data.volume": "[Volume]\n",
+    "paperless-media.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  redis:\n    image: docker.io/library/redis:7\n    restart: unless-stopped\n    volumes:\n      - type: volume\n        source: redis\n        target: /data\n  app:\n    image: ghcr.io/paperless-ngx/paperless-ngx:latest\n    restart: unless-stopped\n    depends_on:\n      - redis\n    environment:\n      PAPERLESS_REDIS: \"redis://redis:6379\"\n      PAPERLESS_SECRET_KEY: {{secret_key}}\n      PAPERLESS_ADMIN_USER: {{admin_user}}\n      PAPERLESS_ADMIN_PASSWORD: {{admin_password}}\n      PAPERLESS_TIME_ZONE: {{timezone}}\n    ports:\n      - target: 8000\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: data\n        target: /usr/src/paperless/data\n      - type: volume\n        source: media\n        target: /usr/src/paperless/media\n      - type: bind\n        source: {{consume}}\n        target: /usr/src/paperless/consume\n      - type: bind\n        source: {{export}}\n        target: /usr/src/paperless/export\nvolumes:\n  redis: {}\n  data: {}\n  media: {}\n"
+}

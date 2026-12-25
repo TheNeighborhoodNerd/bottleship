@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "key": "traefik",
+  "name": "Traefik",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "health": {
+    "path": "/ping"
+  },
+  "reads": [
+    {
+      "path": "/api/overview",
+      "lines": [
+        {
+          "main": [
+            "routers"
+          ],
+          "detail": [
+            "routers_label",
+            "services"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{http.routers.errors|not:0}"
+          ],
+          "main": [
+            "errors"
+          ],
+          "detail": [
+            "errors_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{http.routers.warnings|not:0}"
+          ],
+          "main": [
+            "warnings"
+          ],
+          "detail": [
+            "warnings_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "routers": "{http.routers.total|count}",
+    "routers_label": "Routers",
+    "services": "{http.services.total|count} services",
+    "errors": "{http.routers.errors|count}",
+    "errors_label": "Routers with errors",
+    "warnings": "{http.routers.warnings|count}",
+    "warnings_label": "Routers with warnings"
+  },
+  "actions": []
+}

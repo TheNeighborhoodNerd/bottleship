@@ -1,0 +1,37 @@
+[
+  {
+    ".id": "*A",
+    "address": "192.168.88.20",
+    "complete": "true",
+    "disabled": "false",
+    "dynamic": "true",
+    "interface": "bridge",
+    "invalid": "false",
+    "mac-address": "02:00:00:CC:00:01",
+    "published": "false",
+    "status": "reachable"
+  },
+  {
+    ".id": "*B",
+    "address": "192.168.88.30",
+    "complete": "true",
+    "disabled": "false",
+    "dynamic": "true",
+    "interface": "bridge",
+    "invalid": "false",
+    "mac-address": "02:00:00:cc:00:05",
+    "published": "false",
+    "status": "stale"
+  },
+  {
+    ".id": "*C",
+    "address": "192.168.88.31",
+    "complete": "false",
+    "disabled": "false",
+    "dynamic": "true",
+    "interface": "bridge",
+    "invalid": "false",
+    "published": "false",
+    "status": "incomplete"
+  }
+]

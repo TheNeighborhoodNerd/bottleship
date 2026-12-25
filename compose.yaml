@@ -1,0 +1,22 @@
+# Try Bottleship on your home network: docker compose up -d
+# Then open http://your-server:8585
+services:
+  bottleship:
+    build: .
+    # Or use a released image instead of building it here:
+    # image: ghcr.io/theneighborhoodnerd/bottleship:latest
+    restart: unless-stopped
+    ports:
+      - "8585:8585"
+    volumes:
+      # Everything Bottleship remembers lives here, in one file (bottleship.db).
+      # Keep it on a local disk, not a network drive.
+      - bottleship-data:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  bottleship-data:

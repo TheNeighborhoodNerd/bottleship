@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "key": "wud",
+  "name": "What's up, Docker (WUD)",
+  "version": "1.0.0",
+  "needs_key": false,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/api/containers",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "count_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "count": "{count|count}",
+    "count_label": "Containers watched"
+  },
+  "actions": []
+}

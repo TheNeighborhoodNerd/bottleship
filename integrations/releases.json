@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "key": "releases",
+  "name": "Latest release (GitHub)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "path"
+  },
+  "every": 3600,
+  "reads": [
+    {
+      "path": "/repos/{key}/releases/latest",
+      "lines": [
+        {
+          "require": [
+            "{tag_name}"
+          ],
+          "main": [
+            "tag"
+          ],
+          "detail": [
+            "repo"
+          ],
+          "moment": "published_at",
+          "look": "past",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "tag": "{tag_name}",
+    "repo": "{name|maybe}"
+  },
+  "actions": []
+}

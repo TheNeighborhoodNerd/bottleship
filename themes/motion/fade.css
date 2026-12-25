@@ -1,0 +1,40 @@
+/* Fade (#547): a quick cross fade, nothing moves.
+   Plain starts with it. Nothing moves for a device that asks for less
+   motion or with "Less motion" on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .site-header { view-transition-name: bs-header; }
+  .sidebar { view-transition-name: bs-menu; }
+  .top-tabs { view-transition-name: bs-tabs; }
+  ::view-transition-group(bs-header), ::view-transition-old(bs-header), ::view-transition-new(bs-header), ::view-transition-group(bs-menu), ::view-transition-old(bs-menu), ::view-transition-new(bs-menu), ::view-transition-group(bs-tabs), ::view-transition-old(bs-tabs), ::view-transition-new(bs-tabs) { animation: none; }
+  ::view-transition-old(root) { animation: fa-out 160ms linear both; }
+  ::view-transition-new(root) { animation: fa-in 200ms linear both; }
+  :root:not(.a11y-calm) :is(.account-menu[open] ul, .bell-menu[open] .bell-panel, .more[open] .more-panel) { animation: fa-in 120ms linear both; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(2) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(3) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(4) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(5) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(6) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(7) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(8) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(9) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(10) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(11) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(12) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(13) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(14) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(15) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(16) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(17) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(18) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(19) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(20) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(21) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(22) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(23) { animation-delay: 0ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(n+24) { animation-delay: 0ms; }
+  .board[data-editing] .board-grid > * { animation: none; }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; }
+@keyframes fa-out { to { opacity: 0; } }
+@keyframes fa-in { from { opacity: 0; } }

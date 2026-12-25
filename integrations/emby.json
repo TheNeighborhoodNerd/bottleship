@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "key": "emby",
+  "name": "Emby",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "emby/embyserver",
+      "linuxserver/emby",
+      "lscr.io/linuxserver/emby",
+      "ghcr.io/linuxserver/emby"
+    ],
+    "port": 8096
+  },
+  "sign_in": {
+    "style": "none"
+  },
+  "privacy": {
+    "records": [
+      "It keeps an activity log: what happened, when, and whose account it was.",
+      "It keeps a list of devices, with the last person who used each one and when."
+    ],
+    "why": "So admins can see what happened on the server.",
+    "how_long": "Emby's documentation for the server doesn't say.",
+    "member_accounts": true,
+    "evidence": [
+      "2026-12-app-data-sheets#emby-activity-fields",
+      "2026-12-app-data-sheets#emby-device-fields",
+      "2026-12-app-data-sheets#emby-days",
+      "2026-12-app-data-sheets#emby-accounts"
+    ]
+  }
+}

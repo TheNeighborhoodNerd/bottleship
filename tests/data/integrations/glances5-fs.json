@@ -1,0 +1,27 @@
+{
+ "data": [
+  {
+   "mnt_point": "/data",
+   "device_name": "/dev/vda1",
+   "fs_type": "ext4",
+   "options": "ro,relatime,errors=remount-ro",
+   "size": 950888992768,
+   "used": 236924768256,
+   "free": 674890522624,
+   "percent": 26.0
+  },
+  {
+   "mnt_point": "/etc/glances/glances.conf",
+   "device_name": "/dev/vda1",
+   "fs_type": "ext4",
+   "options": "ro,relatime,errors=remount-ro",
+   "size": 950888992768,
+   "used": 236924768256,
+   "free": 674890522624,
+   "percent": 26.0
+  }
+ ],
+ "time_since_update": 2.012423400999978,
+ "free_space": false,
+ "_key": "mnt_point"
+}

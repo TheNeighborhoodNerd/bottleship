@@ -1,0 +1,14 @@
+{
+  "architecture-name": "arm64",
+  "board-name": "RB5009UG+S+",
+  "build-time": "2026-01-01 00:00:00",
+  "cpu": "ARM64",
+  "cpu-count": "4",
+  "cpu-frequency": "1400",
+  "cpu-load": "2",
+  "free-memory": "900000000",
+  "total-memory": "1073741824",
+  "platform": "MikroTik",
+  "uptime": "3d4h5m",
+  "version": "7.16 (stable)"
+}

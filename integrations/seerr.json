@@ -1,0 +1,120 @@
+{
+  "format": 1,
+  "key": "seerr",
+  "name": "Seerr",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "ghcr.io/seerr-team/seerr"
+    ],
+    "port": 5055
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/request/count",
+      "lines": [
+        {
+          "require": [
+            "{pending|count}"
+          ],
+          "needed": true,
+          "main": [
+            "pending"
+          ],
+          "detail": [
+            "pending_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{processing|count}"
+          ],
+          "main": [
+            "processing"
+          ],
+          "detail": [
+            "processing_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{available|count}"
+          ],
+          "main": [
+            "available"
+          ],
+          "detail": [
+            "available_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/issue/count",
+      "lines": [
+        {
+          "require": [
+            "{open|count}"
+          ],
+          "main": [
+            "issues"
+          ],
+          "detail": [
+            "issues_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "pending": "{pending|count|grouped}",
+    "pending_label": "Requests waiting for approval",
+    "processing": "{processing|count|grouped}",
+    "processing_label": "Approved, not here yet",
+    "available": "{available|count|grouped}",
+    "available_label": "Requests ready to watch",
+    "issues": "{open|count|grouped}",
+    "issues_label": "Open issues"
+  },
+  "actions": [],
+  "accounts": {
+    "needs_email": true,
+    "create": {
+      "method": "POST",
+      "path": "/api/v1/user",
+      "body": "{\"email\": \"{email}\", \"username\": \"{username}\", \"password\": \"{password}\"}",
+      "id": "id"
+    },
+    "remove": {
+      "method": "DELETE",
+      "path": "/api/v1/user/{id}"
+    }
+  },
+  "privacy": {
+    "records": [
+      "It keeps an account for each person, with their email address and their name on Plex, Jellyfin or Emby.",
+      "It keeps what each person asked for and when, and their watchlist.",
+      "It keeps the problems each person reported, and their comments.",
+      "Its log has a line for some failed sign-ins, with the IP address and the email address or name used."
+    ],
+    "why": "So people can ask for films and series, and follow what they asked for.",
+    "how_long": "The log is kept for 7 days. Seerr sets no time limit for the rest.",
+    "member_accounts": true,
+    "evidence": [
+      "2026-12-app-data-sheets#seerr-account-fields",
+      "2026-12-app-data-sheets#seerr-requests",
+      "2026-12-app-data-sheets#seerr-issues",
+      "2026-12-app-data-sheets#seerr-sign-in-log",
+      "2026-12-app-data-sheets#seerr-log-days"
+    ]
+  }
+}

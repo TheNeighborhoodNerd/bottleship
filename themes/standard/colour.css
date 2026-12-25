@@ -1,0 +1,601 @@
+/* Default's look (0.0.5, approved 2026-12-17): near-black (or mid grey, never white), and the
+   colour comes from what is on the page: every app keeps its own picture as its designers made it
+   and lights its own tile from below, every kind of item has its own colour, every page icon has
+   its own colour, and each part of Bottleship (Dashboards, Hosts, Network, Status, Settings) has its
+   own light at the top of the page. For Default itself only, in place of look.css: themes made
+   with Theme Template and Default with its icons on one colour keep look.css.
+   Bottleship's ship and lettering belong to Branding: nothing here touches them. */
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Bottleship geist-mono"; src: url(/static/fonts/geist-mono-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+/* Twice :root, because bottleship.css comes later and sets some of these on :root. */
+:root:root {
+  --mono: "Bottleship geist-mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+  --side-w: 17rem;
+  --rail-w: 3.5rem;
+  --ground: var(--background);
+  --layer-1: var(--surface);
+  --layer-2: color-mix(in srgb, var(--surface) 96%, var(--text));
+  --layer-3: color-mix(in srgb, var(--surface) 88%, var(--button));
+  --rail: color-mix(in srgb, var(--background) 82%, #000000);
+  --hairline: color-mix(in srgb, var(--text) 11%, transparent);
+  --lit-glow: color-mix(in srgb, var(--button) 60%, transparent);
+  /* An icon's second tone, behind its line. */
+  --tone: color-mix(in srgb, var(--link) 38%, transparent);
+  --shine: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --radius: min(0.875rem, var(--corner-radius, 0.875rem));
+  --edge-light: 0 0 #0000;
+  --card-shadow: none;
+  --glow: none;
+  /* How strong the light is: 1 is Default as designed. */
+  --punch: 1;
+  /* How much of a widget's colour its title takes: all of it, except on the light greys. */
+  --own-ink: 100%;
+
+  /* Words on a full patch of such a colour. */
+  --on-lit: #0a0b10;
+  --quiet: color-mix(in srgb, var(--text) 32%, var(--muted));
+  /* An app's, an item's or a menu icon's own colour; and the part of Bottleship you are in. */
+  --own: var(--lit-indigo);
+  /* A page that belongs to no part (Account, Search, What's new, Privacy) is teal, like Settings; a dashboard sets its own violet. */
+  --here: var(--lit-teal);
+  --here-2: var(--lit-sky);
+  --lit-violet: #9d7dff; --lit-sky: #38b8ff; --lit-orange: #ff9440; --lit-pink: #ff5f97; --lit-amber: #ffbf47; --lit-green: #3fd07a; --lit-blue: #5c95ff; --lit-red: #ff6868; --lit-teal: #2ad4c5; --lit-indigo: #868bff; --lit-lime: #a8dd5c; --lit-slate: #9aabc4;
+}
+/* Light: mid grey. The bar is a shade darker than the page, not black. */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) { --rail: color-mix(in srgb, var(--background) 92%, #000000); --hairline: color-mix(in srgb, var(--text) 20%, transparent); --shine: inset 0 1px 0 rgb(255 255 255 / 0.22); --own-ink: 40%; --on-lit: #ffffff; --lit-violet: var(--app-violet); --lit-pink: var(--app-pink); --lit-green: var(--app-green); --lit-blue: var(--app-blue); --lit-red: var(--app-red); --lit-indigo: var(--app-indigo); --lit-slate: var(--app-slate); --lit-sky: #0b6ea3; --lit-orange: #b4540a; --lit-amber: #94610a; --lit-teal: #0b7a73; --lit-lime: #4f7d1f; }
+}
+:root:root[data-mode="light"] { --rail: color-mix(in srgb, var(--background) 92%, #000000); --hairline: color-mix(in srgb, var(--text) 20%, transparent); --shine: inset 0 1px 0 rgb(255 255 255 / 0.22); --own-ink: 40%; --on-lit: #ffffff; --lit-violet: var(--app-violet); --lit-pink: var(--app-pink); --lit-green: var(--app-green); --lit-blue: var(--app-blue); --lit-red: var(--app-red); --lit-indigo: var(--app-indigo); --lit-slate: var(--app-slate); --lit-sky: #0b6ea3; --lit-orange: #b4540a; --lit-amber: #94610a; --lit-teal: #0b7a73; --lit-lime: #4f7d1f; }
+/* Chart lines on the light grey card: the light lit colours are made for
+   white and read about 2:1 on the grey; 30% darker gives 3:1 or more, the
+   least for lines (Stage 6, 2026-12-18). */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) .chart-card { --chart-2: color-mix(in srgb, var(--lit-amber) 70%, #000); --chart-3: color-mix(in srgb, var(--lit-teal) 70%, #000); --chart-5: color-mix(in srgb, var(--lit-sky) 70%, #000); --chart-6: color-mix(in srgb, var(--lit-lime) 70%, #000); }
+}
+:root:root[data-mode="light"] .chart-card { --chart-2: color-mix(in srgb, var(--lit-amber) 70%, #000); --chart-3: color-mix(in srgb, var(--lit-teal) 70%, #000); --chart-5: color-mix(in srgb, var(--lit-sky) 70%, #000); --chart-6: color-mix(in srgb, var(--lit-lime) 70%, #000); }
+/* High contrast: yellow, white, green and pink lines, the palette's own,
+   not the amber that sits next to its yellow (Stage 6, 2026-12-18). */
+html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done); --chart-4: var(--problem); }
+@media (prefers-contrast: more) {
+  :root .chart-card { --chart-2: var(--text); --chart-3: var(--done); --chart-4: var(--problem); }
+}
+@media (prefers-color-scheme: dark) {
+  :root:root:not([data-mode="light"]) { --beat-up: var(--lit-green); --beat-slow: var(--lit-amber); --beat-retry: var(--lit-orange); --beat-down: #ff6d6d; --done: var(--lit-green); }
+}
+:root:root[data-mode="dark"] { --beat-up: var(--lit-green); --beat-slow: var(--lit-amber); --beat-retry: var(--lit-orange); --beat-down: #ff6d6d; --done: var(--lit-green); }
+
+/* Not on the pages of someone signed out: an owner's background picture is behind those. */
+:root body:not(.public) { background: var(--ground); }
+:root body { letter-spacing: -0.006em; }
+:root :is(h1, h2) { letter-spacing: -0.03em; font-weight: 600; }
+:root h1 { font-size: 2rem; font-weight: 500; letter-spacing: -0.04em; }
+:root :is(code, kbd, pre, .key, .config-text, .log-lines, .visit-unique-number) { font-family: var(--mono); }
+/* Labels are quiet words, not small capitals. */
+:root :is(.settings-group, thead th, .side-group, .more-group, h3) { font-weight: 450; font-size: 0.8125rem; letter-spacing: 0; text-transform: none; color: var(--muted); }
+
+/* --- Colour: where it comes from --- */
+:root body:has(.side-main a.status-down[aria-current]) { --here: var(--lit-red); --here-2: var(--lit-orange); }
+/* An app's own colour: the one Bottleship gives it everywhere. */
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-violet, [data-tint="violet"])) { --own: var(--lit-violet); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-sky, [data-tint="sky"])) { --own: var(--lit-sky); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-orange, [data-tint="orange"])) { --own: var(--lit-orange); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-pink, [data-tint="pink"])) { --own: var(--lit-pink); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-amber, [data-tint="amber"])) { --own: var(--lit-amber); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-green, [data-tint="green"])) { --own: var(--lit-green); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-blue, [data-tint="blue"])) { --own: var(--lit-blue); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-red, [data-tint="red"])) { --own: var(--lit-red); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-teal, [data-tint="teal"])) { --own: var(--lit-teal); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-indigo, [data-tint="indigo"])) { --own: var(--lit-indigo); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-lime, [data-tint="lime"])) { --own: var(--lit-lime); }
+:root :is(.tile, .home-tile, .side-items a):has(:is(.tint-slate, [data-tint="slate"])) { --own: var(--lit-slate); }
+/* The other items, by what they show. */
+:root .tile:is(.kind-clock, .kind-timer, .kind-weather, .kind-airquality, .kind-mediaserver) { --own: var(--lit-sky); }
+/* A widget takes the colour of the menu icon it belongs with (2026-12-18): Status red, Hosts orange, Containers green, Network sky. */
+:root .tile:is(.kind-mediamissing, .kind-requests) { --own: var(--lit-red); }
+:root .tile:is(.kind-calendar, .kind-countdown, .kind-bookmarks) { --own: var(--lit-orange); }
+:root .tile:is(.kind-latest, .kind-note, .kind-indexers) { --own: var(--lit-violet); }
+:root .tile:is(.kind-downloads, .kind-dnshole, .kind-visitormap) { --own: var(--lit-green); }
+:root .tile:is(.kind-machine, .kind-machines, .kind-containers) { --own: var(--lit-orange); }
+:root .tile:is(.kind-checks, .kind-rss, .kind-appnews) { --own: var(--lit-blue); }
+:root .tile:is(.kind-alerts) { --own: var(--lit-red); }
+
+/* --- The light at every page's top, in the colour of the part you are in --- */
+:root:root:root body.with-sidebar:not(.public) {
+  background:
+    radial-gradient(60rem 22rem at 62% -6rem, color-mix(in srgb, var(--here-2) calc(var(--punch) * 22%), transparent), transparent) 0 0 / 100% 28rem no-repeat,
+    var(--ground);
+}
+
+/* --- Over a dashboard: how its apps are, and which were down in the last 24 hours --- */
+.day {
+  position: relative; display: flex; align-items: center; min-block-size: 13.75rem; overflow: hidden;
+  margin: calc(var(--s6) * -1) calc(var(--s5) * -1) var(--s4); padding: var(--s4) var(--s5);
+  border-block-end: 1px solid var(--hairline);
+  background:
+    radial-gradient(46rem 20rem at 46% 130%, color-mix(in srgb, var(--here-2) calc(var(--punch) * 30%), transparent), transparent),
+    radial-gradient(34rem 18rem at 100% -20%, color-mix(in srgb, var(--lit-pink) calc(var(--punch) * 26%), transparent), transparent);
+}
+.day-words { position: relative; z-index: 1; max-inline-size: 26rem; }
+.day-said { margin: 0; font-size: 2.25rem; line-height: 1.12; font-weight: 500; letter-spacing: -0.04em; text-wrap: balance; overflow-wrap: anywhere; }
+.day-line { margin: var(--s2) 0 0; color: var(--muted); text-wrap: pretty; }
+/* Narrow: smaller words, as tall as they need. */
+@media (max-width: 75rem) { .day { min-block-size: 0; } .day-words { max-inline-size: none; } .day-said { font-size: 1.75rem; } }
+/* The empty one is only the globe's room (no checked app, or editing), so it keeps its height. */
+.day:empty { min-block-size: 13.75rem; }
+
+/* --- Top bar --- */
+/* The site's name, in Branding's own letters, as large and as bright as in Default. */
+:root:root .site-name.wordmark { font-size: 1.3rem; }
+:root .sidebar .side-head a.brand:not(.icon-button), :root .sidebar .side-head a.brand:not(.icon-button):hover { color: var(--text); background: none; }
+:root .site-header { background: color-mix(in srgb, var(--ground) 72%, transparent); gap: var(--s4); }
+:root .site-header .tagline { display: none; }
+@media (min-width: 48.0001rem) {
+  :root .bar-end { flex: 1; min-inline-size: 0; margin: 0; justify-content: flex-end; gap: var(--s1); }
+  :root .search-open { order: -1; margin-inline-end: auto; }
+  :root .search-open {
+    flex: 0 1 27rem; inline-size: auto; min-inline-size: 2.25rem; justify-content: flex-start; gap: var(--s2);
+    padding-inline: var(--s3); block-size: 2.25rem; border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    border-radius: 0.625rem; background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font-size: 0.875rem; box-shadow: var(--shine);
+  }
+  :root .search-open:hover { border-color: var(--link); color: var(--text); }
+}
+.search-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 48rem) {
+  .search-words { display: none; }
+  :root .site-header { gap: var(--s1); padding-inline-end: var(--s3); }
+}
+:root .account-menu summary { min-block-size: 2.5rem; inline-size: 2.5rem; padding: 0; justify-content: center; border: 0; border-radius: var(--radius-sm); background: none; }
+@media (pointer: coarse) { :root .account-menu summary { inline-size: 2.75rem; min-block-size: 2.75rem; } }
+:root .account-menu summary:hover { background: var(--accent-soft); }
+:root .account-menu summary > .icon:last-child { display: none; }
+:root .account-menu .account-name { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root .bell-count { background: var(--text); color: var(--background); }
+:root :is(.account-menu ul, .bell-panel, .search-dialog, .more-panel) { background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shine), 0 2rem 5rem -1rem rgb(0 0 0 / 0.65); }
+
+/* --- The menu: the page you are on is lit from behind, with a short line at the edge of the bar --- */
+:root .search-open > svg.icon { inline-size: 1.125rem; block-size: 1.125rem; }
+:root .sidebar { background: var(--surface); }
+:root .sidebar a:not(.icon-button) { color: var(--muted); font-weight: 450; font-size: 0.875rem; }
+:root .sidebar .label { font-weight: inherit; }
+:root .sidebar a:not(.icon-button):hover { color: var(--text); background: var(--accent-soft); }
+:root :is(.side-main, .side-bottom) a:not(.icon-button):hover { background: none; }
+:root .sidebar a[aria-current]:not(.icon-button), :root .sidebar a[aria-current]:not(.icon-button):hover { color: var(--text); background: color-mix(in srgb, var(--button) 18%, transparent); box-shadow: none; font-weight: 550; }
+:root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover {
+  position: relative; color: var(--text); background: radial-gradient(1.5rem circle at 1.4rem 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent);
+}
+/* The glow stays on the icon: 1.4rem in where the name shows beside it, the middle where the icon is alone. */
+@media (min-width: 48.0001rem) {
+  :root body:is(.is-folded, .in-settings) .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root body:is(.is-folded, .in-settings) .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover,
+  :root .sidebar:has(> .side-items) > :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar:has(> .side-items) > :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover { background: radial-gradient(1.5rem circle at 50% 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent); }
+}
+:root .sidebar :is(.side-main, .side-bottom) a[aria-current]::before { content: ""; position: absolute; inset-block: 0.625rem; inset-inline-start: 0; inline-size: 2px; border-radius: 2px; background: var(--here); box-shadow: 0 0 10px var(--here); }
+:root .sidebar a:not(.icon-button):focus-visible { color: var(--focus-text); }
+@media (max-width: 48rem) {
+  :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button), :root .sidebar :is(.side-main, .side-bottom) a[aria-current]:not(.icon-button):hover { background: radial-gradient(1.75rem circle at 1.4rem 50%, color-mix(in srgb, var(--here) 46%, transparent), transparent); }
+}
+/* Status while checks are down: the line turns red and the count says how many. */
+:root .sidebar a.status-down > svg.icon { color: var(--problem); fill: color-mix(in srgb, var(--problem) 35%, transparent); animation: none; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--problem) 55%, transparent)); }
+:root .sidebar a.status-down > .count { background: var(--problem); color: var(--background); }
+:root .side-items, :root .side-bottom { border: 0; padding-block-start: 0 !important; }
+/* The pinned bottom group (#550) takes the menu's own solid colour; in the wide frame it sits on the rail. */
+:root .sidebar > .side-bottom { background: inherit; backdrop-filter: none; }
+@media (min-width: 48.0001rem) {
+  :root body.with-sidebar:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-bottom { background: none; }
+}
+/* Apps keep their own pictures and colours; under the pointer a row takes a little of them. */
+:root .side-items a:not(.icon-button):hover { background: linear-gradient(to right, color-mix(in srgb, var(--own) 26%, transparent), transparent); }
+:root .sidebar a:not(.icon-button) > :is(.letter-icon, .item-icon) { inline-size: 1.25rem; block-size: 1.25rem; border-radius: 0.3125rem; }
+:root .side-items a > svg.icon { inline-size: 1.25rem; block-size: 1.25rem; }
+
+/* --- The frame on a wide screen: the bar of icons, then the list --- */
+.side-group { margin: var(--s4) var(--s3) var(--s2); }
+@media (min-width: 48.0001rem) {
+  :root body.with-sidebar:not(.is-folded, .in-settings) .sidebar:has(> .side-items) {
+    display: grid; grid-template: var(--bar-h) auto minmax(0, 1fr) auto / var(--rail-w) minmax(0, 1fr); gap: 0;
+    padding: 0; overflow: hidden;
+    background: linear-gradient(to right, var(--rail) var(--rail-w), var(--hairline) var(--rail-w), var(--hairline) calc(var(--rail-w) + 1px), transparent calc(var(--rail-w) + 1px)), var(--surface);
+  }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-head { grid-area: 1 / 1 / 2 / -1; margin: 0; background: var(--surface); }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-main { grid-area: 2 / 1 / 4 / 2; padding: var(--s3) var(--s2); }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-group { grid-area: 2 / 2 / 3 / 3; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-items { grid-area: 3 / 2 / 5 / 3; overflow: hidden auto; scrollbar-width: thin; padding: 0 var(--s2) var(--s4); gap: 1px; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-bottom { grid-area: 4 / 1 / 5 / 2; padding: var(--s3) var(--s2); margin: 0; }
+  body:not(.is-folded, .in-settings) .side-items a:not(.icon-button) { min-block-size: 2.125rem; padding: 0.25rem var(--s2); }
+  /* In the bar, words are for screen readers and the tooltip. */
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > :is(.side-main, .side-bottom) a { position: relative; justify-content: center; padding-inline: 0; min-block-size: 2.5rem; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > :is(.side-main, .side-bottom) .label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body:not(.is-folded, .in-settings) .sidebar:has(> .side-items) > .side-main a > .count { position: absolute; inset-block-start: 0.125rem; inset-inline-start: calc(50% + 0.25rem); margin: 0; min-inline-size: 1.125rem; padding: 0 0.25rem; font-size: 0.625rem; line-height: 1.125rem; }
+  /* Folded, and in Settings: only the bar. */
+  :root body.with-sidebar:is(.is-folded, .in-settings) .sidebar { background: var(--rail); padding-inline: var(--s2); }
+  :is(.is-folded, .in-settings) .side-group { block-size: 1px; margin: var(--s2) 0; background: var(--hairline); font-size: 0; }
+  :root :is(.is-folded, .in-settings) .side-head { margin-inline: calc(-1 * var(--s2)); }
+}
+@media (pointer: coarse) { :root .sidebar a:not(.icon-button) { min-block-size: 2.75rem; } }
+
+/* --- Cards: near-black, lit from below by their own colour --- */
+:root :is(.card, .tile, .home-tile, .admin-group, .table-wrap, .empty-state, main > dl, .home-box, .theme-card, .net-side, .monitor-split:not(.has-selection) .monitor-pane) {
+  border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shine); background: var(--surface);
+}
+/* Settings parts are drawn as cards here too: give them the card's room
+   inside (bottleship.css sets none for unboxed parts). Its own rule, not
+   inside the one above: nested there it never matched. */
+:root:root main section.card.part { padding: var(--s4) var(--s5) var(--s5); }
+/* Edges and titles are the colour at full strength, the same as the menu icons (2026-12-18).
+   The light is a layer of its own, so a board's own see-through setting still works under it. */
+:root:root :is(.tile, .home-tile):not(.kind-heading) { isolation: isolate; border-color: var(--own); }
+:root :is(.tile, .home-tile):not(.kind-heading)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background:
+    radial-gradient(130% 70% at 50% 112%, color-mix(in srgb, var(--own) calc(var(--punch) * 48%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--own) calc(var(--punch) * 16%), transparent), transparent 5rem);
+}
+/* Quiet words stand on the light too, so they are a little stronger here. */
+:root :is(.tile, .machine-card) { --muted: var(--quiet); }
+:root :is(.tile, .home-tile):not(.kind-heading):hover { box-shadow: var(--shine), 0 0.75rem 2rem -1rem var(--own); }
+:root .theme-card.in-use { border-color: var(--link); }
+
+/* --- Buttons and tabs --- */
+:root button.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex), :root a.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here); color: var(--text);
+  box-shadow: none; border-radius: var(--radius-sm);
+}
+:root button.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible):hover, :root a.button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+:root :is(button, a, summary).button { border-radius: var(--radius-sm); }
+:root .button:focus-visible { box-shadow: none; }
+/* Switched off: the control surface, muted words, a hairline, no gradient,
+   glow or lift (testbench, 2026-12-17: they looked like working buttons). */
+:root button.button:disabled, :root button.button:disabled:hover {
+  background: var(--layer-2); border-color: var(--hairline); color: var(--muted);
+  box-shadow: none; filter: none; opacity: 1; cursor: not-allowed;
+}
+:root .button-secondary { background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent); color: var(--text); box-shadow: none; }
+:root .button-secondary:not(:disabled, :focus-visible):hover { background: color-mix(in srgb, var(--here) 14%, transparent); border-color: var(--here); filter: none; }
+/* A dashboard's own buttons, drawn as Settings' are (2026-12-20): small corners, outlined in the part's colour with a light fill of it, no gradient
+   or glow. While editing, Add widget and Discard have the outline only, so Save board still leads. */
+:root :is(.board-head, .board-empty) :is(button, a).button:not(.button-danger, :disabled, :focus-visible) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root .board-edit-controls :is(button, a).button.button-secondary:not(:disabled, :focus-visible) {
+  background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent);
+}
+:root :is(.board-head, .board-empty) :is(button, a).button:not(.button-danger, :disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+:root .tabs ul { gap: var(--s1); border: 0; padding: 0; }
+:root :is(.tabs, .machine-tabs) a { border-radius: var(--pill); border-color: transparent; background: none; box-shadow: none; }
+:root .tabs a { min-block-size: 2.25rem; border-color: transparent; color: var(--muted); font-size: 0.9375rem; }
+@media (pointer: coarse) { :root .tabs a { min-block-size: 2.75rem; } }
+:root .tabs a:hover { color: var(--text); }
+:root .machine-tabs a:hover { background: var(--accent-soft); }
+:root .machine-tabs a, :root .machine-tabs li.machine-tab-soon a:not([aria-current]) { color: var(--text); font-weight: 450; }
+:root .tabs a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); color: var(--text); border-color: var(--here); box-shadow: none; font-weight: 550; }
+:root .settings-menu a[aria-current] { background: color-mix(in srgb, var(--button) 22%, transparent); color: var(--text); box-shadow: none; }
+:root thead th { font-family: var(--font-body); }
+
+/* --- Boards --- */
+:root .board-grid > .kind-heading > .tile-heading { border-block-end: 0; padding-inline: var(--s3); font-weight: 550; }
+:root:root .tile > .widget-title, :root:root .board-grid > .tile:not(.kind-app):not(.kind-link) > .tile-title { color: color-mix(in srgb, var(--own) var(--own-ink), var(--text)); font-weight: 650; font-size: 0.875rem; letter-spacing: 0; }
+:root .board-grid :is(.widget-lines > li, .month-grid :is(th, td)) { border-color: var(--hairline); }
+:root .board-grid .widget-main { font-weight: 550; }
+:root .widget-updated { opacity: 1; color: var(--muted); }
+:root .clock-time { font-weight: 300; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; }
+:root progress.widget-bar { accent-color: var(--own); }
+:root progress.widget-bar::-webkit-progress-value { background: linear-gradient(to right, color-mix(in srgb, var(--own) 55%, var(--surface)), var(--own)); }
+:root progress.widget-bar::-moz-progress-bar { background: linear-gradient(to right, color-mix(in srgb, var(--own) 55%, var(--surface)), var(--own)); }
+:root .look-number .widget-main { color: color-mix(in srgb, var(--own) var(--own-ink), var(--text)); }
+:root .month-today { box-shadow: none; background: var(--own); border-radius: 0.375rem; }
+:root .month-today time { color: var(--on-lit); }
+:root .month-busy time { box-shadow: inset 0 -0.1875rem 0 var(--own); }
+:root .month-events li { border-color: var(--own); }
+
+/* --- Hosts --- */
+:root .machine-card { --own: var(--here); border-color: color-mix(in srgb, var(--own) 24%, transparent); border-radius: var(--radius); background: radial-gradient(130% 70% at 50% 112%, color-mix(in srgb, var(--own) calc(var(--punch) * 32%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+:root .machine-card:hover { border-color: color-mix(in srgb, var(--own) 70%, transparent); }
+/* Processor, memory and disk each have a colour while they are fine; a warning keeps its own. */
+:root .ring:nth-child(1) .ring-ok .ring-fill { stroke: var(--lit-violet); }
+:root .ring:nth-child(2) .ring-ok .ring-fill { stroke: var(--lit-sky); }
+:root .ring:nth-child(3) .ring-ok .ring-fill { stroke: var(--lit-amber); }
+:root .busy-strip { color: var(--own); }
+:root:root .net-dn, :root:root .net-up { fill: var(--text); }
+/* A host that isn't answering keeps its dashed edge; its words stay readable. */
+:root .machine-quiet { opacity: 1; border-color: var(--border); background: none; }
+:root .site-footer { border-color: var(--hairline); }
+
+/* --- Status: the checks as glass cards, the traces glowing --- */
+:root .monitor-count strong { font-family: var(--font-body); font-size: 1.75rem; font-weight: 500; letter-spacing: -0.04em; }
+:root .monitor-row > .monitor-row-link { border-color: color-mix(in srgb, var(--beat-up) 24%, transparent); border-radius: var(--radius); background: radial-gradient(120% 80% at 50% 115%, color-mix(in srgb, var(--beat-up) calc(var(--punch) * 30%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+:root .monitor-row > .monitor-row-link:hover { border-color: color-mix(in srgb, var(--link) 60%, transparent); }
+:root .status-light.status-up { border-color: color-mix(in srgb, var(--done) 55%, transparent); background: color-mix(in srgb, var(--done) 10%, var(--surface)); }
+:root .uptime-strip li.day-good { background: color-mix(in srgb, var(--done) 60%, var(--surface)); }
+:root .monitor-row.monitor-down .monitor-row-link { box-shadow: inset 3px 0 0 var(--problem); }
+
+/* --- More contrast, and forced colours: no light at the top, no fades, no hidden colours --- */
+html.a11y-contrast:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+html.a11y-contrast:root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
+html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.status-down > svg.icon) { background: none !important; filter: none; }
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+  :root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
+}
+@media (forced-colors: active) {
+  :root .sidebar a[aria-current]::before { background: Highlight; }
+}
+
+/* --- Colour: each part of Bottleship has its own, from where you are --- */
+/* The light follows the colour of the menu item you are in (its icon below),
+   so a page under Hosts, Containers, Network or Status keeps its tint however
+   the menu links there. No state colours: a down check never repaints the
+   page (Status is red because its own icon is; the board's violet and
+   Settings' teal win by being more specific). */
+:where(:root) body:has(:where(a[aria-current][href^="/admin"])), :root body.in-settings { --here: var(--lit-teal); --here-2: var(--lit-sky); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#layout-dashboard"])) { --here: var(--lit-violet); --here-2: var(--lit-violet); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#server"])) { --here: var(--lit-orange); --here-2: var(--lit-pink); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#box"])) { --here: var(--lit-green); --here-2: var(--lit-teal); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#network"])) { --here: var(--lit-sky); --here-2: var(--lit-teal); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#activity"])) { --here: var(--lit-red); --here-2: var(--lit-orange); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#history"])) { --here: var(--lit-amber); --here-2: var(--lit-orange); }
+:root body:has(:where(.sidebar a[aria-current] svg.icon > use[href$="#settings"])) { --here: var(--lit-teal); --here-2: var(--lit-sky); }
+:root body.on-board { --here: var(--lit-violet); --here-2: var(--lit-violet); }
+
+/* --- Settings in its own colour, drawn like a dashboard tile (2026-12-19).
+       Its panels take Settings' teal edge and light from below, its headings are small and in that
+       colour, and its buttons, picks and ticks are outlined in it instead of filled blue.
+       --punch is 0 under more contrast, so the light goes there as it does on tiles. --- */
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form),
+:root body.in-settings main :is(section.card.part, .admin-group, .table-wrap) {
+  border-color: var(--here); background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+/* Only what holds the light below gets a layer of its own. A table has none: as its own layer,
+   a row's menu (.users-menu, z-index 5) stayed under the next part and lost its clicks. */
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form),
+:root body.in-settings main :is(section.card.part, .admin-group) { position: relative; isolation: isolate; }
+:root body.in-settings main > form:not(:has(> .button:only-child), .table-form)::before,
+:root body.in-settings main :is(section.card.part, .admin-group)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background:
+    radial-gradient(130% 40% at 50% 108%, color-mix(in srgb, var(--here) calc(var(--punch) * 22%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--here) calc(var(--punch) * 8%), transparent), transparent 5rem);
+}
+:root:root body.in-settings main :is(.setting-group > h2, section.card.part > h2, form > h2) {
+  text-transform: none; letter-spacing: 0; opacity: 1; font-size: 0.875rem; font-weight: 650;
+  color: color-mix(in srgb, var(--here) var(--own-ink), var(--text));
+}
+:root body.in-settings main :is(button, a).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible) {
+  background: color-mix(in srgb, var(--here) 12%, transparent); border-color: var(--here);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root body.in-settings main :is(button, a).button:not(.button-secondary, .button-danger, .btn-jellyfin, .btn-plex):not(:disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 22%, transparent); filter: none;
+}
+/* Secondary buttons in Settings (Apply for a theme, Undo, Import…): the same small corners and
+   outline, fainter, so a main button still leads. */
+:root body.in-settings main :is(button, a).button.button-secondary:not(:disabled, :focus-visible) {
+  background: transparent; border-color: color-mix(in srgb, var(--here) 50%, transparent);
+  color: var(--text); box-shadow: none; border-radius: var(--radius-sm);
+}
+:root body.in-settings main :is(button, a).button.button-secondary:not(:disabled, :focus-visible):hover {
+  background: color-mix(in srgb, var(--here) 14%, transparent); border-color: var(--here); filter: none;
+}
+/* The Appearance page's options are buttons outlined in the part's colour, the chosen one tinted,
+   not grey circles. The radio stays in place, only unseen, so keys and screen readers work. */
+:root body.in-settings main form:has(.look-more) .choices { display: flex; flex-wrap: wrap; gap: var(--s2); }
+:root body.in-settings main form:has(.look-more) .choice { position: relative; display: block; }
+:root body.in-settings main form:has(.look-more) .choice > input[type="radio"] {
+  position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1px; block-size: 1px;
+  margin: 0; opacity: 0; pointer-events: none;
+}
+:root body.in-settings main form:has(.look-more) .choice > label {
+  display: inline-flex; align-items: center; min-block-size: 2.25rem; padding: 0.25rem 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm); cursor: pointer;
+}
+:root body.in-settings main form:has(.look-more) .choice > label:hover { border-color: var(--here); }
+:root body.in-settings main form:has(.look-more) .choice > input:checked + label {
+  background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); font-weight: 600;
+}
+:root body.in-settings main form:has(.look-more) .choice > input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Sliders and colour boxes in the part's colour, not the browser's blue and grey. */
+:root body.in-settings main input[type="range"] { accent-color: var(--here); }
+:root body.in-settings main input[type="color"] {
+  inline-size: 3rem; block-size: 2.25rem; padding: 0.125rem; cursor: pointer;
+  border: 1px solid var(--here); border-radius: var(--radius-sm); background: transparent;
+}
+:root body.in-settings .save-bar { background: var(--surface); border-block-start-color: var(--here); }
+:root body.in-settings .pick input:checked + label { background: color-mix(in srgb, var(--here) 18%, transparent); border-color: var(--here); color: var(--text); }
+:root body.in-settings main input[type="checkbox"] { accent-color: var(--here); }
+
+/* --- Every page icon has its own colour, wherever it shows: the menu, the Settings list, the page
+       tabs along the top, a dashboard's own buttons and the header. Status is red. --- */
+:root svg.icon:has(> use[href$="#layout-dashboard"]) { --own: color-mix(in srgb, var(--lit-violet) 70%, #5b21d6); }
+:root svg.icon:has(> use[href$="#server"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#network"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#activity"]) { --own: var(--lit-red); }
+:root svg.icon:has(> use[href$="#settings"]) { --own: var(--lit-teal); }
+:root .sidebar svg.icon:has(> use[href$="#history"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#bell"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#moon"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#sun"]) { --own: var(--lit-amber); }
+:root :is(.sidebar, .site-header) svg.icon:has(> use[href$="#layout-dashboard"], > use[href$="#server"], > use[href$="#box"], > use[href$="#network"], > use[href$="#activity"], > use[href$="#settings"], > use[href$="#history"], > use[href$="#bell"], > use[href$="#moon"], > use[href$="#sun"]) { color: var(--own); }
+/* With the apps along the top, the menu is its coloured icons alone. */
+@media (min-width: 48.0001rem) {
+  :root body.has-top-tabs .sidebar { inline-size: var(--rail-w, 3.5rem); grid-template-columns: 1fr !important; }
+  :root body.has-top-tabs .sidebar > :is(.side-group, .side-items) { display: none !important; }
+  :root body.has-top-tabs .sidebar > :is(.side-main, .side-bottom, .side-head) { grid-column: 1 / -1 !important; }
+  :root body.has-top-tabs .sidebar .label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :root body.with-sidebar.has-top-tabs :is(.site-header, .top-tabs) { margin-inline-start: var(--rail-w, 3.5rem); }
+  :root body.with-sidebar.has-top-tabs .page-body { margin-inline-start: var(--rail-w, 3.5rem); }
+  :root body.with-sidebar.has-top-tabs .site-header > .brand { display: flex; }
+  :root body.has-top-tabs .side-head .brand { display: none; }
+  :root body.has-top-tabs .side-head { justify-content: center; padding-inline: 0; }
+}
+:root svg.icon:has(> use[href$="#house"]) { --own: var(--lit-green); }
+:root svg.icon:has(> use[href$="#file-text"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#palette"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#megaphone"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#arrow-right-left"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#list-ordered"]) { --own: var(--lit-lime); }
+:root svg.icon:has(> use[href$="#search"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#users"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#user"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#chart-column"]) { --own: var(--lit-blue); }
+:root svg.icon:has(> use[href$="#lock"]) { --own: var(--lit-green); }
+:root svg.icon:has(> use[href$="#key-round"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#globe"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#layout-grid"]) { --own: var(--lit-indigo); }
+:root svg.icon:has(> use[href$="#cpu"]) { --own: var(--lit-orange); }
+:root svg.icon:has(> use[href$="#box"]) { --own: var(--lit-green); } /* Containers: fixed green (2026-12-17) */
+:root svg.icon:has(> use[href$="#mail"]) { --own: var(--lit-pink); }
+:root svg.icon:has(> use[href$="#download"]) { --own: var(--lit-lime); }
+:root svg.icon:has(> use[href$="#database-backup"]) { --own: var(--lit-teal); }
+:root svg.icon:has(> use[href$="#history"]) { --own: var(--lit-violet); }
+:root svg.icon:has(> use[href$="#info"]) { --own: var(--lit-sky); }
+:root svg.icon:has(> use[href$="#plug"]) { --own: var(--lit-teal); }
+:root svg.icon:has(> use[href$="#ticket"]) { --own: var(--lit-indigo); }
+:root svg.icon:has(> use[href$="#wrench"]) { --own: var(--lit-slate); }
+:root svg.icon:has(> use[href$="#pencil"]) { --own: var(--lit-amber); }
+:root svg.icon:has(> use[href$="#log-out"]) { --own: var(--lit-red); }
+:root svg.icon:has(> use[href$="#panel-left"]) { --own: var(--lit-slate); }
+:root svg.icon:has(> use[href$="#shield-check"]) { --own: var(--lit-green); }
+:root svg.icon:has(> use[href$="#sun-moon"]) { --own: var(--lit-amber); }
+/* The page tabs along the top all share one picture: each takes the next colour, so they differ. */
+:root .top-tabs li:nth-child(8n+1) svg.icon { --own: var(--lit-amber); }
+:root .top-tabs li:nth-child(8n+2) svg.icon { --own: var(--lit-sky); }
+:root .top-tabs li:nth-child(8n+3) svg.icon { --own: var(--lit-pink); }
+:root .top-tabs li:nth-child(8n+4) svg.icon { --own: var(--lit-green); }
+:root .top-tabs li:nth-child(8n+5) svg.icon { --own: var(--lit-violet); }
+:root .top-tabs li:nth-child(8n+6) svg.icon { --own: var(--lit-orange); }
+:root .top-tabs li:nth-child(8n+7) svg.icon { --own: var(--lit-teal); }
+:root .top-tabs li:nth-child(8n+8) svg.icon { --own: var(--lit-blue); }
+:root :is(.sidebar, .site-header, .settings-menu, .top-tabs, .board-head) svg.icon:has(> use) { color: var(--own, currentColor); }
+/* The search field's magnifier too. */
+:root .site-header .search-open > svg.icon { color: var(--own); }
+/* --- App pictures exactly as their designers made them: no outline, no shadow, no tint. The
+       tile's light is at its lower edge, so it never sits on top of the picture. --- */
+:root :is(.tile, .home-tile) :is(.item-icon, .tile-icon, img) { filter: none; opacity: 1; mix-blend-mode: normal; }
+:root :is(.tile.kind-app, .tile.kind-link, .home-tile)::before {
+  background:
+    radial-gradient(120% 55% at 50% 118%, color-mix(in srgb, var(--own) calc(var(--punch) * 40%), transparent), transparent),
+    linear-gradient(to bottom, color-mix(in srgb, var(--own) calc(var(--punch) * 11%), transparent), transparent 4rem);
+}
+
+/* Chart series: Default draws them in its own app colours (the other themes use their state colours, set in bottleship.css). */
+/* html .chart-card: above the site sheet's .chart-card, below the light and high-contrast card rules. */
+:root:root, html .chart-card { --chart-2: var(--lit-amber); --chart-3: var(--lit-teal); --chart-4: var(--lit-pink); --chart-5: var(--lit-sky); --chart-6: var(--lit-lime); }
+
+/* Containers: Default draws "following" and "live" in its own green (the other themes use their done colour, set in bottleship.css). */
+:root:root .ct-follow[aria-pressed="true"] { border-color: var(--lit-green); color: var(--lit-green); }
+:root:root .ct-live { color: var(--lit-green); }
+
+/* The globe fades into this look's own page colour (static/bottleship.css). */
+:root .globe-stage .globe-fade { --globe-ground: var(--ground); }
+
+/* --- Controls in the colour of the part you are in (2026-12-21). Settings and a dashboard's
+       buttons already look like this; this takes it to every page. A pill is a small corner now
+       (the Corners choice still wins: square stays square). The part's colour leads: links, buttons,
+       the chosen filter, field edges, ticks, badges. Success is green, not blue. --- */
+:root:root { --pill: min(var(--radius-sm), var(--corner-pill, 999px)); }
+:root body {
+  --link: color-mix(in srgb, var(--here-2) calc(var(--own-ink) * 0.78), var(--text));
+  --accent: var(--link);
+  --accent-soft: color-mix(in srgb, var(--here) 16%, transparent);
+  --button: var(--here); --button-text: var(--on-lit);
+  --layer-3: color-mix(in srgb, var(--surface) 90%, var(--here));
+  --lit-glow: color-mix(in srgb, var(--here) 60%, transparent);
+  accent-color: var(--here);
+}
+/* Filters and choices: outlined, the chosen one tinted (as Settings' Appearance choices are). */
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .view-switch strong, .net-pill-btn) {
+  border: 1px solid color-mix(in srgb, var(--here) 40%, transparent); border-radius: var(--radius-sm);
+  background: none; color: var(--text); box-shadow: none;
+}
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover {
+  border-color: var(--here); background: color-mix(in srgb, var(--here) 10%, transparent);
+}
+:root :is(.choice a, .machine-tabs a, .monitor-tools .net-filters a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] {
+  background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); font-weight: 600;
+}
+:root .machine-tabs a:hover { background: color-mix(in srgb, var(--here) 10%, transparent); }
+:root .list-pages a:hover, :root .list-pages a:focus-visible { background: color-mix(in srgb, var(--here) 12%, transparent); }
+:root .list-pages a[aria-current="page"] { background: color-mix(in srgb, var(--here) 20%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
+:root .tab-count, :root .section-tabs .tab-count { border-radius: 0.375rem; background: color-mix(in srgb, var(--here) 16%, transparent); color: var(--text); }
+:root .bell-tabs a { border-radius: var(--radius-sm); }
+:root .bell-tabs a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
+/* The bell's count: a small tag in the bell's own pink, not a white pill. */
+:root .bell-count { border-radius: 0.375rem; background: var(--lit-pink); color: var(--on-lit); }
+/* Badges and tags: small corners; up and done are green, a check that isn't running is quiet. */
+:root :is(.status-light, .monitor-tag, .net-pill, .net-vlan, .users-chip, .wl-chip, .jp-tag, .kind-pills li, .port-recognised, .net-tall-port, .choice-pill) { border-radius: 0.375rem; }
+:root .status-light.status-unknown { border-color: color-mix(in srgb, var(--here) 40%, transparent); color: var(--muted); }
+/* Other round controls on the Network map and the Hosts map. */
+:root :is(.net-side-toggle, .net-ib, .net-flow-on, .net-card-small, .net-groupby ul) { border-radius: var(--radius-sm); }
+:root :is(.net-side-toggle, .net-ib) { border-color: color-mix(in srgb, var(--here) 45%, transparent); }
+:root :is(.net-side-toggle, .net-ib):hover { border-color: var(--here); background: color-mix(in srgb, var(--here) 10%, var(--surface)); }
+:root .net-flow-on { background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); }
+/* Fields: the part's colour at the edge, not grey. */
+:root :is(.text-input, select, textarea) { border-color: color-mix(in srgb, var(--here) 40%, transparent); }
+:root :is(.text-input, select, textarea):hover { border-color: color-mix(in srgb, var(--here) 70%, transparent); }
+:root :is(.text-input, select, textarea):focus { border-color: var(--here); box-shadow: 0 0 0 3px color-mix(in srgb, var(--here) 25%, transparent); }
+/* A field's edge, and a tick's, always stays 3:1 or more: the part's colour into the strong border. */
+:root :is(.text-input, select, textarea) { border-color: color-mix(in srgb, var(--here) 40%, var(--border)); }
+:root :is(.text-input, select, textarea):hover { border-color: color-mix(in srgb, var(--here) 70%, var(--border)); }
+/* Ticks and dots: drawn here, so unticked is not browser grey and ticked is the part's colour.
+   The switches keep the browser's own. */
+:root input[type="checkbox"]:not(.switch *), :root input[type="radio"] {
+  appearance: none; -webkit-appearance: none; position: relative; flex: none; margin: 0; cursor: pointer;
+  border: 1.5px solid color-mix(in srgb, var(--here) 40%, var(--border)); background: transparent;
+}
+:root input[type="checkbox"]:not(.switch *, .choice *), :root input[type="radio"]:not(.choice *) { inline-size: 1.125rem; block-size: 1.125rem; vertical-align: middle; }
+:root input[type="checkbox"]:not(.switch *) { border-radius: 0.3125rem; }
+:root input[type="radio"] { border-radius: 50%; }
+:root :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):hover { border-color: var(--here); }
+:root input[type="checkbox"]:not(.switch *):checked { background: var(--here); border-color: var(--here); }
+:root input[type="checkbox"]:not(.switch *):checked::after {
+  content: ""; position: absolute; inset-inline-start: 32%; inset-block-start: 10%; inline-size: 28%; block-size: 56%;
+  border: solid var(--on-lit); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+:root input[type="radio"]:checked { border-color: var(--here); background: radial-gradient(circle, var(--here) 0 42%, transparent 46%); }
+:root :is(input[type="checkbox"]:not(.switch *), input[type="radio"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:root input[type="checkbox"]:not(.switch *):disabled, :root input[type="radio"]:disabled { opacity: 0.5; cursor: not-allowed; }
+/* The top bar's "Home network only": a small outlined tag in the part's colour, not a grey pill. */
+:root .local-badge { border-radius: 0.375rem; background: transparent; border: 1px solid color-mix(in srgb, var(--here) 45%, transparent); color: var(--text); }
+/* "+ Add site" and the current Settings item: the part's colour, not lavender or indigo. */
+:root .settings-menu .site-add { border-radius: var(--radius-sm); color: var(--link); }
+:root .settings-menu a[aria-current] { background: color-mix(in srgb, var(--here) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--here) 45%, transparent); }
+:root .sidebar a[aria-current]:not(.icon-button) { background: color-mix(in srgb, var(--here) 16%, transparent); }
+/* Network: the map's kinds, the traffic and the "good" bars take Default's own colours, not blue and
+   violet. Download and upload are the teal and amber the traffic chart already uses. */
+:root :is(.net-graph, .net-table) {
+  --net-down: var(--lit-teal); --net-up: var(--lit-amber);
+  --net-k-internet: var(--lit-sky); --net-k-router: var(--lit-pink); --net-k-switch: var(--lit-green);
+  --net-k-ap: var(--lit-amber); --net-k-wireless: var(--lit-teal); --net-k-wired: var(--lit-orange); --net-k-unknown: var(--lit-slate);
+  --net-good: var(--lit-green); --net-good-quiet: var(--lit-green); --net-back: var(--lit-sky);
+  --net-on-fill: var(--on-lit);
+}
+:root .theme-in-use { border-radius: 0.375rem; border-color: color-mix(in srgb, var(--here) 55%, transparent); }
+/* Bar tracks and the quiet days: the part's colour, faint, not grey. */
+:root :is(.net-top-bar, .net-history-strip) { background: color-mix(in srgb, var(--here) 16%, var(--surface)); }
+:root .net-top-bar::-webkit-progress-bar { background: color-mix(in srgb, var(--here) 16%, var(--surface)); }
+:root .uptime-strip li { background: color-mix(in srgb, var(--here) 18%, var(--surface)); }
+
+/* More contrast: the part's colour at 40-50% is too faint for an edge (2.4:1 on black, 3:1 needed),
+   so every control's edge goes back to the strong border colour (the text colour for the chosen
+   and the hovered one). The corners stay small. */
+html.a11y-contrast .text-input, html.a11y-contrast select, html.a11y-contrast textarea, html.a11y-contrast .button:not(.button-danger), html.a11y-contrast .choice a, html.a11y-contrast .machine-tabs a, html.a11y-contrast .net-filters a, html.a11y-contrast .monitor-tools .net-filters a, html.a11y-contrast .uptime-shows .chip, html.a11y-contrast .board-pills a, html.a11y-contrast .view-switch a, html.a11y-contrast .view-switch strong, html.a11y-contrast .net-pill-btn, html.a11y-contrast .local-badge, html.a11y-contrast .status-light, html.a11y-contrast .net-side-toggle, html.a11y-contrast .net-ib, html.a11y-contrast .theme-in-use, html.a11y-contrast .choice > label, html.a11y-contrast .bell-tabs a, html.a11y-contrast input[type="checkbox"]:not(.switch *), html.a11y-contrast input[type="radio"] { border-color: var(--border) !important; }
+html.a11y-contrast .choice a[aria-current], html.a11y-contrast .machine-tabs a[aria-current], html.a11y-contrast .net-filters a[aria-current], html.a11y-contrast .monitor-tools .net-filters a[aria-current], html.a11y-contrast .uptime-shows .chip[aria-current], html.a11y-contrast .board-pills a[aria-current], html.a11y-contrast .view-switch strong[aria-current], html.a11y-contrast .text-input:hover, html.a11y-contrast select:hover, html.a11y-contrast textarea:hover, html.a11y-contrast .button-secondary:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .machine-tabs a:hover, html.a11y-contrast .net-filters a:hover, html.a11y-contrast .uptime-shows .chip:hover, html.a11y-contrast .board-pills a:hover { border-color: var(--text) !important; }
+@media (prefers-contrast: more) {
+  :root .text-input, :root select, :root textarea, :root .button:not(.button-danger), :root .choice a, :root .machine-tabs a, :root .net-filters a, :root .monitor-tools .net-filters a, :root .uptime-shows .chip, :root .board-pills a, :root .view-switch a, :root .view-switch strong, :root .net-pill-btn, :root .local-badge, :root .status-light, :root .net-side-toggle, :root .net-ib, :root .theme-in-use, :root .choice > label, :root .bell-tabs a, :root input[type="checkbox"]:not(.switch *), :root input[type="radio"] { border-color: var(--border) !important; }
+  :root .choice a[aria-current], :root .machine-tabs a[aria-current], :root .net-filters a[aria-current], :root .monitor-tools .net-filters a[aria-current], :root .uptime-shows .chip[aria-current], :root .board-pills a[aria-current], :root .view-switch strong[aria-current], :root .text-input:hover, :root select:hover, :root textarea:hover, :root .button-secondary:hover, :root .choice a:hover, :root .choice a:hover, :root .machine-tabs a:hover, :root .net-filters a:hover, :root .uptime-shows .chip:hover, :root .board-pills a:hover { border-color: var(--text) !important; }
+}
+/* Light: the map's ground is mid grey, where Default's light teal and amber (#0b7a73, #94610a) are about as
+   faint as the old blue and violet (2.0:1 and 2.0:1, against 2.0:1 and 2.2:1). A quarter darker keeps the
+   traffic clearer than before: 3.0:1 on that grey. Dark and high contrast (a black ground) keep the bright ones. */
+@media (prefers-color-scheme: light) {
+  :root:root:not([data-mode="dark"]) :is(.net-graph, .net-table) { --net-down: color-mix(in srgb, var(--lit-teal) 75%, #000000); --net-up: color-mix(in srgb, var(--lit-amber) 75%, #000000); }
+}
+:root:root[data-mode="light"] :is(.net-graph, .net-table) { --net-down: color-mix(in srgb, var(--lit-teal) 75%, #000000); --net-up: color-mix(in srgb, var(--lit-amber) 75%, #000000); }
+/* High contrast has a black ground in either mode, so the bright traffic colours stay (10:1). */
+html.a11y-contrast:root:root :is(.net-graph, .net-table) { --net-down: #2ad4c5; --net-up: #ffbf47; }
+@media (prefers-contrast: more) {
+  html:root:root:root :is(.net-graph, .net-table) { --net-down: #2ad4c5; --net-up: #ffbf47; }
+}

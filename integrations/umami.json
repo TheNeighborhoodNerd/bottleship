@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "key": "umami",
+  "name": "Umami",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/websites",
+      "rows": "data",
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{name}"
+          ],
+          "main": [
+            "site"
+          ],
+          "detail": [
+            "domain"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/websites",
+      "rows": "data",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "count_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "site": "{name}",
+    "domain": "{domain}",
+    "count": "{count|count}",
+    "count_label": "Websites"
+  },
+  "actions": []
+}

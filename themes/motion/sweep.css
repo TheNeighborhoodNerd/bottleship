@@ -1,0 +1,45 @@
+/* Sweep (#547): a slanted edge wipes the new page in, with a soft gleam.
+   Pride starts with it. Nothing moves for a device that asks for less
+   motion or with "Less motion" on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .site-header { view-transition-name: bs-header; }
+  .sidebar { view-transition-name: bs-menu; }
+  .top-tabs { view-transition-name: bs-tabs; }
+  ::view-transition-group(bs-header), ::view-transition-old(bs-header), ::view-transition-new(bs-header), ::view-transition-group(bs-menu), ::view-transition-old(bs-menu), ::view-transition-new(bs-menu), ::view-transition-group(bs-tabs), ::view-transition-old(bs-tabs), ::view-transition-new(bs-tabs) { animation: none; }
+  ::view-transition-old(root) { animation: sw-out 700ms linear both; }
+  ::view-transition-new(root) { animation: sw-in 700ms cubic-bezier(0.6, 0, 0.2, 1) both; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day-said, main > .page-head h1, main > h1) { animation: sw-gleam 1.4s ease-out 250ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day-line, main > .page-head .lead) { animation: sw-slide 0.7s cubic-bezier(0.16, 1, 0.3, 1) 350ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > *, .monitor-rows > li, tbody > tr, .admin-group, .machine-card, .settings-menu li) { animation: sw-slide 0.6s cubic-bezier(0.16, 1, 0.3, 1) 200ms backwards; }
+  :root:not(.a11y-calm) :is(.account-menu[open] ul, .bell-menu[open] .bell-panel, .more[open] .more-panel) { animation: sw-slide 260ms ease-out both; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(2) { animation-delay: 35ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(3) { animation-delay: 70ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(4) { animation-delay: 105ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(5) { animation-delay: 140ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(6) { animation-delay: 175ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(7) { animation-delay: 210ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(8) { animation-delay: 245ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(9) { animation-delay: 280ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(10) { animation-delay: 315ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(11) { animation-delay: 350ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(12) { animation-delay: 385ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(13) { animation-delay: 420ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(14) { animation-delay: 455ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(15) { animation-delay: 490ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(16) { animation-delay: 525ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(17) { animation-delay: 560ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(18) { animation-delay: 595ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(19) { animation-delay: 630ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(20) { animation-delay: 665ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(21) { animation-delay: 700ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(22) { animation-delay: 735ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(23) { animation-delay: 770ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(n+24) { animation-delay: 805ms; }
+  .board[data-editing] .board-grid > * { animation: none; }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; }
+@keyframes sw-out { to { filter: brightness(0.6); } }
+@keyframes sw-in { from { clip-path: polygon(0 0, 0 0, -30% 100%, -30% 100%); } to { clip-path: polygon(0 0, 140% 0, 110% 100%, -30% 100%); } }
+@keyframes sw-gleam { from { filter: brightness(1.7) drop-shadow(0 0 14px currentColor); } to { filter: brightness(1) drop-shadow(0 0 0 transparent); } }
+@keyframes sw-slide { from { opacity: 0; transform: translateX(-16px); } }

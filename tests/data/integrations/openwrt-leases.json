@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":2,"result":[0,{"dhcp_leases":[{"expires":39992,"hostname":"robins-phone","macaddr":"3C:22:FB:12:34:56","ipaddr":"192.168.1.23"},{"expires":2992,"hostname":"<script>x</script>","macaddr":"AA:BB:CC:00:11:22","duid":"01aabbcc001122","ipaddr":"192.168.1.40"}],"dhcp6_leases":[]}]}

@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "key": "standard",
+  "name": "Default",
+  "description": "Near-black or mid grey, lit by colour: every app lights its own tile, every page icon and each part of Bottleship has its own colour.",
+  "light": {
+    "text": "#0a0b10",
+    "muted": "#1e2028",
+    "background": "#9da0a9",
+    "surface": "#aaadb6",
+    "border": "#3c3f4b",
+    "link": "#171d84",
+    "focus": "#aab0ff",
+    "focus-outline": "#0a0b10",
+    "problem": "#5e0014",
+    "done": "#06265f",
+    "important": "#402300",
+    "button": "#242b94",
+    "button-text": "#ffffff"
+  },
+  "dark": {
+    "text": "#eceef6",
+    "muted": "#a1a6ba",
+    "background": "#0b0c12",
+    "surface": "#0f1119",
+    "border": "#6b7088",
+    "link": "#a3a9f7",
+    "focus": "#aab0ff",
+    "focus-outline": "#eceef6",
+    "problem": "#ff8080",
+    "done": "#6ea8ff",
+    "important": "#f2b04c",
+    "button": "#5058c8",
+    "button-text": "#ffffff"
+  },
+  "font": "geist",
+  "motion": "sharpen",
+  "corners": "round"
+}

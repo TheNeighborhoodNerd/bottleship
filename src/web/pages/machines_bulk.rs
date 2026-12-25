@@ -1,0 +1,304 @@
+//! Tick several containers and act on all of them (containers C2 task 13,
+//! spec 4.3): the tick boxes, the bar under a table, the form's handler and
+//! the run's page. The run itself is `machines::bulk`.
+
+use axum::response::Response;
+use ghostship_proto::{Container, ContainerAction};
+use maud::{Markup, html};
+
+use crate::auth::TwoStepAdminSession;
+use crate::machines::bulk::{self, BulkRefused, ItemState, Pick};
+use crate::machines::{self, words};
+use crate::web::confirm::Confirmed;
+use crate::web::pages::admin_machines::owners_machine_for_co_admin;
+use crate::web::pages::common::{ADMIN_MACHINES_BULK, MACHINES, MACHINES_BULK, redirect};
+use crate::web::pages::not_found;
+use crate::web::ui::{Ui, hidden_field, page_titled};
+use crate::web::{Context, Posted};
+
+/// The form the tick boxes belong to (they sit in the table, the form
+/// under it, so no form is put inside another).
+pub const FORM: &str = "bulk-containers";
+/// The Updates tab's own form.
+pub const UPDATES_FORM: &str = "bulk-updates";
+
+fn pick_value(machine: &str, container: &str) -> String {
+    [machine, "/", container].concat()
+}
+
+/// A container's tick box, or nothing for one Ghostship protects or whose
+/// name can't be sent.
+pub fn pick_box(form: &str, machine: &str, container: &Container, ticked: bool) -> Markup {
+    if container.protected || !words::container_name_ok(&container.name) {
+        return html! {};
+    }
+    pick_box_named(form, machine, &container.name, ticked)
+}
+
+/// [`pick_box`] for a name alone (the Updates tab's rows).
+pub fn pick_box_named(form: &str, machine: &str, container: &str, ticked: bool) -> Markup {
+    let id = ["pick-", form, "-", machine, "-", container].concat();
+    html! {
+        input.pick-box type="checkbox" name="pick" value=(pick_value(machine, container)) form=(form) id=(id) checked[ticked];
+        label.visually-hidden for=(id) { (words::bulk_select(container)) }
+    }
+}
+
+/// The actions for ticked containers, joined, in a list's head (the tick
+/// boxes belong to this form). Each machine's part is checked before
+/// sending: a machine that doesn't allow it (or whose Ghostship is older)
+/// says so in the run.
+pub fn head_actions(with_update: bool, back: &str) -> Markup {
+    let actions = [
+        ("start", words::BULK_START),
+        ("stop", words::BULK_STOP),
+        ("kill", words::BULK_KILL),
+        ("restart", words::BULK_RESTART),
+        ("pause", words::BULK_PAUSE),
+        ("resume", words::BULK_RESUME),
+    ];
+    html! {
+        form.ct-bulk #(FORM) method="post" action=(ADMIN_MACHINES_BULK) aria-label=(words::BULK_WITH) {
+            (hidden_field("back", back))
+            @for (value, word) in actions {
+                button type="submit" name="action" value=(value) { (word) }
+            }
+            @if with_update { button type="submit" name="action" value="update" { (words::BULK_UPDATE) } }
+        }
+    }
+}
+
+/// The Updates tab's bar: Update now (the window comes with task 14).
+pub fn updates_bar(select_all: &str) -> Markup {
+    html! {
+        form.bulk-bar #(UPDATES_FORM) method="post" action=(ADMIN_MACHINES_BULK) {
+            (hidden_field("back", "updates"))
+            (hidden_field("action", "update"))
+            button.button type="submit" name="when" value="now" { (words::UPDATES_NOW) }
+            button.button.button-secondary type="submit" name="when" value="window" { (words::UPDATES_IN_WINDOW) }
+            a href=(select_all) { (words::BULK_SELECT_ALL) }
+        }
+    }
+}
+
+/// An address with `all=1` added: the shown boxes drawn ticked.
+pub fn with_all(address: &str) -> String {
+    let join = if address.contains('?') { "&" } else { "?" };
+    [address, join, "all=1"].concat()
+}
+
+fn back_address(back: &str) -> String {
+    match back {
+        "updates" => [MACHINES, "?tab=updates"].concat(),
+        "section" => [crate::web::pages::common::CONTAINERS, "?part=containers"].concat(),
+        _ => [MACHINES, "?tab=containers"].concat(),
+    }
+}
+
+/// `POST /admin/machines/bulk`.
+pub async fn apply(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+    let admin = who.as_admin();
+    let Posted { context, answers } = posted;
+    let back = back_address(crate::web::pages::common::answer(&answers, "back"));
+    let refused = |said: &str| {
+        let token = machines::keep_answer(false, said.to_string());
+        redirect(&[back.as_str(), "&answer=", &token].concat())
+    };
+    let Some(action) =
+        ContainerAction::from_word(crate::web::pages::common::answer(&answers, "action"))
+    else {
+        return refused(words::BULK_NONE);
+    };
+    let values: Vec<&str> = answers.all("pick").collect();
+    let picks = match bulk::parse_picks(&values) {
+        Ok(picks) => picks,
+        Err(BulkRefused::None) => return refused(words::BULK_NONE),
+        Err(BulkRefused::TooMany) => return refused(words::BULK_TOO_MANY),
+    };
+    // The Co-Admin rule, per machine, before anything is sent.
+    let mut checked: Vec<Pick> = Vec::with_capacity(picks.len());
+    let mut owner_only: Vec<(String, bool)> = Vec::new();
+    for (machine, container) in picks {
+        let locked = match owner_only.iter().find(|(id, _)| *id == machine) {
+            Some((_, locked)) => *locked,
+            None => {
+                let locked = owners_machine_for_co_admin(&context, admin.account_id(), &machine)
+                    .await
+                    .unwrap_or(true);
+                owner_only.push((machine.clone(), locked));
+                locked
+            }
+        };
+        checked.push(Pick {
+            machine,
+            container,
+            refused: locked.then(|| words::LOGS_OWNER_ONLY.to_string()),
+        });
+    }
+    if action == ContainerAction::Update
+        && crate::web::pages::common::answer(&answers, "when") == "window"
+    {
+        let (ok, said) = queue_for_window(&context, &admin, checked).await;
+        let token = machines::keep_answer(ok, said);
+        return redirect(&[back.as_str(), "&answer=", &token].concat());
+    }
+    let hub = machines::Hub::new(context.state.db.clone());
+    match bulk::start(
+        hub,
+        context.state.db.clone(),
+        admin,
+        context.from,
+        action,
+        checked,
+    ) {
+        Some(token) => redirect(&[MACHINES_BULK, "?run=", &token].concat()),
+        None => refused(words::BULK_BUSY),
+    }
+}
+
+/// "Update in the window": each pick queued on its machine, or refused
+/// (no window there, or the Co-Admin rule). Logged per item.
+async fn queue_for_window(
+    context: &Context,
+    admin: &crate::auth::AdminSession,
+    picks: Vec<Pick>,
+) -> (bool, String) {
+    use crate::machines::update_window;
+    let (account, now, from) = (admin.account_id(), crate::web::now(), context.from);
+    let admin = admin.clone();
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let mut queued = 0usize;
+            let mut refused: Vec<String> = Vec::new();
+            for pick in picks {
+                let Some(machine) = machines::get(db, &pick.machine)? else {
+                    continue;
+                };
+                if let Some(why) = pick.refused {
+                    refused.push(crate::machines::words::about(&pick.container, &why));
+                    continue;
+                }
+                if !machine.allowed.iter().any(|word| word == "update") {
+                    refused.push(crate::machines::words::about(
+                        &pick.container,
+                        &words::not_allowed("update"),
+                    ));
+                    continue;
+                }
+                if update_window::get(db, &machine.id)?.is_none() {
+                    let why = words::updates_no_window_for(&machine.name);
+                    if !refused.contains(&why) {
+                        refused.push(why);
+                    }
+                    continue;
+                }
+                if update_window::queue(db, &machine.id, &pick.container, Some(account), now)? {
+                    queued += 1;
+                    let what = words::window_queued_one(&pick.container);
+                    crate::auth::record_admin_change(
+                        db,
+                        now,
+                        &admin,
+                        crate::auth::Event::SettingChanged,
+                        words::LOG_SUBJECT,
+                        Some((&machine.name, &what)),
+                        from,
+                    )?;
+                } else {
+                    refused.push(crate::machines::words::about(
+                        &pick.container,
+                        words::QUEUED_ALREADY,
+                    ));
+                }
+            }
+            Ok::<_, rusqlite::Error>((queued, refused))
+        })
+        .await;
+    match done {
+        Ok((queued, refused)) => {
+            let mut said = words::updates_queued(queued);
+            if !refused.is_empty() {
+                said.push(' ');
+                said.push_str(&refused.join(crate::machines::words::SPACE));
+            }
+            (refused.is_empty(), said)
+        }
+        Err(error) => {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+            (false, words::BULK_NONE.to_string())
+        }
+    }
+}
+
+fn state_words(state: &ItemState) -> (&'static str, Option<&str>) {
+    match state {
+        ItemState::Waiting => (words::BULK_WAITING, None),
+        ItemState::Working => (words::BULK_WORKING, None),
+        ItemState::Done(said) => (words::BULK_DONE, Some(said)),
+        ItemState::Refused(why) => (words::BULK_REFUSED, Some(why)),
+        ItemState::NoAnswer => (words::BULK_NO_ANSWER, None),
+    }
+}
+
+/// The run's list (inside `data-live`, so `machines.js` refreshes it).
+pub fn run_list(run: &bulk::Run) -> Markup {
+    html! {
+        div.table-scroll {
+            table.container-table.bulk-run {
+                thead {
+                    tr {
+                        th scope="col" { (words::UPDATES_COL_CONTAINER) }
+                        th scope="col" { (words::UPDATES_COL_MACHINE) }
+                        th scope="col" { (words::BULK_COL_STATE) }
+                    }
+                }
+                tbody {
+                    @for (machine, container, state) in &run.items {
+                        @let (word, said) = state_words(state);
+                        tr {
+                            th scope="row" { (container) }
+                            td { (run.names.get(machine).map_or(machine.as_str(), String::as_str)) }
+                            td {
+                                span class=([crate::machines::words::BULK_STATE_CLASS, word.replace(' ', "-").as_str()].concat()) { (word) }
+                                @if let Some(said) = said.filter(|said| !said.is_empty()) { (crate::machines::words::SPACE) span.muted { (said) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `GET /machines/bulk?run=<token>`.
+pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
+    let token = context.query.get("run").unwrap_or("");
+    if token.is_empty() || token.len() > 100 {
+        return not_found::missing(&context).await;
+    }
+    let ui = Ui::current();
+    let main = match bulk::get(token, crate::web::now()) {
+        None => html! {
+            h1 { (words::BULK_RUN_TITLE) }
+            p.notice role="status" { (words::BULK_RUN_GONE) }
+            p { a href=(MACHINES) { (words::BULK_BACK) } }
+        },
+        Some(run) => html! {
+            h1 { (words::bulk_run_heading(run.items.len())) }
+            p.lead { (words::bulk_run_action(run.action.word())) }
+            @if !run.finished() { (crate::web::pages::machines_tabs::live_controls()) }
+            div data-live="bulk-run" {
+                (run_list(&run))
+                @if run.finished() { p role="status" { (words::BULK_RUN_FINISHED) } }
+            }
+            p { a href=(MACHINES) { (words::BULK_BACK) } }
+        },
+    };
+    page_titled(&ui, words::BULK_RUN_TITLE, false, main)
+}
+
+#[cfg(test)]
+#[path = "../machines_bulk_tests.rs"]
+mod tests;

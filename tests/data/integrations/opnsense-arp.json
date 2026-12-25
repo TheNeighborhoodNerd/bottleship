@@ -1,0 +1,55 @@
+{
+  "total": 4,
+  "rowCount": 4,
+  "current": 1,
+  "rows": [
+    {
+      "mac": "02:00:00:aa:00:01",
+      "ip": "192.168.1.20",
+      "intf": "igb1",
+      "expired": false,
+      "expires": 1150,
+      "permanent": false,
+      "type": "ethernet",
+      "manufacturer": "Made Up Devices Ltd",
+      "hostname": "nas",
+      "intf_description": "LAN"
+    },
+    {
+      "mac": "02:00:00:AA:00:02",
+      "ip": "192.168.1.21",
+      "intf": "igb1",
+      "expired": false,
+      "expires": -1,
+      "permanent": true,
+      "type": "ethernet",
+      "manufacturer": "",
+      "hostname": "",
+      "intf_description": "LAN"
+    },
+    {
+      "mac": "02:00:00:aa:00:03",
+      "ip": "192.168.1.22",
+      "intf": "igb1",
+      "expired": false,
+      "expires": 900,
+      "permanent": false,
+      "type": "ethernet",
+      "manufacturer": "Made Up",
+      "hostname": "<script>x</script>",
+      "intf_description": "LAN"
+    },
+    {
+      "mac": "not-a-mac",
+      "ip": "192.168.1.99",
+      "intf": "igb1",
+      "expired": false,
+      "expires": 900,
+      "permanent": false,
+      "type": "ethernet",
+      "manufacturer": "",
+      "hostname": "ghost",
+      "intf_description": "LAN"
+    }
+  ]
+}

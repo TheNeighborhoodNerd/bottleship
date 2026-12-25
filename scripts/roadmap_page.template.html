@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bottleship Roadmap</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- No outside fonts (#465): the system's own, so opening this page contacts nobody. -->
+<style>
+/* Layout: a ship's log — one column of milestones, each a numbered run of steps on a waterline rail. */
+:root {
+  --bg: #f3f6f6; --panel: #ffffff; --fg: #15232b; --muted: #55666e; --line: #d5dfe1;
+  --accent: #1f6f78; --accent-soft: #dcecee;
+  --done: #2f7d4f; --done-soft: #dff0e5; --work: #9a6a12; --work-soft: #f6ecd6; --todo: #6a7a82; --todo-soft: #e7edef;
+  --font-display: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f181d; --panel: #16222a; --fg: #e3ecef; --muted: #98aab2; --line: #2a3a43;
+  --accent: #6cc3cb; --accent-soft: #1b3a40;
+  --done: #78c995; --done-soft: #183526; --work: #e2b45a; --work-soft: #3a2e14; --todo: #9aabb3; --todo-soft: #222f36;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0f181d; --panel: #16222a; --fg: #e3ecef; --muted: #98aab2; --line: #2a3a43;
+  --accent: #6cc3cb; --accent-soft: #1b3a40;
+  --done: #78c995; --done-soft: #183526; --work: #e2b45a; --work-soft: #3a2e14; --todo: #9aabb3; --todo-soft: #222f36;
+  color-scheme: dark; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font-body); }
+.wrap { max-width: 960px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 28px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: 2rem; letter-spacing: -0.01em; }
+.lede { margin: 6px 0 0; color: var(--muted); max-width: 65ch; }
+.summary { display: grid; gap: 10px; }
+.bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--todo-soft); }
+.seg.done { background: var(--done); } .seg.work { background: var(--work); } .seg.todo { background: var(--todo-soft); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.ms { display: grid; gap: 8px; }
+.ms > details { display: grid; gap: 8px; }
+.ms > details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; cursor: pointer;
+  border-bottom: 2px solid var(--line); padding-bottom: 6px; list-style: none; }
+.ms > details > summary h2 { flex: 1 1 auto; }
+.ms > details[open] > .blurb { margin-top: 8px; }
+summary::-webkit-details-marker { display: none; }
+summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.chev { width: 0.6rem; height: 0.6rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg); transition: transform 0.15s; align-self: center; margin: 0 4px; flex: none; }
+details[open] > summary > .chev { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
+.foldbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.foldbar button { font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.foldbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ms h2 { font-size: 1.25rem; }
+.tally { font-size: 0.8rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.blurb { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 65ch; }
+.steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 6px 8px; }
+.num { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; text-align: center; border-radius: 50%;
+  width: 2rem; height: 2rem; line-height: 2rem; font-variant-numeric: tabular-nums; }
+.step.done .num { background: var(--done-soft); color: var(--done); }
+.step.work .num { background: var(--work-soft); color: var(--work); }
+.step.todo .num { background: var(--todo-soft); color: var(--todo); }
+.step > details > summary { display: grid; grid-template-columns: 2.2rem 1fr auto; gap: 10px; align-items: center; cursor: pointer; list-style: none; }
+.shead { min-width: 0; display: grid; gap: 0; }
+.ptally { color: var(--muted); font-variant-numeric: tabular-nums; }
+.body { min-width: 0; display: grid; gap: 4px; margin: 6px 0 4px calc(2.2rem + 10px); }
+@media (max-width: 480px) { .body { margin-left: 0; } }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.step h3 { font-size: 1rem; font-weight: 500; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 0.8rem; }
+code, .feat { font-family: var(--font-mono); font-size: 0.75rem; }
+code { color: var(--accent); }
+.pill { font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.step.done .pill { background: var(--done-soft); color: var(--done); }
+.step.work .pill { background: var(--work-soft); color: var(--work); }
+.step.todo .pill { background: var(--todo-soft); color: var(--todo); }
+.next { font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent);
+  background: var(--accent-soft); padding: 1px 8px; border-radius: 4px; }
+.note { margin: 0; font-size: 0.9rem; max-width: 72ch; overflow-wrap: anywhere; }
+.note strong { font-weight: 600; }
+a { color: var(--accent); }
+.feature { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 4px; scroll-margin-top: 16px; }
+.fhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.feature h4 { margin: 0; font: 600 0.95rem/1.35 var(--font-body); }
+.what { margin: 0; font-size: 0.9rem; max-width: 72ch; }
+.fnotes { display: grid; gap: 2px; font-size: 0.8rem; color: var(--muted); max-width: 72ch; overflow-wrap: anywhere; }
+.fnotes p { margin: 0; }
+.prio { font-size: 0.72rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.prio.must { background: var(--accent-soft); color: var(--accent); }
+.prio.should { background: var(--done-soft); color: var(--done); }
+.prio.nice { background: var(--work-soft); color: var(--work); }
+.prio.later { background: var(--todo-soft); color: var(--todo); }
+.pill.done { background: var(--done-soft); color: var(--done); }
+.pill.work { background: var(--work-soft); color: var(--work); }
+.pill.todo { background: var(--todo-soft); color: var(--todo); }
+.scroll { overflow-x: auto; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+th { font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+table.parts { min-width: 480px; }
+#ftable { min-width: 680px; background: var(--panel); }
+td.n { font-variant-numeric: tabular-nums; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs a { font-weight: 600; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; padding: 8px 14px; }
+.tabs a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tabs a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.filters label { display: grid; gap: 2px; font-size: 0.8rem; color: var(--muted); }
+input, select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.view { display: grid; gap: 28px; }
+[hidden] { display: none !important; }
+.foot { font-size: 0.8rem; color: var(--muted); }
+.partbox { display: grid; gap: 4px; }
+.parthead { margin: 0; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 0.875rem; }
+.checks li { display: grid; grid-template-columns: 1.25rem 1fr; gap: 6px; align-items: start; overflow-wrap: anywhere; }
+.checks .mark { font-weight: 700; text-align: center; border-radius: 4px; line-height: 1.35; }
+.checks li.done .mark { color: var(--done); background: var(--done-soft); }
+.checks li.work .mark { color: var(--work); background: var(--work-soft); }
+.checks li.todo .mark { color: var(--todo); background: var(--todo-soft); }
+.checks li.todo { color: var(--muted); }
+.checks li.skip { color: var(--muted); }
+.checks li.skip .mark { color: var(--muted); }
+.checks li.skip .ptext { text-decoration: line-through; text-decoration-color: var(--line); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.applist { display: block; columns: 2 320px; column-gap: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.applist li { break-inside: avoid; margin-bottom: 3px; }
+.adetail { color: var(--muted); }
+.applist li.done strong, .applist li.work strong { color: var(--fg); }
+.appfilter { display: flex; flex-wrap: wrap; gap: 6px; }
+.appfilter button { font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+.appfilter button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.appfilter button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.more > summary { cursor: pointer; font-size: 0.8rem; color: var(--accent); font-weight: 600; width: max-content; }
+.more[open] { display: grid; gap: 4px; }
+.more[open] > summary { margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>Bottleship roadmap</h1>
+    <p class="lede">The order Bottleship gets built in, one step at a time. Each step ends with something you can try. Step numbers change when steps move; the ids (<code>s41</code>) and feature ids (<code>f08</code>) never do.</p>
+  </header>
+  <section class="summary" aria-label="Progress">
+    <p style="margin:0">{{SUMMARY}}</p>
+    <div class="bar" role="img" aria-label="{{DONE}} done, {{WORK}} in progress, {{TODO}} not started">{{BAR}}</div>
+    <div class="legend"><span><i style="background:var(--done)"></i>Done {{DONE}}</span><span><i style="background:var(--work)"></i>In progress {{WORK}}</span><span><i style="background:var(--todo)"></i>Not started {{TODO}}</span></div>
+  </section>
+  <nav class="tabs" aria-label="Views"><a href="#roadmap" id="tab-roadmap" aria-current="page">Roadmap</a><a href="#features" id="tab-features">All {{FEATURE_COUNT}} features</a><a href="#apps" id="tab-apps">Apps ({{APP_COUNT}})</a><a href="#ghostship" id="tab-ghostship">Ghostship ({{GHOSTSHIP_COUNT}})</a></nav>
+  <div class="foldbar" id="foldbar"><button type="button" data-fold="open">Open all</button><button type="button" data-fold="close">Close all</button><button type="button" data-fold="unfinished">Only unfinished open</button></div>
+  <div class="view" id="view-roadmap">
+{{SECTIONS}}
+  </div>
+  <div class="view" id="view-features" hidden>
+    <div class="filters">
+      <label for="fq">Search<input id="fq" type="search" placeholder="Name, id or step"></label>
+      <label for="fp">Priority<select id="fp"><option value="">All</option><option value="must">Must have</option><option value="should">Should have</option><option value="nice">Nice to have</option><option value="later">Later</option></select></label>
+      <span id="fcount" class="foot" aria-live="polite"></span>
+    </div>
+    <div class="scroll"><table id="ftable"><thead><tr><th>Id</th><th>Feature</th><th>Priority</th><th>Step</th><th>Step name</th><th>Status</th></tr></thead><tbody>
+{{FEATURE_ROWS}}
+    </tbody></table></div>
+  </div>
+  <div class="view" id="view-apps" hidden>
+{{APPS}}
+  </div>
+  <div class="view" id="view-ghostship" hidden>
+{{GHOSTSHIP}}
+  </div>
+  <p class="foot">Drawn from docs/ROADMAP.md in the Bottleship repository by scripts/roadmap_page.py. ROADMAP.md is the roadmap; edit it there, not here.</p>
+</main>
+<script>
+(function () {
+  var views = { roadmap: document.getElementById("view-roadmap"), features: document.getElementById("view-features"), apps: document.getElementById("view-apps"), ghostship: document.getElementById("view-ghostship") };
+  function show() {
+    var h = location.hash.slice(1);
+    var target = (h === "features" || h === "apps" || h === "ghostship") ? h : "roadmap";
+    Object.keys(views).forEach(function (k) {
+      views[k].hidden = k !== target;
+      var t = document.getElementById("tab-" + k);
+      if (k === target) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+    });
+    document.getElementById("foldbar").hidden = target !== "roadmap";
+    if (h && !views[h]) {
+      var el = document.getElementById(h);
+      if (el) { for (var d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true; if (el.tagName === "LI") { var own = el.querySelector("details"); if (own) own.open = true; } el.scrollIntoView(); }
+    }
+  }
+  window.addEventListener("hashchange", show); show();
+  var list = document.getElementById("applist");
+  document.querySelectorAll(".appfilter button").forEach(function (b, _, all) {
+    b.addEventListener("click", function () {
+      var want = b.getAttribute("data-show");
+      all.forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+      list.querySelectorAll("li").forEach(function (li) { li.hidden = want !== "all" && !li.classList.contains(want); });
+    });
+  });
+  document.getElementById("foldbar").addEventListener("click", function (e) {
+    var how = e.target.getAttribute && e.target.getAttribute("data-fold"); if (!how) return;
+    views.roadmap.querySelectorAll("details").forEach(function (d) {
+      if (d.classList.contains("more")) { d.open = how === "open"; return; }
+      if (how === "unfinished") {
+        var host = d.parentElement;
+        d.open = host.classList.contains("ms") ? !!host.querySelector(".step:not(.done)") : !host.classList.contains("done");
+      } else d.open = how === "open";
+    });
+  });
+  var q = document.getElementById("fq"), p = document.getElementById("fp"), c = document.getElementById("fcount");
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#ftable tbody tr"));
+  function filter() {
+    var text = q.value.trim().toLowerCase(), prio = p.value, n = 0;
+    rows.forEach(function (r) {
+      var ok = (!prio || r.dataset.prio === prio) && (!text || r.textContent.toLowerCase().indexOf(text) !== -1);
+      r.hidden = !ok; if (ok) n++;
+    });
+    c.textContent = n + " of " + rows.length + " shown";
+  }
+  q.addEventListener("input", filter); p.addEventListener("change", filter); filter();
+})();
+</script>
+</body>
+</html>

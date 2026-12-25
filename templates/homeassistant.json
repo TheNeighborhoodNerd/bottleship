@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "key": "homeassistant",
+  "name": "Home Assistant",
+  "description": "Runs your smart home: lights, sensors and automations.",
+  "category": "home",
+  "integration": "homeassistant",
+  "note": "Finding devices on your network on its own needs the host's network: that is power over the machine, so it needs the word stack_powers in GHOSTSHIP_ALLOW on that machine; then Edit can swap the port line for Network=host.",
+  "fields": [
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "8123",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "homeassistant.container": "[Unit]\nDescription=Home Assistant\n\n[Container]\nImage=ghcr.io/home-assistant/home-assistant:stable\nContainerName={{stack}}\nPublishPort={{port}}:8123\nEnvironment=TZ={{timezone}}\nVolume=homeassistant-config.volume:/config\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "homeassistant-config.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  homeassistant:\n    image: ghcr.io/home-assistant/home-assistant:stable\n    restart: unless-stopped\n    environment:\n      TZ: {{timezone}}\n    ports:\n      - target: 8123\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\nvolumes:\n  config: {}\n"
+}

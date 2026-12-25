@@ -1,0 +1,126 @@
+{
+  "format": 1,
+  "key": "youtarr",
+  "name": "Youtarr",
+  "version": "1.0.0",
+  "find": {
+    "images": ["dialmaster/youtarr"],
+    "port": 3011,
+    "key_hint": "A status key: Youtarr Settings, API keys, role status_read"
+  },
+  "needs_key": true,
+  "private": true,
+  "health": {
+    "path": "/api/health",
+    "expect": "healthy"
+  },
+  "sign_in": {
+    "style": "header",
+    "name": "x-api-key"
+  },
+  "reads": [
+    {
+      "path": "/api/status/summary",
+      "lines": [
+        {
+          "main": [
+            "channels"
+          ],
+          "detail": [
+            "channels_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "main": [
+            "videos"
+          ],
+          "detail": [
+            "videos_label"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "storage"
+          ],
+          "detail": [
+            "storage_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{downloads.paused|true}"
+          ],
+          "main": [
+            "paused"
+          ],
+          "detail": [
+            "paused_label"
+          ]
+        },
+        {
+          "require": [
+            "{downloads.videosDownloading|not:0}"
+          ],
+          "main": [
+            "downloading"
+          ],
+          "detail": [
+            "downloading_label"
+          ]
+        },
+        {
+          "require": [
+            "{lastRun.status}"
+          ],
+          "main": [
+            "last_run"
+          ],
+          "detail": [
+            "last_run_failed"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/status/summary",
+      "rows": "recentDownloads",
+      "limit": 3,
+      "lines": [
+        {
+          "require": [
+            "{title|string}"
+          ],
+          "main": [
+            "title"
+          ],
+          "detail": [
+            "channel"
+          ],
+          "moment": "downloadedAt",
+          "look": "past"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "channels": "{library.channels|count|grouped}",
+    "channels_label": "Channels followed",
+    "videos": "{library.videos|count|grouped}",
+    "videos_label": "Videos on disk",
+    "storage": "{library.storageBytes|size}",
+    "storage_label": "Used by downloads",
+    "paused": "Downloads paused",
+    "paused_label": "A storage limit is reached",
+    "downloading": "{downloads.videosDownloading|count|grouped}",
+    "downloading_label": "Downloading now",
+    "last_run": "Last run: {lastRun.downloaded|count|grouped} downloaded",
+    "last_run_failed": "{lastRun.failed|not:0|count|grouped} failed",
+    "title": "{title}",
+    "channel": "{channel}"
+  },
+  "actions": []
+}

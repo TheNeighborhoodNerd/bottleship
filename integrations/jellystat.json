@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "key": "jellystat",
+  "name": "Jellystat",
+  "version": "1.0.0",
+  "find": {
+    "images": [
+      "cyfershepard/jellystat"
+    ],
+    "port": 3000
+  },
+  "sign_in": {
+    "style": "none"
+  },
+  "privacy": {
+    "records": [
+      "It keeps every play on Jellyfin: who, what, when, on which device and app, and the IP address.",
+      "It keeps each Jellyfin user's name and when they last signed in and were last active."
+    ],
+    "why": "So the admin can see how the Jellyfin server is used.",
+    "how_long": "Jellystat sets no time limit for plays.",
+    "member_accounts": false,
+    "evidence": [
+      "2026-12-app-data-sheets#jellystat-play-fields",
+      "2026-12-app-data-sheets#jellystat-play-address",
+      "2026-12-app-data-sheets#jellystat-user-fields",
+      "2026-12-app-data-sheets#jellystat-no-limit",
+      "2026-12-app-data-sheets#jellystat-one-account"
+    ]
+  }
+}

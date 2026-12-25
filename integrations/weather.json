@@ -1,0 +1,371 @@
+{
+  "format": 1,
+  "key": "weather",
+  "name": "Weather (Open-Meteo)",
+  "version": "1.1.1",
+  "needs_key": true,
+  "sign_in": {
+    "style": "place"
+  },
+  "every": 600,
+  "reads": [
+    {
+      "path": "/v1/forecast?current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=7&timezone=auto",
+      "lines": [
+        {
+          "main": [
+            "now_icon",
+            "now"
+          ],
+          "detail": [
+            "sky",
+            "feels"
+          ],
+          "needed": true,
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "icon_now"
+            },
+            {
+              "label": "col_sky",
+              "value": "sky"
+            },
+            {
+              "label": "col_feels",
+              "value": "feels_temp"
+            },
+            {
+              "label": "col_high",
+              "value": "high_0"
+            },
+            {
+              "label": "col_low",
+              "value": "low_0"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_0"
+            }
+          ]
+        },
+        {
+          "main": [
+            "today"
+          ],
+          "detail": [
+            "rain"
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.1|string}"
+          ],
+          "main": [
+            "day_1"
+          ],
+          "detail": [
+            "rain_1"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_1"
+            },
+            {
+              "label": "col_high",
+              "value": "high_1"
+            },
+            {
+              "label": "col_low",
+              "value": "low_1"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_1"
+            }
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.2|string}"
+          ],
+          "main": [
+            "day_2"
+          ],
+          "detail": [
+            "rain_2"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_2"
+            },
+            {
+              "label": "col_high",
+              "value": "high_2"
+            },
+            {
+              "label": "col_low",
+              "value": "low_2"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_2"
+            }
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.3|string}"
+          ],
+          "main": [
+            "day_3"
+          ],
+          "detail": [
+            "rain_3"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_3"
+            },
+            {
+              "label": "col_high",
+              "value": "high_3"
+            },
+            {
+              "label": "col_low",
+              "value": "low_3"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_3"
+            }
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.4|string}"
+          ],
+          "main": [
+            "day_4"
+          ],
+          "detail": [
+            "rain_4"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_4"
+            },
+            {
+              "label": "col_high",
+              "value": "high_4"
+            },
+            {
+              "label": "col_low",
+              "value": "low_4"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_4"
+            }
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.5|string}"
+          ],
+          "main": [
+            "day_5"
+          ],
+          "detail": [
+            "rain_5"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_5"
+            },
+            {
+              "label": "col_high",
+              "value": "high_5"
+            },
+            {
+              "label": "col_low",
+              "value": "low_5"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_5"
+            }
+          ]
+        },
+        {
+          "require": [
+            "{daily.time.6|string}"
+          ],
+          "main": [
+            "day_6"
+          ],
+          "detail": [
+            "rain_6"
+          ],
+          "cells": [
+            {
+              "label": "col_icon",
+              "value": "dayicon_6"
+            },
+            {
+              "label": "col_high",
+              "value": "high_6"
+            },
+            {
+              "label": "col_low",
+              "value": "low_6"
+            },
+            {
+              "label": "col_rain",
+              "value": "rain_6"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "now_icon": "{current.weather_code|word:icon} {current.temperature_2m|decimal} {current_units.temperature_2m|string}",
+    "now": "{current.temperature_2m|decimal} {current_units.temperature_2m|string}",
+    "feels": "feels like {current.apparent_temperature|decimal} {current_units.apparent_temperature|string}",
+    "today": "High {daily.temperature_2m_max.0|decimal} {daily_units.temperature_2m_max|string}, low {daily.temperature_2m_min.0|decimal} {daily_units.temperature_2m_min|string}",
+    "rain": "{daily.precipitation_probability_max.0|count}% chance of rain",
+    "sky": "{current.weather_code|word:skyi}",
+    "wmo_0": "Clear sky",
+    "wmo_1": "Mainly clear",
+    "wmo_2": "Partly cloudy",
+    "wmo_3": "Overcast",
+    "wmo_45": "Fog",
+    "wmo_48": "Freezing fog",
+    "wmo_51": "Light drizzle",
+    "wmo_53": "Drizzle",
+    "wmo_55": "Heavy drizzle",
+    "wmo_56": "Light freezing drizzle",
+    "wmo_57": "Freezing drizzle",
+    "wmo_61": "Light rain",
+    "wmo_63": "Rain",
+    "wmo_65": "Heavy rain",
+    "wmo_66": "Light freezing rain",
+    "wmo_67": "Freezing rain",
+    "wmo_71": "Light snow",
+    "wmo_73": "Snow",
+    "wmo_75": "Heavy snow",
+    "wmo_77": "Snow grains",
+    "wmo_80": "Light showers",
+    "wmo_81": "Showers",
+    "wmo_82": "Heavy showers",
+    "wmo_85": "Light snow showers",
+    "wmo_86": "Snow showers",
+    "wmo_95": "Thunderstorm",
+    "wmo_96": "Thunderstorm with hail",
+    "wmo_99": "Thunderstorm with heavy hail",
+    "col_icon": "Icon",
+    "col_sky": "Sky",
+    "col_feels": "Feels",
+    "col_high": "High",
+    "col_low": "Low",
+    "col_rain": "Rain",
+    "icon_now": "{current.weather_code|word:icon}",
+    "feels_temp": "{current.apparent_temperature|decimal}°",
+    "high_0": "{daily.temperature_2m_max.0|decimal}°",
+    "low_0": "{daily.temperature_2m_min.0|decimal}°",
+    "rain_0": "{daily.precipitation_probability_max.0|count}%",
+    "high_1": "{daily.temperature_2m_max.1|decimal}°",
+    "low_1": "{daily.temperature_2m_min.1|decimal}°",
+    "rain_1": "{daily.precipitation_probability_max.1|count}%",
+    "day_1": "{daily.time.1|string} · High {daily.temperature_2m_max.1|decimal}°, low {daily.temperature_2m_min.1|decimal}°",
+    "high_2": "{daily.temperature_2m_max.2|decimal}°",
+    "low_2": "{daily.temperature_2m_min.2|decimal}°",
+    "rain_2": "{daily.precipitation_probability_max.2|count}%",
+    "day_2": "{daily.time.2|string} · High {daily.temperature_2m_max.2|decimal}°, low {daily.temperature_2m_min.2|decimal}°",
+    "high_3": "{daily.temperature_2m_max.3|decimal}°",
+    "low_3": "{daily.temperature_2m_min.3|decimal}°",
+    "rain_3": "{daily.precipitation_probability_max.3|count}%",
+    "day_3": "{daily.time.3|string} · High {daily.temperature_2m_max.3|decimal}°, low {daily.temperature_2m_min.3|decimal}°",
+    "high_4": "{daily.temperature_2m_max.4|decimal}°",
+    "low_4": "{daily.temperature_2m_min.4|decimal}°",
+    "rain_4": "{daily.precipitation_probability_max.4|count}%",
+    "day_4": "{daily.time.4|string} · High {daily.temperature_2m_max.4|decimal}°, low {daily.temperature_2m_min.4|decimal}°",
+    "high_5": "{daily.temperature_2m_max.5|decimal}°",
+    "low_5": "{daily.temperature_2m_min.5|decimal}°",
+    "rain_5": "{daily.precipitation_probability_max.5|count}%",
+    "day_5": "{daily.time.5|string} · High {daily.temperature_2m_max.5|decimal}°, low {daily.temperature_2m_min.5|decimal}°",
+    "high_6": "{daily.temperature_2m_max.6|decimal}°",
+    "low_6": "{daily.temperature_2m_min.6|decimal}°",
+    "rain_6": "{daily.precipitation_probability_max.6|count}%",
+    "day_6": "{daily.time.6|string} · High {daily.temperature_2m_max.6|decimal}°, low {daily.temperature_2m_min.6|decimal}°",
+    "icon_0": "☀️",
+    "icon_45": "🌫️",
+    "icon_48": "🌫️",
+    "icon_51": "🌦️",
+    "icon_53": "🌦️",
+    "icon_55": "🌧️",
+    "icon_56": "🌧️",
+    "icon_57": "🌧️",
+    "icon_61": "🌧️",
+    "icon_63": "🌧️",
+    "icon_65": "🌧️",
+    "icon_66": "🌧️",
+    "icon_67": "🌧️",
+    "icon_71": "🌨️",
+    "icon_73": "🌨️",
+    "icon_75": "❄️",
+    "icon_77": "🌨️",
+    "icon_80": "🌦️",
+    "icon_81": "🌧️",
+    "icon_82": "⛈️",
+    "icon_85": "🌨️",
+    "icon_86": "🌨️",
+    "icon_95": "⛈️",
+    "icon_96": "⛈️",
+    "icon_99": "⛈️",
+    "dayicon_1": "{daily.weather_code.1|word:icon}",
+    "dayicon_2": "{daily.weather_code.2|word:icon}",
+    "dayicon_3": "{daily.weather_code.3|word:icon}",
+    "dayicon_4": "{daily.weather_code.4|word:icon}",
+    "dayicon_5": "{daily.weather_code.5|word:icon}",
+    "dayicon_6": "{daily.weather_code.6|word:icon}",
+    "icon_1": "🌤️",
+    "icon_2": "⛅",
+    "icon_3": "☁️",
+    "skyi_0": "☀️ Clear sky",
+    "skyi_1": "🌤️ Mainly clear",
+    "skyi_2": "⛅ Partly cloudy",
+    "skyi_3": "☁️ Overcast",
+    "skyi_45": "🌫️ Fog",
+    "skyi_48": "🌫️ Freezing fog",
+    "skyi_51": "🌦️ Light drizzle",
+    "skyi_53": "🌦️ Drizzle",
+    "skyi_55": "🌧️ Heavy drizzle",
+    "skyi_56": "🌧️ Light freezing drizzle",
+    "skyi_57": "🌧️ Freezing drizzle",
+    "skyi_61": "🌧️ Light rain",
+    "skyi_63": "🌧️ Rain",
+    "skyi_65": "🌧️ Heavy rain",
+    "skyi_66": "🌧️ Light freezing rain",
+    "skyi_67": "🌧️ Freezing rain",
+    "skyi_71": "🌨️ Light snow",
+    "skyi_73": "🌨️ Snow",
+    "skyi_75": "❄️ Heavy snow",
+    "skyi_77": "🌨️ Snow grains",
+    "skyi_80": "🌦️ Light showers",
+    "skyi_81": "🌧️ Showers",
+    "skyi_82": "⛈️ Heavy showers",
+    "skyi_85": "🌨️ Light snow showers",
+    "skyi_86": "🌨️ Snow showers",
+    "skyi_95": "⛈️ Thunderstorm",
+    "skyi_96": "⛈️ Thunderstorm with hail",
+    "skyi_99": "⛈️ Thunderstorm with heavy hail"
+  },
+  "actions": []
+}

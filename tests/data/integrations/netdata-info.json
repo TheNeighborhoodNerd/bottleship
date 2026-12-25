@@ -1,0 +1,11 @@
+{
+ "version": "v2.13.0",
+ "alarms": {
+  "normal": 661,
+  "warning": 1,
+  "critical": 0
+ },
+ "cores_total": "16",
+ "ram_total": "25203679232",
+ "total_disk_space": "322122547200"
+}

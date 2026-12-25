@@ -1,0 +1,1892 @@
+[
+  {
+    "seriesId": 1,
+    "tvdbId": 12035044,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 8,
+    "title": "Curb Your Expectations",
+    "airDate": "2026-11-22",
+    "airDateUtc": "2026-11-23T01:00:00Z",
+    "runtime": 0,
+    "overview": "After Krusty's latest marriage ends in spectacular fashion, he swears off love forever, only to discover his perfect match in a familiar face. Can a selfish, emotionally stunted TV clown forge a new family and finally win the love he doesn't deserve?",
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 815,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 883
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038465,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 9,
+    "title": "Jersey Score",
+    "airDate": "2026-11-29",
+    "airDateUtc": "2026-11-30T01:00:00Z",
+    "runtime": 0,
+    "overview": "When Chief Wiggum learns his son Ralph is a martial arts prodigy, he scrambles to find money to pay for lessons. Luckily Bart is there to help with a scheme to sell stolen sports merchandise.",
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 816,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 884
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038459,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 10,
+    "title": "Don't Marge with Texas",
+    "airDate": "2026-12-06",
+    "airDateUtc": "2026-12-07T01:00:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 817,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 885
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038460,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 11,
+    "title": "Bog",
+    "airDate": "2026-12-13",
+    "airDateUtc": "2026-12-14T01:00:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 818,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 886
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038461,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 12,
+    "title": "The Offendables",
+    "airDate": "2026-12-20",
+    "airDateUtc": "2026-12-21T01:00:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 819,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 887
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038462,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 13,
+    "title": "Lock, Stock and One Stupid Narrator",
+    "airDate": "2026-12-27",
+    "airDateUtc": "2026-12-28T01:00:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 820,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 888
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038463,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 14,
+    "title": "Billionaire on the Bayou",
+    "airDate": "2027-01-03",
+    "airDateUtc": "2027-01-04T01:00:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 821,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 889
+  },
+  {
+    "seriesId": 1,
+    "tvdbId": 12038464,
+    "episodeFileId": 0,
+    "seasonNumber": 38,
+    "episodeNumber": 15,
+    "title": "Lenny Goes Squiggy",
+    "airDate": "2027-01-03",
+    "airDateUtc": "2027-01-04T01:24:00Z",
+    "runtime": 0,
+    "hasFile": false,
+    "monitored": true,
+    "absoluteEpisodeNumber": 822,
+    "unverifiedSceneNumbering": false,
+    "series": {
+      "title": "The Simpsons",
+      "sortTitle": "simpsons",
+      "status": "continuing",
+      "ended": false,
+      "overview": "Set in Springfield, the average American town, the show focuses on the antics and everyday adventures of the Simpson family; Homer, Marge, Bart, Lisa and Maggie, as well as a virtual cast of thousands. Since the beginning, the series has been a pop culture icon, attracting hundreds of celebrities to guest star. The show has also made name for itself in its fearless satirical take on politics, media and American life in general.",
+      "network": "FOX",
+      "airTime": "20:00",
+      "images": [
+        {
+          "coverType": "banner",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/71663-g13.jpg"
+        },
+        {
+          "coverType": "poster",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/posters/71663-15.jpg"
+        },
+        {
+          "coverType": "fanart",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/fanart/original/71663-10.jpg"
+        },
+        {
+          "coverType": "clearlogo",
+          "remoteUrl": "https://artworks.thetvdb.com/banners/v4/series/71663/clearlogo/611b473e14b3f.png"
+        }
+      ],
+      "originalLanguage": {
+        "id": 1,
+        "name": "English"
+      },
+      "seasons": [
+        {
+          "seasonNumber": 0,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 1,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 2,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 3,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 4,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 5,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 6,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 7,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 8,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 9,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 10,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 11,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 12,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 13,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 14,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 15,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 16,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 17,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 18,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 19,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 20,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 21,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 22,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 23,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 24,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 25,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 26,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 27,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 28,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 29,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 30,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 31,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 32,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 33,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 34,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 35,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 36,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 37,
+          "monitored": false
+        },
+        {
+          "seasonNumber": 38,
+          "monitored": true
+        }
+      ],
+      "year": 1989,
+      "path": "/config/tv/The Simpsons",
+      "qualityProfileId": 1,
+      "seasonFolder": true,
+      "monitored": true,
+      "monitorNewItems": "all",
+      "useSceneNumbering": false,
+      "runtime": 24,
+      "tvdbId": 71663,
+      "tvRageId": 6190,
+      "tvMazeId": 83,
+      "tmdbId": 456,
+      "firstAired": "1989-12-17T00:00:00Z",
+      "lastAired": "2027-01-03T00:00:00Z",
+      "seriesType": "standard",
+      "cleanTitle": "thesimpsons",
+      "imdbId": "tt0096697",
+      "titleSlug": "the-simpsons",
+      "certification": "TV-PG",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "tags": [],
+      "added": "2026-11-14T10:12:33Z",
+      "ratings": {
+        "votes": 475400,
+        "value": 8.6
+      },
+      "languageProfileId": 1,
+      "id": 1
+    },
+    "id": 890
+  }
+]

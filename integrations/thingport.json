@@ -1,0 +1,136 @@
+{
+  "format": 1,
+  "key": "thingport",
+  "name": "Thingport",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/dashboard/summary",
+      "lines": [
+        {
+          "require": [
+            "{model_count}"
+          ],
+          "main": [
+            "models"
+          ],
+          "detail": [
+            "models_label"
+          ],
+          "look": "number",
+          "needed": true
+        },
+        {
+          "require": [
+            "{collection_count}"
+          ],
+          "main": [
+            "collections"
+          ],
+          "detail": [
+            "collections_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{category_count}"
+          ],
+          "main": [
+            "categories"
+          ],
+          "detail": [
+            "categories_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{author_count}"
+          ],
+          "main": [
+            "authors"
+          ],
+          "detail": [
+            "authors_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/prints?orderBy=newest&limit=5",
+      "rows": "",
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{name}"
+          ],
+          "main": [
+            "recent"
+          ],
+          "detail": [
+            "recent_detail"
+          ],
+          "moment": "created_at"
+        }
+      ]
+    },
+    {
+      "path": "/api/dashboard/featured?date={day:0}",
+      "lines": [
+        {
+          "require": [
+            "{print.name}"
+          ],
+          "main": [
+            "featured"
+          ],
+          "detail": [
+            "featured_detail"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/api/activity?from={day:-31536000}&to={day:0}&tz=UTC",
+      "lines": [
+        {
+          "require": [
+            "{total}"
+          ],
+          "main": [
+            "activity"
+          ],
+          "detail": [
+            "activity_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "models": "{model_count|grouped}",
+    "models_label": "Models",
+    "collections": "{collection_count|grouped}",
+    "collections_label": "Collections",
+    "categories": "{category_count|grouped}",
+    "categories_label": "Categories",
+    "authors": "{author_count|grouped}",
+    "authors_label": "Authors",
+    "recent": "{name}",
+    "recent_detail": "{view_count|grouped} views, {print_count|grouped} printed",
+    "featured": "{print.name}",
+    "featured_detail": "Featured today, {print.view_count|grouped} views",
+    "activity": "{total|grouped}",
+    "activity_label": "Things done in the last year"
+  },
+  "actions": []
+}

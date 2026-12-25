@@ -1,0 +1,34 @@
+{
+ "cpu": 17.8,
+ "percpu": [
+  {
+   "cpu_number": 0,
+   "total": 7.2,
+   "level": "ok"
+  },
+  {
+   "cpu_number": 1,
+   "total": 9.9,
+   "level": "ok"
+  }
+ ],
+ "mem": 34.7,
+ "swap": 92.3,
+ "cpu_log_core": 16,
+ "load": 27.8,
+ "cpu_phys_core": 16,
+ "cpu_hz_current": 2395498000,
+ "cpu_name": "AMD EPYC 7532 32-Core Processor",
+ "stats_list": [
+  "cpu",
+  "mem",
+  "load"
+ ],
+ "bar_char": "|",
+ "max_cpu_display": 4,
+ "percpu_other": {
+  "total": 5.325,
+  "level": "ok"
+ },
+ "time_since_update": 2.0050521699995443
+}

@@ -1,0 +1,170 @@
+# HELP dockhand_build_info Dockhand build info; value is always 1.
+# TYPE dockhand_build_info gauge
+dockhand_build_info{version="v1.0.62"} 1
+# HELP dockhand_uptime_seconds Seconds since the Dockhand server started.
+# TYPE dockhand_uptime_seconds gauge
+dockhand_uptime_seconds 154
+# HELP dockhand_env_up 1 if the environment responded to the last scrape, else 0.
+# TYPE dockhand_env_up gauge
+dockhand_env_up{env="local",env_id="1",connection_type="socket"} 1
+dockhand_env_up{env="remote",env_id="2",connection_type="direct"} 0
+# HELP dockhand_containers Containers by lifecycle state.
+# TYPE dockhand_containers gauge
+dockhand_containers{env="local",env_id="1",state="running"} 2
+dockhand_containers{env="local",env_id="1",state="paused"} 1
+dockhand_containers{env="local",env_id="1",state="exited"} 1
+dockhand_containers{env="local",env_id="1",state="stopped"} 1
+dockhand_containers{env="local",env_id="1",state="created"} 1
+# HELP dockhand_containers_health Containers by health status.
+# TYPE dockhand_containers_health gauge
+# HELP dockhand_container_restarts_total Sum of container restart counts.
+# TYPE dockhand_container_restarts_total gauge
+dockhand_container_restarts_total{env="local",env_id="1"} 0
+# HELP dockhand_containers_count Total containers (all states).
+# TYPE dockhand_containers_count gauge
+dockhand_containers_count{env="local",env_id="1"} 6
+# HELP dockhand_updates_available Containers with a pending image update.
+# TYPE dockhand_updates_available gauge
+dockhand_updates_available{env="remote",env_id="2"} 0
+dockhand_updates_available{env="local",env_id="1"} 0
+# HELP dockhand_images_count Number of images.
+# TYPE dockhand_images_count gauge
+dockhand_images_count{env="local",env_id="1"} 2
+# HELP dockhand_images_dangling Untagged (dangling) images.
+# TYPE dockhand_images_dangling gauge
+dockhand_images_dangling{env="local",env_id="1"} 0
+# HELP dockhand_image_bytes Total on-disk size of images in bytes.
+# TYPE dockhand_image_bytes gauge
+dockhand_image_bytes{env="local",env_id="1"} 15802938
+# HELP dockhand_volumes_count Number of volumes.
+# TYPE dockhand_volumes_count gauge
+dockhand_volumes_count{env="local",env_id="1"} 0
+# HELP dockhand_networks_count Number of networks.
+# TYPE dockhand_networks_count gauge
+dockhand_networks_count{env="local",env_id="1"} 1
+# HELP dockhand_stacks_count Number of compose stacks.
+# TYPE dockhand_stacks_count gauge
+dockhand_stacks_count{env="local",env_id="1"} 1
+# HELP dockhand_vulnerabilities Vulnerability findings by severity.
+# TYPE dockhand_vulnerabilities gauge
+dockhand_vulnerabilities{env="remote",env_id="2",severity="critical"} 0
+dockhand_vulnerabilities{env="remote",env_id="2",severity="high"} 0
+dockhand_vulnerabilities{env="remote",env_id="2",severity="medium"} 0
+dockhand_vulnerabilities{env="remote",env_id="2",severity="low"} 0
+dockhand_vulnerabilities{env="local",env_id="1",severity="critical"} 0
+dockhand_vulnerabilities{env="local",env_id="1",severity="high"} 0
+dockhand_vulnerabilities{env="local",env_id="1",severity="medium"} 0
+dockhand_vulnerabilities{env="local",env_id="1",severity="low"} 0
+# HELP dockhand_vulnerabilities_count Total vulnerability findings.
+# TYPE dockhand_vulnerabilities_count gauge
+dockhand_vulnerabilities_count{env="remote",env_id="2"} 0
+dockhand_vulnerabilities_count{env="local",env_id="1"} 0
+# HELP dockhand_images_scanned Images with at least one persisted scan.
+# TYPE dockhand_images_scanned gauge
+dockhand_images_scanned{env="remote",env_id="2"} 0
+dockhand_images_scanned{env="local",env_id="1"} 0
+# HELP dockhand_container_events_total Recorded container events (all time).
+# TYPE dockhand_container_events_total gauge
+dockhand_container_events_total{env="remote",env_id="2"} 0
+dockhand_container_events_total{env="local",env_id="1"} 1037
+# HELP dockhand_container_events_today Recorded container events since local midnight.
+# TYPE dockhand_container_events_today gauge
+dockhand_container_events_today{env="remote",env_id="2"} 0
+dockhand_container_events_today{env="local",env_id="1"} 1037
+# HELP dockhand_container_events_by_action Recorded container events by action type.
+# TYPE dockhand_container_events_by_action gauge
+dockhand_container_events_by_action{env="local",env_id="1",action="create"} 2
+dockhand_container_events_by_action{env="local",env_id="1",action="die"} 343
+dockhand_container_events_by_action{env="local",env_id="1",action="health_status"} 4
+dockhand_container_events_by_action{env="local",env_id="1",action="pause"} 1
+dockhand_container_events_by_action{env="local",env_id="1",action="restart"} 343
+dockhand_container_events_by_action{env="local",env_id="1",action="start"} 344
+# HELP dockhand_scan_oldest_age_seconds Age of the oldest current scan (staleness).
+# TYPE dockhand_scan_oldest_age_seconds gauge
+# HELP dockhand_scan_avg_duration_seconds Average scan duration.
+# TYPE dockhand_scan_avg_duration_seconds gauge
+# HELP dockhand_env_cpu_percent Host CPU usage percent (from the collector).
+# TYPE dockhand_env_cpu_percent gauge
+dockhand_env_cpu_percent{env="local",env_id="1"} 0
+# HELP dockhand_env_memory_used_bytes Host memory used in bytes (from the collector).
+# TYPE dockhand_env_memory_used_bytes gauge
+dockhand_env_memory_used_bytes{env="local",env_id="1"} 98304
+# HELP dockhand_env_memory_total_bytes Host memory total in bytes (from the collector).
+# TYPE dockhand_env_memory_total_bytes gauge
+dockhand_env_memory_total_bytes{env="local",env_id="1"} 33659375616
+# HELP dockhand_environments Configured environments.
+# TYPE dockhand_environments gauge
+dockhand_environments 2
+# HELP dockhand_users Configured users.
+# TYPE dockhand_users gauge
+dockhand_users 0
+# HELP dockhand_registries Configured image registries.
+# TYPE dockhand_registries gauge
+dockhand_registries 2
+# HELP dockhand_git_repositories Configured git repositories.
+# TYPE dockhand_git_repositories gauge
+dockhand_git_repositories 0
+# HELP dockhand_config_sets Saved config sets.
+# TYPE dockhand_config_sets gauge
+dockhand_config_sets 0
+# HELP dockhand_api_tokens API tokens by state.
+# TYPE dockhand_api_tokens gauge
+dockhand_api_tokens{state="total"} 0
+dockhand_api_tokens{state="expired"} 0
+dockhand_api_tokens{state="never_used"} 0
+# HELP dockhand_schedule_executions Scheduled task executions by type and status.
+# TYPE dockhand_schedule_executions gauge
+# HELP dockhand_schedule_last_run_seconds Age of the last execution, by schedule type.
+# TYPE dockhand_schedule_last_run_seconds gauge
+# HELP dockhand_schedule_last_success_seconds Age of the last SUCCESSFUL execution, by schedule type.
+# TYPE dockhand_schedule_last_success_seconds gauge
+# HELP dockhand_backup_last_success_seconds Age of the last successful backup, per config.
+# TYPE dockhand_backup_last_success_seconds gauge
+# HELP dockhand_backup_last_status Last backup status per config (1=success, 0=failed/unknown).
+# TYPE dockhand_backup_last_status gauge
+# HELP dockhand_hawser_agents_connected Connected hawser edge agents.
+# TYPE dockhand_hawser_agents_connected gauge
+dockhand_hawser_agents_connected 0
+# HELP dockhand_hawser_pending_requests In-flight requests across all edge agents.
+# TYPE dockhand_hawser_pending_requests gauge
+dockhand_hawser_pending_requests 0
+# HELP dockhand_hawser_agent_info Connected edge agent info; value is connection age in seconds.
+# TYPE dockhand_hawser_agent_info gauge
+# HELP dockhand_jobs Background SSE jobs by status.
+# TYPE dockhand_jobs gauge
+dockhand_jobs{status="running"} 0
+dockhand_jobs{status="done"} 0
+dockhand_jobs{status="error"} 0
+# HELP dockhand_scan_queue Vulnerability scan queue depth.
+# TYPE dockhand_scan_queue gauge
+dockhand_scan_queue{kind="in_progress"} 0
+dockhand_scan_queue{kind="locked"} 0
+# HELP dockhand_vuln_cache_entries Vulnerability aggregation cache occupancy.
+# TYPE dockhand_vuln_cache_entries gauge
+dockhand_vuln_cache_entries{kind="envs"} 0
+dockhand_vuln_cache_entries{kind="views"} 0
+dockhand_vuln_cache_entries{kind="inflight"} 0
+# HELP dockhand_scheduler_running 1 if the scheduler is running, else 0.
+# TYPE dockhand_scheduler_running gauge
+dockhand_scheduler_running 1
+# HELP dockhand_scheduler_active_jobs Active scheduled cron jobs.
+# TYPE dockhand_scheduler_active_jobs gauge
+dockhand_scheduler_active_jobs 0
+# HELP dockhand_database_size_bytes On-disk database size in bytes.
+# TYPE dockhand_database_size_bytes gauge
+dockhand_database_size_bytes{type="sqlite"} 675840
+# HELP dockhand_database_info Database engine info; value is always 1.
+# TYPE dockhand_database_info gauge
+dockhand_database_info{type="sqlite",version="3.47.2"} 1
+# HELP dockhand_database_rows Row counts for high-churn tables.
+# TYPE dockhand_database_rows gauge
+dockhand_database_rows{table="container_events"} 1037
+dockhand_database_rows{table="vulnerability_scans"} 0
+dockhand_database_rows{table="audit_logs"} 0
+dockhand_database_rows{table="sessions"} 0
+dockhand_database_rows{table="host_metrics"} 0
+dockhand_database_rows{table="schedule_executions"} 0
+dockhand_database_rows{table="pending_container_updates"} 0
+# HELP dockhand_database_stat Engine-specific DB gauges (postgres connections, sqlite wal/freelist bytes, ...).
+# TYPE dockhand_database_stat gauge
+dockhand_database_stat{type="sqlite",stat="freelist_bytes"} 0

@@ -1,0 +1,206 @@
+{
+  "explanations": [
+    {
+      "id": "port-in-use",
+      "any": [
+        "address already in use",
+        "eaddrinuse",
+        "port is already allocated",
+        "bind: address in use"
+      ],
+      "title": "Another program already uses this port",
+      "means": "The app tried to listen on a port, but something else on the machine (often another container, or an old copy of this one) already has it.",
+      "try": "Stop the other program, or give this app a different port in its compose file or container settings, then start it again."
+    },
+    {
+      "id": "disk-full",
+      "any": [
+        "no space left on device",
+        "enospc",
+        "disk quota exceeded"
+      ],
+      "title": "The disk is full",
+      "means": "The app couldn't write because the disk (or the volume it writes to) has no free space left.",
+      "try": "Free some space: old backups, logs, downloads or unused container images (podman image prune or docker image prune). Settings, Machines shows how full each disk is, for a machine that allows disk space."
+    },
+    {
+      "id": "wrong-architecture",
+      "any": [
+        "exec format error"
+      ],
+      "title": "This image was built for a different kind of computer",
+      "means": "The container's program was made for another processor (for example x86 on a Raspberry Pi, or the other way round).",
+      "try": "Use an image tag made for this machine (arm64 for a Raspberry Pi 4 or 5, amd64 for most PCs), or a multi-architecture image."
+    },
+    {
+      "id": "image-pull-failed",
+      "any": [
+        "manifest unknown",
+        "pull access denied",
+        "toomanyrequests",
+        "error pulling image"
+      ],
+      "title": "The container image couldn't be downloaded",
+      "means": "The image name or tag doesn't exist, the registry wants a sign-in, or Docker Hub's download limit was reached.",
+      "try": "Check the image name and tag. If it's the download limit, wait a few hours or sign in to the registry."
+    },
+    {
+      "id": "database-not-ready",
+      "any": [
+        "the database system is starting up",
+        "could not connect to server",
+        "can't connect to mysql server",
+        "connection to database failed"
+      ],
+      "title": "The app's database isn't ready",
+      "means": "The app started before its database was ready, or can't reach it.",
+      "try": "Usually it retries on its own. If not, check the database container is running, and add a health check so the app waits for it."
+    },
+    {
+      "id": "database-locked",
+      "any": [
+        "database is locked",
+        "sqlite_busy"
+      ],
+      "title": "The app's database was busy",
+      "means": "Two things tried to change the app's SQLite database at once, or its file sits on a network share that doesn't support locking.",
+      "try": "Keep the database on a local disk, not an SMB or NFS share, and make sure only one copy of the app runs."
+    },
+    {
+      "id": "certificate-problem",
+      "any": [
+        "x509:",
+        "certificate verify failed",
+        "certificate has expired",
+        "self-signed certificate",
+        "unable to get local issuer certificate"
+      ],
+      "title": "A certificate wasn't trusted",
+      "means": "The app connected over https, but the other side's certificate had expired, was self-signed, or came from an issuer the app doesn't know.",
+      "try": "Renew the certificate if it expired. For a server you run with its own certificate, add that certificate to the app's trusted certificates (its settings or its container's certificate folder). Turning https off would send passwords unencrypted, so don't."
+    },
+    {
+      "id": "out-of-memory",
+      "any": [
+        "out of memory",
+        "oomkilled",
+        "cannot allocate memory",
+        "enomem",
+        "memory limit exceeded"
+      ],
+      "title": "The app ran out of memory",
+      "means": "The app needed more memory than the machine or its container limit allows, so it was stopped or couldn't continue.",
+      "try": "Raise the container's memory limit, stop other heavy apps, or check whether the app has a setting to use less memory."
+    },
+    {
+      "id": "too-many-files",
+      "any": [
+        "too many open files"
+      ],
+      "title": "The app has too many files open",
+      "means": "The app hit the limit on how many files and connections it may have open at once.",
+      "try": "Restart the app. If it keeps happening, raise the container's open-files limit (ulimit nofile) or look for a leak in the app."
+    },
+    {
+      "id": "read-only",
+      "any": [
+        "read-only file system"
+      ],
+      "title": "The app tried to write somewhere read-only",
+      "means": "The folder or disk the app writes to is mounted read-only, or the disk was switched to read-only after an error.",
+      "try": "Check the volume isn't mounted with :ro. If the whole disk went read-only, the disk may have errors: check the machine's system log."
+    },
+    {
+      "id": "login-refused",
+      "any": [
+        "401 unauthorized",
+        "invalid api key",
+        "unauthorized: authentication required",
+        "password authentication failed"
+      ],
+      "title": "A password or key was refused",
+      "means": "The app tried to sign in to another service, and the password, API key or token was wrong or has changed.",
+      "try": "Check the key or password saved in this app's settings against the other service. Keys change when an app is reinstalled or its settings are reset."
+    },
+    {
+      "id": "crashed",
+      "any": [
+        "segmentation fault",
+        "sigsegv",
+        "core dumped",
+        "panicked at"
+      ],
+      "title": "The app crashed",
+      "means": "The program hit a bug or a broken file and stopped suddenly.",
+      "try": "Restart it. If it keeps crashing, check for an update to the app, and look at the lines just above this one for the cause."
+    },
+    {
+      "id": "name-not-found",
+      "any": [
+        "temporary failure in name resolution",
+        "no such host",
+        "enotfound",
+        "name or service not known",
+        "could not resolve host"
+      ],
+      "title": "A name couldn't be looked up",
+      "means": "The app was given a name (like a container name or a web address) that DNS couldn't turn into an address.",
+      "try": "Check the spelling. Containers only find each other by name when they share a network. If it's a web address, check the machine's DNS settings."
+    },
+    {
+      "id": "connection-refused",
+      "any": [
+        "connection refused",
+        "econnrefused"
+      ],
+      "title": "Nothing answered at that address",
+      "means": "The app tried to reach another service (a database, an API, another app), and nothing was listening there.",
+      "try": "Check that the other service is running and that the address and port in this app's settings are right. In containers, use the other container's name, not localhost."
+    },
+    {
+      "id": "timed-out",
+      "any": [
+        "context deadline exceeded",
+        "timed out",
+        "timeout expired",
+        "etimedout",
+        "i/o timeout"
+      ],
+      "title": "Something took too long to answer",
+      "means": "The app waited for another service or the network, and gave up before an answer came.",
+      "try": "Check that the other service is running and not overloaded, and that nothing (a firewall, a VPN) blocks the way between them."
+    },
+    {
+      "id": "permission-denied",
+      "any": [
+        "permission denied",
+        "eacces",
+        "operation not permitted"
+      ],
+      "title": "The app isn't allowed to use a file or folder",
+      "means": "The app ran as a user that doesn't own the file or folder it needs, so the system refused.",
+      "try": "Check who owns the folder you mounted into the container, and the PUID/PGID or user setting the app expects. With rootless Podman, :U on the volume or podman unshare chown can fix ownership."
+    },
+    {
+      "id": "file-missing",
+      "any": [
+        "no such file or directory",
+        "enoent",
+        "file not found"
+      ],
+      "title": "A file or folder the app expects isn't there",
+      "means": "The app looked for a file or folder that doesn't exist, often a config file or a mounted folder.",
+      "try": "Check the paths in the container's volume settings and that the folder exists on the machine. Some apps make their config on first start only if the folder is empty and writable."
+    },
+    {
+      "id": "unhealthy",
+      "any": [
+        "health check failed",
+        "unhealthy"
+      ],
+      "title": "The container's health check is failing",
+      "means": "The check the image runs to see if the app works keeps failing, even though the container is running.",
+      "try": "Look at the lines around this one for the real error. A slow first start can fail health checks until it finishes."
+    }
+  ]
+}

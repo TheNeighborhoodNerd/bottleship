@@ -1,0 +1,11 @@
+{
+  "version": "v1.0.0",
+  "language": "",
+  "dns_port": 53,
+  "http_port": 3000,
+  "protection_disabled_duration": 0,
+  "start_time": 1795118660017.688,
+  "protection_enabled": true,
+  "dhcp_available": true,
+  "running": true
+}

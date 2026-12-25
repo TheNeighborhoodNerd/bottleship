@@ -1,0 +1,41 @@
+/* A table shown on a page (#523): list, cards, calendar or chart. Colours come
+   from the look (/theme.css variables), with plain fallbacks so a page that
+   doesn't load the look still reads well. */
+.bs-embed { color: inherit; font: inherit; margin-block: 1rem; }
+.bs-embed * { box-sizing: border-box; }
+.bs-embed table { border-collapse: collapse; inline-size: 100%; }
+.bs-embed th, .bs-embed td { text-align: start; padding: 0.35rem 0.5rem; border-block-end: 1px solid var(--border, #8886); vertical-align: top; }
+.bs-embed-note { padding: 0.5rem 0.75rem; border: 1px dashed var(--border, #8886); border-radius: 0.375rem; }
+.bs-embed-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+.bs-embed-card { border: 1px solid var(--border, #8886); border-radius: 0.375rem; padding: 0.75rem; background: var(--surface, transparent); display: grid; gap: 0.25rem; align-content: start; min-inline-size: 0; overflow-wrap: anywhere; }
+/* Stronger than a look's own small-heading rule: the name is not a label. */
+.bs-embed .bs-embed-card h3 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: 0; text-transform: none; color: inherit; }
+.bs-embed-label { display: block; font-size: 0.75rem; opacity: 0.75; }
+.bs-embed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block-end: 0.5rem; }
+.bs-embed-bar a { padding: 0.25rem 0.6rem; border: 1px solid var(--border, #8886); border-radius: 0.375rem; color: inherit; text-decoration: none; }
+.bs-embed-bar a:hover, .bs-embed-bar a:focus-visible { text-decoration: underline; }
+.bs-embed-grid { table-layout: fixed; font-size: 0.85rem; }
+.bs-embed-grid th { text-align: center; opacity: 0.8; }
+.bs-embed-grid td { block-size: 5rem; border: 1px solid var(--border, #8886); overflow-wrap: anywhere; }
+.bs-embed-out { opacity: 0.5; }
+.bs-embed-today { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; font-weight: 700; }
+.bs-embed-day ul { list-style: none; margin: 0.15rem 0 0; padding: 0; }
+.bs-embed-day li { font-size: 0.75rem; }
+.bs-embed-day li { padding: 0.1rem 0.25rem; border-inline-start: 3px solid var(--accent, currentColor); margin-block-end: 0.15rem; }
+.bs-embed-bydays { display: none; list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.bs-embed-bydays > li { padding-block: 0.25rem; border-block-end: 1px solid var(--border, #8886); }
+.bs-embed-chart { inline-size: 100%; max-inline-size: 40rem; display: block; }
+.bs-embed-chart[viewBox] { block-size: auto; }
+.bs-embed-ends { display: flex; justify-content: space-between; gap: 1rem; max-inline-size: 40rem; font-size: 0.8125rem; }
+.bs-embed-chart text { fill: currentColor; font-size: 0.8125rem; }
+.bs-embed-fill { fill: var(--accent, currentColor); }
+.bs-embed-loss { fill: var(--problem, var(--accent, currentColor)); }
+.bs-embed-axis { stroke: currentColor; stroke-width: 1; opacity: 0.6; }
+.bs-embed-line { fill: none; stroke: var(--accent, currentColor); stroke-width: 2.5; }
+.bs-embed-dot { fill: var(--accent, currentColor); }
+.bs-embed-total { font-size: 2.5rem; font-weight: 700; margin: 0; }
+.bs-embed-sr { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (max-width: 40em) {
+  .bs-embed-grid { display: none; }
+  .bs-embed-bydays { display: block; }
+}

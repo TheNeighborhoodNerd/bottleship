@@ -1,0 +1,12 @@
+/* Melt (#547): the old page slides away in uneven columns. Drawn by
+   static/motion.js; this sheet names the motion and sets how long it takes.
+   Nothing moves for a device that asks for less motion or with "Less motion"
+   on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  :root:not(.a11y-calm) { --motion-pixels: melt; }
+  ::view-transition-old(root) { animation: px-clock 1200ms linear both; z-index: 1; mix-blend-mode: normal; filter: url(#bs-motion-old); }
+  ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; filter: none; }
+@keyframes px-clock { to { opacity: 1; } }

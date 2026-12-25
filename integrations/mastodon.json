@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "key": "mastodon",
+  "name": "Mastodon",
+  "version": "1.0.0",
+  "needs_key": true,
+  "health": {
+    "path": "/api/v2/instance"
+  },
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/api/v2/instance",
+      "lines": [
+        {
+          "main": [
+            "version"
+          ],
+          "detail": [
+            "version_label",
+            "active"
+          ],
+          "look": "plain",
+          "needed": true
+        }
+      ]
+    }
+  ],
+  "words": {
+    "version": "{version}",
+    "version_label": "Mastodon",
+    "active": "{usage.users.active_month|count|grouped} active this month",
+    "reports_label": "Reports waiting",
+    "signups_label": "Sign-ups waiting"
+  },
+  "actions": []
+}

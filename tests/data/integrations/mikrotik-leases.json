@@ -1,0 +1,54 @@
+[
+  {
+    ".id": "*1",
+    "active-address": "192.168.88.20",
+    "active-mac-address": "02:00:00:cc:00:01",
+    "address": "192.168.88.20",
+    "age": "1h",
+    "blocked": "false",
+    "disabled": "false",
+    "dynamic": "true",
+    "expires-after": "9m",
+    "host-name": "laptop",
+    "last-seen": "1m",
+    "mac-address": "02:00:00:CC:00:01",
+    "server": "defconf",
+    "status": "bound"
+  },
+  {
+    ".id": "*2",
+    "active-address": "192.168.88.21",
+    "active-mac-address": "02:00:00:cc:00:02",
+    "address": "192.168.88.21",
+    "age": "2h",
+    "blocked": "false",
+    "disabled": "false",
+    "dynamic": "true",
+    "expires-after": "5m",
+    "last-seen": "3m",
+    "mac-address": "02:00:00:cc:00:02",
+    "server": "defconf",
+    "status": "bound"
+  },
+  {
+    ".id": "*3",
+    "address": "192.168.88.50",
+    "blocked": "false",
+    "disabled": "false",
+    "dynamic": "false",
+    "host-name": "reserved-but-away",
+    "mac-address": "02:00:00:cc:00:03",
+    "server": "defconf",
+    "status": "waiting"
+  },
+  {
+    ".id": "*4",
+    "active-address": "192.168.88.22",
+    "address": "192.168.88.22",
+    "dynamic": "true",
+    "host-name": "offered-only",
+    "mac-address": "02:00:00:cc:00:04",
+    "server": "defconf",
+    "status": "offered"
+  }
+]

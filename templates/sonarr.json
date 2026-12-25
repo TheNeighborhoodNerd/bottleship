@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "key": "sonarr",
+  "name": "Sonarr",
+  "description": "Finds and fetches new episodes of your shows.",
+  "category": "downloads",
+  "integration": "sonarr",
+  "note": "Give Sonarr the same downloads folder as your download app, so finished files can be moved.",
+  "fields": [
+    {
+      "key": "tv",
+      "label": "TV shows folder",
+      "kind": "folder",
+      "default": "/srv/media/tv",
+      "required": true
+    },
+    {
+      "key": "downloads",
+      "label": "Downloads folder",
+      "kind": "folder",
+      "default": "/srv/media/downloads",
+      "required": true
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "kind": "port",
+      "default": "8989",
+      "required": true,
+      "help": "The port on this machine the app answers on."
+    },
+    {
+      "key": "timezone",
+      "label": "Time zone",
+      "kind": "timezone",
+      "required": true,
+      "help": "Like Europe/Berlin. Used for times in the app."
+    }
+  ],
+  "quadlet": {
+    "sonarr.container": "[Unit]\nDescription=Sonarr\n\n[Container]\nImage=lscr.io/linuxserver/sonarr:latest\nContainerName={{stack}}\nPublishPort={{port}}:8989\nEnvironment=PUID={{puid}}\nEnvironment=PGID={{pgid}}\nEnvironment=TZ={{timezone}}\nVolume=sonarr-config.volume:/config\nVolume={{tv}}:/tv{{label_shared}}\nVolume={{downloads}}:/downloads{{label_shared}}\nAutoUpdate=registry\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy={{wanted_by}}\n",
+    "sonarr-config.volume": "[Volume]\n"
+  },
+  "compose": "services:\n  sonarr:\n    image: lscr.io/linuxserver/sonarr:latest\n    restart: unless-stopped\n    environment:\n      PUID: {{puid}}\n      PGID: {{pgid}}\n      TZ: {{timezone}}\n    ports:\n      - target: 8989\n        published: {{port}}\n    volumes:\n      - type: volume\n        source: config\n        target: /config\n      - type: bind\n        source: {{tv}}\n        target: /tv\n      - type: bind\n        source: {{downloads}}\n        target: /downloads\nvolumes:\n  config: {}\n"
+}

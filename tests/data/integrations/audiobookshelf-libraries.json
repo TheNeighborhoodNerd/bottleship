@@ -1,0 +1,13 @@
+{
+ "libraries": [
+  {
+   "id": "debc7fbf-b29b-4d89-bf59-8661409c1b42",
+   "name": "Audiobooks",
+   "displayOrder": 1,
+   "icon": "database",
+   "mediaType": "book",
+   "createdAt": 1795166678599,
+   "lastUpdate": 1795166678599
+  }
+ ]
+}

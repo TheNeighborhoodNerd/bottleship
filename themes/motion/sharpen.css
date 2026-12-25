@@ -1,0 +1,58 @@
+/* Sharpen (#547), Default's own motion since 0.0.5 (2026-12-17): the same as Pro's. Going from
+   page to page the top bar, menu and tab strip stay still and the page itself
+   comes in out of a soft blur; a page's title sharpens and its items rise in
+   one after another. Page-to-page needs a browser with cross-document view
+   transitions (Chrome, Edge, Safari); others change page at once. Nothing
+   moves for a device that asks for less motion or with "Less motion" on the
+   account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .site-header { view-transition-name: bs-header; }
+  .sidebar { view-transition-name: bs-menu; }
+  .top-tabs { view-transition-name: bs-tabs; }
+  ::view-transition-group(bs-header), ::view-transition-group(bs-menu), ::view-transition-group(bs-tabs),
+  ::view-transition-old(bs-header), ::view-transition-new(bs-header), ::view-transition-old(bs-menu),
+  ::view-transition-new(bs-menu), ::view-transition-old(bs-tabs), ::view-transition-new(bs-tabs) { animation: none; }
+  ::view-transition-old(root) { animation: bs-page-out 220ms cubic-bezier(0, 0, 0.2, 1) both; }
+  ::view-transition-new(root) { animation: bs-page-in 520ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+  :root:not(.a11y-calm):not(.arrived) :is(.day-said, main > .page-head h1, main > h1) { animation: bs-title-in 1.2s cubic-bezier(0.16, 1, 0.3, 1) 60ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day-line, main > .page-head .lead) { animation: bs-sharpen 0.9s cubic-bezier(0.2, 0.6, 0.35, 1) 220ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > *, .monitor-rows > li, tbody > tr, .admin-group, .machine-card, .settings-menu li) { animation: bs-row-in 0.6s cubic-bezier(0.2, 0.6, 0.35, 1) backwards; }
+  /* One after another, 30 ms apart; everything after the 24th comes with it. */
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(2) { animation-delay: 30ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(3) { animation-delay: 60ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(4) { animation-delay: 90ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(5) { animation-delay: 120ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(6) { animation-delay: 150ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(7) { animation-delay: 180ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(8) { animation-delay: 210ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(9) { animation-delay: 240ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(10) { animation-delay: 270ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(11) { animation-delay: 300ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(12) { animation-delay: 330ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(13) { animation-delay: 360ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(14) { animation-delay: 390ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(15) { animation-delay: 420ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(16) { animation-delay: 450ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(17) { animation-delay: 480ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(18) { animation-delay: 510ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(19) { animation-delay: 540ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(20) { animation-delay: 570ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(21) { animation-delay: 600ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(22) { animation-delay: 630ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(23) { animation-delay: 660ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(n+24) { animation-delay: 690ms; }
+  /* Menus and panels open with a short fade and slide. */
+  :root:not(.a11y-calm) :is(.account-menu[open] ul, .bell-menu[open] .bell-panel, .more[open] .more-panel) { animation: bs-pop 250ms cubic-bezier(0, 0, 0.2, 1) both; }
+  /* While a board is being edited, tiles stay where the hand put them. */
+  .board[data-editing] .board-grid > * { animation: none; }
+}
+/* "Less motion" on the account page: no page-to-page movement either. */
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; }
+@keyframes bs-page-out { to { opacity: 0; filter: blur(8px); } }
+@keyframes bs-page-in { from { opacity: 0; filter: blur(12px); transform: translateY(8px); } }
+@keyframes bs-title-in { from { opacity: 0.12; filter: blur(20px); transform: translateY(14px) scale(0.98); } 60% { filter: blur(1.5px); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes bs-sharpen { from { opacity: 0; filter: blur(10px); transform: translateY(10px); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes bs-row-in { from { opacity: 0; filter: blur(6px); transform: translateY(6px); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes bs-pop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }

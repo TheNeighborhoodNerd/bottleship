@@ -1,0 +1,134 @@
+{
+  "format": 1,
+  "key": "dockhand",
+  "name": "Dockhand",
+  "version": "1.0.0",
+  "find": {
+    "images": ["fnsys/dockhand"],
+    "port": 3000,
+    "key_hint": "No key needed: its metrics page, see docs/INTEGRATIONS.md"
+  },
+  "needs_key": false,
+  "private": true,
+  "health": {
+    "path": "/api/health",
+    "expect": "ok"
+  },
+  "reads": [
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "dockhand_containers",
+      "match": {
+        "labels.state": "running"
+      },
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "running_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "dockhand_containers",
+      "only": [
+        "{labels.state|not:running}"
+      ],
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "not_running_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "dockhand_stacks_count",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "stacks_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "dockhand_updates_available",
+      "summary": true,
+      "sums": {
+        "total": "value"
+      },
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "updates_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/metrics",
+      "reader": "metrics",
+      "rows": "dockhand_env_up",
+      "only": [
+        "{value|is:0}"
+      ],
+      "limit": 5,
+      "lines": [
+        {
+          "require": [
+            "{labels.env}"
+          ],
+          "main": [
+            "down"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{total|count|grouped}",
+    "running_label": "Containers running",
+    "not_running_label": "Containers not running",
+    "stacks_label": "Stacks",
+    "updates_label": "Updates waiting",
+    "down": "{labels.env} isn't answering"
+  },
+  "actions": []
+}

@@ -1,0 +1,30 @@
+{
+  "code": 200,
+  "status": "ok",
+  "response_id": "SUCCESS",
+  "message": "",
+  "data": [
+    {
+      "ip": "192.168.1.30",
+      "mac": "02:00:00:bb:00:01",
+      "hostname": "printer",
+      "if": "lan",
+      "starts": "2026/12/17 01:00:00",
+      "ends": "2026/12/17 13:00:00",
+      "active_status": "active",
+      "online_status": "online",
+      "descr": ""
+    },
+    {
+      "ip": "192.168.1.40",
+      "mac": "02:00:00:bb:00:09",
+      "hostname": "tablet",
+      "if": "lan",
+      "starts": "2026/12/16 20:00:00",
+      "ends": "2026/12/17 08:00:00",
+      "active_status": "expired",
+      "online_status": "offline",
+      "descr": ""
+    }
+  ]
+}

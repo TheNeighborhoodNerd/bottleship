@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "key": "mikrotik",
+  "name": "MikroTik",
+  "version": "1.0.1",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "basic"
+  },
+  "reads": [
+    {
+      "path": "/rest/system/resource",
+      "lines": [
+        {
+          "require": [
+            "{version}"
+          ],
+          "main": [
+            "version"
+          ],
+          "detail": [
+            "version_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/rest/ip/dhcp-server/lease",
+      "rows": "",
+      "optional": true,
+      "match": {
+        "status": "bound"
+      },
+      "devices": {
+        "last_heard": "last-seen",
+        "mac": "mac-address",
+        "name": "host-name",
+        "ips": [
+          "active-address",
+          "address"
+        ]
+      }
+    },
+    {
+      "path": "/rest/ip/arp",
+      "rows": "",
+      "optional": true,
+      "devices": {
+        "mac": "mac-address",
+        "ips": [
+          "address"
+        ]
+      }
+    }
+  ],
+  "words": {
+    "version": "{version}",
+    "version_label": "{board-name}"
+  },
+  "actions": []
+}

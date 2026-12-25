@@ -1,0 +1,38 @@
+{
+  "code": 200,
+  "status": "ok",
+  "response_id": "SUCCESS",
+  "message": "",
+  "data": [
+    {
+      "ip_address": "192.168.1.30",
+      "mac_address": "02:00:00:bb:00:01",
+      "hostname": "printer",
+      "dnsresolve": "printer.lan",
+      "interface": "em1",
+      "type": "ethernet",
+      "permanent": false,
+      "expires": "1 hour"
+    },
+    {
+      "ip_address": "192.168.1.31",
+      "mac_address": "02:00:00:BB:00:02",
+      "hostname": "",
+      "dnsresolve": "",
+      "interface": "em1",
+      "type": "ethernet",
+      "permanent": false,
+      "expires": "20 min"
+    },
+    {
+      "ip_address": "192.168.1.98",
+      "mac_address": "",
+      "hostname": "ghost",
+      "dnsresolve": "",
+      "interface": "em1",
+      "type": "ethernet",
+      "permanent": false,
+      "expires": "1 min"
+    }
+  ]
+}

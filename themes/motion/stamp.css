@@ -1,0 +1,47 @@
+/* Stamp (#547): slammed down slightly crooked, then squared up.
+   Punk starts with it. Nothing moves for a device that asks for less
+   motion or with "Less motion" on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .site-header { view-transition-name: bs-header; }
+  .sidebar { view-transition-name: bs-menu; }
+  .top-tabs { view-transition-name: bs-tabs; }
+  ::view-transition-group(bs-header), ::view-transition-old(bs-header), ::view-transition-new(bs-header), ::view-transition-group(bs-menu), ::view-transition-old(bs-menu), ::view-transition-new(bs-menu), ::view-transition-group(bs-tabs), ::view-transition-old(bs-tabs), ::view-transition-new(bs-tabs) { animation: none; }
+  ::view-transition-old(root) { animation: st-out 90ms linear both; }
+  ::view-transition-new(root) { animation: st-in 300ms cubic-bezier(0.2, 0.9, 0.3, 1) 60ms both; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day-said, main > .page-head h1, main > h1) { animation: st-slam 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) 120ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day-line, main > .page-head .lead) { animation: st-slam 0.4s ease-out 260ms backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > *, .monitor-rows > li, tbody > tr, .admin-group, .machine-card, .settings-menu li) { animation: st-left 0.32s cubic-bezier(0.2, 0.9, 0.3, 1) 120ms backwards; }
+  :root:not(.a11y-calm) :is(.account-menu[open] ul, .bell-menu[open] .bell-panel, .more[open] .more-panel) { animation: st-left 180ms ease-out both; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > *, .monitor-rows > li, tbody > tr, .admin-group, .machine-card, .settings-menu li):nth-child(even) { animation-name: st-right; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(2) { animation-delay: 45ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(3) { animation-delay: 90ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(4) { animation-delay: 135ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(5) { animation-delay: 180ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(6) { animation-delay: 225ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(7) { animation-delay: 270ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(8) { animation-delay: 315ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(9) { animation-delay: 360ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(10) { animation-delay: 405ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(11) { animation-delay: 450ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(12) { animation-delay: 495ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(13) { animation-delay: 540ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(14) { animation-delay: 585ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(15) { animation-delay: 630ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(16) { animation-delay: 675ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(17) { animation-delay: 720ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(18) { animation-delay: 765ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(19) { animation-delay: 810ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(20) { animation-delay: 855ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(21) { animation-delay: 900ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(22) { animation-delay: 945ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(23) { animation-delay: 990ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(n+24) { animation-delay: 1035ms; }
+  .board[data-editing] .board-grid > * { animation: none; }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; }
+@keyframes st-out { to { opacity: 0; } }
+@keyframes st-in { from { opacity: 0; transform: scale(1.09) rotate(-1.4deg); } 55% { opacity: 1; transform: scale(0.99) rotate(0.4deg); } }
+@keyframes st-slam { from { opacity: 0; transform: scale(1.6) rotate(-5deg); } 60% { opacity: 1; transform: scale(0.97) rotate(1deg); } }
+@keyframes st-left { from { opacity: 0; transform: scale(1.2) rotate(-3deg); } }
+@keyframes st-right { from { opacity: 0; transform: scale(1.2) rotate(3deg); } }

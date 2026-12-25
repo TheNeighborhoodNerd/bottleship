@@ -1,0 +1,92 @@
+{
+  "format": 1,
+  "key": "synapse",
+  "name": "Matrix (Synapse)",
+  "version": "1.1.0",
+  "find": {
+    "images": ["matrixdotorg/synapse"],
+    "key_hint": "An admin account's access token"
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "reads": [
+    {
+      "path": "/_synapse/admin/v2/users?limit=1&guests=false",
+      "lines": [
+        {
+          "main": [
+            "total"
+          ],
+          "detail": [
+            "total_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/_synapse/admin/v1/rooms?limit=1",
+      "lines": [
+        {
+          "main": [
+            "rooms"
+          ],
+          "detail": [
+            "rooms_label"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/_synapse/admin/v1/server_version",
+      "lines": [
+        {
+          "main": [
+            "server_version"
+          ],
+          "detail": [
+            "version_label"
+          ],
+          "look": "plain"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "total": "{total|count|grouped}",
+    "total_label": "Accounts",
+    "rooms": "{total_rooms|count|grouped}",
+    "rooms_label": "Rooms",
+    "server_version": "{server_version}",
+    "version_label": "Synapse version"
+  },
+  "actions": [],
+  "accounts": {
+    "create": {
+      "method": "PUT",
+      "path": "/_synapse/admin/v2/users/@{username}:{domain}",
+      "body": "{\"password\": \"{password}\", \"admin\": false, \"displayname\": \"{username}\"}",
+      "id": "name",
+      "id_starts": "@{username}:{domain}",
+      "absent": {
+        "field": "errcode",
+        "is": "M_NOT_FOUND"
+      }
+    },
+    "remove": {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/deactivate/{id}",
+      "body": "{\"erase\": false}",
+      "style": "lock"
+    },
+    "password": {
+      "method": "POST",
+      "path": "/_synapse/admin/v1/reset_password/{id}",
+      "body": "{\"new_password\": \"{password}\", \"logout_devices\": false}"
+    }
+  }
+}

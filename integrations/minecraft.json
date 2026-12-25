@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "key": "minecraft",
+  "name": "Minecraft server (mcsrvstat.us)",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": {
+    "style": "path"
+  },
+  "every": 120,
+  "reads": [
+    {
+      "path": "/3/{key}",
+      "lines": [
+        {
+          "require": [
+            "{online|true}"
+          ],
+          "main": [
+            "up"
+          ],
+          "detail": [
+            "name"
+          ]
+        },
+        {
+          "require": [
+            "{online|is:false}"
+          ],
+          "main": [
+            "down"
+          ],
+          "detail": [
+            "name"
+          ]
+        },
+        {
+          "require": [
+            "{players.online|count}",
+            "{players.max|count}"
+          ],
+          "main": [
+            "players"
+          ],
+          "detail": [
+            "players_label"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{version}"
+          ],
+          "main": [
+            "version"
+          ]
+        }
+      ]
+    }
+  ],
+  "words": {
+    "up": "{online|true}Online",
+    "down": "{online|is:false}Offline",
+    "name": "{hostname|maybe}",
+    "players": "{players.online|count} of {players.max|count}",
+    "players_label": "Players",
+    "version": "{version}"
+  },
+  "actions": []
+}

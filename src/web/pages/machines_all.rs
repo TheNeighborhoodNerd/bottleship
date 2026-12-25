@@ -1,0 +1,982 @@
+//! All hosts at once (#519, task 7): a row of Machines, Containers and
+//! Usage, and the last two. Containers shows every container on every
+//! machine as a tile with search and filters. Usage answers "what is using
+//! my machines?": the busiest containers, the busiest times of day and
+//! which disks are filling up. Admins only, like the rest of the view;
+//! nothing here asks a machine for anything.
+
+use maud::{Markup, html};
+
+use crate::machines::range::Range;
+use crate::machines::usage::{self, By};
+use crate::machines::{Machine, Reading, words};
+use crate::web::pages::common::{MACHINES, MACHINES_ONE};
+use crate::web::pages::machines_cards::{self, MachineContainers, has_problem};
+use crate::web::pages::machines_tabs::{Tab, tab_address};
+
+/// The parts of the Hosts page that look across all machines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    Machines,
+    /// Drawn now for what comes later (UI overhaul M2, M3).
+    Services,
+    /// C2 task 12: shown only when a machine allows `update`.
+    Updates,
+    Usage,
+    Disks,
+    /// Every host's containers: the Containers section's list.
+    Containers,
+}
+
+impl Top {
+    pub const ALL: [Top; 6] = [
+        Top::Machines,
+        Top::Services,
+        Top::Updates,
+        Top::Usage,
+        Top::Disks,
+        Top::Containers,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Top::Machines => "machines",
+            Top::Usage => "usage",
+            Top::Updates => "updates",
+            Top::Disks => "disks",
+            Top::Services => "services",
+            // Not "containers": that old address moved to Containers.
+            Top::Containers => "allcontainers",
+        }
+    }
+
+    /// Anything not understood is the Machines tab.
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|top| top.key() == key)
+            .unwrap_or(Top::Machines)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Top::Machines => words::ALL_TAB_MACHINES,
+            Top::Usage => words::ALL_TAB_USAGE,
+            Top::Updates => words::ALL_TAB_UPDATES,
+            Top::Disks => words::ALL_TAB_DISKS,
+            Top::Services => words::ALL_TAB_SERVICES,
+            Top::Containers => words::SECTION_TITLE,
+        }
+    }
+}
+
+/// Where an old Hosts tab lives now (five-item menu, 2026-12-17):
+/// Containers, Stacks and Logs under Containers; the network, its hardware
+/// map and scan under Network. `keep` is the list's own address values
+/// (search, filter, view, sort), carried to Containers.
+pub fn moved(key: &str, keep: &[(&str, String)]) -> Option<String> {
+    use crate::web::pages::common::CONTAINERS;
+    let kept: String = keep
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, value)| ["&", name, "=", &crate::web::form::percent_encode(value)].concat())
+        .collect();
+    match key {
+        "containers" => Some([CONTAINERS, "?part=containers", &kept].concat()),
+        "stacks" => Some([CONTAINERS, "?part=stacks"].concat()),
+        "logs" => Some([CONTAINERS, "?part=logs"].concat()),
+        "network" => Some("/admin/network-map?tab=clients".to_string()),
+        "scan" => Some("/admin/network-map?tab=scan".to_string()),
+        "hardware" => Some("/admin/network-map?tab=diagram".to_string()),
+        _ => None,
+    }
+}
+
+fn address(top: Top) -> String {
+    if top == Top::Machines {
+        MACHINES.to_string()
+    } else {
+        [MACHINES, "?tab=", top.key()].concat()
+    }
+}
+
+/// The row of tabs; Updates only when some machine allows `update`.
+pub fn nav(current: Top, updates: bool) -> Markup {
+    html! {
+        nav.machine-tabs aria-label=(words::ALL_TABS_NAV) {
+            ul {
+                @for top in Top::ALL.into_iter().filter(|top| updates || *top != Top::Updates) {
+                    li {
+                        @if top == current {
+                            a href=(address(top)) aria-current="page" { (top.name()) }
+                        } @else {
+                            a href=(address(top)) { (top.name()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Which containers the Containers tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    All,
+    Running,
+    Stopped,
+    Problems,
+}
+
+impl Show {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "running" => Show::Running,
+            "stopped" => Show::Stopped,
+            "problems" => Show::Problems,
+            _ => Show::All,
+        }
+    }
+
+    pub const ALL: [Show; 4] = [Show::All, Show::Running, Show::Stopped, Show::Problems];
+
+    fn label(self) -> &'static str {
+        match self {
+            Show::All => words::FILTER_ALL,
+            Show::Running => words::FILTER_RUNNING,
+            Show::Stopped => words::FILTER_STOPPED,
+            Show::Problems => words::FILTER_PROBLEMS,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Show::All => "all",
+            Show::Running => "running",
+            Show::Stopped => "stopped",
+            Show::Problems => "problems",
+        }
+    }
+
+    fn keeps(self, container: &ghostship_proto::Container) -> bool {
+        match self {
+            Show::All => true,
+            Show::Running => container.state == words::TILE_RUNNING && !has_problem(container),
+            Show::Stopped => container.state != words::TILE_RUNNING && !has_problem(container),
+            Show::Problems => has_problem(container),
+        }
+    }
+}
+
+/// Whether a container matches what was searched for (its name, its image
+/// or its machine's name, ignoring case).
+pub fn matches(
+    search: &str,
+    machine: &Machine,
+    container: &ghostship_proto::Container,
+    stack: Option<&str>,
+) -> bool {
+    let wanted = search.trim().to_lowercase();
+    wanted.is_empty()
+        || [
+            container.name.as_str(),
+            &container.image,
+            &machine.name,
+            stack.unwrap_or_default(),
+        ]
+        .iter()
+        .any(|text| text.to_lowercase().contains(&wanted))
+}
+
+/// A container's disk speed (read, written), when its Ghostship reported one.
+fn disk_speed(usage: &ghostship_proto::ContainerUsage) -> Option<(u64, u64)> {
+    match (usage.disk_read, usage.disk_write) {
+        (None, None) => None,
+        (read, write) => Some((read.unwrap_or(0), write.unwrap_or(0))),
+    }
+}
+
+/// A column of the containers table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Machine,
+    State,
+    /// Icon links to the container's pages; not a column that sorts.
+    Quick,
+    /// Its compose project (the inventory's).
+    Stack,
+    Image,
+    Ports,
+    Ip,
+    Created,
+    Status,
+    Cpu,
+    Memory,
+    Network,
+    /// Bytes read and written a second (the 15 second reading).
+    DiskSpeed,
+    Disk,
+}
+
+impl Column {
+    const ALL: [Column; 15] = [
+        Column::Name,
+        Column::Machine,
+        Column::State,
+        Column::Quick,
+        Column::Stack,
+        Column::Image,
+        Column::Ports,
+        Column::Ip,
+        Column::Created,
+        Column::Status,
+        Column::Cpu,
+        Column::Memory,
+        Column::Network,
+        Column::DiskSpeed,
+        Column::Disk,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Column::Name => "name",
+            Column::Machine => "machine",
+            Column::State => "state",
+            Column::Quick => "quick",
+            Column::Stack => "stack",
+            Column::Image => "image",
+            Column::Ports => "ports",
+            Column::Ip => "ip",
+            Column::Created => "created",
+            Column::Status => "status",
+            Column::Cpu => "cpu",
+            Column::Memory => "memory",
+            Column::Network => "network",
+            Column::DiskSpeed => "disk-speed",
+            Column::Disk => "disk",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Column::Name => words::CT_NAME,
+            Column::Machine => words::CT_MACHINE,
+            Column::State => words::CT_STATE,
+            Column::Quick => words::CT_QUICK,
+            Column::Stack => words::CT_STACK,
+            Column::Image => words::CT_IMAGE,
+            Column::Ports => words::CT_PORTS,
+            Column::Ip => words::CT_IP,
+            Column::Created => words::CT_CREATED,
+            Column::Status => words::CT_STATUS,
+            Column::Cpu => words::CT_CPU,
+            Column::Memory => words::CT_MEMORY,
+            Column::Network => words::CT_NETWORK,
+            Column::DiskSpeed => words::CT_DISK_SPEED,
+            Column::Disk => words::CT_DISK,
+        }
+    }
+}
+
+/// In what order the containers are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrange {
+    pub column: Column,
+    pub descending: bool,
+}
+
+impl Arrange {
+    /// From the address's `sort` and `dir`; anything not understood is by
+    /// name, A to Z.
+    pub fn from_query(sort: &str, dir: &str) -> Self {
+        Self {
+            column: Column::ALL
+                .into_iter()
+                .find(|column| column.key() == sort && *column != Column::Quick)
+                .unwrap_or(Column::Name),
+            descending: dir == words::CT_DIR_DOWN_KEY,
+        }
+    }
+}
+
+/// What the table shows beyond each container's own report (C6 Task 10), by
+/// (machine id, container name): when it was made (the inventory) and its writable layer (the
+/// storage answer, when the machine sends it).
+#[derive(Debug, Clone, Default)]
+pub struct TableExtra {
+    pub created: std::collections::HashMap<(String, String), i64>,
+    pub disk: std::collections::HashMap<(String, String), u64>,
+    pub stack: std::collections::HashMap<(String, String), String>,
+    pub ip: std::collections::HashMap<(String, String), String>,
+    /// Whether the quick links may open a published port: the link names the
+    /// host's address, so it is for a two-step session only.
+    pub open_ports: bool,
+}
+
+impl TableExtra {
+    fn created(&self, machine: &Machine, name: &str) -> Option<i64> {
+        self.created
+            .get(&(machine.id.clone(), name.to_owned()))
+            .copied()
+            .filter(|at| *at > 0)
+    }
+
+    fn stack(&self, machine: &Machine, name: &str) -> Option<&str> {
+        self.stack
+            .get(&(machine.id.clone(), name.to_owned()))
+            .map(String::as_str)
+    }
+
+    fn ip(&self, machine: &Machine, name: &str) -> Option<&str> {
+        self.ip
+            .get(&(machine.id.clone(), name.to_owned()))
+            .map(String::as_str)
+    }
+
+    fn disk(&self, machine: &Machine, name: &str) -> Option<u64> {
+        self.disk
+            .get(&(machine.id.clone(), name.to_owned()))
+            .copied()
+    }
+}
+
+/// One row: its machine, the container, its processor share and its live usage (when live).
+type Row<'a> = (
+    &'a Machine,
+    &'a ghostship_proto::Container,
+    Option<f32>,
+    Option<&'a ghostship_proto::ContainerUsage>,
+);
+
+/// A container's live usage from its machine's last reading (none when not live).
+fn usage_of<'a>(
+    machines: &'a [(Machine, Option<Reading>)],
+    live: &dyn Fn(&Machine, Option<&Reading>) -> bool,
+    machine: &Machine,
+    name: &str,
+) -> Option<&'a ghostship_proto::ContainerUsage> {
+    let (_, reading) = machines.iter().find(|(m, _)| m.id == machine.id)?;
+    let reading = reading.as_ref().filter(|r| live(machine, Some(r)))?;
+    reading.container_usage.iter().find(|u| u.name == name)
+}
+
+fn rows_of<'a>(
+    tiles: &'a [MachineContainers<'a>],
+    machines: &'a [(Machine, Option<Reading>)],
+    live: &dyn Fn(&Machine, Option<&Reading>) -> bool,
+    extra: &TableExtra,
+    arrange: Arrange,
+) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row<'a>> = tiles
+        .iter()
+        .flat_map(|(machine, list)| {
+            list.iter()
+                .map(move |(container, cpu)| (*machine, container, *cpu))
+        })
+        .map(|(machine, container, cpu)| {
+            (
+                machine,
+                container,
+                cpu,
+                usage_of(machines, live, machine, &container.name),
+            )
+        })
+        .collect();
+    sorted(&mut rows, extra, arrange);
+    rows
+}
+
+fn sorted(rows: &mut [Row<'_>], extra: &TableExtra, arrange: Arrange) {
+    rows.sort_by(|a, b| {
+        // Rows with nothing in the sorted column go last, either way round,
+        // so the first page shows the values.
+        let empty = |row: &Row<'_>| match arrange.column {
+            Column::Stack => extra.stack(row.0, &row.1.name).is_none(),
+            Column::Ports => row.1.ports.is_empty(),
+            Column::Ip => extra.ip(row.0, &row.1.name).is_none(),
+            Column::Cpu => row.2.is_none(),
+            Column::Memory | Column::Network => row.3.is_none(),
+            Column::DiskSpeed => row.3.and_then(disk_speed).is_none(),
+            Column::Disk => extra.disk(row.0, &row.1.name).is_none(),
+            Column::Created => extra.created(row.0, &row.1.name).is_none(),
+            _ => false,
+        };
+        match (empty(a), empty(b)) {
+            (true, false) => return std::cmp::Ordering::Greater,
+            (false, true) => return std::cmp::Ordering::Less,
+            _ => {}
+        }
+        let by = match arrange.column {
+            Column::Name | Column::Quick => a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()),
+            Column::Ip => extra.ip(a.0, &a.1.name).cmp(&extra.ip(b.0, &b.1.name)),
+            Column::Machine => a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()),
+            Column::Stack => extra
+                .stack(a.0, &a.1.name)
+                .cmp(&extra.stack(b.0, &b.1.name)),
+            Column::State => a.1.state.cmp(&b.1.state),
+            Column::Status => a.1.status.cmp(&b.1.status),
+            Column::Image => a.1.image.to_lowercase().cmp(&b.1.image.to_lowercase()),
+            Column::Ports => a.1.ports.first().cmp(&b.1.ports.first()),
+            Column::Cpu => a.2.unwrap_or(-1.0).total_cmp(&b.2.unwrap_or(-1.0)),
+            Column::Memory => a.3.map(|u| u.memory_used).cmp(&b.3.map(|u| u.memory_used)),
+            Column::Network => {
+                let traffic = |one: &Option<&ghostship_proto::ContainerUsage>| {
+                    one.filter(|u| !u.network_missing)
+                        .map(|u| u.receive.saturating_add(u.send))
+                };
+                traffic(&a.3).cmp(&traffic(&b.3))
+            }
+            Column::DiskSpeed => {
+                let busy = |one: &Option<&ghostship_proto::ContainerUsage>| {
+                    one.and_then(disk_speed)
+                        .map(|(read, write)| read.saturating_add(write))
+                };
+                busy(&a.3).cmp(&busy(&b.3))
+            }
+            Column::Disk => extra.disk(a.0, &a.1.name).cmp(&extra.disk(b.0, &b.1.name)),
+            Column::Created => extra
+                .created(a.0, &a.1.name)
+                .cmp(&extra.created(b.0, &b.1.name)),
+        };
+        let by = if arrange.descending { by.reverse() } else { by };
+        by.then_with(|| a.1.name.cmp(&b.1.name))
+    });
+}
+
+/// "210 MB / 1.0 GB" (a limit of 0 means none).
+fn memory_of(used: &ghostship_proto::ContainerUsage) -> String {
+    words::container_memory(
+        used.memory_used,
+        (used.memory_limit > 0).then_some(used.memory_limit),
+    )
+}
+
+/// Where the containers table is drawn: the Containers section, with its
+/// host filter.
+#[derive(Debug, Clone, Copy)]
+pub struct Place<'a> {
+    pub path: &'static str,
+    /// The address's own field naming this table (`part`).
+    pub field: &'static str,
+    /// The one host shown, if a host was picked.
+    pub host: Option<&'a str>,
+    /// Where bulk changes send you back (see `machines_bulk`).
+    pub back: &'static str,
+    /// The shared list's place (page, rows a page, shown columns), read from
+    /// the address.
+    pub view: &'a crate::web::pieces::list::View,
+}
+
+/// The tab's address with what was chosen kept.
+fn tab_link(place: Place<'_>, show: Show, search: &str, arrange: Arrange) -> String {
+    let host = place
+        .host
+        .map(|host| ["&host=", &crate::web::form::percent_encode(host)].concat())
+        .unwrap_or_default();
+    [
+        place.path,
+        "?",
+        place.field,
+        "=containers",
+        &host,
+        "&show=",
+        show.key(),
+        "&q=",
+        &crate::web::form::percent_encode(search),
+        "&sort=",
+        arrange.column.key(),
+        if arrange.descending { "&dir=" } else { "" },
+        if arrange.descending {
+            words::CT_DIR_DOWN_KEY
+        } else {
+            ""
+        },
+    ]
+    .concat()
+}
+
+/// The columns shown until the person picks their own (Name and the quick
+/// links are always shown; the host only when every host is listed).
+const OWN_COLUMNS: [&str; 7] = [
+    "machine", "state", "stack", "image", "ports", "ip", "created",
+];
+
+/// The shared list's view of this table: its own address (without search,
+/// sort or page, which the view adds), the order, page and columns.
+fn list_view(
+    place: Place<'_>,
+    show: Show,
+    search: &str,
+    arrange: Arrange,
+) -> crate::web::pieces::list::View {
+    let mut base = [
+        place.path,
+        "?",
+        place.field,
+        "=containers&show=",
+        show.key(),
+    ]
+    .concat();
+    if let Some(host) = place.host {
+        base.push_str("&host=");
+        base.push_str(&crate::web::form::percent_encode(host));
+    }
+    crate::web::pieces::list::View {
+        base,
+        search: search.to_string(),
+        sort: Some((arrange.column.key().to_string(), !arrange.descending)),
+        page: place.view.page,
+        size: place.view.size,
+        cols: place.view.cols.clone(),
+    }
+}
+
+/// The state filter: a menu of links with their counts.
+fn state_menu(
+    place: Place<'_>,
+    machines: &[(Machine, Option<Reading>)],
+    extra: &TableExtra,
+    show: Show,
+    search: &str,
+    arrange: Arrange,
+) -> Markup {
+    // The same match as the rows, stack included.
+    let count = |choice: Show| {
+        machines
+            .iter()
+            .flat_map(|(machine, _)| machine.containers.iter().map(move |c| (machine, c)))
+            .filter(|(machine, c)| {
+                choice.keeps(c) && matches(search, machine, c, extra.stack(machine, &c.name))
+            })
+            .count()
+    };
+    html! {
+        details.ct-drop {
+            summary.ct-btn { (words::ct_state_filter(show.label())) }
+            ul {
+                @for choice in Show::ALL {
+                    li {
+                        a href=(tab_link(place, choice, search, arrange)) aria-current=[(choice == show).then_some("true")] {
+                            (choice.label()) span.muted { (count(choice)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The containers: a panel whose head holds the search, the state filter,
+/// the actions for ticked rows and the columns, over a table of one line each.
+#[allow(clippy::too_many_arguments)]
+pub fn containers(
+    place: Place<'_>,
+    machines: &[(Machine, Option<Reading>)],
+    live: &dyn Fn(&Machine, Option<&Reading>) -> bool,
+    show: Show,
+    search: &str,
+    arrange: Arrange,
+    ticked_all: bool,
+    extra: &TableExtra,
+    add: Markup,
+) -> Markup {
+    use crate::web::pages::machines_bulk;
+    use crate::web::pieces::list;
+    let at = crate::web::now();
+    // C2 task 13: Update in the bar only when a shown machine allows it.
+    let with_update = machines
+        .iter()
+        .any(|(machine, _)| machine.allowed.iter().any(|word| word == "update"));
+    let all = machines
+        .iter()
+        .flat_map(|(machine, _)| machine.containers.iter())
+        .count();
+    let shown: Vec<MachineContainers<'_>> = machines
+        .iter()
+        .map(|(machine, reading)| {
+            let live = live(machine, reading.as_ref());
+            let listed = machine
+                .containers
+                .iter()
+                .filter(|container| {
+                    show.keeps(container)
+                        && matches(
+                            search,
+                            machine,
+                            container,
+                            extra.stack(machine, &container.name),
+                        )
+                })
+                .map(|container| {
+                    let cpu = reading.as_ref().filter(|_| live).and_then(|r| {
+                        r.container_usage
+                            .iter()
+                            .find(|usage| usage.name == container.name)
+                            .map(|usage| usage.cpu_percent)
+                    });
+                    (container.clone(), cpu)
+                })
+                .collect();
+            (machine, listed)
+        })
+        .collect();
+    let every_row = rows_of(&shown, machines, live, extra, arrange);
+    let view = list_view(place, show, search, arrange);
+    let picked = view.shown(&OWN_COLUMNS);
+    let page = list::Page::of(every_row.len(), &view);
+    let rows = page.rows(&every_row);
+    // Drawn when the person didn't hide it; the host only when rows can come
+    // from more than one. The sorted column stays, so its head can turn round.
+    let on = |column: Column| match column {
+        Column::Name | Column::Quick => true,
+        Column::Machine if place.host.is_some() || machines.len() < 2 => false,
+        _ => column == arrange.column || picked.contains(&column.key()),
+    };
+    let columns: Vec<list::Column<'_>> = Column::ALL
+        .into_iter()
+        .map(|column| list::Column {
+            key: column.key(),
+            label: column.heading(),
+            fixed: matches!(column, Column::Name | Column::Quick),
+        })
+        .collect();
+    let mut keep = vec![
+        (place.field, "containers".to_string()),
+        ("show", show.key().to_string()),
+    ];
+    if let Some(host) = place.host {
+        keep.push(("host", host.to_string()));
+    }
+    html! {
+        (machines_cards::read_problems(machines.iter().map(|(machine, _)| machine)))
+        section.ct-box {
+            div.ct-boxhead {
+                h2 { (words::ALL_TAB_CONTAINERS) span.muted { (every_row.len()) } }
+                (list::search_form(&view, &list::Search { label: words::SEARCH_BUTTON, keep }))
+                (state_menu(place, machines, extra, show, search, arrange))
+                span.ct-spacer {}
+                (machines_bulk::head_actions(with_update, place.back))
+                (add)
+                (list::columns_menu(&view, &columns, &OWN_COLUMNS))
+            }
+            @if all == 0 {
+                p.ct-empty { (words::CONTAINERS_NONE) }
+            } @else if every_row.is_empty() {
+                p.ct-empty { (words::NO_MATCH) }
+            } @else {
+                div.ct-scroll {
+                    table.container-table.ct-list {
+                        thead {
+                            tr {
+                                td.pick-cell {
+                                    input type="checkbox" data-pick-all aria-label=(words::BULK_SELECT_ALL);
+                                }
+                                @for column in Column::ALL.into_iter().filter(|column| on(*column)) {
+                                    @if column == Column::Quick {
+                                        th scope="col" { (column.heading()) }
+                                    } @else {
+                                        (list::sort_head(&view, column.key(), column.heading()))
+                                    }
+                                }
+                            }
+                        }
+                        tbody {
+                            @for (machine, container, cpu, used) in rows {
+                                tr.container-problem[has_problem(container)] {
+                                    td.pick-cell { (machines_bulk::pick_box(machines_bulk::FORM, &machine.id, container, ticked_all)) }
+                                    th.ct-name scope="row" title=(container.name) {
+                                        @if words::container_name_ok(&container.name) {
+                                            a href=(crate::web::pages::container_page::container_address(&machine.id, &container.name, None)) { (container.name) }
+                                        } @else {
+                                            (container.name)
+                                        }
+                                    }
+                                    @for column in Column::ALL.into_iter().skip(1).filter(|column| on(*column)) {
+                                        (cell(column, machine, container, *cpu, *used, extra, at))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                div.ct-foot {
+                    a.ct-all href=(machines_bulk::with_all(&tab_link(place, show, search, arrange))) { (words::BULK_SELECT_ALL) }
+                    (list::pager(&view, &page))
+                }
+            }
+        }
+    }
+}
+
+/// One cell of a row, after the name.
+fn cell(
+    column: Column,
+    machine: &Machine,
+    container: &ghostship_proto::Container,
+    cpu: Option<f32>,
+    used: Option<&ghostship_proto::ContainerUsage>,
+    extra: &TableExtra,
+    at: i64,
+) -> Markup {
+    use crate::web::pages::containers_section::{Part, address as section};
+    let none = "-";
+    match column {
+        Column::Name => html! {},
+        Column::Machine => html! {
+            td.ct-host title=(machine.name) { a href=(tab_address(&machine.id, Tab::Overview)) { (machine.name) } }
+        },
+        Column::State => html! { td { (machines_cards::container_chip(container)) } },
+        Column::Quick => {
+            html! { td.quick-actions { (quick_actions(machine, container, extra.open_ports)) } }
+        }
+        Column::Stack => html! {
+            td {
+                @if let Some(stack) = extra.stack(machine, &container.name) {
+                    a href=(section(Part::Stacks, Some(&machine.id))) { (stack) }
+                } @else {
+                    (none)
+                }
+            }
+        },
+        Column::Image => html! {
+            td.image title=(container.image) {
+                a href=(section(Part::Images, Some(&machine.id))) { (words::image_short(&container.image)) }
+            }
+        },
+        Column::Ports => {
+            let short = words::ports_short(&container.ports);
+            html! {
+                td.ports title=(words::ports_list(&container.ports)) {
+                    @for port in short.iter().take(2) {
+                        span.ct-port { (port) }
+                    }
+                    @if short.len() > 2 {
+                        span.muted { (words::more_count(short.len() - 2)) }
+                    }
+                    @if short.is_empty() { (none) }
+                }
+            }
+        }
+        Column::Ip => html! { td.mono { (extra.ip(machine, &container.name).unwrap_or(none)) } },
+        Column::Created => {
+            let age = extra
+                .created(machine, &container.name)
+                .map(|made| at.saturating_sub(made));
+            html! {
+                td.number title=[age.map(words::ago_words)] { (age.map_or_else(|| none.to_string(), words::ct_age)) }
+            }
+        }
+        Column::Status => html! { td { (container.status) } },
+        Column::Cpu => {
+            html! { td.number { (cpu.map_or_else(|| none.to_string(), words::cpu_share)) } }
+        }
+        Column::Memory => {
+            html! { td.number { (used.map_or_else(|| none.to_string(), memory_of)) } }
+        }
+        Column::Network => html! {
+            td.number { (used.filter(|u| !u.network_missing).map_or_else(|| none.to_string(), |u| words::ct_network(&words::speed(u.receive), &words::speed(u.send)))) }
+        },
+        Column::DiskSpeed => html! {
+            td.number { (used.and_then(disk_speed).map_or_else(|| none.to_string(), |(read, write)| words::ct_disk_speed(&words::speed(read), &words::speed(write)))) }
+        },
+        Column::Disk => html! {
+            td.number { (extra.disk(machine, &container.name).map_or_else(|| none.to_string(), |bytes| words::size(i64::try_from(bytes).unwrap_or(i64::MAX)))) }
+        },
+    }
+}
+
+/// What the Usage tab needs.
+pub struct UsageData<'a> {
+    pub machines: &'a [Machine],
+    pub chosen: Option<&'a str>,
+    pub range: Range,
+    pub by: By,
+    pub top: &'a [usage::Top],
+    /// Hour of day (0 to 23): the processor's average over the week.
+    pub times: &'a [Option<f64>],
+    /// Each machine, with its fullest disk's share on each of the last days.
+    pub filling: &'a [(String, Vec<(i64, f64)>)],
+}
+
+/// The hour of the day (in `zone`) each reading was taken in, averaged.
+pub fn hour_of_day(readings: &[Reading], zone: &jiff::tz::TimeZone) -> Vec<Option<f64>> {
+    let mut sums = [(0.0_f64, 0u32); 24];
+    for reading in readings {
+        let Ok(moment) = jiff::Timestamp::from_second(reading.at) else {
+            continue;
+        };
+        let hour = usize::try_from(moment.to_zoned_datetime(zone.clone()).hour())
+            .unwrap_or(0)
+            .min(23);
+        sums[hour].0 += reading.cpu;
+        sums[hour].1 += 1;
+    }
+    sums.iter()
+        .map(|(sum, count)| (*count > 0).then(|| sum / f64::from(*count)))
+        .collect()
+}
+
+/// The start of the busiest three hours in a row (wrapping past midnight),
+/// or `None` with fewer than six hours of the day known.
+pub fn busiest_window(times: &[Option<f64>]) -> Option<u32> {
+    if times.iter().flatten().count() < 6 {
+        return None;
+    }
+    (0..24u32)
+        .filter_map(|start| {
+            let hours: Vec<f64> = (0..3)
+                .filter_map(|step| times.get(((start + step) % 24) as usize).copied().flatten())
+                .collect();
+            (hours.len() == 3).then(|| (start, hours.iter().sum::<f64>()))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(start, _)| start)
+}
+
+/// The Usage tab.
+pub fn usage_tab(data: &UsageData<'_>) -> Markup {
+    let chosen = data.chosen.unwrap_or("");
+    let ranges = [Range::Day, Range::Week, Range::Quarter];
+    let link = |range: Range, by: By| {
+        [
+            MACHINES,
+            "?tab=usage&range=",
+            range.key(),
+            "&by=",
+            by.key(),
+            "&id=",
+            &crate::web::form::percent_encode(chosen),
+        ]
+        .concat()
+    };
+    let widest = data
+        .top
+        .iter()
+        .map(|row| row.average)
+        .fold(0.0_f64, f64::max);
+    html! {
+        div.hosts-usage {
+        div.usage-toolbar {
+        form method="get" action=(MACHINES) {
+            input type="hidden" name="tab" value="usage";
+            input type="hidden" name="range" value=(data.range.key());
+            input type="hidden" name="by" value=(data.by.key());
+            label for="usage-all-machine" { (words::MACHINE_PICK) } (' ')
+            select #usage-all-machine name="id" {
+                option value="" selected[data.chosen.is_none()] { (words::ALL_MACHINES) }
+                @for machine in data.machines {
+                    option value=(machine.id) selected[data.chosen == Some(machine.id.as_str())] { (machine.name) }
+                }
+            }
+            (' ') button.button type="submit" { (words::SHOW_BUTTON) }
+        }
+        nav.range-nav aria-label=(words::RANGE_NAV) {
+            @for range in ranges {
+                @if range == data.range {
+                    strong aria-current="true" { (words::range_label(range)) }
+                } @else {
+                    a href=(link(range, data.by)) { (words::range_label(range)) }
+                }
+            }
+        }
+        }
+        div.usage-columns {
+        section {
+        h2 { (words::BUSIEST_HEADING) }
+        nav.range-nav aria-label=(words::BY_LABEL) {
+            @for (by, label) in [(By::Cpu, words::BY_CPU), (By::Memory, words::BY_MEMORY), (By::Network, words::BY_NETWORK), (By::Disk, words::BY_DISK)] {
+                @if by == data.by {
+                    strong aria-current="true" { (label) }
+                } @else {
+                    a href=(link(data.range, by)) { (label) }
+                }
+            }
+        }
+        @if data.top.is_empty() {
+            p { (words::NO_HISTORY_YET) }
+        } @else {
+            ul.busiest-bars {
+                @for row in data.top {
+                    li {
+                        span.busiest-name { strong { (row.name) } (' ') small { (row.machine) } }
+                        span.busiest-bar { span class=(words::bar_width(if widest > 0.0 { row.average / widest * 100.0 } else { 0.0 })) {} }
+                        span.busiest-value { (words::top_value(data.by.key(), row.average)) }
+                    }
+                }
+            }
+        }
+        }
+        div.usage-side {
+            section {
+                h2 { (words::TIMES_HEADING) }
+                @if let Some(start) = busiest_window(data.times) {
+                    p { (words::busy_window(start)) }
+                    (machines_cards::busy_strip(data.times))
+                } @else {
+                    p { (words::TIMES_WAIT) }
+                }
+            }
+            section {
+                h2 { (words::FILLING_HEADING) }
+                @if data.filling.iter().all(|(_, days)| days.len() < 3) {
+                    p { (words::FILLING_WAIT) }
+                } @else {
+                    ul.filling {
+                        @for (name, days) in data.filling {
+                            @if days.len() >= 3 {
+                                li { strong { (name) } (' ') (usage::days_until_full(days).map_or(words::FILLING_NONE.to_string(), words::full_in)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+        @if let Some(id) = data.chosen {
+            p { a href=(tab_address(id, Tab::Usage)) { (words::GRAPHS_LINK) } }
+        } @else if let Some(first) = data.machines.first() {
+            p { a href=([MACHINES_ONE, "?id=", first.id.as_str(), "&tab=usage"].concat()) { (words::GRAPHS_LINK) } }
+        }
+        p { a href=(crate::web::pages::common::MACHINES_USAGE) { (words::USAGE_GRAPHS_PAGE) } }
+        }
+    }
+}
+
+/// One click from the list to a container's Logs, Details, Stats and
+/// Console (the console only where it is offered), and to its first
+/// published port (that one only with `open_port`).
+fn quick_actions(
+    machine: &Machine,
+    container: &ghostship_proto::Container,
+    open_port: bool,
+) -> Markup {
+    use crate::web::pages::container_page::container_address;
+    use crate::web::shell::icon;
+    if !words::container_name_ok(&container.name) {
+        return html! {};
+    }
+    let link = |href: String, word: &str, picture: &str| {
+        html! {
+            a href=(href) aria-label=(words::quick_label(word, &container.name)) title=(word) { (icon(picture)) }
+        }
+    };
+    let page = |key: &str| container_address(&machine.id, &container.name, Some(key));
+    html! {
+        span.ct-qa {
+            (link(page("logs"), words::CONTAINER_TAB_LOGS, "file-text"))
+            (link(page("inspect"), words::CONTAINER_TAB_INSPECT, "info"))
+            (link(page("stats"), words::CONTAINER_TAB_STATS, "chart-column"))
+            @if crate::web::pages::container_console::offered(machine, container).is_ok() {
+                (link(crate::web::pages::container_console::console_address(&machine.id, &container.name), words::CONSOLE, "chevron-right"))
+            }
+            @if let Some(address) = crate::connections::find::port_address(machine, &container.ports).filter(|_| open_port) {
+                a href=(address) rel="noreferrer" target="_blank" aria-label=(words::quick_label(words::CT_OPEN_PORT, &container.name)) title=(words::CT_OPEN_PORT) { (icon("link")) }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../machines_all_tests.rs"]
+mod tests;

@@ -1,0 +1,16 @@
+{
+ "data": [
+  {
+   "shared": 0,
+   "content": "rootdir,vztmpl,images,snippets,iso,backup",
+   "maxdisk": 25149710336,
+   "plugintype": "dir",
+   "node": "pve1",
+   "status": "available",
+   "type": "storage",
+   "storage": "local",
+   "id": "storage/pve1/local",
+   "disk": 5787660288
+  }
+ ]
+}

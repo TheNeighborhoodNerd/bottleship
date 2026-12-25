@@ -1,0 +1,8 @@
+{
+  "time_units": "hours",
+  "num_dns_queries": 6,
+  "num_blocked_filtering": 3,
+  "num_replaced_safebrowsing": 0,
+  "num_replaced_parental": 0,
+  "avg_processing_time": 0.010123
+}

@@ -1,0 +1,68 @@
+# cargo-deny: dependency checks (f62). Run with: cargo deny check
+
+[advisories]
+# Fail on any dependency with a known vulnerability or that is unmaintained.
+# `cargo audit` reads only Cargo.lock, so it also lists packages that are never built. It flags
+# chrono (RUSTSEC-2026-0543, unmaintained) that way: chrono is only an optional dependency of
+# serde_with (through webauthn-rs), which no crate turns on (`cargo tree -i chrono` is empty).
+# cargo deny checks what is really built, so it passes (#496).
+version = 2
+yanked = "deny"
+ignore = [
+    # The rsa crate's "Marvin" timing leak is in decrypting and signing with a private RSA key.
+    # Bottleship only verifies passkey signatures with public keys (webauthn-rs, step 39), and
+    # holds no RSA private key; there is no fixed release. Re-check when one appears.
+    { id = "RUSTSEC-2023-0071", reason = "passkeys only verify with public RSA keys; no private-key operations" },
+    # curve25519-dalek's AVX-512 backend gives wrong results for some scalar multiplications
+    # (2026-11-29). In 4.0.0 to 4.1.3, the version Ghostship's link uses (through snow), that
+    # backend is only built on nightly Rust; Bottleship and Ghostship build on the pinned stable
+    # toolchain (rust-toolchain.toml), so it is never compiled in. The fix (5.1) needs snow to move
+    # to curve25519-dalek 5; re-check when snow does.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.1.3; we build on pinned stable" },
+]
+
+[licenses]
+version = 2
+# Licences compatible with shipping Bottleship under AGPL-3.0-only.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # Zero-Clause BSD: no conditions at all. For quoted_printable, which lettre's
+    # message builder needs (2026-11-15).
+    "0BSD",
+    # Per file: only changes to its own files would have to be shared, so these crates are used
+    # unmodified and named in THIRD-PARTY-NOTICES.md. Compatible with AGPL-3.0 (its section 3.3).
+    # The owner approved it 2026-12-15 (issue #30). Licences of the GPL kind still need asking.
+    "MPL-2.0",
+    "AGPL-3.0-only",
+]
+
+# Crates under a licence that is not in the general list above, each named: they are permissive
+# and compatible with AGPL-3.0-only, but only these crates are accepted under them.
+exceptions = [
+    # 2026-12-21 (MySQL checks, 0.0.5): mysql_async has this bundle of CA data as a hard dependency.
+    # The Community Data License Agreement - Permissive 2.0 asks only that its text is shared with
+    # the data (licenses/CDLA-Permissive-2.0-webpki-roots.txt). Bottleship's checks do not use the
+    # bundle: they trust this computer's certificates (see src/uptime/databases.rs).
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    # 2026-12-21 (Redis checks, 0.0.5): the redis crate needs this hash library. It is the Boost
+    # Software License 1.0 (permissive, OSI approved), not the Business Source License that
+    # people mix it up with. It asks only that its text stays with source copies.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
+]
+
+[bans]
+# Two versions of one library means twice the code to trust.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# Only crates.io. No dependencies pulled straight from a Git repository.
+unknown-registry = "deny"
+unknown-git = "deny"

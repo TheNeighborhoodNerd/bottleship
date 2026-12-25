@@ -1,0 +1,47 @@
+/* Glide (#547): quick pages that slide up, panels from the side.
+   Nothing moves for a device that asks for less motion or with "Less
+   motion" on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .site-header { view-transition-name: bs-header; }
+  .sidebar { view-transition-name: bs-menu; }
+  .top-tabs { view-transition-name: bs-tabs; }
+  ::view-transition-group(bs-header), ::view-transition-old(bs-header), ::view-transition-new(bs-header), ::view-transition-group(bs-menu), ::view-transition-old(bs-menu), ::view-transition-new(bs-menu), ::view-transition-group(bs-tabs), ::view-transition-old(bs-tabs), ::view-transition-new(bs-tabs) { animation: none; }
+  ::view-transition-old(root) { animation: gl-out 180ms cubic-bezier(0, 0, 0.2, 1) both; }
+  ::view-transition-new(root) { animation: gl-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  :root:not(.a11y-calm):not(.arrived) :is(.day, main > .page-head, main > h1) { animation: gl-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > .kind-app, .monitor-rows > li, tbody > tr, .machine-card, .settings-menu li) { animation: gl-grow 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  :root:not(.a11y-calm):not(.arrived) :is(.board-grid > :not(.kind-app), .monitor-pane, .admin-group) { animation: gl-panel 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  :root:not(.a11y-calm) :is(.account-menu[open] ul, .bell-menu[open] .bell-panel, .more[open] .more-panel) { animation: gl-pop 250ms cubic-bezier(0, 0, 0.2, 1) both; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(2) { animation-delay: 30ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(3) { animation-delay: 60ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(4) { animation-delay: 90ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(5) { animation-delay: 120ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(6) { animation-delay: 150ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(7) { animation-delay: 180ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(8) { animation-delay: 210ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(9) { animation-delay: 240ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(10) { animation-delay: 270ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(11) { animation-delay: 300ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(12) { animation-delay: 330ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(13) { animation-delay: 360ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(14) { animation-delay: 390ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(15) { animation-delay: 420ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(16) { animation-delay: 450ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(17) { animation-delay: 480ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(18) { animation-delay: 510ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(19) { animation-delay: 540ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(20) { animation-delay: 570ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(21) { animation-delay: 600ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(22) { animation-delay: 630ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(23) { animation-delay: 660ms; }
+  :is(.board-grid, .monitor-rows, tbody, .settings-menu ul) > :nth-child(n+24) { animation-delay: 690ms; }
+  .board[data-editing] .board-grid > * { animation: none; }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; }
+@keyframes gl-out { to { opacity: 0; transform: translateY(-10px); } }
+@keyframes gl-in { from { opacity: 0; transform: translateY(22px); } }
+@keyframes gl-rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes gl-grow { from { opacity: 0; transform: scale(0.94); } }
+@keyframes gl-panel { from { opacity: 0; transform: translateX(32px); } }
+@keyframes gl-pop { from { opacity: 0; transform: translateY(-8px); } }

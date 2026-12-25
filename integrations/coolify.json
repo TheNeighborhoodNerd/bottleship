@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "key": "coolify",
+  "name": "Coolify",
+  "version": "1.0.0",
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "health": {
+    "path": "/api/health"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/servers",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "servers"
+          ],
+          "detail": [
+            "servers_label"
+          ],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/applications",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "apps"
+          ],
+          "detail": [
+            "apps_label"
+          ],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "servers": "{count|count}",
+    "servers_label": "Servers",
+    "apps": "{count|count}",
+    "apps_label": "Applications"
+  },
+  "actions": []
+}

@@ -1,0 +1,107 @@
+{
+  "format": 1,
+  "key": "lidarr",
+  "name": "Lidarr",
+  "version": "1.1.0",
+  "find": {
+    "images": [
+      "linuxserver/lidarr",
+      "lscr.io/linuxserver/lidarr",
+      "ghcr.io/linuxserver/lidarr",
+      "ghcr.io/hotio/lidarr"
+    ],
+    "port": 8686,
+    "key_hint": "In Lidarr: Settings, General"
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "header",
+    "name": "X-Api-Key"
+  },
+  "reads": [
+    {
+      "path": "/api/v1/calendar?start={time:-3600}&end={time:+2678400}&includeArtist=true",
+      "rows": "",
+      "lines": [
+        {
+          "require": [
+            "{releaseDate|moment}",
+            "{title|string}"
+          ],
+          "main": [
+            "artist_album",
+            "album"
+          ],
+          "moment": "releaseDate"
+        }
+      ],
+      "sort_by_moment": true
+    }
+  ],
+  "views": {
+    "missing": [
+      {
+        "path": "/api/v1/wanted/missing?pageSize=50&includeArtist=true&sortKey=albums.releaseDate&sortDirection=descending",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "missing_album",
+              "missing_title"
+            ],
+            "moment": "releaseDate",
+            "look": "past"
+          }
+        ],
+        "limit": 50
+      }
+    ],
+    "queue": [
+      {
+        "path": "/api/v1/queue?pageSize=50&includeArtist=true&includeAlbum=true",
+        "rows": "records",
+        "lines": [
+          {
+            "require": [
+              "{title|string}"
+            ],
+            "main": [
+              "queue_title"
+            ],
+            "detail": [
+              "queue_status",
+              "queue_left"
+            ]
+          }
+        ],
+        "limit": 50
+      }
+    ]
+  },
+  "words": {
+    "artist_album": "{artist.artistName}: {title|string}",
+    "album": "{title|string}",
+    "missing_album": "{artist.artistName}: {title}",
+    "missing_title": "{title}",
+    "queue_title": "{title}",
+    "queue_status": "{status}",
+    "queue_left": "{sizeleft|size} left"
+  },
+  "actions": [],
+  "privacy": {
+    "records": [
+      "Its log has a line for each failed sign-in and each sign-out, with the IP address and the name used."
+    ],
+    "why": "So the admin can see who tried to get in.",
+    "how_long": "No number of days: the oldest log lines are deleted when the log files are full.",
+    "member_accounts": false,
+    "evidence": [
+      "2026-12-app-data-sheets#lidarr-sign-in-log",
+      "2026-12-app-data-sheets#lidarr-log-size",
+      "2026-12-app-data-sheets#lidarr-one-account"
+    ]
+  }
+}

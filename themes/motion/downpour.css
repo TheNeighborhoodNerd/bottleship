@@ -1,0 +1,12 @@
+/* Downpour (#547): the new page falls into place in columns. Drawn by
+   static/motion.js; this sheet names the motion and sets how long it takes.
+   Nothing moves for a device that asks for less motion or with "Less motion"
+   on the account page (a11y-calm). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  :root:not(.a11y-calm) { --motion-pixels: downpour; }
+  ::view-transition-old(root) { animation: px-clock 1100ms linear both; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: none; z-index: 1; mix-blend-mode: normal; filter: url(#bs-motion-new); }
+}
+html.a11y-calm::view-transition-old(root), html.a11y-calm::view-transition-new(root) { animation: none; filter: none; }
+@keyframes px-clock { to { opacity: 1; } }

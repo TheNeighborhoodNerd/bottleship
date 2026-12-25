@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "key": "bazarr",
+  "name": "Bazarr",
+  "version": "1.0.0",
+  "needs_key": true,
+  "sign_in": { "style": "header", "name": "X-API-KEY" },
+  "reads": [
+    {
+      "path": "/api/badges",
+      "lines": [
+        { "require": ["{episodes|count}"], "needed": true, "main": ["episodes"], "detail": ["episodes_label"], "look": "number" },
+        { "require": ["{movies|count}"], "main": ["movies"], "detail": ["movies_label"], "look": "number" },
+        { "require": ["{providers|count}"], "main": ["providers"], "detail": ["providers_label"], "look": "number" }
+      ]
+    }
+  ],
+  "words": {
+    "episodes": "{episodes|count|grouped}",
+    "episodes_label": "Episodes missing subtitles",
+    "movies": "{movies|count|grouped}",
+    "movies_label": "Films missing subtitles",
+    "providers": "{providers|count|grouped}",
+    "providers_label": "Subtitle providers held back"
+  },
+  "actions": []
+}
