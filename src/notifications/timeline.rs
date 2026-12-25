@@ -86,19 +86,24 @@ impl Entry {
 
     /// The app, host or job, without what is said about it.
     fn name(&self) -> String {
-        let name = match self.kind {
-            Some(EventKind::MachineWarning) => {
-                self.subject.split(": ").next().unwrap_or(&self.subject)
-            }
-            _ => &self.subject,
-        };
-        if name.chars().count() > NAME_CHARS {
-            let mut cut: String = name.chars().take(NAME_CHARS).collect();
-            cut.push('…');
-            cut
-        } else {
-            name.to_string()
+        name_of(self.kind, &self.subject)
+    }
+}
+
+/// The app, host or job in an alert's subject, without what is said about it.
+pub(super) fn name_of(kind: Option<EventKind>, subject: &str) -> String {
+    let name = match kind {
+        Some(EventKind::MachineWarning | EventKind::MachineCleared) => {
+            subject.split(": ").next().unwrap_or(subject)
         }
+        _ => subject,
+    };
+    if name.chars().count() > NAME_CHARS {
+        let mut cut: String = name.chars().take(NAME_CHARS).collect();
+        cut.push('…');
+        cut
+    } else {
+        name.to_string()
     }
 }
 
@@ -249,6 +254,10 @@ pub fn read(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    for entry in &mut entries {
+        let key = entry.kind.map_or("", EventKind::key);
+        entry.link = super::opens(db, &entry.link, key, entry.thing.as_deref())?;
+    }
     entries.reverse();
     match_ends(&mut entries);
     mark_going(db, &mut entries, now)?;
@@ -270,7 +279,7 @@ fn plain_tone(key: &str) -> Tone {
 
 /// A stored body into its message and its subject. Bottleship's own words
 /// come first and never hold the label.
-fn split(body: &str) -> (String, String) {
+pub(super) fn split(body: &str) -> (String, String) {
     let Some((message, rest)) = body.split_once(&["\n\n", SUBJECT_LABEL].concat()) else {
         return (body.to_string(), String::new());
     };

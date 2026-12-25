@@ -1936,19 +1936,10 @@ fn own_alerts_view(ui: &Ui, rows: &[crate::notifications::Notification]) -> Widg
     WidgetView::Drawn(Box::new(html! {
         ul.bell-list {
             @for row in rows {
-                @let when = Moment::in_zone(row.created_at, &ui.time_zone);
-                @let words = html! {
-                    span.bell-title { (row.title) }
-                    time.bell-when datetime=(when.machine) { (when.shown) }
-                    span.bell-body { (row.body) }
-                };
                 li.bell-new[row.unread] {
                     input.bell-tick type="checkbox" hidden data-ids=(row.id) data-count="1"
                         aria-label={ (ui.t(Text::BellSelect)) (' ') (row.title) };
-                    @match crate::web::pages::common::next_page(&row.link) {
-                        Some(open) => a href=(open) { (words) },
-                        None => div.bell-item { (words) },
-                    }
+                    (crate::web::shell::bell_words(ui, &[row]))
                 }
             }
         }

@@ -19,6 +19,7 @@ use crate::access::{Viewer, may_see};
 use crate::auth::{AuthError, Exposure, Session, ViewMode};
 use crate::hub_site::{HubSite, HubSiteId};
 use crate::machines::reach::GhostshipReach;
+use crate::notifications::Notification;
 use crate::sidebar::personal::{MenuChoice, MenuItem, PersonalMenu};
 use crate::sidebar::{Candidate, Entry, Icon, Kind, Sidebar, assemble};
 use crate::web::AppState;
@@ -853,20 +854,21 @@ fn bell(ui: &Ui) -> Markup {
     let admin = shell.who == Who::Admin;
     let back = bell_link(&ui.here, &view.word());
     // Grouped by title, newest first, keeping the order they came in.
-    let mut groups: Vec<(&crate::notifications::Notification, Vec<i64>, bool)> = Vec::new();
+    let mut groups: Vec<(&Notification, Vec<&Notification>)> = Vec::new();
     for row in shell.bell.iter() {
         match groups
             .iter_mut()
-            .find(|(first, _, _)| first.title == row.title)
+            .find(|(first, _)| first.title == row.title)
         {
-            Some((_, ids, any_unread)) => {
-                ids.push(row.id);
-                *any_unread |= row.unread;
-            }
-            None => groups.push((row, vec![row.id], row.unread)),
+            Some((_, rows)) => rows.push(row),
+            None => groups.push((row, vec![row])),
         }
     }
-    let ids_of = |ids: &[i64]| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let ids_of = |rows: &[&Notification]| {
+        let ids: Vec<String> = rows.iter().map(|row| row.id.to_string()).collect();
+        ids.join(",")
+    };
+    let counted = |text: Text, count: usize| ui.t(text).replace("{n}", &count.to_string());
     html! {
         details.bell-menu #bell open[shell.bell_open]
             data-latest=(shell.notifications_latest.0)
@@ -919,16 +921,9 @@ fn bell(ui: &Ui) -> Markup {
                     p.bell-none { (ui.t(if view.is_new() { Text::BellNothingNew } else { Text::BellNone })) }
                 } @else {
                     ul.bell-list {
-                        @for (row, ids, any_unread) in &groups {
-                            @let when = crate::web::clock::Moment::in_zone(row.created_at, &ui.time_zone);
-                            @let words = html! {
-                                span.bell-title {
-                                    (row.title)
-                                    @if ids.len() > 1 { " " span.bell-times { (ui.t(Text::BellTimes { count: ids.len() })) } }
-                                }
-                                time.bell-when datetime=(when.machine) { (when.shown) }
-                                span.bell-body { (row.body) }
-                            };
+                        @for (row, rows) in &groups {
+                            @let ids = ids_of(rows);
+                            @let any_unread = rows.iter().any(|row| row.unread);
                             // "Your access ends" and a new sign-in wrap: their
                             // reader is a member, who has only the bell.
                             @let ends = [
@@ -936,23 +931,20 @@ fn bell(ui: &Ui) -> Markup {
                                 crate::notifications::OWN_SIGN_IN,
                             ]
                             .contains(&row.kind.as_str());
-                            li class=[match (*any_unread, ends) {
+                            li class=[match (any_unread, ends) {
                                 (true, true) => Some("bell-new bell-ends"),
                                 (true, false) => Some("bell-new"),
                                 (false, true) => Some("bell-ends"),
                                 (false, false) => None,
                             }] {
                                 input.bell-tick type="checkbox" hidden
-                                    data-ids=(ids_of(ids)) data-count=(ids.len())
+                                    data-ids=(ids) data-count=(rows.len())
                                     aria-label=([ui.t(Text::BellSelect).as_ref(), " ", row.title.as_str()].concat());
-                                @match crate::web::pages::common::next_page(&row.link) {
-                                    Some(open) => a href=(open) { (words) },
-                                    None => div.bell-item { (words) },
-                                }
+                                (bell_words(ui, rows))
                                 div.bell-acts {
-                                    @if *any_unread {
+                                    @if any_unread {
                                         form method="post" action=(NOTIFICATIONS_READ) {
-                                            input type="hidden" name="ids" value=(ids_of(ids));
+                                            input type="hidden" name="ids" value=(ids);
                                             input type="hidden" name="back" value=(back);
                                             button.bell-read type="submit" {
                                                 (ui.t(Text::BellMarkRead))
@@ -960,13 +952,28 @@ fn bell(ui: &Ui) -> Markup {
                                             }
                                         }
                                     }
-                                    form method="post" action=(NOTIFICATIONS_DELETE) {
-                                        input type="hidden" name="ids" value=(ids_of(ids));
+                                    @let delete = html! {
+                                        input type="hidden" name="ids" value=(ids);
                                         input type="hidden" name="back" value=(back);
                                         button.bell-read.bell-quiet type="submit" {
                                             (ui.t(Text::BellDelete))
                                             span.visually-hidden { " " (ui.t(Text::ForName)) " " (row.title) }
                                         }
+                                    };
+                                    @if rows.len() > 1 {
+                                        // Several at once: asked first, with or without the script.
+                                        details.bell-sure {
+                                            summary.bell-read.bell-quiet {
+                                                (counted(Text::BellPickDeleteMany, rows.len()))
+                                                span.visually-hidden { " " (ui.t(Text::ForName)) " " (row.title) }
+                                            }
+                                            form method="post" action=(NOTIFICATIONS_DELETE) {
+                                                strong { (counted(Text::BellPickSureMany, rows.len())) }
+                                                (delete)
+                                            }
+                                        }
+                                    } @else {
+                                        form method="post" action=(NOTIFICATIONS_DELETE) { (delete) }
                                     }
                                 }
                             }
@@ -995,6 +1002,81 @@ fn bell(ui: &Ui) -> Markup {
                     button.bell-read type="button" { (ui.t(Text::BellSoundHear)) }
                 }
             }
+        }
+    }
+}
+
+/// One line of the bell, or of a dashboard's own alerts: `rows` are the
+/// alerts with this title, newest first. What it is about comes before what
+/// is said about it, so a cut line still names it (2026-12-25). One alert,
+/// or several about one thing, opens that; several things are all named (or
+/// told, when the message says it all), each opening its own.
+pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
+    use crate::web::pages::common::next_page;
+    let Some(newest) = rows.first() else {
+        return html! {};
+    };
+    let mut names: Vec<(String, Option<String>)> = Vec::new();
+    for row in rows {
+        let mut name = row.name();
+        if name.is_empty() {
+            // A message that says it all ("Pi restarted at 03:12.") names its
+            // app or host itself.
+            name = row.parts().1.lines().next().unwrap_or_default().to_string();
+        }
+        if name.is_empty() {
+            continue;
+        }
+        let open = next_page(&row.link);
+        // What opens the same page is one thing, whatever was said about it,
+        // and two hosts or apps of the same name are two. An alert that opens
+        // nothing is told apart by its words.
+        match names.iter_mut().find(|(known, to)| match (to, &open) {
+            (Some(to), Some(open)) => to == open,
+            _ => *known == name,
+        }) {
+            Some((_, to)) => *to = to.take().or(open),
+            None => names.push((name, open)),
+        }
+    }
+    let whole = crate::web::clock::Moment::in_zone(newest.created_at, &ui.time_zone);
+    let when = crate::web::clock::short(newest.created_at, crate::web::now(), &ui.time_zone);
+    let (about, message) = newest.parts();
+    let several = names.len() > 1;
+    let words = html! {
+        span.bell-title {
+            (newest.title)
+            @if rows.len() > 1 { " " span.bell-times { (ui.t(Text::BellTimes { count: rows.len() })) } }
+        }
+        time.bell-when datetime=(whole.machine) title=(whole.shown) { (when) }
+        @if several {
+            span.bell-body.bell-names {
+                @for (place, (name, open)) in names.iter().enumerate() {
+                    @if place > 0 {
+                        @if names[place - 1].0.ends_with(['.', '!', '?']) { " " } @else { ", " }
+                    }
+                    @match open {
+                        Some(open) => a href=(open) { (name) },
+                        None => (name),
+                    }
+                }
+            }
+        } @else if about.is_empty() {
+            span.bell-body { (message) }
+        } @else {
+            span.bell-body {
+                span.bell-about { (about) }
+                @if !message.is_empty() {
+                    @if !about.ends_with(['.', '!', '?']) { "." }
+                    " " (message)
+                }
+            }
+        }
+    };
+    html! {
+        @match next_page(&newest.link).filter(|_| !several) {
+            Some(open) => a href=(open) { (words) },
+            None => div.bell-item { (words) },
         }
     }
 }

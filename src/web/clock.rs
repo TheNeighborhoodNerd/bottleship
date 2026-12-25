@@ -51,6 +51,16 @@ pub fn time_of_day(seconds: i64, zone: &TimeZone) -> String {
     written(seconds, zone, "%H:%M")
 }
 
+/// When something was, for a short line: the time alone (`18:04`) when it
+/// was today, else the day too (`2026-11-20 18:04 EST`).
+pub fn short(seconds: i64, now: i64, zone: &TimeZone) -> String {
+    if day(seconds, zone) == day(now, zone) {
+        time_of_day(seconds, zone)
+    } else {
+        Moment::in_zone(seconds, zone).shown
+    }
+}
+
 /// The weekday of `seconds` (`Tuesday`), and its date (`22 December`, with
 /// the year when it isn't `now`'s).
 pub fn day_words(seconds: i64, now: i64, zone: &TimeZone) -> (String, String) {
@@ -91,6 +101,21 @@ pub fn input_value(seconds: i64, zone: &TimeZone) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_short_line_says_only_the_time_of_today() {
+        let hour = 60 * 60;
+        // 01:00 and 23:00 of one day in UTC; five hours behind, two days.
+        let (early, late) = (hour, 23 * hour);
+        assert_eq!(short(early, late, &TimeZone::UTC), "01:00");
+        assert_eq!(
+            short(early, late + 2 * hour, &TimeZone::UTC),
+            "1970-01-01 01:00 UTC"
+        );
+        let west = TimeZone::fixed(jiff::tz::offset(-5));
+        assert_eq!(short(late, late, &west), "18:00");
+        assert!(short(early, late, &west).contains(' '));
+    }
 
     #[test]
     fn the_start_of_1970() {

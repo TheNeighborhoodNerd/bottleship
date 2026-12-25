@@ -6653,10 +6653,20 @@ main > dl, main .card:has(> dl) { max-inline-size: 60rem; }
   white-space: nowrap;
 }
 .bell-body {
-  grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  grid-column: 1 / -1; color: var(--muted); overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   font-size: 0.8125rem;
 }
-.bell-ends .bell-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+.bell-ends .bell-body { -webkit-line-clamp: 3; }
+.bell-about { color: var(--text); }
+/* Several things under one title: every one is named, each a link of its own. */
+.bell-body.bell-names { display: block; color: var(--text); }
+.bell-list .bell-names a { display: inline; padding: 0; border-radius: 0; text-decoration: underline; }
+/* Deleting several asks first, under its button. */
+.bell-acts { align-items: flex-start; }
+.bell-sure > summary { display: block; min-block-size: 0; list-style: none; inline-size: max-content; }
+.bell-sure > summary::-webkit-details-marker { display: none; }
+.bell-sure form { display: flex; align-items: center; gap: var(--s2); margin-block-start: var(--s2); font-size: 0.8125rem; }
 .bell-tabs .bell-all { margin-inline-start: auto; }
 .bell-none { margin: 0; padding: var(--s3); color: var(--muted); max-inline-size: none; }
 /* Picking several (#587): a box beside each, its own buttons out of the way. */
