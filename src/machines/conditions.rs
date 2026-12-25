@@ -366,12 +366,12 @@ fn is_urgent(kind: Kind, level: Level) -> bool {
 }
 
 /// What a condition's alerts are about, the same from its start to its end.
-fn thing(machine: &str, kind: Kind, subject: &str) -> String {
+pub fn thing(machine: &str, kind: Kind, subject: &str) -> String {
     [crate::events::HOST, machine, "/", kind.key(), "/", subject].concat()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn alert_as(
+pub fn alert_as(
     db: &Connection,
     machine: &str,
     machine_name: &str,
@@ -541,6 +541,38 @@ pub fn apply(
             )?;
         }
     }
+    Ok(())
+}
+
+/// Keeps a condition that an away summary has just told of as still so, so
+/// the next reading doesn't tell it again. One already kept takes the new
+/// level and words, and is still as old as it was.
+pub fn told(
+    db: &Connection,
+    machine: &str,
+    kind: Kind,
+    found: &Found,
+    first_seen: i64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let subject: String = found.subject.chars().take(100).collect();
+    let detail: String = found.detail.chars().take(200).collect();
+    db.execute(
+        "INSERT INTO machine_conditions
+           (machine_id, kind, subject, level, detail, first_seen, last_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (machine_id, kind, subject)
+         DO UPDATE SET level = ?4, detail = ?5, last_seen = ?7",
+        (
+            machine,
+            kind.key(),
+            subject,
+            level_key(found.level),
+            detail,
+            first_seen,
+            now,
+        ),
+    )?;
     Ok(())
 }
 

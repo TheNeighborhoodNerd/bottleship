@@ -1896,6 +1896,7 @@ pub fn condition_cleared(machine: &str, kind: &str, subject: &str) -> String {
 }
 
 /// One thing that went wrong while a machine was away.
+#[derive(Clone)]
 pub struct AwayLine {
     pub detail: String,
     pub level: ghostship_proto::conditions::Level,
