@@ -2497,6 +2497,16 @@ fn an_image_is_one_name_whatever_its_tag_digest_or_start() {
     assert_eq!(image_name("nginx:1.27"), "nginx");
 }
 
+/// Jellyfin counts every match unless told not to, which on a big library is most of half the
+/// time this read takes; the count is never shown.
+#[test]
+fn jellyfins_newest_items_are_asked_for_without_a_total() {
+    let file: serde_json::Value =
+        serde_json::from_str(include_str!("../../integrations/jellyfin.json")).unwrap();
+    let path = file["views"]["latest"][0]["path"].as_str().unwrap();
+    assert!(path.contains("&EnableTotalRecordCount=false"), "{path}");
+}
+
 #[test]
 fn built_in_files_list_their_images_once_and_exactly() {
     let mut seen: Vec<String> = Vec::new();
