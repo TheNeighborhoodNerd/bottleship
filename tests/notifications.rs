@@ -1012,9 +1012,96 @@ async fn an_alerts_item_shows_each_person_only_their_own() {
     let shown = item(&server.get(&mut robin, "/dashboard?id=1").await.body);
     assert!(shown.contains("Robins own"), "{shown}");
     assert!(!shown.contains("Sams own"), "{shown}");
+    assert!(!shown.contains("bell-whole"), "a short message: {shown}");
     let asked = server.get(&mut robin, "/dashboard/status?id=1").await.body;
     assert!(asked.contains("Robins own"), "{asked}");
     assert!(!asked.contains("Sams own"), "{asked}");
+    // #616: the item's own lines have the whole message too.
+    server
+        .db
+        .call(move |db| {
+            db.execute(
+                "UPDATE notifications SET body = ?1 WHERE account_id = ?2",
+                rusqlite::params!["A long message. ".repeat(6), robin_id],
+            )
+        })
+        .await
+        .unwrap();
+    let shown = item(&server.get(&mut robin, "/dashboard?id=1").await.body);
+    assert!(shown.contains("bell-whole"), "{shown}");
+}
+
+/// #616: a line that may not show all its message has it in a fold, for members too. A shared line
+/// that hides messages keeps the fold; one message alone is left to the script to judge.
+#[tokio::test]
+async fn a_bell_line_has_the_whole_message_behind_a_fold() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut sam, "Robin").await;
+    let robin_id = server.id_of("Robin").await;
+    let say = |title: &'static str, body: &'static str, at: i64| {
+        server.db.call(move |db| {
+            db.execute(
+                "INSERT INTO notifications (account_id, kind, title, body, created_at)
+                 VALUES (?1, 'access_ends', ?2, ?3, ?4)",
+                rusqlite::params![robin_id, title, body, at],
+            )
+        })
+    };
+    say("Short", "Brief words.", 100).await.unwrap();
+    let list = bell_list(&server.get(&mut robin, "/home").await.body);
+    assert!(!list.contains("bell-whole"), "{list}");
+
+    let long = "A message with far more to say than two narrow lines of the bell can hold, to the last word.";
+    say("Long", long, 101).await.unwrap();
+    let list = bell_list(&server.get(&mut robin, "/home").await.body);
+    assert_eq!(list.matches("bell-whole").count(), 1, "{list}");
+    assert!(list.contains("data-if-cut"), "{list}");
+    assert!(list.contains(&["<p>", long, "</p>"].concat()), "{list}");
+
+    say("Shared", "The first of two.", 102).await.unwrap();
+    say("Shared", "The second of two.", 103).await.unwrap();
+    let list = bell_list(&server.get(&mut robin, "/home").await.body);
+    assert_eq!(list.matches("bell-whole").count(), 2, "{list}");
+    assert_eq!(list.matches("data-if-cut").count(), 1, "{list}");
+    assert!(list.contains("<p>The first of two.</p>"), "{list}");
+    assert!(list.contains("<p>The second of two.</p>"), "{list}");
+
+    // Long ones are cut on a shared line, and told apart although they begin
+    // alike; the fold has them whole.
+    let first = "Robin asked for a film that has a very long name, part one.";
+    let second = "Robin asked for a film that has a very long name, part two.";
+    say("Asked", first, 104).await.unwrap();
+    say("Asked", second, 105).await.unwrap();
+    let list = bell_list(&server.get(&mut robin, "/home").await.body);
+    let cut = "Robin asked for a film that has a very l…";
+    assert!(
+        list.contains(&format!("bell-names\">{cut}, {cut}<")),
+        "{list}"
+    );
+    assert!(list.contains(&["<p>", first, "</p>"].concat()), "{list}");
+    assert!(list.contains(&["<p>", second, "</p>"].concat()), "{list}");
+
+    // The same words about two pages: the line cuts them, so the fold stays.
+    let same = "This message is a little longer than a name.";
+    say("Same", same, 106).await.unwrap();
+    say("Same", same, 107).await.unwrap();
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "UPDATE notifications SET link = '/home' WHERE created_at = 106;
+                 UPDATE notifications SET link = '/account' WHERE created_at = 107;",
+            )
+        })
+        .await
+        .unwrap();
+    let list = bell_list(&server.get(&mut robin, "/home").await.body);
+    assert_eq!(
+        list.matches(&["<p>", same, "</p>"].concat()).count(),
+        1,
+        "{list}"
+    );
 }
 
 /// 2026-12-25: a line starts with what it is about and opens it; several

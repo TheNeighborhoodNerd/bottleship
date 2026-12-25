@@ -98,6 +98,12 @@ pub(super) fn name_of(kind: Option<EventKind>, subject: &str) -> String {
         }
         _ => subject,
     };
+    short(name)
+}
+
+/// At most [`NAME_CHARS`] of a name, or of a message standing where a name
+/// would. Cut once more, a cut one stays the same.
+pub(crate) fn short(name: &str) -> String {
     if name.chars().count() > NAME_CHARS {
         let mut cut: String = name.chars().take(NAME_CHARS).collect();
         cut.push('…');

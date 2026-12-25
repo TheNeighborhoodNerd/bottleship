@@ -949,6 +949,7 @@ fn bell(ui: &Ui) -> Markup {
                                     data-ids=(ids) data-count=(rows.len())
                                     aria-label=([ui.t(Text::BellSelect).as_ref(), " ", row.title.as_str()].concat());
                                 (bell_words(ui, rows))
+                                (bell_whole(ui, rows))
                                 div.bell-acts {
                                     @if any_unread {
                                         form method="post" action=(NOTIFICATIONS_READ) {
@@ -1014,16 +1015,10 @@ fn bell(ui: &Ui) -> Markup {
     }
 }
 
-/// One line of the bell, or of a dashboard's own alerts: `rows` are the
-/// alerts with this title, newest first. What it is about comes before what
-/// is said about it, so a cut line still names it (2026-12-25). One alert,
-/// or several about one thing, opens that; several things are all named (or
-/// told, when the message says it all), each opening its own.
-pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
+/// The different things a bell line is about, newest first, each with the
+/// page it opens.
+fn bell_things(rows: &[&Notification]) -> Vec<(String, Option<String>)> {
     use crate::web::pages::common::next_page;
-    let Some(newest) = rows.first() else {
-        return html! {};
-    };
     let mut names: Vec<(String, Option<String>)> = Vec::new();
     for row in rows {
         let mut name = row.name();
@@ -1047,10 +1042,29 @@ pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
             None => names.push((name, open)),
         }
     }
+    names
+}
+
+/// One line of the bell, or of a dashboard's own alerts: `rows` are the
+/// alerts with this title, newest first. What it is about comes before what
+/// is said about it, so a cut line still names it (2026-12-25). One alert,
+/// or several about one thing, opens that; several things are all named (or
+/// told, when the message says it all), each opening its own.
+pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
+    use crate::web::pages::common::next_page;
+    let Some(newest) = rows.first() else {
+        return html! {};
+    };
+    let names = bell_things(rows);
     let whole = crate::web::clock::Moment::in_zone(newest.created_at, &ui.time_zone);
     let when = crate::web::clock::short(newest.created_at, crate::web::now(), &ui.time_zone);
     let (about, message) = newest.parts();
     let several = names.len() > 1;
+    // Cut only now: two long messages may begin alike. The fold has them whole.
+    let shown: Vec<(String, Option<String>)> = names
+        .into_iter()
+        .map(|(name, open)| (crate::notifications::timeline::short(&name), open))
+        .collect();
     let words = html! {
         span.bell-title {
             (newest.title)
@@ -1059,9 +1073,9 @@ pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
         time.bell-when datetime=(whole.machine) title=(whole.shown) { (when) }
         @if several {
             span.bell-body.bell-names {
-                @for (place, (name, open)) in names.iter().enumerate() {
+                @for (place, (name, open)) in shown.iter().enumerate() {
                     @if place > 0 {
-                        @if names[place - 1].0.ends_with(['.', '!', '?']) { " " } @else { ", " }
+                        @if shown[place - 1].0.ends_with(['.', '!', '?']) { " " } @else { ", " }
                     }
                     @match open {
                         Some(open) => a href=(open) { (name) },
@@ -1085,6 +1099,52 @@ pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
         @match next_page(&newest.link).filter(|_| !several) {
             Some(open) => a href=(open) { (words) },
             None => div.bell-item { (words) },
+        }
+    }
+}
+
+/// A message this long may be cut at a bell line's two lines, on some width or text size; a
+/// shorter one isn't.
+const MAY_BE_CUT: usize = 60;
+
+/// The whole of what a bell line says, behind the fold Activity, Alerts has, where the line
+/// doesn't show it all (#616). A line shared by several things shows their names, and one shared
+/// by different messages shows the newest: both keep the fold. One message alone is on its line,
+/// so there the fold is only for a cut one: shell.js hides it (`data-if-cut`) where it isn't.
+pub(crate) fn bell_whole(ui: &Ui, rows: &[&Notification]) -> Markup {
+    use crate::notifications::timeline::words;
+    let mut said: Vec<String> = Vec::new();
+    for row in rows {
+        let (about, message) = row.parts();
+        if message.is_empty() {
+            continue;
+        }
+        let whole = if about.is_empty() {
+            message
+        } else if about.ends_with(['.', '!', '?']) {
+            [about.as_str(), " ", message.as_str()].concat()
+        } else {
+            [about.as_str(), ". ", message.as_str()].concat()
+        };
+        if !said.contains(&whole) {
+            said.push(whole);
+        }
+    }
+    let Some(first) = said.first() else {
+        return html! {};
+    };
+    let hides = bell_things(rows).len() > 1 || said.len() > 1;
+    if !hides && first.chars().count() <= MAY_BE_CUT {
+        return html! {};
+    }
+    let title = rows.first().map_or("", |row| row.title.as_str());
+    html! {
+        details.alerts-said.bell-whole data-if-cut[!hides] {
+            summary {
+                (if said.len() > 1 { words::WHOLE_MESSAGES } else { words::WHOLE_MESSAGE })
+                span.visually-hidden { " " (ui.t(Text::ForName)) " " (title) }
+            }
+            @for whole in &said { p { (whole) } }
         }
     }
 }

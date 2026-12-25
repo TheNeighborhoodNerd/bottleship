@@ -1940,6 +1940,7 @@ fn own_alerts_view(ui: &Ui, rows: &[crate::notifications::Notification]) -> Widg
                     input.bell-tick type="checkbox" hidden data-ids=(row.id) data-count="1"
                         aria-label={ (ui.t(Text::BellSelect)) (' ') (row.title) };
                     (crate::web::shell::bell_words(ui, &[row]))
+                    (crate::web::shell::bell_whole(ui, &[row]))
                 }
             }
         }

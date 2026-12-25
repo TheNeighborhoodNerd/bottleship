@@ -321,6 +321,33 @@
   if (bellMenu) {
     pickIn(bellMenu, function (on) { if (soundForm) soundForm.hidden = on; });
   }
+  // A line's "Whole message" fold stays only where the line is cut (#616), in
+  // the bell and in a dashboard's Alerts item. That depends on the width and
+  // the text size, so it is measured, and again when either changes. A closed
+  // bell has no sizes: it is seen on opening.
+  if (window.ResizeObserver) {
+    var cut = new ResizeObserver(function (seen) {
+      seen.forEach(function (one) {
+        var line = one.target;
+        // A line the item has drawn again since.
+        if (!line.isConnected) return cut.unobserve(line);
+        var whole = line.closest("li").querySelector(".bell-whole");
+        if (line.clientHeight) whole.hidden = line.scrollHeight <= line.clientHeight + 1;
+      });
+    });
+    var measure = function (list) {
+      list.querySelectorAll(".bell-whole[data-if-cut]").forEach(function (whole) {
+        var line = whole.closest("li").querySelector(".bell-body");
+        if (line) cut.observe(line);
+      });
+    };
+    if (bellMenu) measure(bellMenu);
+    document.querySelectorAll("[data-own-alerts]").forEach(function (list) {
+      measure(list);
+      list.addEventListener("alerts-drawn", function () { measure(list); });
+    });
+  }
+
   document.querySelectorAll("[data-own-alerts]").forEach(function (list) {
     pickIn(list.parentNode);
   });
