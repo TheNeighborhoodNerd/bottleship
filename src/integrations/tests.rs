@@ -2346,6 +2346,55 @@ async fn the_key_is_in_no_stored_problem() {
     }
 }
 
+#[test]
+fn a_total_the_app_left_out_is_missing_and_not_0() {
+    let numbers = |key: &str, view: &str, answer: Value| {
+        let integration = built_in(key).unwrap();
+        let read = match view {
+            "" => &integration.reads[0],
+            view => &integration.views[view][0],
+        };
+        lines_and_numbers(&integration, read, &answer, 0).map(|(lines, numbers)| {
+            let main = lines.first().map(|line| line.main.clone());
+            (main, numbers)
+        })
+    };
+    let named = |name: &str, value: f64| (name.to_string(), value);
+    let speeds = |answer| numbers("qbittorrent", "graph", answer).unwrap().1;
+    // A real 0 is kept.
+    assert_eq!(
+        speeds(serde_json::json!({"dl_info_speed": 0, "up_info_speed": 7})),
+        [
+            named("count", 1.0),
+            named("download", 0.0),
+            named("upload", 7.0)
+        ]
+    );
+    // Left out, null or not a number: missing, and the other one stays.
+    for answer in [
+        serde_json::json!({"up_info_speed": 7}),
+        serde_json::json!({"dl_info_speed": null, "up_info_speed": 7}),
+        serde_json::json!({"dl_info_speed": "?", "up_info_speed": 7}),
+    ] {
+        assert_eq!(speeds(answer), [named("count", 1.0), named("upload", 7.0)]);
+    }
+    let sizes = |answer| numbers("ollama", "", answer).unwrap();
+    // Rows without it don't hide the ones that have it.
+    let some = sizes(serde_json::json!({"models": [{"size": 5}, {"name": "a"}]}));
+    assert_eq!(some.1, [named("count", 2.0), named("disk", 5.0)]);
+    // In none of them: the tile still says how many there are.
+    let none = sizes(serde_json::json!({"models": [{"name": "a"}, {"name": "b"}]}));
+    assert_eq!(none, (Some("2".to_string()), vec![named("count", 2.0)]));
+    // Nothing to add up is still 0.
+    let empty = sizes(serde_json::json!({"models": []}));
+    assert_eq!(empty.1, [named("count", 0.0), named("disk", 0.0)]);
+    // A tile whose main number is missing says so rather than showing 0.
+    assert_eq!(
+        numbers("matomo", "", serde_json::json!([{"idsite": 1}])).unwrap_err(),
+        Problem::Unreadable
+    );
+}
+
 /// Widget faces, part 4: a picture's template, and what a value may add.
 #[test]
 fn a_pictures_path_is_only_ever_a_plain_path_on_the_app() {
