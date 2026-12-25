@@ -105,6 +105,8 @@ pub const HOST_SYSTEM_SCRIPT_PATH: &str = "/static/host-system.js";
 pub const MACHINE_EVENTS_SCRIPT_PATH: &str = "/static/machine-events.js";
 pub const XTERM_SCRIPT_PATH: &str = "/static/vendor/xterm/xterm-5.5.0.js";
 pub const XTERM_FIT_SCRIPT_PATH: &str = "/static/vendor/xterm/addon-fit-0.10.0.js";
+/// Linked only for a person with "Less motion" on.
+pub const CALM_STYLE_PATH: &str = "/static/calm.css";
 pub const XTERM_STYLE_PATH: &str = "/static/vendor/xterm/xterm-5.5.0.css";
 /// The built-in logo, used until an admin sets their own.
 pub const BRAND_ICON_PATH: &str = "/static/brand/logo.svg";
@@ -290,6 +292,11 @@ const ASSETS: &[Asset] = &[
         path: XTERM_FIT_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/vendor/xterm/addon-fit-0.10.0.js"),
+    },
+    Asset {
+        path: CALM_STYLE_PATH,
+        mime: "text/css; charset=utf-8",
+        bytes: include_bytes!("../../static/calm.css"),
     },
     Asset {
         path: XTERM_STYLE_PATH,
