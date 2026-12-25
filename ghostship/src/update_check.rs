@@ -93,7 +93,7 @@ fn read_podman_file(
     path: &Path,
     now: i64,
     ran: &HashMap<String, Ran>,
-    data: &Path,
+    notes: &Notes,
 ) -> Option<PodmanStates> {
     use rustix::fs::{Mode, OFlags};
     let parent = path.parent()?;
@@ -108,11 +108,8 @@ fn read_podman_file(
     let file_at = rustix::fs::fstat(&fd).ok()?.st_mtime;
     let contents = crate::inventory::read_at_most(fd, MAX_FILE_BYTES + 1)?;
     let mut states = podman_file(&contents, now, file_at)?;
-    drop_updated_kept(&mut states, file_at, ran, data);
+    drop_updated(&mut states, file_at, ran, notes);
     forget_remade(&mut states, file_at, ran);
-    if let Ok(done) = UPDATED.lock() {
-        updated_after(&mut states, file_at, done.as_ref());
-    }
     Some(states)
 }
 
@@ -250,6 +247,9 @@ struct Ran {
     answered: bool,
     /// The id of the image it runs.
     runs: String,
+    /// The name it was made from, as it counts; empty when only an id is
+    /// known.
+    name: String,
 }
 
 fn bare(id: &str) -> &str {
@@ -307,6 +307,7 @@ async fn as_run(docker: &Docker, containers: &[Container]) -> HashMap<String, Ra
             made,
             answered,
             runs: bare(&id).to_string(),
+            name: ghostship_engine::update::reference(&container.image).unwrap_or_default(),
         };
         ran.insert(container.name.clone(), seen);
     }
@@ -338,91 +339,162 @@ fn forget_remade(states: &mut PodmanStates, written: i64, ran: &HashMap<String, 
     });
 }
 
+/// One image a container ran.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Seen {
+    /// When the container that ran it was made.
+    made: i64,
+    image: String,
+    /// The name it was made from; empty when not known.
+    #[serde(default)]
+    name: String,
+}
+
+impl Seen {
+    /// Another tag of the same image is not the same: what was said of the
+    /// one says nothing of the other.
+    fn same(&self, other: &Seen) -> bool {
+        let named = !self.name.is_empty() && !other.name.is_empty();
+        self.image == other.image && (!named || self.name == other.name)
+    }
+}
+
 /// What is noted of a container from one check to the next.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Note {
-    /// The image it ran at the last check.
-    ran: String,
-    /// The time of the timer file that `about` belongs to.
-    file: i64,
-    /// The image that file's answer is about.
+    /// The images it ran, oldest first, at most [`MAX_SEEN`].
+    #[serde(default)]
+    runs: Vec<Seen>,
+    /// When an update of it ended well: an older file's "newer" is over,
+    /// also if it wasn't made again ("already up to date").
+    #[serde(default)]
+    updated: i64,
+    /// When it was last listed.
+    #[serde(default)]
+    listed: i64,
+    /// 0.0.6 noted only the image one file is about, and that file's time.
+    #[serde(default, skip_serializing)]
     about: String,
+    #[serde(default, skip_serializing)]
+    file: i64,
 }
 
 type Notes = HashMap<String, Note>;
 
 /// Where [`Notes`] are kept, so they outlive a restart.
 const NOTES: &str = "update-newer.json";
+/// The most images noted of one container, and the biggest file of notes.
+const MAX_SEEN: usize = 8;
+const MAX_NOTES_BYTES: u64 = 1024 * 1024;
+/// Held from reading the notes to writing them.
+static NOTING: Mutex<()> = Mutex::new(());
 
-/// Notes what every container runs, and drops a "newer" of this file whose
-/// container runs another image than the one it is about: it was updated,
-/// however that was done.
+/// Notes what every container runs. One that isn't listed is kept as long
+/// as a timer file is believed: systemd removes a stopped quadlet's
+/// container, and makes it again at the next start.
+fn note_runs(notes: &mut Notes, ran: &HashMap<String, Ran>, now: i64) {
+    for (name, seen) in ran.iter().filter(|(_, seen)| !seen.runs.is_empty()) {
+        let note = notes.entry(name.clone()).or_default();
+        note.listed = now;
+        let runs = Seen {
+            made: seen.made,
+            image: seen.runs.clone(),
+            name: seen.name.clone(),
+        };
+        // Made again on the same image changes nothing.
+        match note.runs.last_mut() {
+            Some(last) if last.same(&runs) => {
+                if last.name.is_empty() {
+                    last.name = runs.name;
+                }
+            }
+            _ => {
+                note.runs.push(runs);
+                note.runs.sort_by_key(|seen| seen.made);
+                let over = note.runs.len().saturating_sub(MAX_SEEN);
+                note.runs.drain(..over);
+            }
+        }
+    }
+    // Nothing listed at all is the engine not answering, not containers gone.
+    if !ran.is_empty() {
+        notes.retain(|_, note| note.listed.max(note.updated) >= now.saturating_sub(FRESH_SECONDS));
+    }
+}
+
+/// Drops a "newer" of the file written at `written` for a container that
+/// was updated since, however that was done: it runs another image than it
+/// did then, or an update of it ended well.
 fn drop_updated(
     states: &mut PodmanStates,
     written: i64,
     ran: &HashMap<String, Ran>,
-    notes: &mut Notes,
+    notes: &Notes,
 ) {
-    // Nothing listed at all is the engine not answering, not containers gone.
-    if !ran.is_empty() {
-        notes.retain(|name, _| ran.contains_key(name));
-    }
-    for (name, seen) in ran.iter().filter(|(_, seen)| !seen.runs.is_empty()) {
-        let note = notes.entry(name.clone()).or_default();
-        // Made before the file: what it runs is what the file is about. Made
-        // since: what it ran at the last check, if there was one.
-        let before = seen.made <= written;
-        if before || note.file != written {
-            note.about = if before || note.ran.is_empty() {
-                seen.runs.clone()
-            } else {
-                note.ran.clone()
-            };
-            note.file = written;
-        }
-        note.ran = seen.runs.clone();
-    }
     states.retain(|name, state| {
         let (Some(seen), Some(note)) = (ran.get(name), notes.get(name)) else {
             return true;
         };
-        *state != UpdateState::Newer || seen.made <= written || note.about == seen.runs
+        if *state != UpdateState::Newer {
+            return true;
+        }
+        if note.updated >= written {
+            *state = UpdateState::Current;
+            return true;
+        }
+        if seen.made <= written {
+            return true;
+        }
+        let now = Seen {
+            made: seen.made,
+            image: seen.runs.clone(),
+            name: seen.name.clone(),
+        };
+        // What it ran when the file was written; not known: the file stands.
+        let then = note.runs.iter().rev().find(|seen| seen.made <= written);
+        then.is_none_or(|then| then.same(&now))
     });
 }
 
-/// [`drop_updated`], with what is noted read from and kept in `data`.
-fn drop_updated_kept(
-    states: &mut PodmanStates,
-    written: i64,
-    ran: &HashMap<String, Ran>,
-    data: &Path,
-) {
+/// The notes kept in `data`. A file that can't be read is as good as none.
+fn read_notes(data: &Path) -> Notes {
     use std::io::Read;
-    let path = data.join(NOTES);
     let mut bytes = Vec::new();
-    if let Ok(file) = std::fs::File::open(&path) {
-        // A file that can't be read is as good as none.
-        let _ = file.take(MAX_FILE_BYTES).read_to_end(&mut bytes);
+    if let Ok(file) = std::fs::File::open(data.join(NOTES)) {
+        let _ = file.take(MAX_NOTES_BYTES).read_to_end(&mut bytes);
     }
-    let before: Notes = serde_json::from_slice(&bytes).unwrap_or_default();
+    let mut notes: Notes = serde_json::from_slice(&bytes).unwrap_or_default();
+    for note in notes.values_mut() {
+        let about = std::mem::take(&mut note.about);
+        let made = std::mem::take(&mut note.file);
+        if note.runs.is_empty() && !about.is_empty() {
+            note.runs.push(Seen {
+                made,
+                image: about,
+                name: String::new(),
+            });
+            note.listed = made;
+        }
+    }
+    notes
+}
+
+/// Changes the notes kept in `data`, and gives them as they are then.
+fn change_notes(data: &Path, change: impl FnOnce(&mut Notes)) -> Notes {
+    // Nothing is left half done by a panic: the file is replaced whole.
+    let _held = NOTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let before = read_notes(data);
     let mut notes = before.clone();
-    drop_updated(states, written, ran, &mut notes);
+    change(&mut notes);
     if notes != before
         && let Ok(bytes) = serde_json::to_vec(&notes)
-        && let Err(error) = crate::config::write_private(&path, &bytes)
+        && let Err(error) = crate::config::write_private(&data.join(NOTES), &bytes)
     {
         eprintln!("Which images are waiting couldn't be kept: {error}");
     }
-}
-
-/// The file's "newer" is from before an update that didn't make the
-/// container again ("already up to date").
-fn updated_after(states: &mut PodmanStates, written: i64, updated: Option<&HashMap<String, i64>>) {
-    for (name, state) in states {
-        if *state == UpdateState::Newer && updated_since(updated, name, written) {
-            *state = UpdateState::Current;
-        }
-    }
+    notes
 }
 
 /// Says which image is newer, where the registry said (also when Podman's
@@ -536,12 +608,14 @@ pub async fn report(
     let containers = crate::containers::list(docker).await.unwrap_or_default();
     let ran = as_run(docker, &containers).await;
     let (podman, podman_error) = if crate::update::is_podman(docker).await {
+        // At every check, also when the timer's file can't be read: a later
+        // one is judged by what ran when it was written.
+        let notes = change_notes(&settings.data, |notes| note_runs(notes, &ran, now));
         let socket = podman_socket(Path::new(&settings.socket)).await;
         let file = settings.autoupdate_file.clone();
         let seen = &ran;
-        let data = &settings.data;
         podman_states(socket, move || {
-            file.and_then(|path| read_podman_file(&path, now, seen, data))
+            file.and_then(|path| read_podman_file(&path, now, seen, &notes))
         })
     } else {
         (None, None)
@@ -590,7 +664,16 @@ fn updated_since(updated: Option<&HashMap<String, i64>>, name: &str, since: i64)
 
 /// A container was just updated: the kept report and the registry's answer
 /// for its image's tag are put right, so neither brings the old news back.
-pub fn updated(container: &str, image: Option<&str>, now: i64) {
+/// Noted in `data` too: Podman's timer file may be older, also after a
+/// restart.
+pub fn updated(data: &Path, container: &str, image: Option<&str>, now: i64) {
+    change_notes(data, |notes| {
+        let note = notes.entry(container.to_string()).or_default();
+        note.updated = note.updated.max(now);
+        // On Docker nothing else is noted, and no check tidies up.
+        let believed = now.saturating_sub(FRESH_SECONDS);
+        notes.retain(|_, note| !note.runs.is_empty() || note.updated >= believed);
+    });
     if let Some(image) = image {
         crate::registry::forget(image);
     }
