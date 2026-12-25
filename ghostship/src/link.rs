@@ -1515,7 +1515,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             }
                                             (ghostship_proto::UpdateOutcome::Updated, said)
                                         }
-                                        Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}")),
+                                        Err(why) => {
+                                            // It may have been downloaded before it failed to start.
+                                            if made.spec.pull {
+                                                forget_pulled(&docker, &made.spec.image).await;
+                                            }
+                                            (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}"))
+                                        }
                                     }
                                 }
                                 ToGhostship::Recreate(again) => {
