@@ -5,10 +5,10 @@
   "version": "1.0.0",
   "find": {
     "images": ["nicolargo/glances"],
-    "port": 61208,
-    "key_hint": "Empty, or glances:password if Glances has one"
+    "port": 61208
   },
   "needs_key": false,
+  "name_and_password": { "hint": "Leave both empty, unless Glances has a password. Its user name is glances." },
   "private": true,
   "health": {
     "path": "/status",

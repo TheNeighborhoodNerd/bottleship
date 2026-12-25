@@ -4,6 +4,7 @@
   "name": "Nextcloud",
   "version": "1.0.0",
   "needs_key": true,
+  "name_and_password": { "password_label": "App password", "hint": "An admin's user name and an app password (Nextcloud: Personal settings, Security)." },
   "sign_in": {
     "style": "basic"
   },

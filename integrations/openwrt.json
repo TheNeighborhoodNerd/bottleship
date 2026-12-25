@@ -4,6 +4,7 @@
   "name": "OpenWrt",
   "version": "1.1.0",
   "needs_key": true,
+  "name_and_password": {},
   "sign_in": {
     "style": "login",
     "path": "/ubus",

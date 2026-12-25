@@ -478,7 +478,7 @@ hardware.
 Make a local admin in the UniFi Network app just for Bottleship, with the **Read Only** role:
 it can read the lists Bottleship needs, and UniFi refuses it any change. Then add an app
 connection: app **UniFi Network**, the
-controller's address (like `https://192.168.1.5:8443`), and the key `username:password`. The
+controller's address (like `https://192.168.1.5:8443`), and that account's user name and password. The
 controller uses its own certificate, so tick **This app uses its own certificate** and confirm it.
 
 Bottleship reads the **default** site: your gateways, switches and access points (with what each

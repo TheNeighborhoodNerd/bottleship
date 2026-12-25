@@ -18,6 +18,9 @@ use crate::dashboards::{
 };
 use crate::web::form::FormAnswers;
 use crate::web::pages::admin::table_box;
+use crate::web::pages::admin_connections::{
+    BoxesByKind, PairBoxes, boxes_of, name_and_password_boxes, typed_secret,
+};
 use crate::web::pages::admin_users::ticked_groups;
 use crate::web::pages::common::{
     ADMIN_DASHBOARD, ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_TILE_ADD, ADMIN_TILE_DELETE,
@@ -467,6 +470,8 @@ pub async fn edit(who: AdminSession, context: Context) -> Response {
 pub struct Editing<'a> {
     pub groups: &'a [GroupInfo],
     pub apps: &'a [(String, String)],
+    /// Those of them that sign in with a name and a password (#677).
+    pub boxes: &'a BoxesByKind,
     /// The machines a server health tile can show: id and name.
     pub machines: &'a [(String, String)],
     /// The board places its items by its layouts (step 64), so moving and
@@ -492,15 +497,23 @@ async fn render_editor(
         (Ok(None), _) => return gone(),
         (Ok(Some(dashboard)), Ok(groups)) => (dashboard, groups),
     };
-    let apps: Vec<(String, String)> =
-        match crate::integrations::registry::list(&context.state.db).await {
-            Err(error) => return server_error(error),
-            Ok(list) => list
-                .into_iter()
-                .filter(|item| item.on)
-                .map(|item| (item.integration.key, item.integration.name))
-                .collect(),
-        };
+    let on: Vec<_> = match crate::integrations::registry::list(&context.state.db).await {
+        Err(error) => return server_error(error),
+        Ok(list) => list.into_iter().filter(|item| item.on).collect(),
+    };
+    let boxes: BoxesByKind = {
+        let ui = Ui::current();
+        on.iter()
+            .filter_map(|item| {
+                let boxes = boxes_of(&ui, &item.integration)?;
+                Some((item.integration.key.clone(), boxes))
+            })
+            .collect()
+    };
+    let apps: Vec<(String, String)> = on
+        .into_iter()
+        .map(|item| (item.integration.key, item.integration.name))
+        .collect();
     let machines: Vec<(String, String)> = match context.state.db.read(crate::machines::list).await {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(list) => list
@@ -528,6 +541,7 @@ async fn render_editor(
     let editing = Editing {
         groups: &groups,
         apps: &apps,
+        boxes: &boxes,
         machines: &machines,
         laid_out,
         dashboard: id,
@@ -625,7 +639,7 @@ fn add_tile_form(
                 p.hint #body-hint { (ui.t(Text::TileNoteHint { max: MAX_NOTE_CHARS })) }
                 textarea.text-input #body name="body" rows="4" aria-describedby="body-hint" { (answer(typed, "body")) }
             }
-            (widget_fields(ui, "new", Service::from_key(answer(typed, "service")).as_ref(), editing.apps, answer(typed, "fetch_from"), false, (connected, answer(typed, "connection"))))
+            (widget_fields(ui, "new", Service::from_key(answer(typed, "service")).as_ref(), (editing.apps, editing.boxes), answer(typed, "fetch_from"), false, (connected, answer(typed, "connection"))))
             div data-part="machine" {
                 (machine_field(ui, "machine", editing.machines, answer(typed, "machine")))
             }
@@ -832,7 +846,7 @@ pub fn tile_controls(ui: &Ui, editing: &Editing<'_>, tile: &Tile) -> Markup {
                             input.text-input id=(format!("{prefix}-address")) type="url" name="address"
                                 value=(tile.address) spellcheck="false";
                         }
-                        (widget_fields(ui, &prefix, Some(&widget.service), editing.apps, &widget.fetch_from, widget.has_secret, (&[], "")))
+                        (widget_fields(ui, &prefix, Some(&widget.service), (editing.apps, editing.boxes), &widget.fetch_from, widget.has_secret, (&[], "")))
                     }
                     @if tile.kind == TileKind::Machine {
                         (machine_field(ui, &format!("{prefix}-machine"), editing.machines, tile.machine_id.as_deref().unwrap_or("")))
@@ -857,9 +871,17 @@ pub fn tile_controls(ui: &Ui, editing: &Editing<'_>, tile: &Tile) -> Markup {
     }
 }
 
-fn tile_form(answers: &FormAnswers, kind: TileKind) -> TileForm {
+/// The tile as typed; `Err` when a name and password can't be joined.
+fn tile_form(answers: &FormAnswers, kind: TileKind) -> Result<TileForm, Text> {
+    // With a connected app picked, its saved key is used and the boxes are
+    // hidden: whatever stays in them isn't looked at.
+    let secret = if kind == TileKind::Widget && answer(answers, "connection").is_empty() {
+        typed_secret(answers)?
+    } else {
+        String::new()
+    };
     let number = |name: &str, default: u8| answer(answers, name).parse::<u8>().unwrap_or(default);
-    TileForm {
+    Ok(TileForm {
         kind,
         title: answer(answers, "title").to_string(),
         address: answer(answers, "address").to_string(),
@@ -875,15 +897,16 @@ fn tile_form(answers: &FormAnswers, kind: TileKind) -> TileForm {
         widget: (kind == TileKind::Widget).then(|| WidgetForm {
             service: Service::from_key(answer(answers, "service")),
             fetch_from: answer(answers, "fetch_from").to_string(),
-            secret: match answer(answers, "secret") {
-                "" => SecretChange::Keep,
-                typed => SecretChange::Set(typed.to_string()),
+            secret: if secret.is_empty() {
+                SecretChange::Keep
+            } else {
+                SecretChange::Set(secret)
             },
             // Only the add form offers a pick; `add_tile` sets it.
             connection: None,
         }),
         machine: (kind == TileKind::Machine).then(|| answer(answers, "machine").to_string()),
-    }
+    })
 }
 
 /// Which machine a server health tile shows, on the add and edit forms.
@@ -912,11 +935,17 @@ fn widget_fields(
     ui: &Ui,
     prefix: &str,
     service: Option<&Service>,
-    apps: &[(String, String)],
+    (apps, boxes): (&[(String, String)], &BoxesByKind),
     fetch_from: &str,
     has_secret: bool,
     (connected, chosen): (&[Connected], &str),
 ) -> Markup {
+    // The app the list starts on.
+    let picked = service
+        .map(Service::key)
+        .or_else(|| apps.first().map(|(key, _)| key.as_str()))
+        .unwrap_or_default();
+    let service_list = format!("{prefix}-service");
     let id = |name: &str| format!("{prefix}-{name}");
     html! {
         fieldset.field.widget-fields {
@@ -956,6 +985,7 @@ fn widget_fields(
                 input.text-input id=(id("fetch_from")) type="url" name="fetch_from" value=(fetch_from)
                     aria-describedby=(id("fetch_from-hint")) autocomplete="off" spellcheck="false";
             }
+            div data-key-box {
             div.field data-part="typed" {
                 label.label for=(id("secret")) { (ui.t(Text::WidgetSecretLabel)) }
                 p.hint id=(id("secret-hint")) {
@@ -964,6 +994,17 @@ fn widget_fields(
                 input.text-input id=(id("secret")) type="password" name="secret" value=""
                     placeholder=[has_secret.then_some(crate::web::ui::SAVED_SECRET_SHOWN)]
                     aria-describedby=(id("secret-hint")) autocomplete="off" spellcheck="false";
+            }
+            }
+            div data-part="typed" {
+                (name_and_password_boxes(ui, &PairBoxes {
+                    boxes,
+                    chosen: picked,
+                    from: &service_list,
+                    prefix: &[prefix, "-"].concat(),
+                    saved: has_secret,
+                    problem: None,
+                }))
             }
         }
     }
@@ -1031,7 +1072,16 @@ pub async fn add_tile(who: AdminSession, posted: Posted) -> Response {
     let Some(kind) = TileKind::from_key(answer(&answers, "kind")) else {
         return redirect(&editor_url(id, ""));
     };
-    let mut form = tile_form(&answers, kind);
+    let mut form = match tile_form(&answers, kind) {
+        Ok(form) => form,
+        Err(text) => {
+            let problem = Problem {
+                field: "new-secret_name",
+                text,
+            };
+            return render_editor(&who, &context, id, None, &answers, &[problem]).await;
+        }
+    };
     // A connected app gives its own address; its saved key is then used.
     let chosen = answer(&answers, "connection");
     if let Some(widget) = form.widget.as_mut()
@@ -1125,7 +1175,17 @@ pub async fn save_tile(who: AdminSession, posted: Posted) -> Response {
         Ok(None) => return gone(),
         Ok(Some(found)) => found,
     };
-    let form = tile_form(&answers, found.1);
+    let form = match tile_form(&answers, found.1) {
+        Ok(form) => form,
+        Err(text) => {
+            let problem = Problem {
+                field: "board",
+                text,
+            };
+            let typed = FormAnswers::default();
+            return render_editor(&who, &context, found.0, None, &typed, &[problem]).await;
+        }
+    };
     match dashboards
         .save_tile(&who, tile, form, two_step(&context), context.from, now())
         .await

@@ -4,6 +4,7 @@
   "name": "Wazuh",
   "version": "1.0.0",
   "needs_key": true,
+  "name_and_password": { "hint": "A Wazuh API user and its password." },
   "private": true,
   "sign_in": {
     "style": "login",
@@ -19,8 +20,7 @@
     "images": [
       "wazuh/wazuh-manager"
     ],
-    "port": 55000,
-    "key_hint": "A Wazuh API user and its password, typed as username:password"
+    "port": 55000
   },
   "reads": [
     {

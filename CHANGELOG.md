@@ -6,6 +6,13 @@
 - **The bell says which app or host an alert is about, and opens it.** Several under one title are
   all named, each a link, and deleting them together asks first. Today's alerts show only the time.
 - **Dark logos on dashboards show properly in light mode (fix).** A mostly black logo could look washed out or disappear.
+- **A user name box and a password box.** Built-in apps that sign in with a name and a password
+  (NZBGet, qBittorrent, Frigate, FreshRSS, UniFi, Nextcloud and others) no longer take both in one
+  box as `name:password`, when you connect one or add its tile. Connections you have saved keep
+  working. A custom app you made before 0.0.7 keeps its one box.
+- **The key's hint is the chosen app's own.** Where an app has its own words for where to find its
+  key, they replace the general line instead of following it. For NZBGet the form says it has no
+  API key and where its restricted user is set.
 
 ## 0.0.6 (2026-12-25)
 

@@ -4,6 +4,7 @@
   "name": "UniFi Network",
   "version": "1.3.0",
   "needs_key": true,
+  "name_and_password": {},
   "sign_in": {
     "style": "login",
     "path": "/api/login",

@@ -4,6 +4,7 @@
   "name": "Traefik",
   "version": "1.0.0",
   "needs_key": false,
+  "name_and_password": { "hint": "Leave both empty, unless the API sits behind a name and password." },
   "private": true,
   "sign_in": {
     "style": "basic"

@@ -446,6 +446,17 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
     {
         return refuse("how to find the app (image names)");
     }
+    if let Some(boxes) = &found.name_and_password
+        && (boxes.hint.chars().count() > super::MAX_BOX_HINT_CHARS
+            || [&boxes.name_label, &boxes.password_label]
+                .into_iter()
+                .flatten()
+                .any(|label| {
+                    label.trim().is_empty() || label.chars().count() > super::MAX_BOX_LABEL_CHARS
+                }))
+    {
+        return refuse("its name and password boxes");
+    }
     if found.recognise_only() {
         // Nothing to ask the app: only how to find it and its privacy sheet.
         let finds = found

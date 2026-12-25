@@ -12,7 +12,10 @@
     return option ? option.getAttribute("data-app") : null;
   };
   connected.addEventListener("change", function () {
-    if (appOf()) service.value = appOf();
+    if (!appOf()) return;
+    service.value = appOf();
+    // The boxes under "Which app" follow it (shell.js).
+    service.dispatchEvent(new Event("change"));
   });
   service.addEventListener("change", function () {
     if (appOf() && appOf() !== service.value) connected.value = "";
