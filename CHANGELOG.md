@@ -13,6 +13,10 @@
 - **The key's hint is the chosen app's own.** Where an app has its own words for where to find its
   key, they replace the general line instead of following it. For NZBGet the form says it has no
   API key and where its restricted user is set.
+- **The heartbeats on Status move again when there are more than 20 checks.** However many there
+  are, they all move; a device that can't keep up draws fewer pictures a second instead of
+  standing still. **Less motion**, on the device or on your account page, keeps them still, and
+  they keep their colour then.
 
 ## 0.0.6 (2026-12-25)
 
