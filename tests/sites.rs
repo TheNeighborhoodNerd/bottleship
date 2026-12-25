@@ -14120,6 +14120,14 @@ async fn checks_can_be_grouped_and_tagged() {
     );
     let list = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     assert!(list.body.contains("monitor-group-head"), "{}", list.body);
+    // The check left out of it has a heading of its own.
+    assert_eq!(list.body.matches("monitor-group-head").count(), 2);
+    assert!(
+        list.body
+            .contains("<p class=\"monitor-group-head\"><strong>No group</strong></p>"),
+        "{}",
+        list.body
+    );
     assert!(
         list.body.contains("class=\"monitor-tag tag-teal\""),
         "{}",

@@ -597,8 +597,21 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                         }
                     }
                 }
-                @for monitor in listed.iter().filter(|m| labels(m).group.is_none_or(|id| !groups.iter().any(|g| g.id == id))) {
-                    (monitor_row(&ui, at, monitor, &seen(monitor), selected, &tail, &chips(&tags, labels(monitor))))
+                // Below groups, the checks of no group say so: with no heading
+                // they looked like part of the last one.
+                @let grouped = |m: &Monitor| labels(m).group.is_some_and(|id| groups.iter().any(|g| g.id == id));
+                @let rest = html! {
+                    @for monitor in listed.iter().filter(|m| !grouped(m)) {
+                        (monitor_row(&ui, at, monitor, &seen(monitor), selected, &tail, &chips(&tags, labels(monitor))))
+                    }
+                };
+                @if monitors.iter().any(grouped) && listed.iter().any(|m| !grouped(m)) {
+                    li.monitor-group {
+                        p.monitor-group-head { strong { (ui.t(Text::MonitorGroupNone)) } }
+                        ul.monitor-rows { (rest) }
+                    }
+                } @else {
+                    (rest)
                 }
             }
             }
