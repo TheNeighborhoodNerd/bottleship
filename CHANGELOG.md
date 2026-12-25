@@ -40,6 +40,7 @@
 - **The Hosts item can compare hosts.** A new look, Compare, draws the processor, memory or fullest disk of every host over the last day on one chart.
 - **The DNS blocking item has its buttons on it.** A two-factor admin sees Turn off and Turn on there; each first shows what it does, then asks Pi-hole.
 - **The Containers list marks a newer image, and shows what is changing.** A blue arrow before the image's name says the host's update check found one. **Needs update** lists just those, and **Update all** opens a new screen with each image's version, release notes (asked from GitHub when you open it), data warning and a tick box for each container. Updating a container removes its arrow at once. Versions and notes need the newest Ghostship on the host.
+- **On Docker, the Containers list keeps a container's image name.** Once a newer image had been downloaded under the same name, a container still on the old one showed a long code instead.
 - **Security: update Ghostship on every host.** Five of Ghostship's own checks are stricter. What
   you may notice:
   - A new volume takes each option once, and any device that is a path counts as a folder of the

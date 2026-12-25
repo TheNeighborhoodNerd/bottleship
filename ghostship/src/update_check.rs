@@ -256,12 +256,6 @@ fn bare(id: &str) -> &str {
     id.strip_prefix("sha256:").unwrap_or(id)
 }
 
-/// Whether a list's `image` is only the running image's id, as Docker says
-/// it once the tag has moved.
-fn only_an_id(image: &str, id: &str) -> bool {
-    bare(image).len() >= 12 && bare(id).starts_with(bare(image))
-}
-
 /// Whether a tag holding `held` leaves a container running `runs` behind.
 /// Not when they are for different processors: the tag holds one of them.
 fn left_behind(runs: (&str, Option<&str>), held: (&str, Option<&str>)) -> bool {
@@ -269,9 +263,8 @@ fn left_behind(runs: (&str, Option<&str>), held: (&str, Option<&str>)) -> bool {
         && !matches!((runs.1, held.1), (Some(here), Some(there)) if here != there)
 }
 
-/// Asks what each container runs, and puts its image's name back where the
-/// list gave only an id.
-async fn as_run(docker: &Docker, containers: &mut [Container]) -> HashMap<String, Ran> {
+/// Asks what each container runs.
+async fn as_run(docker: &Docker, containers: &[Container]) -> HashMap<String, Ran> {
     let options = bollard::query_parameters::ListContainersOptionsBuilder::default()
         .all(true)
         .build();
@@ -286,17 +279,11 @@ async fn as_run(docker: &Docker, containers: &mut [Container]) -> HashMap<String
         let first = summary.names.as_ref().and_then(|names| names.first());
         let Some(container) = first.and_then(|first| {
             let name = first.trim_start_matches('/');
-            containers.iter_mut().find(|one| one.name == name)
+            containers.iter().find(|one| one.name == name)
         }) else {
             continue;
         };
         let id = summary.image_id.unwrap_or_default();
-        if only_an_id(&container.image, &id)
-            && let Ok(details) = docker.inspect_container(&container.name, None).await
-            && let Some(named) = details.config.and_then(|config| config.image)
-        {
-            container.image = named;
-        }
         let mut behind = false;
         if let Some(reference) = ghostship_engine::update::reference(&container.image) {
             if !tags.contains_key(&reference) {
@@ -546,8 +533,8 @@ pub async fn report(
     allowed: &[String],
     now: i64,
 ) -> UpdateReport {
-    let mut containers = crate::containers::list(docker).await.unwrap_or_default();
-    let ran = as_run(docker, &mut containers).await;
+    let containers = crate::containers::list(docker).await.unwrap_or_default();
+    let ran = as_run(docker, &containers).await;
     let (podman, podman_error) = if crate::update::is_podman(docker).await {
         let socket = podman_socket(Path::new(&settings.socket)).await;
         let file = settings.autoupdate_file.clone();
