@@ -2053,7 +2053,7 @@ async fn an_admin_makes_a_theme_in_the_browser_from_start_to_finish() {
         .post(
             &mut admin,
             &format!("{TEMPLATE}/new"),
-            "name=Sea&start=gothic%2Fpoison",
+            "name=Sea&start=standard",
         )
         .await;
     let key = made

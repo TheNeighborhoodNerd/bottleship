@@ -686,6 +686,16 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
     let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
+    // Default is the only built-in theme, so the second site gets one of its
+    // own from the Theme Template.
+    let made = server
+        .post(
+            &mut admin,
+            &format!("/admin/look/template/new?site={orchard}"),
+            "name=Sea&start=standard",
+        )
+        .await;
+    assert!(made.location().contains("key="), "{}", made.location());
     // The form keeps the site, and so does the redirect after it.
     let look = server
         .get(&mut admin, &format!("/admin/look?site={orchard}"))
