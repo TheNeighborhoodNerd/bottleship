@@ -119,6 +119,8 @@ pub(super) fn settle_looks(db: &Connection) -> Result<(), AuthError> {
         .collect::<rusqlite::Result<_>>()?;
     for (site, id, theme) in themes {
         let offered = crate::theme::builtin::get(&theme).is_some()
+            // A removed theme shows as Default; the saved choice is kept.
+            || crate::theme::builtin::retired(&theme).is_some()
             || super::templates::find(db, crate::hub_site::HubSiteId(site), &theme)?.is_some()
             || db
                 .prepare(
