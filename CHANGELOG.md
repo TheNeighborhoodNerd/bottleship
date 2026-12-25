@@ -17,6 +17,8 @@
   are, they all move; a device that can't keep up draws fewer pictures a second instead of
   standing still. **Less motion**, on the device or on your account page, keeps them still, and
   they keep their colour then.
+- **Groups on Status use the whole width of the page**, with cards as wide as everywhere else. Checks
+  without a group have a heading of their own, **No group**, when there are groups.
 
 ## 0.0.6 (2026-12-25)
 

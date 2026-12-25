@@ -5950,7 +5950,8 @@ table.alert-rules tr.rule-tried td { padding-block-start: 0; }
 .monitor-bulk-bar { display: none; }
 .monitor-bulk:has(.monitor-tick input:checked) .monitor-bulk-bar { display: flex; }
 .monitor-split:not(.has-selection) .monitor-rows { grid-template-columns: repeat(auto-fill, minmax(18.5rem, 1fr)); gap: var(--s2); }
-.monitor-rows > .monitor-group { grid-column: 1 / -1; }
+/* A group is a list item, but not a line of text: no reading width. */
+.monitor-rows > .monitor-group { grid-column: 1 / -1; max-inline-size: none; }
 .monitor-group > .monitor-rows { padding-inline-start: 0; }
 .monitor-row { position: relative; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 .monitor-tick { position: absolute; z-index: 1; inset-block-start: 0; inset-inline-end: 0; min-inline-size: 2.25rem; min-block-size: 2.25rem; }
