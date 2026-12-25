@@ -1743,6 +1743,15 @@ mod tests {
         css[at..at + 7].to_owned()
     }
 
+    /// A click while a page comes in reaches the page, not the browser's
+    /// picture of it. For every motion, a downloaded theme's too: a theme names
+    /// one of Bottleship's and has no such rule of its own.
+    #[test]
+    fn clicks_go_through_a_page_to_page_animation() {
+        let css = include_str!("../../static/bottleship.css");
+        assert!(css.contains("\n::view-transition { pointer-events: none; }\n"));
+    }
+
     /// #479: Jellyfin's and Plex's buttons read in every state, keep the
     /// theme's focus rings, and step aside for high contrast.
     #[test]

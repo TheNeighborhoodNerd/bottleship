@@ -5960,6 +5960,9 @@ table.alert-rules tr.rule-tried td { padding-block-start: 0; }
 .monitor-row .pulse-word { display: none; }
 .monitor-back { display: block; margin: 0 0 var(--s2); }
 .has-selection .monitor-rows { grid-template-columns: minmax(0, 1fr); }
+/* Going from page to page the browser lays a picture of the page over it, and clicks landed on
+   that: up to a second of them was lost in LibreWolf (measured 2026-12-25). They go through it. */
+::view-transition { pointer-events: none; }
 ::view-transition-group(*) { animation-duration: 300ms; animation-timing-function: ease; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*) { animation-duration: 1ms; } }
 
