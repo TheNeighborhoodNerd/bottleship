@@ -1,7 +1,38 @@
 # Changes
 
-## Unreleased (0.0.6)
+## 0.0.6 (2026-12-25)
 
+### Updating from 0.0.5
+
+- Make a backup first (Settings → Backups). Your data is updated by itself at the first start.
+- **Then update Ghostship on every host: Bottleship first, Ghostship after.** Its own checks are
+  stricter: see "Security: update Ghostship on every host" below. The versions and notes behind
+  the update arrow and a host's Wi-Fi signal need it as well.
+- **Security: if you edited or duplicated containers with Bottleship before, check their ports
+  once.** Editing or duplicating a container now keeps the address each port is open on. Until a
+  host's Ghostship is updated, Bottleship won't save a container there whose port names an
+  address, or edit a stopped one on Docker; it says so.
+- **On Podman hosts, replace Ghostship's file after that.** The host's page then says **Replace
+  Ghostship's file on this host** and shows the new file with the commands: see "Security: on
+  Podman hosts, update Ghostship, then replace its file" below. With the new file a host's other
+  disks are named after their folder, so their charts start anew. A Docker host keeps working
+  with the command it has; its page shows the new one too.
+- **Bottleship comes with its Default theme only.** A site that used another theme shows Default.
+  Your own themes and High contrast stay, and more themes are a download under Settings →
+  Appearance.
+- **Behind Traefik, copy the Traefik settings again** (Settings → Proxy), or add `Cookie` to
+  `authResponseHeaders`, so that an app no longer sees its Bottleship pass.
+- A stack from Git that holds any power over its host waits for an admin once after this update.
+- A host that already allows `identify` asks many more ports once a day after its Ghostship is
+  updated; take the word out of its `GHOSTSHIP_ALLOW` to stop that.
+
+### What's new
+
+- **Security: editing or duplicating a container keeps the address each port is open on.** The Ports box shows the address in front of a port that isn't open on every address (`127.0.0.1:8080:80`, `[::1]:8080:80`), and a stopped container on Docker shows the ports it is set to publish. If you edited or duplicated containers with Bottleship before, check their ports once. Needs the new Ghostship on the host: with an older one Bottleship says **Update Ghostship on this host first** where a port names an address or a Docker container is stopped, and changes nothing.
+- **On Docker, Edit works for a container with a published port (fix).** It ended with "address already in use" and the old container was put back.
+- **Dashboards have a background with texture and light (Default theme, dark mode).** A fine weave with soft patches of colour instead of black, and each widget glows in its own colour. **No glow around the widgets**, in a dashboard's own settings, turns the glow off for that dashboard. Visitors who aren't signed in see the glow but not the background; Default with its icons on one colour has neither.
+- **A dashboard's own background picture shows in light mode (fix).** The Default theme's light side hid it.
+- **The bell and its list are red on every page (Default).** They took the colour of the page they were opened on, so on a dashboard they were purple. Red is the colour of a dashboard's Alerts item too. Default with its icons on one colour keeps the bell it had.
 - **Get more themes.** Settings, Appearance has a new tab of themes from bottleship.tech: look at one, get it, apply it, update it or remove it. Bottleship asks that site only when an admin uses the tab, and checks what it sends against a key built in. A signed list of your own works too, with `BOTTLESHIP_THEMES_URL` and `BOTTLESHIP_THEMES_KEY`. `bottleship theme-check <file>` says what is wrong with a theme package.
 - **The setup command offers to show the machine's other disks.** It finds them and asks; if you say yes, Ghostship gets each one read-only, so you no longer write those lines by hand. With `--yes`, add `--disks`. Podman in your own account can't share a folder that has another disk mounted inside it, and the command now says which folder it leaves out. Host settings says it too, under the file it gives you.
 - **A disk with something mounted inside no longer keeps Ghostship from starting (fix).** For Podman in your own account: the commands under the new file in Host settings look on the host for another disk or a network share mounted inside each disk, take that disk's line out and say why.
@@ -211,6 +242,44 @@
 - **No red square around Status in the menu.** In the Default theme, while a check is down, a thin square pulsed around the icon. The red heartbeat and the number stay.
 - **Network has an Analytics tab.** Traffic over the last 24 hours, 7 days or 30 days: over time by device, the biggest devices and apps, and the busiest hours of the week. Pick a device to see only that one. It adds up what Bottleship already kept, so it starts with your network history, and the numbers are estimates from a reading every five minutes.
 - **Behind Traefik, an app no longer sees its Bottleship pass.** Caddy and nginx already kept it back. Copy the Traefik settings again under **Settings → Proxy**, or add `Cookie` to `authResponseHeaders`.
+
+### Known limits
+
+- **The security has not been independently reviewed yet.**
+- Images are for x86 only, so a Raspberry Pi can't use them.
+- An update can't be undone without a backup: 0.0.5 can't open the data once 0.0.6 has started.
+- People sharing one address are stopped together after five wrong tries. Behind a Cloudflare
+  tunnel, turn on real visitor addresses (Settings → Proxy), or this covers every visitor.
+- "Home network only" has been tried from one phone network, direct and through a Cloudflare
+  tunnel. Other networks and proxies have not been tried.
+- Touch dragging on a real phone and a real screen reader have not been tried.
+- Not tried on the real thing yet: pfSense's traffic on the Network map, the rate at a switch
+  port (tried against a Linux bridge), TP-Link Omada hardware, MikroTik hardware (RouterOS was
+  tried in a virtual machine, as was OPNsense), going online with a real Cloudflare account, and
+  Portainer's edge agents.
+- The update arrow follows the host's own update check. An image built on the host itself gets
+  none, and where the image's registry can't be asked, an arrow can be missing after containers
+  were updated outside Bottleship.
+- On Docker, a container made from an image's full name (seen with
+  `docker.io/library/nginx:alpine`) gets no update arrow, while one made from `nginx:alpine` does.
+  No arrow on such a container doesn't mean it is up to date.
+- Updating a theme you downloaded changes every site that uses it at once; getting one changes
+  nothing until you apply it.
+- A port without a fixed number on the host, or with a range: for a stopped Docker container the
+  Edit form writes it with `0`, says so, and won't save until you give it a number or take the
+  line out. On a running container, the number it has now is saved as fixed.
+- Update Bottleship before Ghostship. Where a host's Ghostship is updated first: on a container
+  with a port on one address, the older Bottleship can't change or add a port, in Edit or in
+  Duplicate, or save one whose port has no fixed number on the host, even unchanged. Nothing
+  changes then, and the activity log says why (**update Bottleship first**). A Duplicate that
+  ends as a `.container` file isn't caught: check the port's address in the file before you save
+  it.
+- On a Docker host without IPv6, a port open on every address shows with `0.0.0.0` in front. With
+  an older Ghostship on that host it can't be saved until Ghostship is updated.
+- Podman lists a port published on `0.0.0.0` on purpose the same as one on every address, so the
+  form shows no address for it, and saving can add IPv6 to that port.
+- In Default's dark mode, coloured titles on see-through cards are hard to read over a light
+  background picture.
 
 ## 0.0.5 (2026-12-21)
 
