@@ -728,7 +728,9 @@ pub struct Read {
     pub summary: bool,
     /// With `summary`: totals over every row of the answer, each under its
     /// name in the summary row (`{"down": "dlspeed"}` → `{down|speed}`).
-    /// Numbers only; anything else counts as 0. At most [`MAX_SUMS`].
+    /// Only what is a number is added. With rows but no number in any of
+    /// them, the total is missing, not 0; with no rows it is 0. At most
+    /// [`MAX_SUMS`].
     #[serde(default)]
     pub sums: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -3767,7 +3769,7 @@ pub fn lines_and_numbers(
         #[allow(clippy::cast_precision_loss)]
         numbers.push(("count".to_string(), count as f64));
         for (name, path) in &read.sums {
-            let total: f64 = all
+            let mut found = all
                 .iter()
                 .filter_map(|row| template::lookup(row.as_ref(), path))
                 .filter_map(|value| {
@@ -3776,7 +3778,13 @@ pub fn lines_and_numbers(
                         .or_else(|| value.as_str()?.trim().parse().ok())
                 })
                 .filter(|number: &f64| number.is_finite())
-                .sum();
+                .peekable();
+            // The app left it out: missing, so a graph has a gap there
+            // and not a fall to 0. Nothing to add up is still 0.
+            if !all.is_empty() && found.peek().is_none() {
+                continue;
+            }
+            let total: f64 = found.sum();
             if total.is_finite() {
                 summary.insert(name.clone(), Value::from(total));
                 numbers.push((name.clone(), total));
