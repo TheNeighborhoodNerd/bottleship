@@ -29,6 +29,7 @@
 - **"Less motion" on the account page also stops the animation from page to page (fix).** It hid the movement, but clicks were still held back for about half a second.
 - **In Chrome, Edge and other Chromium browsers, a click right after a page opens reaches links, tabs and menus (fix).** It was lost on the animation from page to page; now a press ends that. A button that does something, a list or a text field needs a second click.
 - **App tiles too small for a name show the picture alone, larger, in every theme (change).** Only Default did; other themes cut the name to a few letters. The name is still read out and shows when you point at the tile.
+- **A failed start or update no longer confuses the mark for a newer image (fix).** When a container's image was downloaded but the container then didn't start or was put back, others on that image could read as out of date for a day; that is now put right for Add, Edit, Recreate and Update. When nothing was downloaded, a correct mark stays.
 
 ## 0.0.6 (2026-12-25)
 
