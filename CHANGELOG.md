@@ -19,6 +19,7 @@
   they keep their colour then.
 - **Groups on Status use the whole width of the page**, with cards as wide as everywhere else. Checks
   without a group have a heading of their own, **No group**, when there are groups.
+- **Plugins can name a line's small graph and set its scale.** Two optional line settings, `graph_name` (in place of "The last 24 hours") and `graph_least_top` (50 without it), so a graph of small numbers, such as five birds in an hour, isn't drawn flat. Files and dashboards that don't use them are as before.
 
 ## 0.0.6 (2026-12-25)
 

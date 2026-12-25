@@ -963,6 +963,14 @@ pub struct LineShape {
     /// as a small graph under the line.
     #[serde(default)]
     pub graph: Option<String>,
+    /// The word key naming that graph, in place of "The last 24 hours". The
+    /// word is plain text ([`crate::widgets::graph_name_ok`]).
+    #[serde(default)]
+    pub graph_name: Option<String>,
+    /// The least the top of the graph's scale may be, 1 to
+    /// [`crate::widgets::MAX_GRAPH_TOP`]; 50 without it.
+    #[serde(default)]
+    pub graph_least_top: Option<u64>,
     /// A template for where the line is from, in the answer's own words (a
     /// news feed's title).
     #[serde(default)]
@@ -4014,6 +4022,14 @@ fn line(integration: &Integration, shape: &LineShape, row: &Value, now: i64) -> 
                     .and_then(|path| template::lookup(row, path))
                     .map(graph_numbers)
                     .unwrap_or_default(),
+            )
+            .graph_shown_as(
+                shape
+                    .graph_name
+                    .as_ref()
+                    .and_then(|key| integration.words.get(key))
+                    .map(String::as_str),
+                shape.graph_least_top,
             )
             .named_from(
                 shape
