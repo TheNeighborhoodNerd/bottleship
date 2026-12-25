@@ -3111,6 +3111,32 @@ async fn default_says_the_last_day_only_of_apps_the_viewer_sees() {
         .await;
     let on = server.get(&mut robin, BOTTLESHIP, &page).await.body;
     assert!(on.contains("data-day"), "{on}");
+
+    // The glow around the widgets has a switch of its own there, and it stays
+    // as it was saved.
+    assert!(
+        settings.contains("name=\"glow_off\" value=\"1\" aria"),
+        "{settings}"
+    );
+    server
+        .post(
+            &mut admin,
+            "/admin/board/settings",
+            &format!("id={board}&opacity=100&glow_off=1"),
+        )
+        .await;
+    let saved = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/board/settings?id={board}"),
+        )
+        .await
+        .body;
+    assert!(
+        saved.contains("name=\"glow_off\" value=\"1\" checked"),
+        "{saved}"
+    );
 }
 
 /// Step 49b: a widget's numbers are kept and graphed for admins, and a

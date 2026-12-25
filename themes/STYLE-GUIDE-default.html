@@ -220,6 +220,44 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
     var(--ground);
 }
 
+/* --- A dashboard's own background (picked by the owner 2026-12-25): a fine weave on deep navy, not
+   black, with a few uneven patches of light. Each widget glows in its own colour and lets a little
+   of the weave through; a board's owner can turn the glow off (src/boards/look.rs). A board's own
+   picture and more contrast both win from this. Only gradients and shadows: no blur to draw. --- */
+:root body.on-board {
+  --ground: color-mix(in srgb, #6474dc 13%, var(--background));
+  --weave: 0.5rem; --weave-lit: rgb(255 255 255 / 0.035); --weave-dark: rgb(0 0 0 / 0.24);
+  --patch: 20%; --tile-glow: 38%; --tile-solid: 78%;
+  --patch-1: var(--lit-teal); --patch-2: var(--lit-violet); --patch-3: var(--lit-blue);
+}
+/* At least as tall as the window, or the light starts again under a short dashboard. */
+:root:has(> body.on-board) { min-block-size: 100vh; }
+:root:root:root body.on-board:not(.public) {
+  background:
+    repeating-linear-gradient(45deg, var(--weave-lit) 0 1px, transparent 1px var(--weave)),
+    repeating-linear-gradient(-45deg, var(--weave-dark) 0 1px, transparent 1px var(--weave)),
+    radial-gradient(38rem 26rem at 4% 20rem, color-mix(in srgb, var(--patch-1) var(--patch), transparent), transparent),
+    radial-gradient(44rem 34rem at 100% 34rem, color-mix(in srgb, var(--patch-2) var(--patch), transparent), transparent),
+    radial-gradient(56rem 30rem at 42% 100%, color-mix(in srgb, var(--patch-3) var(--patch), transparent), transparent),
+    var(--ground);
+}
+:root body.on-board .board-grid > .tile:not(.kind-heading) {
+  background: color-mix(in srgb, var(--surface) var(--tile-solid), transparent);
+  box-shadow: var(--shine), 0 0 1.125rem color-mix(in srgb, var(--own) var(--tile-glow), transparent);
+}
+:root body.on-board .board-grid > .tile:not(.kind-heading):hover {
+  box-shadow: var(--shine), 0 0 1.125rem color-mix(in srgb, var(--own) var(--tile-glow), transparent), 0 0.75rem 2rem -1rem var(--own);
+}
+/* Quiet words and links a step brighter, as what is behind them is lighter now. */
+:root body.on-board .day-line { color: color-mix(in srgb, var(--muted) 65%, var(--text)); }
+:root body.on-board .board-grid { --link-lit: color-mix(in srgb, var(--link) 65%, var(--text)); }
+:root body.on-board .board-grid > .tile { --link: var(--link-lit); }
+/* A heading is only words: on the weave its fill was a black bar. */
+:root body.on-board .board-grid > .tile.kind-heading { background: var(--heading-back, none); }
+/* A phone's widgets fill its width, so their light would lie over everything. */
+@media (max-width: 48rem) { :root body.on-board { --patch: 9%; --tile-glow: 24%; } }
+@media (prefers-reduced-transparency: reduce) { :root body.on-board { --tile-solid: 100%; } }
+
 /* --- Over a dashboard: how its apps are, and which were down in the last 24 hours --- */
 .day {
   position: relative; display: flex; align-items: center; min-block-size: 13.75rem; overflow: hidden;
@@ -443,10 +481,12 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
 /* --- More contrast, and forced colours: no light at the top, no fades, no hidden colours,
    and no board picture (hence the weight: src/boards/look.rs, PAGE) --- */
 html.a11y-contrast:root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+html.a11y-contrast:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; }
 html.a11y-contrast:root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
 html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.status-down > svg.icon) { background: none !important; filter: none; }
 @media (prefers-contrast: more), (forced-colors: active) {
   :root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
+  :root:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; }
   :root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
 }
 @media (forced-colors: active) {
@@ -906,7 +946,12 @@ LIGHT body[style*="--here"] { --band-share: 40%; }
 LIGHT body { --link: #000000; --button: #000000; --button-text: #ffffff; --accent: #000000; --accent-soft: rgb(0 0 0 / 0.09); --layer-3: #ffffff; accent-color: #000000; }
 
 /* --- The page and its bands --- */
-LIGHT body.with-sidebar:not(.public) { --ground: color-mix(in srgb, color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff) 34%, #ffffff); background: var(--ground); }
+LIGHT body.with-sidebar:not(.public) { --ground: color-mix(in srgb, color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff) 34%, #ffffff); }
+/* Not on a dashboard: that has its own (colour.css), or the picture its owner chose, which this hid. */
+LIGHT body.with-sidebar:not(.public, .on-board) { background: var(--ground); }
+/* A dashboard's weave, patches of light and glow are for the dark side only (2026-12-25). */
+LIGHT body.on-board { --weave-lit: transparent; --weave-dark: transparent; --patch: 0%; --heading-back: var(--surface); }
+LIGHT body.on-board .day-line { color: var(--muted); }
 LIGHT body .sidebar.sidebar.sidebar { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; --muted: #000000; }
 LIGHT body .sidebar .side-head { background: transparent; }
 LIGHT body .sidebar a:not(.icon-button) { color: #000000; font-weight: 550; }

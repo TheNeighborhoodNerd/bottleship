@@ -50,6 +50,8 @@ pub struct BoardLook {
     pub frames_on: bool,
     /// No summary at the top of this board in Default (on until turned off).
     pub top_off: bool,
+    /// No glow around this board's widgets in Default (on until turned off).
+    pub glow_off: bool,
     /// How the background picture is drawn ([`super::pictures`]).
     pub background_attachment: String,
     pub background_repeat: String,
@@ -73,6 +75,7 @@ impl Default for BoardLook {
             status_off: false,
             frames_on: false,
             top_off: false,
+            glow_off: false,
             background_attachment: super::pictures::ATTACHMENTS[0].to_string(),
             background_repeat: super::pictures::REPEATS[0].to_string(),
             background_size: super::pictures::SIZES[0].to_string(),
@@ -191,6 +194,7 @@ pub fn check(look: &BoardLook) -> Result<BoardLook, Vec<LookRefused>> {
             status_off: look.status_off,
             frames_on: look.frames_on,
             top_off: look.top_off,
+            glow_off: look.glow_off,
             background_attachment: one_of(&look.background_attachment, ATTACHMENTS),
             background_repeat: one_of(&look.background_repeat, REPEATS),
             background_size: one_of(&look.background_size, SIZES),
@@ -208,7 +212,7 @@ pub fn read(db: &Connection, dashboard: i64) -> rusqlite::Result<Option<BoardLoo
                 status_off, frames_on, background_attachment, background_repeat,
                 background_size,
                 (SELECT version FROM board_pictures WHERE dashboard_id = dashboards.id),
-                top_off, container_opacity
+                top_off, container_opacity, glow_off
          FROM dashboards WHERE id = ?1",
         [dashboard],
         |row| {
@@ -217,6 +221,7 @@ pub fn read(db: &Connection, dashboard: i64) -> rusqlite::Result<Option<BoardLoo
             let status_off: i64 = row.get(7)?;
             let frames_on: i64 = row.get(8)?;
             let top_off: i64 = row.get(13)?;
+            let glow_off: i64 = row.get(15)?;
             Ok(BoardLook {
                 page_title: row.get(0)?,
                 meta_title: row.get(1)?,
@@ -230,6 +235,7 @@ pub fn read(db: &Connection, dashboard: i64) -> rusqlite::Result<Option<BoardLoo
                 status_off: status_off == 1,
                 frames_on: frames_on == 1,
                 top_off: top_off == 1,
+                glow_off: glow_off == 1,
                 background_attachment: row.get(9)?,
                 background_repeat: row.get(10)?,
                 background_size: row.get(11)?,
@@ -250,8 +256,8 @@ pub fn write(db: &Connection, dashboard: i64, look: &BoardLook) -> rusqlite::Res
              secondary_color = ?4, opacity = ?5, item_radius = ?6, custom_css = ?7,
              status_off = ?8, frames_on = ?9, background_attachment = ?10,
              background_repeat = ?11, background_size = ?12, top_off = ?13,
-             container_opacity = ?14, changes = changes + 1
-         WHERE id = ?15",
+             container_opacity = ?14, glow_off = ?15, changes = changes + 1
+         WHERE id = ?16",
         params![
             empty_is_null(&look.page_title),
             empty_is_null(&look.meta_title),
@@ -267,6 +273,7 @@ pub fn write(db: &Connection, dashboard: i64, look: &BoardLook) -> rusqlite::Res
             one_of(&look.background_size, SIZES),
             look.top_off,
             look.container_opacity,
+            look.glow_off,
             dashboard
         ],
     )?;
@@ -309,6 +316,19 @@ pub fn css(look: &BoardLook) -> String {
     }
     if let Some((_, size)) = RADII.iter().find(|(key, _)| *key == look.item_radius) {
         tokens.push_str(&format!("--radius:{size};"));
+    }
+    if look.glow_off {
+        // Only Default has a glow (themes/standard/colour.css).
+        tokens.push_str("--tile-glow:0%;");
+    }
+    if look.background.is_some() {
+        // Default lets a heading stand on its weave and a little of it through
+        // the cards (themes/standard/colour.css). A picture can be any colour,
+        // so words need their ground, and 100 percent is 100.
+        tokens.push_str("--heading-back:var(--surface);");
+        if look.opacity == 100 {
+            tokens.push_str("--tile-solid:100%;");
+        }
     }
     let mut css = String::new();
     if let Some((dashboard, version)) = look.background {
@@ -452,6 +472,35 @@ mod tests {
         assert_eq!(check(&grey), Err(vec![LookRefused::PrimaryUnreadable]));
     }
 
+    /// Cards at 100, as boards are unless someone changes it: the card rules
+    /// below 100 don't apply, so Default's own see-through must be off.
+    #[test]
+    fn headings_and_solid_cards_keep_their_ground_over_a_picture() {
+        let solid = BoardLook {
+            background: Some((3, 7)),
+            ..BoardLook::default()
+        };
+        assert_eq!(solid.opacity, 100);
+        assert!(
+            super::css(&solid)
+                .contains("#board{--heading-back:var(--surface);--tile-solid:100%;}\n")
+        );
+        let softer = BoardLook {
+            opacity: 80,
+            ..solid
+        };
+        let css = super::css(&softer);
+        assert!(
+            css.contains("#board{--heading-back:var(--surface);}\n"),
+            "{css}"
+        );
+        assert!(css.contains("var(--surface) 80%"), "{css}");
+        // The names are the ones Default reads.
+        let theme = include_str!("../../themes/standard/colour.css");
+        assert!(theme.contains("var(--heading-back, none)"));
+        assert!(theme.contains("var(--surface) var(--tile-solid)"));
+    }
+
     #[test]
     fn words_stay_readable_over_a_picture() {
         let look = BoardLook {
@@ -565,5 +614,10 @@ mod tests {
         assert!(css.contains("#board .status{display:none}"));
         assert!(css.trim_end().ends_with(".tile { letter-spacing: 1px; }"));
         assert_eq!(super::css(&BoardLook::default()), "");
+        let no_glow = BoardLook {
+            glow_off: true,
+            ..BoardLook::default()
+        };
+        assert_eq!(super::css(&no_glow), "#board{--tile-glow:0%;}\n");
     }
 }
