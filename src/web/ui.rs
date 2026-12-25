@@ -426,6 +426,9 @@ pub fn page_with_meta(
                 // CSS last so it can change anything.
                 link rel="stylesheet" href=(ui.theme_link());
                 link rel="stylesheet" href=(STYLESHEET_PATH);
+                @if ui.personal.less_motion {
+                    link rel="stylesheet" href=(crate::web::assets::CALM_STYLE_PATH);
+                }
                 // Each plugin's own stylesheet, then the admin's.
                 @if !ui.plain_look && !own_styles_only {
                     @for (key, version) in ui.plugin_css.iter() {
@@ -571,6 +574,9 @@ pub fn bare_page(ui: &Ui, title: &str, body_class: &str, body: Markup) -> Respon
                 title { (browser_title(ui, title, false, ui.here.split('?').next() == Some("/"))) }
                 link rel="stylesheet" href=(ui.theme_link());
                 link rel="stylesheet" href=(STYLESHEET_PATH);
+                @if ui.personal.less_motion {
+                    link rel="stylesheet" href=(crate::web::assets::CALM_STYLE_PATH);
+                }
                 link rel="icon" href=(favicon);
                 @if ui.motion_script {
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}

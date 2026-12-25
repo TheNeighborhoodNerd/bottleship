@@ -392,7 +392,7 @@
   var opened = null;
   var listAddress = location.pathname + location.search.replace(/([?&])address=[^&]*&?/, "$1").replace(/[?&]$/, "");
   function change(work) {
-    if (document.startViewTransition && !still) document.startViewTransition(work);
+    if (document.startViewTransition && !still && !document.documentElement.classList.contains("a11y-calm")) document.startViewTransition(work);
     else work();
   }
   function nameRows() {

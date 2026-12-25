@@ -1924,9 +1924,25 @@ async fn each_person_sets_their_own_switches_on_the_account_page() {
             .body
             .contains("value=\"high_contrast\" autocomplete=\"off\" checked")
     );
+    // Less motion turns the animation from page to page off, after the theme
+    // has turned it on.
+    let at = |link: &str| robins.body.find(link);
+    let calm = at("href=\"/static/calm.css\"");
+    assert!(
+        calm.is_some() && calm > at("/static/theme.css"),
+        "{}",
+        robins.body
+    );
+    let sheet = server.get(&mut robin, "/static/calm.css").await;
+    assert!(
+        sheet
+            .body
+            .contains("@view-transition { navigation: none; }")
+    );
     // Nobody else is affected.
     let sams = server.get(&mut admin, "/account").await;
     assert!(!sams.body.contains("a11y-"), "{}", sams.body);
+    assert!(!sams.body.contains("calm.css"), "{}", sams.body);
     let visitors = server.get(&mut Browser::default(), "/login").await;
     assert!(!visitors.body.contains("a11y-"));
 
