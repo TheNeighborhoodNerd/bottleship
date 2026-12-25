@@ -295,10 +295,10 @@ fn a_newer_of_the_timer_file_ends_when_the_image_changes() {
         HashMap::from([("web".to_string(), seen)])
     };
     let file = || PodmanStates::from([("web".to_string(), UpdateState::Newer)]);
-    let mut newer_of = NewerOf::new();
+    let mut notes = Notes::new();
     let mut read = |written, ran: HashMap<String, Ran>| {
         let mut states = file();
-        drop_updated(&mut states, written, &ran, &mut newer_of);
+        drop_updated(&mut states, written, &ran, &mut notes);
         states.contains_key("web")
     };
     // Running "old" when the file of 100 is read.
@@ -310,4 +310,11 @@ fn a_newer_of_the_timer_file_ends_when_the_image_changes() {
     // A later file is about what runs then.
     assert!(read(400, ran(300, "new")));
     assert!(read(400, ran(500, "new")));
+    // No list from the engine: what was noted stays.
+    assert!(read(400, HashMap::new()));
+    assert!(!read(400, ran(600, "newest")));
+    // Podman updated it after the next file, before any check read that file.
+    assert!(!read(700, ran(800, "latest")));
+    // Made again on the same image after a later file: still waiting.
+    assert!(read(900, ran(1000, "latest")));
 }
