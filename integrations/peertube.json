@@ -8,6 +8,7 @@
     "key_hint": "No key needed"
   },
   "needs_key": false,
+  "name_and_password": { "hint": "Only needed for making accounts: an admin's name and password." },
   "reads": [
     {
       "path": "/api/v1/server/stats",

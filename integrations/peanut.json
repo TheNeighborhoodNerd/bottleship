@@ -4,6 +4,7 @@
   "name": "PeaNUT (UPS)",
   "version": "1.0.0",
   "needs_key": true,
+  "name_and_password": { "hint": "In PeaNUT: the user and password you sign in with." },
   "private": true,
   "sign_in": {
     "style": "basic"
@@ -12,8 +13,7 @@
     "images": [
       "brandawg93/peanut"
     ],
-    "port": 8080,
-    "key_hint": "In PeaNUT: the user and password you sign in with, written name:password"
+    "port": 8080
   },
   "reads": [
     {

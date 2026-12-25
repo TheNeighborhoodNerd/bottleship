@@ -1547,13 +1547,17 @@ setTimeout(function () {
   }, true);
 })();
 
-// Settings, Apps: where the chosen app keeps its key, under the key's box.
+// Settings, Apps: the key box's hint, in the chosen app's own words if it has
+// any (#676).
 (function () {
   "use strict";
   var kind = document.getElementById("kind");
-  var hint = document.querySelector("[data-key-hints]");
-  if (!kind || !hint) return;
-  var hints = JSON.parse(hint.getAttribute("data-key-hints"));
+  var box = document.querySelector("[data-key-hints]");
+  if (!kind || !box) return;
+  var hints = JSON.parse(box.getAttribute("data-key-hints"));
+  var line = document.getElementById("secret-hint");
+  var usual = box.getAttribute("data-usual");
+  var keep = box.getAttribute("data-keep");
   // Boxes only some apps use (#633). Off as well as hidden, so nothing typed
   // for another app is sent along.
   var some = document.querySelectorAll("[data-for-kinds]");
@@ -1566,7 +1570,41 @@ setTimeout(function () {
   }
   show();
   kind.addEventListener("change", function () {
-    hint.textContent = hints[kind.value] || "";
+    var own = hints[kind.value] || "";
+    if (line) line.textContent = keep ? (own ? own + " " + keep : keep) : own || usual;
     show();
+  });
+})();
+
+// A name-and-password app (#677): its two boxes in place of the key's one.
+// Without this script both show.
+(function () {
+  "use strict";
+  document.querySelectorAll("[data-boxes]").forEach(function (pair) {
+    var pick = document.getElementById(pair.getAttribute("data-boxes-from"));
+    var form = pair.closest("form");
+    if (!pick || !form) return;
+    var boxes = JSON.parse(pair.getAttribute("data-boxes"));
+    var key = form.querySelector("[data-key-box]");
+    var labels = pair.querySelectorAll("label");
+    var hint = pair.querySelector("[data-box-hint]");
+    var unset = pair.querySelector("[data-no-script]");
+    if (unset) unset.remove();
+    // Off as well as hidden, so nothing typed in the other is sent.
+    function use(box, used) {
+      box.hidden = !used;
+      box.querySelectorAll("input").forEach(function (input) { input.disabled = !used; });
+    }
+    function show() {
+      var words = Object.prototype.hasOwnProperty.call(boxes, pick.value) ? boxes[pick.value] : null;
+      use(pair, !!words);
+      if (key) use(key, !words);
+      if (!words) return;
+      labels[0].textContent = words.name;
+      labels[1].textContent = words.password;
+      hint.textContent = words.hint;
+    }
+    show();
+    pick.addEventListener("change", show);
   });
 })();

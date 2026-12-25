@@ -5,10 +5,10 @@
   "version": "1.0.0",
   "find": {
     "images": ["prom/prometheus", "quay.io/prometheus/prometheus"],
-    "port": 9090,
-    "key_hint": "No key needed, or user:password if it asks for one"
+    "port": 9090
   },
   "needs_key": false,
+  "name_and_password": { "hint": "Leave both empty, unless Prometheus asks for a name and password." },
   "private": true,
   "sign_in": {
     "style": "basic"

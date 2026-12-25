@@ -105,6 +105,24 @@ pub struct Find {
     pub key_hint: String,
 }
 
+/// What the two boxes of a name-and-password app say, where the app's own
+/// words differ from "User name" and "Password".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamePassword {
+    #[serde(default)]
+    pub name_label: Option<String>,
+    #[serde(default)]
+    pub password_label: Option<String>,
+    /// Where in the app the two are set, under the first box.
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// The longest label of a name or password box, and the longest hint.
+pub const MAX_BOX_LABEL_CHARS: usize = 40;
+pub const MAX_BOX_HINT_CHARS: usize = 250;
+
 /// The most image names one app may list, and the longest.
 pub const MAX_FIND_IMAGES: usize = 10;
 pub const MAX_FIND_IMAGE_CHARS: usize = 200;
@@ -136,6 +154,12 @@ pub struct Integration {
     /// The app needs a key or password to answer.
     #[serde(default)]
     pub needs_key: bool,
+    /// The app signs in with a name and a password, so the forms show a box
+    /// for each and join them into the key, `name:password` (#677). Said by
+    /// the app's file, not worked out from `sign_in`: some `basic` apps take
+    /// a key and a secret.
+    #[serde(default)]
+    pub name_and_password: Option<NamePassword>,
     #[serde(default)]
     pub sign_in: SignIn,
     /// Empty only for a recognise-only file (see [`Integration::recognise_only`]).

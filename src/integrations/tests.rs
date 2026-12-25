@@ -2967,3 +2967,39 @@ async fn the_mastodon_tiles_read_what_their_key_may() {
         Err(Problem::Unreachable(_))
     ));
 }
+
+/// The forms show two boxes for these, and one for the rest: OPNsense,
+/// PatchMon and Omada take a key and a secret, Pi-hole a password only.
+#[test]
+fn the_apps_that_sign_in_with_a_name_and_password_say_so() {
+    let mut said: Vec<&str> = BUILT_IN
+        .iter()
+        .filter(|(key, _)| {
+            built_in(key).is_some_and(|integration| integration.name_and_password.is_some())
+        })
+        .map(|(key, _)| *key)
+        .collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        [
+            "freshrss",
+            "frigate",
+            "glances",
+            "gluetun",
+            "mikrotik",
+            "nextcloud",
+            "nextcloud-calendar",
+            "nzbget",
+            "openwrt",
+            "peanut",
+            "peertube",
+            "prometheus",
+            "qbittorrent",
+            "traefik",
+            "unifi",
+            "wazuh",
+            "wud",
+        ]
+    );
+}

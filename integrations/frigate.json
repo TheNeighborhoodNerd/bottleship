@@ -8,10 +8,10 @@
       "ghcr.io/blakeblackshear/frigate",
       "blakeblackshear/frigate"
     ],
-    "port": 8971,
-    "key_hint": "username:password of a Frigate user with the viewer role (Frigate: Settings, Users). Nothing for port 5000, which has no sign-in"
+    "port": 8971
   },
   "needs_key": false,
+  "name_and_password": { "hint": "A Frigate user with the viewer role (Frigate: Settings, Users). Nothing for port 5000, which has no sign-in." },
   "private": true,
   "sign_in": {
     "style": "login",

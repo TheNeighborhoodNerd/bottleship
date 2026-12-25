@@ -22,7 +22,7 @@ use crate::web::text::Text;
 use crate::web::ui::{
     CheckboxField, InputKind, NoticeKind, PageHead, Problem, TextField, Ui, checkbox_field,
     hidden_field, linked, notice, notice_and, page, page_head, problem_list, screen_reader_context,
-    submit_button, tabs, text_field,
+    submit_button, tabs, text_field, text_field_hinted,
 };
 use crate::web::{Context, Posted, now};
 
@@ -291,8 +291,17 @@ async fn render(
                         .map(|item| item.integration.key.clone())
                         .collect(),
                     AboutApps {
+                        boxes: on
+                            .iter()
+                            .filter_map(|item| {
+                                let boxes = boxes_of(&ui, &item.integration)?;
+                                Some((item.integration.key.clone(), boxes))
+                            })
+                            .collect(),
                         hints: on
                             .iter()
+                            // A name-and-password app says it under its boxes.
+                            .filter(|item| item.integration.name_and_password.is_none())
                             .filter_map(|item| {
                                 let hint = &item.integration.find.as_ref()?.key_hint;
                                 (!hint.is_empty())
@@ -327,8 +336,21 @@ async fn render(
         Some(editing) => super::connection_zones::section(context, &ui, editing).await,
         None => html! {},
     };
+    // The list at the top links to a box that shows: a name-and-password app's
+    // key box is hidden, so its problems point to the name.
+    let listed: Vec<Problem> = problems
+        .iter()
+        .map(|problem| Problem {
+            field: if problem.field == "secret" && about.boxes.contains_key(&shown.form.kind) {
+                "secret_name"
+            } else {
+                problem.field
+            },
+            text: problem.text,
+        })
+        .collect();
     let main = html! {
-        (problem_list(&ui, problems))
+        (problem_list(&ui, &listed))
         (page_head(&ui, &ui.t(Text::AppsTitle), PageHead::lead(ui.t(Text::ConnectionsIntro)).more(ui.t(Text::ConnectionsIntroMore)).id("connections-heading")))
         (apps_tabs(&ui, ADMIN_CONNECTIONS))
         @if let Some((kind, text, detail)) = &message {
@@ -642,6 +664,8 @@ fn row(
 /// What the form says about each app, by its kind.
 struct AboutApps {
     hints: KeyHints,
+    /// The apps that sign in with a name and a password (#677).
+    boxes: BoxesByKind,
     /// The apps that make accounts under a domain: only they show that box
     /// (#633).
     domain: Vec<String>,
@@ -649,6 +673,145 @@ struct AboutApps {
 
 /// Where each app keeps its key and how to type it, by its kind.
 type KeyHints = std::collections::BTreeMap<String, String>;
+
+/// The key's one box. Where the chosen app has words of its own for it, they
+/// stand in place of the general hint, as the box's own hint (#676); the
+/// page's script says it again when another app is chosen.
+fn key_box(ui: &Ui, about: &AboutApps, chosen: &str, saved: bool, problem: Option<Text>) -> Markup {
+    let own = about.hints.get(chosen).map(String::as_str);
+    let usual = ui.t(Text::ConnectionSecretHint);
+    let keep = saved.then(|| ui.t(Text::ConnectionSecretKeepHint));
+    let hint = match (own, keep.as_deref()) {
+        (Some(own), Some(keep)) => [own, keep].join(crate::imports::words::SPACE),
+        (None, Some(keep)) => keep.to_string(),
+        (own, None) => own.unwrap_or(&usual).to_string(),
+    };
+    html! {
+        div data-key-box data-key-hints=(serde_json::json!(about.hints))
+            data-usual=(usual) data-keep=[keep.as_deref()] {
+            (text_field_hinted(ui, &TextField {
+                name: "secret",
+                label: Text::ConnectionSecretLabel,
+                hint: None,
+                value: "",
+                // A name-and-password app says it at its own boxes.
+                problem: problem.filter(|_| !about.boxes.contains_key(chosen)),
+                autocomplete: "off",
+                input: InputKind::secret(saved),
+            }, Some(hint)))
+        }
+    }
+}
+
+/// What the two boxes of a name-and-password app say (#677).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Boxes {
+    name: String,
+    password: String,
+    hint: String,
+}
+
+/// The name-and-password apps' boxes, by their kind.
+pub type BoxesByKind = std::collections::BTreeMap<String, Boxes>;
+
+/// The app's two boxes, if it signs in with a name and a password.
+pub(super) fn boxes_of(ui: &Ui, app: &crate::integrations::Integration) -> Option<Boxes> {
+    let words = app.name_and_password.as_ref()?;
+    let label =
+        |own: &Option<String>, usual: Text| own.clone().unwrap_or_else(|| ui.t(usual).into_owned());
+    Some(Boxes {
+        name: label(&words.name_label, Text::ConnectionUserName),
+        password: label(&words.password_label, Text::ConnectionPassword),
+        hint: words.hint.clone(),
+    })
+}
+
+/// The key as typed: a name and a password from their own boxes are joined
+/// the way the app is sent them, `name:password`; with both empty it is the
+/// key's one box.
+pub(super) fn typed_secret(answers: &crate::web::form::FormAnswers) -> Result<String, Text> {
+    let name = answer(answers, "secret_name").trim();
+    let password = answer(answers, "secret_password");
+    match (name.is_empty(), password.is_empty()) {
+        (true, true) => Ok(answer(answers, "secret").to_string()),
+        (false, false) if name.contains(':') => Err(Text::ConnectionNameColon),
+        (false, false) => Ok([name, ":", password].concat()),
+        _ => Err(Text::ConnectionBothNeeded),
+    }
+}
+
+/// Where [`name_and_password_boxes`] stand and what they show.
+pub(super) struct PairBoxes<'a> {
+    pub boxes: &'a BoxesByKind,
+    /// The app picked now.
+    pub chosen: &'a str,
+    /// The `id` of the list an app is picked from.
+    pub from: &'a str,
+    /// What the boxes' `id`s start with.
+    pub prefix: &'a str,
+    /// A key is saved already.
+    pub saved: bool,
+    pub problem: Option<Text>,
+}
+
+/// A name and a password, each in its own box, in place of the key's one box.
+/// The page's script shows the pair or the key's box for the app picked;
+/// without it both show.
+pub(super) fn name_and_password_boxes(ui: &Ui, pair: &PairBoxes<'_>) -> Markup {
+    if pair.boxes.is_empty() {
+        return html! {};
+    }
+    let shown = pair.boxes.get(pair.chosen);
+    let id = |part: &str| format!("{}secret_{part}", pair.prefix);
+    let hint_id = id("name-hint");
+    let problem_id = id("name-problem");
+    let described_by = match pair.problem {
+        Some(_) => [hint_id.as_str(), problem_id.as_str()].join(crate::imports::words::SPACE),
+        None => hint_id.clone(),
+    };
+    let saved = pair.saved.then_some(crate::web::ui::SAVED_SECRET_SHOWN);
+    html! {
+        div data-boxes=(serde_json::json!(pair.boxes)) data-boxes-from=(pair.from) {
+            div.field.field-has-problem[pair.problem.is_some()] {
+                label.label for=(id("name")) {
+                    @match shown {
+                        Some(boxes) => (boxes.name),
+                        None => (ui.t(Text::ConnectionUserName)),
+                    }
+                }
+                p.hint id=(hint_id) {
+                    span data-box-hint { (shown.map(|boxes| boxes.hint.as_str()).unwrap_or_default()) }
+                    (' ')
+                    @if pair.saved {
+                        (ui.t(Text::ConnectionPairKeepHint))
+                    } @else if shown.is_none() {
+                        // Only read without the script, which hides the pair.
+                        span data-no-script { (ui.t(Text::ConnectionPairUnsetHint)) }
+                    }
+                }
+                @if let Some(problem) = pair.problem {
+                    (crate::web::ui::field_problem(ui, Some(&problem_id), problem))
+                }
+                input.text-input type="text" id=(id("name")) name="secret_name" value=""
+                    placeholder=[saved] autocomplete="off" autocapitalize="off" spellcheck="false"
+                    aria-describedby=(described_by)
+                    aria-invalid=[pair.problem.map(|_| "true")];
+            }
+            div.field {
+                label.label for=(id("password")) {
+                    @match shown {
+                        Some(boxes) => (boxes.password),
+                        None => (ui.t(Text::ConnectionPassword)),
+                    }
+                }
+                // `new-password`: a browser doesn't put the admin's own
+                // saved password in here.
+                input.text-input type="password" id=(id("password")) name="secret_password" value=""
+                    placeholder=[saved] autocomplete="new-password" autocapitalize="off" spellcheck="false";
+            }
+        }
+    }
+}
 
 fn form(
     ui: &Ui,
@@ -722,24 +885,15 @@ fn form(
                 autocomplete: "off",
                 input: InputKind::Text,
             }))
-            (text_field(ui, &TextField {
-                name: "secret",
-                label: Text::ConnectionSecretLabel,
-                hint: Some(if editing.is_some_and(|c| c.has_secret) {
-                    Text::ConnectionSecretKeepHint
-                } else {
-                    Text::ConnectionSecretHint
-                }),
-                value: "",
-                problem: problem("secret"),
-                autocomplete: "off",
-                input: InputKind::secret(editing.is_some_and(|c| c.has_secret)),
+            (key_box(ui, about, chosen, editing.is_some_and(|c| c.has_secret), problem("secret")))
+            (name_and_password_boxes(ui, &PairBoxes {
+                boxes: &about.boxes,
+                chosen,
+                from: "kind",
+                prefix: "",
+                saved: editing.is_some_and(|c| c.has_secret),
+                problem: problem("secret").filter(|_| about.boxes.contains_key(chosen)),
             }))
-            // Where the chosen app keeps its key, in its own file's words; the
-            // page's script says it again when another app is chosen.
-            p.hint role="status" data-key-hints=(serde_json::json!(about.hints)) {
-                (about.hints.get(chosen).map(String::as_str).unwrap_or_default())
-            }
             // Hidden by the page's script for an app that has no use for it;
             // one already filled in, or refused, always shows.
             div data-for-kinds=[(shown.form.account_domain.is_empty() && problem("account_domain").is_none())
@@ -806,22 +960,55 @@ fn hex_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn form_from(answers: &crate::web::form::FormAnswers) -> ConnectionForm {
+/// The form as typed, and what is wrong with the name and password if they
+/// can't be joined.
+fn form_from(answers: &crate::web::form::FormAnswers) -> (ConnectionForm, Option<Text>) {
+    let (secret, wrong) = match typed_secret(answers) {
+        Ok(secret) => (secret, None),
+        Err(text) => (String::new(), Some(text)),
+    };
     let confirmed = (answer(answers, "certificate_is_mine") == "1")
         .then(|| answer(answers, "confirmed_certificate").to_string())
         .filter(|hex| !hex.is_empty());
-    ConnectionForm {
+    let form = ConnectionForm {
         name: answer(answers, "name").to_string(),
         kind: answer(answers, "kind").to_string(),
         address: answer(answers, "address").to_string(),
-        secret: answer(answers, "secret").to_string(),
+        secret,
         own_certificate: answer(answers, "own_certificate") == "1",
         confirmed_certificate: confirmed,
         account_domain: answer(answers, "account_domain")
             .trim()
             .to_ascii_lowercase(),
         public_address: answer(answers, "public_address").trim().to_string(),
-    }
+    };
+    (form, wrong)
+}
+
+/// The form again, saying what is wrong with the name and password.
+async fn answer_boxes(
+    context: &Context,
+    id: Option<i64>,
+    form: &ConnectionForm,
+    text: Text,
+) -> Response {
+    render(
+        context,
+        None,
+        &[Problem {
+            field: "secret",
+            text,
+        }],
+        &Shown {
+            id,
+            form,
+            confirm: None,
+            waiting: false,
+            found: None,
+            next: None,
+        },
+    )
+    .await
 }
 
 /// A refusal as a problem on a field, or a certificate to confirm.
@@ -900,7 +1087,10 @@ async fn answer_refusal(
 /// `POST /admin/connections`: add one.
 pub async fn add(who: crate::auth::TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
     let Posted { context, answers } = posted;
-    let form = form_from(&answers);
+    let (form, wrong) = form_from(&answers);
+    if let Some(text) = wrong {
+        return answer_boxes(&context, None, &form, text).await;
+    }
     match context
         .state
         .connections()
@@ -993,7 +1183,10 @@ pub async fn save(who: crate::auth::TwoStepAdminSession, Confirmed(posted): Conf
     let Some(id) = answer(&answers, "id").parse::<i64>().ok() else {
         return redirect(ADMIN_CONNECTIONS);
     };
-    let mut form = form_from(&answers);
+    let (mut form, wrong) = form_from(&answers);
+    if let Some(text) = wrong {
+        return answer_boxes(&context, Some(id), &form, text).await;
+    }
     // Unchanged trust in the same certificate needs no new confirmation.
     if form.own_certificate
         && form.confirmed_certificate.is_none()
@@ -1134,7 +1327,10 @@ fn why_problem(why: &str) -> crate::widgets::Problem {
 pub async fn test(_who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").parse::<i64>().ok();
-    let mut form = form_from(&answers);
+    let (mut form, wrong) = form_from(&answers);
+    if let Some(text) = wrong {
+        return answer_boxes(&context, id, &form, text).await;
+    }
     // Unchanged trust in the same certificate needs no new confirmation.
     if form.own_certificate
         && form.confirmed_certificate.is_none()
@@ -1272,5 +1468,20 @@ mod tests {
                 .address
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_name_and_a_password_are_joined_and_half_of_them_is_refused() {
+        let typed = |form: &str| typed_secret(&FormAnswers::parse(form)).ok();
+        assert_eq!(
+            typed("secret_name=+sam+&secret_password=a%3ab%21c").as_deref(),
+            Some("sam:a:b!c")
+        );
+        // Both empty: the key's own box, which keeps the saved one when empty.
+        assert_eq!(typed("secret=abc123").as_deref(), Some("abc123"));
+        assert_eq!(typed("secret_name=&secret_password=").as_deref(), Some(""));
+        assert!(typed("secret_name=sam").is_none());
+        assert!(typed("secret_password=hunter2&secret=abc").is_none());
+        assert!(typed("secret_name=a%3ab&secret_password=c").is_none());
     }
 }

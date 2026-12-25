@@ -13,6 +13,7 @@
     "port": 8080
   },
   "needs_key": true,
+  "name_and_password": { "hint": "The name and password of qBittorrent's web page." },
   "sign_in": {
     "style": "form",
     "path": "/api/v2/auth/login",
