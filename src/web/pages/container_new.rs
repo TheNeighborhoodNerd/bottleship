@@ -11,7 +11,10 @@
 //!   one fails; Recreate does the same from its own settings.
 
 use axum::response::Response;
-use ghostship_proto::create::{FEATURE_CREATE, WORD, more_power, quadlet_text, spec_problem};
+use ghostship_proto::create::{
+    ContainerSpec, FEATURE_CREATE, FEATURE_PORT_ADDRESSES, WORD, more_power, quadlet_text,
+    spec_problem,
+};
 use ghostship_proto::stacks::Engine;
 use ghostship_proto::stacks::powers::{Limits, writes_stacks};
 use maud::{Markup, html};
@@ -23,7 +26,7 @@ use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{
     ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, ADMIN_MACHINES_RECREATE, answer, redirect,
 };
-use crate::web::pages::container_form::{Fields, fields};
+use crate::web::pages::container_form::{Fields, fields, from_this_form, shows_addresses};
 use crate::web::pages::machines_tabs::{Tab, tab_address};
 use crate::web::request::Context;
 use crate::web::ui::{Ui, hidden_field, page_titled};
@@ -234,6 +237,7 @@ fn form_page(
         form method="post" action=(ADMIN_MACHINES_CONTAINER_NEW) {
             (hidden_field("id", &loaded.machine.id))
             (hidden_field("mode", mode.key()))
+            (shows_addresses())
             @if let Some(from) = from { (hidden_field("from", from)) }
             (fields(form, loaded.ways.podman))
             button.button type="submit" {
@@ -268,8 +272,20 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
         (Some(from), Mode::Duplicate | Mode::Edit) => {
             let hub = machines::Hub::new(context.state.db.clone());
             match hub.inspect(&id, from).await {
+                Ok(details)
+                    if ports_unread(
+                        &details.state,
+                        loaded.ways.podman,
+                        &loaded.machine.features,
+                    ) =>
+                {
+                    return crate::web::pages::admin_stack_edit::problem_page(
+                        &heading(mode, &loaded.machine.name),
+                        words::FORM_STOPPED_OLD,
+                    );
+                }
                 Ok(details) => {
-                    let mut form = Fields::from_details(&details);
+                    let mut form = Fields::from_details(&details, loaded.ways.podman);
                     if mode == Mode::Duplicate {
                         form.name = words::copy_name(from);
                     }
@@ -288,7 +304,16 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
             ..Fields::default()
         },
     };
-    form_page(&loaded, mode, from.as_deref(), &form, None)
+    let said = unnumbered(&form).then_some(words::FORM_PORT_UNNUMBERED);
+    form_page(&loaded, mode, from.as_deref(), &form, said)
+}
+
+/// Whether a port is written with 0: one that had no fixed number.
+fn unnumbered(form: &Fields) -> bool {
+    form.ports.lines().any(|line| {
+        let ports = line.split('/').next().unwrap_or_default();
+        ports.rsplit(':').nth(1) == Some("0")
+    })
 }
 
 fn review(
@@ -336,6 +361,28 @@ pub(super) async fn log(
     }
 }
 
+/// Whether the form would be filled without this container's ports: an older
+/// Ghostship lists none for a stopped container on Docker.
+fn ports_unread(state: &str, podman: bool, features: &[String]) -> bool {
+    !podman
+        && !matches!(state, "running" | "paused")
+        && !features.iter().any(|word| word == FEATURE_PORT_ADDRESSES)
+}
+
+/// Says "every address" for each port that names none, where the host's
+/// Ghostship understands it. Where it doesn't, a port that names an address
+/// can't be sent: says so.
+fn say_addresses(spec: &mut ContainerSpec, features: &[String]) -> Option<&'static str> {
+    if features.iter().any(|word| word == FEATURE_PORT_ADDRESSES) {
+        for port in &mut spec.ports {
+            port.host_ip.get_or_insert_default();
+        }
+    } else if spec.ports.iter().any(|port| port.host_ip.is_some()) {
+        return Some(words::FORM_PORT_ADDRESS_OLD);
+    }
+    None
+}
+
 /// `POST /admin/machines/container/new`: check, review power, then make it
 /// (or hand a `.container` file to Stacks).
 pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
@@ -349,8 +396,14 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
+    if mode != Mode::Add && !from_this_form(&answers) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            words::FORM_REOPEN,
+        );
+    }
     let form = Fields::from_answers(&answers);
-    let spec = match form.spec() {
+    let mut spec = match form.spec() {
         Ok(spec) => spec,
         Err(said) => return form_page(&loaded, mode, from.as_deref(), &form, Some(said)),
     };
@@ -375,6 +428,9 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     let power = more_power(&spec, &limits);
     if !power.is_empty() && (answer(&answers, "sure") != "yes" || !limits.powers) {
         return review(&loaded, mode, from.as_deref(), &form, &power, limits.powers);
+    }
+    if let Some(said) = say_addresses(&mut spec, &loaded.machine.features) {
+        return form_page(&loaded, mode, from.as_deref(), &form, Some(said));
     }
     let hub = machines::Hub::new(context.state.db.clone());
     let name = spec.name.clone();

@@ -81,3 +81,77 @@ fn quadlets_and_protected_get_no_edit_or_recreate() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_older_ghostship_is_refused_only_where_there_is_an_address_to_keep() {
+    use ghostship_proto::inspect::{ContainerDetails, PortLine};
+    // The form as filled from a container, then saved unchanged.
+    let saved = |ips: &[&str], podman: bool| {
+        let ports = ips.iter().map(|ip| PortLine {
+            container_port: 80,
+            protocol: "tcp".into(),
+            host_ip: (*ip).to_string(),
+            host_port: Some(8080),
+        });
+        let details = ContainerDetails {
+            name: "web".into(),
+            image: "example.invalid/web:1".into(),
+            ports: ports.collect(),
+            ..ContainerDetails::default()
+        };
+        Fields::from_details(&details, podman).spec().unwrap()
+    };
+    let older: Vec<String> = Vec::new();
+    let newer = vec![FEATURE_PORT_ADDRESSES.to_string()];
+    // One address: refused, in words that say what to do.
+    let said = say_addresses(&mut saved(&["127.0.0.1"], false), &older).unwrap();
+    assert!(
+        said.starts_with("Update Ghostship on this host first"),
+        "{said}"
+    );
+    // Every address, as Docker and as Podman list it, or no port: as before.
+    for (ips, podman) in [
+        (&["0.0.0.0", "::"][..], false),
+        (&["0.0.0.0"][..], true),
+        (&[][..], false),
+    ] {
+        let mut spec = saved(ips, podman);
+        assert_eq!(say_addresses(&mut spec, &older), None, "{ips:?}");
+        assert!(spec.ports.iter().all(|port| port.host_ip.is_none()));
+    }
+    // A newer one is told what each port is, every address included.
+    let mut spec = saved(&["127.0.0.1"], false);
+    assert_eq!(say_addresses(&mut spec, &newer), None);
+    assert_eq!(spec.ports[0].host_ip.as_deref(), Some("127.0.0.1"));
+    let mut spec = saved(&["0.0.0.0", "::"], false);
+    assert_eq!(say_addresses(&mut spec, &newer), None);
+    assert_eq!(spec.ports[0].host_ip.as_deref(), Some(""));
+}
+
+#[test]
+fn a_stopped_docker_container_waits_for_a_newer_ghostship() {
+    let older: Vec<String> = Vec::new();
+    let newer = vec![FEATURE_PORT_ADDRESSES.to_string()];
+    for state in ["exited", "created", "restarting", "dead"] {
+        assert!(ports_unread(state, false, &older), "{state}");
+        assert!(!ports_unread(state, false, &newer), "{state}");
+        // Podman lists a stopped container's ports.
+        assert!(!ports_unread(state, true, &older), "{state}");
+    }
+    assert!(!ports_unread("running", false, &older));
+    assert!(!ports_unread("paused", false, &older));
+}
+
+#[test]
+fn a_port_written_with_0_is_said_on_the_form() {
+    let form = |ports: &str| Fields {
+        ports: ports.to_string(),
+        ..Fields::default()
+    };
+    for ports in ["0:80/tcp", "8080:80\n127.0.0.1:0:80/tcp", "[::1]:0:80/udp"] {
+        assert!(unnumbered(&form(ports)), "{ports}");
+    }
+    for ports in ["", "8080:80/tcp", "127.0.0.1:8080:80"] {
+        assert!(!unnumbered(&form(ports)), "{ports}");
+    }
+}

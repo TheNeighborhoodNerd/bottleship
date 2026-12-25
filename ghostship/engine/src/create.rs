@@ -15,6 +15,7 @@ use bollard::models::{
 };
 use bollard::query_parameters::{CreateContainerOptionsBuilder, CreateImageOptionsBuilder};
 use ghostship_proto::create::{Bind, ContainerSpec, CreateRequest, refusal};
+use ghostship_proto::podman::PodPort;
 
 use crate::containers::{Target, is_protected, is_quadlet};
 use crate::update::Outcome;
@@ -30,6 +31,64 @@ fn policy(name: &str) -> Option<RestartPolicy> {
         name: Some(name),
         maximum_retry_count: None,
     })
+}
+
+/// An older Bottleship names no addresses: an Edit or a Duplicate from it
+/// takes them from the container it started from. A port keeps them where
+/// its container port, protocol and host port are all as before. Any other
+/// port can't be placed where that container has a port on one address:
+/// nothing is made then. `podman`: it gives 0.0.0.0 for every address.
+fn keep_addresses(host: &mut HostConfig, old: &HostConfig, podman: bool) -> Result<(), String> {
+    let Some(old) = &old.port_bindings else {
+        return Ok(());
+    };
+    let open = |binding: &PortBinding| {
+        let ip = binding.host_ip.as_deref().unwrap_or_default();
+        ip.is_empty() || (podman && ip == "0.0.0.0")
+    };
+    let one_address = old
+        .values()
+        .flatten()
+        .flatten()
+        .any(|binding| !open(binding));
+    for (key, wanted) in host.port_bindings.iter_mut().flatten() {
+        let before = old.get(key).and_then(Option::as_deref).unwrap_or_default();
+        let mut kept: Vec<PortBinding> = Vec::new();
+        for asked in wanted.iter().flatten() {
+            let mut addresses: Vec<Option<String>> = before
+                .iter()
+                .filter(|binding| binding.host_port == asked.host_port)
+                .map(|binding| binding.host_ip.clone())
+                .collect();
+            if addresses.is_empty() {
+                if one_address {
+                    return Err("update Bottleship first: this container has a port on one address, and this Bottleship can't say which address a changed or new port is for".to_string());
+                }
+                addresses.push(None);
+            }
+            for host_ip in addresses {
+                let one = PortBinding {
+                    host_ip,
+                    host_port: asked.host_port.clone(),
+                };
+                if !kept.contains(&one) {
+                    kept.push(one);
+                }
+            }
+        }
+        *wanted = Some(kept);
+    }
+    Ok(())
+}
+
+/// Whether a request leaves every port's address unsaid (an older
+/// Bottleship) rather than saying each. A mix of the two is refused.
+fn addresses_unsaid(ports: &[PodPort]) -> Result<bool, String> {
+    let unsaid = ports.iter().filter(|port| port.host_ip.is_none()).count();
+    if unsaid != 0 && unsaid != ports.len() {
+        return Err("some ports name an address and some don't: nothing is made".to_string());
+    }
+    Ok(unsaid == ports.len())
 }
 
 /// The engine's body for `spec`, with kept environment values from `kept`
@@ -62,7 +121,7 @@ pub fn body_for(
             .or_insert_with(|| Some(Vec::new()))
             .get_or_insert_with(Vec::new)
             .push(PortBinding {
-                host_ip: None,
+                host_ip: port.host_ip.clone().filter(|ip| !ip.is_empty()),
                 host_port: Some(port.host_port.to_string()),
             });
     }
@@ -732,6 +791,7 @@ pub async fn create(
         None => None,
     };
     let has = |word: &str| allowed.iter().any(|allowed| allowed == word);
+    let unsaid = addresses_unsaid(&spec.ports)?;
     let old = from.as_ref().filter(|_| asked.replace);
     if let Some(why) = volume_refusal(docker, data, spec, old, own_id, has("stack_powers")).await? {
         return Err(why);
@@ -742,10 +802,19 @@ pub async fn create(
         (None, true) => return Err("a value to keep needs the container it came from".to_string()),
         (_, false) => HashMap::new(),
     };
+    let (mut body, later) = body_for(spec, &kept);
+    if unsaid && let (Some(from), Some(host)) = (&from, body.host_config.as_mut()) {
+        let found = docker
+            .inspect_container(&from.id, None)
+            .await
+            .map_err(|error| format!("can't read {} ({error})", from.name))?;
+        let podman = crate::update::is_podman(docker).await;
+        keep_addresses(host, &found.host_config.unwrap_or_default(), podman)?;
+    }
+    // Only now: a request refused above has downloaded nothing.
     if spec.pull {
         pull(docker, &spec.image, login).await?;
     }
-    let (body, later) = body_for(spec, &kept);
     if asked.replace {
         let Some(target) = from else {
             return Err("Edit needs the container it changes".to_string());

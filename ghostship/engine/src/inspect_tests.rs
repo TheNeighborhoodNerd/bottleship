@@ -178,3 +178,65 @@ fn details_carry_ports_mounts_and_restart_policy() {
         "a locally built image has no repo digest"
     );
 }
+
+#[test]
+fn a_stopped_container_lists_what_it_is_set_to_publish() {
+    let listed = |live: serde_json::Value| {
+        let found: ContainerInspectResponse = serde_json::from_value(serde_json::json!({
+            "HostConfig": {"PortBindings": {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8081"}]}},
+            "NetworkSettings": {"Ports": live},
+        }))
+        .unwrap();
+        ports(&found)
+            .into_iter()
+            .map(|line| format!("{}|{:?}", line.host_ip, line.host_port))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(serde_json::json!({})), ["127.0.0.1|Some(8081)"]);
+    // A running one: what it really publishes.
+    let live = serde_json::json!({"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": "32768"}]});
+    assert_eq!(listed(live), ["127.0.0.1|Some(32768)"]);
+}
+
+#[test]
+fn a_port_without_a_fixed_number_is_listed_with_0() {
+    let listed = |found: serde_json::Value| {
+        let found: ContainerInspectResponse = serde_json::from_value(found).unwrap();
+        ports(&found)
+            .into_iter()
+            .map(|line| {
+                format!(
+                    "{} {}|{:?}",
+                    line.container_port, line.host_ip, line.host_port
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Stopped: a random number and a range are both 0.
+    let set = serde_json::json!({
+        "HostConfig": {"PortBindings": {
+            "80/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}],
+            "81/tcp": [{"HostIp": "", "HostPort": "8000-8010"}],
+            "82/tcp": [],
+        }},
+        "NetworkSettings": {"Ports": {}},
+    });
+    assert_eq!(
+        listed(set),
+        ["80 127.0.0.1|Some(0)", "81 |Some(0)", "82 |Some(0)"]
+    );
+    // Set to publish everything exposed.
+    let every = serde_json::json!({
+        "Config": {"ExposedPorts": {"80/tcp": {}}},
+        "HostConfig": {"PortBindings": {}, "PublishAllPorts": true},
+        "NetworkSettings": {"Ports": {}},
+    });
+    assert_eq!(listed(every), ["80 |Some(0)"]);
+    // Exposed and not published stays that way.
+    let exposed = serde_json::json!({
+        "Config": {"ExposedPorts": {"80/tcp": {}}},
+        "HostConfig": {"PortBindings": {}},
+        "NetworkSettings": {"Ports": {}},
+    });
+    assert_eq!(listed(exposed), Vec::<String>::new());
+}

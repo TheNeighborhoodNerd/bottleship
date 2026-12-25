@@ -19,6 +19,8 @@ pub use parse::{
 pub const FEATURE_CREATE: &str = "container_create";
 /// The allow word; more power also needs the machine-only `stack_powers`.
 pub const WORD: &str = "create";
+/// Ghostship publishes each port on the address the request names.
+pub const FEATURE_PORT_ADDRESSES: &str = "port_addresses";
 pub const MAX_ITEMS: usize = 64;
 pub const MAX_TEXT: usize = 4096;
 
@@ -134,6 +136,15 @@ pub fn spec_problem(spec: &ContainerSpec) -> Option<String> {
     if texts.any(|text| text.len() > MAX_TEXT || text.contains('\0')) {
         return Some("a value is too long".to_string());
     }
+    // It goes into the engine's request and into a line of a .container file.
+    if spec
+        .ports
+        .iter()
+        .filter_map(|port| port.host_ip.as_deref())
+        .any(|ip| !ip.is_empty() && ip.parse::<std::net::IpAddr>().is_err())
+    {
+        return Some("that isn't an address".to_string());
+    }
     None
 }
 
@@ -226,10 +237,15 @@ pub fn quadlet_text(spec: &ContainerSpec) -> String {
         line("Exec", &words.join(" "));
     }
     for port in &spec.ports {
+        let address = match port.host_ip.as_deref() {
+            None | Some("") => String::new(),
+            Some(ip) if ip.contains(':') => format!("[{ip}]:"),
+            Some(ip) => format!("{ip}:"),
+        };
         line(
             "PublishPort",
             &format!(
-                "{}:{}/{}",
+                "{address}{}:{}/{}",
                 port.host_port, port.container_port, port.protocol
             ),
         );
