@@ -984,6 +984,24 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
             {
                 return Err(Refused("a graph's place".into()));
             }
+            if line.graph.is_none() && (line.graph_name.is_some() || line.graph_least_top.is_some())
+            {
+                return refuse("a graph's name or scale on a line with no graph");
+            }
+            if line.graph_name.as_ref().is_some_and(|key| {
+                !found
+                    .words
+                    .get(key)
+                    .is_some_and(|words| crate::widgets::graph_name_ok(words))
+            }) {
+                return refuse("a graph's name (a word of 1 to 60 plain letters, no {…})");
+            }
+            if line
+                .graph_least_top
+                .is_some_and(|top| !(1..=crate::widgets::MAX_GRAPH_TOP).contains(&top))
+            {
+                return refuse("a graph's least top (1 to 1000000000000)");
+            }
             if let Some(code) = &line.code {
                 template::check(code).map_err(|bad| Refused(bad.0))?;
             }

@@ -421,6 +421,21 @@ A line may have `"graph"`: the place of a list of numbers in the answer, such as
 newest 48 are drawn as a small line under it (Air quality uses it for the last 24 hours). What isn't
 a number is left out.
 
+Two settings change how that graph is shown, for numbers that aren't the last day's or stay small.
+Both need `graph`, and without them it is drawn as above.
+
+- `"graph_name"`: a key from `words` naming the graph (its tooltip and screen-reader text), in
+  place of "The last 24 hours". The word is fixed text of 1 to 60 characters, with no `{…}`.
+- `"graph_least_top"`: the lowest the top of the scale may be, a whole number from 1 to
+  1000000000000 (50 without it). With 1, the graph always reaches its own highest number.
+
+```json
+{"main": ["bird"], "graph": "hourly_counts", "graph_name": "by_hour", "graph_least_top": 1}
+```
+
+with `"by_hour": "Today, by hour"` in `words`. Bottleship older than 0.0.7 refuses a file that uses
+either.
+
 A line may have `"from"`: a template for where it is from in the answer's own words, such as a news
 feed's title. The News item shows it when the connection is only named after its address; a name
 you gave the connection stays.

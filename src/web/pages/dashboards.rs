@@ -2491,9 +2491,9 @@ fn widget_view(ui: &Ui, tile: &Tile) -> WidgetView {
     shown_lines(ui, showing)
 }
 
-/// A line's own numbers as a graph, from nothing to at least fifty, so a low
-/// quiet line stays low.
-fn day_graph(numbers: &[i64], title: &str) -> Option<(String, String)> {
+/// A line's own numbers as a graph, from nothing to at least `least_top`
+/// (fifty, unless its file says otherwise), so a low quiet line stays low.
+fn day_graph(numbers: &[i64], title: &str, least_top: Option<u64>) -> Option<(String, String)> {
     if numbers.len() < 2 {
         return None;
     }
@@ -2505,7 +2505,9 @@ fn day_graph(numbers: &[i64], title: &str) -> Option<(String, String)> {
             (at, number)
         })
         .collect();
-    crate::machines::words::number_graph(title, &points, 50.0, "")
+    #[allow(clippy::cast_precision_loss)]
+    let least_top = least_top.map_or(50.0, |top| top as f64);
+    crate::machines::words::number_graph(title, &points, least_top, "")
 }
 
 /// One reading of every host over the last day, on one chart.
@@ -2608,6 +2610,7 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
                     &line
                         .graph_label
                         .unwrap_or_else(|| ui.t(Text::WidgetLastDay).into_owned()),
+                    line.graph_top,
                 )),
             })
             .collect(),
@@ -3251,3 +3254,19 @@ pub async fn tile_icon(context: Context) -> Response {
 #[cfg(test)]
 #[path = "../local_item_tests.rs"]
 mod local_item_tests;
+
+#[cfg(test)]
+mod graph_scale_tests {
+    use super::day_graph;
+
+    #[test]
+    fn a_graph_scales_to_fifty_unless_told_otherwise() {
+        let few = [0, 2, 5];
+        let usual = day_graph(&few, "t", None);
+        assert_eq!(usual, day_graph(&few, "t", Some(50)));
+        // With a least top of one, the highest number sets the scale.
+        let own = day_graph(&few, "t", Some(1));
+        assert_eq!(own, day_graph(&few, "t", Some(5)));
+        assert_ne!(own, usual);
+    }
+}
