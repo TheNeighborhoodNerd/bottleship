@@ -1508,6 +1508,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 ToGhostship::ContainerCreate(made) => {
                                     let login = crate::registries::docker_login_for(&current_settings, &made.spec.image);
                                     let before = running_image(&docker, &made.spec.name).await;
+                                    let held = held(&docker, made.spec.pull.then_some(&made.spec.image)).await;
                                     match ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref()).await {
                                         Ok(said) => {
                                             // An Edit makes the container again, so what was said of a newer image goes as for "Recreate".
@@ -1517,10 +1518,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             (ghostship_proto::UpdateOutcome::Updated, said)
                                         }
                                         Err(why) => {
-                                            // It may have been downloaded before it failed to start.
-                                            if made.spec.pull {
-                                                forget_pulled(&docker, &made.spec.image).await;
-                                            }
+                                            after_failed(&docker, Some(&made.spec.image), held).await;
                                             (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}"))
                                         }
                                     }
@@ -1545,13 +1543,18 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         None => {
                                             let login = crate::registries::docker_login(&current_settings, &target);
                                             let before = running_image(&docker, &target.name).await;
+                                            let image = target.images.first();
+                                            let held = held(&docker, image.filter(|_| again.pull)).await;
                                             let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref()).await;
                                             match done {
                                                 crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
                                                     keeps_mark = after_made(&docker, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
                                                     (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again"))
                                                 }
-                                                other => other.report(&name),
+                                                other => {
+                                                    after_failed(&docker, image, held).await;
+                                                    other.report(&name)
+                                                }
                                             }
                                         }
                                     }
@@ -1731,11 +1734,15 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 // Not bounded as a whole: once the old container is touched,
                                 // every step runs to its end (each has its own limit).
                                 let login = crate::registries::docker_login(&login_settings, &target);
+                                let image = target.images.first();
+                                let held = held(&docker, image).await;
                                 let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref()).await;
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
                                 if matches!(outcome, ghostship_proto::UpdateOutcome::Updated | ghostship_proto::UpdateOutcome::UpToDate) {
-                                    crate::update_check::updated(&target.name, target.images.first().map(String::as_str), now());
+                                    crate::update_check::updated(&target.name, image.map(String::as_str), now());
+                                } else {
+                                    after_failed(&docker, image, held).await;
                                 }
                                 // Through whichever session is open now; with none, kept
                                 // for when Bottleship is back.
@@ -1998,6 +2005,48 @@ async fn forget_pulled(docker: &bollard::Docker, image: &str) {
     }
 }
 
+/// What an image's name holds here: the image's id and its digests. `Ok`
+/// with nothing: no such image.
+type Held = Result<Option<(String, Vec<String>)>, ()>;
+
+/// How long the engine gets to say what a name holds.
+const HELD_SECONDS: u64 = 10;
+
+/// Asked before a download, to tell afterwards whether there was one.
+async fn held(docker: &bollard::Docker, image: Option<&String>) -> Held {
+    let image = image.ok_or(())?;
+    let asked = docker.inspect_image(image);
+    match tokio::time::timeout(Duration::from_secs(HELD_SECONDS), asked).await {
+        Ok(Ok(found)) => {
+            let mut digests = found.repo_digests.unwrap_or_default();
+            digests.sort_unstable();
+            Ok(Some((found.id.unwrap_or_default(), digests)))
+        }
+        Ok(Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        })) => Ok(None),
+        _ => Err(()),
+    }
+}
+
+/// Whether something was downloaded between the two. Not when the engine
+/// didn't say: an answer that may still be right is kept.
+fn downloaded(before: &Held, after: &Held) -> bool {
+    matches!((before, after), (Ok(before), Ok(Some(after))) if before.as_ref() != Some(after))
+}
+
+/// A container wasn't made, made again or updated. Its image may have been
+/// downloaded all the same, and only then is the registry's answer old:
+/// after a refusal or a failed download it still stands.
+async fn after_failed(docker: &bollard::Docker, image: Option<&String>, before: Held) {
+    let Some(image) = image.filter(|_| before.is_ok()) else {
+        return;
+    };
+    if downloaded(&before, &held(docker, Some(image)).await) {
+        forget_pulled(docker, image).await;
+    }
+}
+
 /// The id of the image a container runs, and the name it was made from.
 type Runs = (Option<String>, Option<String>);
 
@@ -2013,6 +2062,22 @@ async fn running_image(docker: &bollard::Docker, name: &str) -> Option<Runs> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_download_makes_the_registrys_answer_old() {
+        let held = |id: &str, digest: &str| Ok(Some((id.to_string(), vec![digest.to_string()])));
+        let old = held("a", "web@sha256:1");
+        // Another image, or the same one under a new digest.
+        assert!(downloaded(&old, &held("b", "web@sha256:2")));
+        assert!(downloaded(&old, &held("a", "web@sha256:2")));
+        assert!(downloaded(&Ok(None), &old));
+        // Refused, or the download failed.
+        assert!(!downloaded(&old, &old));
+        assert!(!downloaded(&Ok(None), &Ok(None)));
+        // The engine didn't say, before or after.
+        assert!(!downloaded(&Err(()), &old));
+        assert!(!downloaded(&old, &Err(())));
+    }
 
     #[test]
     fn the_hosts_own_name_comes_before_the_containers() {
