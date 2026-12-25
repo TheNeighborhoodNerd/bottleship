@@ -19,10 +19,10 @@ be easy to start with, and to keep up as your servers grow. It runs as one conta
 [Documentation](#documentation) · [Changes](CHANGELOG.md)
 
 <p align="center">
-  <img src="docs/images/dashboard.webp" alt="A Bottleship dashboard: eight apps, each marked Up, beside a clock and a card of house notes" width="800">
+  <img src="docs/images/dashboard.webp" alt="A Bottleship dashboard: ten apps, each marked Up, above a card of three hosts and a card of the containers on them" width="800">
 </p>
 
-<p align="center"><em>Screenshots use a demo install with made-up people, apps and addresses.</em></p>
+<p align="center"><em>Screenshots show the look of 0.0.6, which is out soon. They use a demo install with made-up people, apps and addresses.</em></p>
 
 ## Why Bottleship
 
@@ -92,7 +92,7 @@ Bottleship's screens and guides use three names (2026-12-03):
   proxy asks Bottleship who may open each app.
 
 <p align="center">
-  <img src="docs/images/people.webp" alt="The Users table, with a rank, groups and two-factor state for each of four accounts" width="700">
+  <img src="docs/images/people.webp" alt="The Users page: a table with a rank, groups, two-factor state and time limit for each account" width="700">
 </p>
 
 ### Pages and subdomains
@@ -114,11 +114,11 @@ Bottleship's screens and guides use three names (2026-12-03):
   nearly anything on that machine.
 
 <p align="center">
-  <img src="docs/images/status.webp" alt="The Status page, showing each app as Up with its response time and recent history" width="700">
+  <img src="docs/images/status.webp" alt="The Status page: ten apps, each marked Up with its uptime and a green heartbeat line" width="700">
 </p>
 
 <p align="center">
-  <img src="docs/images/machines.webp" alt="The Machines page: two connected machines with their processor, memory, disk, temperature and load" width="800">
+  <img src="docs/images/machines.webp" alt="The Hosts page: three connected hosts with their processor, memory, disk, temperature, load and network use" width="800">
 </p>
 
 ### Looking after it
