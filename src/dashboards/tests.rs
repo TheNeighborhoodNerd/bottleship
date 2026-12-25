@@ -196,6 +196,7 @@ fn the_tile_form_takes_a_place_as_maps_copy_it() {
         service: weather,
         fetch_from: "https://api.open-meteo.com".into(),
         secret: SecretChange::Set("52.52003, 13.40495".into()),
+        connection: None,
     };
     check_widget(Some(&form), &mut refused);
     assert!(refused.is_empty(), "{refused:?}");
@@ -295,6 +296,7 @@ async fn vetted_refuses_a_forbidden_address_and_lets_a_not_in_time_one_through()
         service: Service::from_key("jellyfin"),
         fetch_from: "http://169.254.169.254".to_string(),
         secret: SecretChange::Keep,
+        connection: None,
     });
     let looked = check::look_up_all(places_to_look_up(&widget)).await;
     assert_eq!(
@@ -625,6 +627,7 @@ async fn import_tiles_takes_only_apps_and_notes() {
         service: Service::from_key("jellyfin"),
         fetch_from: "http://192.168.1.5:8096".to_string(),
         secret: SecretChange::Set("abc123".to_string()),
+        connection: None,
     });
     let mut machine = form(TileKind::Machine, "Server", "");
     machine.machine = Some("m1".to_string());
@@ -755,4 +758,307 @@ fn a_lines_link_is_for_admins_only() {
         admin.reads[0].lines.as_ref().unwrap()[0].link.as_deref(),
         Some("http://192.168.1.30:7878/movie/alien-1979")
     );
+}
+
+const SONARR_AT: &str = "http://192.168.1.5:8989";
+
+/// A Sonarr widget at one address, with a typed key or none, and maybe a
+/// picked connection.
+fn sonarr(title: &str, key: Option<&str>, connection: Option<i64>) -> TileForm {
+    let mut widget = form(TileKind::Widget, title, "");
+    widget.widget = Some(WidgetForm {
+        service: Service::from_key("sonarr"),
+        fetch_from: SONARR_AT.to_string(),
+        secret: key.map_or(SecretChange::Keep, |key| SecretChange::Set(key.to_string())),
+        connection,
+    });
+    widget
+}
+
+/// The connection a tile reads through.
+async fn link_of(store: &Dashboards, tile: TileId) -> Option<i64> {
+    store
+        .read(move |db| {
+            db.query_row(
+                "SELECT connection_id FROM widgets WHERE tile_id = ?1",
+                [tile.get()],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// A connection's sealed key, as stored.
+async fn sealed_key(store: &Dashboards, connection: i64) -> Option<Vec<u8>> {
+    store
+        .read(move |db| {
+            db.query_row(
+                "SELECT secret FROM app_connections WHERE id = ?1",
+                [connection],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// One more connection: this app at this address, with no key.
+async fn another_connection(store: &Dashboards, kind: &'static str, address: &'static str) -> i64 {
+    store
+        .run(move |db| {
+            db.execute(
+                "INSERT INTO app_connections (name, kind, address, created_at)
+                 VALUES (?1 || ' ' || ?2 || ' ' || (SELECT COUNT(*) FROM app_connections), ?1, ?2, 0)",
+                (kind, address),
+            )?;
+            Ok(db.last_insert_rowid())
+        })
+        .await
+        .unwrap()
+}
+
+/// A board with one Sonarr tile that made the first connection, and a
+/// second connection for the same app at the same address.
+async fn two_connections_at_one_address() -> (
+    Dashboards,
+    AdminSession,
+    tempfile::TempDir,
+    DashboardId,
+    (i64, i64),
+) {
+    let (store, admin, folder) = store().await;
+    let board = store
+        .add(&admin, "Home", here(), AT)
+        .await
+        .unwrap()
+        .unwrap();
+    let one = store
+        .add_tile(
+            &admin,
+            board,
+            sonarr("One", Some(KEY_ONE), None),
+            true,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let first = link_of(&store, one).await.unwrap();
+    let second = another_connection(&store, "sonarr", SONARR_AT).await;
+    assert_ne!(first, second);
+    (store, admin, folder, board, (first, second))
+}
+
+const KEY_ONE: &str = "d722ed44963a4b48acae7034e5e1beff";
+const KEY_TWO: &str = "0123456789abcdef0123456789abcdef";
+
+/// #651: with two connections for one app at one address, a tile reads
+/// through the one that was picked, and only that one's key counts.
+#[tokio::test]
+async fn a_tile_reads_through_the_connection_that_was_picked() {
+    let (store, admin, _folder, board, (first, second)) = two_connections_at_one_address().await;
+    let first_key = sealed_key(&store, first).await;
+    assert!(first_key.is_some());
+    let add = |form: TileForm| store.add_tile(&admin, board, form, true, here(), AT);
+    // The second has no key, and the first one's doesn't stand in for it.
+    let refused = add(sonarr("Two", None, Some(second))).await.unwrap();
+    assert_eq!(refused.unwrap_err(), vec![TileRefused::SecretMissing]);
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM widgets").await, 1);
+    // A typed key with the second picked goes on the second, and the
+    // first keeps its own.
+    let three = add(sonarr("Three", Some(KEY_TWO), Some(second)))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(link_of(&store, three).await, Some(second));
+    assert!(sealed_key(&store, second).await.is_some());
+    assert_eq!(sealed_key(&store, first).await, first_key);
+    // No key typed: the second one's saved key is used.
+    let four = add(sonarr("Four", None, Some(second)))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(link_of(&store, four).await, Some(second));
+    // The second is shared now: a typed key is refused for it, as it is
+    // for the first, and neither key changes.
+    let second_key = sealed_key(&store, second).await;
+    let refused = add(sonarr("Five", Some(KEY_ONE), Some(second)))
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err(), vec![TileRefused::SharedConnectionKey]);
+    assert_eq!(sealed_key(&store, second).await, second_key);
+    // Nothing picked: as before, the first for that app and address.
+    let six = add(sonarr("Six", None, None))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(link_of(&store, six).await, Some(first));
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM app_connections").await,
+        2
+    );
+}
+
+/// #651: a picked connection that is gone, or is another app or another
+/// address, is refused; it is never swapped for one that fits, and no new
+/// connection is made.
+#[tokio::test]
+async fn a_picked_connection_that_does_not_fit_is_refused() {
+    let (store, admin, _folder, board, _) = two_connections_at_one_address().await;
+    let other_app = another_connection(&store, "radarr", SONARR_AT).await;
+    let elsewhere = another_connection(&store, "sonarr", "http://192.168.1.6:8989").await;
+    for picked in [9999, other_app, elsewhere] {
+        for key in [None, Some(KEY_TWO)] {
+            let refused = store
+                .add_tile(
+                    &admin,
+                    board,
+                    sonarr("Two", key, Some(picked)),
+                    true,
+                    here(),
+                    AT,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                refused.unwrap_err(),
+                vec![TileRefused::ConnectionOtherApp],
+                "{picked}"
+            );
+        }
+    }
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM widgets").await, 1);
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM app_connections").await,
+        4
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM app_connections WHERE secret IS NOT NULL"
+        )
+        .await,
+        1
+    );
+}
+
+/// #651: an edit that picks nothing leaves the tile on its connection;
+/// picking another one is a move, and needs two-factor like any other.
+#[tokio::test]
+async fn an_edit_moves_a_tile_only_when_another_connection_is_picked() {
+    let (store, admin, _folder, board, (first, second)) = two_connections_at_one_address().await;
+    let tile = store
+        .add_tile(
+            &admin,
+            board,
+            sonarr("Two", Some(KEY_TWO), Some(second)),
+            true,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    store
+        .run(move |db| {
+            db.execute(
+                "UPDATE widgets SET result = '{}', fetched_at = 1 WHERE tile_id = ?1",
+                [tile.get()],
+            )
+        })
+        .await
+        .unwrap();
+    let news = move |store: &Dashboards| {
+        let store = store.clone();
+        async move {
+            store
+                .read(move |db| {
+                    db.query_row(
+                        "SELECT result FROM widgets WHERE tile_id = ?1",
+                        [tile.get()],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                })
+                .await
+                .unwrap()
+        }
+    };
+    // Renamed, nothing picked, password alone: stays where it is.
+    let saved = store
+        .save_tile(
+            &admin,
+            tile,
+            sonarr("Renamed", None, None),
+            false,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(link_of(&store, tile).await, Some(second));
+    // Its own connection picked again changes nothing either.
+    let saved = store
+        .save_tile(
+            &admin,
+            tile,
+            sonarr("Renamed", None, Some(second)),
+            false,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(link_of(&store, tile).await, Some(second));
+    assert!(news(&store).await.is_some());
+    // Another one picked: not with a password alone, and not one that
+    // doesn't fit.
+    let refused = store
+        .save_tile(
+            &admin,
+            tile,
+            sonarr("Renamed", None, Some(first)),
+            false,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err(), vec![TileRefused::WidgetNeedsTwoStep]);
+    let refused = store
+        .save_tile(
+            &admin,
+            tile,
+            sonarr("Renamed", None, Some(9999)),
+            true,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err(), vec![TileRefused::ConnectionOtherApp]);
+    assert_eq!(link_of(&store, tile).await, Some(second));
+    // With two-factor it moves, and the old news goes.
+    let saved = store
+        .save_tile(
+            &admin,
+            tile,
+            sonarr("Renamed", None, Some(first)),
+            true,
+            here(),
+            AT,
+        )
+        .await
+        .unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(link_of(&store, tile).await, Some(first));
+    assert_eq!(news(&store).await, None);
 }

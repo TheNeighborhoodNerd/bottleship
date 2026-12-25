@@ -1,13 +1,17 @@
 //! What the Import page reads besides apps and status checks (2026-12-14):
-//! the alerts of Dozzle, the device names of Scanopy and the stacks of
-//! Portainer. Only read here, in memory; the pages show what was found, and
+//! the setup of Beszel, the alerts of Dozzle, the device names of Scanopy, the map of Homelable,
+//! the stacks of Portainer and the addresses of Traefik. Only read here, in memory; the pages show what was found, and
 //! nothing is saved until the admin says so.
 
+pub mod beszel;
+pub mod beszel_save;
 pub mod dozzle;
 pub mod from_host;
+pub mod homelable;
 pub mod portainer;
 pub mod scanopy;
 mod tar;
+pub mod traefik;
 pub mod words;
 
 /// The first document of an uploaded YAML file, after the same checks as

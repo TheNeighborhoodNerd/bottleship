@@ -15,6 +15,11 @@ pub const SPRITE_PATH: &str = "/static/icons/ui.svg";
 pub const SHELL_SCRIPT_PATH: &str = "/static/shell.js";
 /// The pixel motions (#547); does nothing unless the motion's sheet names it.
 pub const MOTION_SCRIPT_PATH: &str = "/static/motion.js";
+/// Futurism's line work (`static/futurism.js`) and the shapes it draws
+/// (`static/futurism-lib.js`), loaded on Futurism's pages only: a downloaded
+/// theme holds no programs, so they stay in Bottleship.
+pub const FUTURISM_SCRIPT_PATH: &str = "/static/futurism.js";
+pub const FUTURISM_LIB_SCRIPT_PATH: &str = "/static/futurism-lib.js";
 /// The Look page's live accent check (step 24, `static/look.js`).
 pub const LOOK_SCRIPT_PATH: &str = "/static/look.js";
 /// The theme template's live sample (0.0.5).
@@ -38,6 +43,8 @@ pub const MACHINE_USAGE_SCRIPT_PATH: &str = "/static/machine-usage.js";
 /// The shared chart piece's hover and shared marker (src/web/pieces/chart.rs).
 pub const CHART_SCRIPT_PATH: &str = crate::web::pieces::chart::SCRIPT_PATH;
 pub const MACHINES_LIVE_SCRIPT_PATH: &str = "/static/machines.js";
+/// "What is changing": the Update button counts the ticked boxes.
+pub const CHANGES_SCRIPT_PATH: &str = "/static/changes.js";
 /// Status: live heartbeats, a monitor opening in place, changes said (UI overhaul S2-S6).
 pub const MONITOR_SCRIPT_PATH: &str = "/static/monitor.js";
 /// The Network page's side panel (Network plan, part 4).
@@ -48,12 +55,22 @@ pub const NETWORK_DIAGRAM_SCRIPT_PATH: &str = "/static/network-diagram.js";
 pub const ROW_ORDER_SCRIPT_PATH: &str = "/static/row-order.js";
 /// The Subdomains list: tick all shown, and the number ticked.
 pub const SUBDOMAIN_TICKS_SCRIPT_PATH: &str = "/static/subdomain-ticks.js";
+/// The sign-in card on a Matrix or Mastodon app (#525, #526).
+pub const CHAT_SIGNIN_SCRIPT_PATH: &str = "/static/chat-signin.js";
+/// The Add a tile form (#644): a connected app picks its own app kind.
+pub const TILE_FORM_SCRIPT_PATH: &str = "/static/tile-form.js";
 /// A check's badge form: the picture follows the choices.
 pub const BADGE_FORM_SCRIPT_PATH: &str = "/static/badge-form.js";
+/// Quiet hours' line of the night (2026-12-23).
+pub const QUIET_HOURS_SCRIPT_PATH: &str = "/static/quiet-hours.js";
 /// The settings pages' save bar (#524).
 pub const SETTINGS_BAR_SCRIPT_PATH: &str = "/static/settings-bar.js";
 /// The Network page's drawn map: layout, zoom, fold, traffic (2026-12-12).
 pub const NETWORK_GRAPH_SCRIPT_PATH: &str = "/static/network-graph.js";
+/// The drawn map's traffic, painted on canvases; runs after the map's script.
+pub const NETWORK_FLOW_SCRIPT_PATH: &str = "/static/network-flow.js";
+/// Find on the drawn map (#594); runs after the map's script.
+pub const NETWORK_FIND_SCRIPT_PATH: &str = "/static/network-find.js";
 /// The Map page: closer, further away and dragging (#517).
 pub const MAP_SCRIPT_PATH: &str = "/static/map.js";
 /// Default's globe behind the top of a dashboard (2026-12-19): d3-array,
@@ -84,6 +101,7 @@ pub const COBE_LAND_PATH: &str = "/static/vendor/cobe/land.png";
 /// its fit add-on 0.10.0 (MIT, npm `@xterm/xterm`, `@xterm/addon-fit`).
 pub const CONSOLE_SCRIPT_PATH: &str = "/static/console.js";
 /// A machine's engine events following themselves (C5 Task 11).
+pub const HOST_SYSTEM_SCRIPT_PATH: &str = "/static/host-system.js";
 pub const MACHINE_EVENTS_SCRIPT_PATH: &str = "/static/machine-events.js";
 pub const XTERM_SCRIPT_PATH: &str = "/static/vendor/xterm/xterm-5.5.0.js";
 pub const XTERM_FIT_SCRIPT_PATH: &str = "/static/vendor/xterm/addon-fit-0.10.0.js";
@@ -114,6 +132,16 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../static/shell.js"),
     },
     Asset {
+        path: FUTURISM_LIB_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/futurism-lib.js"),
+    },
+    Asset {
+        path: FUTURISM_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/futurism.js"),
+    },
+    Asset {
         path: MOTION_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/motion.js"),
@@ -132,6 +160,11 @@ const ASSETS: &[Asset] = &[
         path: MACHINES_LIVE_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/machines.js"),
+    },
+    Asset {
+        path: CHANGES_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/changes.js"),
     },
     Asset {
         path: MONITOR_SCRIPT_PATH,
@@ -189,6 +222,21 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../static/subdomain-ticks.js"),
     },
     Asset {
+        path: CHAT_SIGNIN_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/chat-signin.js"),
+    },
+    Asset {
+        path: QUIET_HOURS_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/quiet-hours.js"),
+    },
+    Asset {
+        path: TILE_FORM_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/tile-form.js"),
+    },
+    Asset {
         path: BADGE_FORM_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/badge-form.js"),
@@ -204,9 +252,24 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../static/network-graph.js"),
     },
     Asset {
+        path: NETWORK_FLOW_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/network-flow.js"),
+    },
+    Asset {
+        path: NETWORK_FIND_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/network-find.js"),
+    },
+    Asset {
         path: MAP_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/map.js"),
+    },
+    Asset {
+        path: HOST_SYSTEM_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/host-system.js"),
     },
     Asset {
         path: MACHINE_EVENTS_SCRIPT_PATH,

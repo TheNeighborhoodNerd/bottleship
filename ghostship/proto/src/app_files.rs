@@ -1,5 +1,5 @@
 //! Copying one known file out of a known app's container, so Bottleship can
-//! import it (2026-12-17).
+//! import it (2026-12-17: the file is on the server, not on the laptop).
 //! Needs [`WORD`], which only the host's own `GHOSTSHIP_ALLOW` can give:
 //! such a file can hold the app's passwords.
 //!
@@ -29,16 +29,20 @@ pub enum App {
     Portainer,
     Dozzle,
     Caddy,
+    Homelable,
+    Beszel,
 }
 
 impl App {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::UptimeKuma,
         Self::Homarr,
         Self::Homepage,
         Self::Portainer,
         Self::Dozzle,
         Self::Caddy,
+        Self::Homelable,
+        Self::Beszel,
     ];
 
     pub fn word(self) -> &'static str {
@@ -49,6 +53,8 @@ impl App {
             Self::Portainer => "portainer",
             Self::Dozzle => "dozzle",
             Self::Caddy => "caddy",
+            Self::Homelable => "homelable",
+            Self::Beszel => "beszel",
         }
     }
 
@@ -65,6 +71,10 @@ impl App {
             Self::Portainer => &["portainer", "portainer-ce", "portainer-ee"],
             Self::Dozzle => &["dozzle"],
             Self::Caddy => &["caddy"],
+            // The half that keeps the data; the web page is its own image.
+            Self::Homelable => &["homelable-backend"],
+            // The hub; its agents (`beszel-agent`) keep nothing.
+            Self::Beszel => &["beszel"],
         }
     }
 
@@ -86,12 +96,18 @@ impl App {
             Self::Portainer => "/data/compose",
             Self::Dozzle => "/data/notifications.yml",
             Self::Caddy => "/etc/caddy/Caddyfile",
+            Self::Homelable => "/app/data/homelab.db",
+            // Looked up in the official image (0.21.2, 2026-12-23).
+            Self::Beszel => "/beszel_data/data.db",
         }
     }
 
     /// Its file is a SQLite database, which may have a [`Part::Log`].
     pub fn is_database(self) -> bool {
-        matches!(self, Self::UptimeKuma | Self::Homarr)
+        matches!(
+            self,
+            Self::UptimeKuma | Self::Homarr | Self::Homelable | Self::Beszel
+        )
     }
 
     /// Where `part` is, if this app has one.
@@ -193,6 +209,8 @@ mod tests {
             ("caddy", Some(App::Caddy)),
             ("ghcr.io/gethomepage/homepage:latest", Some(App::Homepage)),
             ("amir20/dozzle", Some(App::Dozzle)),
+            ("docker.io/henrygd/beszel:latest", Some(App::Beszel)),
+            ("henrygd/beszel-agent", None),
             ("vaultwarden/server", None),
             ("me/not-uptime-kuma", None),
             ("bottleship", None),

@@ -1,0 +1,345 @@
+{
+ "cameras": {
+  "driveway": {
+   "camera_fps": 5.0,
+   "process_fps": 4.5,
+   "skipped_fps": 0.6,
+   "detection_fps": 9.2,
+   "detection_enabled": true,
+   "pid": 482,
+   "capture_pid": 497,
+   "ffmpeg_pid": 515,
+   "audio_rms": 0.0,
+   "audio_dBFS": 0.0
+  },
+  "garden": {
+   "camera_fps": 0.0,
+   "process_fps": 0.0,
+   "skipped_fps": 0.0,
+   "detection_fps": 0.0,
+   "detection_enabled": true,
+   "pid": 484,
+   "capture_pid": 512,
+   "ffmpeg_pid": 692,
+   "audio_rms": 0.0,
+   "audio_dBFS": 0.0
+  }
+ },
+ "detectors": {
+  "cpu1": {
+   "inference_speed": 32.46,
+   "detection_start": 0.0,
+   "pid": 413
+  }
+ },
+ "detection_fps": 9.2,
+ "embeddings": {},
+ "cpu_usages": {
+  "frigate.full_system": {
+   "cpu": "10.2",
+   "mem": "19.2"
+  },
+  "1": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "/package/admin/s6/command/s6-svscan -d4 -- /run/service"
+  },
+  "17": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise s6-linux-init-shutdownd"
+  },
+  "18": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "/package/admin/s6-linux-init/command/s6-linux-init-shutdownd -d3 -c /run/s6/basedir -g 3000 -C -B"
+  },
+  "27": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise frigate-log"
+  },
+  "28": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise nginx-log"
+  },
+  "29": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise s6rc-oneshot-runner"
+  },
+  "30": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise go2rtc"
+  },
+  "31": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise nginx"
+  },
+  "32": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise go2rtc-healthcheck"
+  },
+  "33": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise go2rtc-log"
+  },
+  "34": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise s6rc-fdholder"
+  },
+  "35": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise certsync-log"
+  },
+  "36": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise certsync"
+  },
+  "37": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-supervise frigate"
+  },
+  "48": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "/package/admin/s6-2.13.2.0/command/s6-fdholderd -1 -n 256 -i data/rules"
+  },
+  "49": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "/package/admin/s6/command/s6-ipcserverd -1 -- /package/admin/s6/command/s6-ipcserver-access -v0 -E -l0 -i data/rules -- /package/admin/s6/command/s6-sudod -t 30000 -- /package/admin/s6-rc/command/s6-rc-oneshot-run -l ../.. --"
+  },
+  "99": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-log -b -- T 1 n0 s10000000 T /dev/shm/logs/nginx"
+  },
+  "101": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-log -b -- T 1 n0 s10000000 T /dev/shm/logs/go2rtc"
+  },
+  "103": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-log -b -- T 1 n0 s10000000 T /dev/shm/logs/frigate"
+  },
+  "105": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.0",
+   "cmdline": "s6-log -b -- T 1 n0 s10000000 T /dev/shm/logs/certsync"
+  },
+  "119": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.9",
+   "cmdline": "/usr/local/go2rtc/bin/go2rtc -config=/dev/shm/go2rtc.yaml"
+  },
+  "135": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.1",
+   "cmdline": "bash ./run.user go2rtc-healthcheck"
+  },
+  "137": {
+   "cpu": "1.5",
+   "cpu_average": "4",
+   "mem": "15.1",
+   "cmdline": "python3 -u -m frigate"
+  },
+  "144": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.8",
+   "cmdline": "nginx: master process nginx"
+  },
+  "278": {
+   "cpu": "0.1",
+   "cpu_average": "0",
+   "mem": "0.5",
+   "cmdline": "nginx: worker process"
+  },
+  "279": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.5",
+   "cmdline": "nginx: worker process"
+  },
+  "280": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.3",
+   "cmdline": "nginx: cache manager process"
+  },
+  "346": {
+   "cpu": "0.1",
+   "cpu_average": "0",
+   "mem": "9.0",
+   "cmdline": "python3 -u -m frigate"
+  },
+  "368": {
+   "cpu": "0.2",
+   "cpu_average": "0",
+   "mem": "9.5",
+   "cmdline": "frigate.recording_manager"
+  },
+  "371": {
+   "cpu": "0.1",
+   "cpu_average": "0",
+   "mem": "9.2",
+   "cmdline": "frigate.review_segment_manager"
+  },
+  "382": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.1",
+   "cmdline": "bash ./run.user certsync"
+  },
+  "413": {
+   "cpu": "43.5",
+   "cpu_average": "25",
+   "mem": "10.2",
+   "cmdline": "frigate.detector.cpu1"
+  },
+  "445": {
+   "cpu": "0.4",
+   "cpu_average": "0",
+   "mem": "9.8",
+   "cmdline": "frigate.output       "
+  },
+  "455": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "1.1",
+   "cmdline": "/usr/lib/ffmpeg/7.0/bin/ffmpeg -threads 1 -f rawvideo -pix_fmt yuv420p -video_size 1280x720 -i pipe: -threads 1 -f mpegts -s 1280x720 -codec:v mpeg1video -q 8 -bf 0 pipe:"
+  },
+  "475": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "1.0",
+   "cmdline": "/usr/lib/ffmpeg/7.0/bin/ffmpeg -threads 1 -f rawvideo -pix_fmt yuv420p -video_size 1280x720 -i pipe: -threads 1 -f mpegts -s 1280x720 -codec:v mpeg1video -q 8 -bf 0 pipe:"
+  },
+  "482": {
+   "cpu": "3.4",
+   "cpu_average": "1",
+   "mem": "11.1",
+   "cmdline": "frigate.process:driveway"
+  },
+  "484": {
+   "cpu": "0.1",
+   "cpu_average": "0",
+   "mem": "9.4",
+   "cmdline": "frigate.process:garden"
+  },
+  "485": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "1.3",
+   "cmdline": "/usr/lib/ffmpeg/7.0/bin/ffmpeg -threads 1 -f rawvideo -pix_fmt yuv420p -video_size 1280x720 -i pipe: -threads 1 -f mpegts -s 1280x720 -codec:v mpeg1video -q 8 -bf 0 pipe:"
+  },
+  "497": {
+   "cpu": "2.0",
+   "cpu_average": "1",
+   "mem": "9.8",
+   "cmdline": "frigate.capture:driveway"
+  },
+  "512": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "9.2",
+   "cmdline": "frigate.capture:garden"
+  },
+  "515": {
+   "cpu": "27.0",
+   "cpu_average": "20",
+   "mem": "2.8",
+   "cmdline": "/usr/lib/ffmpeg/7.0/bin/ffmpeg -hide_banner -loglevel warning -threads 2 -re -stream_loop -1 -fflags +genpts -i /vid/test.mp4 -r 5 -vf fps=5,scale=1280:720 -threads 2 -f rawvideo -pix_fmt yuv420p pipe:"
+  },
+  "638": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.1",
+   "cmdline": "sleep 60"
+  },
+  "672": {
+   "cpu": "0.0",
+   "cpu_average": "0",
+   "mem": "0.1",
+   "cmdline": "sleep 30s"
+  }
+ },
+ "service": {
+  "uptime": 115,
+  "version": "0.16.2-4d58206",
+  "latest_version": "0.18.4",
+  "storage": {
+   "/media/frigate/recordings": {
+    "total": 906838.4,
+    "used": 312491.3,
+    "free": 557083.5,
+    "mount_type": "overlay"
+   },
+   "/media/frigate/clips": {
+    "total": 906838.4,
+    "used": 312491.3,
+    "free": 557083.5,
+    "mount_type": "overlay"
+   },
+   "/tmp/cache": {
+    "total": 16050.0,
+    "used": 0.0,
+    "free": 16050.0,
+    "mount_type": "tmpfs"
+   },
+   "/dev/shm": {
+    "total": 128.0,
+    "used": 32.7,
+    "free": 95.3,
+    "mount_type": "tmpfs"
+   }
+  },
+  "temperatures": {},
+  "last_updated": 1798029608
+ },
+ "processes": {
+  "recording": {
+   "pid": 368
+  },
+  "review_segment": {
+   "pid": 371
+  },
+  "go2rtc": {
+   "pid": 119
+  }
+ }
+}

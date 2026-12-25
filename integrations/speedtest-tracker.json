@@ -2,7 +2,7 @@
   "format": 1,
   "key": "speedtest-tracker",
   "name": "Speedtest Tracker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "needs_key": true,
   "private": true,
   "sign_in": {
@@ -38,6 +38,100 @@
           "look": "number"
         }
       ]
+    },
+    {
+      "path": "/api/v1/stats?filter[start_at]={time:-86400}",
+      "heading": "day_head",
+      "or_say": "no_history",
+      "lines": [
+        {
+          "main": [
+            "down_avg"
+          ],
+          "detail": [
+            "down_label",
+            "down_best",
+            "down_worst"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "up_avg"
+          ],
+          "detail": [
+            "up_label",
+            "up_best",
+            "up_worst"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{data.download.avg_bits_human}"
+          ],
+          "main": [
+            "ping_avg"
+          ],
+          "detail": [
+            "ping_label",
+            "ping_best",
+            "ping_worst"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/stats?filter[start_at]={time:-604800}",
+      "heading": "week_head",
+      "or_say": "no_history",
+      "lines": [
+        {
+          "main": [
+            "down_avg"
+          ],
+          "detail": [
+            "down_label",
+            "down_best",
+            "down_worst"
+          ],
+          "look": "number"
+        },
+        {
+          "main": [
+            "up_avg"
+          ],
+          "detail": [
+            "up_label",
+            "up_best",
+            "up_worst"
+          ],
+          "look": "number"
+        },
+        {
+          "require": [
+            "{data.download.avg_bits_human}"
+          ],
+          "main": [
+            "ping_avg"
+          ],
+          "detail": [
+            "ping_label",
+            "ping_best",
+            "ping_worst"
+          ],
+          "look": "number"
+        }
+      ]
+    },
+    {
+      "path": "/api/v1/results?filter[start_at]={time:-604800}&sort=-created_at&page[size]=48",
+      "rows": "data",
+      "graph_under_first": "download_bits",
+      "heading": "graph_name",
+      "or_say": "no_history",
+      "graph_unit": 1000000
     }
   ],
   "words": {
@@ -47,7 +141,21 @@
     "ping": "ping {data.ping|round} ms",
     "up": "{data.upload_bits_human}",
     "up_older": "{data.upload_bits_humanized}",
-    "up_label": "Upload"
+    "up_label": "Upload",
+    "day_head": "Last 24 hours · {data.total_results} results",
+    "week_head": "Last 7 days · {data.total_results} results",
+    "no_history": "History can't be read right now",
+    "graph_name": "Download in Mbps, recent results",
+    "down_avg": "{data.download.avg_bits_human}",
+    "down_best": "best {data.download.max_bits_human}",
+    "down_worst": "worst {data.download.min_bits_human}",
+    "up_avg": "{data.upload.avg_bits_human}",
+    "up_best": "best {data.upload.max_bits_human}",
+    "up_worst": "worst {data.upload.min_bits_human}",
+    "ping_label": "Ping",
+    "ping_avg": "{data.ping.avg|round} ms",
+    "ping_best": "best {data.ping.min|round}",
+    "ping_worst": "worst {data.ping.max|round}"
   },
   "actions": []
 }

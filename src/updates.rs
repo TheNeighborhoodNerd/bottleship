@@ -51,6 +51,7 @@ const KEY_TAG: &str = "update_latest_tag";
 const KEY_URL: &str = "update_latest_url";
 const KEY_NAME: &str = "update_latest_name";
 const KEY_HIDDEN: &str = "update_hidden_tag";
+const KEY_TOLD: &str = "update_told_tag";
 
 // ----- versions ---------------------------------------------------------------
 
@@ -421,6 +422,7 @@ impl Updates {
                     write_value(connection, KEY_TAG, &release.tag)?;
                     write_value(connection, KEY_URL, release.url.as_deref().unwrap_or(""))?;
                     write_value(connection, KEY_NAME, &release.name)?;
+                    tell(connection, &release.tag, Version::running().as_ref(), now)?;
                 }
                 Ok(())
             })
@@ -548,6 +550,42 @@ fn write_value(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> 
     Ok(())
 }
 
+/// Tells the admins of a release newer than `running`, once for each: not
+/// one they were told of, or hid the notice for.
+fn tell(db: &Connection, tag: &str, running: Option<&Version>, now: i64) -> rusqlite::Result<()> {
+    let (Some(found), Some(running)) = (Version::parse(tag), running) else {
+        return Ok(());
+    };
+    if found <= *running {
+        return Ok(());
+    }
+    for key in [KEY_TOLD, KEY_HIDDEN] {
+        let known = read_value(db, key)?;
+        if known
+            .as_deref()
+            .and_then(Version::parse)
+            .is_some_and(|known| known >= found)
+        {
+            return Ok(());
+        }
+    }
+    write_value(db, KEY_TOLD, tag)?;
+    crate::events::record(
+        db,
+        crate::events::EventKind::NewBottleship,
+        &new_release_words(tag, crate::VERSION),
+        now,
+    )
+}
+
+/// "Bottleship 0.0.7 is out. You have 0.0.6. ..." (0.0.6): the whole message.
+fn new_release_words(tag: &str, running: &str) -> String {
+    format!(
+        "Bottleship {} is out. You have {running}. The release notes are linked on your admin page.",
+        tag.trim_start_matches(['v', 'V'])
+    )
+}
+
 fn read_settings(db: &Connection) -> rusqlite::Result<Settings> {
     let defaults = Settings::default();
     Ok(Settings {
@@ -613,6 +651,33 @@ mod tests {
         assert!(v("0.9.0") < v("0.10.0"));
         assert!(v("1.0") == v("1.0.0"));
         assert!(v("0.2.0") < v("1.0.0"));
+    }
+
+    #[test]
+    fn a_new_release_is_told_once() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let here = v("0.0.6");
+        let told = |tag: &str| -> i64 {
+            tell(&db, tag, Some(&here), 1).unwrap();
+            db.query_row(
+                "SELECT COUNT(*) FROM event_outbox WHERE kind = 'new_bottleship'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(told("v0.0.6"), 0, "the one that runs");
+        assert_eq!(told("v0.0.5"), 0);
+        assert_eq!(told("v0.0.7"), 1);
+        assert_eq!(told("v0.0.7"), 1, "the next day");
+        assert_eq!(told("v0.0.8"), 2);
+        write_value(&db, KEY_HIDDEN, "v0.0.9").unwrap();
+        assert_eq!(told("v0.0.9"), 2, "already hidden");
+        assert_eq!(
+            new_release_words("v0.0.7", "0.0.6"),
+            "Bottleship 0.0.7 is out. You have 0.0.6. The release notes are linked on your admin page."
+        );
     }
 
     #[test]

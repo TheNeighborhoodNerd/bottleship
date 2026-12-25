@@ -1,8 +1,9 @@
 //! Cyberpunk's circuit board: how strongly each of its layers shows, set on
-//! the Look page (2026-12-03).
+//! the Look page (2026-12-03: these are the default values, and each of them
+//! can be set in the theme's settings).
 //!
 //! The defaults are the board as redrawn on 2026-12-20, stronger than the
-//! original board (14, 16, 75 and 35). They are also written in `themes/cyberpunk/scene.css`, so a look with no choice
+//! original board (14, 16, 75 and 35). They are also written in the Cyberpunk theme's own `scene.css`, so a look with no choice
 //! stored (`site_looks.board` is NULL) gets them without any rule from here.
 //!
 //! Stored as one short word, `14,16,lines,75,35`: lines, chips, the chips'

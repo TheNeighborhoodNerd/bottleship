@@ -512,7 +512,10 @@ async fn post_on_mastodon(
         .flatten();
     let result = match poster {
         None => Err(Trouble::Key),
-        Some(poster) => crate::mastodon::post(&poster, message, &number.to_string()).await,
+        Some(poster) => {
+            let once = crate::mastodon::once(number, at);
+            crate::mastodon::post(&poster, message, &once).await
+        }
     };
     let (event, after, notice) = match result {
         Ok(_) => (

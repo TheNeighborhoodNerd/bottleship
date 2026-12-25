@@ -29,6 +29,15 @@ use crate::plex::{self, Plex, PlexError, Purpose};
 /// Bottleship password.
 pub const FRESH_SIGN_IN_SECONDS: i64 = 10 * 60;
 
+/// The longest an admin who keeps working goes without being asked for the
+/// password again (#636).
+pub const CONFIRMED_AT_MOST_SECONDS: i64 = 60 * 60;
+
+/// Whether the session's last sign-in or password still counts: under an hour
+/// old, and no 10 minutes without an admin action since. `?1` is now.
+const STILL_CONFIRMED: &str = "?1 - max(created_at, coalesce(confirmed_at, 0)) < ?3
+     AND ?1 - max(created_at, coalesce(confirmed_at, 0), coalesce(admin_acted_at, 0)) < ?4";
+
 /// What signing in through a sign-in service came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderLogin {
@@ -344,26 +353,45 @@ impl Auth {
             .await
     }
 
-    /// Whether this browser signed in, or confirmed its password, in the
-    /// last 10 minutes: no need to ask again before a major admin change
-    /// (2026-11-16, issue #14).
+    /// Whether this browser signed in or confirmed its password lately: no
+    /// need to ask again before a major admin change (2026-11-16, issue #14).
+    /// It counts for 10 minutes after the last admin action, an hour at most
+    /// (#636).
     pub async fn confirmed_lately(&self, token: &str, now: i64) -> Result<bool, AuthError> {
         let hash = secrets::fingerprint(token);
         self.read(move |db, _| {
-            let last: Option<i64> = rusqlite::OptionalExtension::optional(db.query_row(
-                "SELECT max(created_at, coalesce(confirmed_at, 0)) FROM sessions
-                 WHERE token_hash = ?1",
-                [&hash],
+            Ok(db.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM sessions
+                                    WHERE token_hash = ?2 AND {STILL_CONFIRMED})"
+                ),
+                (now, &hash, CONFIRMED_AT_MOST_SECONDS, FRESH_SIGN_IN_SECONDS),
                 |row| row.get(0),
-            ))?;
-            Ok(last.is_some_and(|last| now - last < FRESH_SIGN_IN_SECONDS))
+            )?)
+        })
+        .await
+    }
+
+    /// An admin sent a form: the 10 minutes start again. Only while they
+    /// still run: once over, no action brings them back, only the password.
+    pub async fn note_admin_action(&self, token: &str, now: i64) -> Result<(), AuthError> {
+        let hash = secrets::fingerprint(token);
+        self.run(move |db, _| {
+            db.execute(
+                &format!(
+                    "UPDATE sessions SET admin_acted_at = ?1
+                     WHERE token_hash = ?2 AND {STILL_CONFIRMED}"
+                ),
+                (now, &hash, CONFIRMED_AT_MOST_SECONDS, FRESH_SIGN_IN_SECONDS),
+            )?;
+            Ok(())
         })
         .await
     }
 
     /// Asks for the password again before a major admin change: the same
     /// proof as for ways in (wrong passwords count as wrong tries). If it
-    /// is right, this browser counts as confirmed for 10 minutes.
+    /// is right, this browser counts as confirmed ([`Auth::confirmed_lately`]).
     pub async fn confirm_it_is_you(
         &self,
         account: AccountId,

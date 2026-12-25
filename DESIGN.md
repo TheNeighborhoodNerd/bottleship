@@ -29,6 +29,10 @@ them instant.
 
 ## Colour
 
+The Default theme (v3) has its own page, `themes/STYLE-GUIDE-default.html`: every control in dark
+and light, read from the theme's files. In Default each part has a colour, its icon's (`--here`):
+links, edges, ticks, badges and focus take it. There is no one accent.
+
 Colours belong to the theme. Every theme supplies these names, in light and dark, and a test
 checks contrast: **4.5:1** for text, **3:1** for borders, icons and focus.
 
@@ -39,8 +43,8 @@ checks contrast: **4.5:1** for text, **3:1** for borders, icons and focus.
 | `--background` | Page ground (`--layer-0`) |
 | `--surface` | Cards, top bar, sidebar (`--layer-2`) |
 | `--border` | Input borders, dividers that must be seen |
-| `--link` | Links, primary buttons, current item (also `--accent`) |
-| `--button` / `--button-text` | Primary button fill and its text |
+| `--link` | Links, current item (also `--accent`). Default: the part's colour towards the text colour; black on its light side. |
+| `--button` / `--button-text` | Primary button colour and the words on it. Default draws an outline and a tint in the part's colour, not a fill; its light side fills black. |
 | `--focus` / `--focus-outline` | The focus ring. Always visible and never removed. |
 | `--problem` / `--done` / `--important` | Error, success and notice states. Never shown by colour alone: always a word or an icon as well. |
 
@@ -57,9 +61,8 @@ checks every pair still reads. High contrast shows a plain letter in a ring.
 The per-person mode: `:root[data-mode="light"|"dark"]` overrides the device's
 `prefers-color-scheme`. With no attribute, the device decides.
 
-Avoid: purple-to-blue gradients, glass effects, gradient text, and more than one accent. The Default
-theme's own layout (`themes/standard/look.css`, 2026-11-25) is the exception: its meters and account
-button run violet to blue (2026-12-12: the Better Stack-based look, `themes/STYLE-GUIDE-default.html`).
+Avoid: purple-to-blue gradients, glass effects, gradient text, and more than one accent. Default
+is the exception to the last: one colour per part, as above.
 
 ## Type
 
@@ -77,7 +80,8 @@ button run violet to blue (2026-12-12: the Better Stack-based look, `themes/STYL
 
 - **Space:** `--s1`…`--s7` = 0.25, 0.5, 0.75, 1, 1.5, 2, 3 rem. Use `gap`, not margins between siblings.
 - **Radius:** `--radius-sm` 0.5rem (inputs, menu items), `--radius` 0.875rem (cards), `--pill`
-  (buttons, chips, the account button).
+  (buttons, chips, the account button). Default has no pills: its buttons, choices, tags and the
+  account button all take `--radius-sm`.
 - **Depth:** one shadow, `--lift`, only on cards that float (dashboards, the drawer), plus
   `--edge-light`. Most surfaces get a border and no shadow.
 - **Motion:** 150–200 ms ease for folding and the drawer. None under `prefers-reduced-motion`.
@@ -86,12 +90,14 @@ button run violet to blue (2026-12-12: the Better Stack-based look, `themes/STYL
 
 | Component | Rules |
 |---|---|
-| Primary button | Pill, `--button` fill. One per form. The label says what happens ("Save branding"). |
-| Secondary button | Pill, outline in `--link`. |
-| Danger button | Pill, transparent, 2px border and words in `--problem`: the thicker border makes it differ by more than colour. For what can't be undone. |
+| Primary button | One per form. The label says what happens ("Save branding"). Default: small corners, outlined in the part's colour with a light tint; black on the light side. Other layouts: pill, `--button` fill. |
+| Secondary button | Default: small corners, a fainter outline in the part's colour, no tint; white with a black edge on the light side. Other layouts: pill, outline in `--link`. |
+| Danger button | Small corners in Default (a pill elsewhere), transparent, 2px border and words in `--problem`: the thicker border makes it differ by more than colour. For what can't be undone. |
 | Icon button | 2.5rem square (2.75rem on touch), `aria-label` always set, hover `--accent-soft`. |
-| Sidebar item | Icon 1.25rem + label, 0.6rem radius. Current: `--button` fill with `--button-text`, `aria-current="page"`. In Default the icon sits on a small grey square (a service's on its colour), as on the website; high contrast drops the square. |
-| Settings menu item | Icon 1rem + short label. Current: `--accent-soft` fill and bold. |
+| Sidebar item | Icon 1.25rem + label, `aria-current="page"` on the current one. Default: each icon in its own colour with no box; the current item is tinted in it (a white patch on the light side's band). Other layouts: `--button` fill with `--button-text`. |
+| Settings menu item | Icon 1rem + short label. Current: `--accent-soft` fill and bold (Default: the part's colour). |
+| Choosing one of a few | Default: outlined buttons side by side, the chosen one tinted (black on the light side); the radio stays, unseen. A list whose answers carry an explanation stays a list with small dots. |
+| Ticks and small dots | Default: 1.125rem, in the part's colour. The label is part of the target. |
 | Card | `--surface`, 1px `--hairline` or `--border`, `--radius`. Use it to set something apart, not on every block. |
 | Notice | Card with a 4px start-edge stripe in the state colour, plus a heading that says the state. |
 | Form field | Label above, hint under the label, the problem under the hint (linked by `aria-describedby`), then the input. |
@@ -129,4 +135,4 @@ is about and the screen-reader words add the name. A form's heading uses the sam
 button ("Add a table" / "Add table").
 
 **Alerts:** everything Bottleship tells you (in the app, by email, ntfy, Discord…) is an
-*alert*; what Suricata flags is a *security alert* (2026-12-04, #467).
+*alert*; what Suricata flags is a *security alert* (2026-12-04, #467: alerts across the app).

@@ -32,6 +32,9 @@ Usage:
                                     admin's own CSS, for a theme that hides the
                                     way to fix it. For example:
                                     podman exec bottleship bottleship theme reset
+  bottleship theme-check <file.zip>       Check a full theme package before it is
+                                    published: says what is wrong with it.
+                                    Changes nothing. --json for other programs
   bottleship plugin off <key>             Switch one plugin off (or every one, with
                                     the word all), for a plugin whose CSS hides the
                                     way to fix it. For example:
@@ -58,6 +61,22 @@ Usage:
                                     Caddy, as the Proxy page does. --front-proxy
                                     says a proxy stands before Caddy on purpose.
                                     Going online is left to the Proxy page.
+  bottleship traefik-connect <domain> <address of its API> [--name <name>]
+                                    Choose Bottleship's web address and use the
+                                    Traefik you have, as the Proxy page does. With
+                                    --name it reads the password from standard
+                                    input. Going online is left to the Proxy page.
+  bottleship traefik-disconnect [--look | --even-open]
+                                    Take Bottleship's file out of Traefik, and go
+                                    back to home-network mode. Not while that would
+                                    open an app to anyone, unless you add
+                                    --even-open. --look only lists those apps.
+  bottleship traefik-look files|how|on|api-file
+                                    For the setup script: read how a Traefik
+                                    container was started (on standard input), say
+                                    whether Bottleship uses Traefik, or make a
+                                    password for Traefik's API and the file with its
+                                    hash. Asks nobody and saves nothing.
   bottleship machine-add <name>           Add a machine and print the code that pairs
                                     its Ghostship.
   bottleship has-admin                    Say whether an Admin with two-factor exists.
@@ -91,6 +110,9 @@ Settings (environment variables):
                       separated by commas (for example 2001:db8:1::/48).
   BOTTLESHIP_LIBRARY_URL    Not used yet. Plugins come with Bottleship (Settings, Plugins,
                       Library); Bottleship never contacts another server for them.
+  BOTTLESHIP_THEMES_URL     The https:// address of a theme list of your own, shown under
+                      Settings, Appearance, Get more themes. Set the key too.
+  BOTTLESHIP_THEMES_KEY     The public key that list is signed with. See docs/THEMES.md.
   BOTTLESHIP_SECOND_STEP    required (the default): pages that hold keys or act on other
                       machines need an admin signed in with two-factor. not-at-home:
                       an admin signed in with a password alone may open them too,
@@ -109,6 +131,10 @@ Settings (environment variables):
   BOTTLESHIP_CADDY_UPSTREAM Where Caddy reaches Bottleship. Default: localhost:<port>
   BOTTLESHIP_CADDY_ACCESS_LOG Where Caddy writes the access log for GeoMetrikks when it is on.
                               Default: /var/log/caddy/bottleship-access.log
+
+  Using the Traefik 3 you already have (see the Proxy page inside Bottleship):
+  BOTTLESHIP_TRAEFIK_DIR    Folder Traefik's file provider reads. Bottleship writes one file
+                      there, bottleship.yml. Not set: Bottleship leaves Traefik alone
 ";
 
 #[tokio::main]
@@ -123,12 +149,22 @@ async fn main() -> ExitCode {
         ["unblock", which] => unblock(which).await,
         ["theme", "reset"] => theme_reset().await,
         ["plugin", "off", which] => plugin_off(which).await,
+        ["theme-check", file] => return theme_check(file, false),
+        ["theme-check", file, "--json"] => return theme_check(file, true),
         ["offline"] => offline().await,
         ["setup-code"] => setup_code().await,
         ["restore", file] => restore(file).await,
         ["caddy-edit", what @ ..] => return caddy_edit(what),
         ["caddy-connect", domain] => caddy_connect(domain, false).await,
         ["caddy-connect", domain, "--front-proxy"] => caddy_connect(domain, true).await,
+        ["traefik-look", "on"] => return traefik_look_on().await,
+        ["traefik-look", "api-file"] => traefik_api_file(),
+        ["traefik-look", rest @ ..] => return traefik_look(rest),
+        ["traefik-connect", domain, api] => traefik_connect(domain, api, None).await,
+        ["traefik-connect", domain, api, "--name", name] => {
+            traefik_connect(domain, api, Some(name)).await
+        }
+        ["traefik-disconnect", rest @ ..] => return traefik_disconnect(rest).await,
         ["machine-add", name] => machine_add(name).await,
         ["setup-script"] => {
             print!("{}", include_str!("../scripts/bottleship-setup.sh"));
@@ -393,6 +429,12 @@ async fn run(
             .await?,
     );
     let caddy = bottleship::caddy::Caddy::new(db.clone(), config.caddy.clone());
+    let traefik = bottleship::traefik::Traefik::new(
+        db.clone(),
+        caddy.clone(),
+        config.traefik_dir.clone(),
+        auth.traefik_sealer(),
+    );
     // One events hub: delivered from here, listened to through the state.
     let events = bottleship::events::Events::new(db.clone());
     let updates = bottleship::updates::Updates::new(db.clone())
@@ -430,7 +472,11 @@ async fn run(
         )),
         tokio::spawn(bottleship::backup::keep_backing_up(backups.clone())),
         tokio::spawn(bottleship::caddy::edge::keep_writing(caddy.clone())),
-        tokio::spawn(bottleship::caddy::self_test::keep_testing(caddy.clone())),
+        tokio::spawn(bottleship::caddy::self_test::keep_testing(
+            caddy.clone(),
+            traefik.clone(),
+        )),
+        tokio::spawn(bottleship::traefik::watch::keep_watching(traefik.clone())),
         tokio::spawn(bottleship::caddy::found::keep_adding(caddy.clone())),
         tokio::spawn(bottleship::events::keep_delivering(events.clone())),
         tokio::spawn(bottleship::alerts::checks::keep_checking(
@@ -460,6 +506,14 @@ async fn run(
         )),
     ];
 
+    // Both settings or neither: with one, no site is asked and there is no tab.
+    if config.themes_url.is_some() != config.themes_key.is_some() {
+        eprintln!(
+            "Get more themes is off: BOTTLESHIP_THEMES_URL and BOTTLESHIP_THEMES_KEY are both \
+             needed for a list of your own, and only one is set."
+        );
+    }
+
     // What was counted since the last minute is saved on the way out.
     let counted = (visits.clone(), db.clone());
     let state = AppState {
@@ -475,11 +529,16 @@ async fn run(
         updates,
         icons: bottleship::icons::Icons::new(db.clone()),
         caddy: caddy.clone(),
+        traefik: traefik.clone(),
         events,
         library: config
             .library_url
             .as_deref()
             .map(bottleship::library::Library::new),
+        themes: bottleship::theme::downloads::Downloads::configured(
+            config.themes_url.as_deref(),
+            config.themes_key.as_deref(),
+        ),
         pictures: Default::default(),
         db,
         auth,
@@ -491,6 +550,31 @@ async fn run(
         state.events.clone(),
         state.db.clone(),
         state.auth.git_sealer(),
+        state.mail.clone(),
+    ));
+    // One message when quiet hours end.
+    let morning = tokio::spawn(bottleship::alerts::morning::keep_telling(
+        state.db.clone(),
+        state.auth.git_sealer(),
+        state.mail.clone(),
+    ));
+    // 0.0.6: the zones picked on a Frigate connection.
+    let camera_zones = tokio::spawn(bottleship::integrations::cameras::keep_watching(
+        state.db.clone(),
+        state.connections(),
+    ));
+    // 0.0.6: alerts looked for only while a place takes them.
+    let media_requests = tokio::spawn(bottleship::integrations::requests::keep_watching(
+        state.db.clone(),
+        state.connections(),
+    ));
+    let internet = tokio::spawn(bottleship::alerts::internet::keep_watching(
+        state.db.clone(),
+    ));
+    let weekly = tokio::spawn(bottleship::alerts::weekly::keep_telling(state.db.clone()));
+    // 0.0.6: "your account signed in from a new place", to that person.
+    let sign_in_mail = tokio::spawn(bottleship::auth::new_place::keep_sending(
+        state.db.clone(),
         state.mail.clone(),
     ));
     // #518: reports and answers by email, queued with the report itself.
@@ -526,6 +610,12 @@ async fn run(
         task.abort();
     }
     alerting.abort();
+    morning.abort();
+    camera_zones.abort();
+    media_requests.abort();
+    internet.abort();
+    weekly.abort();
+    sign_in_mail.abort();
     report_mail.abort();
     report_forge.abort();
     stack_git.abort();
@@ -677,6 +767,59 @@ async fn unblock_name(username: &str) -> Result<(), Box<dyn std::error::Error>> 
             "\"{username}\" is neither an address (like 192.168.1.20) nor a username here, nor the word all."
         )
         .into())
+    }
+}
+
+/// The most a file given to `theme-check` is read of: one byte more than a
+/// package may hold, so a bigger one is seen to be too big.
+const THEME_CHECK_READS: u64 = bottleship::theme::scene_package::MAX_BYTES as u64 + 1;
+
+/// `bottleship theme-check <file.zip> [--json]`: whether a full theme package
+/// passes the checks it gets before it is installed. Reads that one file and
+/// changes nothing. Ends with 0 for a good one and 1 for one refused.
+fn theme_check(file: &str, as_json: bool) -> ExitCode {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(file)
+        .and_then(|opened| opened.take(THEME_CHECK_READS).read_to_end(&mut bytes));
+    let checked = match read {
+        Ok(_) => bottleship::theme::scene_package::read(&bytes).map_err(|problems| problems.0),
+        Err(error) => Err(vec![format!("The file can't be read: {error}.")]),
+    };
+    if as_json {
+        let told = match &checked {
+            Ok(theme) => serde_json::json!({
+                "ok": true,
+                "key": theme.manifest.key,
+                "name": theme.manifest.name,
+                "description": theme.manifest.description,
+                "about": theme.about,
+            }),
+            Err(problems) => serde_json::json!({ "ok": false, "problems": problems }),
+        };
+        println!("{told}");
+    } else {
+        match &checked {
+            Ok(theme) => println!(
+                "{} {} by {} is a good theme package. Licence: {}. Needs Bottleship {} or newer.",
+                theme.manifest.name,
+                theme.about.version,
+                theme.about.artist,
+                theme.about.licence,
+                theme.about.needs
+            ),
+            Err(problems) => {
+                println!("Bottleship can't use this theme package:");
+                for problem in problems {
+                    println!("  - {problem}");
+                }
+            }
+        }
+    }
+    if checked.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -889,6 +1032,236 @@ async fn caddy_connect(domain: &str, front_proxy: bool) -> Result<(), Box<dyn st
     Err(why.into())
 }
 
+/// `bottleship traefik-look`: the container as one line of JSON, and after it
+/// the settings file, when it has one.
+fn traefik_look(what: &[&str]) -> ExitCode {
+    use bottleship::traefik::how_run::{ApiDoor, ApiPlace, Folder, Inspected};
+    let Ok(text) = std::io::read_to_string(std::io::stdin()) else {
+        eprintln!("Could not read how Traefik was started.");
+        return ExitCode::FAILURE;
+    };
+    let (container, file) = text.split_once('\n').unwrap_or((&text, ""));
+    let Some(container) = Inspected::read(container) else {
+        eprintln!("Could not read how Traefik was started.");
+        return ExitCode::FAILURE;
+    };
+    match what {
+        ["files"] => {
+            for path in container.settings_files() {
+                println!("{path}");
+            }
+            ExitCode::SUCCESS
+        }
+        ["how"] => {
+            let file = Some(file).filter(|file| !file.trim().is_empty());
+            let Some(how) = container.how_run(file) else {
+                eprintln!("Bottleship can only read Traefik's settings file when it is YAML.");
+                return ExitCode::FAILURE;
+            };
+            match how.folder {
+                Folder::At(path) => println!("folder {path}"),
+                Folder::Unset => println!("folder-unset"),
+                Folder::NotShared(inside) => println!("folder-inside {inside}"),
+                Folder::Unusual(inside) => println!("folder-unusual {inside}"),
+            }
+            match how.api {
+                ApiDoor::Open(port) => println!("api {port}"),
+                ApiDoor::Routed => println!("api-routed"),
+                ApiDoor::Off => println!("api-off"),
+            }
+            for network in how.networks {
+                println!("network {network}");
+            }
+            match container.room(file) {
+                Ok(None) => println!("room"),
+                Ok(Some(ApiPlace { port, unset: true })) => println!("room-api {port} unset"),
+                Ok(Some(ApiPlace { port, .. })) => println!("room-api {port}"),
+                Err(no) => println!("no-room {}", no.why()),
+            }
+            ExitCode::SUCCESS
+        }
+        _ => not_understood(),
+    }
+}
+
+/// `bottleship traefik-look api-file`: the password, and after it the file.
+fn traefik_api_file() -> Result<(), Box<dyn std::error::Error>> {
+    let password =
+        bottleship::auth::random_password(40).map_err(|_| "this machine gave no random numbers")?;
+    println!("{password}");
+    print!("{}", bottleship::traefik::own_api::file(&password));
+    Ok(())
+}
+
+async fn traefik_look_on() -> ExitCode {
+    let on = async {
+        let config = Config::from_env()?;
+        let (db, _, traefik) = open_traefik(&config).await?;
+        let on = traefik.is_on().await;
+        db.close().await;
+        Ok::<_, Box<dyn std::error::Error>>(on?)
+    };
+    match on.await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(3),
+        Err(error) => {
+            eprintln!("Bottleship could not do that: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn open_traefik(
+    config: &Config,
+) -> Result<(bottleship::db::Db, Auth, bottleship::traefik::Traefik), Box<dyn std::error::Error>> {
+    let (db, auth) = open(config).await?;
+    protect_own_ports(config);
+    let caddy = bottleship::caddy::Caddy::new(db.clone(), config.caddy.clone());
+    let traefik = bottleship::traefik::Traefik::new(
+        db.clone(),
+        caddy,
+        config.traefik_dir.clone(),
+        auth.traefik_sealer(),
+    );
+    Ok((db, auth, traefik))
+}
+
+/// `bottleship traefik-connect`, for the setup script. The password comes in
+/// on standard input: arguments show in the list of running programs.
+async fn traefik_connect(
+    domain: &str,
+    api: &str,
+    name: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use bottleship::caddy::DomainRefused;
+    use bottleship::traefik::{Outcome, Reach, words};
+    let password = match name {
+        Some(_) => read_hidden("Password for Traefik's API: ")?,
+        None => String::new(),
+    };
+    let reach = Reach {
+        api: api.to_string(),
+        name: name.unwrap_or_default().to_string(),
+        password,
+        resolver: None,
+    };
+    let config = Config::from_env()?;
+    let (db, _, traefik) = open_traefik(&config).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let connected = traefik
+        .connect_from_server_shell(domain, reach, bottleship::web::now())
+        .await;
+    db.close().await;
+    let why = match connected? {
+        Ok(connected) => match connected.outcome {
+            Outcome::Taken(_) => {
+                println!("Traefik now sends {domain} to Bottleship.");
+                if let Some(resolver) = connected.resolver {
+                    println!("Its certificate comes from {resolver}, as your other addresses do.");
+                }
+                for first in &connected.first {
+                    println!("{}", words::runs_first(first));
+                }
+                return Ok(());
+            }
+            outcome => words::plain(&outcome),
+        },
+        Err(DomainRefused::NotAName(_) | DomainRefused::HomeName) => {
+            format!("{domain} isn't a web address of your own, like home.example.com.")
+        }
+        Err(DomainRefused::WebsiteHasIt) => {
+            format!("a subdomain in Bottleship already has {domain}.")
+        }
+        Err(DomainRefused::WhileOnline) => {
+            "it is online. Use the Proxy page, or run bottleship offline first.".to_string()
+        }
+    };
+    Err(why.into())
+}
+
+/// `bottleship traefik-disconnect`: 3 when apps would become open.
+async fn traefik_disconnect(how: &[&str]) -> ExitCode {
+    const WOULD_OPEN: u8 = 3;
+    let (look, even_open) = match how {
+        [] => (false, false),
+        ["--look"] => (true, false),
+        ["--even-open"] => (false, true),
+        _ => return not_understood(),
+    };
+    match let_go_of_traefik(look, even_open).await {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(WOULD_OPEN),
+        Err(error) => {
+            eprintln!("Bottleship could not do that: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn let_go_of_traefik(
+    look: bool,
+    even_open: bool,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    use bottleship::traefik::{Removal, words};
+    let config = Config::from_env()?;
+    let (db, auth, traefik) = open_traefik(&config).await?;
+    // One that was cut off may still be busy, or have left its file.
+    if !look {
+        traefik.wait_for_the_other().await?;
+    }
+    if !traefik.has_something_there().await? {
+        if !look {
+            println!("Bottleship doesn't use Traefik. Nothing was changed.");
+        }
+        db.close().await;
+        return Ok(true);
+    }
+    let without = traefik.without().await?;
+    let open: Vec<String> = without
+        .iter()
+        .flat_map(|without| without.opened())
+        .map(|(address, name, by)| words::would_open(name, address, &by))
+        .collect();
+    if look || (!open.is_empty() && !even_open) {
+        for one in &open {
+            println!("{one}");
+        }
+        db.close().await;
+        return Ok(look);
+    }
+    // First: online, Bottleship answers only through its proxy.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let went_home = auth
+        .go_home_network_from_server_shell(bottleship::web::now())
+        .await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the bottleship command on the server itself"
+    )]
+    let removed = traefik
+        .take_away_from_server_shell(bottleship::web::now())
+        .await;
+    db.close().await;
+    if went_home {
+        println!("Bottleship is back in home-network mode.");
+    }
+    match removed? {
+        Removal::Removed { confirmed: true } => println!("{}", words::STOPPED),
+        Removal::Removed { confirmed: false } => println!("{}", words::STOPPED_UNSURE),
+        Removal::NoFolder => return Err(words::NO_FOLDER.into()),
+        Removal::CouldNotRead(why) | Removal::CouldNotWrite(why) => {
+            return Err(words::could_not_write(&why).into());
+        }
+    }
+    Ok(true)
+}
+
 /// `bottleship machine-add <name>` (#513): prints only the pairing code.
 async fn machine_add(name: &str) -> Result<(), Box<dyn std::error::Error>> {
     use bottleship::machines::AddRefused;
@@ -1024,8 +1397,21 @@ fn read_passphrase() -> Result<String, Box<dyn std::error::Error>> {
     {
         return Ok(passphrase);
     }
-    eprint!("Backup passphrase: ");
+    let passphrase = read_hidden("Backup passphrase: ")?;
+    if passphrase.is_empty() {
+        return Err(
+            "no passphrase was typed. Type it, or set BOTTLESHIP_BACKUP_PASSPHRASE.".into(),
+        );
+    }
+    Ok(passphrase)
+}
+
+/// One line of standard input. A person is asked, and doesn't see it.
+fn read_hidden(question: &str) -> std::io::Result<String> {
     let hidden = hide_typing();
+    if hidden.is_some() {
+        eprint!("{question}");
+    }
     let mut line = String::new();
     let read = std::io::stdin().read_line(&mut line);
     if let Some(shown_again) = hidden {
@@ -1033,13 +1419,7 @@ fn read_passphrase() -> Result<String, Box<dyn std::error::Error>> {
         eprintln!();
     }
     read?;
-    let passphrase = line.trim_end_matches(['\r', '\n']).to_string();
-    if passphrase.is_empty() {
-        return Err(
-            "no passphrase was typed. Type it, or set BOTTLESHIP_BACKUP_PASSPHRASE.".into(),
-        );
-    }
-    Ok(passphrase)
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Stops the terminal showing what is typed. Gives back what turns it on

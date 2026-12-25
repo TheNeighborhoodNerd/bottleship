@@ -11,6 +11,9 @@ use rusqlite::{Connection, params};
 
 use crate::alerts;
 use crate::events::{Event, EventKind};
+use crate::web::text::{Language, Text};
+
+pub mod timeline;
 
 /// What a person keeps: the newest of these.
 pub const KEEP: i64 = 200;
@@ -23,6 +26,8 @@ pub const MAX_TITLE: usize = 200;
 pub const MAX_BODY: usize = 2_000;
 /// The kind of the "your access ends" notice (alerts use their event's key).
 pub const ACCESS_ENDS: &str = "access_ends";
+/// The kind of "New sign-in to your account": only ever the person's own.
+pub const OWN_SIGN_IN: &str = "own_sign_in";
 /// The kind of "an admin replied to your report" and "your report is done"
 /// (#468): the reporter's own, whatever their rank.
 pub const REPORT: &str = "report";
@@ -44,6 +49,8 @@ pub struct Notification {
     pub unread: bool,
     /// A page on this server the alert is about (a report), or empty.
     pub link: String,
+    /// Quiet hours kept it from the places alerts are sent.
+    pub held: bool,
 }
 
 fn capped(text: &str, most: usize) -> String {
@@ -120,10 +127,24 @@ fn recipients(db: &Connection, event: &Event) -> rusqlite::Result<Vec<i64>> {
 /// released, so a failed send can't double it) and, for an app, its own count
 /// (never `monitors::take_hour`, which drives the places' catch-up).
 pub fn note_alert(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<()> {
+    note_alert_as(db, event, false, now).map(|_| ())
+}
+
+/// [`note_alert`], marked when quiet hours hold it back (`held`). Whether it
+/// was written: a repeat isn't.
+pub(crate) fn note_alert_as(
+    db: &Connection,
+    event: &Event,
+    held: bool,
+    now: i64,
+) -> rusqlite::Result<bool> {
     // All or nothing: the repeat key is only used when every admin got it.
     db.execute_batch("SAVEPOINT notification_alert")?;
-    match note_alert_inner(db, event, now) {
-        Ok(()) => db.execute_batch("RELEASE notification_alert"),
+    match note_alert_inner(db, event, held, now) {
+        Ok(written) => {
+            db.execute_batch("RELEASE notification_alert")?;
+            Ok(written)
+        }
         Err(error) => {
             let _ = db.execute_batch("ROLLBACK TO notification_alert; RELEASE notification_alert");
             Err(error)
@@ -131,10 +152,15 @@ pub fn note_alert(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<
     }
 }
 
-fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Result<()> {
+fn note_alert_inner(
+    db: &Connection,
+    event: &Event,
+    held: bool,
+    now: i64,
+) -> rusqlite::Result<bool> {
     let admins = recipients(db, event)?;
     if admins.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let key = [REPEAT_PREFIX, event.kind.key()].concat();
     if event.kind.is_app_alert() {
@@ -145,7 +171,7 @@ fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Resul
             |row| row.get(0),
         )?;
         if lately >= alerts::monitors::PER_MONITOR_HOUR {
-            return Ok(());
+            return Ok(false);
         }
         db.execute(
             "INSERT INTO alerts_sent (kind, subject, at) VALUES (?1, ?2, ?3)",
@@ -153,7 +179,7 @@ fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Resul
         )?;
     } else {
         if alerts::repeats(db, event, &key, now)? {
-            return Ok(());
+            return Ok(false);
         }
         db.execute(
             "DELETE FROM alerts_sent WHERE at < ?1 AND kind LIKE 'inbox%'",
@@ -164,8 +190,7 @@ fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Resul
             params![key, alerts::repeat_key(event), now],
         )?;
     }
-    let (title, message) = alerts::words_for(event.kind);
-    let mut body = [message, "\n\n", alerts::SUBJECT_LABEL, &event.subject].concat();
+    let (title, mut body) = alerts::title_and_message(event.kind, &event.subject);
     // The same line the places get: which invite and which apps.
     if event.kind == EventKind::MemberJoined
         && let Some(note) = alerts::join_note(db, &event.subject)?
@@ -173,10 +198,23 @@ fn note_alert_inner(db: &Connection, event: &Event, now: i64) -> rusqlite::Resul
         body.push('\n');
         body.push_str(&note);
     }
+    let thing = event.address.as_deref().map(|thing| {
+        if event.kind.is_app_alert() {
+            [crate::events::APP, thing].concat()
+        } else {
+            thing.to_string()
+        }
+    });
     for admin in admins {
-        add(db, admin, event.kind.key(), title, &body, now)?;
+        add(db, admin, event.kind.key(), &title, &body, now)?;
+        // The one just added: ids only grow.
+        db.execute(
+            "UPDATE notifications SET held = ?2, thing = ?3
+              WHERE id = (SELECT MAX(id) FROM notifications WHERE account_id = ?1)",
+            params![admin, held, thing],
+        )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// "Your access ends on <day>": one notification, written in the same
@@ -191,9 +229,19 @@ pub fn note_access_ends(
     add(db, account, ACCESS_ENDS, title, body, now)
 }
 
+/// "New sign-in to your account": in the bell of the person whose account it
+/// is, written in the same transaction as the sign-in.
+pub fn note_own_sign_in(db: &Connection, account: i64, now: i64) -> rusqlite::Result<()> {
+    let language = Language::default();
+    let title = Text::OwnSignInTitle.say(language);
+    let body = Text::OwnSignInBody.say(language);
+    add(db, account, OWN_SIGN_IN, &title, &body, now)
+}
+
 /// What this person may see: their own rows, and alerts only while they are
 /// an admin (someone moved down to member keeps their access notices only).
-const VISIBLE: &str = "account_id = ?1 AND (?2 = 1 OR kind IN ('access_ends', 'report'))";
+const VISIBLE: &str =
+    "account_id = ?1 AND (?2 = 1 OR kind IN ('access_ends', 'report', 'own_sign_in'))";
 
 /// How many of this person's notifications are unread.
 pub fn unread_count(db: &Connection, account: i64, admin: bool) -> rusqlite::Result<i64> {
@@ -240,7 +288,7 @@ pub fn page(
         ""
     };
     let mut statement = db.prepare(&format!(
-        "SELECT id, kind, title, body, created_at, read_at IS NULL, link FROM notifications
+        "SELECT id, kind, title, body, created_at, read_at IS NULL, link, held FROM notifications
           WHERE {VISIBLE} AND id < ?3{unread}
           ORDER BY id DESC LIMIT ?4"
     ))?;
@@ -256,6 +304,7 @@ pub fn page(
                     created_at: row.get(4)?,
                     unread: row.get(5)?,
                     link: row.get(6)?,
+                    held: row.get(7)?,
                 })
             },
         )?

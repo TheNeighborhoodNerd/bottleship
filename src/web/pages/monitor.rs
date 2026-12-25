@@ -1,4 +1,5 @@
-//! The uptime monitor (2026-11-25): what
+//! The uptime monitor (2026-11-25: the settings were on the
+//! same page as the monitor, and nothing showed that it worked): what
 //! is up and down, when each address was last asked and what it answered,
 //! and a button to check everything now. Admins only, like Settings →
 //! Uptime, where checks are added and changed; this page changes nothing
@@ -286,6 +287,12 @@ fn host_links(
 
 /// `GET /admin/monitor`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    let status_page_on = context
+        .state
+        .db
+        .read(crate::web::pages::uptime_pages::status_page_on)
+        .await
+        .unwrap_or(false);
     let message = match context.query.get("notice") {
         Some("checking") => Some((NoticeKind::Done, Text::MonitorCheckingNotice)),
         Some("deleted") => Some((NoticeKind::Done, Text::MonitorDeletedNotice)),
@@ -455,7 +462,12 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     let round = last.iter().map(|(_, at)| *at).max();
     let up = monitors.iter().filter(|m| m.up == Some(true)).count();
     let down = monitors.iter().filter(|m| m.up == Some(false)).count();
-    let unknown = monitors.len() - up - down;
+    // Paused checks are said as such, as the filter below counts them.
+    let paused = monitors.iter().filter(|m| m.skip).count();
+    let unknown = monitors
+        .iter()
+        .filter(|m| m.up.is_none() && !m.skip)
+        .count();
     let pending = monitors.iter().filter(|m| m.pending).count();
     let late = beats.iter().filter(|beat| beat.late).count();
     let ui = Ui::current();
@@ -602,6 +614,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             p.monitor-counts {
                 span.monitor-count.count-up { strong { (up) } (' ') (ui.t(Text::MonitorUpCount)) }
                 span.monitor-count.count-down[down > 0] { strong { (down) } (' ') (ui.t(Text::MonitorDownCount)) }
+                @if paused > 0 {
+                    span.monitor-count { strong { (paused) } (' ') (ui.t(Text::MonitorPausedCount)) }
+                }
                 @if unknown > 0 {
                     span.monitor-count title=(ui.t(Text::StatusUnknown)) { strong { (unknown) } (' ') (super::uptime_pages::not_checked(&ui)) }
                 }
@@ -683,8 +698,10 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             a href=(ADMIN_UPTIME) { (ui.t(Text::MonitorChangeLink)) }
             (' ') ("·") (' ')
             (crate::web::pages::uptime_maintenance::link(&ui))
-            (' ') ("·") (' ')
-            a href=(STATUS) { (ui.t(Text::MonitorStatusPageLink)) }
+            @if status_page_on {
+                (' ') ("·") (' ')
+                a href=(STATUS) { (ui.t(Text::MonitorStatusPageLink)) }
+            }
         }
         script src=(crate::web::assets::MONITOR_SCRIPT_PATH) defer {}
     };

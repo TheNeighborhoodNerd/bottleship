@@ -220,7 +220,7 @@ mod tests {
                 assert!(!key.contains(word), "{key}");
             }
         }
-        // post_to_app: 2026-11-22 (#59).
+        // post_to_app: 2026-11-22 (#59, option 2).
         assert_eq!(
             Capability::ALL.len(),
             8,

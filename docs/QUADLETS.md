@@ -344,7 +344,7 @@ WantedBy=default.target
 ```
 
 Ghostship, its optional companion for each machine, has its own file made for you under
-**Settings → Hosts**. See [Ghostship](GHOSTSHIP.md) for what each line does.
+**Settings → Host settings**. See [Ghostship](GHOSTSHIP.md) for what each line does.
 
 ## From Bottleship
 

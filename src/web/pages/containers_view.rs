@@ -2,7 +2,7 @@
 //! `containers_section`): what each machine runs, for any admin who
 //! signed in with a password. Names, state, image, the way in and warnings
 //! only. Mounts and host folders, quadlet files, networks and subnets,
-//! ports and every control stay on Settings → Containers, behind two-step.
+//! ports and every control stay on Settings → Container settings, behind two-step.
 //!
 //! It shows what Bottleship has stored and never asks a machine for a fresh
 //! inventory (that stays on the two-step map). The watchdog's findings are a

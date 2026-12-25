@@ -26,9 +26,8 @@ pub struct Limits {
 /// Bottleship's guessing limits.
 pub fn limits() -> Limits {
     Limits {
-        // 2026-11-12. Five wrong tries
-        // from one address, at any accounts, stop that address for 15
-        // minutes. Real people keep signing in from their own devices,
+        // Five wrong tries from one address, at any accounts, stop that
+        // address for 15 minutes. Real people keep signing in from their own devices,
         // and a stranger can't lock them out from somewhere else.
         per_address: Limit {
             tries: 5,
@@ -155,7 +154,7 @@ pub fn home_gets_higher_account_limit(
     // address, "home" can't be told from the internet (#497's check), so
     // it is treated as outside. Passkeys and the server's own commands
     // (`reset-password`, `unblock`) still get an admin in.
-    // 2026-12-09 is only as good as the home network check
+    // 2026-12-09: "home" is only as good as the home network check
     // (#421: a tunnel can make every visitor look like the Caddy host), so
     // the Admin may turn on strict account limits ([`STRICT_SETTING`]):
     // then home counts like anywhere else, and only passkeys skip the
@@ -223,8 +222,8 @@ pub fn read_counted_address(text: &str) -> Option<std::net::IpAddr> {
 ///
 /// Reaching the limit (`tries` wrong guesses within the window) is a ban for
 /// a whole window, counted from the most recent wrong guess. That is the rule
-/// The owner set (, for 15 minutes) and what every
-/// screen says. Tries refused during a ban are not recorded (callers check
+/// (five wrong tries stop an address for 15 minutes) and what every screen
+/// says. Tries refused during a ban are not recorded (callers check
 /// this before counting a try), so the ban does not grow, and it ends exactly
 /// one window after the last wrong guess.
 ///

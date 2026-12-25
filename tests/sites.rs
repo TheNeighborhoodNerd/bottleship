@@ -173,6 +173,7 @@ impl Server {
             .unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: bottleship::mail::Mail::new(
                 db.clone(),
@@ -188,6 +189,7 @@ impl Server {
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -1377,7 +1379,7 @@ async fn a_website_sign_in_link_only_works_in_the_browser_that_asked_for_it() {
 }
 
 /// A one-time link that comes back after it was used cancels the pass it
-/// gave: it may have been copied (2026-11-14;
+/// gave: it may have been copied (2026-11-14: best practice;
 /// OAuth's rule for one-time codes, RFC 6749 4.1.2).
 #[tokio::test]
 async fn a_website_sign_in_link_used_twice_cancels_the_pass_it_gave() {
@@ -1771,6 +1773,160 @@ async fn a_website_cant_take_bottleships_own_name_even_from_another_address() {
 
 // ----- themes (step 9) -------------------------------------------------------
 
+/// Picks a theme on the Look page and makes it live with Apply
+/// (2026-11-20: no preview step).
+async fn use_theme(server: &Server, admin: &mut Browser, theme: &str) -> String {
+    let applied = server
+        .upload(
+            admin,
+            "/admin/look/apply",
+            &[
+                Part::Text("theme", theme),
+                Part::Text("accent", ""),
+                Part::Text("font", "theme"),
+                Part::Text("corners", "theme"),
+            ],
+        )
+        .await;
+    if applied.status != StatusCode::SEE_OTHER {
+        return applied.body;
+    }
+    assert_eq!(applied.location(), "/admin/look?notice=applied");
+    String::new()
+}
+
+#[tokio::test]
+async fn a_theme_and_the_admins_own_css_reach_every_page() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut stranger = Browser::default();
+
+    let theme_page = server.get(&mut admin, BOTTLESHIP, "/admin/look").await;
+    assert!(theme_page.body.contains("Default"));
+    // The old address still finds it.
+    assert_eq!(
+        server
+            .get(&mut admin, BOTTLESHIP, "/admin/theme")
+            .await
+            .location(),
+        "/admin/look"
+    );
+
+    // The admin applies a theme: even the sign-in page shows it.
+    assert_eq!(use_theme(&server, &mut admin, "standard").await, "");
+    let login = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert!(login.body.contains("/static/theme.css?v=2"));
+    let sheet = server
+        .get(&mut stranger, BOTTLESHIP, "/static/theme.css?v=2")
+        .await;
+    assert!(sheet.body.contains("--background: #9da0a9;"));
+    // A made-up theme changes nothing.
+    let refused = use_theme(&server, &mut admin, "neon").await;
+    assert!(refused.contains("Error:"), "{refused}");
+    let login = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert!(login.body.contains("/static/theme.css?v=2"));
+
+    // The admin's own CSS comes last, on every page.
+    let css = "body { outline: 0.2rem solid red; }";
+    let uploaded = server
+        .upload(
+            &mut admin,
+            "/admin/look/css",
+            &[Part::File("css_file", "mine.css", css.as_bytes())],
+        )
+        .await;
+    assert_eq!(uploaded.location(), "/admin/look?notice=css_saved");
+    let served = server
+        .get(&mut stranger, BOTTLESHIP, "/static/custom.css")
+        .await;
+    assert_eq!(served.body, css);
+    let shown = server.get(&mut stranger, BOTTLESHIP, "/nothing-here").await;
+    let theme_at = shown.body.find("/static/theme.css").unwrap();
+    let custom_at = shown.body.find("/static/custom.css?v=").unwrap();
+    let bottleship_at = shown.body.find("/static/bottleship.css").unwrap();
+    assert!(theme_at < bottleship_at && bottleship_at < custom_at);
+    // Not on sign-in or settings pages: only Bottleship's own rules there,
+    // with the theme's colours (#213).
+    let login = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert!(login.body.contains("/static/theme.css"));
+    assert!(!login.body.contains("/static/custom.css"));
+    let settings = server.get(&mut admin, BOTTLESHIP, "/admin/look").await;
+    assert!(
+        !settings
+            .body
+            .contains(r#"rel="stylesheet" href="/static/custom.css"#)
+    );
+
+    // Not text: refused, and the CSS in use stays.
+    let refused = server
+        .upload(
+            &mut admin,
+            "/admin/look/css",
+            &[Part::File(
+                "css_file",
+                "picture.css",
+                &[0xff, 0xd8, 0xff, 0x00],
+            )],
+        )
+        .await;
+    assert!(refused.body.contains("Choose a plain-text .css file"));
+    let empty = server
+        .upload(
+            &mut admin,
+            "/admin/look/css",
+            &[Part::File("css_file", "empty.css", b"   ")],
+        )
+        .await;
+    assert!(empty.body.contains("Error:"));
+    assert_eq!(
+        server
+            .get(&mut stranger, BOTTLESHIP, "/static/custom.css")
+            .await
+            .body,
+        css
+    );
+
+    // Any browser can switch it all off for itself, signed in or not.
+    let off = server.get(&mut stranger, BOTTLESHIP, "/theme-off").await;
+    assert_eq!(off.status, StatusCode::OK);
+    let plain = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert!(plain.body.contains("/static/theme.css?name=standard"));
+    assert!(!plain.body.contains("/static/custom.css"));
+    // Nobody else is affected.
+    let theme_page = server.get(&mut admin, BOTTLESHIP, "/nothing-here").await;
+    assert!(theme_page.body.contains("/static/custom.css?v="));
+    // And back on.
+    server.get(&mut stranger, BOTTLESHIP, "/theme-on").await;
+    let login = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert!(login.body.contains("/static/theme.css?v=2"));
+
+    // Members can't change the theme.
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    for path in [
+        "/admin/look/apply",
+        "/admin/look/undo",
+        "/admin/look/css/remove",
+    ] {
+        let refused = server.post(&mut robin, path, "").await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // Removing the CSS leaves the theme.
+    let removed = server.post(&mut admin, "/admin/look/css/remove", "").await;
+    assert_eq!(removed.location(), "/admin/look?notice=css_removed");
+    assert_eq!(
+        server
+            .get(&mut stranger, BOTTLESHIP, "/static/custom.css")
+            .await
+            .body,
+        ""
+    );
+
+    let log = server.get(&mut admin, BOTTLESHIP, "/admin/activity").await;
+    assert!(log.body.contains("look"), "{}", log.body);
+    assert!(log.body.contains("Custom CSS"));
+}
+
 // ----- dashboards (step 9) ------------------------------------------------------
 
 /// Adds a dashboard as the admin and returns its number.
@@ -2017,7 +2173,8 @@ async fn app_actions_are_for_two_factor_admins_and_are_logged() {
     assert_eq!(stopped.location(), format!("{page}&said=too_many"));
     assert_eq!(logged().await.len(), 20);
 
-    // An hour later: confirm it's you first, and nothing is asked before.
+    // An hour later it still goes through: an everyday action doesn't ask for
+    // the password again (#636). It is logged like the others.
     server
         .db
         .call(|db| {
@@ -2027,14 +2184,13 @@ async fn app_actions_are_for_two_factor_admins_and_are_logged() {
         .await
         .unwrap();
     let before = logged().await.len();
-    let confirm = server.post(&mut admin, post, &ask(71, "pause")).await;
-    assert_eq!(confirm.status, StatusCode::OK);
-    assert!(confirm.body.contains("name=\"confirm_it_is_you\""));
-    assert_eq!(logged().await.len(), before);
+    let later = server.post(&mut admin, post, &ask(71, "pause")).await;
+    assert_eq!(later.status, StatusCode::SEE_OTHER, "{}", later.body);
+    assert_eq!(logged().await.len(), before + 2);
 }
 
-/// App actions (step s64, 64f): the app gets the one request, after the
-/// admin confirmed, and its key is nowhere else. At most ten in a minute,
+/// App actions (step s64, 64f): the app gets the one request, with an old
+/// sign-in too (#636), and its key is nowhere else. At most ten in a minute,
 /// however fast they are pressed.
 #[tokio::test]
 async fn an_app_action_is_sent_once_and_its_key_stays_out_of_sight() {
@@ -2121,16 +2277,7 @@ async fn an_app_action_is_sent_once_and_its_key_stays_out_of_sight() {
         })
         .await
         .unwrap();
-    let confirm = server.post(&mut admin, post, &form).await;
-    assert!(confirm.body.contains("name=\"confirm_it_is_you\""));
-    assert_eq!(sent(), 0, "not before the admin confirmed");
-    let done = server
-        .post(
-            &mut admin,
-            post,
-            &format!("{form}&confirm_it_is_you={}", encoded(PASSWORD)),
-        )
-        .await;
+    let done = server.post(&mut admin, post, &form).await;
     assert_eq!(done.location(), format!("{page}&said=done"));
     assert_eq!(sent(), 1);
     let mut texts = vec![done.location().to_string()];
@@ -2590,6 +2737,128 @@ async fn app_widgets_show_an_apps_news_and_never_its_key() {
     assert!(jobs.iter().any(|job| job.secret.is_err()));
 }
 
+/// #644: a tile can pick a connected app, whose address and key are used;
+/// boxes left empty by other kinds don't stand in the way.
+#[tokio::test]
+async fn a_tile_can_use_a_connected_app() {
+    const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
+    let (sonarr, _seen) = fake_sonarr(KEY).await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    // The first widget makes the connection.
+    add_tile(
+        &server,
+        &mut admin,
+        &board,
+        &format!(
+            "kind=widget&title=One&service=sonarr&access=same&fetch_from={}&secret={KEY}",
+            encoded(&sonarr)
+        ),
+    )
+    .await;
+    let connection: i64 = server
+        .db
+        .call(|db| db.query_row("SELECT id FROM app_connections", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    // No address and no key typed.
+    let added = add_tile(
+        &server,
+        &mut admin,
+        &board,
+        &format!("kind=widget&title=Two&service=sonarr&access=same&connection={connection}"),
+    )
+    .await;
+    assert!(
+        added.location().ends_with("notice=tile_added"),
+        "{}",
+        added.body
+    );
+    // Another app's connection is refused.
+    let refused = add_tile(
+        &server,
+        &mut admin,
+        &board,
+        &format!("kind=widget&title=Three&service=radarr&access=same&connection={connection}"),
+    )
+    .await;
+    assert!(
+        refused.body.contains("is a different app"),
+        "{}",
+        refused.body
+    );
+    // A note with the list left on a connection is still just a note.
+    let note = add_tile(
+        &server,
+        &mut admin,
+        &board,
+        &format!("kind=note&title=Four&body=Hi&access=same&service=sonarr&connection={connection}"),
+    )
+    .await;
+    assert!(
+        note.location().ends_with("notice=tile_added"),
+        "{}",
+        note.body
+    );
+}
+
+/// #651: with two connections for one app at one address, the form's pick
+/// is the connection the tile gets, not the first one at that address.
+#[tokio::test]
+async fn a_tile_gets_the_connection_picked_on_the_form() {
+    const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
+    let (sonarr, _seen) = fake_sonarr(KEY).await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    add_tile(
+        &server,
+        &mut admin,
+        &board,
+        &format!(
+            "kind=widget&title=One&service=sonarr&access=same&fetch_from={}&secret={KEY}",
+            encoded(&sonarr)
+        ),
+    )
+    .await;
+    // A second connection for the same app and address, with no key.
+    let second: i64 = server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO app_connections (name, kind, address, created_at)
+                 SELECT 'Second', kind, address, 0 FROM app_connections",
+                [],
+            )?;
+            Ok(db.last_insert_rowid())
+        })
+        .await
+        .unwrap();
+    // Picked without a key of its own: refused, where it used to be put
+    // on the first connection without a word.
+    let pick = format!("kind=widget&title=Two&service=sonarr&access=same&connection={second}");
+    add_tile(&server, &mut admin, &board, &pick).await;
+    let widgets: i64 = server
+        .db
+        .call(|db| db.query_row("SELECT COUNT(*) FROM widgets", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(widgets, 1);
+    let on_second: i64 = server
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM widgets WHERE connection_id = ?1",
+                [second],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(on_second, 0);
+}
+
 #[tokio::test]
 async fn a_saved_widget_key_is_never_sent_somewhere_new() {
     const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
@@ -2723,6 +2992,151 @@ async fn a_saved_widget_key_is_never_sent_somewhere_new() {
         .await
         .unwrap();
     assert!(stored.unwrap().contains("New news"));
+}
+
+/// Default's top of a dashboard (0.0.5): how the apps this person sees there
+/// are, and which were down in the last 24 hours, with no word of the ones
+/// they don't; not in other themes, nor once the board's owner turns it off.
+#[tokio::test]
+async fn default_says_the_last_day_only_of_apps_the_viewer_sees() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    server
+        .post(
+            &mut admin,
+            "/admin/dashboards",
+            &format!("id={board}&name=Home&access=signed_in"),
+        )
+        .await;
+    for (title, access) in [("Films", "same"), ("Vault", "admins")] {
+        let added = add_tile(
+            &server,
+            &mut admin,
+            &board,
+            &format!(
+                "kind=app&title={title}&address=http%3A%2F%2F{title}.lan&width=1&height=1&access={access}"
+            ),
+        )
+        .await;
+        assert!(
+            added.location().contains("notice=tile_added"),
+            "{}",
+            added.body
+        );
+    }
+    server
+        .db
+        .call(|db| {
+            db.execute("UPDATE tiles SET up = 1", [])?;
+            db.execute("UPDATE board_apps SET up = 1", [])?;
+            let found: Vec<(String, String)> = db
+                .prepare("SELECT name, address FROM board_apps")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(found.len(), 2);
+            for (name, address) in found {
+                let asked = bottleship::boards::apps::check_address(&address, "").unwrap();
+                // Films lost one answer, which is no outage; then both were
+                // down for ten minutes.
+                let lost = if name == "Films" { 0 } else { 1 };
+                for (ago, up) in [(9_000, lost), (8_940, 1), (1_200, 0), (900, 0), (600, 1)] {
+                    db.execute(
+                        "INSERT INTO uptime_checks (address, at, up) VALUES (?1, ?2, ?3)",
+                        (&asked, now() - ago, up),
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let page = format!("/dashboard?id={board}");
+    let status = format!("/dashboard/status?id={board}");
+    // Default is the theme of a new site.
+    let mine = server.get(&mut robin, BOTTLESHIP, &page).await.body;
+    assert!(mine.contains("data-day"), "{mine}");
+    assert!(mine.contains("The app here is up"), "{mine}");
+    assert!(
+        mine.contains("Down in the last 24 hours: Films for 10 minutes."),
+        "{mine}"
+    );
+    assert!(!mine.contains("Vault"), "{mine}");
+    // No clock arc: words only.
+    assert!(!mine.contains("day-arc"), "{mine}");
+    let sent = server.get(&mut robin, BOTTLESHIP, &status).await.body;
+    assert!(sent.contains("Films for 10 minutes") && !sent.contains("Vault"));
+
+    let all = server.get(&mut admin, BOTTLESHIP, &page).await.body;
+    assert!(all.contains("All 2 apps here are up"), "{all}");
+    assert!(all.contains("Vault for 10 minutes"), "{all}");
+    // While the board is being edited it says nothing; its room stays, for
+    // the globe behind it.
+    let editing = server
+        .get(&mut admin, BOTTLESHIP, &format!("{page}&edit=1"))
+        .await
+        .body;
+    assert!(editing.contains("data-day"), "{editing}");
+    assert!(!editing.contains("day-words"), "{editing}");
+
+    // The board's owner can turn it off, and back on.
+    let settings = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/board/settings?id={board}"),
+        )
+        .await
+        .body;
+    assert!(settings.contains("name=\"top_off\""), "{settings}");
+    server
+        .post(
+            &mut admin,
+            "/admin/board/settings",
+            &format!("id={board}&opacity=100&top_off=1"),
+        )
+        .await;
+    let off = server.get(&mut robin, BOTTLESHIP, &page).await.body;
+    assert!(!off.contains("data-day"), "{off}");
+    let sent = server.get(&mut robin, BOTTLESHIP, &status).await.body;
+    assert!(!sent.contains("\"day\""), "{sent}");
+    server
+        .post(
+            &mut admin,
+            "/admin/board/settings",
+            &format!("id={board}&opacity=100"),
+        )
+        .await;
+    let on = server.get(&mut robin, BOTTLESHIP, &page).await.body;
+    assert!(on.contains("data-day"), "{on}");
+
+    // The glow around the widgets has a switch of its own there, and it stays
+    // as it was saved.
+    assert!(
+        settings.contains("name=\"glow_off\" value=\"1\" aria"),
+        "{settings}"
+    );
+    server
+        .post(
+            &mut admin,
+            "/admin/board/settings",
+            &format!("id={board}&opacity=100&glow_off=1"),
+        )
+        .await;
+    let saved = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/board/settings?id={board}"),
+        )
+        .await
+        .body;
+    assert!(
+        saved.contains("name=\"glow_off\" value=\"1\" checked"),
+        "{saved}"
+    );
 }
 
 /// Step 49b: a widget's numbers are kept and graphed for admins, and a
@@ -4142,12 +4556,15 @@ async fn the_item_and_board_settings_pages_are_routed_and_admin_only() {
         .post(
             &mut admin,
             "/admin/board/settings",
-            &format!("id={family}&opacity=101&item_radius=md"),
+            &format!("id={family}&opacity=101&container_opacity=101&item_radius=md"),
         )
         .await;
     assert_eq!(refused.status, StatusCode::OK, "{}", refused.body);
     assert!(
-        refused.body.contains("Enter a whole number from 0 to 100."),
+        refused.body.contains("Enter a whole number from 0 to 100.")
+            && refused
+                .body
+                .contains("Enter a whole number from 0 to 100, or leave it empty."),
         "{}",
         refused.body
     );
@@ -5962,6 +6379,307 @@ async fn save_page(
     server.upload(admin, "/admin/page", &parts).await
 }
 
+const PNG: &[u8] =
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
+
+#[tokio::test]
+async fn admins_make_pages_and_the_sign_in_screen_welcomes_strangers() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "Robin", None).await;
+    let mut stranger = Browser::default();
+
+    // A Help page from its template: it starts with text and a layout.
+    let help = make_page(&server, &mut admin, "help", "").await;
+    let editor = server
+        .get(&mut admin, BOTTLESHIP, &format!("/admin/page?id={help}"))
+        .await;
+    assert!(editor.body.contains("# Signing in"));
+    assert!(editor.body.contains("value=\"help\" checked"));
+    // New pages are for admins only: Robin can't see it yet.
+    assert_eq!(
+        server.get(&mut robin, BOTTLESHIP, "/p/help").await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Filled in, with a picture and a link, for everyone.
+    let body = "Start here.\n\n# Signing in\nUse your name.\n\n![Where the sign-in button is](sign-in.png)\n\n# Apps\nSee [the dashboard](/dashboards) or [x](javascript:alert(1)).";
+    let saved = save_page(
+        &server,
+        &mut admin,
+        &help,
+        &[
+            ("title", "Help"),
+            ("slug", "help"),
+            ("layout", "help"),
+            ("body", body),
+            ("access", "everyone"),
+        ],
+        Some(("Sign In.PNG", PNG)),
+    )
+    .await;
+    assert!(
+        saved.location().ends_with("notice=picture_added"),
+        "{}",
+        saved.body
+    );
+
+    // The theme reaches it, like every page.
+    assert_eq!(use_theme(&server, &mut admin, "standard").await, "");
+    let page = server.get(&mut stranger, BOTTLESHIP, "/p/help").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("/static/theme.css?v=2"));
+    // The Help layout lists the big headings at the top.
+    assert!(page.body.contains("On this page"));
+    assert!(page.body.contains("href=\"#section-1\">Signing in</a>"));
+    assert!(page.body.contains("<h2 id=\"section-2\">Apps</h2>"));
+    // The picture, described, from Bottleship itself.
+    assert!(page.body.contains("alt=\"Where the sign-in button is\""));
+    let picture = server
+        .get(
+            &mut stranger,
+            BOTTLESHIP,
+            &format!("/page-picture?page={help}&name=sign-in.png"),
+        )
+        .await;
+    assert_eq!(picture.status, StatusCode::OK);
+    assert_eq!(picture.headers["content-type"], "image/png");
+    // A safe link works; one that could run code stays as text.
+    assert!(
+        page.body
+            .contains("<a href=\"/dashboards\">the dashboard</a>")
+    );
+    assert!(!page.body.contains("href=\"javascript"));
+    assert!(page.body.contains("[x](javascript:alert(1))"));
+
+    // Pictures must be pictures, and must be described.
+    let svg = save_page(
+        &server,
+        &mut admin,
+        &help,
+        &[
+            ("title", "Help"),
+            ("slug", "help"),
+            ("layout", "help"),
+            ("body", body),
+            ("access", "everyone"),
+        ],
+        Some(("evil.svg", b"<svg onload=alert(1)>")),
+    )
+    .await;
+    assert!(svg.body.contains("Choose a PNG, JPEG, GIF or WebP picture"));
+    let undescribed = save_page(
+        &server,
+        &mut admin,
+        &help,
+        &[
+            ("title", "Help"),
+            ("slug", "help"),
+            ("layout", "help"),
+            ("body", "![](sign-in.png)"),
+            ("access", "everyone"),
+        ],
+        None,
+    )
+    .await;
+    assert!(
+        undescribed
+            .body
+            .contains("Every picture needs a description")
+    );
+
+    // A questions-and-answers page opens each answer from its question.
+    let faq = make_page(&server, &mut admin, "faq", "").await;
+    save_page(
+        &server,
+        &mut admin,
+        &faq,
+        &[
+            ("title", "Questions"),
+            ("slug", "questions"),
+            ("layout", "faq"),
+            ("body", "# Can I invite a friend?\nYes."),
+            ("access", "signed_in"),
+        ],
+        None,
+    )
+    .await;
+    let questions = server.get(&mut robin, BOTTLESHIP, "/p/questions").await;
+    assert!(
+        questions
+            .body
+            .contains("<summary>Can I invite a friend?</summary>")
+    );
+    // Signed-in only: a stranger is asked to sign in first.
+    let away = server.get(&mut stranger, BOTTLESHIP, "/p/questions").await;
+    assert!(away.location().starts_with("/login?next="));
+    // A draft is for admins only.
+    save_page(
+        &server,
+        &mut admin,
+        &faq,
+        &[
+            ("title", "Questions"),
+            ("slug", "questions"),
+            ("layout", "faq"),
+            ("body", "x"),
+            ("access", "signed_in"),
+            ("draft", "1"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(
+        server
+            .get(&mut robin, BOTTLESHIP, "/p/questions")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // No homepage (2026-11-13): strangers always get the sign-in screen.
+    assert_eq!(
+        server.get(&mut stranger, BOTTLESHIP, "/").await.location(),
+        "/login"
+    );
+    assert_eq!(
+        server
+            .post(&mut admin, "/admin/homepage", "homepage=page%3A1")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // It carries the admin's message (the page format, links checked) and
+    // links to pages open to everyone: Help, but not the members' page.
+    let message = "This is the Harbour family server, not a scam.\n\nAsk [X](mailto:x@example.com) for an account. [x](javascript:alert(1))\n\n# Down for maintenance\nSaturday morning.";
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/settings/sign-in-message",
+            &format!("sign_in_message={}", encoded(message)),
+        )
+        .await;
+    assert!(
+        saved.location().contains("notice=message_saved"),
+        "{}",
+        saved.body
+    );
+    let door = server.get(&mut stranger, BOTTLESHIP, "/login").await;
+    assert_eq!(door.status, StatusCode::OK);
+    assert!(
+        door.body
+            .contains("<p>This is the Harbour family server, not a scam.</p>")
+    );
+    assert!(
+        door.body.contains("<a href=\"mailto:x@example.com\">X</a>"),
+        "{}",
+        door.body
+    );
+    assert!(!door.body.contains("href=\"javascript"));
+    assert!(door.body.contains("<h2>Down for maintenance</h2>"));
+    assert!(door.body.contains("Help and information"));
+    assert!(door.body.contains("<a href=\"/p/help\">Help</a>"));
+    assert!(!door.body.contains("/p/questions"));
+    // The sign-in form is still there.
+    assert!(door.body.contains("name=\"password\""));
+    // Too long: refused, the old message stays.
+    let long = "x".repeat(2001);
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/settings/sign-in-message",
+            &format!("sign_in_message={long}"),
+        )
+        .await;
+    assert!(
+        refused.body.contains("2000 characters or fewer"),
+        "{}",
+        refused.body
+    );
+    assert!(
+        server
+            .get(&mut stranger, BOTTLESHIP, "/login")
+            .await
+            .body
+            .contains("not a scam")
+    );
+
+    // Signed in: each rank opens to its dashboard, else Bottleship Home.
+    assert_eq!(
+        server.get(&mut robin, BOTTLESHIP, "/").await.status,
+        StatusCode::OK
+    );
+    let dashboard = add_dashboard(&server, &mut admin, "Server").await;
+    let set = server
+        .post(
+            &mut admin,
+            "/admin/landing",
+            &format!("home_admins=dashboard%3A{dashboard}&home_users=dashboard%3A{dashboard}"),
+        )
+        .await;
+    assert_eq!(set.location(), "/admin/landing?notice=saved");
+    assert_eq!(
+        server.get(&mut admin, BOTTLESHIP, "/").await.location(),
+        format!("/dashboard?id={dashboard}")
+    );
+    // A dashboard Robin may not see: Bottleship Home instead.
+    assert_eq!(
+        server.get(&mut robin, BOTTLESHIP, "/").await.status,
+        StatusCode::OK
+    );
+    // A tampered value is Bottleship Home.
+    server
+        .post(
+            &mut admin,
+            "/admin/landing",
+            "home_admins=https%3A%2F%2Fevil.example",
+        )
+        .await;
+    assert_eq!(
+        server.get(&mut admin, BOTTLESHIP, "/").await.status,
+        StatusCode::OK
+    );
+
+    // Members can't change pages, landing or the message.
+    for (path, form) in [
+        ("/admin/pages", "template=blank&title=Mine".to_string()),
+        (
+            "/admin/landing",
+            format!("home_users=dashboard%3A{dashboard}"),
+        ),
+        (
+            "/admin/settings/sign-in-message",
+            "sign_in_message=hi".to_string(),
+        ),
+        ("/admin/pages/delete", format!("id={help}")),
+    ] {
+        assert_eq!(
+            server.post(&mut robin, path, &form).await.status,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+
+    let log = server.get(&mut admin, BOTTLESHIP, "/admin/activity").await;
+    assert!(log.body.contains("Added a page"));
+    assert!(log.body.contains("Changed a page"));
+}
+
+/// A form value, encoded the way a browser sends it.
+fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 // ----- files on disk, any size (2026-11-13 and 2026-11-14) ----------------
 
 /// The files kept in the data folder's website store, not counting any
@@ -6787,6 +7505,68 @@ async fn app_connections_need_two_factor() {
         .get(&mut admin, BOTTLESHIP, "/admin/connections")
         .await;
     assert!(!page.body.contains("http://sonarr:8989"));
+}
+
+#[tokio::test]
+async fn settings_that_need_two_factor_say_so_before_anything_is_filled_in() {
+    let server = Server::new().await;
+    let mut owner = server.signed_in_two_step("Sam", PASSWORD).await;
+    let mut plain = server.password_only_admin(&mut owner).await;
+    for path in [
+        "/admin/machines",
+        "/admin/connections",
+        "/admin/notifications",
+        "/admin/tokens",
+    ] {
+        let page = server.get(&mut plain, BOTTLESHIP, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(
+            page.body.contains("<fieldset class=\"gated\" disabled"),
+            "{path}: {}",
+            page.body
+        );
+        // The way out leads back to this page.
+        let link = format!("/account?then={path}#two-factor-heading");
+        assert!(page.body.contains(&link), "{path}: {}", page.body);
+        assert!(!page.body.contains("sign in again"), "{path}");
+        let page = server.get(&mut owner, BOTTLESHIP, path).await;
+        assert!(!page.body.contains("class=\"gated\""), "{path}");
+    }
+    // Cloudflare is the owner's: a Co-Admin is told that instead.
+    let page = server
+        .get(&mut owner, BOTTLESHIP, "/admin/cloudflare")
+        .await;
+    assert!(!page.body.contains("class=\"gated\""), "{}", page.body);
+    // Hiding a found app needs no two-factor, so that list stays usable.
+    let page = server
+        .get(&mut plain, BOTTLESHIP, "/admin/connections?tab=found")
+        .await;
+    assert!(page.body.contains("two-factor-heading"), "{}", page.body);
+    assert!(!page.body.contains("class=\"gated\""), "{}", page.body);
+}
+
+#[tokio::test]
+async fn the_add_app_form_knows_which_apps_use_an_account_domain() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = server
+        .get(&mut admin, BOTTLESHIP, "/admin/connections")
+        .await;
+    let kinds = page
+        .body
+        .split("data-for-kinds=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the domain box names its apps");
+    let kinds = kinds.replace("&quot;", "\"");
+    let kinds: Vec<String> = serde_json::from_str(&kinds).unwrap();
+    for app in ["synapse", "stalwart", "stalwart-lock"] {
+        assert!(kinds.iter().any(|kind| kind == app), "{app}: {kinds:?}");
+    }
+    assert!(!kinds.iter().any(|kind| kind == "sonarr"), "{kinds:?}");
+    // The box and the address are on the page, so both work with no script.
+    assert!(page.body.contains("name=\"account_domain\""));
+    assert!(page.body.contains("name=\"public_address\""));
 }
 
 #[tokio::test]
@@ -8712,7 +9492,8 @@ async fn menu_links(server: &Server) -> Vec<(String, String, String)> {
         .unwrap()
 }
 
-// #481 (2026-12-06)
+// #481 (2026-12-06): Organizr has no dashboard, so there is
+// an Import entry under Server.
 #[tokio::test]
 async fn import_is_under_server_with_the_apps_upload() {
     let server = Server::new().await;
@@ -8737,6 +9518,7 @@ async fn import_is_under_server_with_the_apps_upload() {
         "action=\"/admin/import/stacks\"",
         "action=\"/admin/import/alerts\"",
         "action=\"/admin/import/devices\"",
+        "action=\"/admin/import/homelable\"",
         "action=\"/admin/dashboards/import\"",
         "What isn't brought over",
     ] {
@@ -8751,7 +9533,9 @@ async fn import_is_under_server_with_the_apps_upload() {
         .get(&mut admin, BOTTLESHIP, "/admin/dashboards")
         .await;
     assert!(
-        dashboards.body.contains("href=\"/admin/import\""),
+        dashboards
+            .body
+            .contains("href=\"/admin/import?from=homarr\""),
         "{}",
         dashboards.body
     );
@@ -9199,7 +9983,9 @@ async fn tick_all_and_untick_all_work_without_scripts_and_keep_the_ticket() {
     let read = upload_services(&server, &mut admin, services).await;
     let ticket = ticket_in(&read.body);
     assert_eq!(ticks(&read.body), "add=1&add=3");
-    // Ordinary form buttons: no script needed.
+    // With scripts "Select all" does this, so the buttons are only for
+    // browsers without: ordinary form buttons.
+    assert_eq!(read.body.matches("<noscript><button").count(), 1);
     for words in [
         "<th scope=\"col\">Add</th>",
         "formaction=\"/admin/dashboards/import/tick\" name=\"tick\" value=\"all\">Tick all</button>",
@@ -10214,7 +11000,7 @@ async fn the_container_map_is_for_two_step_admins_and_shows_the_way_in() {
         .await
         .unwrap();
 
-    // Settings, Containers has settings only (2026-12-14): the map is one
+    // Container settings has settings only (2026-12-14): the map is one
     // host's page, a link away.
     let settings = server.get(&mut sam, BOTTLESHIP, "/admin/containers").await;
     assert_eq!(settings.status, StatusCode::OK, "{}", settings.body);
@@ -10833,26 +11619,40 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
     assert_eq!(chosen.location(), "/account?notice=password_changed");
     let mut robin = server.signed_in_two_step("Robin", "my own password").await;
 
-    for (browser, name) in [(&mut sam, "Vault"), (&mut robin, "Spare")] {
+    for (browser, name, allow, own_user) in [
+        (&mut sam, "Vault", "&allow=containers", false),
+        (
+            &mut robin,
+            "Spare",
+            "&allow=containers&allow=unit_control",
+            true,
+        ),
+    ] {
         let added = server
             .post(
                 browser,
                 "/admin/machines",
-                &format!("name={name}&address=https%3A%2F%2Fship.example.com"),
+                &format!("name={name}&address=https%3A%2F%2Fship.example.com{allow}"),
             )
             .await;
         assert_eq!(added.status, StatusCode::OK, "{}", added.body);
         // Three ways to run apps, each with its own steps (#520): root
-        // Podman has a user and a rule of its own, and reads the quadlet folder.
+        // Podman reads the quadlet folder, and needs a user and a rule of its
+        // own only for what Ghostship can't do as root.
         for part in [
             "How do your apps run?",
             "sudo podman ps",
-            "User=61500:61500",
             "GHOSTSHIP_QUADLETS=/quadlets",
-            "SocketGroup=ghostship",
             "With Docker",
         ] {
             assert!(added.body.contains(part), "{part}: {}", added.body);
+        }
+        for (part, shown) in [
+            ("User=0:0", !own_user),
+            ("User=61500:61500", own_user),
+            ("SocketGroup=ghostship", own_user),
+        ] {
+            assert_eq!(added.body.contains(part), shown, "{part}: {}", added.body);
         }
     }
     let id_of = |name: &'static str| {
@@ -10886,6 +11686,12 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         (
             "/admin/machines/allow",
             format!("id={vault}&allow=stats&code=123456"),
+        ),
+        // Words that would be signed with a passkey (#610) change nothing
+        // either: the form itself is the same route.
+        (
+            "/admin/machines/allow",
+            format!("id={vault}&allow=stats&signature=AAAA"),
         ),
         (
             "/admin/machines/limits",
@@ -10983,6 +11789,41 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         "{}",
         shown.body
     );
+    // #624: the file for its host-only permissions neither.
+    let file = server
+        .get(
+            &mut robin,
+            BOTTLESHIP,
+            &format!("/admin/machines/file?id={vault}&word=console"),
+        )
+        .await;
+    assert_eq!(file.location(), "/admin/machines?notice=owner_only");
+    // On a machine of their own it shows, with no pairing code in it.
+    let file = server
+        .get(
+            &mut robin,
+            BOTTLESHIP,
+            &format!("/admin/machines/file?id={spare}&word=system_logs&word=stats"),
+        )
+        .await;
+    assert!(
+        file.body.contains("/var/log/journal:/journal:ro"),
+        "{}",
+        file.body
+    );
+    assert!(!file.body.contains("GHOSTSHIP_PAIR_CODE"), "{}", file.body);
+    // Which lines to leave out for readings only, as when it was added.
+    assert!(
+        file.body.contains("/run/user-bus, /quadlets, journal"),
+        "{}",
+        file.body
+    );
+    // Not connected: its passkeys can't be read, and the page says so.
+    assert!(
+        file.body.contains("GHOSTSHIP_PASSKEY line"),
+        "{}",
+        file.body
+    );
     let codes: i64 = {
         let vault = vault.clone();
         server
@@ -11038,7 +11879,7 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
 }
 
 /// Stage 3: removing the last paired machine hides its pages again, and
-/// Settings → Hosts says so once, and that nothing was deleted.
+/// Settings → Host settings says so once, and that nothing was deleted.
 #[tokio::test]
 async fn removing_the_last_paired_machine_says_nothing_was_deleted() {
     let server = Server::new().await;
@@ -11133,6 +11974,98 @@ async fn high_impact_admin_changes_ask_confirm_its_you() {
     assert_eq!(counts(&server).await, before, "nothing was made");
 }
 
+/// #636, #637: with an old sign-in, everyday actions, the safer side of a
+/// switch, and what a host's own code protects don't ask for the password.
+/// The other side, and a host's permissions without a code, do.
+#[tokio::test]
+async fn everyday_and_safer_changes_do_not_ask_for_the_password() {
+    let server = Server::new().await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE sessions SET created_at = created_at - 3600, confirmed_at = NULL",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    for (path, form, asks) in [
+        (
+            "/admin/machines/action",
+            "id=x&container=web&action=restart",
+            false,
+        ),
+        (
+            "/admin/machines/unit",
+            "id=x&unit=ssh.service&action=restart",
+            false,
+        ),
+        (
+            "/admin/network/wake",
+            "mac=02:00:00:00:00:01&machine=x",
+            false,
+        ),
+        ("/admin/machines/pod", "id=x&pod=web&action=restart", false),
+        ("/admin/machines/pod", "id=x&pod=web&action=remove", true),
+        ("/admin/notifications/save", "do=domain&on=1", false),
+        (
+            "/admin/notifications/save",
+            "do=add&address=ntfy%3A%2F%2Fx",
+            true,
+        ),
+        ("/admin/notifications/save", "do=remove&id=1", true),
+        ("/admin/cloudflare/mode", "mode=off&caddy=caddy", false),
+        ("/admin/cloudflare/mode", "mode=direct&caddy=caddy", true),
+        (
+            "/admin/cloudflare/online/address",
+            "domain=example.com",
+            true,
+        ),
+        (
+            "/admin/cloudflare/online/way",
+            "caddy=https%3A%2F%2Fcaddy",
+            true,
+        ),
+        ("/admin/cloudflare/online/token", "token=x", true),
+        ("/admin/cloudflare/online/trust", "address=127.0.0.1", true),
+        ("/admin/cloudflare/online/go", "", true),
+        (
+            "/admin/caddy/strict-limits",
+            "strict_account_limits=1",
+            false,
+        ),
+        ("/admin/caddy/strict-limits", "", true),
+        ("/admin/caddy/admin-home-only", "admin_home_only=1", false),
+        ("/admin/caddy/admin-home-only", "", true),
+        (
+            "/admin/machines/allow",
+            "id=x&allow=logs&code=123456",
+            false,
+        ),
+        ("/admin/machines/allow", "id=x&allow=logs&code=", true),
+        ("/admin/machines/allow", "id=x&allow=logs", true),
+        (
+            "/machines/system/change",
+            "id=x&do=lock&on=robin&code=123456",
+            false,
+        ),
+        ("/admin/machines/remove", "id=x", true),
+        ("/admin/caddy/offline", "", false),
+    ] {
+        let answer = server.post(&mut sam, path, form).await;
+        assert_eq!(
+            answer.body.contains("confirm_it_is_you"),
+            asks,
+            "{path} {form}: {} {}",
+            answer.status,
+            answer.body
+        );
+        assert_ne!(answer.status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
 /// #177, #192, #193: Co-Admins run Bottleship, but the Admin's own outside
 /// accounts are the Admin's: a Co-Admin can't set the backup passphrase or
 /// download a backup (it opens every secret), change or forget the mail
@@ -11210,6 +12143,26 @@ async fn a_co_admin_cant_use_the_admins_backups_mail_or_cloudflare() {
             "/admin/cloudflare",
         ),
         ("/admin/cloudflare/tunnel/show", "", "/admin/cloudflare"),
+        (
+            "/admin/cloudflare/online/address",
+            "domain=lees.example.com",
+            "/admin/cloudflare/online",
+        ),
+        (
+            "/admin/cloudflare/online/way",
+            "caddy=https%3A%2F%2Felsewhere.example",
+            "/admin/cloudflare/online",
+        ),
+        (
+            "/admin/cloudflare/online/token",
+            "token=lees-own-token",
+            "/admin/cloudflare/online",
+        ),
+        (
+            "/admin/cloudflare/online/trust",
+            "address=127.0.0.1",
+            "/admin/cloudflare/online",
+        ),
         ("/admin/cloudflare/tunnel/remove", "", "/admin/cloudflare"),
         (
             "/admin/cloudflare/publish",
@@ -13819,7 +14772,8 @@ async fn the_old_alerts_page_sends_saved_links_on() {
         notifications.body
     );
     assert!(notifications.body.contains("Status checks"));
-    assert!(!notifications.body.contains("See all alerts"));
+    // No link to the old page; the bell's "See all alerts" is Activity → Alerts.
+    assert!(!notifications.body.contains("/admin/monitor/firing"));
 }
 
 #[tokio::test]
@@ -14333,18 +15287,4 @@ async fn a_database_checks_account_and_password_change_without_losing_its_histor
         )
         .await;
     assert_eq!(sealed(&server).await.1, None);
-}
-
-fn encoded(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
 }

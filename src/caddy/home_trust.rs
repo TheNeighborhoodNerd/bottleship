@@ -1,5 +1,5 @@
 //! Telling home from outside once Bottleship is online (security review,
-//! 2026-11-13).
+//! 2026-11-13: enforce where possible, otherwise warn and detect).
 //!
 //! Online, everything arrives through the owner's proxy, and Bottleship learns the
 //! visitor's address from it. Most set-ups report the real address. Some
@@ -170,6 +170,20 @@ pub fn looks_like_a_gateway(visitor: IpAddr, peer: IpAddr) -> bool {
         }
         _ => false,
     }
+}
+
+/// The address a tunnel was seen at isn't its own: it is Caddy's, or a
+/// gateway's that hands on everybody's traffic (`cloudflared` on the
+/// computer itself, Caddy in a container behind a published port). Trusting
+/// it would let anyone at home say which address they come from.
+pub fn is_shared_address(visitor: IpAddr, peer: IpAddr) -> bool {
+    is_shared_with(visitor, peer, default_route_gateway())
+}
+
+fn is_shared_with(visitor: IpAddr, peer: IpAddr, default_route: Option<IpAddr>) -> bool {
+    proxy_reported_itself(visitor, peer)
+        || looks_like_a_gateway(visitor, peer)
+        || looks_like_container_gateway(visitor, default_route)
 }
 
 fn fingerprint(code: &str) -> String {
@@ -479,6 +493,20 @@ mod tests {
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap_or(IpAddr::from([0, 0, 0, 0]))
+    }
+
+    #[test]
+    fn a_tunnel_is_only_trusted_at_an_address_of_its_own() {
+        let peer = ip("172.20.0.4");
+        let route = Some(ip("10.89.3.254"));
+        // The gateway of Caddy's network, a container network's gateway
+        // elsewhere, Bottleship's own way out, and Caddy itself.
+        for shared in ["172.20.0.1", "10.89.0.1", "10.89.3.254", "172.20.0.4"] {
+            assert!(is_shared_with(ip(shared), peer, route), "{shared}");
+        }
+        assert!(!is_shared_with(ip("172.20.0.7"), peer, route));
+        // All on one computer, no containers.
+        assert!(!is_shared_with(ip("127.0.0.1"), ip("127.0.0.1"), None));
     }
 
     #[test]

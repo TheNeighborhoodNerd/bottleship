@@ -439,7 +439,8 @@ pub fn check(db: &Connection, series: i64, at: i64, value: f64) -> rusqlite::Res
                 _ => cleared_tail(&rule, value),
             };
             let note = if room == Room::Last { HELD_NOTE } else { "" };
-            events::record(db, kind, &fitted(&about, &[&tail, note].concat()), at)?;
+            let said = fitted(&about, &[&tail, note].concat());
+            events::record_about(db, kind, &said, &thing(rule.id), false, at)?;
             next = raised(next, kind);
         }
         db.execute(
@@ -560,15 +561,22 @@ pub fn arrive(
         {
             let note = if room == Room::Last { HELD_NOTE } else { "" };
             let tail = [&unwatched_tail(&gone.rule), note].concat();
-            events::record(
+            events::record_about(
                 db,
                 EventKind::NumberCleared,
                 &fitted(&gone.about, &tail),
+                &thing(gone.rule.id),
+                false,
                 now,
             )?;
         }
     }
     Ok(())
+}
+
+/// What a rule's alerts are about, the same for its start and its end.
+fn thing(rule: i64) -> String {
+    [events::RULE, &rule.to_string()].concat()
 }
 
 fn unwatched_tail(rule: &Rule) -> String {

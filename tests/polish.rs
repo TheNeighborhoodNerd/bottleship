@@ -164,6 +164,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -175,6 +176,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -1402,6 +1404,103 @@ async fn website_redirects_fill_gaps_and_a_private_site_is_checked_first() {
         first.location()
     );
     assert_eq!(first.header("x-robots-tag"), "noindex");
+}
+
+#[tokio::test]
+async fn error_pages_are_themed_and_the_admin_may_choose_one() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let applied = server
+        .upload(
+            &mut admin,
+            "/admin/look/apply",
+            &[
+                Part::Text("theme", "standard"),
+                Part::Text("accent", ""),
+                Part::Text("font", "theme"),
+                Part::Text("corners", "theme"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        applied.location(),
+        "/admin/look?notice=applied",
+        "{}",
+        applied.body
+    );
+    let mut visitor = Browser::default();
+
+    let lost = server.get(&mut visitor, "/no/such/page").await;
+    assert_eq!(lost.status, StatusCode::NOT_FOUND);
+    assert!(lost.body.contains("<h1>Page not found</h1>"));
+    assert!(lost.body.contains("/static/theme.css?v=2"));
+    assert!(lost.body.contains("href=\"/\">Back to the start</a>"));
+    assert_eq!(lost.header("x-robots-tag"), "noindex");
+
+    let lost_page = server
+        .page(&mut admin, "Oops", "oops", "everyone", false, "")
+        .await;
+    let private = server
+        .page(&mut admin, "Private", "private", "signed_in", false, "")
+        .await;
+    // A page that isn't open to everyone can't be chosen.
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/settings/not-found",
+            &format!("not_found_page={private}"),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::OK);
+    assert!(refused.body.contains("not open to everyone"));
+    let chosen = server
+        .post(
+            &mut admin,
+            "/admin/settings/not-found",
+            &format!("not_found_page={lost_page}"),
+        )
+        .await;
+    assert!(
+        chosen
+            .location()
+            .starts_with("/admin/pages?notice=not_found_saved")
+    );
+    let shown = server.get(&mut visitor, "/no/such/page").await;
+    assert_eq!(shown.status, StatusCode::NOT_FOUND);
+    assert!(shown.body.contains("<h1>Oops</h1>"));
+    assert!(!shown.body.contains("og:"));
+    assert_eq!(shown.header("x-robots-tag"), "noindex");
+
+    // If the chosen page stops being public, Bottleship's own page returns.
+    let id = lost_page.clone();
+    let hidden = server
+        .upload(
+            &mut admin,
+            "/admin/page",
+            &[
+                Part::Text("id", &id),
+                Part::Text("title", "Oops"),
+                Part::Text("slug", "oops"),
+                Part::Text("layout", "plain"),
+                Part::Text("body", "x"),
+                Part::Text("access", "signed_in"),
+                Part::File("picture", "", b""),
+            ],
+        )
+        .await;
+    assert!(hidden.location().ends_with("notice=saved"));
+    let shown = server.get(&mut visitor, "/no/such/page").await;
+    assert!(shown.body.contains("<h1>Page not found</h1>"));
+    assert!(!shown.body.contains("Oops"));
+    // "Use Bottleship's own" clears the choice.
+    let cleared = server
+        .post(&mut admin, "/admin/settings/not-found", "not_found_page=")
+        .await;
+    assert!(
+        cleared
+            .location()
+            .starts_with("/admin/pages?notice=not_found_saved")
+    );
 }
 
 // ----- f34: privacy -----------------------------------------------------------------

@@ -447,7 +447,7 @@ fn link_on_the_way(stack: &std::path::Path, source: &str, limits: &Limits) -> Op
         match std::fs::symlink_metadata(&at) {
             Ok(found) if found.file_type().is_symlink() => {
                 return Some(format!(
-                    "{source} goes through a symbolic link; a stack's folders are mounted only as real folders."
+                    "{source} goes through a symbolic link; folders are mounted only as real folders."
                 ));
             }
             Ok(_) => {}
@@ -458,6 +458,28 @@ fn link_on_the_way(stack: &std::path::Path, source: &str, limits: &Limits) -> Op
         }
     }
     None
+}
+
+/// The same walk for the folders of the machine a new container or a new
+/// volume mounts (2026-12-24): the engine follows a link inside a bind
+/// root wherever it leads, so each folder is walked from its bind root
+/// first. Named volumes (no path) are skipped; with `stack_powers` any
+/// folder may be mounted anyway.
+pub fn folder_link<'a>(
+    sources: impl Iterator<Item = &'a str>,
+    allowed: &[String],
+    bind_roots: &[String],
+) -> Option<String> {
+    folder_link_within(sources, &Limits::new(allowed, bind_roots))
+}
+
+fn folder_link_within<'a>(
+    sources: impl Iterator<Item = &'a str>,
+    limits: &Limits,
+) -> Option<String> {
+    sources
+        .filter(|source| source.starts_with('/'))
+        .find_map(|source| link_on_the_way(std::path::Path::new("/"), source, limits))
 }
 
 /// The stack as it will be on disk: what is there, without the files

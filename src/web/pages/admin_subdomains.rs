@@ -522,7 +522,8 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                 }
             }
         }
-        @if !apps.is_empty() {
+        // Only a Caddyfile has such a line.
+        @if !apps.is_empty() && !ui.traefik {
             p { (ui.t(Text::AppGateLineIntro)) }
             pre.config-text tabindex="0" { code { (crate::caddy::GATE_IMPORT_LINE) } }
         }

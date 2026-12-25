@@ -9,7 +9,8 @@
  *    grid and move aside; Close, Escape, Back or a click outside shut it (S4);
  *  - once a minute the list is read again and a change of state is said
  *    once, politely (S6).
- * Less motion asked for: a still trace and no animation.
+ * Less motion asked for, or more checks than MOST_MOVING: a still trace and
+ * no animation (with many, a check opened still moves).
  * (Allowed by the page's rules because it is Bottleship's own file.)
  */
 (function () {
@@ -57,6 +58,9 @@
   var COLOURS = { s: "--beat-up", w: "--beat-slow", b: "--beat-retry", f: "--beat-down" };
   var paint = null; // the theme's colours, read once
   var traces = [];
+  // More checks than this and the list stands still (#611), so a long list
+  // costs a slow device nothing.
+  var MOST_MOVING = 20;
 
   function colours(canvas) {
     if (paint) return paint;
@@ -103,12 +107,17 @@
       drawnStill: false,
     });
     if (observer) observer.observe(canvas);
+    if (sizes) sizes.observe(canvas);
   }
   var observer = window.IntersectionObserver ? new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
       traces.forEach(function (trace) { if (trace.canvas === entry.target) trace.seen = entry.isIntersecting; });
     });
+    wake();
   }) : null;
+  // A still trace is drawn again when its size changes (a check opening, the
+  // menu folding, the window).
+  var sizes = window.ResizeObserver ? new ResizeObserver(function () { wake(); }) : null;
 
   // One beat as far as `end` (0 to 1) of it; gives back where the pen is.
   function beat(pen, shape, left, width, base, height, end) {
@@ -127,19 +136,79 @@
     }
     return y;
   }
+  // How high the line is at `end` (0 to 1) of a beat.
+  function heightAt(shape, end, base, height) {
+    var k = 1;
+    while (k < shape.length - 1 && shape[k][0] < end) k += 1;
+    var a = shape[k - 1];
+    var b = shape[k];
+    var t = (end - a[0]) / (b[0] - a[0]);
+    return base - height * (a[1] + (b[1] - a[1]) * t * t * (3 - 2 * t));
+  }
+  // The beats from `first` up to `count`, the first check's at `left`.
+  function line(pen, ink, trace, h, span, left, first, count, flat) {
+    var base = h * 0.72;
+    var open = "";
+    for (var i = first; i < count; i += 1) {
+      var letter = trace.checks[i];
+      var mark = letter.toLowerCase();
+      var at = left + i * span;
+      var gap = letter !== mark || (i === 0 && !flat) ? GAP : 0;
+      if (gap || open !== mark) {
+        if (open) pen.stroke();
+        pen.strokeStyle = pen.fillStyle = pen.shadowColor = ink[mark];
+        pen.beginPath();
+        pen.moveTo(at + gap * span, base);
+        open = mark;
+      }
+      beat(pen, SHAPES[mark], at + gap * span, span * (1 - gap), base, h * 0.62, 1);
+      if (mark === "f") {
+        // Each failed check has its own notch, even in a long outage.
+        pen.moveTo(at + span / 2, base - 3);
+        pen.lineTo(at + span / 2, base + 3);
+        pen.moveTo(at + span, base);
+      }
+    }
+    if (open) pen.stroke();
+  }
+  // All of a check's beats on a picture of their own, drawn once: a moving
+  // trace slides it along. Drawing the line and its glow afresh each time kept
+  // a device without a graphics card busy with ten checks (#611).
+  var EDGE = 12; // room for the glow at both ends
+  function strip(trace, ink, h, span, ratio) {
+    var key = [trace.checks, h, span, ratio].join(" ");
+    if (trace.strip && trace.stripKey === key && trace.stripInk === ink) return trace.strip;
+    var picture = trace.strip || document.createElement("canvas");
+    var count = trace.checks.length;
+    // Browsers draw nothing on a picture that is too wide.
+    picture.width = Math.min(16000, Math.round((count * span + 2 * EDGE) * ratio));
+    picture.height = Math.round(h * ratio);
+    var pen = picture.getContext("2d");
+    pen.setTransform(picture.width / (count * span + 2 * EDGE), 0, 0, picture.height / h, 0, 0);
+    pen.lineWidth = h < 60 ? 1.55 : 2.25;
+    pen.lineCap = pen.lineJoin = "round";
+    pen.shadowBlur = ink.glow * ratio;
+    line(pen, ink, trace, h, span, EDGE, 0, count, false);
+    trace.strip = picture;
+    trace.stripKey = key;
+    trace.stripInk = ink;
+    return picture;
+  }
+  // Gives back whether this trace moves, so needs the next frame too.
   function draw(trace, now) {
     var canvas = trace.canvas;
     var ratio = window.devicePixelRatio || 1;
     var w = canvas.clientWidth;
     var h = canvas.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h) return false;
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
       canvas.width = Math.round(w * ratio);
       canvas.height = Math.round(h * ratio);
       trace.drawnStill = false;
     }
-    var resting = still || trace.down || trace.paused;
-    if (resting && trace.drawnStill) return;
+    var flat = still || (traces.length > MOST_MOVING && !trace.row.classList.contains("is-open"));
+    var resting = flat || trace.down || trace.paused;
+    if (resting && trace.drawnStill) return false;
     trace.drawnStill = resting;
     var ink = colours(canvas);
     var pen = canvas.getContext("2d");
@@ -165,50 +234,45 @@
         pen.arc(tip, base, dot, 0, 2 * Math.PI);
         pen.fill();
       }
-      return;
+      return false;
     }
     var count = trace.checks.length;
     var span = tip / Math.max(4, Math.min(10, Math.round(w / 80)));
-    // How many beats have been drawn so far; standing still, all of them.
-    var progress = still ? count : trace.start + now * trace.perSecond;
-    var newest = still ? count - 1 : Math.floor(progress);
-    var first = Math.max(0, newest - Math.ceil(tip / span));
-    var open = "";
-    var y = base;
-    var broken = false;
-    for (var i = first; i <= newest; i += 1) {
-      var at = (((i + trace.shift) % count) + count) % count;
-      var letter = trace.checks[at];
-      var mark = letter.toLowerCase();
-      var left = tip - (progress - i) * span;
-      var end = i === newest ? progress - i : 1;
-      var gap = letter !== mark || (at === 0 && !still) ? GAP : 0;
-      broken = end <= gap;
-      if (gap || open !== mark) {
-        if (open) pen.stroke();
-        open = "";
-      }
-      if (broken) continue;
-      if (!open) {
-        colour(mark);
-        pen.beginPath();
-        pen.moveTo(left + gap * span, base);
-        open = mark;
-      }
-      y = beat(pen, SHAPES[mark], left + gap * span, span * (1 - gap), base, h * 0.62, (end - gap) / (1 - gap));
-      if (mark === "f" && end >= 0.5) {
-        // Each failed check has its own notch, even in a long outage.
-        pen.moveTo(left + span / 2, base - 3);
-        pen.lineTo(left + span / 2, base + 3);
-        pen.moveTo(left + end * span, y);
-      }
-    }
-    if (open) pen.stroke();
-    if (!broken) {
+    if (flat) {
+      // Standing still, all of the beats have been drawn.
+      line(pen, ink, trace, h, span, tip - count * span, Math.max(0, count - 1 - Math.ceil(tip / span)), count, true);
       pen.beginPath();
-      pen.arc(tip, y, dot, 0, 2 * Math.PI);
+      pen.arc(tip, base, dot, 0, 2 * Math.PI);
+      pen.fill();
+      return false;
+    }
+    // How many beats have been drawn so far.
+    var progress = trace.start + now * trace.perSecond;
+    var newest = Math.floor(progress);
+    var picture = strip(trace, ink, h, span, ratio);
+    var size = canvas.width / w;
+    pen.save();
+    pen.shadowBlur = 0; // the picture has its glow already
+    pen.beginPath();
+    pen.rect(0, 0, tip, h);
+    pen.clip();
+    var turn = count * span;
+    for (var x = tip - (((progress + trace.shift) % count + count) % count) * span; x > -turn; x -= turn) {
+      // On whole pixels: sharp, and a plain copy for the browser.
+      pen.drawImage(picture, Math.round((x - EDGE) * size) / size, 0, turn + 2 * EDGE, h);
+    }
+    pen.restore();
+    var letter = trace.checks[((newest + trace.shift) % count + count) % count];
+    var mark = letter.toLowerCase();
+    var gap = letter !== mark || ((newest + trace.shift) % count + count) % count === 0 ? GAP : 0;
+    var done = progress - newest;
+    if (done > gap) {
+      colour(mark);
+      pen.beginPath();
+      pen.arc(tip, heightAt(SHAPES[mark], (done - gap) / (1 - gap), base, h * 0.62), dot, 0, 2 * Math.PI);
       pen.fill();
     }
+    return true;
   }
   // New results push old ones out: keep the beats on screen where they are.
   function takeChecks(trace, next) {
@@ -224,26 +288,48 @@
     trace.checks = next;
     trace.drawnStill = false;
   }
+  // One drawing loop, however often it is asked for: it runs while something
+  // moves and stops when nothing does.
+  // Thirty pictures a second is smooth for a line this slow (as for the globe).
+  var OFTEN = 32;
+  var last = 0;
+  var fresh = false; // asked for by something else than the last frame
+  var queued = false;
+  function wake() {
+    fresh = true;
+    next();
+  }
+  function next() {
+    if (queued || document.hidden) return;
+    queued = true;
+    requestAnimationFrame(frame);
+  }
   function frame(ms) {
+    queued = false;
+    if (!fresh && ms - last < OFTEN - 2) return next();
+    fresh = false;
+    last = ms;
     var now = ms / 1000;
-    traces.forEach(function (trace) { if (trace.seen) draw(trace, now); });
-    if (!still && !document.hidden) requestAnimationFrame(frame);
+    var moving = false;
+    traces.forEach(function (trace) { if (trace.seen && draw(trace, now)) moving = true; });
+    if (moving) next();
+  }
+  function repaint() {
+    paint = null;
+    traces.forEach(function (trace) { trace.drawnStill = false; });
+    wake();
   }
   document.querySelectorAll(".monitor-row").forEach(traceRow);
-  requestAnimationFrame(frame);
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && !still) requestAnimationFrame(frame);
-  });
-  if (still) {
-    window.addEventListener("resize", function () { requestAnimationFrame(frame); });
-  }
-  // Light turns dark: read the colours again.
+  wake();
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("resize", wake);
+  // Light turns dark, by the device or the button at the top: read the
+  // colours again.
   if (window.matchMedia) {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
-      paint = null;
-      traces.forEach(function (trace) { trace.drawnStill = false; });
-      if (still) requestAnimationFrame(frame);
-    });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
+  }
+  if (window.MutationObserver) {
+    new MutationObserver(repaint).observe(root, { attributes: true, attributeFilter: ["data-mode"] });
   }
 
   // ----- The bars: say what one was ----------------------------------------
@@ -297,6 +383,9 @@
       row.classList.remove("is-open");
       var box = row.querySelector(".monitor-opened");
       if (box) box.remove();
+      // Shut, it stands still again where there are many.
+      traces.forEach(function (trace) { if (trace.row === row) trace.drawnStill = false; });
+      wake();
     });
     if (goBack && history.state && history.state.monitor) history.back();
     var link = row.querySelector(".monitor-row-link");
@@ -344,6 +433,7 @@
       nameRows();
       change(function () {
         if (opened && opened !== row) {
+          traces.forEach(function (trace) { if (trace.row === opened) trace.drawnStill = false; });
           opened.classList.remove("is-open");
           var old = opened.querySelector(".monitor-opened");
           if (old) old.remove();
@@ -351,6 +441,7 @@
         row.classList.add("is-open");
         row.appendChild(box);
         opened = row;
+        wake();
       });
       if (push) history.pushState({ monitor: link.href }, "", link.href);
       else history.replaceState({ monitor: link.href }, "", link.href);
@@ -386,6 +477,7 @@
       row.classList.add("is-open");
       row.appendChild(fill(row, detail, location.href));
       opened = row;
+      wake();
       history.replaceState({ monitor: location.href }, "", location.href);
       bringIntoView(row, true);
     }).catch(function () {});
@@ -441,6 +533,7 @@
           if (trace.row !== row) return;
           takeChecks(trace, checksOf(row));
           trace.down = isDown;
+          trace.drawnStill = false;
         });
       });
       [".monitor-counts", ".monitor-round"].forEach(function (part) {
@@ -449,7 +542,7 @@
         if (now && fresh) now.replaceWith(document.importNode(fresh, true));
       });
       if (changes.length) say(changes.join(" "));
-      if (!still) requestAnimationFrame(frame);
+      wake();
     }).catch(function () {});
   }
   setInterval(refresh, 60000);

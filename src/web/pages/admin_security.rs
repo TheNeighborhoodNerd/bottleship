@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::auth::{AdminSession, Event, record_admin_change};
+use crate::auth::{AdminSession, Event, Session, TwoStepAdminSession, record_admin_change};
 use crate::security::{self, Floor, MuteFor, MuteWhat, Named};
 use crate::web::clock::Moment;
 use crate::web::pages::common::{
@@ -169,10 +169,14 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         && found.health.is_empty()
         && found.recent.is_empty()
         && found.rules.is_empty();
+    let can_change = matches!(context.session, Some(Session::TwoStepAdmin(_)));
     let main = html! {
         (crate::web::ui::page_head(&ui, &ui.t(Text::SecurityTitle), crate::web::ui::PageHead::lead(ui.t(Text::SecurityIntro)).more(ui.t(Text::SecurityIntroMore))))
         @if let Some(text) = message {
             (notice(&ui, NoticeKind::Done, text))
+        }
+        @if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::SecurityNeedsTwoStep))
         }
         @if !found.full.is_empty() {
             p.notice.notice-important {
@@ -246,10 +250,12 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             }
         }))
         (crate::web::ui::section(&ui, "security-floor", Text::SecurityFloorHeading, Some(html! { (crate::web::ui::linked(&ui, Text::SecurityFloorIntro, crate::web::pages::common::ADMIN_ALERTS_PAGE)) }), html! {
-            form method="post" action=(ADMIN_SECURITY_FLOOR) novalidate {
-                (choices(&ui, "floor", Text::SecurityFloorLegend, &floor_choices, found.floor.key()))
-                (submit_button(&ui, Text::SecurityFloorButton))
-            }
+            (crate::web::ui::gated(&ui, can_change, html! {
+                form method="post" action=(ADMIN_SECURITY_FLOOR) novalidate {
+                    (choices(&ui, "floor", Text::SecurityFloorLegend, &floor_choices, found.floor.key()))
+                    (submit_button(&ui, Text::SecurityFloorButton))
+                }
+            }))
         }))
     };
     page(&ui, Text::SecurityTitle, false, main)
@@ -565,7 +571,7 @@ fn target_of(
 }
 
 /// `GET /admin/security/mute?rule=N` or `?address=IP`.
-pub async fn mute_form(_who: AdminSession, context: Context) -> Response {
+pub async fn mute_form(_who: TwoStepAdminSession, context: Context) -> Response {
     if let Some(refused) = super::admin_features::off(&context, |on| on.security).await {
         return refused;
     }
@@ -672,8 +678,9 @@ fn log(
     Ok(())
 }
 
-/// `POST /admin/security/mute`.
-pub async fn mute(who: AdminSession, posted: Posted) -> Response {
+/// `POST /admin/security/mute`. Two-factor, like where alerts go (#638).
+pub async fn mute(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let who = who.as_admin();
     let Posted { context, answers } = posted;
     if let Some(refused) = super::admin_features::off(&context, |on| on.security).await {
         return refused;
@@ -775,8 +782,9 @@ pub async fn unmute(who: AdminSession, posted: Posted) -> Response {
     }
 }
 
-/// `POST /admin/security/floor`.
-pub async fn save_floor(who: AdminSession, posted: Posted) -> Response {
+/// `POST /admin/security/floor`. Two-factor, like where alerts go (#638).
+pub async fn save_floor(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let who = who.as_admin();
     let Posted { context, answers } = posted;
     if let Some(refused) = super::admin_features::off(&context, |on| on.security).await {
         return refused;

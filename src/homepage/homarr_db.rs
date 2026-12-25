@@ -120,6 +120,83 @@ pub struct Section {
     pub collapsible: bool,
     /// A container's place in each layout, in its parent (#261).
     pub places: Vec<SectionPlace>,
+    /// A container showing one card at a time (#583).
+    pub deck: Option<Deck>,
+}
+
+/// Homarr's card deck: a container's `options.smart`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deck {
+    pub rotate: bool,
+    pub seconds: u16,
+    pub cards: Vec<DeckCard>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeckCard {
+    pub name: String,
+    /// Homarr's ids for its items, until the items are read.
+    ids: Vec<String>,
+    /// Its items, by their place in the board's list.
+    pub items: Vec<usize>,
+}
+
+/// The most cards read from one deck.
+const MAX_CARDS: usize = 32;
+
+/// The deck in a container's options, if it has one with cards.
+fn deck_of(options: &Map<String, Value>) -> Option<Deck> {
+    let smart = options.get("smart")?;
+    let flag = |name: &str| smart.get(name).and_then(Value::as_bool);
+    if flag("enabled") != Some(true) {
+        return None;
+    }
+    let cards: Vec<DeckCard> = smart
+        .get("states")?
+        .as_array()?
+        .iter()
+        .take(MAX_CARDS)
+        .map(|state| DeckCard {
+            name: state
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect(),
+            ids: state
+                .get("itemIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(128)
+                .map(str::to_string)
+                .collect(),
+            items: Vec::new(),
+        })
+        .collect();
+    if cards.is_empty() {
+        return None;
+    }
+    // Older decks have no `rotate`, only the mode they ran in.
+    let rotate = flag("rotate").unwrap_or_else(|| {
+        matches!(
+            smart.get("mode").and_then(Value::as_str),
+            Some("timed" | "smart" | "hybrid")
+        )
+    });
+    let seconds = smart
+        .get("intervalSeconds")
+        .and_then(Value::as_u64)
+        .map_or(10, |seconds| seconds.clamp(3, 3600));
+    Some(Deck {
+        rotate,
+        seconds: u16::try_from(seconds).unwrap_or(10),
+        cards,
+    })
 }
 
 /// Where a container is in one layout: its parent section and its cells.
@@ -193,6 +270,9 @@ pub struct Board {
     pub primary: String,
     pub secondary: String,
     pub opacity: i64,
+    /// How solid its containers are, where they differ from its items
+    /// (Homarr 2.17).
+    pub container_opacity: Option<i64>,
     pub radius: String,
     pub status_off: bool,
     /// It has custom CSS (which isn't read).
@@ -256,7 +336,7 @@ pub fn read(bytes: &[u8]) -> Result<Homarr, Refused> {
 }
 
 /// In memory, read-only, with everything off that a crafted file could use.
-fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
+pub(crate) fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
     let mut db = Connection::open_in_memory()?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -294,7 +374,7 @@ const TABLES: [&str; 10] = [
 /// Whether there is an ordinary table by this name, without computed columns:
 /// `None` when there is nothing, `Some(false)` for a view, a virtual table or
 /// one with a computed column, which could make reading costly.
-fn ordinary_table(db: &Connection, table: &str) -> Result<Option<bool>, Refused> {
+pub(crate) fn ordinary_table(db: &Connection, table: &str) -> Result<Option<bool>, Refused> {
     let found: Result<(String, String), _> = db.query_row(
         "SELECT type, COALESCE(substr(sql, 1, 14), '') FROM sqlite_master WHERE name = ?1",
         [table],
@@ -512,6 +592,7 @@ fn read_boards(
                     primary: text(row, 4)?,
                     secondary: text(row, 5)?,
                     opacity: number(row, 6, 100)?.max(0),
+                    container_opacity: None,
                     radius: text(row, 7)?,
                     status_off: number(row, 8, 1)? == 1,
                     css: number(row, 9, 1)? == 1,
@@ -532,6 +613,20 @@ fn read_boards(
         .enumerate()
         .map(|(at, (id, _))| (id.clone(), at))
         .collect();
+    // An older Homarr has no such column; unset means as solid as the items.
+    if has_column(db, "board", "container_opacity")? {
+        for (board, solid) in rows(
+            db,
+            "SELECT id, container_opacity FROM board
+             WHERE container_opacity IS NOT NULL ORDER BY id",
+            MAX_BOARDS,
+            |row| Ok((text(row, 0)?, number(row, 1, 100)?.max(0))),
+        )? {
+            if let Some(&at) = board_of.get(&board) {
+                boards[at].1.container_opacity = Some(solid);
+            }
+        }
+    }
 
     // Each id leads to its board and its place in that board's list.
     type In = HashMap<String, (usize, usize)>;
@@ -619,6 +714,7 @@ fn read_boards(
                         .get("collapsible")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    deck: deck_of(&options).filter(|_| part == Part::Container),
                     part,
                     kind,
                     places: Vec::new(),
@@ -720,6 +816,20 @@ fn read_boards(
             integrations: Vec::new(),
             places: Vec::new(),
         });
+    }
+
+    // Which items each card of a deck shows (#583).
+    for (_, board) in &mut boards {
+        for section in &mut board.sections {
+            for card in section.deck.iter_mut().flat_map(|deck| &mut deck.cards) {
+                card.items = card
+                    .ids
+                    .iter()
+                    .filter_map(|id| item_of.get(id.as_str()))
+                    .map(|&(_, at)| at)
+                    .collect();
+            }
+        }
     }
 
     for (item, integration) in rows(
@@ -830,6 +940,34 @@ fn read_pictures(db: &Connection, boards: &mut [(String, Board)]) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    /// #583: only a deck that is on and has cards is one.
+    #[test]
+    fn reads_a_card_deck() {
+        let of = |smart: serde_json::Value| {
+            super::deck_of(&super::options(
+                &serde_json::json!({ "json": { "smart": smart } }).to_string(),
+            ))
+        };
+        assert_eq!(
+            of(serde_json::json!({ "enabled": false, "states": [{}] })),
+            None
+        );
+        assert_eq!(
+            of(serde_json::json!({ "enabled": true, "states": [] })),
+            None
+        );
+        let deck = of(serde_json::json!({
+            "enabled": true,
+            "mode": "timed",
+            "intervalSeconds": 1,
+            "states": [{ "title": " One ", "itemIds": ["a"] }],
+        }));
+        assert_eq!(
+            deck.map(|d| (d.rotate, d.seconds, d.cards[0].name.clone())),
+            Some((true, 3, "One".to_string()))
+        );
+    }
+
     use super::*;
 
     /// Homarr 1.x's tables, as its migrations leave them (only what is read,
@@ -841,6 +979,21 @@ mod tests {
         let mut db = Connection::open_in_memory()?;
         db.execute_batch(sql)?;
         Ok(db.serialize(MAIN_DB)?.to_vec())
+    }
+
+    /// Homarr 2.17 adds the column; boards that never set it stay unset.
+    #[test]
+    fn a_containers_own_see_through_level_is_read() -> Result<(), Box<dyn std::error::Error>> {
+        let older = read(&made(&format!("{SCHEMA}{DATA}"))?).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(older.boards[0].container_opacity, None);
+        let newer = format!(
+            "{SCHEMA}{DATA}ALTER TABLE board ADD container_opacity integer;
+             UPDATE board SET container_opacity = 40 WHERE page_title = 'My home';"
+        );
+        let newer = read(&made(&newer)?).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(newer.boards[0].container_opacity, Some(40));
+        assert_eq!(newer.boards[1].container_opacity, None);
+        Ok(())
     }
 
     #[test]

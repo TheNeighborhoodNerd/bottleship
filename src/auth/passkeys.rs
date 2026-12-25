@@ -17,8 +17,12 @@
 //!   options carry a made-up credential id derived from the name with
 //!   Bottleship's key (the same each time, unguessable from outside).
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ghostship_proto::passkey::{Key, Public};
 use std::net::IpAddr;
 use std::time::Duration;
+use webauthn_rs::prelude::COSEKeyType;
 
 use rusqlite::{Connection, OptionalExtension};
 use webauthn_rs::prelude::{
@@ -442,6 +446,46 @@ impl Auth {
     /// domain.
     pub async fn passkey_domain(&self) -> Result<Option<String>, AuthError> {
         self.read(|db, _| online_domain(db)).await
+    }
+
+    /// The account's passkeys for Bottleship's domain as a host takes them
+    /// (#610): each one's credential id (base64url) and its public `pk1:`
+    /// line. None while Bottleship isn't online.
+    pub async fn passkey_lines(
+        &self,
+        account: AccountId,
+    ) -> Result<Vec<(String, String)>, AuthError> {
+        self.read(move |db, _| {
+            let Some(domain) = online_domain(db)? else {
+                return Ok(Vec::new());
+            };
+            Ok(passkeys_for(db, account, &domain)?
+                .into_iter()
+                .filter_map(|(_, passkey)| {
+                    let id: &[u8] = passkey.cred_id().as_ref();
+                    let public = match &passkey.get_public_key().key {
+                        COSEKeyType::EC_EC2(key) => {
+                            let mut point = vec![4];
+                            point.extend_from_slice(key.x.as_ref());
+                            point.extend_from_slice(key.y.as_ref());
+                            Public::Es256(point)
+                        }
+                        COSEKeyType::RSA(key) => {
+                            Public::Rs256(key.n.as_slice().to_vec(), key.e.to_vec())
+                        }
+                        COSEKeyType::EC_OKP(key) => Public::Ed25519(key.x.as_slice().to_vec()),
+                    };
+                    let key = Key {
+                        domain: domain.clone(),
+                        public,
+                    };
+                    // Only a line the host can read back.
+                    let line = key.line();
+                    Key::parse(&line).map(|_| (URL_SAFE_NO_PAD.encode(id), line))
+                })
+                .collect())
+        })
+        .await
     }
 
     /// Starts adding a passkey: proof it's you first (the password, or a

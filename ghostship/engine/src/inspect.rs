@@ -47,13 +47,65 @@ fn text(value: Option<&String>) -> String {
     value.cloned().unwrap_or_default()
 }
 
+/// Adds, with 0 for the number, each exposed port that `lines` doesn't
+/// publish.
+fn unnumbered(
+    found: &ContainerInspectResponse,
+    all_exposed: bool,
+    mut lines: Vec<PortLine>,
+) -> Vec<PortLine> {
+    if !all_exposed {
+        return lines;
+    }
+    let exposed = found
+        .config
+        .as_ref()
+        .and_then(|config| config.exposed_ports.as_ref());
+    for key in exposed.into_iter().flatten() {
+        let (port, protocol) = key.split_once('/').unwrap_or((key.as_str(), "tcp"));
+        let container_port = port.parse().unwrap_or(0);
+        let same =
+            |line: &PortLine| line.container_port == container_port && line.protocol == protocol;
+        if lines
+            .iter()
+            .any(|line| same(line) && line.host_port.is_some())
+        {
+            continue;
+        }
+        lines.retain(|line| !same(line));
+        lines.push(PortLine {
+            container_port,
+            protocol: protocol.to_owned(),
+            host_ip: String::new(),
+            host_port: Some(0),
+        });
+    }
+    lines
+}
+
 fn ports(found: &ContainerInspectResponse) -> Vec<PortLine> {
-    let Some(map) = found
+    let live = found
         .network_settings
         .as_ref()
-        .and_then(|n| n.ports.as_ref())
-    else {
-        return Vec::new();
+        .and_then(|n| n.ports.as_ref());
+    let bound = live.is_some_and(|map| map.values().flatten().any(|list| !list.is_empty()));
+    // A stopped container lists none: what it is set to publish counts then,
+    // or an Edit would leave its ports out.
+    let set = found
+        .host_config
+        .as_ref()
+        .and_then(|host| host.port_bindings.as_ref())
+        .filter(|map| !bound && !map.is_empty());
+    let from_settings = set.is_some();
+    // Set to publish every exposed port, and stopped: none is listed with a
+    // number.
+    let all_exposed = !bound
+        && found
+            .host_config
+            .as_ref()
+            .is_some_and(|host| host.publish_all_ports == Some(true));
+    let Some(map) = set.or(live) else {
+        return unnumbered(found, all_exposed, Vec::new());
     };
     let mut lines: Vec<PortLine> = map
         .iter()
@@ -67,18 +119,30 @@ fn ports(found: &ContainerInspectResponse) -> Vec<PortLine> {
                 host_port: None,
             };
             match bindings.as_deref() {
+                // Set to be published, with no number at all.
+                Some([]) if from_settings => vec![PortLine {
+                    host_port: Some(0),
+                    ..unpublished
+                }],
                 None | Some([]) => vec![unpublished],
                 Some(bindings) => bindings
                     .iter()
                     .map(|binding| PortLine {
                         host_ip: text(binding.host_ip.as_ref()),
-                        host_port: binding.host_port.as_ref().and_then(|p| p.parse().ok()),
+                        // 0: published, without a fixed number or as a
+                        // range.
+                        host_port: binding
+                            .host_port
+                            .as_ref()
+                            .and_then(|p| p.parse().ok())
+                            .or(from_settings.then_some(0)),
                         ..unpublished.clone()
                     })
                     .collect(),
             }
         })
         .collect();
+    lines = unnumbered(found, all_exposed, lines);
     lines.sort_by(|a, b| {
         (a.container_port, &a.protocol, &a.host_ip).cmp(&(
             b.container_port,

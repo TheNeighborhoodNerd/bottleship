@@ -1,4 +1,4 @@
-//! Settings → Hosts (step 44a): adding a machine and pairing its
+//! Settings → Host settings (step 44a): adding a machine and pairing its
 //! Ghostship, each machine's settings (what it allows, alert limits, update
 //! window, address, watching), and removing one. The live numbers, graphs
 //! and containers are on the host's own page (`/machines/one`). Two-step admins only; adding, a new code and removing also ask
@@ -12,23 +12,23 @@ use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
 
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::machines::{self, AddRefused, Machine, words};
+use crate::machines::{self, AddRefused, Machine, host_file, words};
 use crate::security;
 use crate::web::clock::Moment;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
-    ADMIN_MACHINE, ADMIN_MACHINES, ADMIN_MACHINES_ALLOW, ADMIN_MACHINES_CARD_HIDE,
-    ADMIN_MACHINES_CODE, ADMIN_MACHINES_EXPECTED, ADMIN_MACHINES_LIMITS, ADMIN_MACHINES_REACH,
-    ADMIN_MACHINES_RECHECK, ADMIN_MACHINES_REMOVE, ADMIN_MACHINES_STAND_IN, ADMIN_MACHINES_UNIT,
-    ADMIN_MACHINES_WATCHER, ADMIN_SECURITY, DASHBOARDS, answer, is_owner, problem_for, redirect,
-    server_error,
+    ADMIN_MACHINE, ADMIN_MACHINES, ADMIN_MACHINES_ALLOW, ADMIN_MACHINES_ALLOW_PASSKEY,
+    ADMIN_MACHINES_CARD_HIDE, ADMIN_MACHINES_CODE, ADMIN_MACHINES_CODES, ADMIN_MACHINES_EXPECTED,
+    ADMIN_MACHINES_LIMITS, ADMIN_MACHINES_REACH, ADMIN_MACHINES_RECHECK, ADMIN_MACHINES_REMOVE,
+    ADMIN_MACHINES_STAND_IN, ADMIN_MACHINES_UNIT, ADMIN_MACHINES_WATCHER, ADMIN_SECURITY,
+    DASHBOARDS, answer, is_owner, problem_for, redirect, server_error,
 };
 use crate::web::pages::common::{MACHINES, MACHINES_ONE};
 use crate::web::pages::machines_shared::{machines_table, row_state, shown_time, state_words};
 use crate::web::text::Text;
 use crate::web::ui::{
     InputKind, NoticeKind, Problem, TextField, Ui, hidden_field, notice, page, page_titled,
-    problem_list, secondary_button, submit_button, text_field,
+    problem_list, secondary_button, submit_button, text_field, text_field_as,
 };
 use crate::web::{Context, Posted, now};
 use ghostship_proto::ContainerAction;
@@ -74,7 +74,7 @@ pub async fn connect(ws: WebSocketUpgrade, context: Context) -> Response {
 }
 
 /// The address this request came to, as a starting point for Ghostship's.
-fn own_address(context: &Context) -> String {
+pub(super) fn own_address(context: &Context) -> String {
     match &context.host {
         Some(host) => format!("{}://{host}", context.scheme.as_str()),
         None => String::new(),
@@ -99,7 +99,7 @@ pub async fn stand_in(_who: AdminSession, _context: Context) -> Response {
 }
 
 /// The "Pair a host" card (stage 3), shown while no machine is paired: on
-/// Settings → Hosts (no "Not now"), and on Overview until an admin puts
+/// Settings → Host settings (no "Not now"), and on Overview until an admin puts
 /// it away (`not_now`).
 pub fn pair_card(ui: &Ui, not_now: bool) -> Markup {
     let add = if not_now {
@@ -151,7 +151,16 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         _ => None,
     };
     let address = own_address(&context);
-    list_page(&context, message, &[], "", &address).await
+    list_page(
+        &context,
+        message,
+        &[],
+        "",
+        &address,
+        &words::FIRST_ALLOW,
+        false,
+    )
+    .await
 }
 
 async fn list_page(
@@ -160,7 +169,10 @@ async fn list_page(
     problems: &[Problem],
     name: &str,
     address: &str,
+    ticked: &[&str],
+    passkey: bool,
 ) -> Response {
+    let has_passkey = !own_keys(context).await.is_empty();
     let found = context
         .state
         .db
@@ -199,10 +211,14 @@ async fn list_page(
             services: None,
         })
         .collect();
+    let can_change = crate::web::pages::common::two_step(context);
     let main = html! {
         (problem_list(&ui, problems))
-        (crate::web::ui::page_head(&ui, words::TITLE, crate::web::ui::PageHead::lead(words::INTRO).more(words::INTRO_MORE)))
+        (crate::web::ui::page_head(&ui, words::SETTINGS_TITLE, crate::web::ui::PageHead::lead(words::INTRO).more(words::INTRO_MORE)))
         @if let Some((kind, message)) = message { (notice(&ui, kind, message)) }
+        @if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::MachinesNeedTwoStep))
+        }
         // Stage 3: while nothing is paired (a machine added but never paired
         // included), one card says what pairing brings.
         @if !found.iter().any(|(machine, ..)| machine.paired) {
@@ -210,10 +226,11 @@ async fn list_page(
         }
         @if !found.is_empty() {
             (machines_table(rows, &view, |machine| [ADMIN_MACHINE, "?id=", machine.id.as_str()].concat(), true, html! {}, None))
-            (limits_all_form(&ui, None))
+            (crate::web::ui::gated(&ui, can_change, limits_all_form(&ui, None)))
             p { a href=(ADMIN_MACHINES_STAND_IN) { (words::STAND_IN_LINK) } (' ') (words::STAND_IN_HINT) }
         }
-        h2 #add { (words::ADD_HEADING) }
+        (super::admin_portainer_hosts::ways(false))
+        (crate::web::ui::gated(&ui, can_change, html! {
         form method="post" action=(ADMIN_MACHINES) novalidate {
             (text_field(&ui, &TextField {
                 name: "name",
@@ -233,13 +250,130 @@ async fn list_page(
                 autocomplete: "off",
                 input: InputKind::Text,
             }))
+            (add_allow(ticked))
+            @if has_passkey {
+                div.perm.add-passkey {
+                    input type="checkbox" name="passkey" value="on" id="new-passkey" checked[passkey];
+                    label for="new-passkey" { (words::ADD_PASSKEY) }
+                }
+                p.hint { (words::ADD_PASSKEY_HINT) }
+            }
             (submit_button(&ui, Text::MachineAddButton))
         }
+        }))
     };
     page(&ui, Text::AdminMachinesLink, !problems.is_empty(), main)
 }
 
-fn address_ok(address: &str) -> bool {
+/// The tick list under "Add a host" (#610): what the start command will
+/// allow.
+fn add_allow(ticked: &[&str]) -> Markup {
+    let tick = |word: &str| {
+        let field = ["new-", word].concat();
+        html! {
+            div.perm {
+                input type="checkbox" name="allow" value=(word) id=(field) checked[ticked.contains(&word)];
+                label for=(field) title=(words::allow_word(word)) { (words::allow_short(word)) }
+                @if let Some(needs) = words::allow_needs(word) { small.add-needs { (needs) } }
+            }
+        }
+    };
+    let powerful = ghostship_proto::HOST_ONLY_WORDS;
+    let choices = [
+        (
+            "choice-look",
+            words::ADD_CHOICE_LOOK,
+            words::FIRST_ALLOW.to_vec(),
+        ),
+        (
+            "choice-care",
+            words::ADD_CHOICE_CARE,
+            [&words::FIRST_ALLOW[..], &words::CARE_ALLOW[..]].concat(),
+        ),
+    ];
+    let same = |words: &[&str]| {
+        words.len() == ticked.len() && words.iter().all(|word| ticked.contains(word))
+    };
+    let any = choices.iter().any(|(_, _, words)| same(words));
+    html! {
+        fieldset.add-allow {
+            legend { (words::ADD_ALLOW_HEADING) }
+            // Ready-made choices (#629): shell.js shows them and ticks the
+            // boxes, which are all that is sent. Without it, only the boxes.
+            div.allow-choice hidden {
+                div.pick {
+                    @for (id, said, words) in choices {
+                        input type="radio" name="choice" id=(id) value=(words.join(",")) autocomplete="off" checked[same(&words)];
+                        label for=(id) { (said) }
+                    }
+                    input type="radio" name="choice" id="choice-each" value="" autocomplete="off" checked[!any];
+                    label for="choice-each" { (words::ADD_CHOICE_EACH) }
+                }
+                p.hint { (words::ADD_CHOICE_HINT) }
+            }
+            p.hint { (words::ADD_ALLOW_HINT) }
+            div.perm-grid {
+                @for (title, group) in ALLOW_GROUPS {
+                    div.perm-group {
+                        h3 { (title) }
+                        @for word in group { (tick(word)) }
+                    }
+                }
+            }
+            details open[powerful.iter().any(|word| ticked.contains(word))] {
+                summary { (words::ADD_ALLOW_POWER) }
+                p.hint { (words::ADD_ALLOW_POWER_HINT) }
+                div.perm-grid {
+                    @for word in powerful { (tick(word)) }
+                }
+            }
+        }
+    }
+}
+
+/// This account's passkeys as a host takes them: (credential id, `pk1:` line).
+async fn own_keys(context: &Context) -> Vec<(String, String)> {
+    let Some(account) = context
+        .session
+        .as_ref()
+        .map(crate::auth::Session::account_id)
+    else {
+        return Vec::new();
+    };
+    context
+        .state
+        .auth
+        .passkey_lines(account)
+        .await
+        .unwrap_or_else(|error| {
+            crate::web::log_problem(&error);
+            Vec::new()
+        })
+}
+
+/// The keys as the start command writes them.
+fn key_list(keys: &[(String, String)]) -> String {
+    keys.iter()
+        .take(ghostship_proto::passkey::MAX_KEYS)
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The ticked words as the command writes them: only words Bottleship knows,
+/// in the list's order, so nothing typed into the form reaches the command.
+pub(super) fn allow_list<S: AsRef<str>>(ticked: &[S]) -> String {
+    ALLOW_GROUPS
+        .iter()
+        .flat_map(|(_, group)| group.iter())
+        .copied()
+        .chain(ghostship_proto::HOST_ONLY_WORDS)
+        .filter(|word| ticked.iter().any(|one| one.as_ref() == *word))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub(super) fn address_ok(address: &str) -> bool {
     let rest = address
         .strip_prefix("https://")
         .or_else(|| address.strip_prefix("http://"));
@@ -262,12 +396,16 @@ pub async fn add(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Resp
         .trim()
         .trim_end_matches('/')
         .to_string();
+    let ticked: Vec<&str> = answers.all("allow").collect();
+    // Off unless ticked: a passkey is weaker than a code if Bottleship is
+    // taken over (docs/GHOSTSHIP.md).
+    let passkey = answer(&answers, "passkey") == "on";
     if !address_ok(&address) {
         let problems = [Problem {
             field: "address",
             text: Text::MachineAddressBad,
         }];
-        return list_page(&context, None, &problems, &name, &address).await;
+        return list_page(&context, None, &problems, &name, &address, &ticked, passkey).await;
     }
     let (from, at) = (context.from, now());
     let added_name = name.clone();
@@ -300,14 +438,55 @@ pub async fn add(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Resp
                 AddRefused::NameTooLong => ("name", Text::MachineNameTooLong),
                 AddRefused::TooMany => ("name", Text::MachineTooMany),
             };
-            list_page(&context, None, &[Problem { field, text }], &name, &address).await
+            list_page(
+                &context,
+                None,
+                &[Problem { field, text }],
+                &name,
+                &address,
+                &ticked,
+                passkey,
+            )
+            .await
         }
-        Ok(Ok((id, code))) => code_page(&id, &name, &address, &code.shown()),
+        Ok(Ok((id, code))) => {
+            let keys = if passkey {
+                key_list(&own_keys(&context).await)
+            } else {
+                String::new()
+            };
+            code_page(
+                &id,
+                &name,
+                &address,
+                &code.shown(),
+                &allow_list(&ticked),
+                Some(&keys),
+            )
+        }
     }
 }
 
-fn code_page(id: &str, name: &str, address: &str, code: &str) -> Response {
+/// `keys` is `None` when the host may hold passkeys Bottleship can't read.
+fn code_page(
+    id: &str,
+    name: &str,
+    address: &str,
+    code: &str,
+    allow: &str,
+    keys: Option<&str>,
+) -> Response {
     let ui = Ui::current();
+    let ticked: Vec<&str> = allow.split(',').collect();
+    let (allow, added) = host_file::words_asked(&ticked);
+    let wanted = host_file::Wanted {
+        address: address.to_string(),
+        code: code.to_string(),
+        keys: keys.unwrap_or_default().to_string(),
+        subnet: host_file::subnet_guess(address),
+        allow,
+        ..host_file::Wanted::default()
+    };
     let main = html! {
         h1 { (words::code_heading(name)) }
         p { (words::CODE_INTRO) }
@@ -316,47 +495,14 @@ fn code_page(id: &str, name: &str, address: &str, code: &str) -> Response {
         p { (words::HOW_NOT_SURE) }
         pre.snippet { code { (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) } }
         p { (words::CODE_FULL_CONTROL) }
-        // One question, one answer open at a time (#520).
-        details name="how" {
-            summary { (words::HOW_ROOTFUL) }
-            p { (words::CODE_ROOTFUL_PREPARE) }
-            pre.snippet { code { (words::ROOTFUL_PREPARE) } }
-            p { (words::CODE_ROOTFUL_FILE) }
-            pre.snippet { code { (words::rootful_quadlet(address, words::IMAGE, code)) } }
-            p { (words::CODE_ROOTFUL_START) }
-            pre.snippet { code { (words::ROOTFUL_START) } }
-            p { (words::CODE_SOCKET_CHECK) }
-            pre.snippet { code { (words::ROOTFUL_STATUS_COMMAND) } }
-        }
-        details name="how" {
-            summary { (words::HOW_ROOTLESS) }
-            p { (words::CODE_PODMAN_SOCKET) }
-            pre.snippet { code { (words::PODMAN_SOCKET_COMMAND) } }
-            p { (words::CODE_PODMAN_BUS) }
-            p { (words::CODE_PODMAN_FILE) }
-            pre.snippet { code { (words::podman_quadlet(address, words::IMAGE, code)) } }
-            p { (words::CODE_PODMAN_SAME_MACHINE) }
-            p { (words::CODE_PODMAN_START) }
-            pre.snippet { code { (words::PODMAN_START) } }
-            p { (words::CODE_PODMAN_LINGER) }
-            p { (words::CODE_PAIR) }
-            pre.snippet { code { (words::podman_pair_command(code)) } }
-            p { (words::CODE_SOCKET_CHECK) }
-            pre.snippet { code { (words::PODMAN_STATUS_COMMAND) } }
-        }
-        details name="how" {
-            summary { (words::CODE_DOCKER) }
-            pre.snippet { code { (words::snippet(address, words::IMAGE, code)) } }
-            p { (words::CODE_PAIR) }
-            pre.snippet { code { (words::pair_command(code)) } }
-            p { (words::CODE_SOCKET_CHECK) }
-            pre.snippet { code { (words::DOCKER_STATUS_COMMAND) } }
-        }
+        @if keys.is_none() { p { strong { (words::FILE_KEYS_UNKNOWN) } } }
+        (super::machines_file::before_you_start(&wanted, &added))
+        (super::machines_file::ways(&wanted))
         p { (words::CODE_THEN) }
         // #444: a raced code shows as another machine's name there.
         p { (words::CODE_CHECK) }
         p { a href=([ADMIN_MACHINE, "?id=", id].concat()) { (words::CODE_CHECK_LINK) } }
-        p { (words::CODE_SOCKET_NOTE) }
+        (super::machines_file::socket_note())
         p { a href=(ADMIN_MACHINES) { (words::BACK) } }
     };
     page_titled(&ui, words::CODE_TITLE, false, main)
@@ -406,7 +552,13 @@ pub async fn new_code(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
             if co_admin.is_some() && machines::made_by_owner(&transaction, &id)? == Some(true) {
                 return Ok(Err(()));
             }
-            let name = machines::get(&transaction, &id)?.map(|m| m.name);
+            let machine = machines::get(&transaction, &id)?;
+            // A new command allows what the host allows now.
+            let allow = match &machine {
+                Some(machine) if !machine.allowed.is_empty() => allow_list(&machine.allowed),
+                _ => words::FIRST_ALLOW_LIST.to_string(),
+            };
+            let name = machine.map(|m| m.name);
             let code = machines::new_pairing_code(&transaction, &id, at)?;
             if let Some(name) = &name {
                 // A new code lets a new Ghostship take the machine's place.
@@ -424,14 +576,30 @@ pub async fn new_code(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
                 )?;
             }
             transaction.commit()?;
-            Ok(Ok(name.zip(code)))
+            Ok(Ok(name.zip(code).map(|(name, code)| (name, code, allow))))
         })
         .await;
     match made {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
         Ok(Err(())) => redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat()),
         Ok(Ok(None)) => redirect(ADMIN_MACHINES),
-        Ok(Ok(Some((name, code)))) => code_page(&id_for_page, &name, &address, &code.shown()),
+        Ok(Ok(Some((name, code, allow)))) => {
+            // The passkeys this host already takes, and no other: adding one
+            // is a choice.
+            let keys = machines::host_file::held_keys(
+                machines::Hub::new(context.state.db.clone())
+                    .passkeys(&id_for_page)
+                    .as_ref(),
+            );
+            code_page(
+                &id_for_page,
+                &name,
+                &address,
+                &code.shown(),
+                &allow,
+                keys.as_deref(),
+            )
+        }
     }
 }
 
@@ -631,6 +799,8 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
             .map(str::to_string)
             .collect()
     });
+    let asked_id = context.query.get("id").unwrap_or("").to_string();
+    let passkey = host_passkey(&context, &asked_id).await;
     let expected_notice = match context.query.get("expected") {
         Some("done") => Some((true, words::HOST_EXPECTED_DONE)),
         Some("gone") => Some((false, words::HOST_EXPECTED_GONE)),
@@ -662,7 +832,8 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 (said)
             }
         }
-        (containers_notice(&ui, &machine, locked, two_step))
+        (old_file_notice(&machine, locked, two_step))
+        (containers_notice(&ui, &machine, locked, two_step, hub.is_connected(&machine.id)))
         @if !conditions.is_empty() {
             h2 { (words::CONDITIONS_HEADING) }
             ul.conditions {
@@ -710,7 +881,7 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
         }
         div.host-grid {
             div.host-left {
-                @if !locked { (allow_form(&ui, &machine, ticked.as_deref(), allow_said.as_ref())) }
+                @if !locked { (allow_form(&ui, &machine, ticked.as_deref(), allow_said.as_ref(), &passkey, hub.code_ready(&machine.id), hub.by_code(&machine.id).as_deref())) }
                 @if !locked && machine.paired {
                     div.host-sec #limits {
                         h2 { (words::LIMITS_HEADING) }
@@ -757,33 +928,87 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
     page_titled(&ui, &machine.name, false, main)
 }
 
+/// This host's Ghostship runs with an old file, and the way to the new one.
+fn old_file_notice(machine: &Machine, locked: bool, two_step: bool) -> Markup {
+    html! {
+        @if machine.old_file() {
+            div.notice.notice-important role="status" {
+                p { strong { (words::OLD_FILE) } }
+                p { (words::OLD_FILE_WHY) }
+                // Its page asks for the second step, and a Co-Admin can't
+                // open the Admin's.
+                @if two_step && !locked {
+                    p {
+                        a.button.button-secondary href=(super::machines_file::link(machine)) { (words::OLD_FILE_SHOW) }
+                    }
+                    p.hint { (words::PROBLEM_FILE_HINT) }
+                }
+            }
+        }
+    }
+}
+
 /// Why the container list may be wrong (#520): never an empty list with no
 /// reason. Only the notice: the list itself is on the host's own page. What Ghostship found at a
 /// refused socket (path, account, groups, mode) is for a two-step admin session only; a password-only
 /// admin gets the sentence and the one fix.
-fn containers_notice(ui: &Ui, machine: &Machine, locked: bool, two_step: bool) -> Markup {
+fn containers_notice(
+    ui: &Ui,
+    machine: &Machine,
+    locked: bool,
+    two_step: bool,
+    connected: bool,
+) -> Markup {
     if !machine.allowed.iter().any(|word| word == "containers") {
         return html! {};
     }
     let Some(why) = machine.containers_problem.as_deref() else {
         return html! {};
     };
+    let reason = ghostship_proto::trouble::known(why);
+    let facts = reason.and_then(|reason| {
+        machine
+            .containers_problem_facts
+            .as_deref()
+            .and_then(ghostship_proto::trouble::facts_from_json)
+            .or_else(|| ghostship_proto::trouble::facts(why, reason))
+    });
+    // A socket that is missing or closed to it is put right in its own file.
+    let in_its_file = matches!(
+        reason,
+        Some(ghostship_proto::trouble::REFUSED | ghostship_proto::trouble::NO_SOCKET)
+    );
     html! {
         div.notice role="status" {
             p { strong { (words::CONTAINERS_PROBLEM) } }
-            @if let Some(reason) = ghostship_proto::trouble::known(why) {
+            // Not connected: it may have been put right since.
+            @if !connected {
+                p { strong { (words::problem_not_connected(&shown_time(machine.last_seen))) } }
+            } @else if let Some(running) = facts.as_ref().and_then(|facts| facts.running) {
+                p { (words::problem_found(&shown_time(Some(running.found)), &shown_time(Some(running.started)))) }
+                @if running.reload == Some(true) {
+                    p { strong { (words::PROBLEM_RELOAD) } }
+                } @else if let Some(at) = running.changed {
+                    p { strong { (words::problem_file_changed(&shown_time(Some(at)), running.reload.is_some())) } }
+                }
+            }
+            @if let Some(reason) = reason {
                 // A reason Ghostship knows: its one fix, and what the engine said folded away.
                 p { (reason) }
                 // A refused socket also says what Ghostship found at it (#549).
                 @if two_step
                     && reason == ghostship_proto::trouble::REFUSED
-                    && let Some(facts) = machine
-                        .containers_problem_facts
-                        .as_deref()
-                        .and_then(ghostship_proto::trouble::facts_from_json)
-                        .or_else(|| ghostship_proto::trouble::facts(why, reason))
+                    && let Some(facts) = &facts
                 {
-                    (socket_refused(ui, &facts))
+                    (socket_refused(ui, facts, words::needs_own_user(machine.allowed.iter().map(String::as_str))))
+                }
+                // Its page asks for the second step, and a Co-Admin can't
+                // open the Admin's.
+                @if in_its_file && two_step && !locked {
+                    p {
+                        a.button.button-secondary href=(super::machines_file::link(machine)) { (words::PROBLEM_FILE) }
+                    }
+                    p.hint { (words::PROBLEM_FILE_HINT) }
                 }
                 @let detail = ghostship_proto::trouble::detail(why, reason);
                 @if !detail.is_empty() {
@@ -829,8 +1054,15 @@ fn fill(text: &str, values: &[&str]) -> String {
 
 /// What Ghostship found at a socket it may not open (#549): the path, its
 /// own account and the file's owner, group and mode, then what to do about
-/// it. Where it couldn't read them, "unknown" and no guessing.
-fn socket_refused(ui: &Ui, facts: &ghostship_proto::trouble::SocketFacts) -> Markup {
+/// it. Where it couldn't read them, "unknown" and no guessing. A socket that
+/// is root's alone (Podman's default) never gets "join the group root":
+/// Ghostship runs as root there, or, with `own_user`, the socket is opened to
+/// its group.
+fn socket_refused(
+    ui: &Ui,
+    facts: &ghostship_proto::trouble::SocketFacts,
+    own_user: bool,
+) -> Markup {
     use ghostship_proto::trouble::Reach;
     let account = facts.account.as_ref().map(|account| {
         let user = match &account.user.name {
@@ -878,12 +1110,18 @@ fn socket_refused(ui: &Ui, facts: &ghostship_proto::trouble::SocketFacts) -> Mar
             @let group = on_file.group.shown();
             p {
                 @match reach {
+                    Reach::Neither if on_file.group.id == 0 => {
+                        (ui.t(if own_user { Text::SocketFixRootOwnUser } else { Text::SocketFixRoot }))
+                    }
                     Reach::Neither => { (fill(&ui.t(Text::SocketFixNeither), &[&owner, &group, &group])) }
                     Reach::Blocked => { (ui.t(Text::SocketFixBlocked)) }
                     Reach::LooksAllowed => { (ui.t(Text::SocketFixAllowed)) }
                 }
             }
-            @if reach == Reach::Neither && on_file.group.name.is_none() {
+            @if on_file.group.id == 0 && facts.socket.ends_with("/docker.sock") {
+                p.hint { (ui.t(Text::SocketDockerName)) }
+            }
+            @if reach == Reach::Neither && on_file.group.id != 0 && on_file.group.name.is_none() {
                 p.hint { (fill(&ui.t(Text::SocketGroupHint), &[&group, &group])) }
             }
         } @else {
@@ -1013,15 +1251,16 @@ fn reach_form(ui: &Ui, machine: &Machine, said: Option<&str>) -> Markup {
         }
         form method="post" action=(ADMIN_MACHINES_REACH) {
             (hidden_field("id", &machine.id))
-            (text_field(ui, &TextField {
+            // The heading is already `#reach`, so the box has an id of its own.
+            (text_field_as(ui, &TextField {
                 name: "reach",
                 label: Text::MachineReachLabel,
-                hint: Some(Text::MachineReachHint),
+                hint: None,
                 value: &machine.reach,
                 problem: None,
                 autocomplete: "off",
                 input: InputKind::Username,
-            }))
+            }, Some(ui.t(Text::MachineReachHint).into_owned()), "reach-address"))
             (secondary_button(ui, Text::MachineReachSave, None))
         }
     }
@@ -1289,7 +1528,7 @@ pub(crate) fn limits_all_form(ui: &Ui, shown_for: Option<(&str, &str)>) -> Marku
 
 /// `POST /admin/machines/limits`: keeps this machine's alert limits (all or
 /// none), or puts the standard ones back.
-pub async fn limits(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn limits(who: TwoStepAdminSession, posted: Posted) -> Response {
     use machines::limits::{Kind, Pair};
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
@@ -1456,7 +1695,7 @@ pub(crate) fn panel_address(page: &str, id: &str, every: bool, said: Option<&str
 
 /// `POST /admin/machines/drive`: keeps a drive's name, or archives or
 /// brings back a drive. A Co-Admin can't on the Admin's own host (#211).
-pub async fn drive(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn drive(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
@@ -1554,7 +1793,7 @@ pub async fn drive(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Re
 /// `POST /admin/machines/drive-limit`: sets, changes or removes an admin's
 /// own limit for one SMART reading of one drive (#593). A Co-Admin can't on
 /// the Admin's own host (#211).
-pub async fn drive_limit(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn drive_limit(who: TwoStepAdminSession, posted: Posted) -> Response {
     use crate::machines::drive_limits::{self, Key, Refused};
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
@@ -1687,7 +1926,7 @@ fn update_lines(ui: &Ui, machine: &Machine) -> Markup {
 
 /// The words the permissions form changes, in groups. Everything Ghostship
 /// only lets its host set is listed after them, greyed.
-const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
+pub(super) const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
     (
         words::ALLOW_GROUP_READ,
         &[
@@ -1701,6 +1940,11 @@ const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
             "events",
             "processes",
             "images",
+            "system_logs",
+            "disks_read",
+            "network_read",
+            "accounts_read",
+            "vms",
         ],
     ),
     (
@@ -1724,12 +1968,35 @@ const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
         words::ALLOW_GROUP_BIGGER,
         &["pods", "create", "storage_create", "prune", "registries"],
     ),
-    (words::ALLOW_GROUP_NETWORK, &["devices", "wake", "watch"]),
+    (
+        words::ALLOW_GROUP_NETWORK,
+        &[
+            "devices",
+            "wake",
+            "watch",
+            "sweep",
+            "services",
+            "identify",
+            "lldp",
+            "snmp",
+            "hostwatch",
+            "suricata",
+        ],
+    ),
 ];
 
-/// Whether the form may change this word (the rest are kept as they are).
+/// Whether the form may ever change this word (the rest are kept as they
+/// are).
 fn is_editable(word: &str) -> bool {
     ALLOW_GROUPS.iter().any(|(_, group)| group.contains(&word))
+}
+
+/// Whether the host's own code can change this word on that host. `by_code`:
+/// what the host says ([`machines::Hub::by_code`]).
+pub(super) fn code_changes(word: &str, by_code: Option<&[String]>) -> bool {
+    is_editable(word)
+        && (!ghostship_proto::CODE_ONLY_WORDS.contains(&word)
+            || by_code.is_some_and(|words| words.iter().any(|one| one == word)))
 }
 
 /// The permissions form (#548): every word in groups, the code and Save in
@@ -1741,6 +2008,9 @@ fn allow_form(
     machine: &Machine,
     ticked: Option<&[String]>,
     said: Option<&(bool, String)>,
+    passkey: &HostPasskey,
+    code_ready: Option<bool>,
+    by_code: Option<&[String]>,
 ) -> Markup {
     if !machine.paired {
         return html! {};
@@ -1750,15 +2020,18 @@ fn allow_form(
         Some(list) => list.iter().any(|ticked| ticked == word),
         None => machine.allowed.iter().any(|allowed| allowed == word),
     };
-    let all = ALLOW_GROUPS
-        .iter()
-        .map(|(_, group)| group.len())
-        .sum::<usize>();
-    let on = ALLOW_GROUPS
-        .iter()
-        .flat_map(|(_, group)| group.iter())
-        .filter(|word| is_on(word))
-        .count();
+    let words = || {
+        ALLOW_GROUPS
+            .iter()
+            .flat_map(|(_, group)| group.iter())
+            .filter(|word| code_changes(word, by_code))
+    };
+    let all = words().count();
+    let on = words().filter(|word| is_on(word)).count();
+    // The passkey hides the code's box, and these need the code.
+    let marked = |word: &str| {
+        *passkey == HostPasskey::Ready && ghostship_proto::CODE_ONLY_WORDS.contains(&word)
+    };
     html! {
         section.host-sec.host-allow {
             h2 #allow { (words::ALLOW_HEADING) span.host-count { (words::allow_count(on, all)) } }
@@ -1766,6 +2039,27 @@ fn allow_form(
             details.host-how {
                 summary { (words::ALLOW_HOW) }
                 p { (words::ALLOW_INTRO) }
+                @if code_ready != Some(false) {
+                    p { (words::HOST_CODE_SET_UP) }
+                    (qr_commands())
+                }
+            }
+            // Before the ticks, not after saving them (#622).
+            @match code_ready {
+                Some(false) if *passkey != HostPasskey::Ready => {
+                    div.notice.notice-important {
+                        p { strong { (words::HOST_CODE_NOT_YET) } }
+                        p { (words::HOST_CODE_SET_UP) }
+                        (qr_commands())
+                        p { (words::HOST_CODE_WHY) (' ') a href=(ADMIN_MACHINES_CODES) { (words::HOST_CODE_LINK) } }
+                    }
+                }
+                ready => {
+                    p.hint {
+                        @if ready == Some(true) { (words::HOST_CODE_READY) (' ') }
+                        (words::HOST_CODE_WHY) (' ') a href=(ADMIN_MACHINES_CODES) { (words::HOST_CODE_LINK) }
+                    }
+                }
             }
             form method="post" action=(ADMIN_MACHINES_ALLOW) novalidate {
                 (hidden_field("id", &machine.id))
@@ -1773,30 +2067,29 @@ fn allow_form(
                     @for (title, group) in ALLOW_GROUPS {
                         div.perm-group {
                             h3 { (title) }
-                            @for word in group {
+                            @for word in group.iter().filter(|word| code_changes(word, by_code)) {
                                 @let field = ["allow-", *word].concat();
                                 div.perm {
                                     input type="checkbox" name="allow" value=(word) id=(field) checked[is_on(word)];
                                     label for=(field) title=(words::allow_word(word)) { (words::allow_short(word)) }
+                                    @if marked(word) { small.add-needs { (words::ALLOW_CODE_ONLY) } }
                                 }
                             }
                         }
                     }
-                    div.perm-group {
-                        h3 { (words::ALLOW_GROUP_HOST) }
-                        @for word in ghostship_proto::HOST_ONLY_WORDS {
-                            @let field = ["allow-", word].concat();
-                            div.perm.perm-host {
-                                input type="checkbox" id=(field) disabled checked[machine.allowed.iter().any(|allowed| allowed == word)];
-                                label for=(field) title=(words::allow_word(word)) { (words::allow_short(word)) }
-                                small { (words::ALLOW_HOST_ONLY) }
-                            }
-                        }
+                }
+                @if let HostPasskey::Unknown(commands) = passkey {
+                    div.passkey-unknown {
+                        p { strong { (words::PASSKEY_UNKNOWN) } }
+                        p { (words::PASSKEY_RUN_ONCE) }
+                        @for command in commands { pre.snippet { code { (command) } } }
                     }
                 }
+                p.hint id="allow-code-hint" { (ui.t(Text::MachineCodeHint)) }
                 div.save-bar {
+                    @if *passkey == HostPasskey::Ready { (passkey_approve(ui, machine)) }
                     label.code-box for="allow-code" { (ui.t(Text::MachineCodeLabel)) }
-                    input.text-input id="allow-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="allow-note";
+                    input.text-input id="allow-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" aria-describedby=(words::ALLOW_CODE_DESCRIBED);
                     p.save-bar-note id="allow-note" role="status" {
                         @if let Some((ok, text)) = said {
                             span.save-ok[*ok].save-bad[!*ok] {
@@ -1811,8 +2104,203 @@ fn allow_form(
                     (submit_button(ui, Text::MachineAllowButton))
                 }
             }
+            (super::machines_file::host_group(machine, by_code))
         }
     }
+}
+
+/// The command that shows the host's own code, for each way Ghostship runs.
+fn qr_commands() -> Markup {
+    html! {
+        @for (how, command) in words::QR_COMMANDS {
+            p { (how) }
+            pre.snippet { code { (command) } }
+        }
+    }
+}
+
+/// `GET /admin/machines/codes`: the two codes, told apart (#622).
+pub async fn codes(_who: AdminSession, _context: Context) -> Response {
+    let ui = Ui::current();
+    let main = html! {
+        h1 { (words::CODES_TITLE) }
+        p { (words::CODES_INTRO) }
+        div.table-wrap tabindex="0" role="region" aria-label=(words::CODES_TITLE) {
+            table {
+                thead { tr {
+                    th scope="col" { (words::CODES_COL_WHICH) }
+                    th scope="col" { (words::CODES_COL_FOR) }
+                    th scope="col" { (words::CODES_COL_SET_UP) }
+                } }
+                tbody {
+                    tr {
+                        th scope="row" { (words::CODES_OWN) }
+                        td { (words::CODES_OWN_FOR) }
+                        td { a href=(crate::web::pages::common::ACCOUNT) { (words::CODES_OWN_SET_UP) } }
+                    }
+                    tr {
+                        th scope="row" { (words::CODES_HOST) }
+                        td { (words::CODES_HOST_FOR) }
+                        td { (words::CODES_HOST_SET_UP) }
+                    }
+                }
+            }
+        }
+        h2 { (words::CODES_WHY) }
+        p { (words::HOST_CODE_WHY) }
+        h2 { (words::CODES_SET_UP) }
+        p { (words::HOST_CODE_SET_UP) }
+        (qr_commands())
+        h2 { (words::CODES_LASTS) }
+        p { (words::CODES_LASTS_BODY) }
+        h2 { (words::CODES_WITHOUT) }
+        p { (words::CODES_WITHOUT_UNLOCK) }
+        p { (words::CODES_WITHOUT_PASSKEY) }
+        p { a href=(ADMIN_MACHINES) { (words::BACK) } }
+    };
+    page_titled(&ui, words::CODES_TITLE, false, main)
+}
+
+/// Whether this account's passkey can approve a change on this host (#610).
+#[derive(Debug, PartialEq, Eq)]
+enum HostPasskey {
+    /// No passkey here, or a Ghostship that can't check one: codes only.
+    No,
+    /// The host knows none of this account's: the command that adds one.
+    Unknown(Vec<String>),
+    Ready,
+}
+
+async fn host_passkey(context: &Context, machine: &str) -> HostPasskey {
+    let hub = machines::Hub::new(context.state.db.clone());
+    let Some(host) = hub.passkeys(machine) else {
+        return HostPasskey::No;
+    };
+    let mine = own_keys(context).await;
+    if mine.is_empty() {
+        HostPasskey::No
+    } else if mine.iter().any(|(_, line)| host.keys.contains(line)) {
+        HostPasskey::Ready
+    } else {
+        HostPasskey::Unknown(
+            mine.iter()
+                .map(|(_, line)| words::passkey_add_command(line))
+                .collect(),
+        )
+    }
+}
+
+/// The button, its dialog and the fields the passkey's answer goes into.
+/// The script shows them and hides the code box; without it, codes work.
+fn passkey_approve(ui: &Ui, machine: &Machine) -> Markup {
+    let _ = ui;
+    html! {
+        div.passkey data-approve=(ADMIN_MACHINES_ALLOW_PASSKEY) data-nothing=(words::PASSKEY_NOTHING) hidden {
+            input type="hidden" name="authenticator_data";
+            input type="hidden" name="client_data";
+            input type="hidden" name="signature";
+            button.button type="button" data-approve-go { (words::PASSKEY_APPROVE) }
+            button.button.button-secondary type="button" data-approve-code { (words::PASSKEY_USE_CODE) }
+            p.notice role="status" hidden data-approve-status {}
+            dialog.passkey-dialog {
+                p.hint { (words::PASSKEY_ASKS) }
+                h2 { (words::passkey_change_heading(&machine.name)) }
+                p data-approve-allow hidden { (words::PASSKEY_ALLOW) (' ') span {} }
+                p data-approve-stop hidden { (words::PASSKEY_STOP) (' ') span {} }
+                div.dialog-buttons {
+                    button.button type="button" data-approve-yes { (words::PASSKEY_CONTINUE) }
+                    button.button.button-secondary type="button" data-approve-no { (words::PASSKEY_CANCEL) }
+                }
+            }
+        }
+        script src=(crate::web::assets::SIMPLEWEBAUTHN_SCRIPT_PATH) defer {}
+        script src=(crate::web::assets::PASSKEYS_SCRIPT_PATH) defer {}
+    }
+}
+
+/// The list the permissions form asks for: what was ticked, and every word
+/// the form doesn't show, kept as it is (review, 2026-11-19).
+async fn asked_list(
+    context: &Context,
+    answers: &crate::web::form::FormAnswers,
+    id: &str,
+) -> (Vec<String>, Vec<String>) {
+    let by_code = machines::Hub::new(context.state.db.clone()).by_code(id);
+    let typed: Vec<String> = answers
+        .all("allow")
+        .filter(|word| code_changes(word, by_code.as_deref()))
+        .map(str::to_string)
+        .collect();
+    let mut allowed = typed.clone();
+    let machine_id = id.to_string();
+    let found = context
+        .state
+        .db
+        .read(move |db| machines::get(db, &machine_id))
+        .await;
+    if let Ok(Some(found)) = found {
+        for word in found.allowed {
+            if !code_changes(&word, by_code.as_deref()) && !allowed.contains(&word) {
+                allowed.push(word);
+            }
+        }
+    }
+    (typed, allowed)
+}
+
+/// `POST /admin/machines/allow/passkey`: what the browser is asked to sign
+/// for the ticked list. Changes nothing.
+pub async fn allow_passkey(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    if context
+        .fetch_site
+        .as_deref()
+        .is_some_and(|site| site != "same-origin")
+    {
+        return axum::http::StatusCode::FORBIDDEN.into_response();
+    }
+    let id = answer(&answers, "id").to_string();
+    let refused = owners_machine_for_co_admin(&context, who.as_admin().account_id(), &id)
+        .await
+        .unwrap_or(true);
+    let (_, allowed) = asked_list(&context, &answers, &id).await;
+    // The host refuses these too: only its own code changes them (#628).
+    let asked = id.clone();
+    let had = context
+        .state
+        .db
+        .read(move |db| machines::get(db, &asked))
+        .await
+        .ok()
+        .flatten()
+        .map(|machine| machine.allowed)
+        .unwrap_or_default();
+    if !refused
+        && ghostship_proto::CODE_ONLY_WORDS.iter().any(|word| {
+            let among = |list: &[String]| list.iter().any(|one| one == word);
+            among(&allowed) != among(&had)
+        })
+    {
+        return crate::web::passkeys::plain_error(words::PASSKEY_NOT_THESE);
+    }
+    let hub = machines::Hub::new(context.state.db.clone());
+    let host = hub.passkeys(&id).filter(|_| !refused);
+    let mine = own_keys(&context).await;
+    let ready = host.and_then(|host| {
+        let ids: Vec<&str> = mine
+            .iter()
+            .filter(|(_, line)| host.keys.contains(line))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let line = mine.iter().find(|(_, line)| host.keys.contains(line))?;
+        let domain = ghostship_proto::passkey::Key::parse(&line.1)?.domain;
+        Some(crate::web::passkeys::approve_options(
+            &domain,
+            &ghostship_proto::passkey::challenge(&id, &host.once?, &allowed),
+            &ids,
+        ))
+    });
+    ready.unwrap_or_else(|| crate::web::passkeys::plain_error(words::PASSKEY_GONE))
 }
 
 /// `to` with what the person ticked when the change was refused.
@@ -1830,7 +2318,7 @@ fn back_to(id: &str, token: &str, kept: Option<&[String]>) -> Response {
 /// machine's Ghostship decides; its answer is shown on the machine's page.
 /// The request and its activity-log entry run in a task of their own, so a
 /// browser that leaves early can't skip the log.
-pub async fn action(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
@@ -1942,7 +2430,7 @@ fn action_back(
 /// must have said it allows `unit_control` (an older Ghostship, or one whose
 /// host doesn't, is never sent the request); Ghostship checks it all again.
 /// Logged like a container action, and a Co-Admin's use is told to the Admin.
-pub async fn unit_action(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn unit_action(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
@@ -2036,7 +2524,16 @@ pub async fn unit_action(who: TwoStepAdminSession, Confirmed(posted): Confirmed)
 
 /// `POST /admin/machines/allow`: changes what a machine allows, with a code
 /// from its authenticator (or while it is unlocked). Ghostship checks both.
-pub async fn allow(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
+    // The host checks its own code, or a passkey, itself (#637). With neither
+    // (changes there are still unlocked), the password is asked.
+    let safe = ["code", "signature"]
+        .iter()
+        .any(|proof| !answer(&posted.answers, proof).trim().is_empty());
+    let posted = match crate::web::confirm::confirmed_unless(posted, safe).await {
+        Ok(posted) => posted,
+        Err(page) => return page,
+    };
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
@@ -2047,23 +2544,13 @@ pub async fn allow(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Re
     {
         return redirect(&[ADMIN_MACHINES, "?notice=owner_only"].concat());
     }
-    let typed: Vec<String> = answers
-        .all("allow")
-        .filter(|word| is_editable(word))
-        .map(str::to_string)
-        .collect();
-    let mut allowed = typed.clone();
-    // Words this form doesn't show (sweep, or one a newer Ghostship knows)
-    // are kept as they are, never dropped by saving (review, 2026-11-19).
-    let kept = context.state.db.clone();
-    let machine_id = id.clone();
-    if let Ok(Some(found)) = kept.read(move |db| machines::get(db, &machine_id)).await {
-        for word in found.allowed {
-            if !is_editable(&word) && !allowed.contains(&word) {
-                allowed.push(word);
-            }
-        }
-    }
+    let (typed, allowed) = asked_list(&context, &answers, &id).await;
+    let approval =
+        (!answer(&answers, "signature").is_empty()).then(|| ghostship_proto::passkey::Approval {
+            authenticator_data: answer(&answers, "authenticator_data").to_string(),
+            client_data: answer(&answers, "client_data").to_string(),
+            signature: answer(&answers, "signature").to_string(),
+        });
     // Exactly six digits (spaces aside), or none: anything else is refused
     // here rather than use up one of the machine's wrong-code tries.
     let code: String = answer(&answers, "code")
@@ -2078,13 +2565,20 @@ pub async fn allow(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Re
     let (from, machine) = (context.from, id.clone());
     let done = tokio::spawn(async move {
         let hub = machines::Hub::new(db.clone());
-        let came = hub
-            .set_allowed(
-                &machine,
-                (!code.is_empty()).then_some(code.as_str()),
-                allowed.clone(),
-            )
-            .await;
+        let came = match approval {
+            Some(approval) => {
+                hub.set_allowed_approved(&machine, approval, allowed.clone())
+                    .await
+            }
+            None => {
+                hub.set_allowed(
+                    &machine,
+                    (!code.is_empty()).then_some(code.as_str()),
+                    allowed.clone(),
+                )
+                .await
+            }
+        };
         let what = words::outcome_log(&words::list(&allowed), &came);
         let changed = matches!(came, machines::Answer::Done(_));
         let shown_list = words::list(&allowed);
@@ -2410,22 +2904,46 @@ mod tests {
     }
 
     #[test]
+    fn a_host_with_an_old_file_is_shown_the_way_to_the_new_one() {
+        let mut machine = machine_allowing(&["stats"]);
+        assert!(
+            old_file_notice(&machine, false, true)
+                .into_string()
+                .is_empty()
+        );
+        machine.features = vec![ghostship_proto::FEATURE_OLD_FILE.to_string()];
+        let shown = old_file_notice(&machine, false, true).into_string();
+        assert!(
+            shown.contains(words::OLD_FILE)
+                && shown.contains(crate::web::pages::common::ADMIN_MACHINES_FILE)
+        );
+        // Without the second step, or on the Admin's host, the page is closed.
+        for (locked, two_step) in [(true, true), (false, false)] {
+            let shown = old_file_notice(&machine, locked, two_step).into_string();
+            assert!(
+                shown.contains(words::OLD_FILE)
+                    && !shown.contains(crate::web::pages::common::ADMIN_MACHINES_FILE)
+            );
+        }
+    }
+
+    #[test]
     fn a_container_problem_is_said_and_never_an_empty_list_with_no_reason() {
         let ui = Ui::current();
         let mut machine = machine_allowing(&["containers"]);
         // Nothing wrong: nothing to say.
-        let plain = containers_notice(&ui, &machine, false, true).into_string();
+        let plain = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(plain.is_empty());
         // Wrong and never read: says why, and that empty is not "none".
         machine.containers_problem = Some("socket<b>".into());
-        let never = containers_notice(&ui, &machine, false, true).into_string();
+        let never = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(
             never.contains(words::CONTAINERS_PROBLEM) && never.contains(words::CONTAINERS_NEVER)
         );
         assert!(never.contains("socket&lt;b&gt;"));
         // Wrong after a good read: says when the list was last right.
         machine.containers_at = Some(5);
-        let old = containers_notice(&ui, &machine, false, true).into_string();
+        let old = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(old.contains(words::CONTAINERS_OLD) && !old.contains(words::CONTAINERS_NEVER));
     }
 
@@ -2435,7 +2953,7 @@ mod tests {
         let mut machine = machine_allowing(&["containers"]);
         let reason = ghostship_proto::trouble::NO_SOCKET;
         machine.containers_problem = Some(format!("{reason}(<script>x</script>)"));
-        let page = containers_notice(&ui, &machine, false, true).into_string();
+        let page = containers_notice(&ui, &machine, false, true, true).into_string();
         // The fix once, the engine's words escaped and folded, and none of the generic help.
         assert_eq!(page.matches(reason).count(), 1);
         assert!(page.contains(words::CONTAINERS_PROBLEM_DETAIL));
@@ -2443,20 +2961,20 @@ mod tests {
         assert!(!page.contains(words::CONTAINERS_PROBLEM_HELP));
         // A reason with nothing after it has no fold.
         machine.containers_problem = Some(reason.to_string());
-        let bare = containers_notice(&ui, &machine, false, true).into_string();
+        let bare = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(bare.contains(reason) && !bare.contains("<details"));
         // "Check again" only for a Ghostship that lists it, and not on the Admin's own machine.
         assert!(!bare.contains(words::CHECK_AGAIN_BUTTON));
         machine
             .features
             .push(ghostship_proto::trouble::FEATURE_CONTAINERS_NOW.to_string());
-        let with = containers_notice(&ui, &machine, false, true).into_string();
+        let with = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(with.contains(words::CHECK_AGAIN_BUTTON) && with.contains(ADMIN_MACHINES_RECHECK));
-        let locked = containers_notice(&ui, &machine, true, true).into_string();
+        let locked = containers_notice(&ui, &machine, true, true, true).into_string();
         assert!(!locked.contains(words::CHECK_AGAIN_BUTTON));
         // Not one of ours: shown as before, with the general help.
         machine.containers_problem = Some("boom".into());
-        let other = containers_notice(&ui, &machine, false, true).into_string();
+        let other = containers_notice(&ui, &machine, false, true, true).into_string();
         assert!(other.contains("boom") && other.contains(words::CONTAINERS_PROBLEM_HELP));
     }
 

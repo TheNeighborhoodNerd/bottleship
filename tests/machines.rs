@@ -31,6 +31,7 @@ async fn site_with(key: SecretKey, folder: tempfile::TempDir) -> Site {
     let db = bottleship::db::open(&config).await.unwrap();
     let auth = Auth::new(db.clone(), key);
     let app = router(AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         mail: bottleship::mail::Mail::new(
             db.clone(),
@@ -46,6 +47,7 @@ async fn site_with(key: SecretKey, folder: tempfile::TempDir) -> Site {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db: db.clone(),
         auth,
@@ -1040,6 +1042,7 @@ async fn update_report_is_asked_once_and_stored() {
         at: 50,
         checked_at: 50,
         items: vec![UpdateItem {
+            change: None,
             container: "paperless".into(),
             image: "ghcr.io/example/paperless:2".into(),
             state: UpdateState::Newer,
@@ -1048,6 +1051,7 @@ async fn update_report_is_asked_once_and_stored() {
             why_not: None,
             quadlet: false,
             volumes: vec!["paperless_data".into()],
+            version: Some("0123456789abcdef".into()),
         }],
         podman_error: None,
     });
@@ -1187,6 +1191,7 @@ async fn an_update_in_a_run_waits_for_its_outcome() {
         container: "web".into(),
         outcome: ghostship_proto::UpdateOutcome::PutBack,
         message: "the new version didn't start; the old one is back".into(),
+        keeps_mark: false,
     };
     socket
         .send(Message::Binary(channel.seal(&ended).unwrap().into()))
@@ -1751,4 +1756,50 @@ async fn container_rounds_come_in_the_stream_once_each_and_only_where_allowed() 
     assert_eq!(samples.len(), 1);
     assert!(samples[0].container_usage.is_empty());
     assert_eq!(hub.host_live_containers_every(&other), 0);
+}
+
+/// Ghostship's file names every passkey the host holds, whoever's it is, and
+/// none are taken as "none held" before the host has said them (#624).
+#[tokio::test]
+async fn a_hosts_passkeys_are_known_only_once_it_has_said_them() {
+    use bottleship::machines::host_file::held_keys;
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let (id, mut socket, mut channel) =
+        connected_with(&site, "Keys box", &["stats"], &["passkey"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    assert_eq!(held_keys(hub.passkeys(&id).as_ref()), None);
+    assert_eq!(hub.code_ready(&id), None);
+    let line = |last: char| format!("pk1:example.com:ed25519:{}{last}", "A".repeat(42));
+    let said = |keys: Vec<String>| FromGhostship::Allowed {
+        allowed: vec!["stats".into()],
+        unlocked_until: None,
+        passkeys: keys.clone(),
+        passkey_once: Some("once".into()),
+        code_ready: Some(keys.is_empty()),
+        by_code: None,
+    };
+    let both = [line('A'), line('E')];
+    // One Bottleship can't read: it can't say it has them all.
+    for (keys, expected) in [
+        (both.to_vec(), Some(both.join(","))),
+        (vec![line('A'), "pk2:new".into()], None),
+        (Vec::new(), Some(String::new())),
+    ] {
+        socket
+            .send(Message::Binary(channel.seal(&said(keys)).unwrap().into()))
+            .await
+            .unwrap();
+        let mut held = Some("never".to_string());
+        for _ in 0..50 {
+            held = held_keys(hub.passkeys(&id).as_ref());
+            if held == expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(held, expected);
+    }
+    // The last one also said its own code is set up (#622).
+    assert_eq!(hub.code_ready(&id), Some(true));
 }

@@ -339,6 +339,9 @@ mod tests {
                 options: ContainerOptions {
                     show_label: true,
                     collapsible: false,
+                    deck: false,
+                    rotate: false,
+                    seconds: 10,
                 },
                 places: vec![place(6, 12, 0, 1, 3, 2), place(7, 12, 2, 0, 4, 2)],
             }],

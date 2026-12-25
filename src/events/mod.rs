@@ -124,10 +124,50 @@ pub enum EventKind {
     /// A scheduled job (removing unused images, updating in the window)
     /// didn't work on a machine (C4). `subject`: the job and machine.
     ContainerJobFailed,
+    /// Frigate detected something in a zone an admin picked (0.0.6).
+    /// `subject`: what, the zone and the camera. Admins only: it says who
+    /// or what is at the house.
+    CameraZone,
+    /// An app Bottleship guards can be reached past its sign-in: another
+    /// router in Traefik serves it.
+    AppOpened,
+    /// A host's waiting system updates include security ones (0.0.6), at
+    /// most once a week for each host. `subject`: the whole message.
+    SecurityUpdates,
+    /// A host started again since its last reading. `subject`: the whole
+    /// message.
+    HostRestarted,
+    /// A release newer than this Bottleship is out, once for each.
+    /// `subject`: the whole message.
+    NewBottleship,
+    /// A switch port runs slower than it did, for ten minutes. Looked for
+    /// only while a place takes it. `subject`: the whole message.
+    LinkSlowed,
+    /// At the pace of the last two weeks a host's disk is full in less than
+    /// two more. `subject`: the whole message.
+    DiskFullSoon,
+    /// Ghostship's daily look found newer images for containers on a host,
+    /// at most once a day for each host. `subject`: the whole message.
+    AppUpdates,
+    /// An app has taken much longer than usual to answer for ten minutes.
+    /// Looked for only while a place takes it. `subject`: the whole message.
+    AppSlow,
+    /// The internet at home was down, told when it is back. Looked for only
+    /// while a place takes it. `subject`: the whole message.
+    InternetOut,
+    /// A device an admin chose hasn't been seen for ten minutes. `subject`:
+    /// the whole message.
+    DeviceOffline,
+    /// Someone asked for a film or show in a connected Seerr. Looked for only
+    /// while a place takes it. `subject`: the whole message.
+    MediaRequest,
+    /// What happened this week, on Sunday morning, only while a place takes
+    /// it. `subject`: the whole message.
+    WeeklySummary,
 }
 
 impl EventKind {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 55] = [
         Self::MemberJoined,
         Self::MemberLeft,
         Self::MemberExpired,
@@ -170,6 +210,19 @@ impl EventKind {
         Self::StackPutBack,
         Self::StackWaiting,
         Self::ContainerJobFailed,
+        Self::CameraZone,
+        Self::AppOpened,
+        Self::SecurityUpdates,
+        Self::HostRestarted,
+        Self::NewBottleship,
+        Self::LinkSlowed,
+        Self::DiskFullSoon,
+        Self::AppUpdates,
+        Self::AppSlow,
+        Self::InternetOut,
+        Self::DeviceOffline,
+        Self::MediaRequest,
+        Self::WeeklySummary,
     ];
 
     /// How it is stored, and the `hear_events` target for it.
@@ -217,6 +270,19 @@ impl EventKind {
             Self::FailedSignIns => "failed_sign_ins",
             Self::BackupStale => "backup_stale",
             Self::ReportNew => "report_new",
+            Self::CameraZone => "camera_zone",
+            Self::AppOpened => "app_opened",
+            Self::SecurityUpdates => "security_updates",
+            Self::HostRestarted => "host_restarted",
+            Self::NewBottleship => "new_bottleship",
+            Self::LinkSlowed => "link_slowed",
+            Self::DiskFullSoon => "disk_full_soon",
+            Self::AppUpdates => "app_updates",
+            Self::AppSlow => "app_slow",
+            Self::InternetOut => "internet_out",
+            Self::DeviceOffline => "device_offline",
+            Self::MediaRequest => "media_request",
+            Self::WeeklySummary => "weekly_summary",
         }
     }
 
@@ -234,8 +300,82 @@ impl EventKind {
         matches!(self, Self::AppDown | Self::AppUp | Self::AppStillDown)
     }
 
+    /// The kinds this one says are over, for the same thing. Give a new
+    /// kind that says something is right again its line here: the timeline
+    /// on Activity, Alerts then matches the two by itself.
+    pub fn ends(self) -> &'static [Self] {
+        match self {
+            Self::AppUp => &[Self::AppDown, Self::AppStillDown],
+            Self::MachineCleared => &[Self::MachineWarning],
+            Self::NumberCleared => &[Self::NumberAlert],
+            Self::HeartbeatBack => &[
+                Self::HeartbeatLate,
+                Self::HeartbeatFailed,
+                Self::HeartbeatStuck,
+            ],
+            Self::SuricataBack => &[Self::SuricataStopped],
+            _ => &[],
+        }
+    }
+
+    /// Whether another kind can say this one is over.
+    pub fn can_end(self) -> bool {
+        Self::ALL.iter().any(|kind| kind.ends().contains(&self))
+    }
+
+    /// How a list marks it. A kind not named here is worth a look.
+    pub fn tone(self, subject: &str) -> Tone {
+        match self {
+            // A host says itself how bad it is.
+            Self::MachineWarning if !subject.ends_with("(critical)") => Tone::Look,
+            Self::NumberAlert => Tone::Look,
+            Self::BackupFailed
+            | Self::BackupStale
+            | Self::UpdateBroken
+            | Self::BottleshipDown
+            | Self::ContainerJobFailed
+            | Self::AppOpened
+            | Self::InternetOut
+            | Self::DeviceOffline => Tone::Problem,
+            Self::BackupFinished => Tone::Good,
+            Self::MemberJoined
+            | Self::MemberLeft
+            | Self::MemberExpired
+            | Self::DeviceNew
+            | Self::CloudflareAddress
+            | Self::CameraZone
+            | Self::ReportNew
+            | Self::NewBottleship
+            | Self::AppUpdates
+            | Self::MediaRequest
+            | Self::WeeklySummary => Tone::Info,
+            kind if !kind.ends().is_empty() => Tone::Good,
+            kind if kind.can_end() => Tone::Problem,
+            _ => Tone::Look,
+        }
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    /// Kinds whose subject is the whole message, sent as it is: no words of
+    /// the kind before it, and no "About" (0.0.6).
+    pub fn says_it_all(self) -> bool {
+        matches!(
+            self,
+            Self::SecurityUpdates
+                | Self::HostRestarted
+                | Self::NewBottleship
+                | Self::LinkSlowed
+                | Self::DiskFullSoon
+                | Self::AppUpdates
+                | Self::AppSlow
+                | Self::InternetOut
+                | Self::DeviceOffline
+                | Self::MediaRequest
+                | Self::WeeklySummary
+        )
     }
 
     /// Which group a settings page lists it under (#201: one shared list,
@@ -252,21 +392,31 @@ impl EventKind {
             Self::AppDown
             | Self::AppUp
             | Self::AppStillDown
+            | Self::AppSlow
+            | Self::MediaRequest
             | Self::HeartbeatLate
             | Self::HeartbeatBack
             | Self::HeartbeatFailed
             | Self::HeartbeatStuck
             | Self::NumberAlert
-            | Self::NumberCleared => EventGroup::Apps,
+            | Self::NumberCleared
+            | Self::CameraZone => EventGroup::Apps,
             Self::BackupFinished | Self::BackupFailed | Self::BackupStale => EventGroup::Backups,
             Self::CertExpiring
             | Self::DomainExpiring
             | Self::EdgeWarning
+            | Self::AppOpened
             | Self::CloudflareProblem
-            | Self::CloudflareAddress
-            | Self::BottleshipDown => EventGroup::Address,
+            | Self::CloudflareAddress => EventGroup::Address,
+            Self::NewBottleship | Self::BottleshipDown | Self::WeeklySummary => {
+                EventGroup::Bottleship
+            }
             Self::MachineWarning
             | Self::MachineCleared
+            | Self::SecurityUpdates
+            | Self::HostRestarted
+            | Self::DiskFullSoon
+            | Self::AppUpdates
             | Self::UpdatePutBack
             | Self::UpdateBroken
             | Self::ContainerAlert
@@ -278,7 +428,10 @@ impl EventKind {
             | Self::DevicePortNew
             | Self::DeviceGone
             | Self::DeviceCertificate
-            | Self::DeviceExposed => EventGroup::Network,
+            | Self::DeviceExposed
+            | Self::LinkSlowed
+            | Self::InternetOut
+            | Self::DeviceOffline => EventGroup::Network,
             Self::IntrusionAlert | Self::SuricataStopped | Self::SuricataBack => {
                 EventGroup::Intrusions
             }
@@ -292,14 +445,30 @@ impl EventKind {
     pub fn is_admins_only(self) -> bool {
         matches!(
             self,
-            Self::IntrusionAlert | Self::SuricataStopped | Self::SuricataBack | Self::ReportNew
+            Self::IntrusionAlert
+                | Self::SuricataStopped
+                | Self::SuricataBack
+                | Self::ReportNew
+                | Self::CameraZone
+                | Self::AppOpened
         )
     }
+}
+
+/// How an alert is marked in a list, the worst last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tone {
+    Good,
+    Info,
+    Look,
+    Problem,
 }
 
 /// The groups events are listed in, in the order shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventGroup {
+    /// Bottleship itself: a new version, not answering, its weekly summary.
+    Bottleship,
     Accounts,
     Apps,
     Backups,
@@ -310,7 +479,8 @@ pub enum EventGroup {
 }
 
 impl EventGroup {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
+        Self::Bottleship,
         Self::Accounts,
         Self::Apps,
         Self::Backups,
@@ -328,9 +498,12 @@ pub struct Event {
     /// What it is about: a username, an app's name, a backup's file name.
     pub subject: String,
     pub at: i64,
-    /// The monitor an app event is about. Kept inside Bottleship, to route
-    /// the alert: never sent to webhooks, plugins or the API.
+    /// The monitor an app event is about, or the thing another one is about
+    /// ([`record_about`]). Kept inside Bottleship, to route the alert and to
+    /// match it with its end: never sent to webhooks, plugins or the API.
     pub address: Option<String>,
+    /// A host offline or a drive failing: quiet hours can let it through.
+    pub urgent: bool,
 }
 
 /// The longest subject kept.
@@ -352,16 +525,57 @@ pub fn record_for(
     address: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<()> {
+    keep(db, kind, subject, address, false, now)
+}
+
+/// Notes an event quiet hours can let through ([`Event::urgent`]).
+pub fn record_urgent(
+    db: &Connection,
+    kind: EventKind,
+    subject: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    keep(db, kind, subject, None, true, now)
+}
+
+/// What [`record_about`]'s things begin with: a monitor's address, a host's
+/// condition (`<machine>/<kind>/<subject>`), a number's rule.
+pub const APP: &str = "app:";
+pub const HOST: &str = "host:";
+pub const RULE: &str = "rule:";
+
+/// Notes an event with the thing it is about, the same for a problem and its
+/// end however each is worded, so Activity, Alerts can match them.
+pub fn record_about(
+    db: &Connection,
+    kind: EventKind,
+    subject: &str,
+    thing: &str,
+    urgent: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
+    keep(db, kind, subject, Some(thing), urgent, now)
+}
+
+fn keep(
+    db: &Connection,
+    kind: EventKind,
+    subject: &str,
+    address: Option<&str>,
+    urgent: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
     let subject: String = subject.chars().take(MAX_SUBJECT_CHARS).collect();
     db.execute(
-        "INSERT INTO event_outbox (kind, subject, at, address) VALUES (?1, ?2, ?3, ?4)",
-        (kind.key(), subject, now, address),
+        "INSERT INTO event_outbox (kind, subject, at, address, urgent) VALUES (?1, ?2, ?3, ?4, ?5)",
+        (kind.key(), subject, now, address, urgent),
     )?;
     Ok(())
 }
 
-/// One waiting event: kind, subject, when, and the monitor's address.
-type Waiting = (String, String, i64, Option<String>);
+/// One waiting event: kind, subject, when, the monitor's address, and
+/// whether it is urgent.
+type Waiting = (String, String, i64, Option<String>, bool);
 
 /// Takes what waits in the outbox (kind, subject, when, monitor), oldest first.
 ///
@@ -372,7 +586,7 @@ type Waiting = (String, String, i64, Option<String>);
 fn take_waiting(db: &mut Connection) -> rusqlite::Result<Vec<Waiting>> {
     let transaction = db.transaction()?;
     let rows = transaction
-        .prepare("SELECT id, kind, subject, at, address FROM event_outbox ORDER BY id")?
+        .prepare("SELECT id, kind, subject, at, address, urgent FROM event_outbox ORDER BY id")?
         .query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -381,6 +595,7 @@ fn take_waiting(db: &mut Connection) -> rusqlite::Result<Vec<Waiting>> {
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
                 ),
             ))
         })?
@@ -413,7 +628,7 @@ impl Events {
             .await
             .map_err(crate::auth::AuthError::Db)?;
         let count = waiting.len();
-        for (kind, subject, at, address) in waiting {
+        for (kind, subject, at, address, urgent) in waiting {
             if let Some(kind) = EventKind::from_key(&kind) {
                 // No listeners is fine: nothing is kept.
                 let _ = self.sender.send(Event {
@@ -421,6 +636,7 @@ impl Events {
                     subject,
                     at,
                     address,
+                    urgent,
                 });
             }
         }
@@ -530,7 +746,13 @@ mod tests {
         let taken = take_waiting(&mut db).unwrap();
         assert_eq!(
             taken,
-            vec![("member_joined".to_string(), "ada".to_string(), 7, None)]
+            vec![(
+                "member_joined".to_string(),
+                "ada".to_string(),
+                7,
+                None,
+                false
+            )]
         );
         assert!(take_waiting(&mut db).unwrap().is_empty(), "sent twice");
     }
@@ -602,6 +824,19 @@ mod tests {
         assert_eq!(EventKind::AppStillDown.grant_key(), "app_down");
         assert_eq!(EventKind::AppUp.grant_key(), "app_up");
         assert_eq!(EventKind::AppStillDown.group(), EventGroup::Apps);
+    }
+
+    #[test]
+    fn what_is_about_bottleship_itself_is_one_group_and_the_first() {
+        assert_eq!(EventGroup::ALL[0], EventGroup::Bottleship);
+        let own: Vec<EventKind> = EventKind::ALL
+            .into_iter()
+            .filter(|kind| kind.group() == EventGroup::Bottleship)
+            .collect();
+        assert_eq!(own.len(), 3);
+        assert!(own.contains(&EventKind::NewBottleship));
+        assert!(own.contains(&EventKind::BottleshipDown));
+        assert!(own.contains(&EventKind::WeeklySummary));
     }
 
     #[test]

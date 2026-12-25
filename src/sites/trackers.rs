@@ -1,5 +1,6 @@
 //! Companies known for following people from site to site (#464,
-//! 2026-12-03). An admin may still allow them: this only chooses the warning.
+//! 2026-12-03: known trackers get a stronger warning than other
+//! outside sites). An admin may still allow them: this only chooses the warning.
 //!
 //! By the end of the site's name, so `www.example.com` and
 //! `cdn.example.com` both match `example.com`. Kept short and well known;

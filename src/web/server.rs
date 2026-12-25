@@ -43,6 +43,10 @@ pub const UPLOAD_WAIT: Duration = Duration::from_secs(15 * 60);
 /// this is long. Only an admin gets this far: the sign-in check runs before
 /// any of the upload is read.
 pub const WEBSITE_UPLOAD_WAIT: Duration = Duration::from_secs(12 * 60 * 60);
+/// How long getting a theme may take: Bottleship fetches it while the admin
+/// waits ([`crate::theme::downloads::THEME_WAIT`], after the list). Only an
+/// admin gets this far.
+pub const THEME_GET_WAIT: Duration = Duration::from_secs(7 * 60);
 /// The most connections Bottleship keeps open at once. A home server's real
 /// visitors never come close; past this, new connections are closed at once
 /// so one visitor opening thousands can't use up the server's memory.
@@ -71,6 +75,9 @@ pub fn request_time_limit(request: &Request) -> Duration {
     }
     if super::is_script_path(path) {
         return REQUEST_WAIT;
+    }
+    if path == super::pages::common::ADMIN_LOOK_MORE_GET && length <= super::MAX_FORM_BYTES {
+        return THEME_GET_WAIT;
     }
     let website = path == super::pages::common::ADMIN_SITE_ADD
         || path == super::pages::common::ADMIN_SITE_UPLOAD
@@ -201,6 +208,13 @@ mod tests {
         assert_eq!(request_time_limit(&upload), UPLOAD_WAIT);
         let page = Request::get("/").body(Body::empty()).unwrap();
         assert_eq!(request_time_limit(&page), REQUEST_WAIT);
+        // Getting a theme waits for the themes site.
+        let get = Request::post("/admin/look/more/get")
+            .header(CONTENT_LENGTH, "20")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(request_time_limit(&get), THEME_GET_WAIT);
+        assert!(THEME_GET_WAIT > crate::theme::downloads::THEME_WAIT + Duration::from_secs(60));
         // Websites and backups have no size limit, so their uploads get far
         // longer.
         for path in [

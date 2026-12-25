@@ -2,6 +2,7 @@
 //! that sends to them (#138: split out of `machines/mod.rs`, unchanged).
 
 use super::*;
+use ghostship_proto::passkey::{Approval, ApprovedRequest, Key, MAX_KEYS};
 
 pub(super) type Place = (std::path::PathBuf, String);
 
@@ -117,6 +118,8 @@ pub(super) enum Reply {
     Processes(ghostship_proto::processes::ProcessList),
     /// C1: one container's use now.
     Live(ghostship_proto::inspect::ContainerLive),
+    /// A part of the host itself, cleaned again here.
+    System(Box<ghostship_proto::system::SystemPart>),
     /// The 1 minute view's reading of the host.
     HostLive(Box<ghostship_proto::host_live::HostLive>),
     /// C1: every page of a storage answer, in order.
@@ -141,6 +144,79 @@ pub(super) enum Reply {
     /// C5 Task 12: the machine's engine, cleaned again here.
     EngineInfo(Box<ghostship_proto::engine_info::EngineInfo>),
 }
+/// The passkeys a host accepts (public `pk1:` lines) and the number the next
+/// approval must name (#610).
+#[derive(Debug, Clone, Default)]
+pub struct HostPasskeys {
+    pub keys: Vec<String>,
+    pub once: Option<String>,
+    /// `keys` is every key the host holds. Not before it has said them, nor
+    /// when some were cut or unreadable.
+    pub all: bool,
+}
+
+/// Kept in memory only: the host says it again on every connection.
+static PASSKEYS: std::sync::LazyLock<Mutex<HashMap<Place, HostPasskeys>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// Whether each host's own code is set up, as it said on this connection
+/// (#622). In memory only, like [`PASSKEYS`].
+static CODE_READY: std::sync::LazyLock<Mutex<HashMap<Place, bool>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// The [`ghostship_proto::CODE_ONLY_WORDS`] each host's own code can turn on
+/// and off, as it said on this connection (#628). In memory only, like
+/// [`PASSKEYS`].
+static BY_CODE: std::sync::LazyLock<Mutex<HashMap<Place, Vec<String>>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn keep_by_code(db: &Db, machine: &str, words: Option<&[String]>) {
+    let place = (db.data_dir().to_path_buf(), machine.to_string());
+    let mut known = BY_CODE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match words {
+        Some(words) => known.insert(
+            place,
+            ghostship_proto::CODE_ONLY_WORDS
+                .iter()
+                .filter(|word| words.iter().any(|one| one == *word))
+                .map(|word| (*word).to_string())
+                .collect(),
+        ),
+        None => known.remove(&place),
+    };
+}
+
+fn keep_code_ready(db: &Db, machine: &str, ready: Option<bool>) {
+    let place = (db.data_dir().to_path_buf(), machine.to_string());
+    let mut known = CODE_READY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match ready {
+        Some(ready) => known.insert(place, ready),
+        None => known.remove(&place),
+    };
+}
+
+/// What a Ghostship that checks approvals just said (#610), cut to size.
+fn keep_passkeys(db: &Db, machine: &str, keys: &[String], once: Option<&str>) {
+    if let Some(entry) = PASSKEYS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&(db.data_dir().to_path_buf(), machine.to_string()))
+    {
+        entry.keys = keys
+            .iter()
+            .filter(|line| Key::parse(line).is_some())
+            .take(MAX_KEYS)
+            .cloned()
+            .collect();
+        entry.all = entry.keys.len() == keys.len();
+        entry.once = once.filter(|once| once.len() <= 128).map(str::to_string);
+    }
+}
+
 /// Requests waiting for their answer, by id (process-wide).
 pub(super) static WAITING: std::sync::LazyLock<Mutex<HashMap<u64, Waiting>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -233,6 +309,9 @@ impl Hub {
         OPEN.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(self.place(machine), (number, sender));
+        // A host that comes back before its old connection was seen to be
+        // gone: what was asked on that one is never answered on this one.
+        self.stop_waiting(machine);
         (number, receiver)
     }
 
@@ -549,7 +628,7 @@ impl Hub {
 
     /// A code was refused: counted per machine; at Ghostship's own limit (5
     /// in 15 minutes) one alert goes out, within the machine's hourly limit.
-    async fn wrong_code(&self, machine: &str) {
+    pub(super) async fn wrong_code(&self, machine: &str) {
         // Ghostship's limits: five in 15 minutes (changes refused a while),
         // ten in a day (refused until `ghostship unlock` on the machine).
         let reached = {
@@ -648,6 +727,67 @@ impl Hub {
         Ok(())
     }
 
+    /// What the connected Ghostship says about passkey approval (#610):
+    /// `None` if it can't check one (older, or not connected).
+    pub fn passkeys(&self, machine: &str) -> Option<HostPasskeys> {
+        if !self.is_connected(machine) {
+            return None;
+        }
+        PASSKEYS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.place(machine))
+            .cloned()
+    }
+
+    /// Whether the host's own code is set up; `None` when it hasn't said
+    /// (an older Ghostship, or not connected).
+    pub fn code_ready(&self, machine: &str) -> Option<bool> {
+        if !self.is_connected(machine) {
+            return None;
+        }
+        CODE_READY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.place(machine))
+            .copied()
+    }
+
+    /// Which of [`ghostship_proto::CODE_ONLY_WORDS`] the host's own code can
+    /// turn on and off; `None` when it hasn't said (an older Ghostship, or
+    /// not connected): then only the host's file does.
+    pub fn by_code(&self, machine: &str) -> Option<Vec<String>> {
+        if !self.is_connected(machine) {
+            return None;
+        }
+        BY_CODE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.place(machine))
+            .cloned()
+    }
+
+    /// Sends a new allow list a passkey approved; the host checks it.
+    pub async fn set_allowed_approved(
+        &self,
+        machine: &str,
+        approval: Approval,
+        allowed: Vec<String>,
+    ) -> Answer {
+        if self.passkeys(machine).is_none() {
+            return Answer::Refused(words::PASSKEY_GONE.to_string());
+        }
+        self.ask(machine, |id| {
+            ToGhostship::ApproveAllowed(ApprovedRequest {
+                id,
+                at: crate::web::now(),
+                allowed,
+                approval,
+            })
+        })
+        .await
+    }
+
     /// Ends the machine's connection (if any), for example when it paired
     /// again with a new key.
     pub fn drop_connection(&self, machine: &str) {
@@ -667,13 +807,18 @@ impl Hub {
         {
             open.remove(&place);
             drop(open);
-            // Requests waiting on this machine end now ("no answer"), not
-            // after the full wait.
-            WAITING
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|_, (waiting_on, _)| *waiting_on != place);
+            self.stop_waiting(machine);
         }
+    }
+
+    /// Requests waiting on this machine end now ("no answer"), not after the
+    /// full wait.
+    fn stop_waiting(&self, machine: &str) {
+        let place = self.place(machine);
+        WAITING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, (waiting_on, _)| *waiting_on != place);
     }
 
     /// Removes a machine: tells its Ghostship to forget the keys (if it is
@@ -1126,12 +1271,14 @@ pub(super) async fn store(
             FromGhostship::Allowed {
                 allowed,
                 unlocked_until,
+                ..
             } => record_allowed(db, &id, &key, allowed, *unlocked_until, now),
             FromGhostship::Updated {
                 container,
                 outcome,
                 message,
-            } => record_update(db, &id, &key, container, *outcome, message, now),
+                keeps_mark,
+            } => record_update(db, &id, &key, container, *outcome, message, *keeps_mark, now),
             FromGhostship::Away(summary) => record_away(db, &id, &key, summary, now),
             FromGhostship::Devices { devices, .. } => record_devices(db, &id, &key, devices, now),
             FromGhostship::Security(report) => record_security(db, &id, &key, report, now),
@@ -1164,6 +1311,7 @@ pub(super) async fn store(
             | FromGhostship::Lldp(_)
             | FromGhostship::Vms(_)
             | FromGhostship::Snmp(_)
+            | FromGhostship::SnmpCounters(_)
             | FromGhostship::Scan(_)
             // C1 and C5 answers: read by the hub when they are asked for
             // (containers plans, task 5), never stored here.
@@ -1173,6 +1321,7 @@ pub(super) async fn store(
             | FromGhostship::Revealed { .. }
             | FromGhostship::ContainerStats { .. }
             | FromGhostship::HostLive { .. }
+            | FromGhostship::System { .. }
             | FromGhostship::Storage(_)
             | FromGhostship::Pruned { .. }
             | FromGhostship::LogsPage(_)
@@ -1299,14 +1448,29 @@ pub async fn serve_session(
     };
     // Step 51c: host watch only for a Ghostship that understands it, on a
     // host that allows it.
-    let watches_host = hostwatch::wanted(&greeting);
+    let mut watches_host = hostwatch::wanted(&greeting);
     // Step 52: device names only from a Ghostship that says it sends them.
     let wants_names = names_understood(&greeting);
     // Step 52: the service check and wake, only for a Ghostship that knows them.
     let features = |word: &str| matches!(&greeting, FromGhostship::Hello { features, .. } if features.iter().take(crate::machines::MAX_WORDS).any(|w| w == word));
-    let checks_services = features(ghostship_proto::services::FEATURE_SERVICES)
+    let knows_services = features(ghostship_proto::services::FEATURE_SERVICES);
+    let mut checks_services = knows_services
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "services"));
+    let knows_host_watch = features(ghostship_proto::inventory::FEATURE_HOSTWATCH);
     let wakes = features(ghostship_proto::services::FEATURE_WAKE);
+    keep_code_ready(&db, &machine, None);
+    keep_by_code(&db, &machine, None);
+    {
+        let mut known = PASSKEYS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let place = (db.data_dir().to_path_buf(), machine.clone());
+        if features(ghostship_proto::passkey::FEATURE_PASSKEY) {
+            known.insert(place, HostPasskeys::default());
+        } else {
+            known.remove(&place);
+        }
+    }
     // C1 and C5: the features listed, kept for the requests sent later.
     let listed: Vec<String> = match &greeting {
         FromGhostship::Hello { features, .. } => features
@@ -1319,28 +1483,36 @@ pub async fn serve_session(
     // Scanopy ports: device kinds and SSH lines once asked for; lldpd only
     // with the host's own `lldp`.
     let wants_kinds = features(ghostship_proto::kinds::FEATURE_KINDS);
-    let wants_greetings = checks_services && features(ghostship_proto::services::FEATURE_GREETINGS);
-    let wants_identified = checks_services && features(ghostship_proto::services::FEATURE_IDENTIFY);
-    let wants_certs = checks_services && features(ghostship_proto::services::FEATURE_CERTS);
-    let reads_lldp = features(ghostship_proto::lldp::FEATURE_LLDP)
+    let wants_greetings = knows_services && features(ghostship_proto::services::FEATURE_GREETINGS);
+    let wants_identified = knows_services && features(ghostship_proto::services::FEATURE_IDENTIFY);
+    let wants_certs = knows_services && features(ghostship_proto::services::FEATURE_CERTS);
+    let knows_lldp = features(ghostship_proto::lldp::FEATURE_LLDP);
+    let mut reads_lldp = knows_lldp
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "lldp"));
     let mut lldp_asked: Option<u64> = None;
     let mut last_lldp: Option<Instant> = None;
     // S4: the virtual machines of a libvirt host, only with the host's own `vms`.
-    let lists_vms = features(ghostship_proto::vms::FEATURE_VMS)
+    let knows_vms = features(ghostship_proto::vms::FEATURE_VMS);
+    let mut lists_vms = knows_vms
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "vms"));
     let mut vms_asked: Option<u64> = None;
     let mut last_vms: Option<Instant> = None;
     // P3 Scan: the sweeps' runs and "Scan now", only with the host's own `sweep`.
-    let lists_scans = features(ghostship_proto::scan::FEATURE_SCAN)
+    let knows_scans = features(ghostship_proto::scan::FEATURE_SCAN);
+    let mut lists_scans = knows_scans
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "sweep"));
     // The last few asks, so a "Scan now" answer isn't lost to a state ask sent after it.
     let mut scan_asked: std::collections::VecDeque<u64> = std::collections::VecDeque::new();
     // S2: the switches the host named, read over SNMP; only with the host's
     // own `snmp`.
-    let reads_snmp = features(ghostship_proto::snmp::FEATURE_SNMP)
+    let knows_snmp = features(ghostship_proto::snmp::FEATURE_SNMP);
+    let mut reads_snmp = knows_snmp
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "snmp"));
     let mut snmp_asked: Option<u64> = None;
+    // The bytes the switches counted on each port, only while the map shows
+    // traffic and only of a Ghostship that knows the ask.
+    let knows_counters = features(ghostship_proto::snmp::FEATURE_SNMP_COUNTERS);
+    let mut counters_asked: Option<u64> = None;
     let mut last_snmp: Option<Instant> = None;
     let applies_rules = features(ghostship_proto::alerts::FEATURE_ALERT_RULES);
     let reads_stacks = features(ghostship_proto::stacks::FEATURE_STACKS)
@@ -1513,6 +1685,13 @@ pub async fn serve_session(
         tokio::time::Instant::now() + Duration::from_secs(45),
         Duration::from_secs(crate::network::switches::ASK_EVERY_SECONDS),
     );
+    let mut counters_timer = tokio::time::interval(Duration::from_secs(
+        crate::network::switches::COUNT_EVERY_SECONDS,
+    ));
+    counters_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The ports' speeds come with the counters: asked for now and then by
+    // themselves too, while a place takes the alert for a slower link.
+    let mut speeds_at = crate::web::now() - crate::network::speeds::ASK_EVERY + 60;
     let mut inventory_timer = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(5),
         Duration::from_secs(inventory::ASK_EVERY_SECONDS),
@@ -1552,7 +1731,7 @@ pub async fn serve_session(
                 }
                 // An allow list held back by the limit, stored now.
                 if let Some(held) = pending_allowed.take() {
-                    if let FromGhostship::Allowed { allowed, unlocked_until } = &held {
+                    if let FromGhostship::Allowed { allowed, unlocked_until, .. } = &held {
                         last_allowed = Some((allowed.clone(), *unlocked_until));
                     }
                     if store(&db, &machine, key, held).await == Some(false) {
@@ -1583,6 +1762,25 @@ pub async fn serve_session(
             _ = snmp_timer.tick(), if reads_snmp => {
                 let (id, request) = crate::network::switches::request(crate::web::now());
                 snmp_asked = Some(id);
+                let Ok(sealed) = channel.seal(&request) else { break };
+                if !send_within(&mut socket, Message::Binary(sealed.into())).await {
+                    break;
+                }
+            }
+            _ = counters_timer.tick(), if reads_snmp && knows_counters => {
+                let now = crate::web::now();
+                if !crate::network::switches::wanted(now) {
+                    if now - speeds_at < crate::network::speeds::ASK_EVERY {
+                        continue;
+                    }
+                    speeds_at = now;
+                    let kind = crate::events::EventKind::LinkSlowed;
+                    if !matches!(db.read(move |db| crate::alerts::wanted(db, kind)).await, Ok(true)) {
+                        continue;
+                    }
+                }
+                let (id, request) = crate::network::switches::counters_request(now);
+                counters_asked = Some(id);
                 let Ok(sealed) = channel.seal(&request) else { break };
                 if !send_within(&mut socket, Message::Binary(sealed.into())).await {
                     break;
@@ -1710,6 +1908,21 @@ pub async fn serve_session(
                         Ok(true) => {}
                         Ok(false) => break,
                         Err(error) => eprintln!("A machine's switch ports couldn't be kept: {error}"),
+                    }
+                    continue;
+                }
+                // The switches' counters, only for the id asked; never kept.
+                if let FromGhostship::SnmpCounters(report) = message {
+                    if reads_snmp && knows_counters && counters_asked == Some(report.id) {
+                        counters_asked = None;
+                        let (id, now) = (machine.clone(), crate::web::now());
+                        crate::network::switches::counted(&machine, &report, now);
+                        if let Err(error) = db
+                            .call(move |db| crate::network::speeds::note(db, &id, &report, now))
+                            .await
+                        {
+                            eprintln!("A switch's port speeds couldn't be kept: {error}");
+                        }
                     }
                     continue;
                 }
@@ -1883,6 +2096,10 @@ pub async fn serve_session(
                         }
                     }
                     FromGhostship::ContainerStats { id, live } => Some((*id, Reply::Live(live.clone()))),
+                    FromGhostship::System { id, part } => Some((
+                        *id,
+                        Reply::System(Box::new(ghostship_proto::system::clean(part))),
+                    )),
                     FromGhostship::HostLive { id, live } => Some((*id, Reply::HostLive(Box::new(live.clone())))),
                     FromGhostship::Templates { id, done } => {
                         use ghostship_proto::custom_templates::{TemplatesDone, clean};
@@ -1949,6 +2166,7 @@ pub async fn serve_session(
                     | FromGhostship::Lldp(_)
                     | FromGhostship::Vms(_)
                     | FromGhostship::Snmp(_)
+                    | FromGhostship::SnmpCounters(_)
                     | FromGhostship::Scan(_)
                     | FromGhostship::Units { .. }
                     | FromGhostship::Inspected { .. }
@@ -1957,6 +2175,7 @@ pub async fn serve_session(
                     | FromGhostship::Revealed { .. }
                     | FromGhostship::ContainerStats { .. }
                     | FromGhostship::HostLive { .. }
+                    | FromGhostship::System { .. }
                     | FromGhostship::Storage(_)
                     | FromGhostship::Pruned { .. }
                     | FromGhostship::LogsPage(_)
@@ -1979,7 +2198,23 @@ pub async fn serve_session(
                         super::consoles::closed(&machine, &end.session, &end.why);
                         false
                     }
-                    FromGhostship::Allowed { allowed, unlocked_until } => {
+                    FromGhostship::Allowed { allowed, unlocked_until, passkeys, passkey_once, code_ready, by_code } => {
+                        keep_by_code(&db, &machine, by_code.as_deref());
+                        // Turned on or off with the host's code (#628):
+                        // asked from now on, or not any more.
+                        let has = |word: &str| allowed.iter().take(crate::machines::MAX_WORDS).any(|one| one == word);
+                        watches_host = knows_host_watch && has("hostwatch");
+                        checks_services = knows_services && has("services");
+                        reads_lldp = knows_lldp && has("lldp");
+                        lists_vms = knows_vms && has("vms");
+                        lists_scans = knows_scans && has("sweep");
+                        reads_snmp = knows_snmp && has("snmp");
+                        if !reads_snmp {
+                            crate::network::switches::forget_counted(&machine);
+                        }
+                        keep_code_ready(&db, &machine, *code_ready);
+                        // Before the limit below: the next approval needs it.
+                        keep_passkeys(&db, &machine, passkeys, passkey_once.as_deref());
                         // Stored when it changed, at most a few times a
                         // minute; past that the latest waits for the next
                         // ping (never lost, never a flood).
@@ -2019,7 +2254,7 @@ pub async fn serve_session(
                     }
                     // An update's outcome: a few a minute at most (a
                     // Ghostship can't fill the activity log).
-                    FromGhostship::Updated { container, outcome, message } => {
+                    FromGhostship::Updated { container, outcome, message, .. } => {
                         let taken = take_update(&machine, container);
                         if taken {
                             update_finished(&machine, container, *outcome, message);

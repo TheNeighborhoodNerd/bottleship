@@ -42,6 +42,14 @@ pub fn folders(settings: &Settings) -> Vec<StackFolder> {
     out
 }
 
+/// The image names the stack files here use, which stay on their images
+/// (`ghostship_engine::images`). Only the files Ghostship reads: at most
+/// 800, none over 32 KB.
+pub fn image_names(settings: &Settings) -> Vec<ghostship_engine::images::Named> {
+    let (files, _) = find_files(&folders(settings), &|_| String::new());
+    ghostship_engine::images::names_in_files(&files)
+}
+
 /// What the engine says of itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineSays {

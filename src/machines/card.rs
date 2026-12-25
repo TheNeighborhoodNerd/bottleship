@@ -1,6 +1,6 @@
 //! The "Pair a host" card on Overview (stage 3): shown while no machine
 //! is paired, until an admin chooses "Not now". Then it stays away for that
-//! admin for good: no nagging. Settings → Hosts shows it regardless.
+//! admin for good: no nagging. Settings → Host settings shows it regardless.
 
 use rusqlite::{Connection, OptionalExtension};
 

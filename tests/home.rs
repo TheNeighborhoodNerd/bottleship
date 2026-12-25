@@ -168,6 +168,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -179,6 +180,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -643,6 +645,74 @@ async fn home_for_someone_signed_in_never_says_to_ask_for_an_invite_and_points_t
     assert!(!home.body.contains("Your Jellyfin account is ready"));
 }
 
+/// Home is a landing page for people, never a place for management
+/// information (2026-11-26: a landing page for people, not a
+/// place with management information for admins; the dashboard is for that).
+/// Not for an admin at home who passed a second step, not for a member, in
+/// no theme.
+#[tokio::test]
+async fn home_shows_no_status_or_management_information_to_anyone() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server.app("Seerr", "seerr.example.com", "signed_in").await;
+    // Something for every old box and dot: a machine's reading, a checked
+    // service that is down, and today's activity (signing in).
+    server
+        .db
+        .call(|db| {
+            let at = now();
+            db.execute(
+                "INSERT INTO machines (id, name, made_at, paired_at, last_seen)
+                 VALUES ('abcdef1234', 'Basement box', ?1, ?1, ?1)",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO machine_stats (machine_id, at, cpu, memory_used, memory_total, load1, uptime, disks, temperatures)
+                 VALUES ('abcdef1234', ?1, 34.0, 61, 100, 0.5, 90000, '[]', '[]')",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO monitors (address, name, up, seen_at) VALUES ('https://seerr.example.com', 'Seerr', 0, ?1)",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO uptime_days (address, day, checks, ups, total_ms) VALUES ('https://seerr.example.com', ?1, 100, 60, 2000)",
+                [at / 86_400],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // Offline, where the old boxes showed too. That apps still show on
+    // Home (online) is a_member_sees_only_their_own_apps_on_home.
+    let never = [
+        "home-activity",
+        "home-uptime",
+        "home-machine",
+        "home-boxes",
+        "service-dot",
+        "Basement box",
+        "is-down",
+        "services",
+    ];
+    let seen = server.get(&mut admin, "/").await;
+    assert_eq!(seen.status, StatusCode::OK);
+    let main = main_of(&seen.body);
+    // Still greeted.
+    assert!(main.contains(", Sam</h1>"), "{main}");
+    for kept in never {
+        assert!(!main.contains(kept), "{kept}: {main}");
+    }
+
+    let mut robin = server.member(&mut admin, "Robin").await;
+    let theirs = server.get(&mut robin, "/").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    let main = main_of(&theirs.body);
+    for kept in never {
+        assert!(!main.contains(kept), "{kept}: {main}");
+    }
+}
+
 /// A member's Home has their own apps and nothing they may not open.
 #[tokio::test]
 async fn a_member_sees_only_their_own_apps_on_home() {
@@ -671,7 +741,8 @@ async fn a_member_sees_only_their_own_apps_on_home() {
 }
 
 /// Until an admin writes a welcome, Home shows an example landing page, so
-/// new people get an idea what the site is for (2026-11-26).
+/// new people get an idea what the site is for (2026-11-26: an example
+/// page, so new people get an idea what the site is for).
 /// Only admins are told it is an example, and where to change it.
 #[tokio::test]
 async fn home_shows_an_example_welcome_until_an_admin_writes_one() {
@@ -748,6 +819,7 @@ async fn a_fresh_install_still_sets_up_its_first_admin_at_the_front_door() {
     let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
     let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox);
     let app = router(AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         mail,
         jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -759,6 +831,7 @@ async fn a_fresh_install_still_sets_up_its_first_admin_at_the_front_door() {
         caddy,
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db,
         auth,
@@ -1907,6 +1980,173 @@ async fn the_account_page_shows_the_rank_people_know() {
     // Home network: the admin may turn two-factor off (when it is on).
 }
 
+/// Every theme draws apps with no picture as a coloured letter, and a
+/// well-known app has its own colour (#323; 2026-11-26). High contrast
+/// keeps the plain icon.
+#[tokio::test]
+async fn apps_get_their_colour_in_every_theme_but_high_contrast() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server
+        .app("Jellyfin", "jellyfin.example.com", "signed_in")
+        .await;
+    server
+        .app("Home Assistant", "ha.example.com", "signed_in")
+        .await;
+    server.member(&mut admin, "robin").await;
+    // The admin applies Default offline (online needs two-factor); Home
+    // lists apps only online, where Robin, a member, looks at it.
+    let theme = "standard";
+    let applied = server
+        .upload(
+            &mut admin,
+            "/admin/look/apply",
+            &[
+                Part::Text("theme", theme),
+                Part::Text("accent", ""),
+                Part::Text("font", "theme"),
+                Part::Text("corners", "theme"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        applied
+            .headers
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("/admin/look?notice=applied"),
+        "{theme} {}: {}",
+        applied.status,
+        applied
+            .body
+            .split("<main")
+            .nth(1)
+            .unwrap_or("")
+            .chars()
+            .take(900)
+            .collect::<String>()
+    );
+    server.go_online().await;
+    let mut robin = server.signed_in("robin", ROBIN_PASSWORD).await;
+    let home = server.get(&mut robin, "/").await;
+    assert_eq!(home.status, StatusCode::OK, "{theme}");
+    assert!(
+        home.body.contains("letter-icon tint-violet"),
+        "{theme}: {}",
+        home.body
+    );
+    assert!(home.body.contains("letter-icon tint-sky"), "{theme}");
+    server.go_offline().await;
+    // High contrast is Robin's own switch: plain icons, in any theme.
+    server.go_online().await;
+    let mut robin = server.signed_in("robin", ROBIN_PASSWORD).await;
+    let saved = server
+        .post(&mut robin, "/account/look", "look=high_contrast")
+        .await;
+    assert_eq!(saved.location(), "/account?notice=look_saved#look-heading");
+    let home = server.get(&mut robin, "/").await;
+    assert!(home.body.contains("jellyfin.example.com"), "{}", home.body);
+    assert!(!home.body.contains("letter-icon"), "{}", home.body);
+}
+
+/// The admin's overview (#323): Home is for everyone, the overview with the
+/// server, uptime and activity is for admins, on Dashboards (2026-11-26:
+/// the dashboard is for that, and for admins only).
+#[tokio::test]
+async fn the_overview_on_dashboards_is_for_admins_only() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server
+        .app("Jellyfin", "jelly.example.com", "signed_in")
+        .await;
+    server
+        .app("Immich", "photos.example.com", "signed_in")
+        .await;
+    server
+        .db
+        .call(|db| {
+            let at = now();
+            db.execute(
+                "INSERT INTO machines (id, name, made_at, paired_at, last_seen)
+                 VALUES ('abcdef1234', 'Basement box', ?1, ?1, ?1)",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO machine_stats (machine_id, at, cpu, memory_used, memory_total, load1, uptime, disks, temperatures)
+                 VALUES ('abcdef1234', ?1, 34.0, 61, 100, 0.5, 90000, '[]', '[]')",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO monitors (address, name, up, seen_at) VALUES ('https://jelly.example.com', 'Jellyfin', 0, ?1)",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO monitors (address, name, up, seen_at) VALUES ('https://photos.example.com', 'Immich', 1, ?1)",
+                [at],
+            )?;
+            db.execute(
+                "INSERT INTO uptime_days (address, day, checks, ups, total_ms) VALUES ('https://jelly.example.com', ?1, 100, 60, 2000)",
+                [at / 86_400],
+            )?;
+            db.execute("UPDATE sessions SET passed_second_step = 1", [])
+        })
+        .await
+        .unwrap();
+
+    let seen = server.get(&mut admin, "/dashboards").await;
+    assert_eq!(seen.status, StatusCode::OK);
+    let main = main_of(&seen.body);
+    for card in [
+        "id=\"overview-title\"",
+        "id=\"home-machine\"",
+        "id=\"home-uptime\"",
+        "id=\"home-activity\"",
+        "Basement box",
+        "Jellyfin",
+        "Immich",
+    ] {
+        assert!(main.contains(card), "{card}: {main}");
+    }
+    // Something down is said in words, red, with the way to see which.
+    assert!(main.contains("overview-line is-problem"), "{main}");
+    assert!(main.contains("1 not answering"), "{main}");
+    assert!(main.contains("href=\"/admin/monitor\""), "{main}");
+    // Each box's title opens its page.
+    for page in ["/admin/machines", "/admin/activity"] {
+        assert!(main.contains(&format!("href=\"{page}\"")), "{page}");
+    }
+
+    // Everything answering: the line says so, in no problem colour.
+    server
+        .db
+        .call(|db| db.execute("UPDATE monitors SET up = 1", []))
+        .await
+        .unwrap();
+    let fine = server.get(&mut admin, "/dashboards").await;
+    assert!(fine.body.contains("all reachable"), "{}", fine.body);
+    assert!(!fine.body.contains("is-problem"));
+
+    // Members never see it, in any form.
+    let mut robin = server.member(&mut admin, "Robin").await;
+    let theirs = server.get(&mut robin, "/dashboards").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    for kept in [
+        "overview-title",
+        "home-machine",
+        "home-uptime",
+        "home-activity",
+        "Basement box",
+        "Make a dashboard",
+    ] {
+        assert!(!theirs.body.contains(kept), "{kept}");
+    }
+
+    // Nor do visitors.
+    let mut visitor = Browser::default();
+    let theirs = server.get(&mut visitor, "/dashboards").await;
+    assert!(!theirs.body.contains("overview-title"));
+}
+
 /// With nothing set up, each box says what to set up and links there.
 #[tokio::test]
 async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
@@ -1962,7 +2202,7 @@ async fn the_overview_leads_somewhere_when_nothing_is_set_up() {
 }
 
 /// Stage 3: the "Pair a host" card on Overview, once, with "Not now" that
-/// puts it away for that admin for good; Settings → Hosts keeps it while
+/// puts it away for that admin for good; Settings → Host settings keeps it while
 /// nothing is paired, a machine added but never paired included.
 #[tokio::test]
 async fn overview_shows_the_card_with_not_now_and_it_never_returns() {
@@ -1992,7 +2232,7 @@ async fn overview_shows_the_card_with_not_now_and_it_never_returns() {
     assert_eq!(hidden.location(), "/dashboards?all=1");
     let seen = server.get(&mut admin, "/dashboards").await;
     assert!(!seen.body.contains(card), "{}", seen.body);
-    // Settings → Hosts keeps it while nothing is paired.
+    // Settings → Host settings keeps it while nothing is paired.
     let settings = server.get(&mut admin, "/admin/machines").await;
     assert!(settings.body.contains(card));
 
@@ -2011,7 +2251,7 @@ async fn overview_shows_the_card_with_not_now_and_it_never_returns() {
         .unwrap();
     let seen = server.get(&mut admin, "/dashboards").await;
     assert!(!seen.body.contains(card));
-    // Added but never paired: the card stays on Settings → Hosts.
+    // Added but never paired: the card stays on Settings → Host settings.
     server
         .db
         .call(|db| {

@@ -69,7 +69,7 @@ pub fn allowed(settings: &crate::config::Settings) -> bool {
 
 /// The sockets to try, in order: the one the host named, or both of
 /// libvirt's own.
-fn sockets() -> Vec<String> {
+pub fn sockets() -> Vec<String> {
     match std::env::var("GHOSTSHIP_LIBVIRT_SOCKET") {
         Ok(path) if !path.trim().is_empty() => vec![path.trim().to_string()],
         _ => SOCKETS.iter().map(|path| (*path).to_string()).collect(),
@@ -100,6 +100,94 @@ pub fn read() -> Option<Vec<Vm>> {
     // Ends the connection task and closes the socket.
     runtime.shutdown_timeout(Duration::from_secs(1));
     found
+}
+
+/// The disks of the host its machines use, running or not: each machine's
+/// name and the device as its settings name it. Empty when the host has no
+/// libvirt socket for Ghostship; `None` when one is there but didn't say it
+/// all. Blocks like [`read`].
+pub fn disks() -> Option<Vec<(String, String)>> {
+    let found: Vec<String> = sockets()
+        .into_iter()
+        .filter(|path| std::path::Path::new(path).exists())
+        .collect();
+    if found.is_empty() {
+        return Some(Vec::new());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    let disks = runtime.block_on(async {
+        for path in found {
+            if let Ok(Some(disks)) = tokio::time::timeout(READ_LIMIT, disks_from(&path)).await {
+                return Some(disks);
+            }
+        }
+        None
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    disks
+}
+
+async fn disks_from(path: &str) -> Option<Vec<(String, String)>> {
+    let rpc = open(path).await?;
+    let listed = step(
+        "list of machines",
+        rpc.connect_list_all_domains(ConnectListAllDomainsArgs {
+            need_results: 1,
+            flags: 0,
+        }),
+    )
+    .await?;
+    let mut found = Vec::new();
+    // One that can't be read could be the one that has the disk.
+    for domain in listed.domains {
+        let described = step(
+            "settings of a machine",
+            rpc.domain_get_xml_desc(DomainGetXmlDescArgs {
+                dom: domain.clone(),
+                flags: 0,
+            }),
+        )
+        .await?;
+        for device in disks_of(&described.xml)? {
+            found.push((domain.name.clone(), device));
+        }
+    }
+    Some(found)
+}
+
+/// The host's own devices among a machine's disks
+/// (`domain/devices/disk/source`, `dev` or a `file` under `/dev`), with those
+/// an overlay is laid over (`backingStore`). `None` for a document that can't
+/// be read.
+pub fn disks_of(xml: &str) -> Option<Vec<String>> {
+    if xml.len() > MAX_XML {
+        return None;
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let document = roxmltree::Document::parse_with_options(xml, options).ok()?;
+    let root = document.root_element();
+    if root.tag_name().name() != "domain" {
+        return None;
+    }
+    Some(
+        root.children()
+            .filter(|node| node.has_tag_name("devices"))
+            .flat_map(|devices| devices.children().filter(|node| node.has_tag_name("disk")))
+            .flat_map(|disk| {
+                disk.descendants()
+                    .filter(|node| node.has_tag_name("source"))
+            })
+            .filter_map(|source| source.attribute("dev").or_else(|| source.attribute("file")))
+            .filter(|path| path.starts_with("/dev/"))
+            .map(ToString::to_string)
+            .collect(),
+    )
 }
 
 /// One call, within its time limit; any failure is `None`.
@@ -269,6 +357,18 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_disks_a_machine_uses_come_from_its_xml() {
+        let xml = r#"<domain type='kvm'><name>nas</name><devices>
+            <disk type='block' device='disk'><source dev='/dev/disk/by-id/ata-ONE'/><target dev='sda'/></disk>
+            <disk type='file' device='disk'><source file='/var/lib/libvirt/images/a.qcow2'/></disk>
+            <disk type='file' device='cdrom'><target dev='sdb'/></disk>
+        </devices></domain>"#;
+        assert_eq!(disks_of(xml).unwrap(), vec!["/dev/disk/by-id/ata-ONE"]);
+        assert!(disks_of("<domain>").is_none());
+        assert!(disks_of("<other/>").is_none());
+    }
+
+    #[test]
     fn a_machine_with_no_cards_or_a_broken_document_gives_none() {
         assert!(macs_of("<domain><devices/></domain>").is_empty());
         assert!(macs_of("not xml").is_empty());
@@ -278,6 +378,15 @@ mod tests {
             "<domain><devices><interface><mac address='nonsense'/></interface></devices></domain>"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn the_disk_under_an_overlay_counts_too() {
+        let xml = "<domain><devices><disk type='file'><source file='/images/top.qcow2'/>\
+            <backingStore type='file'><source file='/images/middle.qcow2'/>\
+            <backingStore type='block'><source dev='/dev/sdb'/></backingStore>\
+            </backingStore></disk></devices></domain>";
+        assert_eq!(disks_of(xml), Some(vec!["/dev/sdb".to_string()]));
     }
 
     #[test]

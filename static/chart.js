@@ -23,8 +23,15 @@
       case "count": return String(Math.round(v));
       case "speed": return bytes(v) + "/s";
       case "bytes": return bytes(v);
-      default: return v.toFixed(2);
+      default: return plain(v);
     }
+  }
+  // As the server says it: a small number shows two of its digits.
+  function plain(v) {
+    var size = Math.abs(v), decimals = 2;
+    if (size >= 0.1 || size < 0.000001) return v.toFixed(2);
+    for (var least = 0.1; size < least && decimals < 6; least /= 10) decimals += 1;
+    return v.toFixed(decimals).replace(/(\.\d\d\d*?)0+$/, "$1");
   }
   function clock(t, span) {
     var d = new Date(t * 1000);
@@ -81,7 +88,8 @@
         var t = p.from + share * (p.to - p.from);
         var rows = p.series.map(function (s) {
           var hit = nearest(s[1], t);
-          return hit ? "<li><span class=\"chart-key chart-s" + (p.series.indexOf(s) % 6 + 1) + "\"></span>" +
+          return hit ? "<li><span class=\"chart-key chart-s" + (p.series.indexOf(s) % 6 + 1) +
+            (Math.floor(p.series.indexOf(s) / 6) % 2 ? " chart-dash" : "") + "\"></span>" +
             s[0].replace(/[&<>"]/g, "") + " <strong>" + say(p.unit, hit[1]) + "</strong></li>" : "";
         }).join("");
         p.tip.innerHTML = "<p>" + clock(t, p.to - p.from) + "</p><ul>" + rows + "</ul>";

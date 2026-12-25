@@ -2,7 +2,7 @@
   "format": 1,
   "key": "mikrotik",
   "name": "MikroTik",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "needs_key": true,
   "private": true,
   "sign_in": {
@@ -41,7 +41,8 @@
         "ips": [
           "active-address",
           "address"
-        ]
+        ],
+        "on_router": true
       }
     },
     {
@@ -53,6 +54,70 @@
         "ips": [
           "address"
         ]
+      }
+    },
+    {
+      "path": "/rest/interface/list/member",
+      "rows": "",
+      "optional": true,
+      "match": {
+        "list": "LAN"
+      },
+      "join": {
+        "path": "/rest/interface",
+        "rows": "",
+        "on": "interface",
+        "by": "name",
+        "as": "line"
+      },
+      "devices": {
+        "mac": "line.mac-address",
+        "kind": "router",
+        "maybe_own_ports": true
+      }
+    },
+    {
+      "path": "/rest/interface/list/member",
+      "rows": "",
+      "optional": true,
+      "match": {
+        "list": "WAN"
+      },
+      "join": {
+        "path": "/rest/interface",
+        "rows": "",
+        "on": "interface",
+        "by": "name",
+        "as": "line"
+      },
+      "devices": {
+        "of_router": true,
+        "now": {
+          "internet": "line.running",
+          "down_total": "line.rx-byte",
+          "up_total": "line.tx-byte"
+        }
+      }
+    },
+    {
+      "path": "/rest/system/identity",
+      "rows": "",
+      "optional": true,
+      "devices": {
+        "of_router": true,
+        "name": "name"
+      }
+    },
+    {
+      "path": "/rest/system/resource",
+      "rows": "",
+      "optional": true,
+      "devices": {
+        "of_router": true,
+        "now": {
+          "model": "board-name",
+          "firmware": "version"
+        }
       }
     }
   ],

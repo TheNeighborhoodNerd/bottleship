@@ -1,5 +1,286 @@
 # Changes
 
+## 0.0.6 (2026-12-25)
+
+### Updating from 0.0.5
+
+- Make a backup first (Settings → Backups). Your data is updated by itself at the first start.
+- **Then update Ghostship on every host: Bottleship first, Ghostship after.** Its own checks are
+  stricter: see "Security: update Ghostship on every host" below. The versions and notes behind
+  the update arrow and a host's Wi-Fi signal need it as well.
+- **Security: if you edited or duplicated containers with Bottleship before, check their ports
+  once.** Editing or duplicating a container now keeps the address each port is open on. Until a
+  host's Ghostship is updated, Bottleship won't save a container there whose port names an
+  address, or edit a stopped one on Docker; it says so.
+- **On Podman hosts, replace Ghostship's file after that.** The host's page then says **Replace
+  Ghostship's file on this host** and shows the new file with the commands: see "Security: on
+  Podman hosts, update Ghostship, then replace its file" below. With the new file a host's other
+  disks are named after their folder, so their charts start anew. A Docker host keeps working
+  with the command it has; its page shows the new one too.
+- **Bottleship comes with its Default theme only.** A site that used another theme shows Default.
+  Your own themes and High contrast stay, and more themes are a download under Settings →
+  Appearance.
+- **Behind Traefik, copy the Traefik settings again** (Settings → Proxy), or add `Cookie` to
+  `authResponseHeaders`, so that an app no longer sees its Bottleship pass.
+- A stack from Git that holds any power over its host waits for an admin once after this update.
+- A host that already allows `identify` asks many more ports once a day after its Ghostship is
+  updated; take the word out of its `GHOSTSHIP_ALLOW` to stop that.
+
+### What's new
+
+- **Security: editing or duplicating a container keeps the address each port is open on.** The Ports box shows the address in front of a port that isn't open on every address (`127.0.0.1:8080:80`, `[::1]:8080:80`), and a stopped container on Docker shows the ports it is set to publish. If you edited or duplicated containers with Bottleship before, check their ports once. Needs the new Ghostship on the host: with an older one Bottleship says **Update Ghostship on this host first** where a port names an address or a Docker container is stopped, and changes nothing.
+- **On Docker, Edit works for a container with a published port (fix).** It ended with "address already in use" and the old container was put back.
+- **Dashboards have a background with texture and light (Default theme, dark mode).** A fine weave with soft patches of colour instead of black, and each widget glows in its own colour. **No glow around the widgets**, in a dashboard's own settings, turns the glow off for that dashboard. Visitors who aren't signed in see the glow but not the background; Default with its icons on one colour has neither.
+- **A dashboard's own background picture shows in light mode (fix).** The Default theme's light side hid it.
+- **The bell and its list are red on every page (Default).** They took the colour of the page they were opened on, so on a dashboard they were purple. Red is the colour of a dashboard's Alerts item too. Default with its icons on one colour keeps the bell it had.
+- **Get more themes.** Settings, Appearance has a new tab of themes from bottleship.tech: look at one, get it, apply it, update it or remove it. Bottleship asks that site only when an admin uses the tab, and checks what it sends against a key built in. A signed list of your own works too, with `BOTTLESHIP_THEMES_URL` and `BOTTLESHIP_THEMES_KEY`. `bottleship theme-check <file>` says what is wrong with a theme package.
+- **The setup command offers to show the machine's other disks.** It finds them and asks; if you say yes, Ghostship gets each one read-only, so you no longer write those lines by hand. With `--yes`, add `--disks`. Podman in your own account can't share a folder that has another disk mounted inside it, and the command now says which folder it leaves out. Host settings says it too, under the file it gives you.
+- **A disk with something mounted inside no longer keeps Ghostship from starting (fix).** For Podman in your own account: the commands under the new file in Host settings look on the host for another disk or a network share mounted inside each disk, take that disk's line out and say why.
+- **The Network map's traffic flow starts as a river.** **Flow style** still offers **Lanes** and **Comets**, and a style you picked before is kept.
+- **Bottleship comes with its Default theme only.** The other themes are no longer part of the app. A site that used one shows Default, and nothing else about it changes. Your own themes, made with the Theme Template or added as a package, stay as they are, and so does High contrast.
+- **Activity, Alerts is a timeline.** Alerts are on one line in the order they came, newest or oldest first. Those that came close together are one card that says what went first; a problem that has ended says how long it lasted, and one that is still there says so.
+- **A job that checked in again is told for each problem that was told (fix).** A job that was late, came back and then failed within six hours had its failure told but not its second "checked in again", so the failure stayed open on the Alerts timeline. The same goes for Suricata running again. A job that keeps flipping still can't flood: at most one "checked in again" for each problem told.
+- **The lists of sites in your Caddyfile show each app's name.** An app you added links to its page.
+- **Your Caddyfile's sites: change their addresses.** Settings, Proxy, Edit your Caddyfile has a box for them, shown to you before anything is saved. A site with two addresses no longer shows them run together as one.
+- **Proxy is green in Settings.** Cloudflare is orange and Security blue, so the list keeps a mix (Default theme).
+- **Importing a Caddyfile shows every column (fix).** The "Who may open it" column could be cut off at the right edge: a long line explaining a row pushed it out. Those lines now wrap, and in a narrow window long addresses wrap too.
+- **Your own account signed in from somewhere new: you are told.** Everyone, not only admins, in
+  their bell, and by email when email is set up. Nobody else sees it.
+- **Four alerts to switch on if you like them.** The internet at home was down (told when it is
+  back), a device you chose went offline, someone asked for a film or show in Seerr, and a summary
+  every Sunday morning.
+- **Three more alerts.** A disk will be full within two weeks (on), new versions of your apps are
+  waiting, and an app is answering much slower than usual (both off until you tick them).
+- **Four new alerts.** A host has security updates waiting (once a week for each host), a host
+  restarted, a new version of Bottleship is out, and a network cable or port slowed down. The first
+  three are on: places that already hear of trouble on a host, or of a failed backup, hear them
+  too. The last is off until you tick it.
+- **Alerts: what is about Bottleship itself has its own group.** A new version, Bottleship not
+  answering and the weekly summary are together, first in the list, in Settings, Alerts and when
+  you make an access token. What you had ticked stays ticked.
+- **Settings: what is worth a look is one box.** The notices are a line each, with the link to act on it and the whole story folded under it. Who is signed in and the version moved to one line under the title, so the settings start higher up.
+- **Containers: Kill stands apart.** It is last, in red, away from Stop and Restart. A container that can't be ticked shows a lock that says why.
+- **Sign-in has one leading button.** Jellyfin and Plex are under "More ways to sign in", the passkey button is the quieter one, and the top bar no longer repeats Sign in on that page.
+- **Dashboards: an app tile too narrow for its name shows its picture, larger (Default).** The name stays for screen readers and when the pointer is on it. An item with nothing chosen links an admin to its settings.
+- **Default: no empty side menu.** Someone with nothing in it gets the whole width.
+- **The top links keep their names when they all fit (fix).** With fewer than four links, only the letters showed.
+- **Network map: a device known only by its address shows the end of it,** so two such devices can be told apart. The fold buttons are easier to hit.
+- **Each tab has its own name in the browser,** like "Images · Containers".
+- **In Settings, Hosts, Containers and Network are now Host settings, Container settings and Network settings.** The menu's own pages keep their names. The buttons "Add a host" and "Add a user" are now "Add host" and "Add user".
+- **The Graph item can draw your internet speed from UniFi.** Choose download, upload or both from a UniFi connection with a gateway. The graph starts empty and fills once a minute while an item shows it.
+- **The Hosts item can compare hosts.** A new look, Compare, draws the processor, memory or fullest disk of every host over the last day on one chart.
+- **The DNS blocking item has its buttons on it.** A two-factor admin sees Turn off and Turn on there; each first shows what it does, then asks Pi-hole.
+- **The Containers list marks a newer image, and shows what is changing.** A blue arrow before the image's name says the host's update check found one. **Needs update** lists just those, and **Update all** opens a new screen with each image's version, release notes (asked from GitHub when you open it), data warning and a tick box for each container. Updating a container removes its arrow at once. Versions and notes need the newest Ghostship on the host.
+- **On Docker, the Containers list keeps a container's image name.** Once a newer image had been downloaded under the same name, a container still on the old one showed a long code instead.
+- **Security: update Ghostship on every host.** Five of Ghostship's own checks are stricter. What
+  you may notice:
+  - A new volume takes each option once, and any device that is a path counts as a folder of the
+    host (inside the bind roots, unless the host allows `stack_powers`).
+  - An image name in use on the host stays on its image: it can't be given to another image, and
+    an upload that carries it doesn't take it. In use means a container was made from it, a stack
+    or quadlet file names it, or a quadlet seen running on the host was made from it. To bring a
+    new image under such a name, load it on the host, or allow `stack_write` and `stack_powers`
+    there.
+  - A volume of a protected container (Ghostship's own, Bottleship's, Caddy's) isn't given to
+    another container, also while that container is stopped, removed or being made again:
+    Ghostship remembers the volumes it has seen it with. Editing a container keeps the volumes it
+    already has, and taking the protection off on the host frees them. Other apps' volumes can
+    still be given to a new container; the label `ghostship.protected=true` on a container keeps
+    its volumes its own (Bottleship then never touches that container either).
+  - A folder a new container or a new volume mounts is walked from its bind root first, as a
+    stack's folders already were: one reached through a symbolic link is refused. For this each
+    bind root must be mounted into Ghostship's container at the same path, read-only; a bind root
+    Ghostship can't see is refused too.
+  - Hidden values are kept in an edited or duplicated container only if it has the same image, the
+    same program and no new folder; otherwise write them out. **Save as image** now needs
+    `console` on the host, since the image holds the container's files and hidden values. Hosts
+    that allow `console` work as before.
+- **Security: a stack from Git waits for you more often.** In a stack that holds any power
+  over its host, only the image, the environment, the published ports, the command and the
+  health check change on their own; any other change waits for an admin. Such a stack's next
+  version waits once after this update.
+- **Home network: a note about other apps on the same address.** The install guide says when to
+  give Bottleship a name of its own. Ghostship's README says what a taken-over Bottleship can and
+  can't do.
+- **A container that shares the host's hostname or memory space can be updated (fix, #653).** Updating it, or making it again, failed and the old container was put back: the engine refused a hostname and a shared-memory size that were never set for it. Tried on Podman 5.4.2.
+- **A refused "make the container" says why in Activity, and the host's own page shows the answer (fix, #654).** Activity said only "Refused", and the answer with the reason went to the host's Containers tab, which didn't show it.
+- **The More menu of the top links stays on the screen (fix).** It opened past the right edge.
+- **"Add a host" lands on its heading (fix).** The heading was under the top bars.
+- **"1 day", "1 warning" (fix).** Hosts said "1 days 2 h" and Stacks "1 warnings".
+- **Ghostship's help lists everything a host can allow**, with what only the host can give on its
+  own, and `ghostship --help` no longer ends as a failure.
+- **The Homarr import keeps a board's own see-through level for containers (fix).** Homarr 2.17 has one; it now comes across.
+- **The Homarr import brings more apps (fix).** Items on a Homarr board that used Youtarr, Frigate, Prometheus, Dockhand, FreshRSS, ReCasaOS or PeaNUT were left behind with their connection; both now come across. Keys and passwords are still typed in again.
+- **A theme package's background pictures work the same on the Plugins page as on the Theme Template tab (fix).** The dark side's own picture was left out without a word, so dark screens got the light side's. Pictures are now also drawn again there, without hidden details such as where they were taken, and dimmed as much as the words on them need: on a bright one the words at the foot of the page could not be read. A package may be 10 MB on both. One added before stays as it is; add it once more for the new way.
+- **A theme package's own picture shows in the list of themes (fix).** `preview.png` was kept and never shown.
+- **Security: on Podman hosts, update Ghostship, then replace its file.** The file Bottleship gave until now lets Ghostship reach more of a Podman host than it needs. The new one leaves that part out. The container socket is still in it, for the container list, also when you allow only readings; the page with the file now says which lines to leave out if you only want readings. In this order: first update Bottleship and Ghostship; the host's page then says **Replace Ghostship's file on this host** and shows the new file with the commands. An older Ghostship can't tell, so its host's page stays silent until you update it. Pairing, history and what you allow stay. Hosts with Docker keep what they have.
+- **Docker hosts: Ghostship is given three files of the system disk, no longer the whole disk.** They are `/etc/machine-id`, `/etc/os-release` and `/etc/passwd`, read-only, as on Podman hosts: in the command Bottleship shows, in the setup command, and on hosts added through Portainer. A host shows the same disks and details as before. A Docker host you already have keeps working with its old command. Once its Ghostship is updated, its page says **Replace Ghostship's file on this host** and shows the new command, and how to list the lines of your other disks first.
+- **The Docker command works on a host the setup command made (fix).** With the address `http://host.docker.internal:8585`, the command on the host's page now tells Docker what that name is. Without it Ghostship couldn't reach Bottleship.
+- **A ZFS system disk shows its own size (fix).** With the three files, Ghostship could take the size of the disk its containers are on instead.
+- **Other disks have a line each, with Podman as with Docker.** Only the system disk shows by itself. The new file already has a line for each disk a host showed until now; they are then named after their folder (`films`, not `/mnt/films`), so a disk's chart starts anew.
+- **Drive health: the page has every step.** With Drive health ticked, the page that adds a host, and **Show the file to copy** on a host's page, now give the small timer that reads the drives, to copy with the rest. Before, they sent you to the guide.
+- **Why a disk can be missing is said where you look for it.** Under a host's **Drives, Space**, and on the page that adds a host: with the line to add for each other disk.
+- **The rate at the switch port on the Network map (#590).** With **Show internet traffic** on, a device that is alone on a port of a switch Ghostship reads over SNMP shows how much it is moving, counted at that port. Nothing new to allow: the same `snmp` word and the same switches in the host's `GHOSTSHIP_SNMP`; the host needs a Ghostship of this version. Read at most every ten seconds and only while the map is open; never kept. No rate where several devices share a port. Tried against a Linux bridge standing in for a switch, **not on a real switch**.
+- **pfSense shows internet traffic on the Network map (#590).** With the REST API package, a pfSense firewall now gives the rate of its line to the internet (the interface named wan) and is drawn as the router (the interface named lan) with its name; its own ports no longer show as devices. The key needs to read two more things, see docs/NETWORK.md. Built from the package's own field names, **not tried against a real pfSense**.
+- **MikroTik shows internet traffic on the Network map (#590).** With **Show internet traffic** on, a MikroTik router now gives the rate of its line to the internet (the interface in its list WAN), and it is on the map as the router (the interface in its list LAN) with its name, model and RouterOS version; devices with a lease are drawn under it. The same read-only user as before is enough. No rate for single devices. Tried against a real RouterOS 7.25.3 in a virtual machine, not on MikroTik hardware.
+- **Two routers on the Network map (#590).** With more than one router, the internet line and its rate now come from the one that says its internet is up or counts its line (a firewall), not from whichever came first. An OpenWrt box that only passes its home network on is drawn as an access point, with its Wi-Fi devices under it.
+- **OPNsense shows internet traffic on the Network map (#590).** With **Show internet traffic** on, an OPNsense firewall now gives the rate of its line to the internet (the interface named WAN in its setup), and it is on the map as the router, with its name and version (not when a device on the home network has a fixed ARP entry, which looks the same as the firewall's own). It gives no rate for single devices: OPNsense's own estimate read about half the real traffic when tried, so it is left out. The key needs one more right, **Reporting: Traffic**, which only reads: see "OPNsense and pfSense: a read-only user" in docs/NETWORK.md. Without it the map stays as it was. Tried against a real OPNsense 26.7 in a virtual machine.
+- **OpenWrt shows traffic on the Network map (#590).** With **Show internet traffic** on, an OpenWrt router now gives the internet line's rate and the rate of each device on its own Wi-Fi; before, only UniFi did. The router itself is on the map with its name, model and OpenWrt version, and Wi-Fi devices show their signal and network. A device on a cable has no rate: OpenWrt doesn't count those one by one. The read-only user needs a few more rights: see "OpenWrt: a read-only user" in docs/NETWORK.md. With the old rights the map stays as it was.
+- **Host watch sees new ports on Podman hosts (fix).** Ghostship took itself to be on a network of its
+  own there, even with the host's, so it never reported the host's listening ports.
+- **What only looks is turned on with the host's own code (#628).** Finding devices, the daily port
+  check, asking which app answers, the switch port, switches over SNMP, intrusion alerts, host watch,
+  virtual machines, system logs, and reading disks, network settings and accounts can be switched on and
+  off without a new file each time. Tick them under **What this host allows** and give that host's own
+  Ghostship code. A passkey can't turn them on or off. The ten powerful ones are still set on the
+  host only. **New hosts are ready from the start** for system logs and Suricata's alerts, and with
+  Docker and root Podman for disks, network settings and accounts: all switched off until you turn
+  them on. The page says so before you copy the file, and which lines to delete to leave one out. The
+  others need the new file once, when you tick them: finding devices, the daily port check, which app
+  answers and host watch, because they need the host's own network; the switch port and virtual
+  machines; and disks, network settings and accounts with Podman in your own account and on Podman
+  hosts added through Portainer. Hosts you already have need the new Ghostship and the new file from
+  their page. Docker hosts need one command more for disks, network settings and accounts (an account
+  the system bus knows); the page
+  shows it.
+- **Page access shows its whole table again (fix).** On a wide screen, **Settings, Users, Page access** squeezed the table into half the page and cut off who can open each thing.
+- A Matrix server (Synapse) that leaves sign-in to Matrix Authentication Service no longer fails an
+  invite's account with only an error number (403): Bottleship says why, and says so already when
+  you save an invite with Matrix ticked.
+- **Add a tile is shorter (#644).** On the older dashboard editor only the chosen kind's boxes show,
+  and an app widget can pick an app already connected under **Settings, Apps** instead of typing its
+  address again.
+- **Sign-in lines for Matrix and Mastodon (#525, #526).** Under **Settings, Apps**, **Change** on a
+  Synapse, Tuwunel or Mastodon app shows the lines to paste so people sign in there with your login
+  service, the redirect address to give it, and what to watch out for. Bottleship changes nothing on
+  those servers and never asks for the secret.
+- **Settings pages are easier to read in the dark (Default).** The page's title and introduction keep to a column on the left, where the globe behind has faded out, so no small words sit on its lines.
+- **Default's last old-design controls are gone (fix).** Choosing one of a few is now outlined buttons with the chosen one tinted, in every form, not big round circles (a list with explanations keeps small dots). Tree/Rings, the other segmented choices, the "i" buttons and colour swatches have small corners. Dashboards pages use their icon's own violet, "good" is green on the light side too, the focus ring takes the page's colour, and the old indigo left in links, buttons and charts is gone.
+- **Keep the Traefik you already have.** On **Settings, Proxy**, choose Traefik 3 instead of Caddy. Bottleship writes one settings file of its own, asks Traefik whether it took it, and puts the old one back if not; your labels and files stay as they are. It refuses while one of your routers would let people past the sign-in, looks again every minute and alerts you, and "Stop using Traefik" first lists what would become open. Needs Traefik's settings folder (`BOTTLESHIP_TRAEFIK_DIR`) and its API: see docs/TRAEFIK.md. Caddy stays the default and works as before.
+- **The Network map's traffic flow can be drawn as comets or as a river (#627).** Under **Show internet traffic** and **Motion**, **Flow style** offers **Lanes** (as before), **Comets** (lights with tails running along fine wires) and **River** (curved branches filled with drifting grains; in rings and large stacked maps it keeps to the straight course). Thicker or bigger is more, faster is busier. With motion off or your device's less-motion setting, comet tails and arrowheads still show which way. The choice is kept in your browser.
+- **A new host with Podman 4.9 (Ubuntu 24.04) pairs at the first try (fix).** Podman gave Ghostship its new data folder only at the second start, so the keys couldn't be saved until you restarted it. Ghostship now stops by itself then, its service starts it again, and the same code pairs it.
+- **The setup command connects the Traefik you have.** `sh setup.sh` now finds a Traefik 3 in a container, gives Bottleship its settings folder and network, and connects the two. It shows every change first, asks once, and can undo it; undo lists the apps that would become open. If Traefik lacks a start setting, it adds that in a file of its own and restarts Traefik once, after saying so; if your sites don't come back as they were, it puts Traefik back. New commands: `bottleship traefik-connect` and `traefik-disconnect`.
+- **Go online with Cloudflare on one page (#632).** Under **Settings, Cloudflare**, six steps in order: the address, the tunnel, the token, starting `cloudflared`, telling visitors apart and going online. A step is ticked only when Bottleship has seen it work, by opening your address from outside through Cloudflare, and loses its tick when it stops working. Cloudflare's token form opens with the DNS permission filled in, the token is tried before it is kept, and one paste starts the tunnel with Podman or Docker. Behind the tunnel Caddy now makes its own certificate, which it could not get before; **Off** and **Direct** give it public ones again. The pages it brings together still work as they did. Not tried with a real Cloudflare account yet.
+- **An alert when the Cloudflare tunnel changes address.** When `cloudflared` gets another address than the one Caddy trusts, everyone shares one address again. Bottleship now notices within a few minutes of a visit, checks it with one look from outside, and says once what to press.
+- **The Proxy page refuses an address others at home share, too (security).** Its Cloudflare tunnel box took Caddy's own address or a container network's gateway, which let anyone at home pretend to come from anywhere. One saved before keeps working, and the page says what to do.
+- **A dashboard's own background picture shows in the Default theme (fix).** The theme's page background covered it. With "more contrast" on, Default still leaves the picture out.
+- **Cards over a background picture are at least 75% solid (was 60).** At 60, words were too faint over some pictures in more than half of the colour sets. Dashboards without a picture don't change.
+- **"Host offline" has room of its own at every alert place.** A place gets at most 20 alerts an hour; 5 more are now kept for a host going offline or a failing drive, besides the 10 for sign-in and Co-Admin alerts. The note about held-back alerts no longer says room is kept for intrusion alerts: it never was.
+- **A dashboard's containers have their own see-through level.** In a dashboard's settings, "How solid the containers are" sets them apart from the cards inside. Empty leaves every dashboard as it was: containers are clear, or like the cards when those are below 100. Over a background picture it is at least 75%, so their names stay readable.
+- **Default's light side is new.** Black words and black icons, with the colour in the backgrounds: the menu and the top are a solid band of the colour of the part you are in (violet on Dashboards, orange on Hosts, red on Status and so on), cards are white with a filled title bar, and each app's tile is its own colour. It replaces the mid grey. App pictures keep their own colours; the dark side, high contrast and icons on one colour are unchanged.
+- **Frigate as a connected app.** A new **Cameras** item shows which cameras are online and what they saw last, as a list or as cards with pictures. It starts admins only; pictures pass through Bottleship, are kept in memory only, and never show a camera's address. Edit the connection to tick zones: an alert then says what was seen, in which zone, by which camera (at most one every 5 minutes for a zone, 10 an hour in all, without a picture). It uses Frigate's own web address and sign-in: no MQTT and no live video.
+- **The Video item has its icon in the add panel (fix).**
+- **Quiet hours.** On **Settings, Alerts**, choose days and a time in which nothing is sent to your phone, email or chat: drag the night on a line, or type the times. The bell and **Activity, Alerts** keep every alert and mark the ones held back. A host going offline or a failing drive can still be sent. When they end, one message says how many alerts were held back and what is still wrong.
+- **Your own alerts on a dashboard.** An Alerts item can show **My alerts, as in the bell**: refresh it, pick several and delete them, and have it play a sound for new ones (off unless you switch it on). In the Default theme, Refresh and the bell's small buttons look like the other buttons.
+- **One "Select all" on the import lists (fix).** "Tick all" and "Untick all" beside it did the same; they now show only without JavaScript. An address that looks like a site's own main address is still left out unless you tick it by itself, and the icons' box says what it is for.
+- **Import your apps from Traefik.** Under **Settings → Server → Import**, give the address of Traefik's dashboard, and Bottleship lists every web address Traefik serves, from container labels and settings files alike. Tick the ones to add. It only reads: nothing in Traefik changes, and passwords in its settings are never shown or kept.
+- **Backups on another disk: the finished lines are on the Backups page (#634).** While backups are on the same disk as the data, the page shows the folder command, the lines to add and the restart command for how Bottleship runs there (your own Podman, root Podman or Docker), for the folder you type.
+- **Add a host: three ready-made choices (#629).** "Only look" (the start), "Look after my containers" (also start, stop, restart, update and logs) and "Choose myself". The boxes stay in view and show what each choice ticks.
+- **Which code is wanted: the host's or Bottleship's (#622).** Every field names its code. A host's page says before the ticks whether that host's own code is set up, with the command that does it for root Podman, your own account's Podman and Docker (needs the new Ghostship), and why it is a separate code. A new page, **The two codes**, explains both, the 15 minutes, `ghostship unlock` and passkeys. When a code is asked for has not changed.
+- **Ghostship can't open the container socket: the page says how old that is, and links the whole corrected file (#623).** It says when the problem was found and since when this Ghostship has been running, that a changed file isn't in use until a restart, and when `systemctl daemon-reload` is missing, but only what Ghostship can really tell (needs the new Ghostship). When the host isn't connected, it says the message may be out of date. **Show the whole corrected file** opens the finished file for that host.
+- **Add several hosts at once through Portainer.** Under **Settings → Hosts → Several, through Portainer**, give Portainer's address and an access token, tick hosts, and Portainer starts Ghostship on each; nothing to type on any host. Docker and root Podman. The token is only held in memory and forgotten when it is done. What fails is taken away again, with the reason. Each host added this way gives Ghostship the container socket, whatever you choose there; the page says so, and what to do for a host that should only give readings. Not tried with Portainer's edge agents.
+- **"Add passkey" says to choose your own password first (fix).** A new account was told its passkey didn't work, and so was anyone whose request the server could not answer.
+- **The host graphs under Status open quickly over 7 days (fix).** They took seconds, because every host's whole history was read to draw three numbers.
+- **A live log opens at its newest line in Safari (fix).**
+- **The month calendar on a dashboard marks the same day the clock shows (fix).** It marked the server's day, which could be a day off from yours.
+- **A new dashboard never takes a deleted one's number (fix).** A saved link to a deleted dashboard could open the new one.
+- **Small Safari and screen reader fixes.** Closing search puts you back on the search button; the Status page is only linked while there is one; the host's network name box and the counted link's name box have names a screen reader can read.
+- **Permissions only the host can set: tick them and copy the finished file (#624).** On a host's page, the boxes under "Set on the host only" can be ticked now, and **Show the file to copy** gives Ghostship's whole file for root Podman, your own account's Podman or Docker: every mount, setting and group each one needs, what the host must have first, and the commands. Extra host steps show only for the five that need them. Bottleship still changes nothing itself. "Add a host" writes the same finished file.
+- **Which switch port a host is plugged into works in a container (`lldp`).** Ghostship's image now has the tool that asks the host's lldpd.
+- **A save no longer fails with "database is locked" when something else writes at the same moment (fix) (#640).** A command run on the server, such as a password reset, could make a page's save or a background check fail at once. It now waits its turn.
+- **Bottleship asks for your password again less often (#636).** Everyday actions no longer ask: starting, stopping, restarting and updating containers, services and pods, waking a device, checking for updates, update windows, alert limits and drive names. Neither does the safer side of a switch, such as taking Bottleship offline, Cloudflare off or stricter sign-in limits. For the rest, the 10 minutes now run from your last admin action, up to an hour after the password. Two-factor sign-in is still needed, and going online, plugins, tokens and backup downloads still ask for a fresh code every time.
+- **Changing what a host allows, or its disks, network and accounts, asks only for the host's own code (#637).** Bottleship's password is no longer asked as well. While a host is still unlocked and no code is typed, the password is asked.
+- **Muting an intrusion alert, and the lowest level shown, need two-factor (security, #638).** An admin sign-in alone was enough.
+- **Setting up two-factor brings you back to the page that asked for it (#631).** The messages no longer say to sign in again: the sign-in you already have counts from the moment two-factor is on. If you only have a passkey, sign in with it instead.
+- **Hosts, Apps, Cloudflare, Alerts and Access tokens say at the top when a change needs two-factor (#630).** Their forms are then greyed out, where you used to find out only after filling one in.
+- **The Add an app form is shorter (#633).** "Account domain" shows only for apps that use it (Synapse and Stalwart), and the address people use and the app's own certificate are under "More options".
+- **"Keep the activity log" has its choices under it (#635, fix).** Beside it they squeezed its words into a narrow column.
+- **Bring your setup over from Beszel.** On **Settings, Import**, choose Beszel: from a host's Ghostship in one press, or from its `data.db`. Its hosts' alert limits, network monitors and alert addresses are shown first, and you leave out what you don't want. Limits for a host that isn't in Bottleship yet wait until you add it. Past readings aren't brought over.
+- **The Import page is one list.** Choose the app under **Import from**, and the page shows only what that app needs, with the hosts it was found on.
+- **The Status page no longer gets slower the longer it is open (#611, fix).** Each minute's refresh started another drawing of every heartbeat on top of the last. And with more than 20 checks the heartbeats in the list now stand still; a check you open moves. A shorter list is much lighter to draw too: without a graphics card, 20 moving heartbeats went from 25 to 55 frames a second, looking the same.
+- **Dragging the network map no longer selects text in Safari (fix).**
+- **"Open" on a stack found only by its containers no longer says "Page not found" (fix).** It shows the containers and their logs, and why there is no file to show or change.
+- **Each part of a Settings page is a card again (#607).** A border, more space between parts and a larger heading show which help and button belong together.
+- **The setup command accepts Bottleship's data in `/opt/bottleship` (fix, #625).** A folder there that Bottleship's own container mounts stays as it is, where the command used to stop. After a Caddy connection made by hand it says what may be left to do, not that everything is set up.
+- **Layout and Light mode faults found in Safari (fix).** Editing a connected app no longer scrolls sideways; the "Any app" list in Add widget is full height; status cards line up and the count says "paused"; on a light page the globe and the log colours read clearly; narrow windows no longer scroll sideways on Logs, Containers and Appearance.
+- **The links along the top fit again when the menu opens (fix).** Opening the menu could push the last links and "More" off the screen, and the whole page scrolled sideways.
+- **Select all for lists of tick boxes.** Groups, tags, days, what a host may do and every other list of two or more tick boxes now has a "Select all" above it.
+- **Settings pages take their own icon's colour.** In the Default theme every Settings page was teal. Each now has the colour of its icon in the Settings list: Proxy orange, App access green, and so on. Inbox and Invites, which had no icon colour, are sky blue and pink.
+- **A ring layout for the network map (#591).** Under **Network → Map**, **Tree / Rings** puts the router in the middle with everything in rings around it; your choice is saved to your account. A network too wide to read as a tree is now stacked in columns. Large maps animate much faster, and you can drag the map from a device as well as from empty space (fix).
+- **Activity has an Alerts tab (#619).** Every alert with its whole message, newest first, a page at a time, with Mark read and Delete. The bell keeps its short lines and links there, and an admin's saved `/alerts` address opens it. In the bell, the "your access ends" notice now wraps so members can read it.
+- **Find on the network map (#594).** A box above the map's options (or press `/`) searches names, addresses, makers, services and ports, says what matched, and moves the map to each result. A device's details now list what it is connected to, with a Back button in the map's side panel.
+- **Ghostship works with root Podman as it is installed.** The file under **Settings → Hosts** is now all there is to it: no user to make, no change to Podman's socket, no rule. Ghostship runs as root there with every capability dropped, as only root may open that socket. The separate user and its steps show only if you tick something Ghostship can't do as root (service control, writing stacks, or changing disks, network or accounts). The setup command does the same. Hosts already set up keep working as they are.
+- **A socket only root may open no longer says "put that account in the group root" (fix).** The host's page now gives the right change, and says that `docker.sock` can be Podman's socket under Docker's usual name.
+- **Draw anything your Prometheus or Grafana keeps.** Connect either under **Settings → Apps**; **Status → Graphs** then has **+ New graph**: type a query, or pick a name or a Grafana panel, choose the time and what the numbers are, and see up to 12 lines with their current, average, lowest and highest values. Save it, and put it on a dashboard as a **Graph** item (for admins only until you change that). Bottleship only reads: the data stays in Prometheus and Grafana.
+- **A ReCasaOS tile (#589).** Processor, memory, network and free space, read with ReCasaOS's Read only token.
+- **Share the network map with a link.** Under **Network → Map → Share this map**, make a read-only link for someone without an account, such as an installer. It works for 1, 7 or 30 days, can have a password, and can be removed at any time. You choose whether it shows device names and who is online; it never shows addresses, notes, makers, open ports or traffic.
+- **The network map as it was at any past time.** Above the map, pick a date and time to see who was offline, how busy each link was and what each device was connected through, without the devices that weren't here yet. A line above the map says what differed from now. Save a moment with a name to go back to it. It needs network history (**Settings → Network**), and connections are recorded from this version on.
+- **One passkey approves permission changes on every host (#610).** The host gets only the public half, on its own side, and checks each approval itself. Codes keep working. Needs the new Ghostship.
+- **Choose what a new host may do (#610).** Tick it under "Add a host" and the start command already has it. "Pair again" keeps what the host allows now.
+- **TP-Link Omada on the network map (#590).** A new app connection reads an Omada controller's switches, access points and clients through its Open API. It only reads, and follows the first site. Not yet tried with real Omada hardware.
+- **Speedtest Tracker shows its history (#588).** Under the latest result: the last 24 hours and 7 days (average, best and worst), and a small graph of the download.
+- **A host's Wi-Fi signal.** A host joined to Wi-Fi shows the signal beside that card's speeds. It needs Ghostship 0.0.6 on the host's network; an older one shows nothing new.
+- **Containers: sorting by State puts what needs a look first (fix).** It sorted by running or stopped only, so an unhealthy container was lost among the running ones. Dead and unhealthy containers now come first, each together, then those starting or failed, paused, stopped, and last the ones that are fine.
+- **System logs on a host's page.** A new **System** tab reads the host's own system logs (systemd's journal) from Bottleship: search, warnings or errors only, one service, live, and a download, with a chart of when they were written. It is off until the host's own `GHOSTSHIP_ALLOW` has `system_logs`; it needs two-factor sign-in and nothing is kept. `docs/GHOSTSHIP.md` says what to mount.
+- **A host's disks, network settings and accounts.** Three more parts of the **System** tab list what the host's own services say: each disk, what is on it and where it is mounted; each network card with its addresses, router and name servers; and the people with an account. Each is off until the host's own `GHOSTSHIP_ALLOW` has `disks_read`, `network_read` or `accounts_read`. `docs/GHOSTSHIP.md` says what the host needs.
+- **Change a host's disks, network settings and accounts.** On the **System** tab you can mount, unmount and format disks the system doesn't use; change a card's address, router and name servers; and add, change, lock and remove accounts. New network settings are on trial: the host goes back by itself after a minute unless you press **Keep them**. Every change needs a new code from the host's authenticator and is in the activity log. It is off until the host's own `GHOSTSHIP_ALLOW` has `disks_change`, `network_change` or `accounts_change`, and needs a polkit rule you write on the host; `docs/GHOSTSHIP.md` has it.
+- **A host that reconnects no longer leaves a page waiting (fix).** What was asked over the lost connection ends at once instead of after its full waiting time.
+- **"How this works" is now a small "i" beside the heading (#606).** It opens with a click, a tap or the keyboard, and closes with Esc.
+- **The ThingPort tile keeps showing the newest models (fix).** Each left the tile an hour after it was added.
+- **A new widget tile uses the connected app you picked (fix, #651).** With two connected apps of the same kind at the same address, the tile was tied to the first one, whichever was picked. A picked app that is gone, or is another app or address, is refused.
+- **A stopped Mastodon is called that when a notice can't be posted (fix, #525).** With the server stopped behind its proxy, the page said Mastodon wouldn't take the post; it now says the server didn't answer. Found by trying it against a real Mastodon.
+- **The Mastodon sign-in lines also show on a Mastodon (with admin reads) app (fix, #525).** **Change** showed them only on a plain **Mastodon** app.
+- **A Mastodon post for a notice made after deleting another is no longer lost (fix, #525).** Made within an hour, Mastodon could answer with the deleted notice's post and not make a new one.
+- **Bring your Homelable map to Network.** On **Settings, Import**, choose Homelable's database or its YAML export, or let a host's Ghostship fetch the database. Device names, types, places on **My diagram** and line labels, notes and links you drew are shown first, and only what you haven't set yourself is filled.
+- **Tags on network devices.** Give a device as many tags as you like on its page, in the theme's colours; the **Clients** list shows them and can be narrowed to one. Only admins see them.
+- **Notes and your own links on Network.** A device's page has a **Notes** box (up to 1,000 characters), and the **Hardware Map** panel can draw dotted links between two devices with a short label, for wiring the network can't report. Only admins see them; forgetting a device removes them, and they are in backups.
+- **Card decks on a dashboard (#583).** A container can hold several cards and show one at a time: switch by name, arrows or keys, or let them rotate (off until you turn it on; it waits while you use the deck and stays off if your device asks for less motion). Turn it on in the container's settings while editing. A Homarr import keeps a deck as a deck.
+- **Many more apps are recognised on the network: 316, up from 8.** A host whose own `GHOSTSHIP_ALLOW` has `identify` now also asks the web ports of well-known apps (Home Assistant, Portainer, Proxmox VE, Pi-hole, Grafana, Uptime Kuma, qBittorrent, Nextcloud, printers and more) a few fixed questions once a day, on 150 fixed ports, some of them over https. Databases, file servers, DNS and other services that aren't the web are asked for their version or abilities in their own protocol, never with a sign-in. The device's page and the maps show the app's name in place of "web (8080)", marked **Recognised**, with **Add it as an app** for the ones Bottleship can connect. Only the app's name from Ghostship's own list is sent, never the answer. **If you already allow `identify`, updating Ghostship makes it ask these ports too;** take the word away to stop it. See `docs/NETWORK.md`.
+- **FreshRSS is an app Bottleship can read.** Add **FreshRSS** under Settings → Apps with your user name and its API password, written `username:password`; Bottleship asks FreshRSS for its own key each time it looks, so nothing has to be fetched by hand. Its tile shows unread articles, how many feeds have something new, how many feeds there are, and the five newest unread articles; it only reads and never marks anything read. Found apps recognise the `freshrss/freshrss` and `linuxserver/freshrss` images, and a new tile starts admins-only. Its requests were tried by hand against a real FreshRSS 1.31.0 (sign-in, counts, newest articles, a wrong password, the uptime check) and the tests read answers recorded from it; the tile itself has not yet been seen in a build. The `form` sign-in learns to keep a token from a text answer (built-in files only).
+- **OPNsense's DHCP leases reach the network map (#590).** The OPNsense connection now reads the leases of Kea and of Dnsmasq as well as the ARP table, so devices that are off show too, with the name and maker OPNsense knows. A key without those rights keeps working as before. **NETWORK.md** says which rights to give, including "Deny config write". Tried against a real OPNsense 26.7 in a virtual machine.
+- **The menu unfolds again when links are shown along the top (fix).** In the Default theme the fold button did nothing you could see: the menu stayed icons only. Unfolded, it shows the names again.
+- **No red square around Status in the menu.** In the Default theme, while a check is down, a thin square pulsed around the icon. The red heartbeat and the number stay.
+- **Network has an Analytics tab.** Traffic over the last 24 hours, 7 days or 30 days: over time by device, the biggest devices and apps, and the busiest hours of the week. Pick a device to see only that one. It adds up what Bottleship already kept, so it starts with your network history, and the numbers are estimates from a reading every five minutes.
+- **Behind Traefik, an app no longer sees its Bottleship pass.** Caddy and nginx already kept it back. Copy the Traefik settings again under **Settings → Proxy**, or add `Cookie` to `authResponseHeaders`.
+
+### Known limits
+
+- **The security has not been independently reviewed yet.**
+- Images are for x86 only, so a Raspberry Pi can't use them.
+- An update can't be undone without a backup: 0.0.5 can't open the data once 0.0.6 has started.
+- People sharing one address are stopped together after five wrong tries. Behind a Cloudflare
+  tunnel, turn on real visitor addresses (Settings → Proxy), or this covers every visitor.
+- "Home network only" has been tried from one phone network, direct and through a Cloudflare
+  tunnel. Other networks and proxies have not been tried.
+- Touch dragging on a real phone and a real screen reader have not been tried.
+- Not tried on the real thing yet: pfSense's traffic on the Network map, the rate at a switch
+  port (tried against a Linux bridge), TP-Link Omada hardware, MikroTik hardware (RouterOS was
+  tried in a virtual machine, as was OPNsense), going online with a real Cloudflare account, and
+  Portainer's edge agents.
+- The update arrow follows the host's own update check. An image built on the host itself gets
+  none, and where the image's registry can't be asked, an arrow can be missing after containers
+  were updated outside Bottleship.
+- On Docker, a container made from an image's full name (seen with
+  `docker.io/library/nginx:alpine`) gets no update arrow, while one made from `nginx:alpine` does.
+  No arrow on such a container doesn't mean it is up to date.
+- Updating a theme you downloaded changes every site that uses it at once; getting one changes
+  nothing until you apply it.
+- A port without a fixed number on the host, or with a range: for a stopped Docker container the
+  Edit form writes it with `0`, says so, and won't save until you give it a number or take the
+  line out. On a running container, the number it has now is saved as fixed.
+- Update Bottleship before Ghostship. Where a host's Ghostship is updated first: on a container
+  with a port on one address, the older Bottleship can't change or add a port, in Edit or in
+  Duplicate, or save one whose port has no fixed number on the host, even unchanged. Nothing
+  changes then, and the activity log says why (**update Bottleship first**). A Duplicate that
+  ends as a `.container` file isn't caught: check the port's address in the file before you save
+  it.
+- On a Docker host without IPv6, a port open on every address shows with `0.0.0.0` in front. With
+  an older Ghostship on that host it can't be saved until Ghostship is updated.
+- Podman lists a port published on `0.0.0.0` on purpose the same as one on every address, so the
+  form shows no address for it, and saving can add IPv6 to that port.
+- In Default's dark mode, coloured titles on see-through cards are hard to read over a light
+  background picture.
+
 ## 0.0.5 (2026-12-21)
 
 ### Updating from 0.0.4

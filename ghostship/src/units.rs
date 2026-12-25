@@ -277,6 +277,8 @@ mod tests {
             proc_dir: std::path::PathBuf::new(),
             sys_dir: std::path::PathBuf::new(),
             disks_dir: std::path::PathBuf::new(),
+            journal: std::path::PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: Some("unix:path=/nonexistent".to_string()),
             subnets: Vec::new(),

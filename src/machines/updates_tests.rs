@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
-use ghostship_proto::updates::UpdateItem;
+use ghostship_proto::updates::{Change, UpdateItem};
 
 fn db() -> Connection {
     let mut connection = Connection::open_in_memory().unwrap();
@@ -10,6 +10,7 @@ fn db() -> Connection {
 
 fn item(name: &str, state: UpdateState) -> UpdateItem {
     UpdateItem {
+        change: None,
         container: name.into(),
         image: format!("registry.example.com/{name}:1"),
         state,
@@ -18,6 +19,7 @@ fn item(name: &str, state: UpdateState) -> UpdateItem {
         why_not: None,
         quadlet: false,
         volumes: Vec::new(),
+        version: None,
     }
 }
 
@@ -28,6 +30,29 @@ fn report(items: Vec<UpdateItem>, checked_at: i64) -> UpdateReport {
         items,
         podman_error: None,
     }
+}
+
+#[test]
+fn an_empty_report_does_not_make_the_same_updates_news_again() {
+    let db = db();
+    let (id, _) = crate::machines::add(&db, "media-box", 0).unwrap().unwrap();
+    crate::alerts::test_place(&db, "app_updates");
+    let day = 24 * 60 * 60;
+    for (items, at) in [
+        (vec![item("web", UpdateState::Newer)], day),
+        (Vec::new(), 2 * day),
+        (vec![item("web", UpdateState::Newer)], 3 * day),
+    ] {
+        store(&db, &id, &report(items, at), at).unwrap();
+    }
+    let told: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM event_outbox WHERE kind = 'app_updates'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(told, 1);
 }
 
 #[test]
@@ -104,6 +129,52 @@ fn long_text_is_cut_to_the_tables_limits() {
     assert_eq!(row.container.chars().count(), 128);
     assert_eq!(row.image.chars().count(), 300);
     assert_eq!(row.why_not.as_ref().unwrap().chars().count(), 300);
+}
+
+#[test]
+fn what_the_images_say_is_kept_only_when_it_reads_as_such() {
+    let db = db();
+    let (id, _) = crate::machines::add(&db, "media-box", 0).unwrap().unwrap();
+    let mut good = item("good", UpdateState::Newer);
+    good.change = Some(Change {
+        have: Some("1.0".into()),
+        will: Some("2.0".into()),
+        built: Some("2026-12-03".into()),
+        project: Some("https://github.com/example/good".into()),
+    });
+    let mut odd = item("odd", UpdateState::Newer);
+    odd.change = Some(Change {
+        have: Some("   ".into()),
+        will: Some(["2.0", "\u{7}", &"x".repeat(200)].concat()),
+        built: Some("yesterday!".into()),
+        project: Some("javascript:alert(1)".into()),
+    });
+    let mut posing = item("posing", UpdateState::Newer);
+    posing.change = Some(Change {
+        project: Some("https://github.com@elsewhere.example/a/b".into()),
+        ..Change::default()
+    });
+    let mut slashed = item("slashed", UpdateState::Newer);
+    slashed.change = Some(Change {
+        project: Some(r"https://elsewhere.example\.github.com/a".into()),
+        ..Change::default()
+    });
+    store(
+        &db,
+        &id,
+        &report(vec![good.clone(), odd, posing, slashed], 10),
+        100,
+    )
+    .unwrap();
+    let rows = all(&db).unwrap();
+    assert_eq!(rows[2].change.project, None);
+    assert_eq!(rows[3].change.project, None);
+    assert_eq!(Some(rows[0].change.clone()), good.change);
+    let odd = &rows[1].change;
+    assert_eq!(odd.have, None);
+    assert!(odd.will.as_ref().unwrap().starts_with("2.0x"));
+    assert!(odd.will.as_ref().unwrap().chars().count() <= 64);
+    assert_eq!((&odd.built, &odd.project), (&None, &None));
 }
 
 #[test]

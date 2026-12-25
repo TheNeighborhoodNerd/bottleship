@@ -210,7 +210,9 @@ pub fn create_refusal(asked: &PodCreateRequest, allowed: &[String]) -> Option<St
     }
     if asked.ports.len() > MAX_POD_PORTS
         || asked.ports.iter().any(|port| {
-            port.host_port == 0
+            // A new pod is published on every address only.
+            port.host_ip.is_some()
+                || port.host_port == 0
                 || port.container_port == 0
                 || !matches!(port.protocol.as_str(), "tcp" | "udp")
         })

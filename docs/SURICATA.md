@@ -306,7 +306,7 @@ end of the file, so old alerts aren't sent again.
 On the same machine, give Ghostship three more things (see [GHOSTSHIP.md](GHOSTSHIP.md) for the
 rest of its start command):
 
-- the allow word **`suricata`** in `GHOSTSHIP_ALLOW`;
+- the allow word **`suricata`**, in `GHOSTSHIP_ALLOW` or turned on with the machine's own code;
 - the log folder, mounted **read-only** (`:ro`), and the `suricata` group, so it can read it;
 - `GHOSTSHIP_SURICATA_EVE`, the alert file's path inside that mount.
 
@@ -320,7 +320,7 @@ With Docker, add these lines to Ghostship's `docker run`:
 ```
 
 With Podman, the same: `--group-add "$(id -g suricata)"`, the `-v …:ro` line and the two `-e`
-lines (in a quadlet: `GroupAdd=`, `Volume=`, `Environment=`).
+lines (in a quadlet: `PodmanArgs=--group-add=`, `Volume=`, `Environment=`).
 
 - **Only the machine can turn this on.** Bottleship can't tick `suricata` or change the path: they
   are only these settings on the machine, like `sweep`.

@@ -1,5 +1,5 @@
 //! A board item's app actions (step s64, 64f): the page that lists what can
-//! be asked, and asking it. Two-factor admins only, confirmed lately, on the
+//! be asked, and asking it. Two-factor admins only, on the
 //! main site, for an item they can see. See `boards::acts` for the rest.
 
 use axum::response::Response;
@@ -9,8 +9,8 @@ use crate::auth::TwoStepAdminSession;
 use crate::boards::acts::{self, Offer};
 use crate::dashboards::{DashboardId, Tile};
 use crate::hub_site::HubSiteId;
+use crate::integrations::Action;
 use crate::integrations::act::{self, Outcome};
-use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{ADMIN_BOARD_ACTIONS, answer, redirect, server_error};
 use crate::web::pages::dashboards::{dashboard_url, not_found};
 use crate::web::text::Text;
@@ -134,7 +134,7 @@ fn offer_section(board: i64, tile: i64, offer: &Offer) -> Markup {
 }
 
 /// `POST /admin/dashboards/actions`.
-pub async fn ask(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn ask(who: TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let number = |name: &str| answer(&answers, name).parse::<i64>().ok();
     let (Some(board), Some(tile), Some(connection)) =
@@ -163,6 +163,11 @@ pub async fn ask(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Resp
     else {
         return not_found();
     };
+    // Pressed on the item itself, where its warning isn't shown: show it
+    // first, and send nothing yet.
+    if answer(&answers, "from") == "item" {
+        return warning(board, tile.id.get(), &offer, &action);
+    }
     let words = offer
         .integration
         .words
@@ -235,6 +240,82 @@ enum Asked {
     Came(Outcome),
     TooMany,
     Gone,
+}
+
+/// The DNS blocking item's own buttons, a row for each blocker it reads.
+/// What is offered is checked again when one is pressed.
+pub fn buttons(board: i64, tile: &Tile) -> Markup {
+    // Only the built-in file acts (see `boards::acts`).
+    let Some(integration) = crate::integrations::built_in("pihole") else {
+        return html! {};
+    };
+    let word = |key: &str| {
+        integration
+            .words
+            .get(key)
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
+    let mut blockers: Vec<(i64, &str)> = Vec::new();
+    for read in &tile.reads {
+        if !blockers.iter().any(|(id, _)| *id == read.connection) {
+            blockers.push((read.connection, &read.name));
+        }
+    }
+    let actions = || {
+        integration
+            .actions
+            .iter()
+            .filter(|action| action.on.as_deref() == Some("dnshole"))
+    };
+    html! {
+        @for (connection, name) in &blockers {
+            div.item-actions role="group" aria-label=(name) {
+                @if blockers.len() > 1 {
+                    span.widget-sub { (name) }
+                }
+                @for action in actions() {
+                    form method="post" action=(ADMIN_BOARD_ACTIONS) {
+                        (hidden_field("board", &board.to_string()))
+                        (hidden_field("tile", &tile.id.get().to_string()))
+                        (hidden_field("connection", &connection.to_string()))
+                        (hidden_field("action", &action.id))
+                        (hidden_field("from", "item"))
+                        button.button.button-secondary type="submit" { (word(&action.words)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a button on the item leads to first: the same words the actions page
+/// shows beside it, and the button again.
+fn warning(board: i64, tile: i64, offer: &Offer, action: &Action) -> Response {
+    let ui = Ui::current();
+    let word = |key: &str| {
+        offer
+            .integration
+            .words
+            .get(key)
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
+    let main = html! {
+        (crate::web::ui::page_head(&ui, &ui.t(Text::BoardActionsTitle), crate::web::ui::PageHead::lead(offer.name.clone()).id("actions-title")))
+        form method="post" action=(ADMIN_BOARD_ACTIONS) {
+            (hidden_field("board", &board.to_string()))
+            (hidden_field("tile", &tile.to_string()))
+            (hidden_field("connection", &offer.connection.to_string()))
+            (hidden_field("action", &action.id))
+            @if let Some(confirm) = &action.confirm {
+                p { (word(confirm)) }
+            }
+            button.button type="submit" { (word(&action.words)) }
+        }
+        p { a href=(dashboard_url(DashboardId::new(board))) { (ui.t(Text::BoardActionsBack)) } }
+    };
+    page(&ui, Text::BoardActionsTitle, false, main)
 }
 
 /// The item's link to its actions, for its own board's page.

@@ -750,7 +750,8 @@ fn list(db: &Sql, only: Option<i64>) -> rusqlite::Result<Vec<AppConnection>> {
                     c.certificate, (SELECT COUNT(*) FROM widgets w WHERE w.connection_id = c.id)
                         + (SELECT COUNT(*) FROM tiles t, json_each(t.options, '$.connections') one
                             WHERE json_type(t.options, '$.connections') = 'array'
-                              AND one.value = c.id),
+                              AND one.value = c.id)
+                        + (SELECT COUNT(*) FROM query_graphs g WHERE g.connection_id = c.id),
                     c.account_domain, c.public_address
              FROM app_connections c WHERE ?1 IS NULL OR c.id = ?1 ORDER BY c.name",
         )?
@@ -813,20 +814,37 @@ pub fn target(db: &Sql, sealer: &WidgetSealer, id: i64) -> rusqlite::Result<Opti
     )))
 }
 
-/// Finds or makes the connection a widget's typed app and address use, and
-/// links the tile to it. A typed key goes on the connection (one app, one
-/// key). Inside the tile's own transaction.
+/// What a widget reads: which app, where, and the connection the admin
+/// picked for it, if any (#651).
+#[derive(Debug, Clone, Copy)]
+pub struct Reads<'a> {
+    pub service: &'a Service,
+    pub address: &'a str,
+    pub picked: Option<i64>,
+}
+
+/// Finds or makes the connection a widget's typed app and address use, or
+/// takes the picked one, and links the tile to it. A typed key goes on
+/// the connection (one app, one key). Inside the tile's own transaction.
 pub fn link_widget(
     db: &Sql,
     sealer: &WidgetSealer,
     tile: i64,
-    service: &Service,
-    address: &str,
+    reads: Reads<'_>,
     typed_secret: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<i64> {
-    let id = match connection_for(db, tile, service, address)? {
+    let Reads {
+        service,
+        address,
+        picked,
+    } = reads;
+    let id = match connection_for(db, tile, service, address, picked)? {
         Some(id) => id,
+        // A picked connection that doesn't fit is never swapped for
+        // another or made anew (#651); the caller refused it already, so
+        // this is only a connection removed in between.
+        None if picked.is_some() => return Err(rusqlite::Error::QueryReturnedNoRows),
         None => {
             let name = free_name(db, &app_name(db, service.key())?)?;
             db.execute(
@@ -839,6 +857,12 @@ pub fn link_widget(
     if let Some(secret) = typed_secret {
         seal_into(db, sealer, id, secret, address)?;
     }
+    // News read through another connection isn't shown as this one's.
+    db.execute(
+        "UPDATE widgets SET result = NULL, fetched_at = NULL, problem = NULL
+         WHERE tile_id = ?2 AND connection_id IS NOT NULL AND connection_id != ?1",
+        (id, tile),
+    )?;
     db.execute(
         "UPDATE widgets SET connection_id = ?1, secret = NULL, needs_move = 0 WHERE tile_id = ?2",
         (id, tile),
@@ -846,15 +870,25 @@ pub fn link_widget(
     Ok(id)
 }
 
-/// The connection a widget with this app and address reads through: its own
-/// while they're unchanged (review, 2026-11-18: never moved to another one
-/// by an unrelated edit), else the first for that app and address.
+/// The connection a widget with this app and address reads through. One
+/// the admin picked (#651) is that one and no other, and only if it is
+/// this app at this address: otherwise `None`, never the next best.
+/// With none picked: its own while they're unchanged (review, 2026-11-18:
+/// never moved to another one by an unrelated edit), else the first for
+/// that app and address.
 pub fn connection_for(
     db: &Sql,
     tile: i64,
     service: &Service,
     address: &str,
+    picked: Option<i64>,
 ) -> rusqlite::Result<Option<i64>> {
+    if let Some(picked) = picked {
+        return db
+            .prepare("SELECT id FROM app_connections WHERE id = ?1 AND kind = ?2 AND address = ?3")?
+            .query_row((picked, service.key(), address), |row| row.get(0))
+            .optional();
+    }
     let own: Option<i64> = db
         .prepare(
             "SELECT c.id FROM widgets w JOIN app_connections c ON c.id = w.connection_id
@@ -880,8 +914,9 @@ pub fn shared_with_others(
     tile: i64,
     service: &Service,
     address: &str,
+    picked: Option<i64>,
 ) -> rusqlite::Result<bool> {
-    let Some(id) = connection_for(db, tile, service, address)? else {
+    let Some(id) = connection_for(db, tile, service, address, picked)? else {
         return Ok(false);
     };
     let by_tiles = db

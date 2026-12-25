@@ -1,4 +1,5 @@
-//! What paired machines let Bottleship show (stage 3, 2026-12-12). One
+//! What paired machines let Bottleship show (stage 3, 2026-12-12: features
+//! that depend on Ghostship don't show up until a machine is paired). One
 //! answer, read once per request into the page shell: the menus, settings
 //! search, dashboard tile choices and the page guards all ask it.
 
@@ -116,6 +117,7 @@ pub const FEATURE_FOR_ALLOW: &[(&str, &str)] = &[
     ("lldp", ghostship_proto::lldp::FEATURE_LLDP),
     ("snmp", ghostship_proto::snmp::FEATURE_SNMP),
     ("identify", ghostship_proto::services::FEATURE_IDENTIFY),
+    ("identify", ghostship_proto::apps::FEATURE_APPS),
     // C3: stacks.
     ("stack_read", ghostship_proto::stacks::FEATURE_STACKS),
     ("stack_write", ghostship_proto::stacks::FEATURE_STACK_FILES),

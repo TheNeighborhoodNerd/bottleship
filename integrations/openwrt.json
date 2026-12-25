@@ -2,7 +2,7 @@
   "format": 1,
   "key": "openwrt",
   "name": "OpenWrt",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "needs_key": true,
   "sign_in": {
     "style": "login",
@@ -47,8 +47,105 @@
         "name": "hostname",
         "ips": [
           "ipaddr"
-        ]
+        ],
+        "on_router": true
       }
+    },
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"luci-rpc\",\"getNetworkDevices\",{}]}",
+      "rows": "result.1",
+      "keyed": "device",
+      "devices": {
+        "mac": "mac",
+        "kind_from": "device",
+        "kinds": {
+          "br-lan": "router"
+        },
+        "own_ports": true
+      },
+      "optional": true
+    },
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"network.interface\",\"dump\",{}]}",
+      "rows": "result.1.interface",
+      "match": {
+        "route.0.target": "0.0.0.0"
+      },
+      "join": {
+        "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"luci-rpc\",\"getNetworkDevices\",{}]}",
+        "rows": "result.1",
+        "on": "l3_device",
+        "as": "line"
+      },
+      "devices": {
+        "of_router": true,
+        "now": {
+          "internet": "up",
+          "down_total": "line.stats.rx_bytes",
+          "up_total": "line.stats.tx_bytes"
+        },
+        "kind_from": "l3_device",
+        "kinds": {
+          "br-lan": "access_point"
+        }
+      },
+      "optional": true
+    },
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"system\",\"board\",{}]}",
+      "rows": "result.1",
+      "devices": {
+        "of_router": true,
+        "name": "hostname",
+        "now": {
+          "model": "model",
+          "firmware": "release.version"
+        }
+      },
+      "optional": true
+    },
+    {
+      "path": "/ubus",
+      "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"system\",\"info\",{}]}",
+      "rows": "result.1",
+      "devices": {
+        "of_router": true,
+        "now": {
+          "uptime": "uptime"
+        }
+      },
+      "optional": true
+    },
+    {
+      "path": "/ubus",
+      "each": {
+        "post": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"iwinfo\",\"devices\",{}]}",
+        "rows": "result.1.devices",
+        "carry": {
+          "wifi": "0.result.1.ssid"
+        }
+      },
+      "post": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"{token}\",\"iwinfo\",\"info\",{\"device\":\"{each}\"}]},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"call\",\"params\":[\"{token}\",\"iwinfo\",\"assoclist\",{\"device\":\"{each}\"}]}]",
+      "expect": [
+        "{0.result.1.mode|is:Master}"
+      ],
+      "rows": "1.result.1.results",
+      "devices": {
+        "mac": "mac",
+        "kind": "wireless",
+        "signal": "signal",
+        "now": {
+          "wifi": "wifi",
+          "uptime": "connected_time",
+          "down_total": "tx.bytes",
+          "up_total": "rx.bytes"
+        },
+        "on_router": true
+      },
+      "optional": true
     }
   ],
   "words": {

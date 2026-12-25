@@ -14,11 +14,14 @@ pub mod bulk;
 pub mod card;
 pub mod conditions;
 pub mod consoles;
+pub mod crypt;
 pub mod drive_attributes;
 pub mod drive_limits;
 pub mod drive_notes;
 pub mod drives;
+mod filling;
 pub mod host_details;
+pub mod host_file;
 pub mod host_live;
 pub mod hostwatch;
 pub mod hours;
@@ -26,14 +29,20 @@ pub mod inventory;
 pub mod limits;
 pub mod links;
 pub mod map;
+pub mod notes;
+pub mod portainer;
+pub mod portainer_words;
 pub mod range;
 pub mod reach;
 pub mod registries;
+pub mod system_words;
 pub mod table;
+mod told;
 pub mod units;
 pub mod update_window;
 pub mod updates;
 pub mod usage;
+pub mod waiting_limits;
 pub mod words;
 
 use std::collections::{HashMap, VecDeque};
@@ -123,6 +132,14 @@ impl Machine {
                     .features
                     .iter()
                     .any(|feature| feature == ghostship_proto::FEATURE_MORE_ACTIONS))
+    }
+
+    /// Whether its Ghostship said that it runs with an old file, to be
+    /// replaced by the one Bottleship shows.
+    pub fn old_file(&self) -> bool {
+        self.features
+            .iter()
+            .any(|feature| feature == ghostship_proto::FEATURE_OLD_FILE)
     }
 
     /// Whether the machine allows a rename or remove (`word`) and its
@@ -352,6 +369,7 @@ pub fn add_by(
         "INSERT INTO machines (id, name, made_at, made_by) VALUES (?1, ?2, ?3, ?4)",
         (&id, name, now, made_by.map(crate::auth::AccountId::get)),
     )?;
+    waiting_limits::take(db, &id, name, now)?;
     let code = issue_code(db, &id, now)?;
     Ok(Ok((id, code)))
 }
@@ -510,6 +528,7 @@ fn paired(
         (&name, &words::paired_log(&clean(&intro.hostname, 60))),
         from,
     )?;
+    waiting_limits::take(&transaction, machine, &clean(&intro.hostname, 60), now)?;
     transaction.commit()?;
     Ok(true)
 }
@@ -1112,6 +1131,8 @@ fn record_security(
 
 /// An update's outcome: in the activity log, and if it was put back, an
 /// alert. Only for the machine whose key this connection proved.
+// One argument for each part of the message, and the database and clock.
+#[allow(clippy::too_many_arguments)]
 fn record_update(
     db: &Connection,
     machine: &str,
@@ -1119,6 +1140,7 @@ fn record_update(
     container: &str,
     outcome: ghostship_proto::UpdateOutcome,
     message: &str,
+    keeps_mark: bool,
     now: i64,
 ) -> rusqlite::Result<bool> {
     let transaction = db.unchecked_transaction()?;
@@ -1140,6 +1162,19 @@ fn record_update(
         (&name, &message),
         None,
     )?;
+    // Made current: nothing newer waits until a check says so again, which
+    // may be a day away. Not when it was made again on the image it had.
+    if !keeps_mark
+        && matches!(
+            outcome,
+            ghostship_proto::UpdateOutcome::Updated | ghostship_proto::UpdateOutcome::UpToDate
+        )
+    {
+        transaction.execute(
+            "UPDATE container_updates SET state = 'current' WHERE machine_id = ?1 AND container = ?2",
+            (machine, &container),
+        )?;
+    }
     let alert = match outcome {
         ghostship_proto::UpdateOutcome::PutBack => Some(crate::events::EventKind::UpdatePutBack),
         ghostship_proto::UpdateOutcome::Broken => Some(crate::events::EventKind::UpdateBroken),
@@ -1443,6 +1478,7 @@ fn record_stats(
             name: clean(&rate.name, 30),
             receive: rate.receive,
             send: rate.send,
+            signal: rate.signal.filter(|dbm| (-120..=0).contains(dbm)),
         })
         .collect();
     let disk_io: Vec<DiskRate> = stats
@@ -1578,6 +1614,7 @@ fn record_stats(
     let memory_cache = stats
         .memory_cache
         .map(|cache| number(cache.min(stats.memory_total)));
+    let before = told::last_reading(db, machine)?;
     db.execute(
         "INSERT INTO machine_stats (machine_id, at, cpu, memory_used, memory_total, load1, uptime, disks, temperatures, gpus, drives, swap_used, swap_total, network, disk_io, container_usage, cores, cpu_cores, fans, batteries, pools, checks, updates_count, updates_security, load5, load15, memory_cache, drives_read)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
@@ -1616,6 +1653,8 @@ fn record_stats(
             drives_read.and_then(|read| serde_json::to_string(&read).ok()),
         ],
     )?;
+    told::tell_restart(db, machine, before, number(stats.uptime_seconds), now)?;
+    told::tell_security(db, machine, stats.updates, now)?;
     usage::add(db, machine, now, &container_usage)?;
     // Its own addresses (#81), kept only when they change.
     let addresses: String = stats
@@ -2793,6 +2832,61 @@ impl Pick {
     }
 }
 
+/// The processor, memory and load of a stretch: what Status, Graphs draws.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Basic {
+    pub at: i64,
+    pub cpu: f64,
+    pub memory_used: f64,
+    pub memory_total: i64,
+    pub load1: f64,
+}
+
+/// The averages [`readings_picked`] would give for those three, oldest first,
+/// ending at the newest reading. Nothing else of a reading is read: a week of
+/// every disk, sensor and container took seconds (Safari tests, 2026-12-23).
+pub fn basics(
+    db: &Connection,
+    machine: &str,
+    since: i64,
+    until: i64,
+    bucket: i64,
+) -> rusqlite::Result<Vec<Basic>> {
+    // With one MIN in the query, SQLite takes `memory_total` from that row.
+    let rows: Vec<(Basic, i64)> = db
+        .prepare(
+            "SELECT MIN(at), AVG(cpu), AVG(memory_used), memory_total, AVG(load1),
+                    (SELECT MAX(at) FROM machine_stats
+                      WHERE machine_id = ?1 AND at >= ?2 AND at <= ?4)
+               FROM machine_stats
+              WHERE machine_id = ?1 AND at >= ?2 AND at <= ?4
+              GROUP BY at / ?3 ORDER BY 1",
+        )?
+        .query_map((machine, since, bucket.max(1), until), |row| {
+            let basic = Basic {
+                at: row.get(0)?,
+                cpu: row.get(1)?,
+                memory_used: row.get(2)?,
+                memory_total: row.get(3)?,
+                load1: row.get(4)?,
+            };
+            Ok((basic, row.get(5)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let newest = rows
+        .last()
+        .filter(|(last, newest)| *newest > last.at)
+        .map(|(last, newest)| Basic {
+            at: *newest,
+            ..*last
+        });
+    Ok(rows
+        .into_iter()
+        .map(|(basic, _)| basic)
+        .chain(newest)
+        .collect())
+}
+
 /// [`readings_between`] with each stretch's processor, memory and load
 /// replaced by that stretch's average or highest, instead of whichever
 /// reading came first (which lost short spikes). The rest of each reading
@@ -3158,6 +3252,7 @@ pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
     }
     // Before the old readings go: the month's charts are drawn from these.
     hours::tidy(db, now)?;
+    filling::look(db, now)?;
     db.execute(
         "DELETE FROM machine_stats WHERE at < ?1",
         [now - READINGS_DAYS * DAY],

@@ -17,16 +17,21 @@ pub const WHAT: [&str; 6] = ["cpu", "memory", "network", "disk", "load", "temper
 /// About how many points a line has, whatever the stretch.
 const POINTS: i64 = 180;
 
+/// What a [`GraphLine`]'s values are multiplied by.
+pub const FINE: f64 = 10_000.0;
+
 /// How long an app's numbers are kept.
 const KEPT: i64 = 24 * 60 * 60;
 /// How a saved choice says its source is an app connection.
 const APP: &str = "app:";
+/// How a saved choice says it is a graph saved on the Graphs page.
+const SAVED: &str = "query:";
 
-/// One line, in hundredths so that it compares exactly.
+/// One line, in ten-thousandths so that it compares exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphLine {
     pub label: String,
-    /// (unix seconds, value × 100), oldest first, one list per [`SPANS`].
+    /// (unix seconds, value × [`FINE`]), oldest first, one list per [`SPANS`].
     pub points: [Vec<(i64, i64)>; 3],
 }
 
@@ -39,6 +44,9 @@ pub struct GraphReading {
     pub source: String,
     pub unit: Unit,
     pub lines: Vec<GraphLine>,
+    /// The scale follows the numbers however small they are: what a saved
+    /// graph draws isn't known here.
+    pub own_scale: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +62,15 @@ pub enum Choice<'a> {
     Host(&'a str, &'static str),
     /// `app:<connection id>:<number name>`.
     App(i64, &'a str),
+    /// `query:<number>`: a graph saved on the Graphs page.
+    Saved(i64),
 }
 
 pub fn parse(choice: &str) -> Option<Choice<'_>> {
+    if let Some(id) = choice.strip_prefix(SAVED) {
+        let id = id.parse().ok().filter(|id| *id > 0)?;
+        return Some(Choice::Saved(id));
+    }
     if let Some(app) = choice.strip_prefix(APP) {
         let (id, name) = app.split_once(':')?;
         let id = id.parse().ok().filter(|id| *id > 0)?;
@@ -81,6 +95,11 @@ pub fn app_choice(connection: i64, name: &str) -> String {
     [APP, &connection.to_string(), ":", name].concat()
 }
 
+/// The saved word for a graph saved on the Graphs page.
+pub fn saved_choice(id: i64) -> String {
+    [SAVED, &id.to_string()].concat()
+}
+
 fn chosen(options: &Map<String, Value>) -> impl Iterator<Item = Choice<'_>> {
     options
         .get("readings")
@@ -102,6 +121,31 @@ pub fn connections(options: &Map<String, Value>) -> Vec<i64> {
         }
     }
     found
+}
+
+/// A new item's options: one saved graph, starting at its own stretch when
+/// the item has it.
+pub fn item_of(id: i64, span: Range) -> Map<String, Value> {
+    let range = if SPANS.contains(&span) {
+        span
+    } else {
+        Range::Day
+    };
+    let mut options = Map::new();
+    options.insert("readings".into(), vec![saved_choice(id)].into());
+    options.insert("range".into(), words::range_label(range).into());
+    options.insert("layout".into(), words::GRAPH_EACH.into());
+    options
+}
+
+/// The graphs saved on the Graphs page that this item shows.
+pub fn saved(options: &Map<String, Value>) -> Vec<i64> {
+    chosen(options)
+        .filter_map(|choice| match choice {
+            Choice::Saved(id) => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An imported graph names each reading's app by its place in `ids`; this
@@ -195,6 +239,17 @@ pub fn choices(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
             }
         }
     }
+    let names: Vec<(i64, String, String)> = db
+        .prepare(
+            "SELECT g.id, c.name, g.name FROM query_graphs g
+               JOIN app_connections c ON c.id = g.connection_id
+              ORDER BY c.name, g.name, g.id",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, source, name) in names {
+        choices.push((saved_choice(id), [source.as_str(), ": ", &name].concat()));
+    }
     Ok(choices)
 }
 
@@ -238,11 +293,12 @@ fn values(what: &str, reading: &Reading) -> [Option<f64>; 2] {
     }
 }
 
-fn hundredths(value: f64) -> i64 {
+/// A line's value as it is kept in [`GraphLine`].
+pub(super) fn finely(value: f64) -> i64 {
     // Past any real reading, so the cast can't wrap.
     #[allow(clippy::cast_possible_truncation)]
-    let hundredths = (value * 100.0).round().clamp(-1e17, 1e17) as i64;
-    hundredths
+    let finely = (value * FINE).round().clamp(-9e18, 9e18) as i64;
+    finely
 }
 
 fn host_reading(
@@ -269,7 +325,7 @@ fn host_reading(
         for reading in readings_picked(db, host, since, now, bucket, Pick::Average)? {
             for (line, value) in lines.iter_mut().zip(values(what, &reading)) {
                 if let Some(value) = value.filter(|value| value.is_finite()) {
-                    line.points[at].push((reading.at, hundredths(value)));
+                    line.points[at].push((reading.at, finely(value)));
                 }
             }
         }
@@ -282,6 +338,7 @@ fn host_reading(
             .into_iter()
             .filter(|line| !line.label.is_empty())
             .collect(),
+        own_scale: false,
     }))
 }
 
@@ -330,7 +387,7 @@ fn app_reading(
             )?
             .query_map(
                 (connection, number, now - span.seconds(), bucket.max(1)),
-                |row| Ok((row.get(0)?, hundredths(row.get(1)?))),
+                |row| Ok((row.get(0)?, finely(row.get(1)?))),
             )?
             .collect::<rusqlite::Result<_>>()?;
     }
@@ -339,6 +396,7 @@ fn app_reading(
         source,
         unit: unit(number),
         lines: vec![line],
+        own_scale: false,
     }))
 }
 
@@ -356,6 +414,7 @@ pub fn read(
             Choice::Host(host, what) if hosts => host_reading(db, host, what, now)?,
             Choice::Host(..) => None,
             Choice::App(connection, number) => app_reading(db, connection, number, now)?,
+            Choice::Saved(id) => super::query_graphs::reading(db, id)?,
         });
     }
     Ok(Graph { now, readings })
@@ -451,7 +510,7 @@ mod tests {
         assert_eq!(shown.readings.len(), 1);
         assert_eq!(shown.readings[0].source, "Torrents");
         assert_eq!(shown.readings[0].unit, Unit::Speed);
-        assert_eq!(shown.readings[0].lines[0].points[0], [(NOW, 10_000)]);
+        assert_eq!(shown.readings[0].lines[0].points[0], [(NOW, 1_000_000)]);
         // Pointed elsewhere: the old app's numbers aren't drawn as the new one's.
         db.execute(
             "UPDATE app_connections SET address = 'http://new.lan' WHERE id = 1",

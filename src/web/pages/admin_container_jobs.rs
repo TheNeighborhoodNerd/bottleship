@@ -1,4 +1,4 @@
-//! Settings → Containers → Scheduled jobs (containers C4, spec section 12):
+//! Settings → Container settings → Scheduled jobs (containers C4, spec section 12):
 //! per machine, remove unused images (off, every day, every week) and
 //! update in the window (off, on). Both run in the machine's update window;
 //! a machine without one says so, with a link to set it. A choice is only

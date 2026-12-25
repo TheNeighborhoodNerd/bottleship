@@ -230,3 +230,41 @@ fn a_port_on_ipv4_and_ipv6_is_said_once() {
     ];
     assert_eq!(words::ports_short(&ports), [":8096"]);
 }
+
+#[test]
+fn sorting_by_state_puts_unhealthy_containers_first_and_together() {
+    let host = machine("Box");
+    let made = |name: &str, state: &str, health: Option<&str>| ghostship_proto::Container {
+        oom_killed: false,
+        protected: false,
+        labels: Vec::new(),
+        name: name.into(),
+        image: String::new(),
+        state: state.into(),
+        status: String::new(),
+        health: health.map(str::to_string),
+        ports: Vec::new(),
+    };
+    let list = [
+        made("a", "running", Some("healthy")),
+        made("b", "running", None),
+        made("c", "running", Some("unhealthy")),
+        made("d", "exited", None),
+        made("e", "running", Some("starting")),
+        made("f", "running", Some("unhealthy")),
+        made("g", "running", Some("healthy")),
+    ];
+    let order = |descending| -> String {
+        let mut rows: Vec<Row<'_>> = list.iter().map(|c| (&host, c, None, None)).collect();
+        let arrange = Arrange {
+            column: Column::State,
+            descending,
+        };
+        sorted(&mut rows, &TableExtra::default(), arrange);
+        rows.iter().map(|row| row.1.name.as_str()).collect()
+    };
+    // Unhealthy, starting, stopped, running without a check, healthy.
+    assert_eq!(order(false), "cfedbag");
+    // The other way round, names stay A to Z within a state.
+    assert_eq!(order(true), "agbdecf");
+}

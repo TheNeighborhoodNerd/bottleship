@@ -190,6 +190,8 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
             TileKind::Containers if admins_only(&access) => {
                 Some(Local::Containers(container_rows(db)?))
             }
+            // Everyone's own, whoever may see the item: the page loads them.
+            TileKind::Alerts if shows_own_alerts(options.get(&id)) => None,
             TileKind::Alerts if admins_only(&access) => Some(Local::Alerts(alert_rows(db)?)),
             // Its hosts are for admins only; an app's numbers follow the item.
             TileKind::Graph => {
@@ -444,7 +446,14 @@ pub(super) fn machine_health(
         .map(|reading| {
             #[allow(clippy::cast_precision_loss)]
             let memory = reading.memory_used as f64 * 100.0 / reading.memory_total as f64;
-            (reading.at, percent(reading.cpu), percent(memory))
+            #[allow(clippy::cast_precision_loss)]
+            let disk = reading
+                .disks
+                .iter()
+                .filter(|disk| disk.total > 0)
+                .map(|disk| percent(disk.used as f64 * 100.0 / disk.total as f64))
+                .max();
+            (reading.at, percent(reading.cpu), percent(memory), disk)
         })
         .collect();
     Ok(Some(MachineHealth {
@@ -565,8 +574,11 @@ pub(super) fn write_widget(
         db,
         sealer,
         tile.get(),
-        service,
-        &form.fetch_from,
+        crate::connections::Reads {
+            service,
+            address: &form.fetch_from,
+            picked: form.connection,
+        },
         typed.as_deref(),
         jiff::Timestamp::now().as_second(),
     )?;
@@ -585,15 +597,31 @@ pub(super) fn connection_has_key(
     db: &Connection,
     service: &Service,
     address: &str,
+    picked: Option<i64>,
 ) -> rusqlite::Result<bool> {
+    // A picked connection (#651) answers for itself alone: another one's
+    // key at the same address doesn't count.
     Ok(db
         .prepare(
             "SELECT 1 FROM app_connections WHERE kind = ?1 AND address = ?2
-                 AND secret IS NOT NULL AND secret_for = address",
+                 AND secret IS NOT NULL AND secret_for = address
+                 AND (?3 IS NULL OR id = ?3)",
         )?
-        .query_row((service.key(), address), |_| Ok(()))
+        .query_row((service.key(), address, picked), |_| Ok(()))
         .optional()?
         .is_some())
+}
+
+/// Whether a picked connection (#651) is one this widget may read through:
+/// it exists and is this app at this address. Nothing picked always fits.
+pub(super) fn picked_fits(db: &Connection, widget: &WidgetForm) -> rusqlite::Result<bool> {
+    let (Some(picked), Some(service)) = (widget.connection, &widget.service) else {
+        return Ok(widget.connection.is_none());
+    };
+    Ok(
+        crate::connections::connection_for(db, 0, service, &widget.fetch_from, Some(picked))?
+            .is_some(),
+    )
 }
 
 pub(super) fn dashboard_name(
@@ -772,6 +800,14 @@ fn container_rows(db: &Connection) -> rusqlite::Result<Vec<ContainerRow>> {
         }
     }
     Ok(rows)
+}
+
+/// An alerts item set to show the person's own alerts.
+pub fn shows_own_alerts(options: Option<&serde_json::Map<String, serde_json::Value>>) -> bool {
+    options
+        .and_then(|options| options.get(super::words::OPTION_ALERTS_SHOW))
+        .and_then(serde_json::Value::as_str)
+        == Some(super::words::ALERTS_SHOW_OWN)
 }
 
 /// What is wrong now: every machine's warnings and every check that is

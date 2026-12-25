@@ -18,8 +18,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::pictures::{ATTACHMENTS, REPEATS, SIZES};
 use crate::theme::contrast::{WORDS_AA, contrast};
 
-/// How solid cards are at least on a board with a picture, in percent.
-const LEAST_OVER_A_PICTURE: u8 = 60;
+/// How solid cards and containers are at least on a board with a picture, in
+/// percent: at 75 words read at 4.5 to 1 in every theme, whatever is behind
+/// (at 60 they didn't in most of the colour sets).
+const LEAST_OVER_A_PICTURE: u8 = 75;
 /// The longest custom CSS a board may have, in bytes (Homarr's limit too).
 pub const MAX_CUSTOM_CSS_BYTES: usize = 16 * 1024;
 /// Longest page or browser-tab title, in characters.
@@ -36,6 +38,9 @@ pub struct BoardLook {
     pub secondary_color: String,
     /// How solid the cards are, 0 to 100.
     pub opacity: u8,
+    /// How solid the containers are, 0 to 100, or `None` for the usual: clear,
+    /// or like the cards when those are below 100.
+    pub container_opacity: Option<u8>,
     /// `xs` to `xl`, or empty for the theme's.
     pub item_radius: String,
     pub custom_css: String,
@@ -45,6 +50,8 @@ pub struct BoardLook {
     pub frames_on: bool,
     /// No summary at the top of this board in Default (on until turned off).
     pub top_off: bool,
+    /// No glow around this board's widgets in Default (on until turned off).
+    pub glow_off: bool,
     /// How the background picture is drawn ([`super::pictures`]).
     pub background_attachment: String,
     pub background_repeat: String,
@@ -62,11 +69,13 @@ impl Default for BoardLook {
             primary_color: String::new(),
             secondary_color: String::new(),
             opacity: 100,
+            container_opacity: None,
             item_radius: String::new(),
             custom_css: String::new(),
             status_off: false,
             frames_on: false,
             top_off: false,
+            glow_off: false,
             background_attachment: super::pictures::ATTACHMENTS[0].to_string(),
             background_repeat: super::pictures::REPEATS[0].to_string(),
             background_size: super::pictures::SIZES[0].to_string(),
@@ -85,6 +94,7 @@ pub enum LookRefused {
     /// Neither white nor near-black words would be readable on it.
     PrimaryUnreadable,
     OpacityOutOfRange,
+    ContainerOpacityOutOfRange,
     UnknownRadius,
     CssTooBig,
     CssNotText,
@@ -97,6 +107,7 @@ impl LookRefused {
             Self::NotAColour { field } => field,
             Self::PrimaryUnreadable => "primary_color",
             Self::OpacityOutOfRange => "opacity",
+            Self::ContainerOpacityOutOfRange => "container_opacity",
             Self::UnknownRadius => "item_radius",
             Self::CssTooBig | Self::CssNotText => "custom_css",
         }
@@ -157,6 +168,9 @@ pub fn check(look: &BoardLook) -> Result<BoardLook, Vec<LookRefused>> {
     if look.opacity > 100 {
         refused.push(LookRefused::OpacityOutOfRange);
     }
+    if look.container_opacity.is_some_and(|solid| solid > 100) {
+        refused.push(LookRefused::ContainerOpacityOutOfRange);
+    }
     let item_radius = look.item_radius.trim().to_string();
     if !item_radius.is_empty() && !RADII.iter().any(|(key, _)| *key == item_radius) {
         refused.push(LookRefused::UnknownRadius);
@@ -174,11 +188,13 @@ pub fn check(look: &BoardLook) -> Result<BoardLook, Vec<LookRefused>> {
             primary_color,
             secondary_color,
             opacity: look.opacity,
+            container_opacity: look.container_opacity,
             item_radius,
             custom_css: look.custom_css.clone(),
             status_off: look.status_off,
             frames_on: look.frames_on,
             top_off: look.top_off,
+            glow_off: look.glow_off,
             background_attachment: one_of(&look.background_attachment, ATTACHMENTS),
             background_repeat: one_of(&look.background_repeat, REPEATS),
             background_size: one_of(&look.background_size, SIZES),
@@ -196,25 +212,30 @@ pub fn read(db: &Connection, dashboard: i64) -> rusqlite::Result<Option<BoardLoo
                 status_off, frames_on, background_attachment, background_repeat,
                 background_size,
                 (SELECT version FROM board_pictures WHERE dashboard_id = dashboards.id),
-                top_off
+                top_off, container_opacity, glow_off
          FROM dashboards WHERE id = ?1",
         [dashboard],
         |row| {
             let opacity: i64 = row.get(4)?;
+            let container_opacity: Option<i64> = row.get(14)?;
             let status_off: i64 = row.get(7)?;
             let frames_on: i64 = row.get(8)?;
             let top_off: i64 = row.get(13)?;
+            let glow_off: i64 = row.get(15)?;
             Ok(BoardLook {
                 page_title: row.get(0)?,
                 meta_title: row.get(1)?,
                 primary_color: row.get(2)?,
                 secondary_color: row.get(3)?,
                 opacity: u8::try_from(opacity.clamp(0, 100)).unwrap_or(100),
+                container_opacity: container_opacity
+                    .and_then(|solid| u8::try_from(solid.clamp(0, 100)).ok()),
                 item_radius: row.get(5)?,
                 custom_css: row.get(6)?,
                 status_off: status_off == 1,
                 frames_on: frames_on == 1,
                 top_off: top_off == 1,
+                glow_off: glow_off == 1,
                 background_attachment: row.get(9)?,
                 background_repeat: row.get(10)?,
                 background_size: row.get(11)?,
@@ -235,8 +256,8 @@ pub fn write(db: &Connection, dashboard: i64, look: &BoardLook) -> rusqlite::Res
              secondary_color = ?4, opacity = ?5, item_radius = ?6, custom_css = ?7,
              status_off = ?8, frames_on = ?9, background_attachment = ?10,
              background_repeat = ?11, background_size = ?12, top_off = ?13,
-             changes = changes + 1
-         WHERE id = ?14",
+             container_opacity = ?14, glow_off = ?15, changes = changes + 1
+         WHERE id = ?16",
         params![
             empty_is_null(&look.page_title),
             empty_is_null(&look.meta_title),
@@ -251,6 +272,8 @@ pub fn write(db: &Connection, dashboard: i64, look: &BoardLook) -> rusqlite::Res
             one_of(&look.background_repeat, REPEATS),
             one_of(&look.background_size, SIZES),
             look.top_off,
+            look.container_opacity,
+            look.glow_off,
             dashboard
         ],
     )?;
@@ -263,6 +286,16 @@ fn button_words(background: &str) -> &'static str {
     let white = contrast(background, "#ffffff").unwrap_or(0.0);
     let black = contrast(background, "#0b0c0c").unwrap_or(0.0);
     if white >= black { "#ffffff" } else { "#0b0c0c" }
+}
+
+/// The page behind a board, named so that it wins from a theme's own page
+/// background (Default's hid the picture). More contrast, asked for, still
+/// wins from it.
+const PAGE: &str = ":root:root:root:root body.on-board";
+
+/// A rule that fills `these` with the theme's card colour, `solid` percent.
+fn fill(these: &str, solid: u8) -> String {
+    format!("{these}{{background:color-mix(in srgb,var(--surface) {solid}%,transparent)}}\n")
 }
 
 /// The look's part of the board's stylesheet: the theme's tokens changed
@@ -284,14 +317,29 @@ pub fn css(look: &BoardLook) -> String {
     if let Some((_, size)) = RADII.iter().find(|(key, _)| *key == look.item_radius) {
         tokens.push_str(&format!("--radius:{size};"));
     }
+    if look.glow_off {
+        // Only Default has a glow (themes/standard/colour.css).
+        tokens.push_str("--tile-glow:0%;");
+    }
+    if look.background.is_some() {
+        // Default lets a heading stand on its weave and a little of it through
+        // the cards (themes/standard/colour.css). A picture can be any colour,
+        // so words need their ground, and 100 percent is 100.
+        tokens.push_str("--heading-back:var(--surface);");
+        if look.opacity == 100 {
+            tokens.push_str("--tile-solid:100%;");
+        }
+    }
     let mut css = String::new();
     if let Some((dashboard, version)) = look.background {
         // Only numbers and words from fixed lists go in. What is written
         // straight on the page gets a plain ground, so it can be read on any
         // picture.
         css.push_str(&format!(
-            "body{{background:var(--layer-0) url(\"{picture}?id={dashboard}&v={version}\") center/{size} {repeat} {attachment}}}\n\
-             main > :not(#board,link,script,noscript,.visually-hidden){{inline-size:fit-content;max-inline-size:100%;padding:var(--s1) var(--s2);background:var(--surface);border-radius:0.5rem}}\n",
+            "{PAGE}{{background:var(--layer-0) url(\"{picture}?id={dashboard}&v={version}\") center/{size} {repeat} {attachment}}}\n\
+             main > :not(#board,.day,link,script,noscript,.visually-hidden){{inline-size:fit-content;max-inline-size:100%;padding:var(--s1) var(--s2);background:var(--surface);border-radius:0.5rem}}\n\
+             .day-words,.site-footer nav{{inline-size:fit-content;padding:var(--s1) var(--s2);background:var(--surface);border-radius:0.5rem}}\n\
+             .site-footer nav{{margin-inline:auto}}\n",
             picture = super::pictures::ADDRESS,
             size = one_of(&look.background_size, SIZES),
             repeat = one_of(&look.background_repeat, REPEATS),
@@ -303,21 +351,50 @@ pub fn css(look: &BoardLook) -> String {
     }
     // Over a picture, never so see-through that words can't be read: what is
     // behind a card can be any colour.
-    let opacity = match look.background {
-        Some(_) => look.opacity.max(LEAST_OVER_A_PICTURE),
-        None => look.opacity,
+    let over_a_picture = look.background.is_some();
+    let at_least = |solid: u8| {
+        if over_a_picture {
+            solid.max(LEAST_OVER_A_PICTURE)
+        } else {
+            solid
+        }
     };
-    if opacity < 100 {
-        css.push_str(&format!(
-            "#board .tile,#board .board-container{{background:color-mix(in srgb,var(--surface) {opacity}%,transparent)}}\n",
-        ));
+    let cards = at_least(look.opacity);
+    let own = look.container_opacity.map(at_least);
+    match own {
+        // The same as the cards. At 100 neither gets a rule, so a container
+        // keeps the theme's look: its line and no fill.
+        None => {
+            if cards < 100 {
+                css.push_str(&fill("#board .tile,#board .board-container", cards));
+            }
+        }
+        Some(containers) => {
+            if cards < 100 {
+                css.push_str(&fill("#board .tile", cards));
+            }
+            css.push_str(&fill("#board .board-container", containers));
+        }
     }
-    if look.background.is_some() && opacity < 100 {
+    if over_a_picture {
         // Nor softer words and links, nor the picture's own lines under them.
-        css.push_str(
-            "#board .tile,#board .board-container{backdrop-filter:blur(8px);--muted:var(--text)}\n\
-             #board .tile a{color:var(--text)}\n",
-        );
+        let see_through = match own {
+            None if cards < 100 => "#board .tile,#board .board-container",
+            Some(containers) if cards < 100 && containers < 100 => {
+                "#board .tile,#board .board-container"
+            }
+            Some(_) if cards < 100 => "#board .tile",
+            Some(containers) if containers < 100 => "#board .board-container",
+            _ => "",
+        };
+        if !see_through.is_empty() {
+            css.push_str(&format!(
+                "{see_through}{{backdrop-filter:blur(8px);--muted:var(--text)}}\n"
+            ));
+        }
+        if cards < 100 {
+            css.push_str("#board .tile a{color:var(--text)}\n");
+        }
     }
     if look.status_off {
         css.push_str("#board .status{display:none}\n");
@@ -395,6 +472,35 @@ mod tests {
         assert_eq!(check(&grey), Err(vec![LookRefused::PrimaryUnreadable]));
     }
 
+    /// Cards at 100, as boards are unless someone changes it: the card rules
+    /// below 100 don't apply, so Default's own see-through must be off.
+    #[test]
+    fn headings_and_solid_cards_keep_their_ground_over_a_picture() {
+        let solid = BoardLook {
+            background: Some((3, 7)),
+            ..BoardLook::default()
+        };
+        assert_eq!(solid.opacity, 100);
+        assert!(
+            super::css(&solid)
+                .contains("#board{--heading-back:var(--surface);--tile-solid:100%;}\n")
+        );
+        let softer = BoardLook {
+            opacity: 80,
+            ..solid
+        };
+        let css = super::css(&softer);
+        assert!(
+            css.contains("#board{--heading-back:var(--surface);}\n"),
+            "{css}"
+        );
+        assert!(css.contains("var(--surface) 80%"), "{css}");
+        // The names are the ones Default reads.
+        let theme = include_str!("../../themes/standard/colour.css");
+        assert!(theme.contains("var(--heading-back, none)"));
+        assert!(theme.contains("var(--surface) var(--tile-solid)"));
+    }
+
     #[test]
     fn words_stay_readable_over_a_picture() {
         let look = BoardLook {
@@ -409,10 +515,16 @@ mod tests {
             "{over}"
         );
         assert!(
-            over.contains("var(--surface) 60%") && over.contains("--muted:var(--text)"),
+            over.contains("var(--surface) 75%") && over.contains("--muted:var(--text)"),
             "{over}"
         );
         assert!(!over.contains("evil"));
+        assert!(over.contains(".day-words,.site-footer nav{"), "{over}");
+        // As weighty as Default's own page background, and after it.
+        assert!(
+            over.starts_with(":root:root:root:root body.on-board{background:"),
+            "{over}"
+        );
         let plain = css(&BoardLook {
             background: None,
             ..look
@@ -420,6 +532,64 @@ mod tests {
         assert!(
             plain.contains("var(--surface) 10%") && !plain.contains("--muted"),
             "{plain}"
+        );
+    }
+
+    #[test]
+    fn containers_are_as_solid_as_the_cards_until_they_have_their_own() {
+        // As every board was before containers had a level of their own.
+        let cards = BoardLook {
+            opacity: 40,
+            background: Some((3, 7)),
+            ..BoardLook::default()
+        };
+        assert!(
+            css(&cards).ends_with(
+                "#board .tile,#board .board-container{background:color-mix(in srgb,var(--surface) 75%,transparent)}\n\
+                 #board .tile,#board .board-container{backdrop-filter:blur(8px);--muted:var(--text)}\n\
+                 #board .tile a{color:var(--text)}\n"
+            ),
+            "{}",
+            css(&cards)
+        );
+        // Its own level leaves the cards alone, and 100 is solid.
+        for (solid, over_a_picture, wanted) in [
+            (0, false, 0),
+            (100, false, 100),
+            (0, true, 75),
+            (80, true, 80),
+        ] {
+            let own = css(&BoardLook {
+                container_opacity: Some(solid),
+                background: over_a_picture.then_some((3, 7)),
+                ..BoardLook::default()
+            });
+            assert!(
+                own.contains(&format!(
+                    "#board .board-container{{background:color-mix(in srgb,var(--surface) {wanted}%"
+                )) && !own.contains("#board .tile"),
+                "{own}"
+            );
+            assert_eq!(own.contains("--muted:var(--text)"), over_a_picture, "{own}");
+        }
+        let both = css(&BoardLook {
+            opacity: 90,
+            container_opacity: Some(20),
+            ..BoardLook::default()
+        });
+        assert!(
+            both.contains("#board .tile{background:color-mix(in srgb,var(--surface) 90%")
+                && both.contains(
+                    "#board .board-container{background:color-mix(in srgb,var(--surface) 20%"
+                ),
+            "{both}"
+        );
+        assert_eq!(
+            check(&BoardLook {
+                container_opacity: Some(101),
+                ..BoardLook::default()
+            }),
+            Err(vec![LookRefused::ContainerOpacityOutOfRange])
         );
     }
 
@@ -444,5 +614,10 @@ mod tests {
         assert!(css.contains("#board .status{display:none}"));
         assert!(css.trim_end().ends_with(".tile { letter-spacing: 1px; }"));
         assert_eq!(super::css(&BoardLook::default()), "");
+        let no_glow = BoardLook {
+            glow_off: true,
+            ..BoardLook::default()
+        };
+        assert_eq!(super::css(&no_glow), "#board{--tile-glow:0%;}\n");
     }
 }

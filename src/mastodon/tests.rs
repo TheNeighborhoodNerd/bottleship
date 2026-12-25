@@ -85,6 +85,13 @@ async fn a_retry_is_the_same_post() {
     assert_eq!(key(&got[0]), key(&got[1]));
 }
 
+#[test]
+fn a_new_notice_with_an_old_number_is_a_new_post() {
+    assert_eq!(once(7, 100), once(7, 100));
+    assert_ne!(once(7, 100), once(7, 160));
+    assert_ne!(once(7, 100), once(71, 0));
+}
+
 #[tokio::test]
 async fn the_reasons_are_told_plainly() {
     let (base, _) = pretend(vec![401]).await;
@@ -93,6 +100,14 @@ async fn the_reasons_are_told_plainly() {
     assert_eq!(post(&poster(&base), "x", "1").await, Err(Trouble::Key));
     let (base, _) = pretend(vec![429]).await;
     assert_eq!(post(&poster(&base), "x", "1").await, Err(Trouble::SlowDown));
+    // A stopped Mastodon behind its proxy (tried for real, 2026-12-24).
+    let (base, _) = pretend(vec![502]).await;
+    assert_eq!(
+        post(&poster(&base), "x", "1").await,
+        Err(Trouble::Unreachable)
+    );
+    let (base, _) = pretend(vec![500]).await;
+    assert_eq!(post(&poster(&base), "x", "1").await, Err(Trouble::Other));
     let long = "a".repeat(MAX_POST_CHARS + 1);
     assert_eq!(
         post(&poster(&base), &long, "1").await,

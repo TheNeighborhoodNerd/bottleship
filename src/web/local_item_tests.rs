@@ -146,6 +146,50 @@ fn an_alerts_item_lists_what_is_wrong_and_says_so_when_nothing_is() {
     assert!(matches!(none, WidgetView::Note(_)));
 }
 
+/// Set to the person's own alerts, the item has the bell's boxes, one
+/// delete form and a Refresh anyone can use, and a sound only when chosen.
+#[test]
+fn an_alerts_item_can_show_the_persons_own_alerts() {
+    use super::{Showing, tile_face};
+    let row = crate::notifications::Notification {
+        id: 7,
+        kind: "backup_failed".to_string(),
+        title: "Backup <b>failed</b>".to_string(),
+        body: "About: nightly".to_string(),
+        created_at: 100,
+        unread: true,
+        link: String::new(),
+        held: false,
+    };
+    let showing = Showing {
+        admin: false,
+        editing: false,
+        frames_on: false,
+        acts: false,
+    };
+    let mut tile = tile_with(TileKind::Alerts, Local::OwnAlerts(vec![row]));
+    tile.options.insert(
+        crate::dashboards::words::OPTION_ALERTS_SHOW.to_string(),
+        crate::dashboards::words::ALERTS_SHOW_OWN.into(),
+    );
+    let drawn = tile_face(&Ui::current(), &tile, 1, showing).into_string();
+    assert!(drawn.contains("data-ids=\"7\""), "{drawn}");
+    assert!(drawn.contains("Backup &lt;b&gt;failed"), "{drawn}");
+    assert!(drawn.contains("data-refresh-board"), "{drawn}");
+    assert_eq!(drawn.matches("<form").count(), 1, "{drawn}");
+    assert!(!drawn.contains("data-sound"), "{drawn}");
+    tile.options.insert(
+        crate::dashboards::words::OPTION_ALERTS_SOUND.to_string(),
+        true.into(),
+    );
+    let drawn = tile_face(&Ui::current(), &tile, 1, showing).into_string();
+    assert!(drawn.contains("data-sound"), "{drawn}");
+    // Nobody signed in: nothing of anyone's.
+    tile.local = None;
+    let drawn = tile_face(&Ui::current(), &tile, 1, showing).into_string();
+    assert!(!drawn.contains("bell-tick"), "{drawn}");
+}
+
 fn face_of(kind: TileKind, title: &str, body: &str, options: serde_json::Value) -> String {
     use super::{Showing, tile_face};
     let mut tile = tile_with(kind, Local::Alerts(Vec::new()));

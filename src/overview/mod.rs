@@ -3,7 +3,8 @@
 //! what happened lately. Plain data, no HTML: the overview on Dashboards
 //! draws them now, and the menu's Status count and the board widgets will
 //! read the same functions, so two places never disagree about what is
-//! down (2026-11-26: the same facts as a menu item or a widget; Decided by Claude: customization, as long
+//! down (2026-11-26: the same facts as a menu item or a widget, "is it
+//! redundant or customization?"; Decided by Claude: customization, as long
 //! as there is one source).
 
 use crate::apps::App;

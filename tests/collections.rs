@@ -170,6 +170,7 @@ impl Server {
             auth.git_sealer(),
         ));
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -184,6 +185,7 @@ impl Server {
             caddy: caddy.clone(),
             events: events.clone(),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),

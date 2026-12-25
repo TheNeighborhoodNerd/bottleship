@@ -4,6 +4,7 @@
 use bollard::Docker;
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ghostship_proto::Container;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most containers reported.
 const MAX_CONTAINERS: usize = 200;
@@ -37,13 +38,95 @@ pub fn health_in_status(status: &str) -> Option<String> {
 }
 
 pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
+    list_seen(docker).await.map(|listed| listed.containers)
+}
+
+/// Whether a list's `image` is only the running image's id, as Docker says
+/// it once the tag has been given to another image.
+fn only_an_id(image: &str, id: &str) -> bool {
+    let bare = |one: &str| one.strip_prefix("sha256:").unwrap_or(one).to_string();
+    bare(image).len() >= 12 && bare(id).starts_with(&bare(image))
+}
+
+/// Names found for containers listed by id, by container id: a container
+/// keeps the name it was made from, so each is asked once.
+static NAMES: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+/// The most inspects one list makes for names, and their time together: the
+/// list is read in the loop that answers Bottleship.
+const MAX_NAME_LOOKUPS: usize = 20;
+const NAME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Puts each image's name back where the list gave only its id. Returns the
+/// containers that still have none: the name behind the id isn't known.
+async fn name_images(
+    docker: &Docker,
+    found: &mut [bollard::models::ContainerSummary],
+) -> BTreeSet<String> {
+    let mut unknown = BTreeSet::new();
+    let mut names = NAMES.lock().map(|names| names.clone()).unwrap_or_default();
+    names.retain(|id, _| found.iter().any(|one| one.id.as_ref() == Some(id)));
+    let until = tokio::time::Instant::now() + NAME_LIMIT;
+    let mut asked = 0;
+    for summary in found.iter_mut().take(MAX_CONTAINERS) {
+        let (Some(image), Some(id), Some(container)) =
+            (&summary.image, &summary.image_id, &summary.id)
+        else {
+            continue;
+        };
+        if !only_an_id(image, id) {
+            continue;
+        }
+        if !names.contains_key(container)
+            && asked < MAX_NAME_LOOKUPS
+            && tokio::time::Instant::now() < until
+        {
+            asked += 1;
+            let details = docker.inspect_container(container, None);
+            // One made from an id has no other name: that is kept too.
+            if let Ok(Ok(details)) = tokio::time::timeout_at(until, details).await
+                && let Some(named) = details.config.and_then(|config| config.image)
+            {
+                names.insert(container.clone(), named);
+            }
+        }
+        if let Some(named) = names.get(container) {
+            summary.image = Some(named.clone());
+        } else {
+            unknown.insert(container.clone());
+        }
+    }
+    if let Ok(mut kept) = NAMES.lock() {
+        *kept = names;
+    }
+    unknown
+}
+
+/// A container list and what Ghostship remembers from it.
+pub struct Listed {
+    pub containers: Vec<Container>,
+    /// The quadlet containers, with the names they were made from
+    /// ([`crate::images::quadlets_in`]).
+    pub quadlets: crate::images::Seen,
+    /// The protected containers, as (id, name): their volumes are
+    /// remembered ([`crate::create::note_protected`]). One whose name isn't
+    /// known is in neither list.
+    pub protected: Vec<(String, String)>,
+    /// The others, as (id, name): one that has a remembered volume under
+    /// the name it is remembered for frees it.
+    pub others: Vec<(String, String)>,
+}
+
+/// [`list`], with what is remembered from it.
+pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
     let options = ListContainersOptionsBuilder::default().all(true).build();
-    let found = crate::trouble::within(
+    let mut found = crate::trouble::within(
         "the container list",
         crate::trouble::READ_LIMIT,
         docker.list_containers(Some(options)),
     )
     .await?;
+    let unknown = name_images(docker, &mut found).await;
+    let quadlets = crate::images::quadlets_in(&found);
     let own = own_id();
     let mut containers: Vec<(Container, String)> = found
         .into_iter()
@@ -81,7 +164,8 @@ pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
                 images: summary.image.iter().cloned().collect(),
                 labels: summary.labels.clone().unwrap_or_default(),
             };
-            let protected = is_protected(&target, &own);
+            // A name not read yet may be one that protects it.
+            let protected = is_protected(&target, &own) || unknown.contains(&target.id);
             let id = target.id.clone();
             let container = Container {
                 oom_killed: false,
@@ -119,10 +203,26 @@ pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
             container.oom_killed = was_oom_killed(docker, id).await;
         }
     }
-    Ok(containers
-        .into_iter()
-        .map(|(container, _)| container)
-        .collect())
+    let named = |protected: bool| -> Vec<(String, String)> {
+        containers
+            .iter()
+            .filter(|(container, id)| container.protected == protected && !id.is_empty())
+            // One whose name isn't read yet waits for the next list:
+            // nothing is remembered or freed for it, or asked about it.
+            .filter(|(_, id)| !unknown.contains(id))
+            .map(|(container, id)| (id.clone(), container.name.clone()))
+            .collect()
+    };
+    let (protected, others) = (named(true), named(false));
+    Ok(Listed {
+        containers: containers
+            .into_iter()
+            .map(|(container, _)| container)
+            .collect(),
+        quadlets,
+        protected,
+        others,
+    })
 }
 
 /// The most inspects one list makes to tell an out-of-memory kill from a stop.
@@ -381,6 +481,95 @@ mod tests {
     use super::*;
     use ghostship_proto::ContainerAction::{Restart, Stop};
 
+    /// An engine on a socket that answers each request from `reply`, by its
+    /// path: status and body, or nothing ever.
+    fn engine(
+        reply: impl Fn(&str) -> Option<(u16, String)> + Send + Sync + 'static,
+    ) -> (tempfile::TempDir, Docker) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("engine.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let reply = std::sync::Arc::new(reply);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let reply = reply.clone();
+                tokio::spawn(async move {
+                    let mut request = vec![0; 4096];
+                    let read = stream.read(&mut request).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                    let path = request.split(' ').nth(1).unwrap_or_default();
+                    let Some((status, body)) = reply(path) else {
+                        return std::future::pending().await;
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
+                         connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        let docker =
+            Docker::connect_with_unix(&socket.to_string_lossy(), 30, bollard::API_DEFAULT_VERSION)
+                .unwrap();
+        (folder, docker)
+    }
+
+    const BY_ID: &str = "sha256:0123456789abcdef";
+
+    fn listed_by_id(id: &str) -> String {
+        format!(
+            r#"{{"Id":"{id}","Names":["/{id}"],"Image":"{BY_ID}","ImageID":"{BY_ID}","State":"running"}}"#
+        )
+    }
+
+    fn made_from(image: &str) -> Option<(u16, String)> {
+        Some((200, format!(r#"{{"Config":{{"Image":"{image}"}}}}"#)))
+    }
+
+    #[tokio::test]
+    async fn one_whose_name_is_unknown_counts_as_protected() {
+        let (_folder, docker) = engine(|path| {
+            if path.contains("/containers/json") {
+                let all = ["proxy", "web", "silent"].map(listed_by_id).join(",");
+                Some((200, format!("[{all}]")))
+            } else if path.contains("/containers/proxy/") {
+                made_from("caddy:2")
+            } else if path.contains("/containers/web/") {
+                made_from("web:1")
+            } else {
+                // Never answers.
+                None
+            }
+        });
+        let listed = list_seen(&docker).await.unwrap();
+        let pair = |id: &str| (id.to_string(), id.to_string());
+        assert_eq!(listed.protected, [pair("proxy")]);
+        assert_eq!(listed.others, [pair("web")]);
+        let flags: Vec<_> = listed
+            .containers
+            .iter()
+            .map(|one| (one.name.as_str(), one.protected))
+            .collect();
+        assert_eq!(flags, [("proxy", true), ("silent", true), ("web", false)]);
+        // What is remembered from the list asks nothing about it.
+        let data = tempfile::tempdir().unwrap();
+        let noted =
+            crate::create::note_protected(&docker, data.path(), &listed.protected, &listed.others);
+        let limit = std::time::Duration::from_secs(5);
+        assert!(tokio::time::timeout(limit, noted).await.is_ok());
+    }
+
+    #[test]
+    fn an_image_listed_by_its_id_is_told_from_a_name() {
+        let id = "sha256:0123456789abcdef";
+        assert!(only_an_id(id, id));
+        assert!(only_an_id("0123456789ab", id));
+        assert!(!only_an_id("web:1", id));
+    }
+
     pub(super) fn target(image: &str, labels: &[(&str, &str)]) -> Target {
         Target {
             id: "0123456789abcdef".into(),
@@ -410,7 +599,7 @@ mod tests {
                 .contains("protected")
         );
         for image in [
-            "registry.example/neighborhoodnerd/bottleship:0.1.0",
+            "registry.example/someone/bottleship:0.1.0",
             "ghcr.io/theneighborhoodnerd/bottleship:0.0.2",
             "ghcr.io/theneighborhoodnerd/ghostship:latest",
             "ghostship:44b",

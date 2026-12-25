@@ -24,11 +24,12 @@ use crate::sidebar::{Candidate, Entry, Icon, Kind, Sidebar, assemble};
 use crate::web::AppState;
 use crate::web::assets::{BRAND_ICON_PATH, SPRITE_PATH};
 use crate::web::pages::common::{
-    ACCOUNT, ACCOUNT_COLOURS, ADMIN_ACTIVITY, ADMIN_HOME, ADMIN_HUB_SITE, ADMIN_HUB_SITE_FOLD,
-    ADMIN_HUB_SITE_NEW, ADMIN_MAP, ADMIN_MONITOR, ADMIN_NAV, ADMIN_NETWORK_MAP, ADMIN_SECURITY,
-    ADMIN_VISITS, CONTAINERS, DASHBOARD, DASHBOARDS, HOME, MACHINES, NOTIFICATIONS_DELETE,
-    NOTIFICATIONS_DELETE_READ, NOTIFICATIONS_LATEST, NOTIFICATIONS_READ, NOTIFICATIONS_READ_ALL,
-    SEARCH, SEARCH_JSON, SIGN_OUT, SITE_NAV, STATUS, current, shown, sign_in_then,
+    ACCOUNT, ACCOUNT_COLOURS, ADMIN_ACTIVITY, ADMIN_ACTIVITY_ALERTS, ADMIN_HOME, ADMIN_HUB_SITE,
+    ADMIN_HUB_SITE_FOLD, ADMIN_HUB_SITE_NEW, ADMIN_MAP, ADMIN_MONITOR, ADMIN_NAV,
+    ADMIN_NETWORK_MAP, ADMIN_SECURITY, ADMIN_VISITS, CONTAINERS, DASHBOARD, DASHBOARDS, HOME,
+    MACHINES, NOTIFICATIONS_DELETE, NOTIFICATIONS_DELETE_READ, NOTIFICATIONS_LATEST,
+    NOTIFICATIONS_READ, NOTIFICATIONS_READ_ALL, SEARCH, SEARCH_JSON, SIGN_IN, SIGN_OUT, SITE_NAV,
+    STATUS, current, shown, sign_in_then,
 };
 use crate::web::pages::view::ACCOUNT_VIEW;
 use crate::web::text::Text;
@@ -139,9 +140,11 @@ pub fn menu_target(item: MenuItem, at: &MenuContext) -> Option<&'static str> {
         // Admin only (2026-11-28): members see uptime only where an admin
         // puts it on a page, never from the menu.
         MenuItem::Status => admin.then_some(ADMIN_MONITOR),
-        // 2026-12-18 So Network waits for a paired machine too.
+        // 2026-12-18: Network needs Ghostship; Status works
+        // without it. So Network waits for a paired machine too.
         MenuItem::Network => (admin && at.ghostship.paired).then_some(ADMIN_NETWORK_MAP),
-        // 2026-12-12. Choices are filtered, never rewritten, so
+        // 2026-12-12: features that depend on Ghostship don't show
+        // up until a machine is paired. Choices are filtered, never rewritten, so
         // a saved place comes back with the first paired machine.
         MenuItem::Machines => (admin && at.ghostship.paired).then_some(MACHINES),
         // Every container on every host: waits for a host that allows it.
@@ -621,7 +624,8 @@ pub fn top_bar(ui: &Ui) -> Markup {
                             }
                         }
                     }
-                } @else if !ui.shell.signed_in_plain {
+                } @else if !ui.shell.signed_in_plain && ui.here.split('?').next() != Some(SIGN_IN) {
+                    // Not on the sign-in page itself: its own button leads.
                     a.button.button-secondary href=(sign_in_then(&ui.here)) { (ui.t(Text::NavSignIn)) }
                 }
             }
@@ -683,7 +687,7 @@ fn colour_menu(ui: &Ui) -> Markup {
     let Some(shown) = ui.scene_set() else {
         return html! {};
     };
-    let sets = crate::theme::scene::sets(&ui.theme);
+    let sets = ui.sets();
     if sets.is_empty() {
         return html! {};
     }
@@ -846,6 +850,7 @@ fn bell(ui: &Ui) -> Markup {
     let shell = &ui.shell;
     let unread = shell.notifications_unread;
     let view = shell.bell_view;
+    let admin = shell.who == Who::Admin;
     let back = bell_link(&ui.here, &view.word());
     // Grouped by title, newest first, keeping the order they came in.
     let mut groups: Vec<(&crate::notifications::Notification, Vec<i64>, bool)> = Vec::new();
@@ -904,6 +909,11 @@ fn bell(ui: &Ui) -> Markup {
                     a href=(bell_link(&ui.here, "all")) aria-current=[(!view.is_new()).then_some("true")] {
                         (ui.t(Text::BellTabAll))
                     }
+                    // The whole messages are on Activity → Alerts (#619), an
+                    // admin's page.
+                    @if admin {
+                        a.bell-all href=(ADMIN_ACTIVITY_ALERTS) { (ui.t(Text::BellSeeAll)) }
+                    }
                 }
                 @if groups.is_empty() {
                     p.bell-none { (ui.t(if view.is_new() { Text::BellNothingNew } else { Text::BellNone })) }
@@ -919,7 +929,19 @@ fn bell(ui: &Ui) -> Markup {
                                 time.bell-when datetime=(when.machine) { (when.shown) }
                                 span.bell-body { (row.body) }
                             };
-                            li class=[any_unread.then_some("bell-new")] {
+                            // "Your access ends" and a new sign-in wrap: their
+                            // reader is a member, who has only the bell.
+                            @let ends = [
+                                crate::notifications::ACCESS_ENDS,
+                                crate::notifications::OWN_SIGN_IN,
+                            ]
+                            .contains(&row.kind.as_str());
+                            li class=[match (*any_unread, ends) {
+                                (true, true) => Some("bell-new bell-ends"),
+                                (true, false) => Some("bell-new"),
+                                (false, true) => Some("bell-ends"),
+                                (false, false) => None,
+                            }] {
                                 input.bell-tick type="checkbox" hidden
                                     data-ids=(ids_of(ids)) data-count=(ids.len())
                                     aria-label=([ui.t(Text::BellSelect).as_ref(), " ", row.title.as_str()].concat());
@@ -980,7 +1002,7 @@ fn bell(ui: &Ui) -> Markup {
 /// The bar under the list while several alerts are being picked (#587):
 /// delete them, after being asked. It posts to the same place as one line's
 /// Delete; shell.js fills in the ids and the counts.
-fn bell_pick_bar(ui: &Ui, back: &str) -> Markup {
+pub(crate) fn bell_pick_bar(ui: &Ui, back: &str) -> Markup {
     html! {
         form.bell-pick-bar method="post" action=(NOTIFICATIONS_DELETE) hidden {
             input type="hidden" name="ids" value="";
@@ -1075,7 +1097,7 @@ fn cuts_menu(ui: &Ui) -> bool {
 /// A menu item's words. Cut (Punk, #478), each letter is drawn as a scrap
 /// of a different poster, and screen readers get the word whole: the
 /// letters are hidden from them. Larger text, OpenDyslexic and high
-/// contrast draw the letters plainly (themes/punk/scene.css,
+/// contrast draw the letters plainly (the Punk theme's `scene.css`,
 /// theme::look).
 fn side_words(words: &str, cut: bool) -> Markup {
     html! {
@@ -1228,6 +1250,18 @@ pub fn has_top_tabs(ui: &Ui) -> bool {
     strip_items(ui).is_some()
 }
 
+/// Whether the side menu holds nothing on a wide screen: no item of the
+/// person's own, no Settings, and all the rest in the strip above. The phone
+/// drawer still lists the strip's items.
+pub fn side_menu_empty(ui: &Ui) -> bool {
+    let shell = &ui.shell;
+    shell.signed_in()
+        && shell.who != Who::Admin
+        && !shell.menu.iter().any(|entry| entry.shown)
+        && (shell.items.is_empty()
+            || (has_top_tabs(ui) && shell.items.iter().all(|entry| is_strip_kind(entry.kind))))
+}
+
 /// Splits the strip's items into the tabs and what goes under More. The
 /// current item is always a tab: past the cap, it takes the last slot and the
 /// item it displaces leads More.
@@ -1343,7 +1377,7 @@ fn menu_item_here(ui: &Ui, entry: &MenuEntry) -> bool {
         MenuItem::Status => {
             is_in(ui, entry.href) || is_in(ui, crate::web::pages::common::ADMIN_UPTIME_STATUS)
         }
-        // Activity is current on all three of its tabs.
+        // Activity is current on all of its tabs (Alerts is under the log's address).
         MenuItem::Activity => [ADMIN_ACTIVITY, ADMIN_VISITS, ADMIN_MAP]
             .iter()
             .any(|path| is_in(ui, path)),

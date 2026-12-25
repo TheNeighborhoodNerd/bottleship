@@ -1,4 +1,4 @@
-//! Serving a page's HTML (#464, 2026-12-03): at
+//! Serving a page's HTML (#464, 2026-12-03: every page can be HTML): at
 //! the page's own address (`/p/<name>`), inside the site's menu in a
 //! sandboxed frame or full screen, with its files under
 //! `/p-files/<secret>/`. Who may see the page is checked where its address

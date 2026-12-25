@@ -245,6 +245,7 @@ mod tests {
             subject: "Sonarr".into(),
             at: 1_794_985_200,
             address: None,
+            urgent: false,
         };
         let body = payload(&event, "abc");
         assert_eq!(

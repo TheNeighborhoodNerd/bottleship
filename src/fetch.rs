@@ -790,6 +790,42 @@ pub async fn send_trusting(
         .map_err(|_| FetchError::TimedOut)?
 }
 
+/// [`send_trusting`] for an answer that takes its time or isn't text: waits
+/// up to `wait` and gives the exact bytes, at most `max` (Portainer passing on
+/// a download, or a container's output). Same rules otherwise.
+pub async fn send_long(
+    address: &AppAddress,
+    request: &Request<'_>,
+    trusted: Option<&[u8]>,
+    wait: Duration,
+    max: usize,
+) -> Result<(u16, Bytes), FetchError> {
+    let request = build(address, request).ok_or(FetchError::BadHeader)?;
+    // Connecting never takes longer than elsewhere; only the answer may.
+    let connect = async {
+        let places = vet(&address.host, address.port).await?;
+        TcpStream::connect(&places[..])
+            .await
+            .map_err(|error| FetchError::Unreachable(error.kind().to_string()))
+    };
+    let stream = tokio::time::timeout(WAIT, connect)
+        .await
+        .map_err(|_| FetchError::TimedOut)??;
+    let asked = async {
+        let (status, body) = if address.secure {
+            let tls = tls_to(address, stream, trusted).await?;
+            exchange(tls, request, max).await
+        } else {
+            exchange(stream, request, max).await
+        }
+        .map_err(|_| FetchError::BadAnswer)?;
+        Ok((status, body.ok_or(FetchError::BadAnswer)?))
+    };
+    tokio::time::timeout(wait, asked)
+        .await
+        .map_err(|_| FetchError::TimedOut)?
+}
+
 /// One `GET`, giving the status and the answer's exact bytes (up to `max`;
 /// `None` if cut off or bigger). For files that aren't text (the library's
 /// plugin zips, step 32). Same rules as [`send_trusting`].

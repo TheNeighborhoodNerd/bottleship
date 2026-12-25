@@ -161,7 +161,45 @@ pub async fn sees_host_network(docker: Option<&Docker>) -> bool {
         ))
         .await
         .unwrap_or_default();
-    on_host_network(&listed, &crate::containers::own_id(), outside)
+    own_network_is_hosts(docker, &listed, &crate::containers::own_id(), outside).await
+}
+
+/// [`on_host_network`], asking about Ghostship's own container when the list
+/// doesn't say: Podman's leaves the network out (tried on 5.4, 2026-12-23).
+async fn own_network_is_hosts(
+    docker: &Docker,
+    summaries: &[ContainerSummary],
+    own_id: &str,
+    outside: bool,
+) -> bool {
+    if on_host_network(summaries, own_id, outside) {
+        return true;
+    }
+    let Some(id) = unsaid_own(summaries, own_id) else {
+        return false;
+    };
+    docker
+        .inspect_container(id, None::<InspectContainerOptions>)
+        .await
+        .ok()
+        .and_then(|found| found.host_config)
+        .and_then(|config| config.network_mode)
+        .is_some_and(|mode| mode == "host")
+}
+
+/// Ghostship's own container in the list, when its network isn't there.
+fn unsaid_own<'a>(summaries: &'a [ContainerSummary], own_id: &str) -> Option<&'a str> {
+    summaries
+        .iter()
+        .find(|summary| {
+            summary.id.as_deref().is_some_and(|id| is_own(id, own_id))
+                && summary
+                    .host_config
+                    .as_ref()
+                    .is_none_or(|config| config.network_mode.is_none())
+        })?
+        .id
+        .as_deref()
 }
 
 // ----------------------------------------------------------------- risks
@@ -413,7 +451,13 @@ pub async fn report(
         None => None,
     };
     let outside = outside_a_container();
-    let on_host = on_host_network(listed.as_deref().unwrap_or_default(), &own_id, outside);
+    let on_host = match docker {
+        Some(docker) => {
+            let summaries = listed.as_deref().unwrap_or_default();
+            own_network_is_hosts(docker, summaries, &own_id, outside).await
+        }
+        None => outside,
+    };
     let mut truncated = false;
     let listening = on_host.then(|| {
         let (ports, cut) = listening(&settings.proc_dir);
@@ -601,11 +645,8 @@ pub fn changes(
 
 /// Runs for as long as Ghostship does: while Bottleship is away, looks at
 /// the machine every 5 minutes and notes what is new since the last report
-/// Bottleship got. Only with `hostwatch` in the host's own settings.
+/// Bottleship got. Only while `hostwatch` is allowed.
 pub async fn keep_watching_away(settings: crate::config::Settings) {
-    if !settings.allows("hostwatch") {
-        return;
-    }
     let cache: PrivilegedCache = Arc::default();
     let mut docker: Option<Docker> = None;
     let mut every = tokio::time::interval(std::time::Duration::from_secs(AWAY_SECONDS));
@@ -613,9 +654,7 @@ pub async fn keep_watching_away(settings: crate::config::Settings) {
     loop {
         every.tick().await;
         let now = crate::link::now();
-        if crate::config::Paired::load(&settings.state_file()).is_none()
-            || !crate::away::away_now(now)
-        {
+        if !crate::away::away_now(now) || !settings.allows_now("hostwatch") {
             continue;
         }
         let Some(last) = last_sent(&settings.data) else {
@@ -697,6 +736,18 @@ mod tests {
         assert!(!on_host_network(&[], &host[..12], false));
         // Plainly outside a container: it sees the machine's network.
         assert!(on_host_network(&[], "", true));
+        // Podman's list leaves the network out: only then, and only for
+        // Ghostship's own container, is the engine asked about it.
+        let podman = ContainerSummary {
+            id: Some(host.into()),
+            ..ContainerSummary::default()
+        };
+        assert_eq!(unsaid_own(&list, &bridge[..12]), None);
+        assert_eq!(
+            unsaid_own(std::slice::from_ref(&podman), &bridge[..12]),
+            None
+        );
+        assert_eq!(unsaid_own(&[podman], &host[..12]), Some(host));
     }
 
     #[test]

@@ -50,6 +50,14 @@ Bottleship comes to follow its code closely.
   (Jellyseerr/Overseerr), Sonarr, Radarr, Lidarr, Prowlarr and Immich. Changes: one question per
   known app port, once a day, plain HTTP only, matched on the machine; only "answered as its app"
   is sent, never the answer.
+- Also: the ports, addresses and texts that name many more apps (`ghostship/proto/src/apps.rs`), from
+  the `Endpoint` patterns of the same definitions. Changes: ordinary words count only in a page's
+  title, weak texts are left out, at most ten addresses a port, addresses that redirect in current
+  versions are replaced, port 9100 is never asked, and only the port and the listed name are sent.
+- Also: the first messages that name services which aren't the web
+  (`ghostship/proto/src/apps/asks.rs`), from `backend/src/daemon/utils/app_probe`. Changes: written
+  out as bytes, no codec crates; no anonymous LDAP bind and no SMB session; sign-in, session and
+  industrial-control protocols left out.
 - Also: which service answers on a camera (554), remote desktop (3389), UPS monitor (3493) or VNC
   (5900) port, and whether a VNC server offers no sign-in (`PROBE_PORTS` and `vnc_no_password` in
   `ghostship/proto/src/services.rs`, `probe` in `ghostship/src/services.rs`), following Scanopy's
@@ -79,13 +87,16 @@ Bottleship comes to follow its code closely.
   `scripts/mdi_icons.py`). Changes: only the outlines are kept; Bottleship draws each in black or
   white on a coloured square.
 
-## Rapid7 Recog (SSH fingerprints)
+## Rapid7 Recog (fingerprints)
 
 - Source: https://github.com/rapid7/recog, release 3.3.2 (commit `1714aaed`), `xml/ssh_banners.xml`
 - Copyright 2014, Rapid7, Inc.
 - Licence: BSD 2-Clause, [licenses/BSD-2-Clause-recog.txt](licenses/BSD-2-Clause-recog.txt)
 - What uses it: `src/network/recog/ssh_banners.xml`, unchanged, read by `src/network/recog.rs` to
   name the software and system an SSH line says it runs.
+- Also: patterns from `xml/html_title.xml`, `http_cookies.xml`, `http_servers.xml` and
+  `http_wwwauth.xml` that name an app by its web answer (`ghostship/proto/src/apps/prints.rs`).
+  Changes: shortened to what names the app, a few left out or brought up to date.
 
 ## SimpleWebAuthn browser (passkeys in the browser)
 
@@ -167,6 +178,51 @@ one crate accepted under its licence.
   (the permissive licence, not the Business Source License),
   [licenses/BSL-1.0-xxhash-rust.txt](licenses/BSL-1.0-xxhash-rust.txt). The Redis driver (`redis`)
   needs it.
+
+## Programs shipped in the Ghostship image
+
+### journalctl and the libraries it needs
+
+Ghostship's image carries Debian's own `journalctl` (part of systemd) and the shared libraries it is
+linked with, unmodified, in `/usr/lib/ghostship/journal`. Ghostship starts it as a program of its own
+to read a host's system logs; nothing of it is built into Ghostship or Bottleship. The image is built
+with Debian 13 (trixie) packages by `ghostship/journal-files.sh`.
+
+- `journalctl`, `libsystemd-shared` (https://systemd.io): LGPL-2.1 or later
+- `libacl` (https://savannah.nongnu.org/projects/acl): LGPL-2 or later
+- `libaudit` (https://github.com/linux-audit/audit-userspace): LGPL-2.1
+- `libcap-ng` (https://github.com/stevegrubb/libcap-ng): LGPL-2.1 or later
+- `libblkid`, `libmount` (https://github.com/util-linux/util-linux): LGPL-2.1 or later
+- `libcrypt` (https://github.com/besser82/libxcrypt): LGPL-2.1 or later
+- `libseccomp` (https://github.com/seccomp/libseccomp): LGPL-2.1
+- `libcap` (https://sites.google.com/site/fullycapable), `libpam` (https://github.com/linux-pam/linux-pam):
+  BSD 3-Clause (each also offered under the GPL)
+- `libcrypto` (https://www.openssl.org): Apache-2.0
+- `liblz4` (https://lz4.org): BSD 2-Clause; `libzstd` (https://facebook.github.io/zstd): BSD 3-Clause;
+  `libpcre2-8` (https://www.pcre.org): BSD 3-Clause; `zlib` (https://zlib.net): the zlib licence
+- `liblzma` (https://tukaani.org/xz): 0BSD; `libselinux` (https://github.com/SELinuxProject/selinux):
+  public domain
+
+Each package's own copyright file, the full licences and a list of the exact source packages
+(`SOURCES`) are in the image, in `/usr/lib/ghostship/journal/licences`. The source of every listed
+version is at https://snapshot.debian.org, and of the current ones at
+https://packages.debian.org/source/trixie/.
+
+### lldpcli and the libraries it needs
+
+Ghostship's image also carries Debian's own `lldpcli` (part of lldpd) and the shared libraries it is
+linked with, unmodified, in `/usr/lib/ghostship/lldp`. Ghostship starts it as a program of its own to
+ask a host's lldpd which switch port it is plugged into; nothing of it is built into Ghostship or
+Bottleship. The image is built with Debian 13 (trixie) packages by `ghostship/lldp-files.sh`.
+
+- `lldpcli`, `liblldpctl` (https://lldpd.github.io): ISC
+- `libreadline` (https://tiswww.case.edu/php/chet/readline/rltop.html): GPL-3 or later
+- `libbsd` (https://libbsd.freedesktop.org), `libmd` (https://www.hadrons.org/software/libmd): BSD 3-Clause and similar
+- `libtinfo` (https://invisible-island.net/ncurses) and `libxml2` (https://gitlab.gnome.org/GNOME/libxml2): MIT
+- `liblzma` (https://tukaani.org/xz): 0BSD; `zlib` (https://zlib.net): the zlib licence
+
+The copyright files, full licences and exact source packages (`SOURCES`) are in the image, in
+`/usr/lib/ghostship/lldp/licences`, with the sources in the same places as above.
 
 ## Data shipped in the container image
 

@@ -26,6 +26,7 @@ fn machine(id: &str, features: &[&str], allowed: &[&str]) -> Machine {
 
 fn row(container: &str, state: UpdateState, can_update: bool) -> UpdateRow {
     UpdateRow {
+        change: Default::default(),
         machine_id: "m1".into(),
         machine_name: "box-m1".into(),
         container: container.into(),

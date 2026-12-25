@@ -36,6 +36,26 @@
       label.setAttribute("transform", "translate(" + mx + " " + my + ")");
     });
   }
+  // A link the admin drew: the same curve as the server's (bowed upwards).
+  function ownMove(mac) {
+    function at(of) {
+      var node = svg.querySelector('g.diagram-node[data-mac="' + of + '"]');
+      return node ? { x: +node.getAttribute("data-x"), y: +node.getAttribute("data-y") } : null;
+    }
+    svg.querySelectorAll("path.diagram-own").forEach(function (path) {
+      var a = path.getAttribute("data-a"), b = path.getAttribute("data-b");
+      if (a !== mac && b !== mac) { return; }
+      var from = at(a), to = at(b);
+      if (!from || !to) { return; }
+      var dx = to.x - from.x, dy = to.y - from.y, long = Math.max(1, Math.hypot(dx, dy));
+      var px = -dy / long * 60, py = dx / long * 60;
+      if (py > 0) { px = -px; py = -py; }
+      var mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
+      path.setAttribute("d", "M" + from.x + " " + from.y + "Q" + Math.round(mx + px) + " " + Math.round(my + py) + " " + to.x + " " + to.y);
+      var label = svg.querySelector('g.diagram-link-label[data-a="' + a + '"][data-b="' + b + '"]');
+      if (label) { label.setAttribute("transform", "translate(" + Math.round(mx + px / 2) + " " + Math.round(my + py / 2) + ")"); }
+    });
+  }
   function place(node, x, y) {
     node.setAttribute("data-x", String(x));
     node.setAttribute("data-y", String(y));
@@ -47,6 +67,7 @@
       if (line.getAttribute("data-to") === mac) { line.setAttribute("x2", x); line.setAttribute("y2", y); }
     });
     labelsMove(mac, x, y);
+    ownMove(mac);
   }
   function save(node) {
     var body = new URLSearchParams();

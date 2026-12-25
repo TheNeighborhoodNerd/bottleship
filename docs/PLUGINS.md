@@ -111,7 +111,7 @@ its pictures into the new page; from then on the page is yours.
 
 ### Log explanations
 
-On a container's **Logs** page (Settings → Hosts), a line Bottleship recognises gets a short
+On a container's **Logs** page (Settings → Host settings), a line Bottleship recognises gets a short
 explanation under it: what it means and what to try. Bottleship has its own list of common
 problems. A plugin can add more, for the apps it knows, in `log-help/<key>.json`:
 

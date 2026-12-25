@@ -378,6 +378,26 @@ pub fn reach(
     }))
 }
 
+/// Whether any of these connections' apps leaves sign-in to another service
+/// just now, so an invite can't make an account there.
+pub async fn any_signs_in_elsewhere(db: &Db, sealer: &WidgetSealer, apps: Vec<i64>) -> bool {
+    let sealer = sealer.clone();
+    let found = db
+        .read(move |db| {
+            apps.iter()
+                .map(|&app| reach(db, &sealer, app))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .unwrap_or_default();
+    for reach in found.into_iter().flatten() {
+        if crate::integrations::sign_in_elsewhere(&reach.integration, &reach.target).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// Makes an account in an app and keeps a note of it. Gives the problem's
 /// Makes a member's account in an app and keeps a note of it. Gives the
 /// problem's words if it couldn't, or whether the app was sent the password
@@ -433,28 +453,7 @@ pub async fn make_account(
     });
     // `{domain}` only when the connection has one: a file that uses it with
     // none set is refused rather than making `name@`.
-    let uses_domain = accounts.is_some_and(|accounts| {
-        accounts.create.path.contains("{domain}")
-            || accounts
-                .login
-                .as_deref()
-                .is_some_and(|login| login.contains("{domain}"))
-            || accounts
-                .create
-                .domain_id
-                .as_ref()
-                .is_some_and(|domain| domain.body.contains("{domain}"))
-            || accounts
-                .create
-                .body
-                .as_deref()
-                .is_some_and(|body| body.contains("{domain}"))
-            || accounts
-                .create
-                .body_form
-                .as_ref()
-                .is_some_and(|form| form.values().any(|value| value.contains("{domain}")))
-    });
+    let uses_domain = accounts.is_some_and(crate::integrations::Accounts::uses_domain);
     if uses_domain && reach.domain.is_empty() {
         return Ok(Err(crate::widgets::Problem::DomainNeeded.to_stored()));
     }

@@ -54,6 +54,9 @@ else, such as Caddy in a container, it says so, changes nothing, and shows the l
 yourself. To let Bottleship and Caddy talk, it makes one folder, `/opt/bottleship/caddy`: Bottleship
 writes its file there, and Caddy's control file is in `admin/`, which only those two can open.
 
+If a Traefik in a container has ports 80 and 443 and no Caddy service runs, it connects Bottleship to that Traefik
+instead: see [Using the Traefik you already have](TRAEFIK.md).
+
 ## Steps, by hand
 
 All of this is on **Settings → Proxy**. You must be signed in with
@@ -73,8 +76,8 @@ two-factor to change anything there.
 
 ## Editing your Caddyfile
 
-Bottleship can change your Caddyfile for you: add, change and remove sites, put one behind its
-sign-in, edit the file as text, reformat it, and organize it. It is on, but Bottleship also needs to be allowed to write to the file. To switch it off, set
+Bottleship can change your Caddyfile for you: add and remove sites, change their
+addresses and where they go, put one behind its sign-in, edit the file as text, reformat it, and organize it. It is on, but Bottleship also needs to be allowed to write to the file. To switch it off, set
 `BOTTLESHIP_CADDYFILE_EDIT=off` where Bottleship is started. No page can switch it back on.
 
 The [setup command](#the-quick-way-one-command) lets it, by making Bottleship the owner of the
@@ -86,8 +89,32 @@ the Caddyfile without your password or code. By hand:
      `sudo chown 65532 Caddyfile`.
    - Rootless Podman: take `:ro` off the end of the Caddyfile's line in the quadlet, then
      `podman unshare chown 65532 Caddyfile`.
+   - Podman as root: take `:ro` off the end of the line with the Caddyfile, or with its folder, in
+     `/etc/containers/systemd/bottleship.container`. Then make Bottleship's user the file's owner,
+     and leave Caddy's group able to read it:
+
+     ```sh
+     sudo chown 65532:caddy /etc/caddy/Caddyfile
+     sudo chmod u+w,g+r /etc/caddy/Caddyfile
+     sudo systemctl daemon-reload
+     ```
+
+     `u+w,g+r` adds only what is needed: it never opens the file to other accounts on the
+     server, as `chmod 644` would for a file that was `640`. The `caddy` group is there when
+     Caddy runs as a normal service on the machine. When Caddy runs in a container there is no
+     such group: change only the owner (`sudo chown 65532 /etc/caddy/Caddyfile`) and check that
+     Caddy can still read the file. If the quadlet has a `User=` line, use its number instead
+     of 65532.
    - No container: make the user Bottleship runs as the file's owner.
+
+   Only the file has to be writable, not the folder it is in: Bottleship writes over the file where
+   it is, so its owner and mode stay as they are. Caddy must still be able to read it.
 2. Restart Bottleship. Then open **Settings → Proxy → Other apps and proxies → Edit your Caddyfile**.
+
+If that page says Bottleship isn't allowed to write to your Caddyfile, at least one of the two is missing.
+`Permission denied (os error 13)` is about the file's owner or mode, `Read-only file system (os error 30)`
+about `:ro`; fix both, since only the first one found is shown. Until then nothing is broken: your
+Caddyfile is unchanged, and Caddy works as before.
 
 What keeps it safe:
 
@@ -309,14 +336,18 @@ switch on **app_sudo** there, or Pi-hole won't let it change records (Bottleship
 says so). The password is sealed with Bottleship's key file and never shown again.
 Tested 2026-11-18 with Pi-hole 6.6.
 
-## Using nginx, Nginx Proxy Manager or Traefik instead (not supported)
+## Using Traefik instead
 
-**Caddy is the one proxy Bottleship supports and checks.** The settings for the
+Bottleship can work with the **Traefik 3** you already have: it writes and checks one settings file of its own.
+See [Using the Traefik you already have](TRAEFIK.md).
+
+## Using nginx, Nginx Proxy Manager or Traefik 2 instead (not supported)
+
+**Bottleship supports and checks Caddy, and Traefik 3 through its own file.** The settings for the
 others are kept for people who know their proxy well, under "Advanced: other
-proxies (not supported)": the self-tests and Caddy checks above don't cover them.
+proxies (not supported)": the self-tests and checks above don't cover them.
 
-Bottleship only changes Caddy by itself. For the others, **Settings → Proxy → Show
-the settings for nginx and Traefik** gives text to copy into your proxy, made
+For these, **Settings → Proxy → Show the settings for nginx and Traefik** gives text to copy into your proxy, made
 from your domain, subdomains and apps. It holds Bottleship's key, so only an admin
 signed in with two-factor can see it, and you should keep it private. Copy
 it again after adding subdomains or apps. Then go online as usual: Bottleship knows
@@ -327,10 +358,9 @@ The nginx text sets no upload size limit for Bottleship and your subdomains
 Your apps keep nginx's default (1 MB), so raise it there if an app needs
 bigger uploads.
 
-Traefik can't remove an app's Bottleship pass before a visit reaches the app, so
-each app behind Traefik can see its own pass. A pass only opens its own app,
-never another app or Bottleship itself, so this is a small risk; with Caddy or
-nginx, apps never see it.
+Apps never see their Bottleship pass, with any of the three. Traefik settings
+copied before version 0.0.6 still let each app see its own pass (it opens only
+that app): copy them again, or add `Cookie` to `authResponseHeaders`.
 
 ## Settings for where things are
 
@@ -344,6 +374,7 @@ browser, so a web page can never choose which files Bottleship writes.
 | `BOTTLESHIP_CADDYFILE_EDIT` | Whether the Admin may [edit your Caddyfile](#editing-your-caddyfile) from Bottleship: `on` or `off`. | `on` |
 | `BOTTLESHIP_CADDY_ADMIN` | Caddy's admin address. | `http://localhost:2019` |
 | `BOTTLESHIP_CADDY_UPSTREAM` | Where Caddy reaches Bottleship. | `localhost:<BOTTLESHIP_PORT>` |
+| `BOTTLESHIP_TRAEFIK_DIR` | The folder [Traefik](TRAEFIK.md) reads settings files from. | not set: Traefik is left alone |
 
 ### Caddy installed on the server (a system service)
 
@@ -403,7 +434,8 @@ volumes:
 ```
 
 Bottleship's container runs as user 65532, so `./bottleship-folder` must be writable by
-that user: `sudo chown 65532 bottleship-folder`. If it is not, the Proxy page shows only
+that user: `sudo chown 65532 bottleship-folder`. The Caddyfile is read-only (`:ro`) here; to change
+it from Bottleship, see [Editing your Caddyfile](#editing-your-caddyfile). If the folder is not writable, the Proxy page shows only
 `Permission denied (os error 13)`: the folder must be owned by, or writable for, the user
 Bottleship runs as.
 

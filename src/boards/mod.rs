@@ -92,6 +92,33 @@ pub(crate) fn convert_dashboards(transaction: &Transaction<'_>) -> rusqlite::Res
     Ok(())
 }
 
+/// The highest dashboard number ever given out, so far as it is kept.
+const HIGHEST_NUMBER: &str = "dashboards.highest_number";
+
+/// The number for a new dashboard: never one an earlier dashboard had, or a
+/// saved link to the deleted one would open the new one.
+pub fn next_number(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row(
+        "SELECT 1 + MAX(
+             COALESCE((SELECT MAX(id) FROM dashboards), 0),
+             COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1), 0))",
+        [HIGHEST_NUMBER],
+        |row| row.get(0),
+    )
+}
+
+/// Keeps a number that was given out, or is about to be freed.
+pub fn keep_number(db: &Connection, number: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE CAST(settings.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+        (HIGHEST_NUMBER, number.to_string()),
+    )?;
+    Ok(())
+}
+
 /// Gives a new board (made on the admin pages) its address, its Mobile and
 /// Base layouts and its first tab. Call it in the transaction that made the
 /// `dashboards` row.

@@ -9,9 +9,10 @@ use maud::{Markup, html};
 use crate::auth::TwoStepAdminSession;
 use crate::machines::bulk::{self, BulkRefused, ItemState, Pick};
 use crate::machines::{self, words};
-use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
-use crate::web::pages::common::{ADMIN_MACHINES_BULK, MACHINES, MACHINES_BULK, redirect};
+use crate::web::pages::common::{
+    ADMIN_MACHINES_BULK, CONTAINERS_CHANGES, MACHINES, MACHINES_BULK, redirect,
+};
 use crate::web::pages::not_found;
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Context, Posted};
@@ -26,13 +27,25 @@ fn pick_value(machine: &str, container: &str) -> String {
     [machine, "/", container].concat()
 }
 
-/// A container's tick box, or nothing for one Ghostship protects or whose
-/// name can't be sent.
+/// A container's tick box. One Ghostship protects, or whose name can't be
+/// sent, has a small lock instead, which says why.
 pub fn pick_box(form: &str, machine: &str, container: &Container, ticked: bool) -> Markup {
-    if container.protected || !words::container_name_ok(&container.name) {
-        return html! {};
+    if container.protected {
+        return no_pick(words::BULK_PROTECTED);
+    }
+    if !words::container_name_ok(&container.name) {
+        return no_pick(words::BULK_NAME_NOT_SENT);
     }
     pick_box_named(form, machine, &container.name, ticked)
+}
+
+fn no_pick(why: &str) -> Markup {
+    html! {
+        span.no-pick title=(why) {
+            (crate::web::shell::icon("lock"))
+            span.visually-hidden { (why) }
+        }
+    }
 }
 
 /// [`pick_box`] for a name alone (the Updates tab's rows).
@@ -52,7 +65,6 @@ pub fn head_actions(with_update: bool, back: &str) -> Markup {
     let actions = [
         ("start", words::BULK_START),
         ("stop", words::BULK_STOP),
-        ("kill", words::BULK_KILL),
         ("restart", words::BULK_RESTART),
         ("pause", words::BULK_PAUSE),
         ("resume", words::BULK_RESUME),
@@ -64,6 +76,8 @@ pub fn head_actions(with_update: bool, back: &str) -> Markup {
                 button type="submit" name="action" value=(value) { (word) }
             }
             @if with_update { button type="submit" name="action" value="update" { (words::BULK_UPDATE) } }
+            // Last and apart: it stops a container without letting it finish.
+            button.ct-kill type="submit" name="action" value="kill" { (words::BULK_KILL) }
         }
     }
 }
@@ -90,13 +104,14 @@ pub fn with_all(address: &str) -> String {
 fn back_address(back: &str) -> String {
     match back {
         "updates" => [MACHINES, "?tab=updates"].concat(),
+        "changes" => [CONTAINERS_CHANGES, "?from=update"].concat(),
         "section" => [crate::web::pages::common::CONTAINERS, "?part=containers"].concat(),
         _ => [MACHINES, "?tab=containers"].concat(),
     }
 }
 
 /// `POST /admin/machines/bulk`.
-pub async fn apply(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let back = back_address(crate::web::pages::common::answer(&answers, "back"));

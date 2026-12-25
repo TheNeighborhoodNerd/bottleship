@@ -157,6 +157,7 @@ fn facts_from(
             group: group_id(owner_group),
             mode: mode & 0o7777,
         }),
+        running: None,
     }
 }
 
@@ -241,6 +242,10 @@ fn describe_lines(facts: &SocketFacts) -> Vec<String> {
     }
     lines.push(
         match facts.reach() {
+            // Podman's default. The group root is never the answer.
+            Some(Reach::Neither) if facts.file.as_ref().is_some_and(|file| file.group.id == 0) => {
+                "Only root may open it, which is normal for Podman: in Ghostship's file, set User=0:0 and end the line for /data with :U, run systemctl daemon-reload, then restart Ghostship. Don't put its account in the group root. (Allowing service control, writing stacks or changing the host needs Ghostship's own user instead: see Quadlets in the guide.)"
+            }
             Some(Reach::Neither) => {
                 "Only its owner and its group may open it, and Ghostship's account is in neither: put that account in the group, then restart Ghostship."
             }

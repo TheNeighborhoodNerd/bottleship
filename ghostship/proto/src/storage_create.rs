@@ -4,6 +4,8 @@
 //!   mount a folder of the machine (`type=none`, `o=bind`, `device=/a`):
 //!   that folder must be inside the machine's bind roots unless it allows
 //!   `stack_powers`, as for any container's folder.
+//!   So must any device that is a path, whatever the type. Each option
+//!   is given once.
 //! - A network: bridge, macvlan or ipvlan; subnet, gateway and range;
 //!   internal; labels. Macvlan and ipvlan need the machine's interface
 //!   they sit on. The engines' own names can't be made (or removed).
@@ -184,21 +186,39 @@ fn volume_problem(volume: &VolumeSpec, limits: &Limits) -> Option<String> {
             "a volume takes the options type, o and device, not {key}"
         ));
     }
-    if let Some(kind) = option("type")
+    // Each option once (2026-12-24): the engine keeps the last of two and
+    // this check reads the first, so a second one would go unchecked.
+    if let Some((key, _)) = volume.options.iter().enumerate().find_map(|(at, pair)| {
+        volume.options[..at]
+            .iter()
+            .any(|(earlier, _)| *earlier == pair.0)
+            .then_some(pair)
+    }) {
+        return Some(format!("give the option {key} once, not twice"));
+    }
+    let kind = option("type");
+    if let Some(kind) = kind
         && !VOLUME_TYPES.contains(&kind)
     {
         return Some(format!("the type is none, tmpfs, nfs or nfs4, not {kind}"));
     }
-    // A folder of the machine: only where a container's folder may be.
-    let binds = option("type") == Some("none")
-        || option("o").is_some_and(|o| o.split(',').any(|part| part == "bind" || part == "rbind"));
-    if binds {
-        let device = option("device").unwrap_or("");
-        if !device.starts_with('/') || !bind_ok(device, limits) {
-            return Some(format!(
-                "the folder {device} isn't inside this machine's bind roots (or it allows \"stack_powers\")"
-            ));
-        }
+    // A folder or a disk of the machine: only where a container's folder
+    // may be. That is a bind (in `o`, however it is spaced), the type
+    // `none`, any device that is a path, and a device with no type at all
+    // (Podman finds a disk's type by itself).
+    let device = option("device").unwrap_or("");
+    let binds = option("o").is_some_and(|o| {
+        o.split(',')
+            .any(|part| matches!(part.trim(), "bind" | "rbind"))
+    });
+    let local = binds
+        || kind == Some("none")
+        || device.starts_with('/')
+        || (kind.is_none() && !device.is_empty());
+    if local && (!device.starts_with('/') || !bind_ok(device, limits)) {
+        return Some(format!(
+            "the folder {device} isn't inside this machine's bind roots (or it allows \"stack_powers\")"
+        ));
     }
     None
 }

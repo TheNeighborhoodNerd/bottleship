@@ -396,6 +396,20 @@ fn host_page(machine: &Machine) -> String {
     .concat()
 }
 
+/// A short notice for a host whose Ghostship runs with an old file.
+pub fn old_file(machine: &Machine) -> Markup {
+    html! {
+        @if machine.old_file() {
+            div.notice.notice-important role="status" {
+                p {
+                    strong { (words::OLD_FILE) } (' ') (words::OLD_FILE_WHY) (' ')
+                    a href=(host_page(machine)) { (words::OLD_FILE_SHOW) }
+                }
+            }
+        }
+    }
+}
+
 /// A short notice for each host that could not read its containers.
 pub fn read_problems<'a>(machines: impl IntoIterator<Item = &'a Machine>) -> Markup {
     html! {

@@ -1,4 +1,5 @@
-//! The outside files a page asks for (#464, 2026-12-03): fonts, styles, scripts, pictures and frames that a page,
+//! The outside files a page asks for (#464, 2026-12-03: off by default,
+//! never silent): fonts, styles, scripts, pictures and frames that a page,
 //! a subdomain or the own Home would load from another site.
 //!
 //! Only advice for the admin: the browser's content rule is what blocks

@@ -46,7 +46,7 @@ fn details() -> ContainerDetails {
 
 #[test]
 fn duplicate_fills_the_form_without_hidden_values() {
-    let form = Fields::from_details(&details());
+    let form = Fields::from_details(&details(), false);
     assert_eq!(form.env, "TZ=UTC\nAPI_TOKEN");
     assert_eq!(form.ports, "8080:80/tcp");
     assert_eq!(form.binds, "web-data:/data:ro");
@@ -98,4 +98,88 @@ fn bad_form_text_says_which_field() {
         ..Fields::default()
     };
     assert_eq!(form.spec().unwrap_err(), words::FORM_BAD_MEMORY);
+}
+
+#[test]
+fn a_port_is_written_with_its_address_and_reads_back() {
+    let line = |host_ip: &str, host_port| PortLine {
+        container_port: 80,
+        protocol: "tcp".into(),
+        host_ip: host_ip.into(),
+        host_port: Some(host_port),
+    };
+    let written = |ports, podman| {
+        let details = ContainerDetails { ports, ..details() };
+        Fields::from_details(&details, podman)
+    };
+    // Docker lists a port on every address once for IPv4 and once for IPv6.
+    let every = vec![
+        line("0.0.0.0", 8080),
+        line("0.0.0.0", 9090),
+        line("::", 8080),
+        line("::", 9090),
+    ];
+    assert_eq!(written(every, false).ports, "8080:80/tcp\n9090:80/tcp");
+    // One container port, several addresses: each stays.
+    let own = vec![
+        line("127.0.0.1", 8080),
+        line("192.0.2.10", 9090),
+        line("::1", 8080),
+    ];
+    let form = written(own, false);
+    assert_eq!(
+        form.ports,
+        "127.0.0.1:8080:80/tcp\n192.0.2.10:9090:80/tcp\n[::1]:8080:80/tcp"
+    );
+    let read: Vec<_> = form
+        .spec()
+        .unwrap()
+        .ports
+        .into_iter()
+        .map(|port| (port.host_ip.unwrap(), port.host_port))
+        .collect();
+    let said = |ip: &str, port| (ip.to_string(), port);
+    assert_eq!(
+        read,
+        [
+            said("127.0.0.1", 8080),
+            said("192.0.2.10", 9090),
+            said("::1", 8080)
+        ]
+    );
+    // IPv4 alone is not every address on Docker; on Podman it is how every
+    // address is listed.
+    let four = || vec![line("0.0.0.0", 8080)];
+    assert_eq!(written(four(), false).ports, "0.0.0.0:8080:80/tcp");
+    assert_eq!(written(four(), true).ports, "8080:80/tcp");
+    // What isn't an address is refused, not dropped.
+    assert!(ghostship_proto::create::parse_ports("home:8080:80").is_none());
+    assert!(ghostship_proto::podman::parse_pod_ports("127.0.0.1:8080:80").is_none());
+}
+
+#[test]
+fn a_port_without_a_fixed_number_is_written_with_0_and_not_saved() {
+    let details = ContainerDetails {
+        ports: vec![PortLine {
+            container_port: 80,
+            protocol: "tcp".into(),
+            host_ip: "127.0.0.1".into(),
+            host_port: Some(0),
+        }],
+        ..details()
+    };
+    let form = Fields::from_details(&details, false);
+    assert_eq!(form.ports, "127.0.0.1:0:80/tcp");
+    assert_eq!(form.spec().unwrap_err(), words::FORM_PORTS_BAD);
+}
+
+#[test]
+fn the_form_says_that_it_shows_addresses() {
+    let hidden = Fields::default().hidden().into_string();
+    assert!(
+        hidden.contains(r#"name="addresses" value="shown""#),
+        "{hidden}"
+    );
+    assert!(from_this_form(&FormAnswers::parse("addresses=shown")));
+    assert!(!from_this_form(&FormAnswers::parse("ports=8080%3A80")));
 }

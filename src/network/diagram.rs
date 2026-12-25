@@ -173,6 +173,7 @@ pub fn export_css(palette: &crate::theme::manifest::Palette) -> String {
          .diagram-address{{fill:{muted};font-family:ui-monospace,Menlo,Consolas,monospace}}\
          .diagram-link{{stroke:{muted};stroke-width:2;fill:none}}\
          .diagram-wifi{{stroke-dasharray:6 5}}\
+         .diagram-own{{stroke:{link};stroke-width:2;stroke-linecap:round;stroke-dasharray:1 6;fill:none}}\
          .diagram-link-label rect{{fill:{background};stroke:{border}}}\
          .diagram-link-label text{{fill:{text};font-family:sans-serif}}",
         background = colour("background"),
@@ -338,6 +339,31 @@ pub fn link_class(wireless: bool) -> &'static str {
     } else {
         "diagram-link"
     }
+}
+
+/// How far a link the admin drew bows away from the straight line, so it
+/// doesn't hide a cable between the same two devices.
+const BOW: f64 = 60.0;
+
+/// The path of a link the admin drew, curved upwards, and the point on it
+/// where its label sits. The script does the same sums while dragging.
+pub fn own_curve(from: (i64, i64), to: (i64, i64)) -> (String, (i64, i64)) {
+    #[allow(clippy::cast_precision_loss)]
+    let (x1, y1, x2, y2) = (from.0 as f64, from.1 as f64, to.0 as f64, to.1 as f64);
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let long = dx.hypot(dy).max(1.0);
+    let (mut px, mut py) = (-dy / long * BOW, dx / long * BOW);
+    if py > 0.0 {
+        (px, py) = (-px, -py);
+    }
+    let (mx, my) = (f64::midpoint(x1, x2), f64::midpoint(y1, y2));
+    #[allow(clippy::cast_possible_truncation)]
+    let whole = |value: f64| value.round() as i64;
+    let (cx, cy) = (whole(mx + px), whole(my + py));
+    (
+        format!("M{} {}Q{cx} {cy} {} {}", from.0, from.1, to.0, to.1),
+        (whole(mx + px / 2.0), whole(my + py / 2.0)),
+    )
 }
 
 pub fn transform(x: i64, y: i64) -> String {

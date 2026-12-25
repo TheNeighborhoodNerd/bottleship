@@ -1,0 +1,126 @@
+[
+ {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": [
+   0,
+   {
+    "phy": "phy1",
+    "ssid": "Maple-Home",
+    "bssid": "02:00:00:00:01:00",
+    "country": "US",
+    "mode": "Client",
+    "channel": 1,
+    "center_chan1": 1,
+    "frequency": 2412,
+    "txpower": 30,
+    "quality": 70,
+    "quality_max": 70,
+    "signal": -20,
+    "noise": -92,
+    "bitrate": 6000,
+    "encryption": {
+     "enabled": true,
+     "wpa": [
+      2
+     ],
+     "authentication": [
+      "psk"
+     ],
+     "ciphers": [
+      "ccmp"
+     ]
+    },
+    "htmodes": [
+     "HT20",
+     "HT40",
+     "VHT20",
+     "VHT40",
+     "VHT80",
+     "VHT80+80",
+     "VHT160",
+     "HE20",
+     "HE40",
+     "HE80",
+     "HE80+80",
+     "HE160",
+     "EHT20",
+     "EHT40",
+     "EHT80",
+     "EHT80+80",
+     "EHT160",
+     "EHT320"
+    ],
+    "hwmodes": [
+     "b",
+     "g",
+     "n",
+     "ac",
+     "ax",
+     "be"
+    ],
+    "hwmodes_text": "ac/ax/b/be/g/n",
+    "hwmode": "n",
+    "htmode": "HT20",
+    "hardware": {
+     "name": "Generic MAC80211"
+    }
+   }
+  ]
+ },
+ {
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": [
+   0,
+   {
+    "results": [
+     {
+      "mac": "02:00:00:00:00:00",
+      "signal": -20,
+      "signal_avg": -20,
+      "noise": -92,
+      "inactive": 24830,
+      "connected_time": 554,
+      "thr": 5812,
+      "authorized": true,
+      "authenticated": true,
+      "preamble": "long",
+      "wme": true,
+      "mfp": false,
+      "tdls": false,
+      "mesh llid": 0,
+      "mesh plid": 0,
+      "mesh plink": "",
+      "mesh local PS": "",
+      "mesh peer PS": "",
+      "mesh non-peer PS": "",
+      "rx": {
+       "drop_misc": 15,
+       "packets": 10917,
+       "bytes": 1092885,
+       "ht": false,
+       "vht": false,
+       "he": false,
+       "eht": false,
+       "mhz": 20,
+       "rate": 1000
+      },
+      "tx": {
+       "failed": 0,
+       "retries": 0,
+       "packets": 29,
+       "bytes": 1835,
+       "ht": false,
+       "vht": false,
+       "he": false,
+       "eht": false,
+       "mhz": 20,
+       "rate": 6000
+      }
+     }
+    ]
+   }
+  ]
+ }
+]

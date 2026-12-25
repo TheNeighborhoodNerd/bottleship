@@ -289,6 +289,8 @@ struct Cloudflare {
     refused_names: Vec<String>,
     /// Tunnels Cloudflare still counts connections for (refuses to delete).
     connected: Vec<String>,
+    /// What Cloudflare says of a tunnel ("healthy", "inactive").
+    tunnel_status: String,
 }
 
 const GOOD: &str = "Bearer good-token";
@@ -420,6 +422,9 @@ fn answer(
                 .tunnels
                 .insert(id.clone(), asked["name"].as_str().unwrap().into());
             ok(json!({"id": id, "name": asked["name"]}))
+        }
+        ("GET", ["accounts", ACCOUNT, "cfd_tunnel", _]) => {
+            ok(json!({"status": state.tunnel_status}))
         }
         ("GET", ["accounts", ACCOUNT, "cfd_tunnel", _, "token"]) => ok(json!("eyJhIjoiYiJ9")),
         ("DELETE", ["accounts", ACCOUNT, "cfd_tunnel", id, "connections"]) => {
@@ -1128,4 +1133,80 @@ async fn a_tunnel_with_its_name_that_it_did_not_make_is_left_alone() {
             .any(|(method, target, _)| method == "PUT" && target.contains("configurations"))
     );
     assert!(state.records.is_empty());
+}
+
+#[tokio::test]
+async fn a_token_is_tried_for_each_thing_a_tunnel_needs() {
+    let state = Arc::new(Mutex::new(Cloudflare::default()));
+    let base = pretend(state.clone()).await;
+    let api = Api::at(&base, "good-token").unwrap();
+    assert_eq!(api.try_token("example.com").await.unwrap().id, ZONE);
+    // Nothing was changed to find that out.
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|(method, _, _)| method == "GET")
+    );
+    let bad = Api::at(&base, "bad-token").unwrap();
+    assert_eq!(
+        bad.try_token("example.com").await,
+        Err((Lacks::Token, CfError::Token))
+    );
+    assert_eq!(
+        api.try_token("nobody.test").await,
+        Err((Lacks::Zone, CfError::NoZone))
+    );
+    for (path, lacks) in [("dns_records", Lacks::Dns), ("cfd_tunnel", Lacks::Tunnel)] {
+        state.lock().unwrap().failing = vec![path.into()];
+        let (what, _) = api.try_token("example.com").await.unwrap_err();
+        assert_eq!(what, lacks);
+    }
+}
+
+#[tokio::test]
+async fn a_tunnel_counts_as_connected_only_when_cloudflare_says_so() {
+    let state = Arc::new(Mutex::new(Cloudflare::default()));
+    let base = pretend(state.clone()).await;
+    let api = Api::at(&base, "good-token").unwrap();
+    let tunnel = "c1744f8b-faa1-48a4-9e5c-02ac921467fa";
+    for (said, connected) in [
+        ("healthy", Ok(true)),
+        ("degraded", Ok(true)),
+        ("inactive", Ok(false)),
+        ("down", Ok(false)),
+        ("something new", Err(CfError::Odd)),
+    ] {
+        state.lock().unwrap().tunnel_status = said.into();
+        assert_eq!(api.tunnel_connected(ACCOUNT, tunnel).await, connected);
+    }
+    assert_eq!(
+        api.tunnel_connected(ACCOUNT, "../x").await,
+        Err(CfError::Odd)
+    );
+}
+
+#[tokio::test]
+async fn the_tunnel_takes_caddys_own_certificate_only_while_caddy_makes_it() {
+    let state = Arc::new(Mutex::new(Cloudflare::default()));
+    let base = pretend(state.clone()).await;
+    let folder = tempfile::tempdir().unwrap();
+    let sealer = CloudflareSealer::for_tests();
+    let db = bottleship(&folder, &sealer, Mode::Tunnel).await;
+    sync(&db, &sealer, &base, (None, None), 100).await.unwrap();
+    let first = |state: &Arc<Mutex<Cloudflare>>| state.lock().unwrap().ingress[0].clone();
+    assert!(first(&state)["originRequest"].get("noTLSVerify").is_none());
+    sql(
+        &db,
+        "INSERT INTO settings (key, value) VALUES ('caddy_certificate', 'own')",
+    )
+    .await;
+    sync(&db, &sealer, &base, (None, None), 200).await.unwrap();
+    assert_eq!(first(&state)["originRequest"]["noTLSVerify"], true);
+    assert_eq!(
+        first(&state)["originRequest"]["originServerName"],
+        first(&state)["hostname"]
+    );
 }

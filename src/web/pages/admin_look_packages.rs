@@ -40,6 +40,8 @@ pub(crate) fn refusal_text(refused: &PackageRefused) -> Text {
         PackageRefused::FontMissing => Text::PackageFontMissing,
         PackageRefused::PictureBad => Text::PackagePictureBad,
         PackageRefused::PictureTooBig => Text::PackagePictureTooBig,
+        PackageRefused::PictureTooLarge => Text::TemplatePictureTooLarge,
+        PackageRefused::Busy => Text::TemplateBusyNotice,
         PackageRefused::Manifest(refused) => match refused {
             ManifestRefused::NotUnderstood => Text::PackageManifestNotUnderstood,
             ManifestRefused::WrongFormat => Text::PackageManifestWrongFormat,

@@ -1,4 +1,5 @@
-//! Roadmap step 16: optional email addresses on accounts (2026-11-15), confirmed by a link before any
+//! Roadmap step 16: optional email addresses on accounts (2026-11-15: nobody
+//! ever has to give an email address), confirmed by a link before any
 //! reset link is sent to them (E1), and "Forgot your password?" (E2–E4).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

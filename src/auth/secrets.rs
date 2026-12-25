@@ -412,6 +412,35 @@ impl MailSealer {
     }
 }
 
+/// Seals and opens the name and password of Traefik's dashboard (0.0.6).
+/// Tied to `traefik-login`.
+#[derive(Clone)]
+pub struct TraefikSealer {
+    key: Arc<SecretKey>,
+}
+
+impl fmt::Debug for TraefikSealer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TraefikSealer(hidden)")
+    }
+}
+
+impl TraefikSealer {
+    const OWNER: &'static [u8] = b"traefik-login";
+
+    pub(super) fn new(key: Arc<SecretKey>) -> Self {
+        Self { key }
+    }
+
+    pub fn seal(&self, secret: &[u8]) -> Result<Vec<u8>, RandomUnavailable> {
+        self.key.seal(secret, Self::OWNER)
+    }
+
+    pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.key.open(sealed, Self::OWNER).ok()
+    }
+}
+
 /// Seals and opens Pi-hole's app password (step 28: "send home devices
 /// straight to Caddy"). Tied to `pihole-password`.
 #[derive(Clone)]
@@ -438,6 +467,47 @@ impl PiholeSealer {
 
     pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
         self.key.open(sealed, Self::OWNER).ok()
+    }
+}
+
+/// Seals and opens the secret of a link to the network map (0.0.6), for the
+/// admin's Copy button. Each is tied to its own fingerprint.
+#[derive(Clone)]
+pub struct MapShareSealer {
+    key: Arc<SecretKey>,
+}
+
+impl fmt::Debug for MapShareSealer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MapShareSealer(hidden)")
+    }
+}
+
+impl MapShareSealer {
+    pub(super) fn new(key: Arc<SecretKey>) -> Self {
+        Self { key }
+    }
+
+    fn owner(fingerprint: &[u8]) -> Vec<u8> {
+        [b"map-share-", fingerprint].concat()
+    }
+
+    pub fn seal(&self, fingerprint: &[u8], code: &str) -> Result<Vec<u8>, RandomUnavailable> {
+        self.key.seal(code.as_bytes(), &Self::owner(fingerprint))
+    }
+
+    pub fn open(&self, fingerprint: &[u8], sealed: &[u8]) -> Option<String> {
+        self.key
+            .open(sealed, &Self::owner(fingerprint))
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+    }
+
+    /// A sealer with a new random key, for tests.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        #[allow(clippy::unwrap_used)]
+        Self::new(Arc::new(SecretKey::random().unwrap()))
     }
 }
 

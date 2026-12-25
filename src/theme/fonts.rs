@@ -36,7 +36,7 @@ pub fn bundled(file: &str) -> Option<&'static [u8]> {
         // Jellyfin's and Plex's own fonts, for their buttons only (#479).
         "notosans-semibold.woff2" => include_bytes!("../../static/fonts/notosans-semibold.woff2"),
         "opensans-semibold.woff2" => include_bytes!("../../static/fonts/opensans-semibold.woff2"),
-        // The top bar's wordmark (`static/bottleship.css`).
+        // Bottleship's own name in the top bar, in every theme.
         "corsair-regular.woff2" => include_bytes!("../../static/fonts/corsair-regular.woff2"),
         // The fun themes' own fonts (step 26), named by their scenes.
         other => return super::scene::font(other),
@@ -88,5 +88,22 @@ mod tests {
         ] {
             assert!(bundled(name).is_none(), "{name}");
         }
+    }
+
+    /// Every font the shared stylesheet names is served: a font once carried
+    /// by a theme's scene (the name's lettering) goes missing with the theme.
+    #[test]
+    fn every_font_the_stylesheet_names_is_bundled() {
+        let css = include_str!("../../static/bottleship.css");
+        let mut named = 0;
+        for part in css.split("url(/static/fonts/").skip(1) {
+            let file = part.split(')').next().unwrap_or_default();
+            if file == "own.woff2" {
+                continue;
+            }
+            assert!(bundled(file).is_some(), "{file}");
+            named += 1;
+        }
+        assert!(named > 0);
     }
 }

@@ -195,13 +195,14 @@ fn add_board(db: &Sql, saving: &Saving<'_>, plan: &BoardPlan) -> rusqlite::Resul
     } else {
         plan.name.as_str()
     };
+    let board = crate::boards::next_number(db)?;
+    crate::boards::keep_number(db, board)?;
     db.execute(
-        "INSERT INTO dashboards (name, position, created_at, hub_site_id)
-         VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM dashboards WHERE hub_site_id = ?3),
+        "INSERT INTO dashboards (id, name, position, created_at, hub_site_id)
+         VALUES (?4, ?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM dashboards WHERE hub_site_id = ?3),
                  ?2, ?3)",
-        params![name, saving.now, saving.site],
+        params![name, saving.now, saving.site, board],
     )?;
-    let board = db.last_insert_rowid();
     crate::boards::set_up_new_board(db, board, name)?;
     crate::boards::look::write(db, board, &plan.look)?;
     if let Some(picture) = &plan.picture {
@@ -284,8 +285,13 @@ fn write_sections(
     }
     let tabs = sections.tabs.len();
     for (index, container) in plan.containers.iter().enumerate() {
-        let options =
-            json!({ "showLabel": true, "collapsible": container.collapsible }).to_string();
+        let mut options = json!({ "showLabel": true, "collapsible": container.collapsible });
+        if let Some((rotate, seconds)) = container.deck {
+            options["deck"] = json!(true);
+            options["rotate"] = json!(rotate);
+            options["seconds"] = json!(seconds);
+        }
+        let options = options.to_string();
         db.execute(
             "INSERT INTO board_sections (dashboard_id, kind, name, position, options)
              VALUES (?1, 'container', ?2, ?3, ?4)",
@@ -444,7 +450,7 @@ fn connection_id(
         }
         None => match Service::from_key(connection.kind) {
             Some(service) => {
-                crate::connections::connection_for(db, 0, &service, &connection.address)?
+                crate::connections::connection_for(db, 0, &service, &connection.address, None)?
             }
             None => None,
         },

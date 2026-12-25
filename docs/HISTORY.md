@@ -59,3 +59,25 @@ Good to know:
 - Co-Admins may add and delete rules. When a Co-Admin deletes one the Admin made, the Admin gets
   the "A Co-Admin changed something of yours" alert. Every add and delete is in Settings,
   Activity.
+
+## Graphs from Prometheus and Grafana (0.0.6)
+
+**Status → Graphs** draws two kinds of graph. **Bottleship's readings** are the numbers above.
+**+ New graph** asks a Prometheus or Grafana you connected under **Settings → Apps**:
+
+- **What to draw** is a Prometheus query (PromQL). **Pick from the names it has** lists every name
+  with what it means; a counter is drawn as how fast it climbs. From Grafana you can also pick a
+  panel of a dashboard, whatever data source it reads. Its variables have the values the dashboard
+  was saved with, and Bottleship draws lines, not Grafana's other panel types.
+- **Shown as** says what the numbers are, for the scale and the table.
+- Up to 12 lines are drawn: the ones with the highest averages. Past six, colours repeat, dashed.
+- **Save this graph** keeps the question, not the numbers. **Put it on a dashboard** adds a Graph
+  item, for admins only until you change that. While a saved graph is on a dashboard, Bottleship
+  asks again every minute for the last hour, every 3 minutes for 12 hours and every 6 for 24 hours,
+  and keeps only the last answer. It asks each app at most four questions at a time, and one that
+  failed waits as long before it is asked again.
+- **Changing what a saved graph draws** (its query or its app) sets every dashboard item that shows
+  it back to admins only, and says so. A new name, time or "Shown as" doesn't.
+
+Only admins open the page. Saving, putting on a dashboard and removing need two-factor. Removing the
+app under Settings also removes its saved graphs.

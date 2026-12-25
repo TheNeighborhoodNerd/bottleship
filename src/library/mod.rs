@@ -93,6 +93,51 @@ pub enum LibraryRefused {
     WrongFile,
 }
 
+/// Whether any one of `public_keys` (URL-safe base64, Ed25519) signed
+/// exactly these bytes.
+pub(crate) fn signed_by_any(bytes: &[u8], signature: &[u8], public_keys: &[&str]) -> bool {
+    use base64::Engine;
+    public_keys.iter().any(|public_key| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(public_key)
+            .is_ok_and(|key| {
+                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+                    .verify(bytes, signature)
+                    .is_ok()
+            })
+    })
+}
+
+/// Keeps the highest list number seen in the settings row `setting`. False
+/// for a list with a lower number than one seen before: an old one.
+pub(crate) async fn is_newest(
+    db: &crate::db::Db,
+    setting: &str,
+    serial: u64,
+) -> Result<bool, crate::db::DbError> {
+    let setting = setting.to_string();
+    db.call(move |db| {
+        let seen: Option<String> = db
+            .prepare("SELECT value FROM settings WHERE key = ?1")?
+            .query_row([&setting], |row| row.get(0))
+            .optional()?;
+        let seen: u64 = seen.and_then(|seen| seen.parse().ok()).unwrap_or(0);
+        if serial < seen {
+            return Ok(false);
+        }
+        if serial > seen {
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+                (&setting, serial.to_string()),
+            )?;
+        }
+        Ok(true)
+    })
+    .await
+}
+
 /// Checks a list and its signature with `public_key` (URL-safe base64).
 pub fn verify(index: &[u8], signature: &[u8], public_key: &str) -> Result<Index, LibraryRefused> {
     verify_any(index, signature, &[public_key])
@@ -105,17 +150,7 @@ pub fn verify_any(
     signature: &[u8],
     public_keys: &[&str],
 ) -> Result<Index, LibraryRefused> {
-    use base64::Engine;
-    let signed = public_keys.iter().any(|public_key| {
-        base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(public_key)
-            .is_ok_and(|key| {
-                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-                    .verify(index, signature)
-                    .is_ok()
-            })
-    });
-    if !signed {
+    if !signed_by_any(index, signature, public_keys) {
         return Err(LibraryRefused::BadSignature);
     }
     let found: Index = serde_json::from_slice(index).map_err(|_| LibraryRefused::Unreadable)?;
@@ -176,6 +211,20 @@ impl Library {
         }
     }
 
+    /// Files at `address`, their list signed with any one of `public_keys`.
+    pub(crate) fn with_keys(address: &str, public_keys: &[&str]) -> Self {
+        Self {
+            address: address.trim_end_matches('/').to_string(),
+            public_keys: public_keys.iter().map(|key| (*key).to_string()).collect(),
+            trusted: None,
+        }
+    }
+
+    /// The keys its list may be signed with.
+    pub(crate) fn keys(&self) -> Vec<&str> {
+        self.public_keys.iter().map(String::as_str).collect()
+    }
+
     /// A library signed with another key, served with a certificate trusted
     /// by its fingerprint. Only for tests (a pretend library).
     #[doc(hidden)]
@@ -198,15 +247,26 @@ impl Library {
     }
 
     /// One file, up to `max` bytes; bigger is refused as `too_big`.
-    async fn get(
+    pub(crate) async fn get(
         &self,
         file: &str,
         max: usize,
         too_big: LibraryRefused,
     ) -> Result<Vec<u8>, LibraryRefused> {
+        self.get_within(file, max, too_big, DOWNLOAD_WAIT).await
+    }
+
+    /// [`Library::get`], given up on after `wait`.
+    pub(crate) async fn get_within(
+        &self,
+        file: &str,
+        max: usize,
+        too_big: LibraryRefused,
+        wait: std::time::Duration,
+    ) -> Result<Vec<u8>, LibraryRefused> {
         let base = self.base()?;
         let path = ["/", file].concat();
-        let asked = fetch::get_bytes(&base, &path, max, self.trusted.as_deref(), DOWNLOAD_WAIT);
+        let asked = fetch::get_bytes(&base, &path, max, self.trusted.as_deref(), wait);
         match asked.await {
             Err(error) => Err(LibraryRefused::Unreachable(error_words(&error))),
             Ok((200, Some(bytes))) => Ok(bytes),
@@ -223,29 +283,8 @@ impl Library {
         let signature = self
             .get("index.json.sig", 1024, LibraryRefused::BadSignature)
             .await?;
-        let keys: Vec<&str> = self.public_keys.iter().map(String::as_str).collect();
-        let found = verify_any(&index, &signature, &keys)?;
-        let serial = found.serial;
-        let newest = db
-            .call(move |db| {
-                let seen: Option<String> = db
-                    .prepare("SELECT value FROM settings WHERE key = ?1")?
-                    .query_row([SERIAL_SETTING], |row| row.get(0))
-                    .optional()?;
-                let seen: u64 = seen.and_then(|seen| seen.parse().ok()).unwrap_or(0);
-                if serial < seen {
-                    return Ok(false);
-                }
-                if serial > seen {
-                    db.execute(
-                        "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                         ON CONFLICT (key) DO UPDATE SET value = excluded.value,
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-                        (SERIAL_SETTING, serial.to_string()),
-                    )?;
-                }
-                Ok(true)
-            })
+        let found = verify_any(&index, &signature, &self.keys())?;
+        let newest = is_newest(db, SERIAL_SETTING, found.serial)
             .await
             .map_err(|error| LibraryRefused::Unreachable(error.to_string()))?;
         if !newest {

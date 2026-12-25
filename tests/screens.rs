@@ -30,6 +30,7 @@ async fn fetch_from(address: &str, path: &str) -> Answer {
     let db = bottleship::db::open(&config).await.unwrap();
     let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
     let app: Router = router(AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         mail: bottleship::mail::Mail::new(
             db.clone(),
@@ -45,6 +46,7 @@ async fn fetch_from(address: &str, path: &str) -> Answer {
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db: db.clone(),
         auth,
@@ -494,6 +496,54 @@ fn the_stylesheet_types_no_colour_into_a_rule() {
         }
     }
     assert!(found.is_empty(), "use a theme token:\n{}", found.join("\n"));
+}
+
+#[test]
+fn the_stylesheet_respects_the_visitors_settings() {
+    let css = include_str!("../static/bottleship.css");
+    // Reduced motion, dark mode and high-contrast modes are all handled.
+    assert!(css.contains("@media (prefers-reduced-motion: reduce)"));
+    // Dark mode lives in a two-sided theme's colours (see `theme.rs`);
+    // Default is always dark.
+    assert!(
+        bottleship::web::theme::palette_css(bottleship::theme::builtin::standard())
+            .contains("@media (prefers-color-scheme: dark)")
+    );
+    assert!(
+        bottleship::web::theme::palette_css(bottleship::theme::builtin::standard())
+            .contains("color-scheme: dark;")
+    );
+    assert!(css.contains("@media (forced-colors: active)"));
+    // Text sizes follow the browser's setting: no fixed pixel font sizes.
+    for line in css.lines().filter(|line| line.contains("font-size")) {
+        assert!(!line.contains("px"), "fixed text size: {line}");
+    }
+    // Focus is never hidden, except on `main`, which only the skip link
+    // focuses and which would otherwise draw a ring round the whole page,
+    // and the What's new window's title (#491), which only its script
+    // focuses, so a screen reader starts there. The same for a form's
+    // outcome (#432): its script focuses it, and it isn't something to press.
+    let hidden: Vec<&str> = css
+        .split('}')
+        .filter(|rule| rule.contains("outline: none") || rule.contains("outline: 0;"))
+        .map(|rule| {
+            rule.rsplit("*/")
+                .next()
+                .unwrap_or("")
+                .split('{')
+                .next()
+                .unwrap_or("")
+                .trim()
+        })
+        .collect();
+    assert_eq!(
+        hidden,
+        vec![
+            "main:focus,\nmain:focus-visible",
+            ".problem-list:focus,\n.notice[tabindex=\"-1\"]:focus",
+            ".whats-new #whats-new-title:focus,\n.whats-new #whats-new-title:focus-visible"
+        ]
+    );
 }
 
 /// Screens name their words with `Text`, so words typed straight into a

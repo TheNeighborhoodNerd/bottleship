@@ -77,6 +77,11 @@
         "is": "M_NOT_FOUND"
       }
     },
+    "elsewhere": {
+      "path": "/_matrix/client/v1/auth_metadata",
+      "field": "issuer",
+      "refusal": "delegating authentication to MAS"
+    },
     "remove": {
       "method": "POST",
       "path": "/_synapse/admin/v1/deactivate/{id}",

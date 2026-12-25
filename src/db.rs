@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use crate::config::Config;
 
@@ -1325,6 +1325,123 @@ const MIGRATIONS: &[Migration] = &[
         name: "alert_sound",
         sql: include_str!("../migrations/0229_alert_sound.sql"),
     },
+    Migration {
+        version: 230,
+        name: "network_apps",
+        sql: include_str!("../migrations/0230_network_apps.sql"),
+    },
+    Migration {
+        version: 231,
+        name: "network_notes_links",
+        sql: include_str!("../migrations/0231_network_notes_links.sql"),
+    },
+    Migration {
+        version: 232,
+        name: "network_tags",
+        sql: include_str!("../migrations/0232_network_tags.sql"),
+    },
+    Migration {
+        version: 233,
+        name: "network_past_map",
+        sql: include_str!("../migrations/0233_network_past_map.sql"),
+    },
+    Migration {
+        version: 234,
+        name: "network_shares",
+        sql: include_str!("../migrations/0234_network_shares.sql"),
+    },
+    Migration {
+        version: 235,
+        name: "query_graphs",
+        sql: include_str!("../migrations/0235_query_graphs.sql"),
+    },
+    Migration {
+        version: 236,
+        name: "account_map_layout",
+        sql: include_str!("../migrations/0236_account_map_layout.sql"),
+    },
+    Migration {
+        version: 237,
+        name: "admin_acted",
+        sql: include_str!("../migrations/0237_admin_acted.sql"),
+    },
+    Migration {
+        version: 238,
+        name: "waiting_limits",
+        sql: include_str!("../migrations/0238_waiting_limits.sql"),
+    },
+    Migration {
+        version: 239,
+        name: "quiet_hours",
+        sql: include_str!("../migrations/0239_quiet_hours.sql"),
+    },
+    Migration {
+        version: 240,
+        name: "camera_zones",
+        sql: include_str!("../migrations/0240_camera_zones.sql"),
+    },
+    Migration {
+        version: 241,
+        name: "container_opacity",
+        sql: include_str!("../migrations/0241_container_opacity.sql"),
+    },
+    Migration {
+        version: 242,
+        name: "held_told",
+        sql: include_str!("../migrations/0242_held_told.sql"),
+    },
+    Migration {
+        version: 243,
+        name: "app_opened",
+        sql: include_str!("../migrations/0243_app_opened.sql"),
+    },
+    Migration {
+        version: 244,
+        name: "package_dark_picture",
+        sql: include_str!("../migrations/0244_package_dark_picture.sql"),
+    },
+    Migration {
+        version: 245,
+        name: "alert_thing",
+        sql: include_str!("../migrations/0245_alert_thing.sql"),
+    },
+    // Security updates, a restarted host, a new Bottleship, a slower link
+    // (0.0.6).
+    Migration {
+        version: 246,
+        name: "alert_kinds",
+        sql: include_str!("../migrations/0246_alert_kinds.sql"),
+    },
+    // Slow apps, a disk that fills up, and one's own new sign-ins (0.0.6).
+    Migration {
+        version: 247,
+        name: "alert_kinds_2",
+        sql: include_str!("../migrations/0247_alert_kinds_2.sql"),
+    },
+    // Chosen devices, requests in Seerr and the weekly summary (0.0.6).
+    Migration {
+        version: 248,
+        name: "alert_kinds_3",
+        sql: include_str!("../migrations/0248_alert_kinds_3.sql"),
+    },
+    // Full themes downloaded from the signed list (0.0.6).
+    Migration {
+        version: 249,
+        name: "downloaded_themes",
+        sql: include_str!("../migrations/0249_downloaded_themes.sql"),
+    },
+    // Versions and project page behind a waiting update (0.0.6).
+    Migration {
+        version: 250,
+        name: "update_change",
+        sql: include_str!("../migrations/0250_update_change.sql"),
+    },
+    // Default's glow around a dashboard's widgets can be turned off.
+    Migration {
+        version: 251,
+        name: "board_glow_off",
+        sql: include_str!("../migrations/0251_board_glow_off.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -1638,6 +1755,11 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
         prepare_data_dir(&folder)?;
         start_from_template(&database_path);
         let mut connection = connect(&database_path).map_err(DbError::Open)?;
+        // A transaction on the writer takes the write lock as it begins, and
+        // waits for it (#640). Begun as a read, it fails at once when it comes
+        // to write if anything else has saved in between, such as a command
+        // run on the server.
+        connection.set_transaction_behavior(TransactionBehavior::Immediate);
         migrate(&mut connection)?;
         // Opened after the layout is up to date, and after WAL is on.
         let readers = (0..READERS)
@@ -2310,6 +2432,34 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let db = open(&Config::with_data_dir(folder.path())).await.unwrap();
         (db, folder)
+    }
+
+    /// #640: a save that reads first still writes when something else tries
+    /// to save in between. That other writer waits its turn instead.
+    #[tokio::test]
+    async fn a_second_writer_cannot_fail_a_save_that_read_first() {
+        let (db, folder) = temporary_db().await;
+        let other = connect(&Config::with_data_dir(folder.path()).database_path()).unwrap();
+        // Refused straight away, so the test never waits.
+        other.busy_timeout(Duration::ZERO).unwrap();
+        let other_saved = db
+            .call(move |connection| {
+                let transaction = connection.transaction()?;
+                transaction.query_row("SELECT COUNT(*) FROM settings", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
+                let other_saved = other.execute(
+                    "INSERT INTO settings (key, value) VALUES ('other', 'x')",
+                    [],
+                );
+                transaction
+                    .execute("INSERT INTO settings (key, value) VALUES ('ours', 'x')", [])?;
+                transaction.commit()?;
+                Ok(other_saved.is_ok())
+            })
+            .await
+            .unwrap();
+        assert!(!other_saved, "the other writer got in mid-save");
     }
 
     /// Reads don't wait for a slow write, nor for each other (issue #12).
@@ -3220,8 +3370,13 @@ mod tests {
         "caddyfile_backups",
         "account_logins",
         "accounts",
+        "backup_runs",
+        // The emails about new sign-ins that wait to be sent (0.0.6).
+        "sign_in_mail",
         // Each person's own menu, like the account it belongs to (#324).
         "account_menu",
+        // How each person likes the network map drawn (#591).
+        "account_map_layout",
         // Each person's notifications, like the account they belong to (#323).
         "notifications",
         // Reports to the admins (#468) belong to a person, not a site.
@@ -3273,6 +3428,11 @@ mod tests {
         "machine_conditions",
         "machine_inventory",
         "machine_limits",
+        // Limits from an import, for hosts still to be added.
+        "waiting_limits",
+        // When alerts are held back, and which were.
+        "quiet_hours",
+        "held_alerts",
         "machine_lldp",
         "machine_vms",
         // Each sweep's run (Scanopy port, P3 Scan).
@@ -3280,6 +3440,10 @@ mod tests {
         // Which switch port each device is on, from a machine (S2).
         "switch_macs",
         "switch_problems",
+        // How fast each switch port runs, and when a host's news was last
+        // told (0.0.6).
+        "switch_speeds",
+        "machine_told",
         "machine_stats",
         "machine_stats_daily",
         "machine_stats_hours",
@@ -3312,15 +3476,22 @@ mod tests {
         // Which places hear a monitor (U3).
         "monitor_alert_places",
         "monitors",
+        "network_apps",
         "network_devices",
         "network_diagram",
         "network_events",
         "network_layouts",
+        "network_links",
+        "network_moments",
         "network_ports",
         "network_samples",
         "network_seen",
         "network_settings",
+        "network_shares",
         "network_sources",
+        "network_tag_members",
+        "network_tags",
+        "network_uplinks",
         "number_alert_hour",
         "passkey_ceremonies",
         "passkeys",
@@ -3346,6 +3517,9 @@ mod tests {
         "start_pages",
         "suricata_health",
         "theme_packages",
+        // Full themes got from the signed list (0.0.6): every site may pick one.
+        "downloaded_themes",
+        "downloaded_theme_files",
         "uptime_checks",
         "uptime_days",
         "visits_daily",

@@ -139,6 +139,11 @@
     return shown + " " + units[u] + "/s";
   };
   var fill = function (template, value) { return template.replace("{}", value); };
+  // An address says which device it is at its end, a name at its start.
+  var leafName = function (name) {
+    if (name.length <= 15) return name;
+    return /^[0-9a-f]{0,4}(:[0-9a-f]{0,4}){3,}$/i.test(name) ? "…" + name.slice(-8) : name.slice(0, 14) + "…";
+  };
   var clip = function (name) { return name.length > 32 ? name.slice(0, 31) + "…" : name; };
   var hasRate = function (n) { return typeof n.down === "number" || typeof n.up === "number"; };
   var rateOf = function (n) {
@@ -149,6 +154,21 @@
 
   var route = function (n, k, o) {
     // The cable from n down to k, shifted by o so two lanes run side by side.
+    if (rings) {
+      var dx = k.x - n.x, dy = k.y - n.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+      var ux = dx / len, uy = dy / len, px = -uy * o, py = ux * o, cut = Math.min(28, len / 3);
+      return "M" + (n.x + ux * cut + px) + "," + (n.y + uy * cut + py) + "L" + (k.x - ux * cut + px) + "," + (k.y - uy * cut + py);
+    }
+    if (compact && typeof k.spine === "number") {
+      var top = n.y + 76, across = n.y + 112, row = k.y - HALF - 8, end = k.y - HALF - 2;
+      var way = [[n.x, top], [n.x, across], [k.spine, across], [k.spine, row], [k.x, row], [k.x, end]];
+      return way.map(function (p, i) { return (i ? "L" : "M") + (p[0] + o) + "," + (p[1] + (i === 0 || i === way.length - 1 ? 0 : o)); }).join("");
+    }
+    if (compact) {
+      var t0 = n.y + 76, mid = n.y + 112, t1 = k.y - HALF - 6;
+      var q = [[n.x, t0], [n.x, mid], [k.x, mid], [k.x, t1]];
+      return q.map(function (p, i) { return (i ? "L" : "M") + (p[0] + o) + "," + (p[1] + (i === 0 || i === q.length - 1 ? 0 : o)); }).join("");
+    }
     var y0 = n.y + FOOT, bus = n.y + (FOOT + GY - HALF - 6) / 2, y1 = k.y - HALF - 6;
     var pts;
     if (n.grid) {
@@ -360,12 +380,139 @@
     }
   };
 
+  // ---- rings around the router, and the stacked tree (#591) --------------
+  var rings = root.getAttribute("data-layout") === "rings";
+  // Compact drawing, for both: only a name under a device, larger, and no
+  // two boxes on the same place.
+  var CW = 150, CH = 72, compact = false, ringLines = [];
+  var isGear = function (n) { return viewKids(n).length > 0 || n.kids.length > 0; };
+  var placeRings = function () {
+    var centre = gateway || internet;
+    var box = svg.getBoundingClientRect();
+    var aspect = Math.max(1, Math.min(2.4, (box.width || 1600) / (box.height || 824)));
+    // The ellipse's perimeter, so equal shares of it are equal lengths.
+    var T = 1440, len = [0], start = -Math.PI / 2;
+    for (var i = 1; i <= T; i++) {
+      var p = start + (i - 1) / T * 2 * Math.PI, q = start + i / T * 2 * Math.PI;
+      len.push(len[i - 1] + Math.hypot(aspect * (Math.cos(q) - Math.cos(p)), Math.sin(q) - Math.sin(p)));
+    }
+    var angle = function (share) {
+      var want = share * len[T], lo = 0, hi = T;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (len[mid] < want) lo = mid + 1; else hi = mid; }
+      return start + lo / T * 2 * Math.PI;
+    };
+    var placed = [];
+    // Whatever hangs from the internet beside the router (devices nobody can
+    // place, a second router) is set around it with the router's own.
+    var under = function (n) {
+      if (n !== centre || centre === internet) return viewKids(n);
+      return viewKids(centre).concat(viewKids(internet).filter(function (k) { return k !== centre; }));
+    };
+    var free = function (x, y, w, h) {
+      return placed.every(function (o) { return Math.abs(o[0] - x) >= (o[2] + w) / 2 || Math.abs(o[1] - y) >= (o[3] + h) / 2; });
+    };
+    var put = function (n, x, y, w, h) { n.x = x; n.y = y; n.grid = false; placed.push([x, y, w, h]); };
+    put(centre, 0, 0, 190, 130);
+    if (centre !== internet) put(internet, 0, -115, 150, 90);
+    // Every piece of gear gets a wedge, its own children's wedges beside it.
+    var wedges = [];
+    var walk = function (n, depth) {
+      // Folded gear has nothing under it on show, but still needs gear's room.
+      var leaves = under(n).filter(function (k) { return !isGear(k); });
+      var gear = under(n).filter(isGear);
+      wedges.push({ node: n, depth: depth, leaves: leaves });
+      gear.forEach(function (k) { walk(k, depth + 1); });
+    };
+    walk(centre, 0);
+    var total = wedges.reduce(function (sum, w) { return sum + w.leaves.length + 3; }, 0);
+    // The top is left to the internet, so no line from the router runs
+    // through its box.
+    var gap = centre === internet ? 0 : 0.045;
+    var at = gap, R1 = 230;
+    wedges.forEach(function (w) {
+      w.from = at; at += (w.leaves.length + 3) / total * (1 - 2 * gap); w.to = at;
+    });
+    wedges.forEach(function (w) {
+      if (w.node === centre) return;
+      var a = angle((w.from + w.to) / 2), r = R1 + (w.depth - 1) * 90;
+      while (!free(r * aspect * Math.cos(a), r * Math.sin(a), 230, 122)) r += 20;
+      put(w.node, r * aspect * Math.cos(a), r * Math.sin(a), 230, 122);
+    });
+    ringLines = [];
+    var used = {};
+    wedges.forEach(function (w) {
+      var i = 0, ring = 0;
+      while (i < w.leaves.length && ring < 60) {
+        var r = R1 + 120 + ring * (CH + 14);
+        for (var share = w.from; share < w.to && i < w.leaves.length; share += 0.0008) {
+          var a = angle(share), x = r * aspect * Math.cos(a), y = r * Math.sin(a);
+          if (free(x, y, CW, CH)) { put(w.leaves[i++], x, y, CW, CH); used[ring] = r; }
+        }
+        ring++;
+      }
+    });
+    ringLines = Object.keys(used).map(function (k) { return [used[k] * aspect, used[k]]; });
+  };
+
+  // ---- the tree, stacked so it fits the screen ----------------------------
+  var LEVEL = 150;
+  var placeStacked = function () {
+    var box = svg.getBoundingClientRect();
+    var W = Math.max(400, (box.width || 1600) - 72), H = Math.max(300, (box.height || 824) - 40);
+    var tryRows = function (rows) {
+      var size = function (n) {
+        var kids = viewKids(n);
+        n.leaves = kids.filter(function (k) { return !isGear(k); });
+        n.gear = kids.filter(isGear);
+        n.gear.forEach(size);
+        n.cols = n.leaves.length ? Math.ceil(n.leaves.length / rows) : 0;
+        n.gw = n.cols ? n.cols * CW + 24 : 0;
+        n.tw = Math.max(230, n.gw + n.gear.reduce(function (sum, k) { return sum + k.tw; }, 0));
+        var down = n.cols ? Math.ceil(n.leaves.length / n.cols) * CH + 30 : 0;
+        n.th = LEVEL + Math.max(down, n.gear.reduce(function (most, k) { return Math.max(most, k.th); }, 0));
+      };
+      size(internet);
+      return Math.min(W / internet.tw, H / internet.th);
+    };
+    var best = 1, most = 0;
+    for (var rows = 2; rows <= 40; rows++) {
+      var s = tryRows(rows);
+      if (s > most + 0.001) { most = s; best = rows; }
+    }
+    tryRows(best);
+    var put = function (n, x0, y) {
+      n.y = y; n.x = x0 + n.tw / 2; n.grid = false; n.spine = null;
+      var inner = n.gw + n.gear.reduce(function (sum, k) { return sum + k.tw; }, 0);
+      var x = x0 + (n.tw - inner) / 2;
+      var mine = function () {
+        n.leaves.forEach(function (k, i) {
+          k.x = x + 24 + (i % n.cols) * CW + CW / 2;
+          k.y = y + LEVEL + Math.floor(i / n.cols) * CH;
+          k.spine = x + 16;
+          k.grid = false;
+        });
+        x += n.gw;
+      };
+      // The clients sit among the gear, in the middle.
+      var half = Math.floor(n.gear.length / 2);
+      n.gear.forEach(function (k, i) { if (i === half) mine(); put(k, x, y + LEVEL); x += k.tw; });
+      if (!n.gear.length || half >= n.gear.length) mine();
+    };
+    put(internet, 0, 60);
+  };
+
   var draw = function () {
     layout(internet);
     place(internet, 0, 60);
+    // A tree that would be too small to read is stacked instead.
+    var r0 = svg.getBoundingClientRect(), wide = data.nodes.length > 24 && internet.tw > (r0.width || 1600) * 1.4;
+    compact = rings || wide;
+    if (rings) placeRings(); else if (wide) placeStacked();
+    root.classList.toggle("net-compact", compact);
     while (svg.firstChild) svg.removeChild(svg.firstChild);
     var g = layer = el("g", {}, svg);
-    var links = el("g", {}, g), nodes = el("g", {}, g);
+    var guides = el("g", {}, g), links = el("g", {}, g), nodes = el("g", {}, g);
+    if (rings) ringLines.forEach(function (one) { el("ellipse", { "class": "net-ring", cx: 0, cy: 0, rx: one[0], ry: one[1] }, guides); });
     var traffic = trafficOn(), max = 1;
     data.nodes.forEach(function (n) { max = Math.max(max, (n.down || 0) + (n.up || 0)); });
     var walk = function (n) {
@@ -399,7 +546,7 @@
           var share = all > 0 ? Math.round(100 * total / all) : 0;
           var tip = el("title", {}, links.lastChild);
           tip.textContent = k.name + ": " + fill(words.down, size(r[0])) + " " + fill(words.up, size(r[1])) + (share ? " (" + share + " %)" : "");
-          if (share >= 3 || !all) {
+          if ((share >= 3 || !all) && (!compact || k.kids.length)) {
             var badge = el("text", { "class": "net-badge", x: k.x, y: k.y - HALF - 14, "text-anchor": "middle" }, links);
             badge.textContent = size(total);
           }
@@ -429,14 +576,17 @@
       var glyph = GLYPH[n.kind] || GLYPH.unknown;
       el("rect", { "class": "net-sq", x: n.x - HALF, y: n.y - HALF, width: TILE, height: TILE, rx: 8 }, g2);
       el("path", { d: glyph, "class": "net-glyph", transform: "translate(" + (n.x - 10.8) + "," + (n.y - 10.8) + ") scale(0.9)" }, g2);
-      var t = text(g2, "net-nm", n.x, n.y + HALF + 16, clip(n.name));
+      var leaf = compact && !isGear(n) && n !== internet;
+      var t = text(g2, "net-nm", n.x, n.y + HALF + 16, leaf ? leafName(n.name) : clip(n.name));
       var tt = el("title", {}, t); tt.textContent = n.name;
       var line = n.y + HALF + 30;
-      if (n.wifi && (n.ssid || typeof n.signal === "number")) {
+      if (!compact && n.wifi && (n.ssid || typeof n.signal === "number")) {
         text(g2, "net-sub", n.x, line, [n.ssid, typeof n.signal === "number" ? n.signal + " dBm" : null].filter(Boolean).join(" · "));
         line += 14;
       }
-      if (off || unk) {
+      if (leaf) {
+        if (off || unk) text(g2, "net-sub", n.x, line - 1, state);
+      } else if (off || unk) {
         // State in words, with a dot: never colour alone (style guide).
         var w = 14 + state.length * 6.4;
         el("rect", { "class": "net-pill" + (unk ? " net-pill-unknown" : ""), x: n.x - w / 2, y: line - 12, width: w, height: 18, rx: 9 }, g2);
@@ -446,7 +596,7 @@
         var r = rateOf(n);
         if (n === internet ? (gateway && hasRate(gateway)) : hasRate(n)) {
           // Both rates on one line under the name, as UniFi does.
-          var rt = text(g2, "net-rate", n.x, line, "");
+          var rt = text(g2, "net-rate", n.x, line + (compact ? 10 : 0), "");
           var da = el("tspan", { "class": "net-dn" }, rt); da.textContent = fill(words.down, size(r[0]));
           var ub = el("tspan", { "class": "net-up", dx: 8 }, rt); ub.textContent = fill(words.up, size(r[1]));
         }
@@ -459,7 +609,9 @@
         var f = el("g", { "class": "net-fold", "data-id": "fold:" + n.id, tabindex: 0, role: "button", "aria-expanded": folded[n.id] ? "false" : "true",
           // With what is drawn on it, so it can be said to a program that listens.
           "aria-label": fill(folded[n.id] ? words.unfold : words.fold, n.name) + (folded[n.id] ? " (+" + n.kids.length + ")" : ""),
-          transform: "translate(" + n.x + "," + (n.y + FOOT + 16) + ")" }, nodes);
+          transform: "translate(" + n.x + "," + (n.y + (compact ? 77 : FOOT + 16)) + ")" }, nodes);
+        // Drawn small, easy to hit: an unseen, wider circle takes the press (24 px on a fitted map).
+        el("circle", { "class": "net-fold-hit", r: 22 }, f);
         if (folded[n.id]) {
           el("rect", { x: -17, y: -10, width: 34, height: 20, rx: 10 }, f);
           var c = el("text", { y: 4.5 }, f); c.textContent = "+" + n.kids.length;
@@ -543,7 +695,7 @@
     // centred on the middle of the tree so neither side is cut more than
     // the other, with the rest a drag away.
     tooWide = false;
-    if (all !== true && s < READABLE * 0.75 && r.width >= 600) {
+    if (!compact && all !== true && s < READABLE * 0.75 && r.width >= 600) {
       tooWide = true;
       // As much of it as still reads: the smallest the names stay clear of
       // each other at, centred clear of the zoom buttons.
@@ -570,17 +722,20 @@
   };
   var pointers = {}, count = 0, moved = 0;
   svg.addEventListener("pointerdown", function (e) {
-    if (e.target.closest && e.target.closest(".net-gnode, .net-fold")) return;
+    if (e.button !== 0 || (e.target.closest && e.target.closest(".net-fold"))) return;
     pointers[e.pointerId] = [e.clientX, e.clientY];
     count++;
     moved = 0;
-    svg.setPointerCapture(e.pointerId);
-    svg.classList.add("net-dragging");
   });
   svg.addEventListener("pointermove", function (e) {
     var p = pointers[e.pointerId];
     if (!p) return;
     moved += Math.abs(e.clientX - p[0]) + Math.abs(e.clientY - p[1]);
+    // Held only once it is a drag, so a plain click still reaches its device.
+    if (moved > 6 && !svg.hasPointerCapture(e.pointerId)) {
+      svg.setPointerCapture(e.pointerId);
+      svg.classList.add("net-dragging");
+    }
     if (count === 1) {
       view.x += e.clientX - p[0];
       view.y += e.clientY - p[1];
@@ -598,6 +753,7 @@
     if (pointers[e.pointerId]) { delete pointers[e.pointerId]; count--; }
     if (!count) svg.classList.remove("net-dragging");
   };
+  svg.addEventListener("dragstart", function (e) { e.preventDefault(); });
   svg.addEventListener("pointerup", release);
   svg.addEventListener("pointercancel", release);
   stage.setAttribute("tabindex", "0");
@@ -663,6 +819,32 @@
     selectedId = id && id !== was ? id : null;
     draw();
     if (selectedId) focusNode(selectedId); else if (id) focusNode(id);
+  };
+  // For `network-find.js` (#594): whether a device is on the map as drawn (not
+  // one the past didn't have yet), and bringing it to the middle, open.
+  var onMap = function (id) {
+    var found = false;
+    var walk = function (n) { if (n.id === id) found = true; else n.kids.forEach(walk); };
+    walk(internet);
+    return found;
+  };
+  root.netFind = {
+    has: onMap,
+    online: function (id) { return !!(byId[id] && byId[id].online); },
+    show: function (id) {
+      var n = byId[id];
+      if (!n || !onMap(id)) return;
+      // Whatever it is folded away under is unfolded.
+      for (var up = n.parent && byId[n.parent], steps = 0; up && steps++ < data.nodes.length; up = up.parent && byId[up.parent]) folded[up.id] = false;
+      selectedId = null;
+      draw();
+      var r = svg.getBoundingClientRect();
+      view.x = r.width / 2 - n.x * view.s;
+      view.y = r.height / 2 - n.y * view.s;
+      apply();
+      selectedId = id;
+      draw();
+    }
   };
   // Wherever focus is; an open side panel takes the key first.
   document.addEventListener("keydown", function (e) {
@@ -865,7 +1047,7 @@
       if (bad[i]) el("rect", { x: i - 0.5, y: 0, width: 2, height: 10, "class": "net-h-warn" }, barSvg);
       else if (back[i]) el("rect", { x: i - 0.5, y: 0, width: 2, height: 10, "class": "net-h-back" }, barSvg);
     }
-    if (viewAt !== null) {
+    if (viewAt !== null && viewAt >= from) {
       var at = Math.max(0, Math.min(SLOTS, (viewAt - from) / step));
       el("rect", { x: at - 1, y: -1, width: 2.4, height: 12, "class": "net-h-mark" }, barSvg);
     }
@@ -890,10 +1072,58 @@
     // Only the newest question counts: a late answer to an older one (a scrub
     // the visitor has since left) is dropped.
     var mine = ++asked;
-    return window.fetch(histUrl + (at ? "?at=" + Math.floor(at) + "&from=" + Math.floor(at - 600) : ""), { credentials: "same-origin", headers: { Accept: "application/json" } })
+    return window.fetch(histUrl + (at ? "?at=" + Math.floor(at) + "&from=" + Math.floor(at - 600) + "&to=" + Math.floor(at) : ""), { credentials: "same-origin", headers: { Accept: "application/json" } })
       .then(function (answer) { return answer.ok ? answer.json() : null; })
       .then(function (body) { if (body && mine === asked) { if (!at) hist = body; renderHist(); if (at && body.then) showThen(body.then, at); } })
       .catch(function () { /* the next look will do */ });
+  };
+  // How things were connected: the server says only what differs from now.
+  // A device not here yet is left out, and what hung from it moves up.
+  var tree = function (moved, later) {
+    var all = data.nodes;
+    all.forEach(function (n) {
+      if (n.liveParent === undefined) n.liveParent = n.parent || null;
+      n.parent = n.liveParent;
+      n.moved = false;
+    });
+    all.forEach(function (n) {
+      var to = moved[n.id];
+      if (!to || !byId[to] || to === n.id) return;
+      // Never a ring: skip a connection that would lead back to itself.
+      var at = byId[to], steps = 0;
+      while (at && at !== n && steps++ < all.length) at = at.parent && byId[at.parent];
+      if (at) return;
+      n.parent = to; n.moved = true;
+    });
+    all.concat([internet]).forEach(function (n) { n.kids = []; });
+    all.forEach(function (n) {
+      if (later[n.id]) return;
+      var p = n.parent && byId[n.parent], steps = 0;
+      while (p && later[p.id] && steps++ < all.length) p = p.parent && byId[p.parent];
+      (p && !later[p.id] ? p : internet).kids.push(n);
+    });
+  };
+  var pastBack = document.querySelector("[data-net-past-back]");
+  var pastNote = document.querySelector("[data-net-past-note]");
+  var sayPast = function (then, later, at) {
+    if (!pastNote) return;
+    var w = function (key) { return pastNote.getAttribute("data-" + key) || ""; };
+    var gone = data.nodes.filter(function (n) { return later[n.id]; });
+    var moved = data.nodes.filter(function (n) { return n.moved && !later[n.id]; });
+    var said = [];
+    var count = function (list, one, many) {
+      if (list.length) said.push(list.length === 1 ? fill(w(one), list[0].name) : fill(w(many), String(list.length)));
+    };
+    count(gone, "later", "laters");
+    if (moved.length === 1 && byId[moved[0].parent]) said.push(fill(fill(w("moved"), moved[0].name), byId[moved[0].parent].name));
+    else count(moved, "moveds", "moveds");
+    if (!then.links) said.push(w("no-links"));
+    if (!said.length) said.push(w("same"));
+    pastNote.textContent = "";
+    pastNote.appendChild(textEl("strong", "", when(at) + ". "));
+    pastNote.appendChild(document.createTextNode(said.join(". ") + "."));
+    pastNote.hidden = false;
+    if (pastBack) pastBack.hidden = false;
   };
   var keepLive = function () {
     data.nodes.forEach(function (n) { if (!n.was) n.was = { online: n.online, down: n.down, up: n.up }; });
@@ -912,6 +1142,11 @@
       var r = then.rates && then.rates[n.id];
       n.down = r ? r[0] : undefined; n.up = r ? r[1] : undefined;
     });
+    var later = {};
+    (then.later || []).forEach(function (id) { later[id] = true; });
+    tree(then.moved || {}, later);
+    sayPast(then, later, at);
+    if (selectedId && later[selectedId]) { selectedId = null; dropCard(); }
     viewAt = at;
     viewLabel.textContent = fill(words.viewing, when(at));
     viewLabel.hidden = false; liveBtn.hidden = false;
@@ -923,6 +1158,9 @@
       if (n.was) { n.online = n.was.online; n.down = n.was.down; n.up = n.was.up; n.was = null; }
       n.unknown = false;
     });
+    tree({}, {});
+    if (pastNote) pastNote.hidden = true;
+    if (pastBack) pastBack.hidden = true;
     viewAt = null; viewLabel.hidden = true; liveBtn.hidden = true;
     if (countsLive) countsLive.hidden = true;
     draw(); loadHistory();
@@ -949,6 +1187,54 @@
       readAt(to); scrubTo(to);
     });
     liveBtn.addEventListener("click", goLive);
+  }
+
+  // Any date the history covers, and the moments saved with a name.
+  var past = document.querySelector("[data-net-past]");
+  if (past) {
+    document.querySelector("[data-net-past-box]").hidden = false;
+    pastBack.addEventListener("click", goLive);
+    var dateBox = past.querySelector("[data-net-past-at]");
+    var picks = past.querySelector("[data-net-past-moments]");
+    var saveAt = past.querySelector("[data-net-past-save]");
+    var removeForm = past.querySelector("[data-net-past-remove]");
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    // As the box wants it: this browser's own time, no zone.
+    var local = function (t) {
+      var d = new Date(t * 1000);
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    };
+    var nowAt = parseInt(past.getAttribute("data-now"), 10);
+    var oldest = nowAt - 86400 * parseInt(past.getAttribute("data-days"), 10);
+    dateBox.value = local(nowAt - 86400);
+    var goTo = function (t) {
+      if (!(t >= oldest)) {
+        pastNote.textContent = pastNote.getAttribute("data-too-old");
+        pastNote.hidden = false;
+        return;
+      }
+      // Nothing is known of what is still to come: that is now.
+      if (t >= Date.now() / 1000) { goLive(); return; }
+      scrubTo(t);
+    };
+    past.querySelector("[data-net-past-show]").addEventListener("click", function () {
+      var t = Math.floor(new Date(dateBox.value).getTime() / 1000);
+      if (isFinite(t)) goTo(t); else dateBox.focus();
+    });
+    if (picks) {
+      picks.addEventListener("change", function () {
+        var chosen = picks.options[picks.selectedIndex];
+        removeForm.hidden = !picks.value;
+        if (!picks.value) return;
+        removeForm.elements.id.value = chosen.getAttribute("data-id");
+        dateBox.value = local(parseInt(picks.value, 10));
+        goTo(parseInt(picks.value, 10));
+      });
+    }
+    // The moment on the map, or now.
+    saveAt.addEventListener("submit", function () {
+      saveAt.elements.at.value = String(Math.floor(viewAt === null ? Date.now() / 1000 : viewAt));
+    });
   }
 
   // ---- the internet's history as chart cards --------------------------------
@@ -988,7 +1274,11 @@
   if (window.ResizeObserver) {
     var last = stage.clientWidth;
     new window.ResizeObserver(function () {
-      if (stage.clientWidth !== last) { last = stage.clientWidth; fit(); }
+      if (stage.clientWidth !== last) {
+        last = stage.clientWidth;
+        if (compact) draw();
+        fit();
+      }
     }).observe(stage);
   }
   // Live numbers: while the traffic switch is on and this page is showing,
@@ -1036,4 +1326,39 @@
       }
     }
   };
+
+
+  // ---- tree or rings (#591) ----------------------------------------------
+  var shapes = stage.querySelectorAll("[data-net-layout]");
+  var press = function () {
+    shapes.forEach(function (b) { b.setAttribute("aria-pressed", String((b.getAttribute("data-net-layout") === "rings") === rings)); });
+  };
+  // Saves are sent one after the other, so two quick ones can't cross.
+  var saving = Promise.resolve();
+  shapes.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var word = b.getAttribute("data-net-layout");
+      if ((word === "rings") === rings) return;
+      rings = word === "rings";
+      press();
+      draw();
+      fit();
+      saving = saving.then(function () {
+        return fetch(root.getAttribute("data-layout-save"), {
+          method: "POST",
+          credentials: "same-origin",
+          redirect: "manual",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ layout: word }).toString()
+        });
+      }).then(function (answer) {
+        // Only "204 No Content" means it was saved.
+        if (answer.status !== 204) throw new Error("not saved");
+      }).catch(function () {
+        var p = root.querySelector("[data-net-note]");
+        p.textContent = root.getAttribute("data-layout-failed");
+        p.hidden = false;
+      });
+    });
+  });
 })();

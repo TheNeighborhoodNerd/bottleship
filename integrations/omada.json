@@ -1,0 +1,97 @@
+{
+  "format": 1,
+  "key": "omada",
+  "name": "TP-Link Omada controller",
+  "version": "1.0.0",
+  "find": {
+    "key_hint": "In the controller: Settings, Platform Integration, Open API. Add an app with Client credentials and the role Viewer, and type it here as client id:client secret"
+  },
+  "needs_key": true,
+  "sign_in": {
+    "style": "omada"
+  },
+  "reads": [
+    {
+      "path": "/openapi/v1/{omada}/sites/{site}/devices?page=1&pageSize=1000",
+      "rows": "result.data",
+      "match": {
+        "status": "1"
+      },
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "devices_label"
+          ],
+          "look": "number"
+        }
+      ],
+      "devices": {
+        "mac": "mac",
+        "name": "name",
+        "ips": [
+          "ip"
+        ],
+        "kind_from": "type",
+        "kinds": {
+          "gateway": "router",
+          "switch": "switch",
+          "ap": "access_point"
+        },
+        "uplink": "uplinkDeviceMac",
+        "now": {
+          "model": "modelName",
+          "firmware": "firmwareVersion"
+        }
+      }
+    },
+    {
+      "path": "/openapi/v1/{omada}/sites/{site}/clients?page=1&pageSize=1000",
+      "rows": "result.data",
+      "summary": true,
+      "lines": [
+        {
+          "main": [
+            "count"
+          ],
+          "detail": [
+            "clients_label"
+          ],
+          "look": "number"
+        }
+      ],
+      "devices": {
+        "mac": "mac",
+        "name": "name",
+        "ips": [
+          "ip"
+        ],
+        "kind_from": "wireless",
+        "kinds": {
+          "true": "wireless",
+          "false": "wired"
+        },
+        "uplink": "apMac",
+        "uplink_or": "switchMac",
+        "uplink_last": "gatewayMac",
+        "signal": "rssi",
+        "maker": "vendor",
+        "now": {
+          "wifi": "ssid",
+          "port": "port",
+          "uptime": "uptime",
+          "down": "activity"
+        }
+      }
+    }
+  ],
+  "words": {
+    "count": "{count|count|grouped}",
+    "devices_label": "Omada devices",
+    "clients_label": "Clients connected"
+  },
+  "actions": []
+}

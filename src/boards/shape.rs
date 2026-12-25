@@ -56,7 +56,17 @@ pub struct ContainerOptions {
     pub show_label: bool,
     /// It can be closed, and each signed-in person's choice is kept.
     pub collapsible: bool,
+    /// A deck (#583): the containers directly inside are its cards, shown
+    /// one at a time.
+    pub deck: bool,
+    /// A deck that changes card by itself.
+    pub rotate: bool,
+    /// How long a rotating deck shows each card.
+    pub seconds: u16,
 }
+
+/// A rotating deck's time on each card: the least, the most, the usual.
+pub const DECK_SECONDS: (u16, u16, u16) = (3, 3600, 10);
 
 impl ContainerOptions {
     /// From the stored JSON. Anything missing or of the wrong type is the
@@ -65,15 +75,32 @@ impl ContainerOptions {
         let value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
         let flag =
             |key: &str, default: bool| value.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let deck = flag("deck", false);
+        let (least, most, usual) = DECK_SECONDS;
         Self {
             show_label: flag("showLabel", true),
-            collapsible: flag("collapsible", false),
+            // A deck is never closed: its cards are how it is used.
+            collapsible: flag("collapsible", false) && !deck,
+            deck,
+            rotate: deck && flag("rotate", false),
+            seconds: value
+                .get("seconds")
+                .and_then(Value::as_u64)
+                .and_then(|seconds| u16::try_from(seconds).ok())
+                .map_or(usual, |seconds| seconds.clamp(least, most)),
         }
     }
 
     /// As the editor reads and saves them.
     pub fn to_json(&self) -> Value {
-        serde_json::json!({ "showLabel": self.show_label, "collapsible": self.collapsible })
+        let mut json =
+            serde_json::json!({ "showLabel": self.show_label, "collapsible": self.collapsible });
+        if self.deck {
+            json["deck"] = true.into();
+            json["rotate"] = self.rotate.into();
+            json["seconds"] = self.seconds.into();
+        }
+        json
     }
 }
 
@@ -137,6 +164,17 @@ impl Shape {
             .find(|place| Some(place.layout) == base)
             .or_else(|| places.first())
             .copied()
+    }
+
+    /// A deck's cards, in their order.
+    pub fn cards(&self, deck: i64) -> Vec<&Container> {
+        self.containers
+            .iter()
+            .filter(|card| {
+                self.main_place(&card.places)
+                    .is_some_and(|place| place.parent == deck)
+            })
+            .collect()
     }
 
     pub fn container(&self, id: i64) -> Option<&Container> {
@@ -723,7 +761,10 @@ mod tests {
             ContainerOptions::from_json("not json"),
             ContainerOptions {
                 show_label: true,
-                collapsible: false
+                collapsible: false,
+                deck: false,
+                rotate: false,
+                seconds: 10,
             }
         );
         assert!(ContainerOptions::from_json(r#"{"collapsible":true}"#).collapsible);

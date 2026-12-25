@@ -1,5 +1,5 @@
 //! The pulse: a check's recent results drawn as a heart monitor's line
-//! (2026-12-11).
+//! (2026-12-11: the uptime monitor looks like a heartbeat).
 //!
 //! Every mark is one real check, from the saved results; nothing loops. This
 //! module decides what each result looks like and where the gaps are; the

@@ -13,7 +13,6 @@ use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
 use crate::machines::updates::{self, UpdateRow};
 use crate::machines::{self, Machine, words};
 use crate::web::Posted;
-use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
     ADMIN_MACHINES_CHECK_UPDATES, MACHINES, answer, redirect, server_error,
 };
@@ -258,7 +257,7 @@ pub fn updates_tab(
 }
 
 /// Check now: asks the machine for a check (two-step, logged).
-pub async fn check_now(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
+pub async fn check_now(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();

@@ -1,15 +1,15 @@
 //! Each person's own notifications (#323), in the bell at the top of every
-//! page: what its forms post to. There is no page of them any more
-//! (2026-12-18): `/alerts` and the older `/notifications` send saved links to
-//! the home page with the bell open on every alert. A person only ever
-//! marks or deletes their own rows.
+//! page: what its forms post to, and those of Activity → Alerts (#619).
+//! `/alerts` and the older `/notifications` send an admin's saved links
+//! there, and anyone else's to the home page with the bell open on every
+//! alert. A person only ever marks or deletes their own rows.
 
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 
 use crate::auth::{AuthError, Session, UserSession};
 use crate::web::pages::common::{
-    HOME, NOTIFICATIONS_GONE_TO, answer, next_page, redirect, server_error,
+    ADMIN_ACTIVITY_ALERTS, HOME, NOTIFICATIONS_GONE_TO, answer, next_page, redirect, server_error,
 };
 use crate::web::{Context, Posted, now};
 
@@ -27,19 +27,24 @@ fn back(answers: &crate::web::form::FormAnswers) -> Response {
 }
 
 /// The ids of one line of the bell (the same alert, grouped): at most a
-/// page of them.
+/// person's keep of them (a card of Activity → Alerts can hold many).
 fn ids(answers: &crate::web::form::FormAnswers) -> Vec<i64> {
     answer(answers, "ids")
         .split(',')
         .filter_map(|id| id.trim().parse().ok())
-        .take(usize::try_from(crate::notifications::PER_PAGE).unwrap_or(0))
+        .take(usize::try_from(crate::notifications::KEEP).unwrap_or(0))
         .collect()
 }
 
-/// `GET /alerts` and `GET /notifications`: the dropped page. For anyone,
-/// signed in or not: the home page, the bell open on every alert.
-pub async fn gone() -> Response {
-    redirect(NOTIFICATIONS_GONE_TO)
+/// `GET /alerts` and `GET /notifications`: the old page's addresses. An
+/// admin goes to Activity → Alerts; anyone else, signed in or not, to the
+/// home page with the bell open on every alert.
+pub async fn gone(context: Context) -> Response {
+    if is_admin(&context) {
+        redirect(ADMIN_ACTIVITY_ALERTS)
+    } else {
+        redirect(NOTIFICATIONS_GONE_TO)
+    }
 }
 
 /// `GET /alerts/latest.json`: the person's own newest notification's id and

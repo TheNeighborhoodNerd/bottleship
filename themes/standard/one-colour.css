@@ -11,3 +11,19 @@
   :root:not(.a11y-contrast) .home-tile svg.icon { color: var(--link); background: var(--accent-soft); }
   :root:not(.a11y-contrast) .letter-icon { background: var(--button); color: var(--button-text); }
 }
+
+/* The layout's violet and indigo glints follow the theme's own button colour (v3). */
+:root:root { --glint-a: var(--button); --glint-b: var(--button); --glint-c: var(--button); }
+:root:root[data-mode] { --glint-a: var(--button); --glint-b: var(--button); --glint-c: var(--button); }
+:root .account-menu summary { color: var(--button-text); }
+
+/* No blue-purple here either (2026-12-23): what someone coloured "indigo" is drawn blue, and the
+   dark heartbeat's slow and retried beats are amber and orange, as in Default with many colours.
+   The layout's sheet keeps its own for themes made from it. */
+:root:root:root { --app-indigo: var(--app-blue); --app-indigo-ink: var(--app-blue-ink); }
+@media (prefers-color-scheme: dark) and (forced-colors: none) {
+  :root:root:root:not([data-mode="light"]):not(.a11y-contrast) { --beat-slow: #ffbf47; --beat-retry: #ff9440; }
+}
+@media (forced-colors: none) {
+  :root:root:root[data-mode="dark"]:not(.a11y-contrast) { --beat-slow: #ffbf47; --beat-retry: #ff9440; }
+}

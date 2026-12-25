@@ -4,6 +4,7 @@ use crate::Container;
 
 fn item(n: usize, why: &str, volumes: usize) -> UpdateItem {
     UpdateItem {
+        change: None,
         container: format!("app-{n:03}-{}", "x".repeat(40)),
         image: format!("registry.example.com/owner/app-{n:03}:1.2.3"),
         state: UpdateState::Newer,
@@ -14,6 +15,7 @@ fn item(n: usize, why: &str, volumes: usize) -> UpdateItem {
         volumes: (0..volumes)
             .map(|v| format!("{v}-{}", "v".repeat(80)))
             .collect(),
+        version: None,
     }
 }
 

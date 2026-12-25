@@ -1,4 +1,4 @@
-//! Settings → Containers → Alert rules (C6, from the Dozzle study): rules on containers'
+//! Settings → Container settings → Alert rules (C6, from the Dozzle study): rules on containers'
 //! log lines, processor and memory use, and things that happen to them. Forms, never an
 //! expression; each rule reads back as a sentence, with how often it fired. Two-step admins,
 //! as the machine pages; changes are logged, the Admin is told when a Co-Admin deletes or
@@ -157,7 +157,7 @@ fn render(
         }
         @if shown.is_empty() {
             p { (if rules.is_empty() { words::NONE } else { words::NONE_HERE }) }
-            @if rules.is_empty() { (crate::web::ui::import_link(crate::imports::words::LINK_ALERTS, crate::web::pages::common::ADMIN_IMPORT)) }
+            @if rules.is_empty() { (crate::web::ui::import_link(crate::imports::words::LINK_ALERTS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=dozzle"].concat())) }
         } @else {
             div.table-wrap {
                 table.stack.alert-rules {

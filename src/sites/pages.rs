@@ -1,4 +1,4 @@
-//! A page's HTML (#464, 2026-12-03).
+//! A page's HTML (#464, 2026-12-03: every page can be HTML).
 //!
 //! An admin pastes HTML, or uploads one HTML file or a zip holding the HTML
 //! plus its pictures, CSS and scripts, on the page's editor. It is kept like

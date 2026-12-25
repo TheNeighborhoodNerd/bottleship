@@ -135,6 +135,18 @@ fn podman_wins_over_the_registry() {
 }
 
 #[test]
+fn a_newer_image_says_which_one_it_is() {
+    let containers = [container("web", "nginx"), container("db", "postgres:16")];
+    let mut items = merge(&containers, &|tag| Some(tag != "postgres:16"), None);
+    // Kept under the whole reference, as the registry was asked.
+    name_versions(&mut items, &|tag| {
+        (tag != "nginx").then(|| "0123456789abcdef".to_string())
+    });
+    assert_eq!(items[0].version.as_deref(), Some("0123456789abcdef"));
+    assert_eq!(items[1].version, None, "nothing newer");
+}
+
+#[test]
 fn pinned_images_are_pinned() {
     let containers = [
         container("a", &format!("nginx@sha256:{}", "a".repeat(64))),
@@ -153,4 +165,157 @@ fn check_now_takes_turns() {
     assert!(take_turn(5_000_000).is_ok());
     assert!(take_turn(5_000_010).is_err());
     assert!(take_turn(5_000_000 + ghostship_proto::updates::CHECK_GAP_SECONDS).is_ok());
+}
+
+#[test]
+fn an_updated_container_no_longer_says_a_newer_image_waits() {
+    let mut items = merge(
+        &[
+            container("web", "docker.io/library/web:1"),
+            container("db", "docker.io/library/db:1"),
+        ],
+        &|_| Some(true),
+        None,
+    );
+    assert!(settle(&mut items, &|name| name == "web"));
+    assert!(!settle(&mut items, &|name| name == "web"));
+    assert_eq!(items[0].state, UpdateState::Current);
+    assert_eq!(items[1].state, UpdateState::Newer);
+
+    let done = HashMap::from([("web".to_string(), 100)]);
+    assert!(updated_since(Some(&done), "web", 100));
+    assert!(!updated_since(Some(&done), "web", 101));
+    assert!(!updated_since(Some(&done), "db", 0));
+}
+
+#[test]
+fn a_container_behind_its_own_tag_still_has_a_newer_image() {
+    let ran = |behind, made| Ran {
+        behind,
+        made,
+        answered: true,
+        runs: String::new(),
+    };
+    let mut items = merge(
+        &[
+            container("updated", "docker.io/library/web:1"),
+            container("left", "docker.io/library/web:1"),
+        ],
+        &|_| Some(false),
+        None,
+    );
+    let engine = HashMap::from([
+        ("updated".to_string(), ran(false, 0)),
+        ("left".to_string(), ran(true, 0)),
+    ]);
+    mark_behind(&mut items, &engine);
+    assert_eq!(items[0].state, UpdateState::Current);
+    assert_eq!(items[1].state, UpdateState::Newer);
+}
+
+#[test]
+fn podmans_timer_file_says_nothing_of_a_container_made_since() {
+    let ran = |behind, made| Ran {
+        behind,
+        made,
+        answered: true,
+        runs: String::new(),
+    };
+    let mut states = PodmanStates::from([
+        ("updated".to_string(), UpdateState::Newer),
+        ("put-back".to_string(), UpdateState::Current),
+        ("restarted".to_string(), UpdateState::Current),
+        ("untouched".to_string(), UpdateState::Newer),
+    ]);
+    let engine = HashMap::from([
+        ("updated".to_string(), ran(false, 200)),
+        ("put-back".to_string(), ran(true, 200)),
+        ("restarted".to_string(), ran(false, 200)),
+        ("untouched".to_string(), ran(false, 50)),
+    ]);
+    forget_remade(&mut states, 100, &engine);
+    let mut kept: Vec<&str> = states.keys().map(String::as_str).collect();
+    kept.sort_unstable();
+    assert_eq!(kept, ["restarted", "untouched"]);
+
+    // Made again where the registry can't be asked: the file's word stays.
+    let mut states = PodmanStates::from([("private".to_string(), UpdateState::Newer)]);
+    let unasked = Ran {
+        behind: false,
+        made: 200,
+        answered: false,
+        runs: String::new(),
+    };
+    forget_remade(
+        &mut states,
+        100,
+        &HashMap::from([("private".to_string(), unasked)]),
+    );
+    assert_eq!(states.get("private"), Some(&UpdateState::Newer));
+    // Updated without being made again.
+    let done = HashMap::from([("private".to_string(), 150)]);
+    updated_after(&mut states, 100, Some(&done));
+    assert_eq!(states.get("private"), Some(&UpdateState::Current));
+}
+
+#[test]
+fn a_recreate_keeps_the_mark_only_while_something_newer_waits() {
+    // (download, another image now, the registry saw a newer one)
+    assert_eq!(after_recreate(true, true, true), (false, false));
+    assert_eq!(after_recreate(false, false, false), (true, false));
+    // Moved to what was downloaded on its own: ask about the tag again.
+    assert_eq!(after_recreate(false, true, true), (true, true));
+    assert_eq!(after_recreate(false, true, false), (false, false));
+}
+
+#[test]
+fn a_tag_holding_another_processors_image_leaves_nobody_behind() {
+    let (amd, arm) = (Some("amd64"), Some("arm64"));
+    assert!(left_behind(("sha256:a", amd), ("sha256:b", amd)));
+    assert!(left_behind(("sha256:a", None), ("sha256:b", amd)));
+    assert!(!left_behind(("sha256:a", arm), ("sha256:b", amd)));
+    assert!(!left_behind(("a", amd), ("sha256:a", amd)));
+}
+
+#[test]
+fn a_newer_of_the_timer_file_ends_when_the_image_changes() {
+    let ran = |made, runs: &str| {
+        let seen = Ran {
+            made,
+            runs: runs.to_string(),
+            ..Ran::default()
+        };
+        HashMap::from([("web".to_string(), seen)])
+    };
+    let file = || PodmanStates::from([("web".to_string(), UpdateState::Newer)]);
+    let mut notes = Notes::new();
+    let mut read = |written, ran: HashMap<String, Ran>| {
+        let mut states = file();
+        drop_updated(&mut states, written, &ran, &mut notes);
+        states.contains_key("web")
+    };
+    // Running "old" when the file of 100 is read.
+    assert!(read(100, ran(50, "old")));
+    // Made again on the same image: still waiting.
+    assert!(read(100, ran(200, "old")));
+    // Made again on another: updated.
+    assert!(!read(100, ran(300, "new")));
+    // A later file is about what runs then.
+    assert!(read(400, ran(300, "new")));
+    assert!(read(400, ran(500, "new")));
+    // No list from the engine: what was noted stays.
+    assert!(read(400, HashMap::new()));
+    assert!(!read(400, ran(600, "newest")));
+    // Podman updated it after the next file, before any check read that file.
+    assert!(!read(700, ran(800, "latest")));
+    // Made again on the same image after a later file: still waiting.
+    assert!(read(900, ran(1000, "latest")));
+}
+
+#[test]
+fn a_name_without_a_tag_is_the_same_as_its_latest() {
+    let counted = |name: &str| counted_name(name.to_string());
+    assert_eq!(counted("nginx"), counted("nginx:latest"));
+    assert_ne!(counted("nginx:1.27"), counted("nginx:latest"));
+    assert_eq!(counted("sha256:ab"), "sha256:ab");
 }

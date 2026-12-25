@@ -123,6 +123,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -134,6 +135,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -686,16 +688,6 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
     let orchard = server
         .add_site(&mut admin, "Orchard", "orchard.example")
         .await;
-    // Default is the only built-in theme, so the second site gets one of its
-    // own from the Theme Template.
-    let made = server
-        .post(
-            &mut admin,
-            &format!("/admin/look/template/new?site={orchard}"),
-            "name=Sea&start=standard",
-        )
-        .await;
-    assert!(made.location().contains("key="), "{}", made.location());
     // The form keeps the site, and so does the redirect after it.
     let look = server
         .get(&mut admin, &format!("/admin/look?site={orchard}"))
@@ -706,21 +698,20 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
         "{}",
         look.body
     );
-    let theme = look
-        .body
-        .split("name=\"apply_theme\" value=\"")
-        .skip(1)
-        .map(|rest| rest.split('"').next().unwrap())
-        .find(|theme| *theme != "standard")
-        .unwrap()
-        .to_string();
+    // Default is the only theme Bottleship comes with, so the second site
+    // keeps it and takes an accent, a font and corners of its own.
+    let wanted = (
+        Some("#8ec5ff".to_string()),
+        Some("literata".to_string()),
+        Some("small".to_string()),
+    );
     let applied = server
         .upload(
             &mut admin,
             &format!("/admin/look/apply?site={orchard}"),
             &[
-                Part::Text("theme", &theme),
-                Part::Text("accent", "#f0cd6b"),
+                Part::Text("theme", "standard"),
+                Part::Text("accent", "#8ec5ff"),
                 Part::Text("font", "literata"),
                 Part::Text("corners", "small"),
             ],
@@ -732,42 +723,44 @@ async fn editing_a_second_sites_look_leaves_the_first_alone() {
         "{}",
         applied.location()
     );
-    let themes: Vec<(i64, String)> = server
+    type Row = (i64, Option<String>, Option<String>, Option<String>);
+    let looks: Vec<Row> = server
         .db
         .read(|db| {
             db.prepare(
-                "SELECT hub_site_id, theme FROM site_looks WHERE id = 1 ORDER BY hub_site_id",
+                "SELECT hub_site_id, accent, font, corners FROM site_looks WHERE id = 1 ORDER BY hub_site_id",
             )?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
             .collect()
         })
         .await
         .unwrap();
     assert!(
-        themes
-            .iter()
-            .any(|(site, found)| *site == orchard && *found == theme),
-        "{themes:?}"
+        looks.iter().any(|(site, accent, font, corners)| {
+            *site == orchard && (accent, font, corners) == (&wanted.0, &wanted.1, &wanted.2)
+        }),
+        "{looks:?}"
     );
     assert!(
-        !themes
-            .iter()
-            .any(|(site, found)| *site == 1 && *found == theme),
-        "{themes:?}"
+        !looks.iter().any(|(site, accent, font, corners)| {
+            *site == 1 && (accent.is_some() || font.is_some() || corners.is_some())
+        }),
+        "{looks:?}"
     );
-    // And the live look of the main site is still the Default one.
+    // And the live look of the main site is still as it came.
     let live = server.auth.look().await.unwrap();
-    assert_ne!(live.theme, theme);
-    assert_eq!(
-        server
-            .auth
-            .in_site(bottleship::hub_site::HubSiteId(orchard))
-            .look()
-            .await
-            .unwrap()
-            .theme,
-        theme
-    );
+    assert_eq!(live.theme, "standard");
+    assert_eq!((live.accent, live.font, live.corners), (None, None, None));
+    let second = server
+        .auth
+        .in_site(bottleship::hub_site::HubSiteId(orchard))
+        .look()
+        .await
+        .unwrap();
+    assert_eq!(second.theme, "standard");
+    assert_eq!((second.accent, second.font, second.corners), wanted);
 }
 
 #[tokio::test]
@@ -3401,7 +3394,10 @@ async fn the_list_has_a_tick_all_box_a_count_and_the_same_head_as_the_other_tabs
     // up: after that, signing in asks for a code.
     let mut plain = server.signed_in("Sam", PASSWORD).await;
     let page = server.get(&mut plain, LIST).await.body;
-    assert!(page.contains("<h1>Subdomains</h1>"), "{page}");
+    assert!(
+        page.contains("<h1><span class=\"how-title\">Subdomains</span>"),
+        "{page}"
+    );
     assert!(!page.contains("subdomain-ticks.js") && !page.contains("id=\"tick-all\""));
 
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
@@ -3412,7 +3408,9 @@ async fn the_list_has_a_tick_all_box_a_count_and_the_same_head_as_the_other_tabs
     assert!(page.contains("/static/subdomain-ticks.js"));
     // The head is the shared one: a header with the lead, then the tabs.
     assert!(
-        page.contains("<header class=\"page-head\"><h1>Subdomains</h1>"),
+        page.contains(
+            "<header class=\"page-head\"><h1><span class=\"how-title\">Subdomains</span>"
+        ),
         "{page}"
     );
 }

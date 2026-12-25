@@ -672,6 +672,56 @@ pub fn set_upstream(text: &str, address: &str, to: &str) -> Result<String, EditR
     Ok(joined(&lines))
 }
 
+/// An address without what Caddy fills in by itself, to compare two.
+fn plain_address(address: &str) -> String {
+    let address = address.to_ascii_lowercase();
+    let address = address.strip_prefix("https://").unwrap_or(&address);
+    address.strip_suffix(":443").unwrap_or(address).to_string()
+}
+
+/// Gives the site these addresses in place of its own. The caller has checked
+/// `to`. Only the line (or lines) with the addresses changes; comments stay.
+pub fn set_addresses(text: &str, address: &str, to: &[String]) -> Result<String, EditRefused> {
+    let mut lines = lines(text)?;
+    let part = find(&lines, address)?;
+    if matches!(&part.kind, Kind::Site(now) if now == to) {
+        return Ok(text.to_string());
+    }
+    let wanted: Vec<String> = to.iter().map(|address| plain_address(address)).collect();
+    let taken = parts(&lines)?.parts.iter().any(|other| {
+        other.start != part.start
+            && matches!(&other.kind, Kind::Site(all)
+                if all.iter().any(|address| wanted.contains(&plain_address(address))))
+    });
+    if taken {
+        return Err(EditRefused::AlreadyThere);
+    }
+    let refused = NotUnderstood {
+        line: part.start + 1,
+    };
+    let open = (part.start..part.end)
+        .find(|at| lines[*at].opens())
+        .ok_or(refused)?;
+    let head = &lines[part.start..=open];
+    if to.is_empty() || head.iter().any(|line| line.unfinished != Open::Nothing) {
+        return Err(refused.into());
+    }
+    // Comments between addresses on lines of their own go above the site.
+    let mut new: Vec<Line> = head[..head.len() - 1]
+        .iter()
+        .filter_map(|line| line.comment.as_deref())
+        .map(new_line)
+        .collect();
+    let mut first = format!("{} {{", to.join(", "));
+    if let Some(comment) = &lines[open].comment {
+        first.push(' ');
+        first.push_str(comment);
+    }
+    new.push(new_line(&first));
+    lines.splice(part.start..=open, new);
+    Ok(joined(&lines))
+}
+
 /// Puts the site behind Bottleship's sign-in, or takes it out.
 pub fn set_gate(text: &str, address: &str, on: bool) -> Result<String, EditRefused> {
     let mut lines = lines(text)?;
@@ -892,6 +942,29 @@ audio.example.com {
             Err(EditRefused::NotOnePlace)
         );
         assert_eq!(remove(MESSY, "nobody.com"), Err(EditRefused::NoSuchSite));
+        let list = |all: &[&str]| all.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        let named = |to: &[&str]| set_addresses(MESSY, "zoo.example.org", &list(to));
+        assert_eq!(
+            named(&["zoo.example.org"]).unwrap(),
+            MESSY.replace(", www.zoo.example.org {", " {")
+        );
+        assert_eq!(
+            named(&["zoo.example.org", "www.zoo.example.org"]).unwrap(),
+            MESSY
+        );
+        assert_eq!(
+            named(&["https://TV.example.com:443"]),
+            Err(EditRefused::AlreadyThere)
+        );
+        assert_eq!(
+            set_addresses(
+                "a.com, # first\n\tb.com { # both\n\trespond hi\n}\n",
+                "a.com",
+                &list(&["b.com", "c.com"])
+            )
+            .unwrap(),
+            "# first\nb.com, c.com { # both\n\trespond hi\n}\n"
+        );
 
         let gated = set_gate(MESSY, "audio.example.com", true).unwrap();
         assert!(gated.contains("audio.example.com {\n\timport bottleship_gate\n\timport common\n"));

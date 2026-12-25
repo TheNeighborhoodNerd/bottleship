@@ -182,8 +182,15 @@ pub const ADMIN_IMPORT_ALERTS: &str = "/admin/import/alerts";
 pub const ADMIN_IMPORT_ALERTS_CONFIRM: &str = "/admin/import/alerts/confirm";
 pub const ADMIN_IMPORT_DEVICES: &str = "/admin/import/devices";
 pub const ADMIN_IMPORT_DEVICES_CONFIRM: &str = "/admin/import/devices/confirm";
+pub const ADMIN_IMPORT_BESZEL: &str = "/admin/import/beszel";
+pub const ADMIN_IMPORT_BESZEL_CONFIRM: &str = "/admin/import/beszel/confirm";
+pub const ADMIN_IMPORT_HOMELABLE: &str = "/admin/import/homelable";
+pub const ADMIN_IMPORT_HOMELABLE_CONFIRM: &str = "/admin/import/homelable/confirm";
 /// An app's own file, brought from the host it runs on (2026-12-17).
 pub const ADMIN_IMPORT_HOST: &str = "/admin/import/from-host";
+/// Asks a running Traefik for its addresses; the list after it is the
+/// Caddyfile's.
+pub const ADMIN_IMPORT_TRAEFIK: &str = "/admin/import/traefik";
 /// A Caddyfile's sites (2026-12-17): the one on this server, a file, or
 /// pasted text; then the list, and what it leads to.
 pub const ADMIN_IMPORT_CADDY: &str = "/admin/import/caddyfile";
@@ -210,6 +217,11 @@ pub const ADMIN_STATUS_HEARTBEATS: &str = "/admin/monitor/heartbeats";
 pub const ADMIN_STATUS_HEARTBEAT: &str = "/admin/monitor/heartbeat";
 /// Status, Graphs (0.0.5): `?reading=` and `?range=`.
 pub const ADMIN_STATUS_GRAPHS: &str = "/admin/monitor/graphs";
+/// Saving a graph from Prometheus or Grafana, putting it on a dashboard, and
+/// removing it (0.0.6).
+pub const ADMIN_STATUS_GRAPH_SAVE: &str = "/admin/monitor/graphs/save";
+pub const ADMIN_STATUS_GRAPH_PUT: &str = "/admin/monitor/graphs/put";
+pub const ADMIN_STATUS_GRAPH_REMOVE: &str = "/admin/monitor/graphs/remove";
 /// The old Status, Alerts page (0.0.5), dropped on 2026-12-18: its
 /// rules are at the top of Settings → Notifications. Kept so saved links
 /// are sent on: plain to Notifications, `?host=<id>` to that host's page.
@@ -227,6 +239,9 @@ pub const ADMIN_MACHINES: &str = "/admin/machines";
 /// The machines view for admins (#323), and one machine in it.
 pub const MACHINES: &str = "/machines";
 pub const MACHINES_ONE: &str = "/machines/one";
+/// The system logs on a host's System tab: more lines, the chart, the file.
+pub const MACHINES_SYSTEM_LOGS: &str = "/machines/system/logs";
+pub const MACHINES_SYSTEM_CHANGE: &str = "/machines/system/change";
 /// One container's own page (containers C1).
 pub const MACHINES_CONTAINER: &str = "/machines/container";
 /// The same page inside the Containers section (0.0.5); the old address
@@ -245,6 +260,8 @@ pub const MACHINES_STORAGE: &str = "/machines/storage";
 pub const CONTAINERS_STORAGE: &str = "/containers/storage";
 /// The log viewer, inside the Containers section.
 pub const CONTAINERS_LOGS: &str = "/containers/logs";
+/// "What is changing": the containers with a newer image.
+pub const CONTAINERS_CHANGES: &str = "/containers/changes";
 /// The Add an app page, inside the Containers section.
 pub const CONTAINERS_TEMPLATES: &str = "/containers/templates";
 /// Removes unused images, networks or volumes on a machine.
@@ -331,12 +348,22 @@ pub const ADMIN_MACHINES_REVEAL: &str = "/admin/machines/reveal";
 /// Start, stop or restart a system service on a machine (step 49d-2).
 pub const ADMIN_MACHINES_UNIT: &str = "/admin/machines/unit";
 pub const ADMIN_MACHINES_ALLOW: &str = "/admin/machines/allow";
+/// Ghostship's whole file for what is ticked (#624). Shows it; changes nothing.
+pub const ADMIN_MACHINES_FILE: &str = "/admin/machines/file";
+/// The host's own code and Bottleship's, told apart (#622).
+pub const ADMIN_MACHINES_CODES: &str = "/admin/machines/codes";
+pub const ADMIN_MACHINES_ALLOW_PASSKEY: &str = "/admin/machines/allow/passkey";
 pub const ADMIN_MACHINES_WATCHER: &str = "/admin/machines/watcher";
 pub const ADMIN_MACHINES_REACH: &str = "/admin/machines/reach";
 pub const ADMIN_MACHINES_LIMITS: &str = "/admin/machines/limits";
 pub const ADMIN_MACHINES_DRIVE: &str = "/admin/machines/drive";
 /// An admin's own limit for one SMART reading of one drive (#593).
 pub const ADMIN_MACHINES_DRIVE_LIMIT: &str = "/admin/machines/drive-limit";
+/// Adding several hosts through Portainer (0.0.6), and its later steps.
+pub const ADMIN_MACHINES_PORTAINER: &str = "/admin/machines/portainer";
+pub const ADMIN_MACHINES_PORTAINER_CERTIFICATE: &str = "/admin/machines/portainer/certificate";
+pub const ADMIN_MACHINES_PORTAINER_ADD: &str = "/admin/machines/portainer/add";
+pub const ADMIN_MACHINES_PORTAINER_BACK: &str = "/admin/machines/portainer/back";
 pub const ADMIN_MACHINES_STAND_IN: &str = "/admin/machines/ship-down.html";
 /// Host watch: mark a finding expected (step 51c).
 pub const ADMIN_MACHINES_EXPECTED: &str = "/admin/machines/expected";
@@ -388,6 +415,8 @@ pub const ADMIN_NETWORK_MAP: &str = "/admin/network-map";
 pub const ADMIN_NETWORK_SCAN_NOW: &str = "/admin/network-map/scan";
 /// The drawn map's live traffic numbers (JSON, admins only).
 pub const ADMIN_NETWORK_TRAFFIC: &str = "/admin/network-traffic";
+/// Tree or rings, saved for the admin who chose (#591).
+pub const ADMIN_NETWORK_LAYOUT: &str = "/admin/network/layout";
 /// Wake a device (step 52).
 pub const ADMIN_NETWORK_WAKE: &str = "/admin/network/wake";
 /// The container map (step 51).
@@ -454,6 +483,12 @@ pub const ADMIN_NETWORK_GONE: &str = "/admin/network/gone";
 pub const ADMIN_NETWORK_HISTORY_DAYS: &str = "/admin/network/history";
 pub const ADMIN_NETWORK_HISTORY_FORGET: &str = "/admin/network/history/forget";
 pub const ADMIN_NETWORK_HISTORY: &str = "/admin/network-history";
+pub const ADMIN_NETWORK_MOMENTS: &str = "/admin/network/moments";
+pub const ADMIN_NETWORK_SHARES: &str = "/admin/network/shares";
+pub const ADMIN_NETWORK_SHARE_REMOVE: &str = "/admin/network/shares/remove";
+/// Where a link to the network map opens, for someone without an account.
+pub const SHARED_MAP: &str = "/shared/map";
+pub const ADMIN_NETWORK_MOMENT_REMOVE: &str = "/admin/network/moments/remove";
 pub const ADMIN_SECURITY: &str = "/admin/security";
 pub const ADMIN_SECURITY_FLOOR: &str = "/admin/security/floor";
 pub const ADMIN_SECURITY_MUTE: &str = "/admin/security/mute";
@@ -462,6 +497,12 @@ pub const ADMIN_CLOUDFLARE_TOKEN: &str = "/admin/cloudflare/token";
 pub const ADMIN_CLOUDFLARE_CHECK: &str = "/admin/cloudflare/check";
 pub const ADMIN_CLOUDFLARE_MODE: &str = "/admin/cloudflare/mode";
 pub const ADMIN_CLOUDFLARE_PUBLISH: &str = "/admin/cloudflare/publish";
+pub const ADMIN_CLOUDFLARE_ONLINE: &str = "/admin/cloudflare/online";
+pub const ADMIN_CLOUDFLARE_ONLINE_ADDRESS: &str = "/admin/cloudflare/online/address";
+pub const ADMIN_CLOUDFLARE_ONLINE_WAY: &str = "/admin/cloudflare/online/way";
+pub const ADMIN_CLOUDFLARE_ONLINE_TOKEN: &str = "/admin/cloudflare/online/token";
+pub const ADMIN_CLOUDFLARE_ONLINE_TRUST: &str = "/admin/cloudflare/online/trust";
+pub const ADMIN_CLOUDFLARE_ONLINE_GO: &str = "/admin/cloudflare/online/go";
 pub const ADMIN_CLOUDFLARE_TUNNEL_SHOW: &str = "/admin/cloudflare/tunnel/show";
 pub const ADMIN_CLOUDFLARE_TUNNEL_REMOVE: &str = "/admin/cloudflare/tunnel/remove";
 pub const ADMIN_ALERTS_SAVE: &str = "/admin/notifications/save";
@@ -572,6 +613,11 @@ pub const TILE_ICON: &str = "/dashboard/tile-icon";
 /// A line's picture on a board item (widget faces, part 4).
 pub const LINE_PICTURE: &str = "/dashboard/line-picture";
 pub const ADMIN_TILES_ARRANGE: &str = "/admin/dashboard/arrange";
+/// "Get more themes" (0.0.6).
+pub const ADMIN_LOOK_MORE: &str = "/admin/look/more";
+pub const ADMIN_LOOK_MORE_PICTURE: &str = "/admin/look/more/picture";
+pub const ADMIN_LOOK_MORE_GET: &str = "/admin/look/more/get";
+pub const ADMIN_LOOK_MORE_REMOVE: &str = "/admin/look/more/remove";
 pub const ADMIN_LOOK_CSS: &str = "/admin/look/css";
 pub const ADMIN_LOOK_CSS_REMOVE: &str = "/admin/look/css/remove";
 pub const ADMIN_USER_NEW: &str = "/admin/users/new";
@@ -619,6 +665,8 @@ pub const ADMIN_REDIRECTS_DELETE: &str = "/admin/redirects/delete";
 pub const ACCOUNT_DATA: &str = "/account/data";
 pub const ACCOUNT_DELETE: &str = "/account/delete";
 pub const ADMIN_ACTIVITY: &str = "/admin/activity";
+/// Activity → Alerts (#619): every alert, with its whole message.
+pub const ADMIN_ACTIVITY_ALERTS: &str = "/admin/activity/alerts";
 pub const ADMIN_CADDY: &str = "/admin/caddy";
 pub const ADMIN_CADDY_FOUND: &str = "/admin/caddy/found";
 pub const ADMIN_CADDYFILE: &str = "/admin/caddy/file";
@@ -655,6 +703,12 @@ pub const ADMIN_CADDY_DOMAIN_TAKE_OVER: &str = "/admin/caddy/domain/take-over";
 pub const ADMIN_CADDY_SEND: &str = "/admin/caddy/send";
 pub const ADMIN_CADDY_WRITE_ONLY: &str = "/admin/caddy/write-only";
 pub const ADMIN_CADDY_ONLINE: &str = "/admin/caddy/online";
+/// The Proxy page with Traefik picked.
+pub const TRAEFIK_SIDE: &str = "/admin/caddy?proxy=traefik";
+pub const ADMIN_TRAEFIK_LOOK: &str = "/admin/caddy/traefik/look";
+pub const ADMIN_TRAEFIK_AGAIN: &str = "/admin/caddy/traefik/again";
+pub const ADMIN_TRAEFIK_USE: &str = "/admin/caddy/traefik/use";
+pub const ADMIN_TRAEFIK_STOP: &str = "/admin/caddy/traefik/stop";
 pub const ADMIN_CADDY_OTHER_PROXIES: &str = "/admin/caddy/other-proxies";
 pub const ADMIN_CADDY_OFFLINE: &str = "/admin/caddy/offline";
 pub const ADMIN_CADDY_OUTSIDE_CHECK: &str = "/admin/caddy/outside-check";
@@ -677,6 +731,7 @@ pub const ADMIN_CUSTOM_API_REMOVE: &str = "/admin/integrations/custom/remove";
 pub const ADMIN_CONNECTIONS_EDIT: &str = "/admin/connections/edit";
 pub const ADMIN_CONNECTIONS_SAVE: &str = "/admin/connections/save";
 pub const ADMIN_CONNECTIONS_REMOVE: &str = "/admin/connections/remove";
+pub const ADMIN_CONNECTIONS_ZONES: &str = "/admin/connections/zones";
 pub const ADMIN_CONNECTIONS_CHECK: &str = "/admin/connections/check";
 pub const ADMIN_CONNECTIONS_TEST: &str = "/admin/connections/test";
 pub const ADMIN_FOUND_HIDE: &str = "/admin/connections/hide";
@@ -758,7 +813,15 @@ pub async fn start_session(
     );
     if let Err(error) = state
         .db
-        .call(move |db| crate::privacy::places::note(db, account, from, &seen, at))
+        .call(move |db| {
+            // Asked first: the row written next would make it known.
+            let new = crate::privacy::places::is_new(db, account, from, seen.country.as_deref())?;
+            crate::privacy::places::note(db, account, from, &seen, at)?;
+            if new {
+                crate::alerts::member_signed_in_from_new(db, account, at)?;
+            }
+            Ok(())
+        })
         .await
     {
         crate::web::log_problem(&AuthError::Db(error));
@@ -1018,7 +1081,7 @@ pub fn setting_hint(link: Text) -> Option<Text> {
 /// Whether the settings link to `path` is shown: the pages of an optional
 /// feature that is switched off are hidden (#301), and so are pages only a
 /// paired machine's Ghostship fills until one allows them (stage 3).
-/// Settings → Hosts always shows: it is where pairing happens.
+/// Settings → Host settings always shows: it is where pairing happens.
 pub fn shown(
     features: &crate::features::Features,
     ghostship: &crate::machines::reach::GhostshipReach,
@@ -1079,6 +1142,26 @@ pub fn sign_in_then(here: &str) -> String {
     )
 }
 
+/// Whether this browser's sign-in used two-factor, as a page's forms need.
+pub fn two_step(context: &Context) -> bool {
+    matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_)))
+}
+
+/// The account page's two-factor part, set to lead back to `page` once it is
+/// set up (#631).
+pub fn set_up_two_factor(page: &str) -> String {
+    match next_page(page) {
+        Some(page) => [
+            ACCOUNT,
+            "?then=",
+            &crate::web::form::percent_encode(&page),
+            "#two-factor-heading",
+        ]
+        .concat(),
+        None => [ACCOUNT, "#two-factor-heading"].concat(),
+    }
+}
+
 /// Where to go after signing in: a page on Bottleship itself, never another
 /// address (`//elsewhere` would send the browser away). `None` for nothing
 /// or something doubtful, which means the usual start page.
@@ -1109,7 +1192,7 @@ pub fn denied_page(denied: AccessDenied) -> Response {
             StatusCode::FORBIDDEN,
             Text::SecondStepRequiredTitle,
             Text::SecondStepRequiredBody,
-            (ACCOUNT.to_string(), Text::SetUpTwoFactorLink),
+            (set_up_two_factor(&ui.came_from), Text::SetUpTwoFactorLink),
         ),
     };
     if denied == AccessDenied::SecondStepRequired

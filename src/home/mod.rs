@@ -1,6 +1,6 @@
 //! Home: what `/` shows each kind of person (the homepage plan, 2026-11-17).
 //!
-//! The decision of 2026-11-17 replaces the earlier one: `/` is a real
+//! The decision of 2026-11-17 replaces "there is no homepage": `/` is a real
 //! homepage. Settings -> Homepage holds one choice for each kind of person
 //! ([`Audience`]); this module reads those choices ([`Choice`]) and says
 //! which are allowed for whom. Working out the page is done by

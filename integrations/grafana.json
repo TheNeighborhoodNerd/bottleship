@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "key": "grafana",
+  "name": "Grafana",
+  "version": "1.0.0",
+  "find": {
+    "images": ["grafana/grafana", "grafana/grafana-oss", "grafana/grafana-enterprise"],
+    "port": 3000,
+    "key_hint": "In Grafana: Administration, Users and access, Service accounts; the role Viewer is enough"
+  },
+  "needs_key": true,
+  "private": true,
+  "sign_in": {
+    "style": "bearer"
+  },
+  "health": {
+    "path": "/api/health"
+  },
+  "reads": [
+    {
+      "path": "/api/search?type=dash-db&limit=5000",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": ["dashboards"],
+          "detail": ["dashboards_label"],
+          "look": "number",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "path": "/api/alertmanager/grafana/api/v2/alerts?active=true&silenced=false&inhibited=false",
+      "rows": "",
+      "summary": true,
+      "lines": [
+        {
+          "main": ["firing"],
+          "detail": ["firing_label"],
+          "look": "number"
+        }
+      ]
+    }
+  ],
+  "words": {
+    "dashboards": "{count}",
+    "dashboards_label": "Dashboards",
+    "firing": "{count}",
+    "firing_label": "Alerts firing"
+  },
+  "actions": []
+}

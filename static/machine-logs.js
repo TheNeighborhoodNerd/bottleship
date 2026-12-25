@@ -165,6 +165,20 @@ var bsLogMerge = (function () {
     if (!pane && list.scrollHeight <= list.clientHeight) { window.scrollTo(0, document.body.scrollHeight); }
   }
   toBottom();
+  // The list can still be growing after this (Safari gives it its height in
+  // steps), so stay at the newest line until it settles, or the reader does
+  // something.
+  (function () {
+    var height = list.scrollHeight, until = Date.now() + 3000, theirs = false;
+    ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (kind) {
+      window.addEventListener(kind, function () { theirs = true; }, { once: true, passive: true, capture: true });
+    });
+    (function settle() {
+      if (theirs || Date.now() > until) { return; }
+      if (list.scrollHeight !== height) { height = list.scrollHeight; toBottom(); }
+      requestAnimationFrame(settle);
+    }());
+  }());
   var stopped = pane ? pane.querySelector("[data-stopped]") : document.getElementById("log-stopped");
   // Nanoseconds, kept as text (too big for a JavaScript number).
   var since = (list.getAttribute("data-since") || "0").split(" ");

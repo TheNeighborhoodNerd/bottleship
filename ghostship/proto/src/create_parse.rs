@@ -2,6 +2,7 @@
 //! parts (C5 Task 4): commands, environment, labels, binds, lists, sizes.
 
 use super::{Bind, EnvSetting, MAX_ITEMS};
+use crate::podman::{MAX_POD_PORTS, PodPort, parse_pod_ports};
 
 /// Splits a command line like a shell: spaces apart, quotes together.
 /// `None` for an unclosed quote.
@@ -139,7 +140,33 @@ pub fn parse_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub use crate::podman::parse_pod_ports as parse_ports;
+/// A container's ports as typed: a pod's (`8080:80/udp`), each with the
+/// address it is published on in front if it isn't every one:
+/// `127.0.0.1:8080:80`, `[::1]:8080:80`.
+pub fn parse_ports(text: &str) -> Option<Vec<PodPort>> {
+    let mut ports = Vec::new();
+    for item in text
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let pair = item.split('/').next().unwrap_or(item);
+        let address = pair
+            .rsplit_once(':')
+            .and_then(|(rest, _)| rest.rsplit_once(':'));
+        let (address, rest) = match address {
+            Some((address, _)) => (Some(address), &item[address.len() + 1..]),
+            None => (None, item),
+        };
+        let mut port = parse_pod_ports(rest)?.pop()?;
+        if let Some(address) = address {
+            let bare = address.trim_start_matches('[').trim_end_matches(']');
+            port.host_ip = Some(bare.parse::<std::net::IpAddr>().ok()?.to_string());
+        }
+        ports.push(port);
+    }
+    (ports.len() <= MAX_POD_PORTS).then_some(ports)
+}
 
 /// "512m", "2g", "1048576" as bytes.
 pub fn parse_memory(text: &str) -> Option<u64> {

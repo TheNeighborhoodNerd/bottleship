@@ -2,9 +2,10 @@
 //! which of [`SERVICE_PORTS`], as each Ghostship machine found them. Kept
 //! apart from the device list itself and joined in when shown.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ghostship_proto::apps::{self, MOST_APPS};
 use ghostship_proto::services::{
     MAX_CHECKED, PortCert, SERVICE_PORTS, ServicesAsk, ServicesReport, can_identify,
     is_service_port, ssh_greeting,
@@ -54,7 +55,7 @@ pub fn exposure(port: u16, recognised: bool, open: bool) -> Option<&'static str>
 
 /// The alert's words for an exposed port on a device.
 fn exposure_words(mac: &str, why: &str, port: u16) -> String {
-    let said = format!("The device {mac} {why} (port {port}). See Settings, Network.");
+    let said = format!("The device {mac} {why} (port {port}). See Network settings.");
     said.chars().take(190).collect()
 }
 
@@ -92,7 +93,7 @@ pub fn day_text(at: i64) -> String {
 static NEXT_ID: AtomicU64 = AtomicU64::new(3 << 61);
 
 /// When each machine was last asked from a page (at most once a minute).
-static ASKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
+static ASKED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, i64>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// Whether a page may ask this machine now (and notes it).
@@ -132,6 +133,74 @@ pub fn app_kind(port: u16) -> Option<&'static str> {
         32400 => Some("plex"),
         _ => None,
     }
+}
+
+/// The app connection kind of a recognised app, for "Add it as an app":
+/// only apps Bottleship has an integration for.
+fn kind_of_app(app: &str) -> Option<&'static str> {
+    Some(match app {
+        "Audiobookshelf" => "audiobookshelf",
+        "Dockhand" => "dockhand",
+        "Emby" => "emby",
+        "Forgejo" => "forgejo",
+        "FreshRSS" => "freshrss",
+        "Glances" => "glances",
+        "Home Assistant" => "homeassistant",
+        "Jellystat" => "jellystat",
+        "Komga" => "komga",
+        "MikroTik RouterOS" => "mikrotik",
+        "Netdata" => "netdata",
+        "Nextcloud" => "nextcloud",
+        "Ollama" => "ollama",
+        "OpenWrt" => "openwrt",
+        "OPNsense" => "opnsense",
+        "Paperless-ngx" => "paperless-ngx",
+        "PeaNUT" => "peanut",
+        "pfSense" => "pfsense",
+        "Pi-hole" => "pihole",
+        "Proxmox VE" => "proxmox",
+        "qBittorrent" => "qbittorrent",
+        "SABnzbd" => "sabnzbd",
+        "Tautulli" => "tautulli",
+        "Traefik" => "traefik",
+        "UniFi" => "unifi",
+        "Vaultwarden" => "vaultwarden",
+        _ => return None,
+    })
+}
+
+/// A port a device answered on in the last week, as the pages show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answering {
+    pub port: u16,
+    /// The recognised app's name, else the port's usual use.
+    pub name: &'static str,
+    /// It answered as that app, not only the port is open.
+    pub recognised: bool,
+    /// The connection "Add it as an app" makes, if Bottleship has one.
+    pub kind: Option<&'static str>,
+}
+
+/// A device's ports and recognised apps as one list, by port.
+fn answering(ports: &[(u16, bool)], apps: &[(u16, &'static str)]) -> Vec<Answering> {
+    let mut all: Vec<Answering> = ports
+        .iter()
+        .filter(|(port, _)| !apps.iter().any(|(at, _)| at == port))
+        .map(|(port, identified)| Answering {
+            port: *port,
+            name: port_name(*port).unwrap_or_default(),
+            recognised: *identified,
+            kind: app_kind(*port),
+        })
+        .chain(apps.iter().map(|(port, app)| Answering {
+            port: *port,
+            name: app,
+            recognised: true,
+            kind: kind_of_app(app),
+        }))
+        .collect();
+    all.sort_by_key(|one| one.port);
+    all
 }
 
 /// The address the device page offers for its suggestions (#74): its first
@@ -236,10 +305,21 @@ pub fn record(
             cert_ends = COALESCE(excluded.cert_ends, cert_ends),
             cert_alerted = excluded.cert_alerted",
     )?;
+    let mut save_app = transaction.prepare(
+        "INSERT INTO network_apps (mac, machine, port, app, last_seen) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (mac, port, machine) DO UPDATE SET
+            app = excluded.app, last_seen = excluded.last_seen",
+    )?;
     for answered in report.found.iter().take(MAX_CHECKED) {
         let mac = answered.mac.to_ascii_lowercase();
         if !reported.contains(&mac) {
             continue;
+        }
+        // Only names from the list, for the ports the list has them on.
+        for found in answered.apps.iter().filter(|_| identifies).take(MOST_APPS) {
+            if let Some(app) = apps::known(found.port, &found.app) {
+                save_app.execute((&mac, machine, i64::from(found.port), app, seen_at))?;
+            }
         }
         // Whether the admin marked this device known: asked once, if at all.
         let mut known: Option<bool> = None;
@@ -333,13 +413,19 @@ pub fn record(
             ))?;
         }
     }
-    drop((port_seen, port_identified, port_alerted, save_port));
+    drop((
+        port_seen,
+        port_identified,
+        port_alerted,
+        save_port,
+        save_app,
+    ));
     // Within the machine's hourly share of alerts (#218).
     let name = crate::machines::name_of(&transaction, machine)?;
     if opened.len() > MAX_PORT_ALERTS {
         let said = [
             &opened.len().to_string(),
-            " new open ports on known devices. See Settings, Network.",
+            " new open ports on known devices. See Network settings.",
         ]
         .concat();
         crate::machines::conditions::alert(
@@ -367,7 +453,7 @@ pub fn record(
     if exposed.len() > MAX_PORT_ALERTS {
         let said = [
             &exposed.len().to_string(),
-            " devices answer on telnet, an open Docker API or a VNC server with no password. See Settings, Network.",
+            " devices answer on telnet, an open Docker API or a VNC server with no password. See Network settings.",
         ]
         .concat();
         crate::machines::conditions::alert(
@@ -407,6 +493,10 @@ pub fn record(
         "DELETE FROM network_ports WHERE last_seen < ?1",
         [now - FORGET_SECONDS],
     )?;
+    transaction.execute(
+        "DELETE FROM network_apps WHERE last_seen < ?1",
+        [now - FORGET_SECONDS],
+    )?;
     transaction.commit()?;
     Ok(true)
 }
@@ -428,6 +518,7 @@ pub fn checkers(db: &Connection) -> rusqlite::Result<Vec<String>> {
 /// paired again).
 pub fn forget(db: &Connection, machine: &str) -> rusqlite::Result<()> {
     db.execute("DELETE FROM network_ports WHERE machine = ?1", [machine])?;
+    db.execute("DELETE FROM network_apps WHERE machine = ?1", [machine])?;
     Ok(())
 }
 
@@ -452,14 +543,61 @@ pub fn identified(db: &Connection, mac: &str, now: i64) -> rusqlite::Result<Vec<
     .collect()
 }
 
-/// Every device's ports seen in the last week, by any machine, in order,
-/// each with whether it answered as its app: for the grouped map.
-pub fn all(
+/// The ports and apps one device answered on in the last week, by any
+/// machine, in order.
+pub fn answers(db: &Connection, mac: &str, now: i64) -> rusqlite::Result<Vec<Answering>> {
+    let recognised = identified(db, mac, now)?;
+    let ports: Vec<(u16, bool)> = of(db, mac, now)?
+        .into_iter()
+        .map(|port| (port, recognised.contains(&port)))
+        .collect();
+    let apps = recognised_apps(db, Some(mac), now)?
+        .remove(mac)
+        .unwrap_or_default();
+    Ok(answering(&ports, &apps))
+}
+
+/// Each device's recognised apps, the newest finding of each port: of one
+/// device, or of all.
+fn recognised_apps(
     db: &Connection,
+    mac: Option<&str>,
     now: i64,
-) -> rusqlite::Result<std::collections::HashMap<String, Vec<(u16, bool)>>> {
-    let mut found: std::collections::HashMap<String, Vec<(u16, bool)>> =
-        std::collections::HashMap::new();
+) -> rusqlite::Result<HashMap<String, Vec<(u16, &'static str)>>> {
+    let mut found: HashMap<String, Vec<(u16, &'static str)>> = HashMap::new();
+    let mut statement = db.prepare(
+        "SELECT mac, port, app FROM network_apps
+         WHERE last_seen >= ?1 AND (?2 IS NULL OR mac = ?2)
+         ORDER BY mac, port, last_seen DESC, machine",
+    )?;
+    let rows = statement.query_map((now - FORGET_SECONDS, mac), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (mac, port, app) = row?;
+        // A name an earlier version kept and this one doesn't have is gone.
+        let Some((port, app)) = u16::try_from(port)
+            .ok()
+            .and_then(|port| apps::known(port, &app).map(|app| (port, app)))
+        else {
+            continue;
+        };
+        let own = found.entry(mac).or_default();
+        if own.last().is_none_or(|(at, _)| *at != port) {
+            own.push((port, app));
+        }
+    }
+    Ok(found)
+}
+
+/// Every device's ports and apps seen in the last week, by any machine, in
+/// order: for the maps.
+pub fn all(db: &Connection, now: i64) -> rusqlite::Result<HashMap<String, Vec<Answering>>> {
+    let mut ports: HashMap<String, Vec<(u16, bool)>> = HashMap::new();
     let mut statement = db.prepare(
         "SELECT mac, port, MAX(identified) FROM network_ports
          WHERE last_seen >= ?1 GROUP BY mac, port ORDER BY mac, port",
@@ -474,8 +612,21 @@ pub fn all(
     for row in rows {
         let (mac, port, identified) = row?;
         if let Ok(port) = u16::try_from(port) {
-            found.entry(mac).or_default().push((port, identified));
+            ports.entry(mac).or_default().push((port, identified));
         }
+    }
+    let mut apps = recognised_apps(db, None, now)?;
+    let mut found: HashMap<String, Vec<Answering>> = ports
+        .into_iter()
+        .map(|(mac, ports)| {
+            let own = apps.remove(&mac).unwrap_or_default();
+            let list = answering(&ports, &own);
+            (mac, list)
+        })
+        .collect();
+    // Devices with a recognised app and no port of the short list.
+    for (mac, own) in apps {
+        found.insert(mac, answering(&[], &own));
     }
     Ok(found)
 }
@@ -487,6 +638,7 @@ pub fn forget_identified(db: &Connection, machine: &str) -> rusqlite::Result<()>
         "UPDATE network_ports SET identified = 0 WHERE machine = ?1",
         [machine],
     )?;
+    db.execute("DELETE FROM network_apps WHERE machine = ?1", [machine])?;
     Ok(())
 }
 
@@ -667,6 +819,7 @@ mod tests {
                     ssh: None,
                     identified: Vec::new(),
                     open: Vec::new(),
+                    apps: Vec::new(),
                     certs: Vec::new(),
                 })
                 .collect(),
@@ -727,6 +880,80 @@ mod tests {
         assert_eq!(identified(&db, mac, 300).unwrap(), vec![8096]);
         forget_identified(&db, &id).unwrap();
         assert!(identified(&db, mac, 300).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_recognised_app_offered_as_a_connection_has_an_integration() {
+        let mut offered = 0;
+        for port in apps::ports() {
+            for kind in apps::names(port).into_iter().filter_map(kind_of_app) {
+                assert!(crate::integrations::built_in(kind).is_some(), "{kind}");
+                offered += 1;
+            }
+        }
+        assert!(offered >= 20);
+        assert_eq!(kind_of_app("FreshRSS"), Some("freshrss"));
+    }
+
+    #[test]
+    fn apps_are_kept_by_their_listed_name_and_shown_in_place_of_the_port() {
+        use ghostship_proto::apps::PortApp;
+        let mut db = db();
+        let mac = "02:00:00:00:00:01";
+        let app = |port: u16, app: &str| PortApp {
+            port,
+            app: app.into(),
+        };
+        let mut said = report(vec![(mac, vec![22, 8080])]);
+        said.found[0].apps = vec![
+            app(8080, "qBittorrent"),
+            app(9000, "Portainer"),
+            // Not in the list, or not on that port.
+            app(9000, "<b>mine</b>"),
+            app(81, "Portainer"),
+        ];
+        // Without the host's `identify`, nothing is kept.
+        let (id, key) = machine(&mut db, "devices,services", &[mac]);
+        assert!(record(&db, &id, &key, &said, 100).unwrap());
+        assert_eq!(answers(&db, mac, 300).unwrap()[1].name, "web (8080)");
+        let (id, key) = machine(&mut db, "devices,services,identify", &[mac]);
+        assert!(record(&db, &id, &key, &said, 100).unwrap());
+        let shown = answers(&db, mac, 300).unwrap();
+        let names: Vec<_> = shown.iter().map(|one| (one.port, one.name)).collect();
+        assert_eq!(
+            names,
+            [(22, "SSH"), (8080, "qBittorrent"), (9000, "Portainer")]
+        );
+        assert!(!shown[0].recognised && shown[1].recognised && shown[2].recognised);
+        assert_eq!((shown[1].kind, shown[2].kind), (Some("qbittorrent"), None));
+        assert_eq!(all(&db, 300).unwrap()[mac], shown);
+        // Another app on the same port takes the name over.
+        said.found[0].apps = vec![app(8080, "SABnzbd")];
+        assert!(record(&db, &id, &key, &said, 200).unwrap());
+        assert_eq!(answers(&db, mac, 300).unwrap()[1].name, "SABnzbd");
+        // A week later it is forgotten; so is all of it without `identify`.
+        assert!(
+            answers(&db, mac, 200 + FORGET_SECONDS + 1)
+                .unwrap()
+                .is_empty()
+        );
+        forget_identified(&db, &id).unwrap();
+        assert_eq!(answers(&db, mac, 300).unwrap()[1].name, "web (8080)");
+        assert_eq!(answers(&db, mac, 300).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn every_app_offered_as_a_connection_has_an_integration() {
+        let mut offered = 0;
+        for port in apps::ports() {
+            for name in apps::names(port) {
+                if let Some(kind) = kind_of_app(name) {
+                    assert!(crate::integrations::built_in(kind).is_some(), "{kind}");
+                    offered += 1;
+                }
+            }
+        }
+        assert!(offered >= 25);
     }
 
     fn alerts(db: &Connection, kind: &str) -> Vec<String> {
@@ -1057,7 +1284,7 @@ mod tests {
             2375,
         );
         assert!(
-            said.len() <= 190 && said.ends_with("See Settings, Network."),
+            said.len() <= 190 && said.ends_with("See Network settings."),
             "{said}"
         );
     }

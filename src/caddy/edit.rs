@@ -44,6 +44,11 @@ pub enum Change {
         address: String,
         to: String,
     },
+    /// What people type to reach the site: all its addresses, as typed.
+    Addresses {
+        address: String,
+        to: String,
+    },
     Gate {
         address: String,
         on: bool,
@@ -77,6 +82,8 @@ pub struct Draft {
     after: String,
     tidies: bool,
     made_at: i64,
+    /// A site's addresses before and after, when the change is to them.
+    moved: Option<(Vec<String>, Vec<String>)>,
 }
 
 /// What the owner is shown of a [`Draft`].
@@ -121,6 +128,15 @@ pub enum Problem {
     CouldNotWrite(String),
     /// Caddy refused the new file, and the old one couldn't be written back.
     NotPutBack(String),
+}
+
+impl Problem {
+    /// After a save that failed: the old file is the one in place, and the one
+    /// Caddy runs. Not so where the new file may be live (`CaddyUnsure`,
+    /// `NotPutBack`): what was remembered about the new one is kept then.
+    fn old_file_is_back(&self) -> bool {
+        matches!(self, Self::CouldNotWrite(_) | Self::Caddy(_))
+    }
 }
 
 /// An earlier file.
@@ -219,6 +235,10 @@ impl Caddy {
             return Ok(Err(Problem::Changed));
         }
         let tidies = change.only_tidies();
+        let moved_site = match &change {
+            Change::Addresses { address, .. } => Some(address.clone()),
+            _ => None,
+        };
         let mut order_kept = false;
         let checked = match change {
             Change::Organize => {
@@ -271,6 +291,7 @@ impl Caddy {
             order_kept,
             loses_import: has(&before) && !has(&after),
         };
+        let moved = moved_site.and_then(|address| moved_addresses(&before, &after, &address));
         *self.draft.lock().await = Some(Draft {
             code,
             account,
@@ -278,6 +299,7 @@ impl Caddy {
             after,
             tidies,
             made_at: now,
+            moved,
         });
         Ok(Ok(preview))
     }
@@ -297,6 +319,16 @@ impl Caddy {
             Change::Upstream { address, to } => {
                 let to = place(&to).await?;
                 layout::set_upstream(before, &address, &to)
+            }
+            Change::Addresses { address, to } => {
+                let sites = layout::sites(before).map_err(|at| Problem::Edit(at.into()))?;
+                let now = sites
+                    .into_iter()
+                    .find(|site| site.address == address)
+                    .ok_or(Problem::Edit(EditRefused::NoSuchSite))?
+                    .addresses;
+                let to = addresses(&to, &now).ok_or(Problem::BadAddress)?;
+                layout::set_addresses(before, &address, &to)
             }
             Change::Gate { address, on } => layout::set_gate(before, &address, on),
             Change::Switch(addresses) => {
@@ -371,6 +403,36 @@ impl Caddy {
         Ok(after)
     }
 
+    /// Writes the draft's file and has Caddy load it. After a failure the old
+    /// file is back, unless the problem says otherwise.
+    async fn written(&self, draft: &Draft, reload: bool) -> Result<(), Problem> {
+        let path = &self.paths.caddyfile;
+        if let Err(problem) = write_over(path, &draft.after).await {
+            // Maybe half written: back to how it was.
+            return Err(match write_over(path, &draft.before).await {
+                Ok(()) => Problem::CouldNotWrite(problem),
+                Err(_) if unchanged(path, &draft.before).await => Problem::CouldNotWrite(problem),
+                Err(_) => Problem::NotPutBack(problem),
+            });
+        }
+        if reload && let Err(refused) = admin::load_caddyfile(&self.paths.admin, &draft.after).await
+        {
+            if let Err(problem) = write_over(path, &draft.before).await {
+                return Err(Problem::NotPutBack(format!("{refused}\n{problem}")));
+            }
+            // No answer may mean Caddy did take it: back to the old one.
+            if matches!(refused, AdminError::Unreachable { .. })
+                && admin::load_caddyfile(&self.paths.admin, &draft.before)
+                    .await
+                    .is_err()
+            {
+                return Err(Problem::CaddyUnsure(refused.to_string()));
+            }
+            return Err(Problem::Caddy(refused));
+        }
+        Ok(())
+    }
+
     /// Saves the draft. `reload`: else the owner restarts Caddy themselves.
     pub async fn save_draft(
         &self,
@@ -414,42 +476,42 @@ impl Caddy {
             Err(reason) => return Ok(Err(Problem::Unreadable(reason))),
         }
         let kept = draft.before.clone();
-        self.run(move |db| {
-            db.execute(
-                // Once, however often saving it fails.
-                "INSERT INTO caddyfile_backups (saved_at, text) SELECT ?1, ?2
+        let moved = draft.moved.clone();
+        // With the save, before the file changes: the look for new sites
+        // (`found::keep_adding`) can't come in between.
+        let remembered = self
+            .run(move |db| {
+                db.execute(
+                    // Once, however often saving it fails.
+                    "INSERT INTO caddyfile_backups (saved_at, text) SELECT ?1, ?2
                   WHERE ?2 IS NOT (SELECT text FROM caddyfile_backups ORDER BY id DESC LIMIT 1)",
-                (now, &kept),
-            )?;
-            db.execute(
-                "DELETE FROM caddyfile_backups WHERE id NOT IN
+                    (now, &kept),
+                )?;
+                db.execute(
+                    "DELETE FROM caddyfile_backups WHERE id NOT IN
                      (SELECT id FROM caddyfile_backups ORDER BY id DESC LIMIT ?1)",
-                [BACKUPS_KEPT],
-            )
-        })
-        .await?;
-        if let Err(problem) = write_over(path, &draft.after).await {
-            // Maybe half written: back to how it was.
-            return Ok(Err(match write_over(path, &draft.before).await {
-                Ok(()) => Problem::CouldNotWrite(problem),
-                Err(_) if unchanged(path, &draft.before).await => Problem::CouldNotWrite(problem),
-                Err(_) => Problem::NotPutBack(problem),
-            }));
-        }
-        if reload && let Err(refused) = admin::load_caddyfile(&self.paths.admin, &draft.after).await
-        {
-            if let Err(problem) = write_over(path, &draft.before).await {
-                return Ok(Err(Problem::NotPutBack(format!("{refused}\n{problem}"))));
-            }
-            // No answer may mean Caddy did take it: back to the old one.
-            if matches!(refused, AdminError::Unreachable { .. })
-                && admin::load_caddyfile(&self.paths.admin, &draft.before)
+                    [BACKUPS_KEPT],
+                )?;
+                match &moved {
+                    Some((old, new)) => super::found::remember_moved(db, old, new, now),
+                    None => Ok(Vec::new()),
+                }
+            })
+            .await?;
+        if let Err(problem) = self.written(&draft, reload).await {
+            // Nothing changed after all: the new addresses were never seen.
+            // The problem is what the Admin is told, whatever happens here.
+            if problem.old_file_is_back()
+                && !remembered.is_empty()
+                && let Err(error) = self
+                    .run(move |db| super::found::forget(db, &remembered))
                     .await
-                    .is_err()
             {
-                return Ok(Err(Problem::CaddyUnsure(refused.to_string())));
+                eprintln!(
+                    "Bottleship could not forget the addresses of a Caddyfile change that wasn't saved: {error}"
+                );
             }
-            return Ok(Err(Problem::Caddy(refused)));
+            return Ok(Err(problem));
         }
         let reading = caddyfile::read(&draft.after);
         let who = who.as_admin();
@@ -468,6 +530,66 @@ impl Caddy {
         .await?;
         Ok(Ok(()))
     }
+}
+
+/// The addresses of the site at `address` before a change, and the ones in
+/// the file after it that weren't there before.
+fn moved_addresses(before: &str, after: &str, address: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let had = layout::sites(before).ok()?;
+    let old = had
+        .iter()
+        .find(|site| site.address == address)?
+        .addresses
+        .clone();
+    let new = layout::sites(after)
+        .ok()?
+        .into_iter()
+        .flat_map(|site| site.addresses)
+        .filter(|address| !had.iter().any(|site| site.addresses.contains(address)))
+        .collect();
+    Some((old, new))
+}
+
+/// A site's addresses as typed, with commas or spaces between them. Those it
+/// has already (`now`) may be anything Caddy takes; a new one is a name, with
+/// `http://`, `*.` or a port if need be. `None` if one of them isn't.
+fn addresses(typed: &str, now: &[String]) -> Option<Vec<String>> {
+    let mut all: Vec<String> = Vec::new();
+    for word in typed.split([',', ' ', '\t', '\r', '\n']) {
+        if word.is_empty() {
+            continue;
+        }
+        let address = if now.iter().any(|had| had == word) {
+            word.to_string()
+        } else {
+            new_address(word)?
+        };
+        if !all.contains(&address) {
+            all.push(address);
+        }
+    }
+    (!all.is_empty()).then_some(all)
+}
+
+fn new_address(word: &str) -> Option<String> {
+    let word = word.to_ascii_lowercase();
+    let (scheme, rest) = ["https://", "http://"]
+        .into_iter()
+        .find_map(|scheme| Some((scheme, word.strip_prefix(scheme)?)))
+        .unwrap_or(("", &word));
+    let rest = rest.trim_end_matches('/');
+    let (host, port) = match rest.split_once(':') {
+        None => (rest, String::new()),
+        Some((host, port)) => {
+            let port: u16 = port.parse().ok().filter(|port| *port > 0)?;
+            (host, format!(":{port}"))
+        }
+    };
+    let (any, name) = host
+        .strip_prefix("*.")
+        .map_or(("", host), |name| ("*.", name));
+    let name = crate::sites::check_address(name, None).ok()?;
+    Some([scheme, any, &name, &port].concat())
 }
 
 /// Where a site sends visitors, as typed on a form. Checked like an app's:
@@ -682,6 +804,67 @@ pub fn compare<'a>(before: &'a str, after: &'a str) -> Vec<Compared<'a>> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn only_a_failed_save_that_left_the_old_file_forgets_the_new_addresses() {
+        let said_no = AdminError::Refused("no".to_string());
+        assert!(Problem::CouldNotWrite("full".to_string()).old_file_is_back());
+        assert!(Problem::Caddy(said_no).old_file_is_back());
+        // The new file may be the live one: a second app would come back.
+        assert!(!Problem::CaddyUnsure("no answer".to_string()).old_file_is_back());
+        assert!(!Problem::NotPutBack("read-only".to_string()).old_file_is_back());
+    }
+
+    #[test]
+    fn a_change_of_addresses_says_which_are_old_and_which_new() {
+        let before = "a.example.com, www.a.example.com {\n\trespond hi\n}\n\nb.example.com {\n\trespond hi\n}\n";
+        let to = ["films.example.com".to_string(), "a.example.com".to_string()];
+        let after = layout::set_addresses(before, "a.example.com", &to).unwrap();
+        assert!(after.starts_with("films.example.com, a.example.com {\n"));
+        assert_eq!(
+            moved_addresses(before, &after, "a.example.com"),
+            Some((
+                vec!["a.example.com".to_string(), "www.a.example.com".to_string()],
+                vec!["films.example.com".to_string()]
+            ))
+        );
+        assert_eq!(moved_addresses(before, &after, "nobody.example.com"), None);
+    }
+
+    #[test]
+    fn a_sites_addresses_are_read_as_typed() {
+        let now = [":8080".to_string(), "{$HOME_NAME}".to_string()];
+        let read = |typed: &str| addresses(typed, &now).map(|all| all.join(" "));
+        for (typed, all) in [
+            (
+                "a.example.com,www.a.example.com",
+                "a.example.com www.a.example.com",
+            ),
+            (" A.example.com ,  a.example.com/ ", "a.example.com"),
+            (
+                "http://a.example.com:8443 *.example.com",
+                "http://a.example.com:8443 *.example.com",
+            ),
+            (
+                ":8080, {$HOME_NAME}, b.example.com",
+                ":8080 {$HOME_NAME} b.example.com",
+            ),
+        ] {
+            assert_eq!(read(typed).as_deref(), Some(all), "{typed}");
+        }
+        for typed in [
+            "",
+            " , ",
+            "a.example.com {",
+            "{$OTHER}",
+            ":80",
+            "a.example.com:0",
+            "a.example.com/x",
+            "a",
+        ] {
+            assert_eq!(read(typed), None, "{typed}");
+        }
+    }
 
     #[test]
     fn the_comparison_shows_what_changed_and_a_little_around_it() {

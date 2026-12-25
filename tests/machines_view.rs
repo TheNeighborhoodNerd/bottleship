@@ -167,6 +167,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -178,6 +179,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -434,7 +436,7 @@ async fn a_password_only_admin_opens_the_view_and_sees_health_only() {
     let mut admin = server.signed_in("Sam", PASSWORD).await;
 
     // The cards are the front page (#519): rings, what needs attention, and
-    // the containers. What any admin can already read on Settings → Hosts
+    // the containers. What any admin can already read on Settings → Host settings
     // may be shown here; the agent's version, host names and logs stay there.
     let cards = server.get(&mut admin, "/machines?view=cards").await;
     assert_eq!(cards.status, StatusCode::OK, "{}", cards.body);
@@ -508,7 +510,7 @@ async fn a_password_only_admin_opens_the_view_and_sees_health_only() {
         one.body
     );
     // The Overview keeps health only; the other tabs show what any admin
-    // can already read on Settings → Hosts, but never the host name or
+    // can already read on Settings → Host settings, but never the host name or
     // the agent's version.
     for private in ["secret-hostname", "9.9.9-secret", "/admin/machines/logs"] {
         assert!(!one.body.contains(private), "{private}");
@@ -2350,6 +2352,138 @@ async fn dozzles_alerts_come_over_when_ticked() {
     let rules = kept().await;
     assert_eq!(rules.len(), 1);
     assert!(rules[0].0.contains("Disk errors") && rules[0].1 == 0);
+}
+
+/// A Beszel database with made-up rows, as 0.21.2 lays its tables out.
+fn beszel_file() -> Vec<u8> {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("data.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE systems (created TEXT, host TEXT, id TEXT PRIMARY KEY, name TEXT);
+           CREATE TABLE alerts (id TEXT PRIMARY KEY, min NUMERIC, name TEXT, system TEXT, user TEXT, value NUMERIC);
+           CREATE TABLE user_settings (created TEXT, id TEXT PRIMARY KEY, settings JSON, user TEXT);
+           CREATE TABLE network_monitors (enabled BOOLEAN, id TEXT PRIMARY KEY, interval NUMERIC, port NUMERIC,
+               protocol TEXT, system TEXT, target TEXT, server TEXT, skipTlsVerify BOOLEAN);
+           INSERT INTO systems (id, name, host) VALUES ('s1', 'attic-pi', '192.168.1.20'), ('s2', 'hall-pi', '192.168.1.22');
+           INSERT INTO alerts (id, system, name, value, min) VALUES ('a', 's1', 'CPU', 70, 5), ('b', 's2', 'Memory', 60, 7);
+           INSERT INTO network_monitors VALUES
+             (1, '1', 60, 0, 'icmp', 's1', '192.168.1.1', '', 0),
+             (1, '2', 60, 0, 'icmp', 's2', '192.168.1.1', '', 0),
+             (1, '3', 60, 22, 'tcp', 's1', '192.168.1.9', '', 0),
+             (1, '4', 60, 0, 'http', 's1', 'http://sam:hunter2@192.168.1.9/', '', 0);
+           INSERT INTO user_settings (id, settings) VALUES ('u', '{"emails":["sam@example.com"],"webhooks":["ntfy://:tk_hunter2@ntfy.example.com/alerts","telegram://1:hunter2@telegram"]}');"#,
+    )
+    .unwrap();
+    drop(db);
+    std::fs::read(&path).unwrap()
+}
+
+/// The Import page (2026-12-23): Beszel's setup is shown first, without a
+/// secret, and only what is ticked is saved, once.
+#[tokio::test]
+async fn beszels_setup_comes_over_when_ticked() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    two_step(&server).await;
+    let page = server.get(&mut admin, "/admin/import?from=beszel").await;
+    assert!(
+        page.body.contains("<option value=\"beszel\" selected>")
+            && page.body.contains("action=\"/admin/import/beszel\""),
+        "{}",
+        page.body
+    );
+    let wrong = server
+        .upload(
+            &mut admin,
+            "/admin/import/beszel",
+            &[Part::File("file", "data.db", b"SQLite format 3\0")],
+        )
+        .await;
+    assert!(wrong.body.contains("Stop Beszel"), "{}", wrong.body);
+    let read = server
+        .upload(
+            &mut admin,
+            "/admin/import/beszel",
+            &[Part::File("file", "data.db", &beszel_file())],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    for words in [
+        "attic-pi",
+        "attic-pi, hall-pi need Ghostship first",
+        "after 7 min",
+        "192.168.1.9, port 22",
+        "holds a password or a key",
+        "https://ntfy.example.com/alerts",
+        "Telegram",
+    ] {
+        assert!(read.body.contains(words), "{words}: {}", read.body);
+    }
+    assert!(!read.body.contains("hunter2"), "{}", read.body);
+    // The same ping from two of its hosts is one check.
+    assert_eq!(read.body.matches("name=\"check\"").count(), 3);
+    let counts = async || -> Vec<i64> {
+        server
+            .db
+            .read(|db| {
+                [
+                    "waiting_limits",
+                    "port_checks",
+                    "alert_destinations",
+                    "machine_limits",
+                ]
+                .iter()
+                .map(|table| {
+                    db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                        row.get(0)
+                    })
+                })
+                .collect()
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(counts().await, [0, 0, 0, 0], "nothing is saved yet");
+    let ticket = read
+        .body
+        .split("name=\"ticket\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    // The first check and the ntfy address are ticked, the rest isn't.
+    let form = format!("ticket={ticket}&host-0=leave&host-1=later&check=0&place=1");
+    let done = server
+        .post(&mut admin, "/admin/import/beszel/confirm", &form)
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(
+        done.body.contains("1 status check and 1 alert address.")
+            && done.body.contains("One host is still missing"),
+        "{}",
+        done.body
+    );
+    assert_eq!(counts().await, [1, 1, 1, 0]);
+    let logged: String = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT after FROM activity WHERE after LIKE 'from Beszel:%'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        logged,
+        "from Beszel: 1 status check and 1 alert address; limits kept for 1 host to be added"
+    );
+    // The list is used up.
+    let again = server
+        .post(&mut admin, "/admin/import/beszel/confirm", &form)
+        .await;
+    assert!(again.body.contains("was used already"), "{}", again.body);
 }
 
 /// Portainer's compose file opens in the stack editor of the chosen host:

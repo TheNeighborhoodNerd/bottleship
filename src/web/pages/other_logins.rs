@@ -42,7 +42,7 @@ pub fn sign_in_buttons(ui: &Ui, providers: &[Provider]) -> Markup {
             @for provider in providers {
                 form method="post" action=(SIGN_IN_PROVIDER) {
                     (hidden_field("provider", &provider.id.to_string()))
-                    button.button type="submit" {
+                    button.button.button-secondary type="submit" {
                         (ui.t_with(Text::ProviderSignInButton, &provider.label))
                     }
                 }
@@ -80,7 +80,7 @@ async fn sign_in_problem(context: &Context, status: StatusCode, text: Text) -> R
     with_cookie(
         with_status(
             status,
-            sign_in::plex_problem(context, Some((NoticeKind::Important, text))).await,
+            sign_in::provider_problem(context, Some((NoticeKind::Important, text))).await,
         ),
         &clear_cookie(context.scheme),
     )

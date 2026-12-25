@@ -174,6 +174,10 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         let main = html! {
             (page_head(&ui, &ui.t(Text::AppsTitle), PageHead::lead(ui.t(Text::FoundIntro)).id("found-heading")))
             (apps_tabs(&ui, ADMIN_CONNECTIONS_FOUND))
+            // Only a notice: any admin may hide a found app.
+            @if !crate::web::pages::common::two_step(&context) {
+                (crate::web::ui::two_factor_gate(&ui, Text::ConnectionsNeedTwoStep))
+            }
             (found_section(&ui, &finding, any_machine))
         };
         return page(&ui, Text::AppsTitle, false, main);
@@ -273,7 +277,7 @@ async fn render(
         Ok(list) => list,
     };
     let editing = shown.id.and_then(|id| list.iter().find(|c| c.id == id));
-    let (apps, makers): (Vec<(String, String)>, Vec<String>) =
+    let (apps, makers, about): (Vec<(String, String)>, Vec<String>, AboutApps) =
         match crate::integrations::registry::list(&context.state.db).await {
             Err(error) => return server_error(error),
             Ok(found) => {
@@ -286,6 +290,26 @@ async fn render(
                         .filter(|item| item.integration.accounts.is_some())
                         .map(|item| item.integration.key.clone())
                         .collect(),
+                    AboutApps {
+                        hints: on
+                            .iter()
+                            .filter_map(|item| {
+                                let hint = &item.integration.find.as_ref()?.key_hint;
+                                (!hint.is_empty())
+                                    .then(|| (item.integration.key.clone(), hint.clone()))
+                            })
+                            .collect(),
+                        domain: on
+                            .iter()
+                            .filter(|item| {
+                                item.integration
+                                    .accounts
+                                    .as_ref()
+                                    .is_some_and(crate::integrations::Accounts::uses_domain)
+                            })
+                            .map(|item| item.integration.key.clone())
+                            .collect(),
+                    },
                 )
             }
         };
@@ -297,6 +321,11 @@ async fn render(
             editing.name
         ),
         None => ui.t(Text::ConnectionAddHeading).into_owned(),
+    };
+    let can_change = crate::web::pages::common::two_step(context);
+    let zones = match editing {
+        Some(editing) => super::connection_zones::section(context, &ui, editing).await,
+        None => html! {},
     };
     let main = html! {
         (problem_list(&ui, problems))
@@ -315,13 +344,16 @@ async fn render(
                 }
             }
         }
+        @if !can_change {
+            (crate::web::ui::two_factor_gate(&ui, Text::ConnectionsNeedTwoStep))
+        }
         @if shown.waiting {
             p { (linked(&ui, Text::FoundWaiting, ADMIN_CONNECTIONS_FOUND)) }
         }
         @if list.is_empty() {
             (crate::web::ui::empty_state(&ui, Text::ConnectionsNone, Text::ConnectionsNoneHow, Some("#connection-form")))
         } @else {
-            (table_box("connections-heading", html! {
+            (crate::web::ui::gated(&ui, can_change, table_box("connections-heading", html! {
                 table.users.slim.connections {
                     thead { tr {
                         th scope="col" { (ui.t(Text::ConnectionNameLabel)) }
@@ -339,17 +371,19 @@ async fn render(
                                 tr.form-row {
                                     td colspan="6" {
                                         h2 #connection-form { (form_heading) }
-                                        (form(&ui, &apps, shown, editing, problems))
+                                        (form(&ui, &apps, &about, shown, editing, problems))
+                                        (zones)
+                                        (super::chat_signin::section(&ui, connection))
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }))
+            })))
         }
         @if editing.is_none() {
-            (crate::web::ui::section_titled("connection-form", &form_heading, None, form(&ui, &apps, shown, editing, problems)))
+            (crate::web::ui::gated(&ui, can_change, crate::web::ui::section_titled("connection-form", &form_heading, None, form(&ui, &apps, &about, shown, editing, problems))))
         }
     };
     page(&ui, Text::AppsTitle, !problems.is_empty(), main)
@@ -605,9 +639,21 @@ fn row(
     }
 }
 
+/// What the form says about each app, by its kind.
+struct AboutApps {
+    hints: KeyHints,
+    /// The apps that make accounts under a domain: only they show that box
+    /// (#633).
+    domain: Vec<String>,
+}
+
+/// Where each app keeps its key and how to type it, by its kind.
+type KeyHints = std::collections::BTreeMap<String, String>;
+
 fn form(
     ui: &Ui,
     apps: &[(String, String)],
+    about: &AboutApps,
     shown: &Shown<'_>,
     editing: Option<&AppConnection>,
     problems: &[Problem],
@@ -689,12 +735,15 @@ fn form(
                 autocomplete: "off",
                 input: InputKind::secret(editing.is_some_and(|c| c.has_secret)),
             }))
-            // Where this app keeps its key, in its own file's words.
-            @if let Some(found) = shown.found {
-                @if found.others.is_empty() && !found.key_hint.is_empty() {
-                    p.hint { (found.key_hint) }
-                }
+            // Where the chosen app keeps its key, in its own file's words; the
+            // page's script says it again when another app is chosen.
+            p.hint role="status" data-key-hints=(serde_json::json!(about.hints)) {
+                (about.hints.get(chosen).map(String::as_str).unwrap_or_default())
             }
+            // Hidden by the page's script for an app that has no use for it;
+            // one already filled in, or refused, always shows.
+            div data-for-kinds=[(shown.form.account_domain.is_empty() && problem("account_domain").is_none())
+                .then(|| serde_json::json!(about.domain))] {
             (text_field(ui, &TextField {
                 name: "account_domain",
                 label: Text::ConnectionAccountDomainLabel,
@@ -704,6 +753,11 @@ fn form(
                 autocomplete: "off",
                 input: InputKind::Text,
             }))
+            }
+            details.setting-more open[!shown.form.public_address.is_empty()
+                || shown.form.own_certificate
+                || problem("public_address").is_some()] {
+                summary { (ui.t(Text::ConnectionMoreOptions)) }
             (text_field(ui, &TextField {
                 name: "public_address",
                 label: Text::ConnectionPublicAddressLabel,
@@ -719,6 +773,7 @@ fn form(
                 hint: Some(Text::ConnectionOwnCertificateHint),
                 checked: shown.form.own_certificate,
             }))
+            }
             // 2026-11-18: the admin confirms the certificate is the
             // app's before Bottleship trusts it.
             @if let Some(confirm) = shown.confirm {
@@ -911,9 +966,14 @@ pub async fn edit(_who: crate::auth::TwoStepAdminSession, context: Context) -> R
         account_domain: found.account_domain.clone().unwrap_or_default(),
         public_address: found.public_address.clone().unwrap_or_default(),
     };
+    let message = (context.query.get("notice") == Some("zones")).then_some((
+        NoticeKind::Done,
+        Text::CameraZonesSaved,
+        None,
+    ));
     render(
         &context,
-        None,
+        message,
         &[],
         &Shown {
             id: Some(found.id),

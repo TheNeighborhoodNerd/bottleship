@@ -24,6 +24,7 @@ async fn test_state() -> (AppState, tempfile::TempDir) {
     let db = crate::db::open(&config).await.unwrap();
     let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
     let state = AppState {
+        traefik: crate::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: crate::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         mail: crate::mail::Mail::new(
             db.clone(),
@@ -39,6 +40,7 @@ async fn test_state() -> (AppState, tempfile::TempDir) {
         caddy: crate::caddy::Caddy::new(db.clone(), Default::default()),
         events: crate::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db,
         auth,

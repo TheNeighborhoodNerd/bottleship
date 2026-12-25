@@ -1,6 +1,6 @@
 # Which container engine the Pi checks drive (sourced by the scripts here).
 # Podman when it is installed, as the install guide recommends (rootless, a
-# quadlet; 2026-11-22), else Docker.
+# quadlet; 2026-11-22: Podman comes before Docker), else Docker.
 # BOTTLESHIP_ENGINE=docker (or podman) picks one.
 if [ -z "${BOTTLESHIP_ENGINE:-}" ]; then
     if command -v podman >/dev/null 2>&1; then

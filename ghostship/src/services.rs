@@ -20,6 +20,11 @@
 //! never the answer. Scanopy asks every web port many paths; this asks one
 //! question per known app port, once a day, over plain HTTP only.
 //!
+//! With `identify`, a second round ([`add_apps`]) then asks the web ports of
+//! many more apps ([`ghostship_proto::apps`]) their few fixed addresses, one
+//! at a time, until one names its app. Only the port and the name in that
+//! list are kept: a port that is open but names nothing is not reported.
+//!
 //! # Source
 //!
 //! Reading what an SSH server says first (its identification line) follows
@@ -41,12 +46,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ghostship_proto::Neighbour;
+use ghostship_proto::apps::{self, MOST_APPS, PortApp, asks};
 use ghostship_proto::services::{
     Answered, CERT_PORTS, MAX_ANSWER, MAX_CHECKED, MAX_GREETING, PROBE_PORTS, PortCert,
-    SERVICE_PORTS, ServicesReport, answers_as_app, app_request, probe_answered, probe_request,
-    ssh_greeting, vnc_no_password, vnc_reply, vnc_version,
+    SERVICE_PORTS, ServicesReport, answers_as_app, app_request, is_service_port, probe_answered,
+    probe_request, ssh_greeting, vnc_no_password, vnc_reply, vnc_version,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// First check this long after start, then once a day.
 const FIRST_SECONDS: u64 = 600;
@@ -57,6 +63,9 @@ const TRY_MILLIS: u64 = 1000;
 const AT_ONCE: usize = 20;
 const PER_SECOND: u64 = 20;
 const RUN_SECONDS: u64 = 600;
+/// The limit of the second round, [`add_apps`]: 256 devices at
+/// [`PER_SECOND`] need about half an hour.
+const APPS_SECONDS: u64 = 2400;
 /// How long to wait for an SSH server's first line once connected.
 const GREETING_MILLIS: u64 = 2000;
 /// How long an app port has to answer its one question.
@@ -65,13 +74,12 @@ const ANSWER_MILLIS: u64 = 3000;
 /// The last run: when, and what answered.
 static LAST: Mutex<Option<(i64, Vec<Answered>)>> = Mutex::new(None);
 
-/// Whether the host and the pairing still allow the check now (`devices`
-/// can be taken away from Bottleship, so it is asked every time).
+/// Whether the check is allowed now (both words can be taken away from
+/// Bottleship, so it is asked every time).
 pub fn allowed_now(settings: &crate::config::Settings) -> bool {
-    settings.allows("services")
-        && !settings.subnets.is_empty()
-        && crate::config::Paired::load(&settings.state_file())
-            .is_some_and(|paired| paired.allowed(settings).iter().any(|w| w == "devices"))
+    crate::config::services_subnet(&settings.subnets).is_ok()
+        && settings.allows_now("services")
+        && settings.allows_now("devices")
 }
 
 fn in_subnet(ip: Ipv4Addr, (network, prefix): (Ipv4Addr, u8)) -> bool {
@@ -308,18 +316,220 @@ pub async fn run(targets: Vec<(String, Ipv4Addr)>, identify: bool) -> Vec<Answer
                 ssh,
                 identified: apps,
                 open: no_password,
+                apps: Vec::new(),
                 certs: own_certs,
             })
         })
         .collect()
 }
 
+/// Sends one question and reads at most [`MAX_ANSWER`] bytes within
+/// [`ANSWER_MILLIS`]. `None`: nothing came back. Else the app the list knows
+/// the answer by, if any. Nothing of the answer is kept.
+async fn asked<S>(
+    mut stream: S,
+    ip: Ipv4Addr,
+    port: u16,
+    path: &str,
+) -> Option<Option<&'static str>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let request = apps::request(&ip.to_string(), port, path);
+    let mut answer = Vec::with_capacity(4096);
+    let asking = async {
+        stream.write_all(request.as_bytes()).await.ok()?;
+        stream.flush().await.ok()?;
+        let mut chunk = [0u8; 4096];
+        while answer.len() < MAX_ANSWER {
+            match stream.read(&mut chunk).await {
+                // Many servers close https without saying goodbye: what came
+                // before that still counts.
+                Ok(0) | Err(_) => break,
+                Ok(n) => answer.extend_from_slice(&chunk[..n.min(MAX_ANSWER - answer.len())]),
+            }
+            // A server may keep the connection open after its answer. Only the
+            // page's own words count before all of it is here.
+            if apps::by_page(port, path, &answer).is_some() {
+                break;
+            }
+        }
+        Some(())
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(ANSWER_MILLIS), asking).await;
+    (!answer.is_empty()).then(|| apps::recognise(port, path, &answer))
+}
+
+/// Asks a port that isn't the web its protocol's first question, or only
+/// listens where the server speaks first, and reads at most
+/// [`asks::MAX_READ`] bytes within [`ANSWER_MILLIS`]. Then hangs up: no
+/// sign-in is ever started, and nothing of the answer is kept.
+async fn first_step(ip: Ipv4Addr, port: u16) -> Option<&'static str> {
+    let first = asks::first(port, &ip.to_string());
+    if asks::over_udp(port) {
+        let socket = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .await
+            .ok()?;
+        socket.connect((ip, port)).await.ok()?;
+        socket.send(&first?).await.ok()?;
+        let mut answer = [0u8; 512];
+        let limit = Duration::from_millis(TRY_MILLIS);
+        let read = tokio::time::timeout(limit, socket.recv(&mut answer))
+            .await
+            .ok()?
+            .ok()?;
+        return asks::recognise(port, &answer[..read]);
+    }
+    let connecting = tokio::net::TcpStream::connect((ip, port));
+    let mut stream = tokio::time::timeout(Duration::from_millis(TRY_MILLIS), connecting)
+        .await
+        .ok()?
+        .ok()?;
+    if asks::by_certificate(port) {
+        let unit = crate::certs::unit(stream, ip).await?;
+        return asks::recognise(port, unit.as_bytes());
+    }
+    let asking = async {
+        if let Some(first) = first {
+            stream.write_all(&first).await.ok()?;
+        }
+        let mut answer = Vec::with_capacity(512);
+        while answer.len() < asks::MAX_READ {
+            let some = read_some(&mut stream, 1024).await;
+            if some.is_empty() {
+                return None;
+            }
+            answer.extend_from_slice(&some);
+            if let Some(name) = asks::recognise(port, &answer) {
+                return Some(name);
+            }
+        }
+        None
+    };
+    tokio::time::timeout(Duration::from_millis(ANSWER_MILLIS), asking)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Asks one port of one device its addresses in turn, each on a connection
+/// of its own, until one names its app. A port that is closed or silent is
+/// left at the first try.
+async fn app_on(ip: Ipv4Addr, port: u16) -> Option<&'static str> {
+    if asks::is_asked(port) {
+        return first_step(ip, port).await;
+    }
+    for path in apps::paths(port) {
+        let connecting = tokio::net::TcpStream::connect((ip, port));
+        let stream = tokio::time::timeout(Duration::from_millis(TRY_MILLIS), connecting)
+            .await
+            .ok()?
+            .ok()?;
+        let answered = if apps::over_tls(port) {
+            let stream = crate::certs::unchecked(stream, ip).await?;
+            asked(stream, ip, port, path).await?
+        } else {
+            asked(stream, ip, port, path).await?
+        };
+        if answered.is_some() {
+            return answered;
+        }
+    }
+    None
+}
+
+/// The second round: which apps answer on the ports of [`apps::ports`]. A
+/// port the first round tried too is asked only if it was open. Paced like
+/// the first, within [`APPS_SECONDS`].
+pub async fn add_apps(targets: &[(String, Ipv4Addr)], mut found: Vec<Answered>) -> Vec<Answered> {
+    let named: Arc<Mutex<Vec<(usize, PortApp)>>> = Arc::default();
+    let places = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
+    let pause = Duration::from_millis(1000 / PER_SECOND);
+    let ports = apps::ports();
+    let work = async {
+        let mut tries = tokio::task::JoinSet::new();
+        for (index, (mac, ip)) in targets.iter().enumerate() {
+            let open: &[u16] = found
+                .iter()
+                .find(|answered| answered.mac == *mac && answered.ip == ip.to_string())
+                .map_or(&[], |answered| &answered.ports);
+            for port in &ports {
+                if is_service_port(*port) && !open.contains(port) {
+                    continue;
+                }
+                let Ok(place) = Arc::clone(&places).acquire_owned().await else {
+                    return;
+                };
+                let (named, ip, port) = (Arc::clone(&named), *ip, *port);
+                tries.spawn(async move {
+                    let _place = place;
+                    if let Some(app) = app_on(ip, port).await
+                        && let Ok(mut named) = named.lock()
+                    {
+                        named.push((
+                            index,
+                            PortApp {
+                                port,
+                                app: app.to_string(),
+                            },
+                        ));
+                    }
+                });
+                tokio::time::sleep(pause).await;
+            }
+        }
+        while tries.join_next().await.is_some() {}
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(APPS_SECONDS), work).await;
+    let named = named.lock().map(|n| n.clone()).unwrap_or_default();
+    for (index, (mac, ip)) in targets.iter().enumerate() {
+        let mut own: Vec<PortApp> = named
+            .iter()
+            .filter(|(at, _)| *at == index)
+            .map(|(_, app)| app.clone())
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        own.sort_by_key(|app| app.port);
+        own.truncate(MOST_APPS);
+        let ip = ip.to_string();
+        match found
+            .iter_mut()
+            .find(|answered| answered.mac == *mac && answered.ip == ip)
+        {
+            Some(answered) => answered.apps = own,
+            // Nothing of the first round's ports is open on it.
+            None => found.push(Answered {
+                mac: mac.clone(),
+                ip,
+                ports: Vec::new(),
+                ssh: None,
+                identified: Vec::new(),
+                open: Vec::new(),
+                apps: own,
+                certs: Vec::new(),
+            }),
+        }
+    }
+    found
+}
+
 /// Runs for as long as Ghostship does, apart from its connection (like the
 /// sweep): a dropped link can't set the pace.
 pub async fn keep_checking(settings: crate::config::Settings) {
-    if !settings.allows("services") {
+    // No subnet: this can't be turned on while Ghostship runs.
+    if settings.subnets.is_empty() {
         return;
     }
+    loop {
+        settings.wait_for("services").await;
+        check_while_allowed(&settings).await;
+    }
+}
+
+/// The daily check, until it is turned off.
+async fn check_while_allowed(settings: &crate::config::Settings) {
     let mut every = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(FIRST_SECONDS),
         Duration::from_secs(EVERY_SECONDS),
@@ -327,21 +537,36 @@ pub async fn keep_checking(settings: crate::config::Settings) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        if !allowed_now(&settings) {
-            continue;
+        if !settings.allows_now("services") {
+            return;
         }
-        check(&settings, &crate::neighbours::read(&settings.proc_dir)).await;
+        if allowed_now(settings) {
+            check(settings, &crate::neighbours::read(&settings.proc_dir)).await;
+        }
     }
 }
 
 /// One check of the neighbours inside the subnet, kept as the last run. Also
 /// a full scan's last step (P3 Scan).
 pub async fn check(settings: &crate::config::Settings, neighbours: &[Neighbour]) {
-    let found = run(
-        targets(neighbours, &settings.subnets),
-        settings.allows("identify"),
-    )
-    .await;
+    let targets = targets(neighbours, &settings.subnets);
+    let identify = settings.allows_now("identify");
+    let found = run(targets.clone(), identify).await;
+    keep_last(found.clone());
+    if identify {
+        // On its own, so a scan someone waits for ends now. One at a time:
+        // while a round still runs, another isn't started.
+        tokio::spawn(async move {
+            static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            if let Ok(_asking) = ASKING.try_lock() {
+                keep_last(add_apps(&targets, found).await);
+            }
+        });
+    }
+}
+
+/// Keeps a run's result as the last one.
+fn keep_last(found: Vec<Answered>) {
     if let Ok(mut last) = LAST.lock() {
         *last = Some((crate::link::now(), found));
     }
@@ -363,6 +588,7 @@ fn keep_identified(found: &mut [Answered], wanted: bool) {
         for answered in found {
             answered.identified.clear();
             answered.open.clear();
+            answered.apps.clear();
         }
     }
 }
@@ -518,6 +744,7 @@ mod tests {
             ssh: lines[0].clone(),
             identified: Vec::new(),
             open: Vec::new(),
+            apps: Vec::new(),
             certs: Vec::new(),
         }];
         keep_greetings(&mut found, true);
@@ -562,12 +789,45 @@ mod tests {
             ssh: None,
             identified: vec![8096],
             open: Vec::new(),
+            apps: vec![PortApp {
+                port: 9000,
+                app: "Portainer".into(),
+            }],
             certs: Vec::new(),
         }];
         keep_identified(&mut found, true);
         assert_eq!(found[0].identified, vec![8096]);
         keep_identified(&mut found, false);
-        assert!(found[0].identified.is_empty());
+        assert!(found[0].identified.is_empty() && found[0].apps.is_empty());
+    }
+
+    /// A server that answers every question with `page` and, like many,
+    /// keeps the connection open.
+    async fn serve(page: &'static str) -> tokio::net::TcpStream {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = read_some(&mut stream, 512).await;
+                let _ = stream.write_all(page.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+        tokio::net::TcpStream::connect(address).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_app_is_named_even_if_its_connection_stays_open() {
+        let at = Ipv4Addr::LOCALHOST;
+        let kuma = serve("HTTP/1.1 200 OK\r\n\r\n{\"name\":\"Uptime Kuma\"}").await;
+        assert_eq!(
+            asked(kuma, at, 3001, "/manifest.json").await,
+            Some(Some("Uptime Kuma"))
+        );
+        let other = serve("HTTP/1.1 200 OK\r\n\r\nhello").await;
+        assert_eq!(asked(other, at, 3001, "/manifest.json").await, Some(None));
     }
 
     #[test]
@@ -590,6 +850,8 @@ mod tests {
             proc_dir: std::path::PathBuf::new(),
             sys_dir: std::path::PathBuf::new(),
             disks_dir: std::path::PathBuf::new(),
+            journal: std::path::PathBuf::new(),
+            system_bus: String::new(),
             socket: String::new(),
             systemd: None,
             subnets: vec![(Ipv4Addr::new(192, 168, 1, 0), 24)],

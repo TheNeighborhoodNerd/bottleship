@@ -65,25 +65,19 @@ pub const FORGOT_LOG: &str = "Network history forgotten";
 pub fn forget_all(db: &Connection) -> rusqlite::Result<()> {
     db.execute("DELETE FROM network_events", [])?;
     db.execute("DELETE FROM network_samples", [])?;
-    Ok(())
+    super::past::forget_all(db)
 }
 
 /// Forgets one device's history (when the device itself is forgotten).
 pub fn forget_device(db: &Connection, mac: &str) -> rusqlite::Result<()> {
     db.execute("DELETE FROM network_events WHERE mac = ?1", [mac])?;
     db.execute("DELETE FROM network_samples WHERE mac = ?1", [mac])?;
-    Ok(())
+    super::past::forget_device(db, mac)
 }
 
-/// The gateway: a router nothing is above (the first by address if several).
+/// The gateway (see [`super::map::gateway`]).
 fn gateway(devices: &[Listed]) -> Option<&Listed> {
-    devices
-        .iter()
-        .filter(|device| {
-            device.kind == Some(crate::integrations::devices::Kind::Router)
-                && device.uplink.is_none()
-        })
-        .min_by_key(|device| device.mac.as_str())
+    super::map::gateway(devices)
 }
 
 fn rates(device: &Listed) -> Option<(i64, i64)> {
@@ -167,7 +161,9 @@ pub fn record(db: &mut Connection, now: i64, looked: bool) -> rusqlite::Result<(
             params![at, INTERNET, down, up],
         )?;
     }
+    super::past::record(&tx, now, &devices, fresh)?;
     let cut = now - keep * 86_400;
+    super::past::tidy(&tx, cut)?;
     tx.execute("DELETE FROM network_events WHERE at < ?1", [cut])?;
     tx.execute("DELETE FROM network_samples WHERE at < ?1", [cut])?;
     tx.commit()

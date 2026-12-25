@@ -361,6 +361,8 @@ pub fn version_hash(files: &[StackFile]) -> Vec<u8> {
 
 /// What a version lets its containers do, without the file names (a file
 /// renamed doesn't ask for more): one line per power, sorted, no repeats.
+/// A version that holds any power also has a line for the rest of each
+/// file ([`rest_line`]).
 /// Every folder of the machine it mounts counts too, and whether it may
 /// write there: with `stack_powers` a stack may mount any folder, so a
 /// version that swaps `/etc/nginx` for `/etc/ssh`, or makes a read-only
@@ -382,9 +384,111 @@ pub fn power_lines(files: &[StackFile]) -> Vec<String> {
             lines.push(format!("Writes {source}"));
         }
     }
+    // The powers above are the ones the review names. A version must not
+    // slip one past by a spelling they don't know (2026-12-24), so:
+    if asks_for_power(kind, files) {
+        lines.extend(files.iter().filter_map(rest_line));
+    }
     lines.sort();
     lines.dedup();
     lines
+}
+
+/// Whether a version asks for any power at all: its files as Ghostship
+/// checks them on a host without `stack_powers`. The folders it mounts are
+/// let through, since each is a line of its own in [`power_lines`]. A
+/// version that passes asks for nothing; one that doesn't holds a power
+/// somewhere, known to the review or not.
+fn asks_for_power(kind: StackKind, files: &[StackFile]) -> bool {
+    use ghostship_proto::stacks::check::{check_compose_files, check_quadlet_files};
+    use ghostship_proto::stacks::powers::{Limits, bind_mounts};
+    let folders: Vec<String> = bind_mounts(kind, files)
+        .into_iter()
+        .map(|(source, _)| source)
+        .collect();
+    let limits = Limits::new(&[], &folders);
+    match kind {
+        StackKind::Quadlet => check_quadlet_files(files, &limits),
+        StackKind::Compose => check_compose_files(files, &limits),
+    }
+    .is_err()
+}
+
+/// Quadlet keys a later version may change freely in a stack that holds
+/// powers: what runs and how it is reached, never what it may do to the
+/// host.
+const FREE_QUADLET_KEYS: [&str; 9] = [
+    "Image",
+    "Environment",
+    "PublishPort",
+    "Exec",
+    "HealthCmd",
+    "HealthInterval",
+    "HealthRetries",
+    "HealthStartPeriod",
+    "HealthTimeout",
+];
+/// The same for a compose service.
+const FREE_COMPOSE_KEYS: [&str; 5] = ["image", "environment", "ports", "command", "healthcheck"];
+
+/// One file of a version that holds powers, as a power line: a hash of
+/// everything in it but the free keys. So in such a stack only those keys
+/// change without an admin; any other change, in any spelling, waits.
+/// (`.env` files only fill values the checks let them fill.)
+fn rest_line(file: &StackFile) -> Option<String> {
+    use ghostship_proto::stacks::files::{entries, file_kind};
+    let mut hasher = Sha256::new();
+    match file_kind(&file.name) {
+        Some("env") => return None,
+        Some("compose") => match compose_rest(&file.text) {
+            Some(rest) => hasher.update(rest.as_bytes()),
+            None => hasher.update(file.text.as_bytes()),
+        },
+        // A pod's YAML, or a file of no known kind: all of it.
+        Some("yaml") | None => hasher.update(file.text.as_bytes()),
+        Some(_) => {
+            for entry in entries(&file.text) {
+                if entry.section == "Container" && FREE_QUADLET_KEYS.contains(&entry.key.as_str()) {
+                    continue;
+                }
+                for part in [&entry.section, &entry.key, &entry.value] {
+                    hasher.update(part.as_bytes());
+                    hasher.update(b"\0");
+                }
+            }
+        }
+    }
+    let hash: String = hasher
+        .finalize()
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(format!("Rest {hash}"))
+}
+
+/// A compose file without its services' free keys, or `None` if it doesn't
+/// read as one document with services.
+fn compose_rest(text: &str) -> Option<String> {
+    use yaml_rust2::{Yaml, YamlLoader};
+    let mut documents = YamlLoader::load_from_str(text).ok()?;
+    if documents.len() != 1 {
+        return None;
+    }
+    let Yaml::Hash(top) = &mut documents[0] else {
+        return None;
+    };
+    let Some(Yaml::Hash(services)) = top.get_mut(&Yaml::String("services".to_string())) else {
+        return None;
+    };
+    for (_, service) in services.iter_mut() {
+        if let Yaml::Hash(service) = service {
+            for key in FREE_COMPOSE_KEYS {
+                service.remove(&Yaml::String(key.to_string()));
+            }
+        }
+    }
+    Some(format!("{:?}", documents[0]))
 }
 
 /// The files to deploy from a version: as they are, or, for a quadlet stack

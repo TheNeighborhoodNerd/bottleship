@@ -945,6 +945,47 @@ fn network_drivers_and_options_stay_on_the_machine() {
 }
 
 #[test]
+fn a_stack_without_powers_never_reaches_a_protected_containers_volume() {
+    // Pinned (2026-12-24): today stacks are written only with stack_powers.
+    // Should writing ever be allowed without it, no spelling may name the
+    // volume of Caddy, Bottleship or Ghostship.
+    let books = roots().for_stack("books");
+    for name in ["caddy_data", "bottleship-data", "ghostship-data"] {
+        assert!(
+            is_power(check_quadlet_files(
+                &[container(&format!("Volume={name}:/data\n"))],
+                &books
+            )),
+            "{name}"
+        );
+        let volume = file("db.volume", &format!("[Volume]\nVolumeName={name}\n"));
+        assert!(
+            is_power(check_quadlet_files(
+                &[container("Volume=db.volume:/data\n"), volume],
+                &books
+            )),
+            "{name}"
+        );
+        for definition in [
+            format!("    external: true\n    name: {name}\n"),
+            format!("    external:\n      name: {name}\n"),
+            format!("    name: {name}\n"),
+        ] {
+            let text = format!(
+                "services:\n  web:\n    image: docker.io/library/nginx:1.27\n    volumes:\n      - db:/data\nvolumes:\n  db:\n{definition}"
+            );
+            assert!(
+                is_power(check_compose_files(&[file("compose.yaml", &text)], &books)),
+                "{definition}"
+            );
+        }
+        // (A name with no definition of its own passes: the engine makes
+        // it this stack's, `books_<name>`, or refuses the file. See
+        // `writes_stacks` for what running without powers would need.)
+    }
+}
+
+#[test]
 fn named_volumes_are_the_stacks_own() {
     let books = roots().for_stack("books");
     // Another stack's volume, or one with no stack name known.

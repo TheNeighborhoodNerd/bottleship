@@ -37,6 +37,9 @@ pub struct Config {
     pub home_networks: Vec<Network>,
     /// Where things are for "Connect to Caddy" (step 11).
     pub caddy: CaddyPaths,
+    /// The folder Traefik's file provider watches, for Bottleship's one file
+    /// there (`BOTTLESHIP_TRAEFIK_DIR`). Not set: Bottleship leaves Traefik alone.
+    pub traefik_dir: Option<PathBuf>,
     /// Where scheduled backups go, from `BOTTLESHIP_BACKUP_DIR` (another disk, so
     /// a backup survives the data disk dying). `None`: `backups/` in the
     /// data folder.
@@ -46,6 +49,11 @@ pub struct Config {
     /// come with the image (#426), and the online library is deferred
     /// (image-only for now, 2026-12-04, #427).
     pub library_url: Option<String>,
+    /// Another place to get themes from (0.0.6), from `BOTTLESHIP_THEMES_URL`
+    /// (an `https://` address), and the key its list is signed with, from
+    /// `BOTTLESHIP_THEMES_KEY`. `None`: Bottleship's own.
+    pub themes_url: Option<String>,
+    pub themes_key: Option<String>,
     /// `BOTTLESHIP_SECOND_STEP` (#412): `required` (the default) or
     /// `not-at-home`.
     pub second_step: crate::auth::SecondStepRule,
@@ -61,6 +69,7 @@ pub enum ConfigError {
     InvalidCaddyAccessLog(String),
     InvalidSecondStep(String),
     InvalidCaddyfileEdit(String),
+    InvalidTraefikDir(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -92,6 +101,10 @@ impl fmt::Display for ConfigError {
             Self::InvalidCaddyAccessLog(value) => write!(
                 f,
                 "BOTTLESHIP_CADDY_ACCESS_LOG is set to \"{value}\". Use a file under /var/log/ ending in .log, with only letters, digits, dots, dashes and underscores, like {DEFAULT_CADDY_ACCESS_LOG}."
+            ),
+            Self::InvalidTraefikDir(value) => write!(
+                f,
+                "BOTTLESHIP_TRAEFIK_DIR is set to \"{value}\". Use the full path of the folder Traefik's file provider watches, like /etc/traefik/dynamic."
             ),
             Self::InvalidCaddyDir(value) => write!(
                 f,
@@ -183,8 +196,18 @@ impl Config {
             access_log,
         };
 
+        let traefik_dir = match set("BOTTLESHIP_TRAEFIK_DIR").map(|value| value.trim().to_string())
+        {
+            Some(value) if !value.starts_with('/') || value.len() < 2 => {
+                return Err(ConfigError::InvalidTraefikDir(value));
+            }
+            value => value.map(PathBuf::from),
+        };
+
         let backup_dir = set("BOTTLESHIP_BACKUP_DIR").map(|value| PathBuf::from(value.trim()));
         let library_url = set("BOTTLESHIP_LIBRARY_URL").map(|value| value.trim().to_string());
+        let themes_url = set("BOTTLESHIP_THEMES_URL").map(|value| value.trim().to_string());
+        let themes_key = set("BOTTLESHIP_THEMES_KEY").map(|value| value.trim().to_string());
 
         let second_step = match set("BOTTLESHIP_SECOND_STEP") {
             None => crate::auth::SecondStepRule::Required,
@@ -197,8 +220,11 @@ impl Config {
             port,
             home_networks,
             caddy,
+            traefik_dir,
             backup_dir,
             library_url,
+            themes_url,
+            themes_key,
             second_step,
         })
     }
@@ -210,8 +236,11 @@ impl Config {
             port: DEFAULT_PORT,
             home_networks: Vec::new(),
             caddy: CaddyPaths::default(),
+            traefik_dir: None,
             backup_dir: None,
             library_url: None,
+            themes_url: None,
+            themes_key: None,
             second_step: crate::auth::SecondStepRule::Required,
         }
     }
@@ -254,8 +283,11 @@ mod tests {
                     upstream: "localhost:8585".into(),
                     access_log: DEFAULT_CADDY_ACCESS_LOG.into(),
                 },
+                traefik_dir: None,
                 backup_dir: None,
                 library_url: None,
+                themes_url: None,
+                themes_key: None,
                 second_step: crate::auth::SecondStepRule::Required,
             })
         );
@@ -287,8 +319,11 @@ mod tests {
                     upstream: "localhost:9000".into(),
                     access_log: DEFAULT_CADDY_ACCESS_LOG.into(),
                 },
+                traefik_dir: None,
                 backup_dir: Some(PathBuf::from("/mnt/usb/bottleship-backups")),
                 library_url: Some("https://example.com/library".to_string()),
+                themes_url: None,
+                themes_key: None,
                 second_step: crate::auth::SecondStepRule::Required,
             })
         );

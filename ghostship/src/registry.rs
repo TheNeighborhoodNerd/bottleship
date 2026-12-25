@@ -10,14 +10,21 @@
 //! token only from the registry's own domain or a known token service,
 //! nothing followed elsewhere, small answers, short time limits. A registry
 //! that wants a login is "not known": no password is ever sent.
+//!
+//! For an image with a newer one waiting, its labels are read too (version,
+//! project page, build day): the two manifests and the small config file.
+//! A registry keeps that file elsewhere, so this one read follows one
+//! redirect, to a public address over HTTPS, with no login or token.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bollard::Docker;
 use bollard::query_parameters::ListImagesOptionsBuilder;
+use ghostship_proto::updates::{Change, MAX_LABEL, MAX_PROJECT};
 
 /// Checked this often, at most this many tags, this many at once.
 const EVERY_SECONDS: u64 = 24 * 60 * 60;
@@ -25,15 +32,80 @@ const FIRST_SECONDS: u64 = 15 * 60;
 const MAX_TAGS: usize = 50;
 const AT_ONCE: usize = 4;
 const REQUEST_SECONDS: u64 = 10;
-/// The most of an answer read (a token).
-const MAX_BODY: usize = 64 * 1024;
+/// The most of an answer read (a token, a manifest, an image's config).
+const MAX_BODY: usize = 512 * 1024;
+/// The longest a redirect's address may be (signed storage links are long).
+const MAX_LOCATION: usize = 4000;
 /// Token services besides the registry's own domain.
 const TOKEN_SERVICES: [&str; 2] = ["auth.docker.io", "ghcr.io"];
 
-/// The answers so far: tag → (newer image available, when answered). A
+/// A registry's answer about one tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    /// It has a newer image than the one here.
+    newer: bool,
+    /// The start of the newest image's digest.
+    newest: String,
+    at: i64,
+}
+
+/// The answers so far, by tag. A
 /// registry error is never kept, so the next check asks again (C2; Portainer
 /// keeps answers a day but errors only minutes).
-static LAST: Mutex<Option<HashMap<String, (bool, i64)>>> = Mutex::new(None);
+static LAST: Mutex<Option<HashMap<String, Answered>>> = Mutex::new(None);
+
+/// How many times an answer has been dropped.
+static DROPS: AtomicU64 = AtomicU64::new(0);
+/// Tags whose answer was dropped, and the number of that drop: a check
+/// already under way must not put the old one back.
+static FORGOTTEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+/// The number of the last drop.
+pub fn drops() -> u64 {
+    DROPS.load(Ordering::SeqCst)
+}
+
+/// Drops what is known of an image's tag, so the next check asks again.
+pub fn forget(image: &str) {
+    let number = DROPS.fetch_add(1, Ordering::SeqCst) + 1;
+    let names = [Some(image.to_string()), crate::update::reference(image)];
+    for name in names.into_iter().flatten() {
+        if let Ok(mut last) = LAST.lock()
+            && let Some(last) = last.as_mut()
+        {
+            last.remove(&name);
+        }
+        if let Ok(mut forgotten) = FORGOTTEN.lock() {
+            forgotten
+                .get_or_insert_with(HashMap::new)
+                .insert(name, number);
+        }
+    }
+}
+
+/// Keeps the answers of a check made at `at`, but none for a tag dropped
+/// after drop number `seen`, the last one when the check began.
+fn keep_answers(found: HashMap<String, (bool, String)>, at: i64, seen: u64) {
+    let forgotten = FORGOTTEN
+        .lock()
+        .ok()
+        .and_then(|forgotten| forgotten.clone())
+        .unwrap_or_default();
+    if let Ok(mut last) = LAST.lock() {
+        let kept = last.get_or_insert_with(HashMap::new);
+        for (tag, (newer, digest)) in found {
+            if forgotten.get(&tag).is_some_and(|dropped| *dropped > seen) {
+                continue;
+            }
+            let newest = digest
+                .trim_start_matches("sha256:")
+                .chars()
+                .take(ghostship_proto::updates::VERSION_CHARS)
+                .collect();
+            kept.insert(tag, Answered { newer, newest, at });
+        }
+    }
+}
 
 /// Where a reference's manifests are asked for: the registry's host (and
 /// port), the repository's path there, and the tag.
@@ -236,6 +308,7 @@ struct Answer {
     status: u16,
     authenticate: Option<String>,
     digest: Option<String>,
+    location: Option<String>,
     body: Vec<u8>,
 }
 
@@ -306,6 +379,12 @@ async fn https(
                 .and_then(|value| value.to_str().ok())
                 .map(|value| value.chars().take(1000).collect::<String>())
         };
+        let location = answer
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.len() <= MAX_LOCATION)
+            .map(str::to_string);
         let (status, authenticate, digest) = (
             answer.status().as_u16(),
             header("www-authenticate"),
@@ -325,6 +404,7 @@ async fn https(
             status,
             authenticate,
             digest,
+            location,
             body,
         })
     };
@@ -335,6 +415,73 @@ async fn https(
 
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
+/// One request to the registry, answering its challenge with a token or the
+/// login. Gives the answer and the `Authorization` that got it.
+async fn asked(
+    host: &str,
+    method: &str,
+    path: &str,
+    login: Option<&(String, String)>,
+    named: &[String],
+) -> Result<(Answer, Option<String>), String> {
+    let accept = ("Accept", MANIFESTS.to_string());
+    let first = https(host, method, path, std::slice::from_ref(&accept), named).await?;
+    if first.status != 401 {
+        return Ok((first, None));
+    }
+    let said = first.authenticate.clone().unwrap_or_default();
+    let authorization = if said.trim_start().to_ascii_lowercase().starts_with("basic") {
+        basic(login.ok_or("the registry wants a login")?)
+    } else {
+        let (realm, query) = challenge(&said).ok_or("the registry wants a login")?;
+        // With a login, only the registry's own token service is asked.
+        let (token_host, token_path) = match login {
+            Some(_) => realm_ok_with_login(&realm, host),
+            None => realm_ok(&realm, host),
+        }
+        .ok_or("the registry's token service isn't its own")?;
+        let query: Vec<String> = query
+            .iter()
+            .map(|(key, value)| format!("{key}={}", encode(value)))
+            .collect();
+        let token_path = if query.is_empty() {
+            token_path
+        } else {
+            format!("{token_path}?{}", query.join("&"))
+        };
+        let token_headers: Vec<(&str, String)> = login
+            .map(|login| ("Authorization", basic(login)))
+            .into_iter()
+            .collect();
+        let token = https(&token_host, "GET", &token_path, &token_headers, named).await?;
+        let json: serde_json::Value =
+            serde_json::from_slice(&token.body).map_err(|_| "no token")?;
+        let token = json
+            .get("token")
+            .or_else(|| json.get("access_token"))
+            .and_then(|t| t.as_str())
+            .filter(|t| t.len() < 8192)
+            .ok_or("no token (the image may be private)")?;
+        format!("Bearer {token}")
+    };
+    let again = https(
+        host,
+        method,
+        path,
+        &[accept, ("Authorization", authorization.clone())],
+        named,
+    )
+    .await?;
+    Ok((again, Some(authorization)))
+}
+
+/// A `sha256:` digest, written the one way.
+fn digest_ok(digest: &str) -> bool {
+    digest.len() == 71
+        && digest.starts_with("sha256:")
+        && digest[7..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// The digest a tag points to now, or why not.
 pub async fn remote_digest(
     reference: &str,
@@ -343,79 +490,183 @@ pub async fn remote_digest(
 ) -> Result<String, String> {
     let (host, path, tag) = place(reference).ok_or("not an image a registry can be asked about")?;
     let manifest = format!("/v2/{path}/manifests/{tag}");
-    let accept = ("Accept", MANIFESTS.to_string());
-    let first = https(
-        &host,
-        "HEAD",
-        &manifest,
-        std::slice::from_ref(&accept),
-        named,
-    )
-    .await?;
-    let said = first.authenticate.clone().unwrap_or_default();
-    let answer =
-        if first.status == 401 && said.trim_start().to_ascii_lowercase().starts_with("basic") {
-            let login = login.ok_or("the registry wants a login")?;
-            https(
-                &host,
-                "HEAD",
-                &manifest,
-                &[accept, ("Authorization", basic(login))],
-                named,
-            )
-            .await?
-        } else if first.status == 401 {
-            let (realm, query) = challenge(&said).ok_or("the registry wants a login")?;
-            // With a login, only the registry's own token service is asked.
-            let (token_host, token_path) = match login {
-                Some(_) => realm_ok_with_login(&realm, &host),
-                None => realm_ok(&realm, &host),
-            }
-            .ok_or("the registry's token service isn't its own")?;
-            let query: Vec<String> = query
-                .iter()
-                .map(|(key, value)| format!("{key}={}", encode(value)))
-                .collect();
-            let token_path = if query.is_empty() {
-                token_path
-            } else {
-                format!("{token_path}?{}", query.join("&"))
-            };
-            let token_headers: Vec<(&str, String)> = login
-                .map(|login| ("Authorization", basic(login)))
-                .into_iter()
-                .collect();
-            let token = https(&token_host, "GET", &token_path, &token_headers, named).await?;
-            let json: serde_json::Value =
-                serde_json::from_slice(&token.body).map_err(|_| "no token")?;
-            let token = json
-                .get("token")
-                .or_else(|| json.get("access_token"))
-                .and_then(|t| t.as_str())
-                .filter(|t| t.len() < 8192)
-                .ok_or("no token (the image may be private)")?;
-            https(
-                &host,
-                "HEAD",
-                &manifest,
-                &[accept, ("Authorization", format!("Bearer {token}"))],
-                named,
-            )
-            .await?
-        } else {
-            first
-        };
+    let (answer, _) = asked(&host, "HEAD", &manifest, login, named).await?;
     if answer.status != 200 {
         return Err(format!("the registry answered {}", answer.status));
     }
     answer
         .digest
-        .filter(|d| {
-            d.starts_with("sha256:")
-                && d.len() == 71
-                && d[7..].chars().all(|c| c.is_ascii_hexdigit())
-        })
+        .filter(|digest| digest_ok(digest))
         .ok_or_else(|| "no digest in the answer".to_string())
+}
+
+fn document(answer: &Answer) -> Result<serde_json::Value, String> {
+    if answer.status != 200 {
+        return Err(format!("the registry answered {}", answer.status));
+    }
+    serde_json::from_slice(&answer.body).map_err(|_| "not an answer Ghostship reads".to_string())
+}
+
+/// In a list of manifests, the one for this kind of machine.
+pub fn for_platform(list: &serde_json::Value, architecture: &str) -> Option<String> {
+    list.get("manifests")?
+        .as_array()?
+        .iter()
+        .find(|one| {
+            let platform = |key: &str| one.pointer(&["/platform/", key].concat());
+            platform("os").and_then(|v| v.as_str()) == Some("linux")
+                && platform("architecture").and_then(|v| v.as_str()) == Some(architecture)
+        })?
+        .get("digest")?
+        .as_str()
+        .filter(|digest| digest_ok(digest))
+        .map(str::to_string)
+}
+
+/// A label's words, without control characters, cut.
+fn label(value: Option<&serde_json::Value>) -> Option<String> {
+    let text: String = value?
+        .as_str()?
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_PROJECT)
+        .collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// A build time's day: `2026-12-03T10:00:00Z` → `2026-12-03`.
+pub fn day(created: &str) -> Option<String> {
+    let day = created.get(..10)?;
+    day.bytes()
+        .enumerate()
+        .all(|(at, b)| match at {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+        .then(|| day.to_string())
+}
+
+/// An image's version and project page, from its labels.
+pub fn from_labels(labels: &dyn Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+    let version = labels("org.opencontainers.image.version")
+        .map(|one| ghostship_proto::updates::cut(&one, MAX_LABEL));
+    let project = labels("org.opencontainers.image.source")
+        .or_else(|| labels("org.opencontainers.image.url"))
+        .filter(|one| one.starts_with("https://"));
+    (version, project)
+}
+
+/// The registries at home a redirect may lead to: only when the image's own
+/// registry is one of them, so a public one can't point inward.
+fn named_for<'a>(registry: &str, named: &'a [String]) -> &'a [String] {
+    // A home address passes only for a named host.
+    let home = IpAddr::from([10, 0, 0, 1]);
+    if crate::registries::address_ok(home, registry, named) {
+        named
+    } else {
+        &[]
+    }
+}
+
+/// What the image a tag has now says about itself.
+pub async fn newest_labels(
+    reference: &str,
+    architecture: &str,
+    login: Option<&(String, String)>,
+    named: &[String],
+) -> Result<Change, String> {
+    let (host, path, tag) = place(reference).ok_or("not an image a registry can be asked about")?;
+    let manifest = |name: &str| format!("/v2/{path}/manifests/{name}");
+    let (first, mut authorization) = asked(&host, "GET", &manifest(&tag), login, named).await?;
+    let mut found = document(&first)?;
+    if found.get("manifests").is_some() {
+        let digest = for_platform(&found, architecture).ok_or("no image for this machine")?;
+        let (one, auth) = asked(&host, "GET", &manifest(&digest), login, named).await?;
+        authorization = auth.or(authorization);
+        found = document(&one)?;
+    }
+    let config = found
+        .pointer("/config/digest")
+        .and_then(|v| v.as_str())
+        .filter(|digest| digest_ok(digest))
+        .ok_or("the manifest names no config")?;
+    let blob = format!("/v2/{path}/blobs/{config}");
+    let headers: Vec<(&str, String)> = authorization
+        .map(|value| ("Authorization", value))
+        .into_iter()
+        .collect();
+    let mut answer = https(&host, "GET", &blob, &headers, named).await?;
+    if matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
+        let to = answer.location.ok_or("a redirect to nowhere")?;
+        let rest = to
+            .strip_prefix("https://")
+            .ok_or("a redirect that isn't https")?;
+        let (there, path) = rest.split_once('/').ok_or("a redirect to nowhere")?;
+        // No login and no token goes to where the file is kept.
+        let named = named_for(&host, named);
+        answer = https(there, "GET", &format!("/{path}"), &[], named).await?;
+    }
+    let file = document(&answer)?;
+    let (will, project) = from_labels(&|key| label(file.get("config")?.get("Labels")?.get(key)));
+    Ok(Change {
+        have: None,
+        will,
+        built: file.get("created").and_then(|v| v.as_str()).and_then(day),
+        project,
+    })
+}
+
+/// One image's labels as read, or not (asked again after a day).
+type Read = (Option<Change>, i64);
+/// The labels of newer images, by tag and the newest digest's start.
+static LABELS: Mutex<Option<HashMap<(String, String), Read>>> = Mutex::new(None);
+
+/// The labels of the newer image of a tag, kept so each newer image is read
+/// once. `left` is how many registry reads this report may still make
+/// (Docker Hub counts them against its pull limit).
+pub async fn labels_kept(
+    settings: &crate::config::Settings,
+    reference: &str,
+    newest: &str,
+    architecture: &str,
+    now: i64,
+    left: &mut usize,
+) -> Option<Change> {
+    let key = (reference.to_string(), newest.to_string());
+    let kept = LABELS
+        .lock()
+        .ok()
+        .and_then(|labels| labels.as_ref()?.get(&key).cloned());
+    if let Some((change, at)) = kept {
+        let day = i64::try_from(EVERY_SECONDS).unwrap_or(i64::MAX);
+        if change.is_some() || now.saturating_sub(at) < day {
+            return change;
+        }
+    }
+    *left = left.checked_sub(1)?;
+    let store = crate::registries::Store::load(&settings.data);
+    let host = crate::registries::read_host_files(&settings.registry_auth);
+    let logins = crate::registries::all_credentials(&store, &host);
+    let login = place(reference)
+        .and_then(|(host, _, _)| ghostship_proto::registries::normal_registry(&host))
+        .and_then(|registry| logins.get(&registry));
+    let read = tokio::time::timeout(
+        Duration::from_secs(2 * REQUEST_SECONDS),
+        newest_labels(reference, architecture, login, &settings.registry_hosts),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+    if let Ok(mut labels) = LABELS.lock() {
+        let labels = labels.get_or_insert_with(HashMap::new);
+        // Old versions are never asked for again: start over when full.
+        if labels.len() >= 4 * MAX_TAGS {
+            labels.clear();
+        }
+        labels.insert(key, (read.clone(), now));
+    }
+    read
 }
 
 /// Each tag in use with the digests its local image has for its repository.
@@ -447,12 +698,13 @@ async fn local_tags(docker: &Docker) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Asks every registry, a few at once: tag → newer available.
+/// Asks every registry, a few at once: tag → newer available, and the digest
+/// the tag has now.
 pub async fn check(
     tags: Vec<(String, Vec<String>)>,
     logins: &HashMap<String, (String, String)>,
     named: &[String],
-) -> HashMap<String, bool> {
+) -> HashMap<String, (bool, String)> {
     let mut out = HashMap::new();
     for chunk in tags.chunks(AT_ONCE) {
         let asked = futures_util::future::join_all(chunk.iter().map(|(tag, local)| async move {
@@ -469,7 +721,7 @@ pub async fn check(
         for (tag, local, remote) in asked {
             // An image built here has no digest: not known.
             if let (Ok(remote), false) = (remote, local.is_empty()) {
-                out.insert(tag, !local.contains(&remote));
+                out.insert(tag, (!local.contains(&remote), remote));
             }
         }
     }
@@ -482,14 +734,33 @@ pub fn newer(tag: &str) -> Option<bool> {
         .ok()?
         .as_ref()?
         .get(tag)
-        .map(|(newer, _)| *newer)
+        .map(|answered| answered.newer)
+}
+
+/// What the last check said of this image's tag, if it could ask.
+pub fn answer(image: &str) -> Option<bool> {
+    newer(image).or_else(|| crate::update::reference(image).and_then(|reference| newer(&reference)))
+}
+
+/// Whether the last check found a newer image for this one's tag.
+pub fn waits(image: &str) -> bool {
+    answer(image) == Some(true)
+}
+
+/// Which image a tag has now, from the last check: the start of its digest.
+pub fn newest(tag: &str) -> Option<String> {
+    LAST.lock()
+        .ok()?
+        .as_ref()?
+        .get(tag)
+        .map(|answered| answered.newest.clone())
 }
 
 /// The tags to ask now: never answered, or answered more than `gap`
 /// seconds ago.
 pub fn due(
     tags: Vec<(String, Vec<String>)>,
-    answered: &HashMap<String, (bool, i64)>,
+    answered: &HashMap<String, Answered>,
     now: i64,
     gap: i64,
 ) -> Vec<(String, Vec<String>)> {
@@ -497,7 +768,7 @@ pub fn due(
         .filter(|(tag, _)| {
             answered
                 .get(tag)
-                .is_none_or(|(_, at)| now.saturating_sub(*at) >= gap || *at > now)
+                .is_none_or(|one| now.saturating_sub(one.at) >= gap || one.at > now)
         })
         .collect()
 }
@@ -516,18 +787,14 @@ pub async fn check_due(docker: &Docker, settings: &crate::config::Settings, now:
     let store = crate::registries::Store::load(&settings.data);
     let host = crate::registries::read_host_files(&settings.registry_auth);
     let logins = crate::registries::all_credentials(&store, &host);
+    let seen = drops();
     let found = check(
         due(local_tags(docker).await, &answered, now, gap),
         &logins,
         &settings.registry_hosts,
     )
     .await;
-    if let Ok(mut last) = LAST.lock() {
-        let kept = last.get_or_insert_with(HashMap::new);
-        for (tag, newer) in found {
-            kept.insert(tag, (newer, now));
-        }
-    }
+    keep_answers(found, now, seen);
 }
 
 /// Runs for as long as Ghostship does: once a day (first 15 minutes after
@@ -674,7 +941,14 @@ mod tests {
         ];
         // A registry error for nginx:1 kept nothing; caddy:2 was answered a
         // minute ago.
-        let answered = HashMap::from([("caddy:2".to_string(), (false, 1_000))]);
+        let answered = HashMap::from([(
+            "caddy:2".to_string(),
+            Answered {
+                newer: false,
+                newest: "a".to_string(),
+                at: 1_000,
+            },
+        )]);
         let asked: Vec<String> = due(tags.clone(), &answered, 1_060, 600)
             .into_iter()
             .map(|(t, _)| t)
@@ -687,5 +961,60 @@ mod tests {
     #[test]
     fn query_values_are_encoded() {
         assert_eq!(encode("repository:a/b:pull"), "repository%3Aa%2Fb%3Apull");
+    }
+
+    #[test]
+    fn what_a_newer_image_says_about_itself() {
+        let digest = ["sha256:", &"a".repeat(64)].concat();
+        let list = serde_json::json!({ "manifests": [
+            { "digest": "sha256:no", "platform": { "os": "linux", "architecture": "amd64" } },
+        ] });
+        assert_eq!(for_platform(&list, "amd64"), None, "a digest written oddly");
+        let list = serde_json::json!({ "manifests": [
+            { "digest": digest, "platform": { "os": "windows", "architecture": "amd64" } },
+            { "digest": digest, "platform": { "os": "linux", "architecture": "amd64" } },
+        ] });
+        assert_eq!(for_platform(&list, "amd64"), Some(digest));
+        assert_eq!(for_platform(&list, "s390x"), None);
+
+        assert_eq!(
+            day("2026-12-03T10:11:12.5Z"),
+            Some("2026-12-03".to_string())
+        );
+        assert_eq!(day("yesterday!!"), None);
+
+        let labels = |key: &str| match key {
+            "org.opencontainers.image.version" => Some("2.19.0".to_string()),
+            "org.opencontainers.image.source" => Some("git@example.com:a/b".to_string()),
+            _ => None,
+        };
+        // A project page is only kept when it is an https address.
+        assert_eq!(from_labels(&labels), (Some("2.19.0".to_string()), None));
+    }
+
+    #[test]
+    fn an_updated_image_is_asked_again_and_an_older_check_cannot_undo_that() {
+        let tag = "registry.example.com/forgotten:1";
+        let answer = || HashMap::from([(tag.to_string(), (true, "sha256:ab".to_string()))]);
+        let before = drops();
+        keep_answers(answer(), 100, before);
+        assert_eq!(newer(tag), Some(true));
+        assert!(waits(tag));
+        forget(tag);
+        assert_eq!(newer(tag), None);
+        assert!(!waits(tag));
+        assert!(drops() > before);
+        // A check that began before the update ends after it.
+        keep_answers(answer(), 150, before);
+        assert_eq!(newer(tag), None);
+        keep_answers(answer(), 150, drops());
+        assert_eq!(newer(tag), Some(true));
+    }
+
+    #[test]
+    fn only_a_home_registrys_redirect_may_stay_at_home() {
+        let named = ["registry.home.example".to_string()];
+        assert_eq!(named_for("registry.home.example:5000", &named), named);
+        assert!(named_for("registry-1.docker.io", &named).is_empty());
     }
 }

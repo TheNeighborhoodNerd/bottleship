@@ -591,6 +591,11 @@ pub(crate) fn caddy_problem(
     app: &App,
     reading: Option<&crate::caddy::Reading>,
 ) -> Option<(Text, Text)> {
+    // Traefik gets every app from Bottleship; the Caddyfile isn't in use.
+    if Ui::current().traefik {
+        return (!app.caddy_block_by_bottleship())
+            .then_some((Text::AppCaddyNowhereShort, Text::AppCaddyNowhere));
+    }
     let owners = reading.and_then(|reading| reading.site_at(&app.address));
     match (app.caddy_block_by_bottleship(), owners) {
         (true, None) => None,

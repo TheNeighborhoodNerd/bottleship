@@ -25,6 +25,45 @@ visitor → Cloudflare → cloudflared (at home) → Caddy → Bottleship and yo
 Pointing the tunnel straight at Bottleship's port doesn't work: Bottleship refuses those visits and
 lists them on Settings → Proxy as "without going through your Caddy".
 
+## One page, step by step (Settings → Cloudflare → Go online with Cloudflare)
+
+The page has six steps: your web address, the tunnel, the token, starting `cloudflared`, telling
+visitors apart, and going online. It needs Caddy connected on the Proxy page first. A step is only
+ticked when Bottleship has seen that it works, so you can stop and come back, and a step that stops
+working (the tunnel is down, say) loses its tick.
+
+- **The token.** The button opens Cloudflare's own form with the DNS permission filled in.
+  Cloudflare has no way to fill in the tunnel permission, so the page says what to add. The token is
+  tried before it is kept: a wrong one never replaces one that works, and the page names the
+  permission that is missing.
+- **Certificates.** Bottleship's addresses in Caddy get a certificate Caddy makes itself
+  (`tls internal`), and the tunnel is told to accept it. Visitors get Cloudflare's. If your Caddyfile
+  has `acme_dns`, or your extra lines for Bottleship's address have their own `tls` line, those are
+  used instead. Someone who opens the address straight from Caddy at home sees Caddy's own
+  certificate. Switching to **Off** or **Direct** gives Caddy its public certificates back.
+- **Starting the tunnel.** One paste for Podman (it writes a service file that starts again after a
+  restart) or for Docker. Both look up the network of the container called as in Caddy's address.
+  The container, its file and its service are called `bottleship-cloudflared`, so a `cloudflared` you
+  already run for something else is left alone.
+- **While you are online**, step 2 can't be changed: until the tunnel is connected, visitors and you
+  would meet a certificate no browser accepts. Take Bottleship back to your home network first. The
+  Proxy page sends you to these steps too, once Caddy makes its own certificates.
+- **An address of its own.** Step 5 only trusts an address that is the tunnel's alone. If
+  `cloudflared` reaches a Caddy container through a published port, Caddy sees the container
+  network's gateway, which everyone at home shares; give Caddy's container name in step 2 and run
+  the new command instead. A container can get another address when it starts again: the step then
+  loses its tick, and everyone shares one address until you press **Trust this address** again.
+  Bottleship notices it from the next visits, and sends one alert (**Cloudflare needs attention**).
+- **The look from outside.** For the last two steps Bottleship opens its own address as a visitor
+  would: it asks Cloudflare's public name server (1.1.1.1) for the address, so your home's name
+  server has no say, and the visit passes Cloudflare, the tunnel and Caddy. It looks when an admin
+  has the page open, in the daily self-test while you are online, and when visits show that the
+  tunnel may have another address (at most every 10 minutes).
+- Only Bottleship's own address is published by this page. Your other names wait for your yes on the
+  Cloudflare page, as before.
+
+What follows is the same by hand, or for Direct.
+
 ## Let Bottleship set it up (Settings → Cloudflare)
 
 Bottleship can make the tunnel and its records for you, and keep them right as you add subdomains
@@ -153,5 +192,6 @@ Amazon's checkip (the first that answers), and only uses it when the two agree. 
 - **A self-hosted tunnel** (Pangolin, frp, rathole) on a VPS you control: like Cloudflare's, but
   the server in the middle is yours.
 
-Not yet tested with a real Cloudflare account (noted in issue #29): Settings → Cloudflare is
-tested against a pretend Cloudflare that answers as Cloudflare's API documents.
+Not yet tested with a real Cloudflare account (noted in issue #29): Settings → Cloudflare, and the
+page with the steps, are tested against a pretend Cloudflare that answers as Cloudflare's API
+documents.

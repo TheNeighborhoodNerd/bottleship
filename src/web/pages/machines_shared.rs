@@ -340,7 +340,7 @@ pub(crate) fn machines_table(
     }
     let view = &view;
     let rows = table::arranged(rows, view);
-    // The agent's version is for Settings → Hosts; the health view leaves it out.
+    // The agent's version is for Settings → Host settings; the health view leaves it out.
     let columns: Vec<Column> = Column::ALL
         .into_iter()
         .filter(|column| with_version || *column != Column::Version)

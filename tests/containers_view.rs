@@ -167,6 +167,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -178,6 +179,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -542,6 +544,87 @@ async fn a_password_only_admin_sees_containers_and_none_of_the_two_step_detail()
 }
 
 #[tokio::test]
+async fn only_a_container_with_a_newer_image_is_marked() {
+    let server = Server::new().await;
+    seed(&server).await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE machines SET allowed = 'stats,containers,update' WHERE id = ?1",
+                [MACHINE],
+            )?;
+            for (name, state) in [("sonarr", "newer"), ("pihole", "current")] {
+                db.execute(
+                    "INSERT INTO container_updates
+                     (machine_id, container, image, state, source, can_update, why_not, quadlet, volumes, checked_at,
+                      version_here, version_new)
+                     VALUES (?1, ?2, 'x', ?3, 'registry', 1, NULL, 0, '[\"tv\"]', ?4, '3.0', '4.0')",
+                    (MACHINE, name, state, now()),
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let page = server.get(&mut admin, "/containers?part=containers").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(
+        page.body.matches("class=\"ct-newer\"").count(),
+        1,
+        "{}",
+        page.body
+    );
+    for shown in [
+        "Image update available",
+        "#circle-arrow-up",
+        "/containers/changes#c-machine-0001-sonarr",
+        "Needs update",
+        "Update all",
+    ] {
+        assert!(page.body.contains(shown), "{shown}: {}", page.body);
+    }
+    // "Needs update" lists only what needs it.
+    let only = server
+        .get(&mut admin, "/containers?part=containers&show=updates")
+        .await;
+    assert!(only.body.contains("machine-0001/sonarr"), "{}", only.body);
+    assert!(!only.body.contains("machine-0001/pihole"), "{}", only.body);
+
+    // What is changing asks for the second step, like the update itself.
+    let locked = server.get(&mut admin, "/containers/changes").await;
+    assert!(
+        !locked.body.contains("machine-0001/sonarr"),
+        "{}",
+        locked.body
+    );
+    server
+        .db
+        .call(|db| db.execute("UPDATE sessions SET passed_second_step = 1", []))
+        .await
+        .unwrap();
+    let changes = server.get(&mut admin, "/containers/changes").await;
+    assert_eq!(changes.status, StatusCode::OK, "{}", changes.body);
+    for shown in [
+        "What is changing",
+        "1 container has a newer image; 1 can be updated here.",
+        "value=\"machine-0001/sonarr\"",
+        "3.0 → 4.0",
+        "This image publishes no release notes.",
+        "keeps data in volume tv",
+        "Update 1 container",
+    ] {
+        assert!(changes.body.contains(shown), "{shown}: {}", changes.body);
+    }
+    assert!(
+        !changes.body.contains("machine-0001/pihole"),
+        "{}",
+        changes.body
+    );
+}
+
+#[tokio::test]
 async fn a_host_that_could_not_read_its_containers_says_why_without_its_details() {
     let server = Server::new().await;
     seed(&server).await;
@@ -861,7 +944,7 @@ async fn apps_on_machines_are_found_added_by_a_prefilled_form_and_hidden_for_goo
         form.body
     );
     // It says where the app runs and where its key is.
-    for shown in ["Found on Basement box.", "In Sonarr: Settings, General"] {
+    for shown in ["Found on Basement box.", ">In Sonarr: Settings, General"] {
         assert!(form.body.contains(shown), "{shown}: {}", form.body);
     }
     // Any found app stays chosen, not only those the network page suggests.
@@ -884,6 +967,10 @@ async fn apps_on_machines_are_found_added_by_a_prefilled_form_and_hidden_for_goo
         )
         .await;
     assert!(!odd.body.contains("javascript:alert"), "{}", odd.body);
+    // Nothing is chosen, so no app's key is spoken of yet; the page's script
+    // has the words for when one is.
+    assert!(!odd.body.contains(">In Sonarr:"), "{}", odd.body);
+    assert!(odd.body.contains("client id:client secret"), "{}", odd.body);
 
     // Hide it: gone from the list, counted, and kept after another look.
     let hide = server

@@ -1,12 +1,14 @@
 #!/bin/sh
-# Sets up Bottleship, Caddy and Ghostship on this machine (#513). Get it and run it:
+# Sets up Bottleship, Caddy (or the Traefik you have) and Ghostship on this machine (#513). Get it and run it:
 #
 #   podman run --rm ghcr.io/theneighborhoodnerd/bottleship:latest setup-script > setup.sh
 #   sh setup.sh
 #
 # It looks first, shows everything it would change, and asks once. If anything goes wrong, or
 # you press Ctrl-C, it puts everything back. `sh setup.sh undo` takes it all out again later.
-# It never restarts a running Caddy, presses "Go online", or touches a router or firewall.
+# It never restarts a running Caddy, presses "Go online", or touches a router or firewall. If a
+# Traefik in a container has ports 80 and 443, Bottleship uses that one, and no Caddy is
+# installed. If that Traefik lacks a start setting, it says so, and restarts it once if you agree.
 set -u
 umask 022
 
@@ -20,7 +22,14 @@ Choices:
   --address ADDRESS   The web address for Bottleship, like home.example.com
   --replace           If a site in Caddy has that address already, replace it
   --ghostship WHICH   none, readings, or containers (full control of this machine)
+  --disks             Let Ghostship show the other disks here too: it gets each one
+                      read-only (without --yes, this is asked)
   --image IMAGE       Which Bottleship to install, if it is not installed yet
+  --traefik-api ADDRESS
+                      The address of the API of your Traefik, if it has no port of its own
+  --traefik-user NAME The name for it, if it asks for one. The password is asked for; with
+                      --yes, it is the first line of standard input
+  --even-open         With undo --yes: let go of Traefik even if apps become open to anyone
   --yes               Ask nothing
 '
 
@@ -78,6 +87,8 @@ version_at_least() {
 BACKUP=
 PART=main
 CHANGING=
+# How the terminal was, while a password is typed.
+HIDDEN=
 
 note() { printf '%s\n' "$*" >> "$BACKUP/$PART.steps"; }
 
@@ -149,6 +160,11 @@ put_back() {
     tac "$BACKUP/$1.steps" > "$BACKUP/$1.back"
     : > "$BACKUP/$1.left"
     while read -r what arg <&3; do
+        # Without its folder Bottleship couldn't take its file out of Traefik any more.
+        if grep -q '^traefik-file' "$BACKUP/$1.left"; then
+            printf '%s %s\n' "$what" "$arg" >> "$BACKUP/$1.left"
+            continue
+        fi
         put_back_step "$what" "$arg" || printf '%s %s\n' "$what" "$arg" >> "$BACKUP/$1.left"
     done 3< "$BACKUP/$1.back"
     rm -f "$BACKUP/$1.done"
@@ -162,6 +178,12 @@ put_back() {
 put_back_step() {
     case $1 in
         file) restore "$2" ;;
+        parent)
+            # Its group and mode from before, if the folder is still a folder.
+            if sudo test -d "$ROOT/opt/bottleship" && ! sudo test -L "$ROOT/opt/bottleship"; then
+                sudo chgrp "${2% *}" "$ROOT/opt/bottleship" && sudo chmod "${2#* }" "$ROOT/opt/bottleship"
+            fi
+            ;;
         made) remove_made "$2" ;;
         caddyfile) put_back_caddyfile ;;
         caddyfile-owner) ! sudo test -e "$CADDYFILE" || sudo chown "${2:?}" "$CADDYFILE" ;;
@@ -175,7 +197,11 @@ put_back_step() {
             sudo systemctl stop caddy.service || return 1
             [ "$2" = enabled ] || sudo systemctl disable caddy.service
             ;;
-        caddy-installed) return 0 ;;
+        caddy-installed | traefik-lines) return 0 ;;
+        traefik-file) bottleship traefik-disconnect --even-open > /dev/null 2>&1 ;;
+        traefik-restart) put_back_traefik ;;
+        traefik-api) sudo rm -f "${2:?}" ;;
+        traefik-folder) sudo rmdir "${2:?}" 2> /dev/null || true ;;
         restart) restart_bottleship > /dev/null 2>&1 ;;
         reload) services daemon-reload ;;
         podman-socket) sudo systemctl daemon-reload && sudo systemctl try-restart podman.socket ;;
@@ -225,9 +251,9 @@ fail() {
     printf '\nThat did not work: %s\n' "$*" >&2
     if [ "$PART" = ghostship ]; then
         if put_back ghostship; then
-            say "Bottleship and Caddy are set up. Only Ghostship failed, and was taken out again." >&2
+            say "Bottleship and $PROXY_NAME are set up. Only Ghostship failed, and was taken out again." >&2
         else
-            say "Bottleship and Caddy are set up. Ghostship failed, and some of it is still there." >&2
+            say "Bottleship and $PROXY_NAME are set up. Ghostship failed, and some of it is still there." >&2
         fi
         exit 1
     fi
@@ -247,6 +273,7 @@ fail() {
 stopped() {
     # It may come while something's words go to a file.
     exec 1>&8 2>&9
+    [ -z "$HIDDEN" ] || stty "$HIDDEN"
     [ -z "$CHANGING" ] || fail "it was stopped."
     exit 1
 }
@@ -400,6 +427,7 @@ LINES
 }
 
 refuse_by_hand() {
+    [ "$PROXY_NAME" != Traefik ] || refuse_traefik "$@"
     {
         say
         say "To connect Bottleship to your Caddy by hand, follow"
@@ -417,6 +445,637 @@ refuse_by_hand() {
     } >&2
     refuse "$@"
 }
+
+# --- Traefik ----------------------------------------------------------------------------------
+
+# Which proxy this run is about.
+PROXY_NAME=Caddy
+# The container, its engine, and what was found out about it.
+TRAEFIK=
+TRAEFIK_MANY=
+TRAEFIK_MODE=
+TRAEFIK_VERSION=
+TRAEFIK_FOLDER=
+TRAEFIK_PORT=
+TRAEFIK_UNIT=
+TRAEFIK_PASSWORD=
+# The network Bottleship's container has to join, and which it has now.
+JOIN=
+KEEP_DEFAULT=yes
+NAMELESS=
+# Where Traefik's folder is in Bottleship's container.
+INSIDE=/etc/traefik/dynamic
+
+traefik_env() {
+    cat <<LINES
+BOTTLESHIP_TRAEFIK_DIR$1$INSIDE
+BOTTLESHIP_CADDY_UPSTREAM$1$CONTAINER:8585
+LINES
+}
+
+traefik_quadlet() {
+    say "Volume=${TRAEFIK_FOLDER:-/your/traefik/dynamic}:$INSIDE"
+    traefik_env '=' | sed 's/^/Environment=/'
+    # An empty one first: Podman's own kind of network can't be there beside a named one.
+    if [ -n "$JOIN" ]; then
+        [ -z "$NAMELESS" ] || say "Network="
+        say "Network=$JOIN"
+    fi
+}
+
+# What Bottleship's container gets, as its file has it.
+traefik_lines() {
+    if [ "$MODE" = docker ]; then
+        say "services:"
+        say "  $SERVICE:"
+        say "    volumes:"
+        say "      - ${TRAEFIK_FOLDER:-/your/traefik/dynamic}:$INSIDE"
+        say "    environment:"
+        traefik_env ': ' | sed 's/^/      /'
+        [ -n "$JOIN" ] || return 0
+        say "    networks:"
+        [ -z "$KEEP_DEFAULT" ] || say "      - default"
+        say "      - bottleship-traefik"
+        say "networks:"
+        say "  bottleship-traefik:"
+        say "    external: true"
+        say "    name: $JOIN"
+    else
+        if [ -n "$TRAEFIK_UNIT" ]; then
+            say "[Unit]"
+            say "After=$TRAEFIK_UNIT"
+        fi
+        say "[Container]"
+        traefik_quadlet
+    fi
+}
+
+TRAEFIK_GUIDE=https://github.com/TheNeighborhoodNerd/bottleship/blob/main/docs/TRAEFIK.md
+
+refuse_traefik() {
+    {
+        say
+        say "To connect Bottleship to your Traefik by hand, follow"
+        say "$TRAEFIK_GUIDE"
+        say "Bottleship's container needs these, and a network that Traefik is on too:"
+        say
+        traefik_lines
+    } >&2
+    refuse "$@"
+}
+
+# Traefik only takes these when it starts. Where the script can't add them, the owner can.
+refuse_until_started_with() {
+    {
+        say
+        say "Your Traefik ($TRAEFIK) needs these start settings. Add them where it has its others,"
+        say "restart it, then run this again:"
+        say
+        if [ -z "$TRAEFIK_FOLDER" ]; then
+            say "  --providers.file.directory=$INSIDE"
+            say "  --providers.file.watch=true"
+        fi
+        [ -n "$TRAEFIK_API_ON" ] || say "  --api=true"
+        say
+        [ -n "$TRAEFIK_FOLDER" ] || say "The folder must be one of this machine's, shared with Traefik's container."
+        [ -n "$TRAEFIK_API_ON" ] || say "The API also needs an address and a password. The guide has both:"
+        [ -n "$TRAEFIK_API_ON" ] || say "$TRAEFIK_GUIDE"
+    } >&2
+    refuse "$@"
+}
+
+# Start settings of Bottleship's own for Traefik (2026-12-24), put before the owner's arguments in
+# a file of its own. Traefik restarts once for them, and goes back if its sites don't return.
+TRAEFIK_FILE=
+# The folder as this script reaches it.
+FOLDER_HERE=
+TRAEFIK_DIR=
+TRAEFIK_SERVICE=
+NEW_FOLDER=
+API_PORT=
+API_ADDRESS_TOO=
+API_USER=bottleship
+# How long Traefik gets to restart, and its sites to come back, in seconds.
+RESTART_LIMIT=90
+SITES_LIMIT=60
+# Where that folder is in Traefik's container.
+TRAEFIK_INSIDE=/etc/traefik/bottleship
+
+start_settings() {
+    if [ -n "$NEW_FOLDER" ]; then
+        say "--providers.file.directory=$TRAEFIK_INSIDE"
+        say "--providers.file.watch=true"
+    fi
+    [ -n "$API_PORT" ] || return 0
+    say "--api=true"
+    [ -z "$API_ADDRESS_TOO" ] || say "--entrypoints.traefik.address=:$API_PORT"
+}
+
+traefik_entrypoint() {
+    printf '["/entrypoint.sh"'
+    start_settings | sed 's/.*/, "&"/' | tr -d '\n'
+    say "]"
+}
+
+traefik_volume() {
+    # Fedora and its family let containers share a folder only when it is marked for that.
+    mark=
+    [ "$(getenforce 2> /dev/null)" != Enforcing ] || mark=,z
+    say "$TRAEFIK_FOLDER:$TRAEFIK_INSIDE:ro$mark"
+}
+
+traefik_service() {
+    say "  $TRAEFIK_SERVICE:"
+    say "    entrypoint: $(traefik_entrypoint)"
+    [ -n "$NEW_FOLDER" ] || return 0
+    say "    volumes:"
+    say "      - $(traefik_volume)"
+}
+
+traefik_file() {
+    say "# Made by Bottleship's setup script: start settings for Traefik, before its own."
+    if [ "$MODE" = docker ]; then
+        say "services:"
+        traefik_service
+    else
+        say "[Container]"
+        say "Entrypoint=$(traefik_entrypoint)"
+        [ -z "$NEW_FOLDER" ] || say "Volume=$(traefik_volume)"
+    fi
+}
+
+cannot_add() {
+    [ -z "$NEW_FOLDER" ] || TRAEFIK_FOLDER=
+    refuse_until_started_with "$LACKS This script can't add that by itself: $1."
+}
+
+of_traefik() { engine container inspect --format "$1" "$TRAEFIK" 2> /dev/null; }
+
+look_at_start_settings() {
+    if [ -z "$TRAEFIK_FOLDER" ]; then
+        LACKS="your Traefik doesn't read settings files from a folder yet."
+    else
+        LACKS="your Traefik's API is off, and without it Bottleship can't check anything."
+    fi
+    [ -z "$CONNECTED" ] || cannot_add "Bottleship is set up for another way of starting Traefik"
+    no_room=$(sed -n 's/^no-room //p' "$WORK/how")
+    [ -z "$no_room" ] || cannot_add "$no_room"
+    grep -q '^room' "$WORK/how" || cannot_add "this Bottleship is too old for it"
+    command -v curl > /dev/null || cannot_add "it needs curl, to see that your sites come back"
+
+    id=$(of_traefik '{{.Id}}')
+    for other in $(engine ps -q); do
+        [ "$(engine container inspect --format '{{.HostConfig.NetworkMode}}' "$other" 2> /dev/null)" != "container:$id" ] \
+            || cannot_add "another container uses Traefik's network, and would lose it"
+    done
+    [ "$(of_traefik '{{.Image}}')" = "$(engine image inspect --format '{{.Id}}' "$(of_traefik '{{.Config.Image}}')" 2> /dev/null)" ] \
+        || cannot_add "a restart would change its version, because its image was fetched again since it was started"
+    FOLDER_HERE=$ROOT$TRAEFIK_FOLDER
+    if [ "$MODE" = docker ]; then look_at_traefik_compose; else look_at_traefik_unit; fi
+
+    if [ -z "$TRAEFIK_FOLDER" ]; then
+        NEW_FOLDER=yes
+        TRAEFIK_FOLDER=$HOME/.local/share/bottleship-traefik
+        FOLDER_HERE=$TRAEFIK_FOLDER
+        case $TRAEFIK_FOLDER in *[!A-Za-z0-9/._-]*) cannot_add "your home folder has an unusual name" ;; esac
+        ! sudo test -e "$FOLDER_HERE" || cannot_add "there is a $TRAEFIK_FOLDER already"
+    fi
+    if [ -z "$TRAEFIK_API_ON" ]; then
+        API_PORT=$(sed -nE 's/^room-api ([0-9]+).*/\1/p' "$WORK/how")
+        API_ADDRESS_TOO=$(sed -nE 's/^room-api [0-9]+ (unset)$/\1/p' "$WORK/how")
+        ! sudo test -e "$FOLDER_HERE/bottleship-api.yml" || cannot_add "there is a $TRAEFIK_FOLDER/bottleship-api.yml already"
+    fi
+
+    find_sites
+    if [ -s "$WORK/labels" ] && [ ! -s "$WORK/sites" ]; then
+        cannot_add "it couldn't find your sites' addresses, so it couldn't tell whether they come back"
+    fi
+    ask_sites first
+    if [ -s "$WORK/sites" ] && ! grep -qrv ' 000$' "$WORK/first"; then
+        cannot_add "none of your sites answered on this machine, so it couldn't tell whether they come back"
+    fi
+}
+
+# Compose must mean this Traefik, and nothing else about it may change when it starts again.
+look_at_traefik_compose() {
+    TRAEFIK_DIR=$(of_traefik '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')
+    TRAEFIK_SERVICE=$(of_traefik '{{index .Config.Labels "com.docker.compose.service"}}')
+    case $TRAEFIK_DIR:$TRAEFIK_SERVICE in
+        /*:*[!A-Za-z0-9._-]*) cannot_add "its name in Docker Compose is unusual" ;;
+        /*:?*) ;;
+        *) cannot_add "it wasn't started with Docker Compose" ;;
+    esac
+    started_with=$(of_traefik '{{index .Config.Labels "com.docker.compose.project.config_files"}}')
+    case ${started_with#"$TRAEFIK_DIR"/} in
+        compose.yaml | compose.yml | docker-compose.yaml | docker-compose.yml) ;;
+        *) cannot_add "it has more than one Docker Compose file, or one with an unusual name" ;;
+    esac
+    for file in compose.override.yaml compose.override.yml docker-compose.override.yaml docker-compose.override.yml; do
+        ! sudo test -e "$TRAEFIK_DIR/$file" || cannot_add "there is a $TRAEFIK_DIR/$file already"
+    done
+    [ "$(traefik_compose ps -q "$TRAEFIK_SERVICE" 2> /dev/null)" = "$(of_traefik '{{.Id}}')" ] \
+        || cannot_add "its Docker Compose was started with another project name"
+    is=$(traefik_compose config --hash "$TRAEFIK_SERVICE" 2> /dev/null | awk '{ print $2 }')
+    if [ -z "$is" ] || [ "$is" != "$(of_traefik '{{index .Config.Labels "com.docker.compose.config-hash"}}')" ]; then
+        cannot_add "its Docker Compose file isn't as it was when Traefik was started, so a restart would change more"
+    fi
+    TRAEFIK_FILE=$TRAEFIK_DIR/compose.override.yaml
+}
+
+look_at_traefik_unit() {
+    TRAEFIK_UNIT=$(of_traefik '{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}')
+    from=
+    [ -z "$TRAEFIK_UNIT" ] || from=$(services show -p SourcePath --value "$TRAEFIK_UNIT")
+    case $from in *.container) ;; *) cannot_add "it wasn't started from a .container file" ;; esac
+    version_at_least "$(podman_version)" 5.0 || cannot_add "that needs Podman 5"
+    TRAEFIK_FILE=$from.d/bottleship.conf
+    ! sudo test -e "$TRAEFIK_FILE" || cannot_add "there is a $TRAEFIK_FILE already"
+    ! sudo grep -qE '^[[:space:]]*Pull=(always|newer)' "$from" || cannot_add "it fetches a newer Traefik whenever it starts"
+    since=$(of_traefik '{{.Created.Unix}}')
+    [ -n "$since" ] || cannot_add "it couldn't tell since when it runs"
+    [ -z "$(sudo find "$from" "$from.d" -newermt "@$since" 2> /dev/null)" ] \
+        || cannot_add "its .container file was changed since Traefik was started, so a restart would change more"
+}
+
+traefik_compose() { (cd "$TRAEFIK_DIR" && $DOCKER compose "$@"); }
+
+# The addresses in the labels of containers and in Traefik's folder: $WORK/sites.
+find_sites() {
+    for one in $(engine ps -q); do
+        engine container inspect --format '{{json .Config.Labels}}' "$one" 2> /dev/null
+    done | grep -E '"traefik[.]' > "$WORK/labels"
+    # shellcheck disable=SC2016 # Traefik's own quotes.
+    {
+        cat "$WORK/labels"
+        [ -n "$NEW_FOLDER" ] || sudo find "$ROOT$TRAEFIK_FOLDER" -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.toml' \) -exec cat {} +
+    } 2> /dev/null | grep -oE 'Host\(`[A-Za-z0-9._-]+`' | sed 's/^Host(`//; s/`$//' | sort -u > "$WORK/all-sites"
+    head -n 40 "$WORK/all-sites" > "$WORK/sites"
+}
+
+# ask_sites NAME: what each site answers on this machine now, in $WORK/NAME. Nothing goes out.
+ask_sites() {
+    rm -rf "${WORK:?}/${1:?}"
+    mkdir "$WORK/$1"
+    while read -r site <&3; do
+        for scheme in http https; do
+            curl -qks -o /dev/null --noproxy '*' --max-time 5 --resolve "$site:80:127.0.0.1" \
+                --resolve "$site:443:127.0.0.1" -w "$scheme %{http_code}\n" "$scheme://$site/"
+        done > "$WORK/$1/$site" 2> /dev/null &
+    done 3< "$WORK/sites"
+    wait
+}
+
+# Sites that answered before and answer something else now: $WORK/away. In an undo, the ones that
+# don't answer at all: Bottleship's sign-in was taken out too.
+sites_away() {
+    while read -r site <&3; do
+        while read -r scheme was <&4; do
+            now=$(sed -n "s/^$scheme //p" "$WORK/now/$site")
+            case $COMMAND:$was:$now in
+                *:000:* | "$COMMAND:$now:$now") ;;
+                undo:*:000) say "$scheme://$site" ;;
+                undo:* | *:404:* | *:5??:*) ;;
+                *) say "$scheme://$site ($was before, $now now)" ;;
+            esac
+        done 4< "$WORK/before/$site"
+    done 3< "$WORK/sites" > "$WORK/away"
+    [ -s "$WORK/away" ]
+}
+
+sites_come_back() {
+    until_then=$(($(date +%s) + SITES_LIMIT))
+    down=0
+    while :; do
+        pause 2
+        if [ "$(of_traefik '{{.State.Running}}')" = true ]; then
+            ask_sites now
+            sites_away || return 0
+        else
+            say "Traefik isn't running" > "$WORK/away"
+            # It doesn't start, so waiting only keeps the sites away.
+            down=$((down + 1))
+            [ "$down" -lt 5 ] || return 1
+        fi
+        [ "$(date +%s)" -lt "$until_then" ] || return 1
+        [ -z "$ROOT" ] || return 1
+    done
+}
+
+# With a limit, and out of reach of Ctrl-C: Compose stopped halfway leaves no Traefik at all.
+restart_traefik() {
+    case $MODE in
+        docker) (trap '' INT HUP && cd "$TRAEFIK_DIR" && ${DOCKER%docker} timeout -k 5 "$RESTART_LIMIT" docker compose up -d --no-deps --pull never "$TRAEFIK_SERVICE") ;;
+        rootless) (trap '' INT HUP && systemctl --user daemon-reload && timeout -k 5 "$RESTART_LIMIT" systemctl --user restart "$TRAEFIK_UNIT") ;;
+        *) (trap '' INT HUP && sudo systemctl daemon-reload && sudo timeout -k 5 "$RESTART_LIMIT" systemctl restart "$TRAEFIK_UNIT") ;;
+    esac < /dev/null > "$WORK/why" 2>&1
+}
+
+add_start_settings() {
+    who_is_bottleship || fail "it couldn't tell which user Bottleship runs as."
+    # Root in Traefik's container, seen from here. The files are its own to read, because a
+    # Traefik without extra rights (cap_drop: ALL) can't open those of others.
+    root=0
+    root_group=0
+    if [ "$MODE" = rootless ]; then
+        root=$(id -u)
+        root_group=$(id -g)
+    fi
+    printf '%s\n' "$TRAEFIK" "$TRAEFIK_UNIT" "$TRAEFIK_DIR" "$TRAEFIK_SERVICE" "$TRAEFIK_FILE" > "$BACKUP/traefik-how"
+    if [ -n "$NEW_FOLDER" ]; then
+        note "traefik-folder $FOLDER_HERE"
+        { mkdir -p "$(dirname "$FOLDER_HERE")" \
+            && sudo install -d -o "$OWNER" -g "$root_group" -m 750 "$FOLDER_HERE"; } || fail "the folder $TRAEFIK_FOLDER couldn't be made."
+    fi
+    if [ -n "$API_PORT" ]; then
+        # The password stays in here: Traefik's file has only its hash.
+        (umask 077 && tool traefik-look api-file < /dev/null > "$WORK/api") || fail "a password for Traefik's API couldn't be made."
+        TRAEFIK_PASSWORD=$(head -n 1 "$WORK/api")
+        note "traefik-api $FOLDER_HERE/bottleship-api.yml"
+        sed 1d "$WORK/api" > "$WORK/api.yml"
+        rm -f "$WORK/api"
+        sudo install -o "$root" -g "$root_group" -m 600 "$WORK/api.yml" "$FOLDER_HERE/bottleship-api.yml" \
+            || fail "$TRAEFIK_FOLDER/bottleship-api.yml couldn't be written."
+    fi
+    ask_sites before
+    # Before the file, so that putting back restarts Traefik after the file is gone.
+    note traefik-restart
+    traefik_file > "$WORK/start"
+    put "$WORK/start" "$TRAEFIK_FILE" || fail "$TRAEFIK_FILE couldn't be written."
+    say "Restarting Traefik..."
+    if ! restart_traefik; then
+        tail -n 5 "$WORK/why" >&2
+        fail "Traefik didn't restart."
+    fi
+    sites_come_back || fail "your sites didn't come back as they were:
+$(sed 's/^/  /' "$WORK/away")"
+    say "Your sites are back."
+}
+
+put_back_traefik() {
+    { read -r TRAEFIK; read -r TRAEFIK_UNIT; read -r TRAEFIK_DIR; read -r TRAEFIK_SERVICE; } < "$BACKUP/traefik-how" || return 1
+    if [ ! -d "$WORK/before" ] && command -v curl > /dev/null; then
+        # Much later, in an undo: only the labels say which sites there are.
+        NEW_FOLDER=yes
+        find_sites
+        ask_sites before
+    fi
+    say "Restarting Traefik as it was..."
+    if ! restart_traefik; then
+        tail -n 5 "$WORK/why" >&2
+        return 1
+    fi
+    [ -d "$WORK/before" ] || return 0
+    sites_come_back || {
+        say "Traefik has its old start settings again, but these don't answer as before:"
+        sed 's/^/  /' "$WORK/away"
+    } >&2
+}
+
+# Running containers made from an image called traefik.
+search_traefik() {
+    kept_mode=$MODE
+    for MODE in rootless rootful docker; do
+        has_engine || continue
+        for name in $(engine ps --format '{{.Names}} {{.Image}}' 2> /dev/null \
+            | awk '{ image = $2; sub(/.*\//, "", image); if (image ~ /^traefik([:@]|$)/) print $1 }'); do
+            [ -z "$TRAEFIK" ] || TRAEFIK_MANY=yes
+            TRAEFIK=$name
+            TRAEFIK_MODE=$MODE
+        done
+    done
+    MODE=$kept_mode
+}
+
+# Only where Caddy couldn't be set up: something else has its ports.
+look_for_traefik() {
+    ! systemctl is-active --quiet caddy.service || return 0
+    search_traefik
+    [ -n "$TRAEFIK" ] || return 0
+    if [ -z "$(sudo ss -Hltn 'sport = :80 or sport = :443' 2> /dev/null)" ]; then
+        say "Traefik runs here too ($TRAEFIK), but not on ports 80 and 443, so this is about Caddy."
+        TRAEFIK=
+        return
+    fi
+    PROXY_NAME=Traefik
+}
+
+networks_of() {
+    # shellcheck disable=SC2016 # Go's, not the shell's.
+    engine container inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$1"
+}
+
+TRAEFIK_API_ON=
+look_at_traefik() {
+    [ -n "$TRAEFIK" ] || refuse "Bottleship is set up for Traefik, but no Traefik container is running."
+    [ -z "$TRAEFIK_MANY" ] || refuse_traefik "more than one Traefik is running, and this script can't tell which one to use."
+    [ "$TRAEFIK_MODE" = "$MODE" ] || refuse_traefik "Bottleship and Traefik don't run in the same place (Docker, Podman, or Podman as root), so they can't share a network."
+    swarm=$(engine container inspect --format '{{index .Config.Labels "com.docker.swarm.service.name"}}' "$TRAEFIK" 2> /dev/null)
+    case $swarm in '' | '<no value>') ;; *) refuse_traefik "your Traefik runs in Docker Swarm, and this script doesn't know how to work with that." ;; esac
+    TRAEFIK_VERSION=$(engine exec "$TRAEFIK" traefik version 2> /dev/null | awk '$1 == "Version:" { print $2 }')
+    case $TRAEFIK_VERSION in
+        3.*) ;;
+        '') refuse_traefik "it couldn't tell which version your Traefik is." ;;
+        *) refuse_traefik "your Traefik is $TRAEFIK_VERSION. Bottleship works with Traefik 3." ;;
+    esac
+
+    # How it was started may hold keys: it only goes from one program to the next.
+    engine container inspect --format '{{json .}}' "$TRAEFIK" 2> /dev/null | tool traefik-look files > "$WORK/files" 2> "$WORK/why" \
+        || refuse "this Bottleship is too old for this script, or its image couldn't be fetched. Update Bottleship first."
+    # In its container, so also one in a volume or in the image.
+    settings=
+    while read -r file <&3; do
+        engine exec "$TRAEFIK" test -f "$file" < /dev/null > /dev/null 2>&1
+        case $? in
+            0)
+                settings=$file
+                engine exec "$TRAEFIK" test -s "$file" < /dev/null || refuse_traefik "Traefik's settings file, $file, is empty."
+                break
+                ;;
+            1) ;;
+            *) refuse_traefik "it couldn't look in Traefik's container for a settings file." ;;
+        esac
+    done 3< "$WORK/files"
+    {
+        engine container inspect --format '{{json .}}' "$TRAEFIK"
+        [ -z "$settings" ] || engine exec "$TRAEFIK" cat "$settings"
+    } 2> /dev/null | tool traefik-look how > "$WORK/how" 2> "$WORK/why" || refuse_traefik "$(tail -n 1 "$WORK/why")"
+
+    found_folder=$(sed -n 's/^folder //p' "$WORK/how")
+    TRAEFIK_PORT=$(sed -n 's/^api //p' "$WORK/how")
+    grep -q '^api-off$' "$WORK/how" || TRAEFIK_API_ON=yes
+    odd=$(sed -n 's/^folder-unusual //p' "$WORK/how")
+    [ -z "$odd" ] || refuse_traefik "Traefik reads settings files from $odd, and this script can't tell where that is on this machine. It must be a folder shared by its path, with only plain letters in it."
+    odd=$(sed -n 's/^folder-inside //p' "$WORK/how")
+    [ -z "$odd" ] || refuse_traefik "Traefik reads settings files from $odd, which is only inside its container. Share a folder of this machine there first."
+    TRAEFIK_FOLDER=$found_folder
+    if [ -z "$TRAEFIK_FOLDER" ] || [ -z "$TRAEFIK_API_ON" ]; then look_at_start_settings; fi
+    [ -n "$NEW_FOLDER" ] || sudo test -d "$ROOT$TRAEFIK_FOLDER" || refuse_traefik "Traefik's settings folder, $TRAEFIK_FOLDER, isn't there."
+
+    [ -z "$CONNECTED" ] || return 0
+    TRAEFIK_UNIT=$(engine container inspect --format '{{index .Config.Labels "PODMAN_SYSTEMD_UNIT"}}' "$TRAEFIK" 2> /dev/null)
+    case $TRAEFIK_UNIT in *[!A-Za-z0-9@_.-]*) TRAEFIK_UNIT= ;; esac
+    choose_network
+    [ -n "$NEW_FOLDER" ] || can_write_there
+}
+
+# One that both are on, or one of Traefik's for Bottleship to join.
+choose_network() {
+    sed -n 's/^network //p' "$WORK/how" > "$WORK/networks"
+    [ -s "$WORK/networks" ] || refuse_traefik "your Traefik is on no network of its own, so Bottleship can't share one with it."
+    JOIN=$(head -n 1 "$WORK/networks")
+    [ -z "$NEW" ] || return 0
+    how=$(engine container inspect --format '{{.HostConfig.NetworkMode}}' "$CONTAINER")
+    case $how in
+        host | none | container:* | ns:*) refuse_traefik "Bottleship's container has a network setting ($how) that doesn't go with one of Traefik's." ;;
+        pasta* | slirp4netns*) NAMELESS=yes ;;
+    esac
+    networks_of "$CONTAINER" > "$WORK/has"
+    if grep -qxFf "$WORK/networks" "$WORK/has"; then
+        JOIN=
+        return
+    fi
+    if [ "$MODE" = docker ]; then
+        grep -qxF "$(label com.docker.compose.project)_default" "$WORK/has" || KEEP_DEFAULT=
+    elif [ -n "$NAMELESS" ] && ! version_at_least "$(podman_version)" 5.0 && sudo grep -q '^[[:space:]]*Network=' "$UNIT_FILE"; then
+        refuse_traefik "Bottleship's file has a Network line that doesn't go with one of Traefik's. Take it out first: $UNIT_FILE"
+    fi
+}
+
+# In its container Bottleship gets the folder itself, so who may open those above it is no matter.
+can_write_there() {
+    who_is_bottleship || refuse "it couldn't tell which user Bottleship runs as."
+    # shellcheck disable=SC2016 # For the other shell.
+    sudo sh -c 'cd "$1" && for may in -w -x; do setpriv --reuid "$2" --regid "$3" --clear-groups test "$may" . || exit 1; done' \
+        sh "$ROOT$TRAEFIK_FOLDER" "$OWNER" "$GROUP" && return 0
+    refuse "Bottleship may not write in $TRAEFIK_FOLDER. This lets it, and leaves the files in it as they are:
+  sudo chgrp $GROUP $TRAEFIK_FOLDER && sudo chmod g+rwx $TRAEFIK_FOLDER
+Then run this again."
+}
+
+# read_hidden: a line in $typed, not shown.
+read_hidden() {
+    if [ -t 0 ]; then
+        HIDDEN=$(stty -g)
+        stty -echo
+    fi
+    IFS= read -r typed || typed=
+    [ -z "$HIDDEN" ] || stty "$HIDDEN"
+    HIDDEN=
+    echo
+}
+
+# Where Bottleship asks Traefik, and with which name and password.
+choose_api() {
+    if [ -n "$API_PORT" ]; then
+        TRAEFIK_API=http://$TRAEFIK:$API_PORT
+        TRAEFIK_USER=$API_USER
+    elif [ -z "$TRAEFIK_API" ] && [ -n "$TRAEFIK_PORT" ]; then
+        TRAEFIK_API=http://$TRAEFIK:$TRAEFIK_PORT
+    elif [ "$COMMAND" != plan ]; then
+        if [ -z "$TRAEFIK_API" ] && [ -z "$YES" ]; then
+            say "Your Traefik's API has an address of its own, the one its dashboard is at."
+            printf 'That address (like https://traefik.example.com): '
+            read -r TRAEFIK_API || TRAEFIK_API=
+            [ -t 0 ] || echo
+            printf 'The name it asks for (leave it empty if it asks for none): '
+            read -r TRAEFIK_USER || TRAEFIK_USER=
+            [ -t 0 ] || echo
+        fi
+        [ -n "$TRAEFIK_API" ] || refuse "your Traefik's API has an address of its own. Add it: --traefik-api https://traefik.example.com (and --traefik-user NAME, if it asks for one)."
+        if [ -n "$TRAEFIK_USER" ]; then
+            [ -n "$YES" ] || printf 'The password for %s: ' "$TRAEFIK_USER"
+            read_hidden
+            TRAEFIK_PASSWORD=$typed
+            [ -n "$TRAEFIK_PASSWORD" ] || refuse "it needs the password for $TRAEFIK_USER."
+        fi
+    fi
+    case $TRAEFIK_API in
+        '') ;;
+        *[!A-Za-z0-9.:/_-]*) refuse "\"$TRAEFIK_API\" isn't an address." ;;
+        http://* | https://*) ;;
+        *) refuse "\"$TRAEFIK_API\" isn't an address: it starts with http:// or https://." ;;
+    esac
+}
+
+# Compose must mean the same Bottleship when this script calls it.
+look_at_compose() {
+    [ "$MODE" = docker ] && [ -z "$NEW" ] || return 0
+    case $files in
+        "$COMPOSE_DIR"/*) ;;
+        *) refuse_traefik "Bottleship's Docker Compose file isn't in the folder it was started from." ;;
+    esac
+    [ -n "$(compose ps -q "$SERVICE" 2> /dev/null)" ] \
+        || refuse_traefik "Bottleship's Docker Compose was started with another project name."
+}
+
+decide_traefik() {
+    look_for_ghostship
+    if [ -n "$CONNECTED" ] && bottleship traefik-look on > /dev/null 2>&1; then
+        TRAEFIK_VERSION=
+        describe
+        [ -z "$ADDRESS" ] || say "Bottleship is connected to Traefik already. To change its address, use Settings, then Proxy."
+        ADDRESS=
+        return
+    fi
+    look_at_traefik
+    [ -n "$CONNECTED" ] || look_at_compose
+    if [ -z "$CONNECTED" ] && [ "$MODE" != docker ] && sudo test -e "$UNIT_FILE.d/traefik.conf"; then
+        refuse_traefik "there is a $UNIT_FILE.d/traefik.conf already."
+    fi
+    describe
+    choose_address
+    choose_api
+}
+
+show_traefik_plan() {
+    if [ -n "$TRAEFIK_FILE" ]; then
+        [ -z "$NEW_FOLDER" ] || say "- Make the folder $TRAEFIK_FOLDER, for settings files Traefik reads"
+        [ -z "$API_PORT" ] || say "- Put a long password on Traefik's API, in $TRAEFIK_FOLDER/bottleship-api.yml. Its port, $API_PORT, stays closed to your network"
+        say "- Give Traefik these start settings, in a file of Bottleship's own: $TRAEFIK_FILE"
+        start_settings | sed 's/^/      /'
+        say "  TRAEFIK RESTARTS ONCE for this, and your sites are away for a few seconds. If they don't come"
+        say "  back as they were, that file goes and Traefik restarts as it was"
+    fi
+    if [ -z "$CONNECTED" ]; then
+        say "- Let Bottleship's container read and write Traefik's settings folder, $TRAEFIK_FOLDER"
+        others=0
+        [ -n "$NEW_FOLDER" ] || others=$(sudo find "$ROOT$TRAEFIK_FOLDER" -mindepth 1 -maxdepth 1 ! -name bottleship.yml | wc -l)
+        [ "$others" = 0 ] || say "  (It holds $others other files or folders. Bottleship leaves them as they are, but can see those it may read. Keep keys somewhere else.)"
+        [ -z "$JOIN" ] || say "- Put Bottleship's container on Traefik's network, $JOIN"
+        if [ -n "$NEW" ]; then
+            say "- For both, give Bottleship's container these:"
+        else
+            say "- For that, give Bottleship's container these, and restart it (a few seconds):"
+        fi
+        traefik_lines | sed 's/^/      /'
+    fi
+    [ -n "$SEND" ] || return 0
+    say "- Tell Traefik to send ${ADDRESS:-the web address you give} to Bottleship, and put its sign-in before your apps,"
+    say "  in one file of Bottleship's own: $TRAEFIK_FOLDER/bottleship.yml"
+    if [ -n "$TRAEFIK_FILE" ]; then
+        say "  (Your own Traefik files and labels stay as they are)"
+    else
+        say "  (Your Traefik isn't restarted, and its labels, start settings and other files stay as they are)"
+    fi
+    if [ -n "$TRAEFIK_PORT" ] && [ -z "$TRAEFIK_USER" ]; then
+        say "  (Traefik's API has no password. Anyone who reaches its port $TRAEFIK_PORT could pretend to be at home: never let it be reached from outside)"
+    fi
+    [ -z "$BEHIND" ] || say "  ($ADDRESS is behind Cloudflare's proxy. Traefik must have Cloudflare's addresses in forwardedHeaders.trustedIPs, or every visitor looks like Cloudflare)"
+}
+
+connect_traefik() {
+    # Before the change: stopped in the middle, Bottleship finds out how far it got.
+    note traefik-file
+    say "Connecting Traefik..."
+    set -- traefik-connect "$ADDRESS" "$TRAEFIK_API"
+    [ -z "$TRAEFIK_USER" ] || set -- "$@" --name "$TRAEFIK_USER"
+    # On standard input, so the password is in no process list.
+    printf '%s\n' "$TRAEFIK_PASSWORD" | engine exec -i "$CONTAINER" bottleship "$@" > "$WORK/said" 2> "$WORK/why" \
+        || fail "$(sed 's/^Bottleship could not do that: //' "$WORK/why" | tail -n 12)"
+    cat "$WORK/said"
+}
+
+# --- The machine ------------------------------------------------------------------------------
 
 look_at_machine() {
     [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || refuse "this script is for Linux on x86 only."
@@ -464,7 +1123,9 @@ look_for_bottleship() {
         fi
     done
     IMAGE=${IMAGE:-$DEFAULT_IMAGE}
-    if command -v podman > /dev/null && version_at_least "$(podman_version)" 4.4; then
+    if [ "$TRAEFIK_MODE" = rootful ] && [ "$PROXY_NAME" = Traefik ]; then
+        refuse "your Traefik runs in Podman as root, and this script installs Bottleship only as your own account. Install it as root first: https://github.com/TheNeighborhoodNerd/bottleship/blob/main/docs/INSTALL.md"
+    elif [ "$TRAEFIK_MODE:$PROXY_NAME" != docker:Traefik ] && command -v podman > /dev/null && version_at_least "$(podman_version)" 4.4; then
         MODE=rootless
         UNIT_FILE=$USER_UNITS/bottleship.container
     elif command -v docker > /dev/null && $DOCKER compose version > /dev/null 2>&1; then
@@ -493,6 +1154,13 @@ look_at_bottleship() {
         "unix:$SOCKET") CONNECTED=ours ;;
         *) CONNECTED=theirs ;;
     esac
+    if [ -n "$CONNECTED" ]; then
+        PROXY_NAME=Caddy
+    elif say "$set_env" | grep -q '^BOTTLESHIP_TRAEFIK_DIR=.'; then
+        CONNECTED=traefik
+        PROXY_NAME=Traefik
+        [ -n "$TRAEFIK" ] || search_traefik
+    fi
     published=$(engine port "$CONTAINER" 8585/tcp 2> /dev/null | sed -n 's/.*://p' | head -n 1)
     PORT=${published:-$PORT}
     if [ "$MODE" = docker ]; then
@@ -568,14 +1236,28 @@ no_links_in_folders() {
     done
 }
 
-# sudo makes folders in there, so nobody else may have put something in its way.
+# sudo makes folders in there, so nobody else may have put something in its way. What Bottleship's
+# own container mounts (its data, often) is the owner's, and stays.
+KEPT=
 look_at_folder() {
     parent=$ROOT/opt/bottleship
     no_links_in_folders
     sudo test -e "$parent" || return 0
-    if [ "$(sudo stat -c %u "$parent")" != 0 ] || [ -n "$(sudo find "$parent" -mindepth 1 -maxdepth 1 ! -name caddy)" ]; then
-        refuse "/opt/bottleship is used for something else. Move it away, then run this again."
+    if [ "$(sudo stat -c %u "$parent")" != 0 ]; then
+        refuse "/opt/bottleship is used for something else: it doesn't belong to root. Move it away, then run this again."
     fi
+    others=$(sudo find "$parent" -mindepth 1 -maxdepth 1 ! -name caddy)
+    [ -n "$others" ] || return 0
+    mounted=
+    [ -n "$NEW" ] || mounted=$(engine container inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$CONTAINER")
+    while IFS= read -r other; do
+        other=${other#"$ROOT"}
+        say "$mounted" | awk -v at="$other" '$0 == at || index($0, at "/") == 1 { found = 1 } END { exit !found }' \
+            || refuse "/opt/bottleship is used for something else ($other). Move it away, then run this again."
+    done <<LINES
+$others
+LINES
+    KEPT=yes
 }
 
 GHOSTSHIP_THERE=
@@ -597,6 +1279,7 @@ describe() {
         docker) how="Docker" ;;
     esac
     if [ -n "$NEW" ]; then found="no Bottleship yet ($how will run it)"; else found="Bottleship in $how"; fi
+    [ -z "$TRAEFIK_VERSION" ] || found="$found, Traefik $TRAEFIK_VERSION"
     case $CADDY in
         missing) found="$found, no Caddy yet" ;;
         '') ;;
@@ -640,7 +1323,7 @@ edit_caddyfile() {
 sent_before() { sudo test -s "$ROOT$DIR/bottleship.caddy"; }
 
 choose_address() {
-    if sent_before; then
+    if [ "$PROXY_NAME" = Caddy ] && sent_before; then
         [ -z "$ADDRESS" ] || say "Bottleship is connected to Caddy already. To change its address, use Settings, then Proxy."
         ADDRESS=
         return
@@ -686,7 +1369,13 @@ decide() {
         [ ! -f "$steps" ] || [ -f "${steps%.steps}.done" ] \
             || refuse "an earlier run didn't finish. First take out what it did: sh setup.sh undo"
     done
+    look_for_traefik
     look_for_bottleship
+    if [ "$PROXY_NAME" = Traefik ]; then
+        decide_traefik
+        choose_ghostship
+        return
+    fi
     [ "$CONNECTED" = theirs ] || look_for_caddy
     [ -n "$CONNECTED" ] || look_at_folder
     [ "$CONNECTED" = theirs ] || look_at_saving
@@ -714,7 +1403,10 @@ decide() {
             REPLACE=yes
         fi
     fi
+    choose_ghostship
+}
 
+choose_ghostship() {
     if [ -n "$GHOSTSHIP_THERE" ]; then
         GHOSTSHIP=none
     elif [ -z "$GHOSTSHIP" ]; then
@@ -727,7 +1419,79 @@ decide() {
             fi
         fi
     fi
+    if [ "$GHOSTSHIP" = none ]; then DISKS=; else choose_disks; fi
 }
+
+# The machine's other disks, a line each in $WORK/disks: the folder, and its name in Ghostship.
+# The rules are those of `disks` in src/machines/portainer.rs and `disks_known` and `disk_lines`
+# in src/machines/host_file.rs: real disks only, each once by its outermost folder, and none that
+# is plugged in now and then, because Ghostship doesn't start without a folder it is given.
+find_disks() {
+    : > "$WORK/disks"
+    : > "$WORK/left-out"
+    [ -r "$ROOT/proc/mounts" ] || return 0
+    folders=$(
+        awk '
+            $3 !~ /^(ext2|ext3|ext4|xfs|btrfs|zfs|f2fs|bcachefs|jfs|ntfs3|exfat|fuseblk)$/ { next }
+            # One zfs pool is many mounts: they share its space.
+            { disk = $1; if ($3 == "zfs") sub(/\/.*/, "", disk) }
+            $2 == "/" { print 0, $2, disk; next }
+            $2 ~ /^\/(boot|dev|proc|sys|run|snap|media|var\/lib\/docker|var\/lib\/containers|var\/snap)(\/|$)/ { next }
+            # Only plain names go into a file or a command.
+            $2 !~ /^(\/[A-Za-z0-9_][A-Za-z0-9._-]*)+$/ { next }
+            { print split($2, parts, "/"), $2, disk }
+        ' "$ROOT/proc/mounts" | LC_ALL=C sort -k 1,1n -k 2,2 | awk '!seen[$3]++ && $2 != "/" { print $2 }'
+    )
+    for folder in $folders; do
+        case $MODE in
+            rootless) [ -d "$ROOT$folder" ] || continue ;;
+            *) sudo test -d "$ROOT$folder" || continue ;;
+        esac
+        say "$folder"
+    done | awk -v mounts="$ROOT/proc/mounts" -v mode="$MODE" -v left="$WORK/left-out" '
+        # Podman in an account of its own cannot take a folder without what is mounted inside it,
+        # and taken with that, "read-only" would not reach the inside: such a folder is left out.
+        BEGIN { if (mode == "rootless") while ((getline line < mounts) > 0) { split(line, word, " "); inside[++all] = word[2] } }
+        { for (i = 1; i <= all; i++) if (index(inside[i], $1 "/") == 1) { print $1 > left; next } }
+        ++found > 24 { exit }
+        { print }
+    ' > "$WORK/folders"
+    awk '
+        { folder[NR] = $1; last[NR] = $1; sub(/.*\//, "", last[NR]); times[last[NR]]++ }
+        END {
+            for (i = 1; i <= NR; i++) {
+                whole = substr(folder[i], 2)
+                gsub(/\//, "-", whole)
+                name = last[i]
+                if (times[name] > 1 || name == "system") name = whole
+                # The system disk has this name.
+                if (name == "system") name = "disk-system"
+                print folder[i], name
+            }
+        }
+    ' "$WORK/folders" > "$WORK/disks"
+}
+
+choose_disks() {
+    find_disks
+    # A left-out disk is only spoken of to someone who wants disks shown. With none to offer,
+    # that is whoever asked with --disks.
+    if [ ! -s "$WORK/disks" ]; then
+        [ -n "$DISKS" ] || : > "$WORK/left-out"
+        DISKS=
+        return 0
+    fi
+    if [ -z "$DISKS" ] && [ -z "$YES" ] && [ "$COMMAND" != plan ]; then
+        say
+        say "Ghostship can also show how full these disks are:"
+        list_disks
+        say "It gets each one read-only: it can read files there, never change them."
+        if ask "Add them?" n; then DISKS=yes; fi
+    fi
+    [ -n "$DISKS" ] || : > "$WORK/left-out"
+}
+
+list_disks() { awk '{ print "  " $1 "  (" $2 ")" }' "$WORK/disks"; }
 
 # Every change, in words. False when there are none.
 show_plan() {
@@ -739,12 +1503,14 @@ show_plan() {
                 ;;
             yes:docker) say "- Install Bottleship with Docker ($IMAGE), in $COMPOSE_DIR" ;;
         esac
+        [ "$PROXY_NAME" = Caddy ] || show_traefik_plan
         case $CADDY in
             missing) say "- Install Caddy, from Caddy's own package source" ;;
             stopped) say "- Start Caddy" ;;
         esac
-        if [ -z "$CONNECTED" ]; then
+        if [ "$PROXY_NAME" = Caddy ] && [ -z "$CONNECTED" ]; then
             say "- Make the folder $DIR, shared by Bottleship and Caddy"
+            [ -z "$KEPT" ] || say "  (What is already in /opt/bottleship stays as it is. The folder itself goes to group caddy, and other users may no longer open it.)"
             say "- Give Bottleship's container these, and restart it (a few seconds):"
             container_lines | sed 's/^/      /'
         fi
@@ -756,7 +1522,7 @@ show_plan() {
                 ;;
         esac
         [ -z "$SAVE_WORK" ] || say "- Let Bottleship save to /etc/caddy/Caddyfile (it becomes the file's owner)"
-        if [ -n "$SEND" ]; then
+        if [ "$PROXY_NAME" = Caddy ] && [ -n "$SEND" ]; then
             say "- Tell Caddy to send ${ADDRESS:-the web address you give} to Bottleship"
             [ -z "$BEHIND" ] || say "  ($ADDRESS is behind Cloudflare's proxy, so Caddy trusts it to say who the visitor is)"
         fi
@@ -764,12 +1530,32 @@ show_plan() {
             readings) say "- Install Ghostship, which reads how the machine is doing" ;;
             containers) say "- Install Ghostship, with full control of this machine's containers" ;;
         esac
+        if [ "$GHOSTSHIP" != none ] && [ -s "$WORK/left-out" ]; then
+            while read -r folder; do
+                say "  (It can't show $folder: something else is mounted inside it, and Podman in your own account can't share the one without the other.)"
+            done < "$WORK/left-out"
+        fi
+        if [ "$GHOSTSHIP" != none ] && [ -s "$WORK/disks" ]; then
+            if [ -n "$DISKS" ]; then
+                say "- Give Ghostship these disks, read-only:"
+                list_disks | sed 's/^/    /'
+            elif [ -n "$YES" ] || [ "$COMMAND" = plan ]; then
+                say "  (It won't show these other disks. To add them, read-only: --disks)"
+                list_disks | sed 's/^/    /'
+            fi
+        fi
     } > "$WORK/plan"
     [ -s "$WORK/plan" ] || return 1
     say
     say "This is what will change:"
     cat "$WORK/plan"
     say
+}
+
+# A connection made by hand is left alone, so what remains of it is for the owner to do.
+by_hand_left() {
+    say "Bottleship's Caddy connection was set by hand, so this script leaves Caddy alone and can't tell whether it is finished."
+    say "If it isn't: in Bottleship, open Settings, then Proxy, send the settings to Caddy and press Go online."
 }
 
 # --- Doing ------------------------------------------------------------------------------------
@@ -810,7 +1596,7 @@ COMPOSE
     mkdir -p "$USER_UNITS"
     # Podman 4 hides who the visitor is unless told to use pasta.
     network=
-    if ! version_at_least "$(podman_version)" 5.0 && command -v pasta > /dev/null; then
+    if [ "$PROXY_NAME" = Caddy ] && ! version_at_least "$(podman_version)" 5.0 && command -v pasta > /dev/null; then
         network=Network=pasta
     fi
     cat > "$UNIT_FILE" <<QUADLET || fail "$UNIT_FILE couldn't be written."
@@ -863,13 +1649,18 @@ who_is_bottleship() {
 
 make_folder() {
     who_is_bottleship || fail "it couldn't tell which user Bottleship runs as."
-    sudo test -d "$ROOT$DIR" || note folder
     # Bottleship's container gets the inner folder itself, so only Caddy comes through here.
     # Ghostship may run as the same number as Bottleship and sees every disk: it mustn't.
     mode=755
     case $OWNER:$GROUP in 65532:* | *:65532) mode=750 ;; esac
     # Again, right before: the check at the start was a while ago.
     no_links_in_folders
+    # A folder that was here may stay after undo, with the owner's data in it: keep what it was.
+    # Noted before "folder", so it is put back after that is removed.
+    if sudo test -d "$ROOT/opt/bottleship"; then
+        note "parent $(sudo stat -c '%g %a' "$ROOT/opt/bottleship")"
+    fi
+    sudo test -d "$ROOT$DIR" || note folder
     {
         sudo install -d -o root -g caddy -m "$mode" "$ROOT/opt/bottleship" \
             && sudo install -d -o "$OWNER" -g caddy -m 2750 "$ROOT$DIR" "$ROOT$DIR/sites" \
@@ -880,8 +1671,23 @@ make_folder() {
 connect_container() {
     # Before the file, so that putting back restarts it after the file is as it was.
     [ -n "$NEW" ] || note restart
-    case $MODE in
-        docker)
+    [ "$PROXY_NAME" = Caddy ] || note traefik-lines
+    case $MODE:$PROXY_NAME in
+        docker:Traefik)
+            {
+                say "# Made by Bottleship's setup script: connects Bottleship to Traefik."
+                if [ "$TRAEFIK_FILE" = "$COMPOSE_DIR/compose.override.yaml" ]; then
+                    # Both are in one Docker Compose, so in one file.
+                    say "services:"
+                    traefik_service
+                    traefik_lines | sed 1d
+                else
+                    traefik_lines
+                fi
+            } > "$WORK/lines"
+            put "$WORK/lines" "$COMPOSE_DIR/compose.override.yaml"
+            ;;
+        docker:*)
             cat > "$WORK/lines" <<OVERRIDE
 # Made by Bottleship's setup script: connects Bottleship to Caddy.
 services:
@@ -900,15 +1706,23 @@ OVERRIDE
         *)
             if version_at_least "$(podman_version)" 5.0; then
                 {
-                    say "# Made by Bottleship's setup script: connects Bottleship to Caddy."
-                    say "[Container]"
-                    container_lines
+                    say "# Made by Bottleship's setup script: connects Bottleship to $PROXY_NAME."
+                    if [ "$PROXY_NAME" = Traefik ]; then
+                        traefik_lines
+                    else
+                        say "[Container]"
+                        container_lines
+                    fi
                 } > "$WORK/lines"
-                put "$WORK/lines" "$UNIT_FILE.d/caddy.conf"
+                if [ "$PROXY_NAME" = Traefik ]; then
+                    put "$WORK/lines" "$UNIT_FILE.d/traefik.conf"
+                else
+                    put "$WORK/lines" "$UNIT_FILE.d/caddy.conf"
+                fi
             else
                 {
                     say "# bottleship-setup: start"
-                    container_lines
+                    if [ "$PROXY_NAME" = Traefik ]; then traefik_quadlet; else container_lines; fi
                     say "# bottleship-setup: end"
                 } > "$WORK/lines"
                 sudo cat "$UNIT_FILE" | awk -v lines="$WORK/lines" '
@@ -1003,6 +1817,16 @@ wait_for_admin() {
     done
 }
 
+# Without an Admin this run ends here, and the next one goes on.
+wait_or_stop() {
+    ! wait_for_admin || return 0
+    seal
+    CHANGING=
+    say
+    say "Run this script again once you have an account with two-factor."
+    exit 0
+}
+
 # Right after Podman is installed, the part of your sign-in it needs isn't running yet.
 wake_session() {
     [ "$MODE" = rootless ] || return 0
@@ -1026,7 +1850,25 @@ install_all() {
     printf '%s\n' "$MODE" "$UNIT" "$COMPOSE_DIR" "$SERVICE" > "$BACKUP/how"
     CHANGING=yes
 
-    if [ "$CONNECTED" != theirs ]; then
+    if [ "$PROXY_NAME" = Traefik ]; then
+        [ -z "$NEW" ] || start_bottleship
+        if [ -n "$TRAEFIK_FILE" ]; then
+            if [ -n "$NEW" ]; then
+                say "Starting Bottleship..."
+                restart_bottleship > "$WORK/why" 2>&1 || fail "Bottleship didn't start."
+                wait_until_healthy "$CONTAINER" || fail "Bottleship didn't come up."
+            fi
+            # Traefik's password is only known in this run, so an Admin comes first.
+            wait_or_stop
+            sudo true || fail "it needs sudo."
+            add_start_settings
+        fi
+        [ -n "$CONNECTED" ] || connect_container
+        if [ -n "$SEND" ]; then
+            wait_or_stop
+            connect_traefik
+        fi
+    elif [ "$CONNECTED" != theirs ]; then
         [ "$CADDY" != missing ] || install_caddy
         if ! systemctl is-active --quiet caddy.service; then
             note "caddy-start $(systemctl is-enabled caddy.service 2> /dev/null)"
@@ -1037,13 +1879,7 @@ install_all() {
             make_folder
             connect_container
         fi
-        if [ -n "$SEND" ] && ! wait_for_admin; then
-            seal
-            CHANGING=
-            say
-            say "Run this script again once you have an account with two-factor."
-            exit 0
-        fi
+        [ -z "$SEND" ] || wait_or_stop
         # That may have taken longer than sudo remembers.
         sudo true || fail "it needs sudo."
         change_caddyfile
@@ -1062,16 +1898,30 @@ install_all() {
         seal
     fi
     CHANGING=
+    [ -z "$DISKS" ] || about_disks
     say
     if [ -n "$SEND" ]; then
         say "Done. In Bottleship, open Settings, then Proxy, and press Go online."
         say "Your router must send ports 80 and 443 to this machine. Never forward port $PORT."
     else
         say "Done."
+        [ "$CONNECTED" != theirs ] || by_hand_left
     fi
 }
 
 # --- Ghostship --------------------------------------------------------------------------------
+
+about_disks() {
+    say
+    say "Ghostship shows your other disks too. It doesn't start while the folder of one is missing."
+    if [ "$MODE" = docker ]; then
+        say "If you take a disk out for good, make Ghostship's container again without its line: the"
+        say "command is in Bottleship, in Host settings, on this host's page."
+    else
+        say "If you take a disk out for good, take its line, Mount=type=bind,src=..., out of"
+        say "$ghost_unit too."
+    fi
+}
 
 install_ghostship() {
     say "Installing Ghostship..."
@@ -1119,7 +1969,7 @@ install_ghostship() {
 
 ghostship_rootless() {
     {
-        ghost_head true
+        ghost_head
         if [ "$GHOSTSHIP" = containers ]; then
             say "UserNS=keep-id"
             say "User=%U:%G"
@@ -1146,22 +1996,13 @@ ghostship_rootless() {
 ghostship_rootful() {
     user=65532:65532
     if [ "$GHOSTSHIP" = containers ]; then
-        getent passwd ghostship > /dev/null \
-            || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin ghostship \
-            || fail "the user ghostship couldn't be made."
-        user=$(id -u ghostship):$(id -g ghostship)
-        # Podman makes /run/podman root-only at boot: opened to the group each time the socket starts.
-        printf '[Socket]\nSocketGroup=ghostship\nExecStartPost=/usr/bin/chgrp ghostship /run/podman\nExecStartPost=/usr/bin/chmod 0750 /run/podman\n' > "$WORK/socket"
-        note podman-socket
-        {
-            put "$WORK/socket" "$ROOT/etc/systemd/system/podman.socket.d/ghostship.conf" \
-                && sudo systemctl daemon-reload \
-                && sudo systemctl enable --now podman.socket 2> /dev/null \
-                && sudo systemctl restart podman.socket
-        } || fail "Podman's socket couldn't be turned on."
+        # Podman's socket is root's alone. Whoever can open it can do anything here, so a user of
+        # its own would hold nothing back, and the host would need changes for it.
+        user=0:0
+        sudo systemctl enable --now podman.socket 2> /dev/null || fail "Podman's socket couldn't be turned on."
     fi
     {
-        ghost_head true,bind-nonrecursive=true
+        ghost_head
         say "User=$user"
         if [ "$GHOSTSHIP" = containers ]; then
             say "Volume=/run/podman:/run/podman"
@@ -1179,16 +2020,27 @@ ghostship_docker() {
     set -- -d --name ghostship --restart unless-stopped --read-only --cap-drop ALL \
         --security-opt no-new-privileges:true \
         --add-host host.docker.internal:host-gateway \
-        --mount type=bind,src=/,dst=/disks/system,readonly,bind-recursive=disabled \
-        -v ghostship-data:/data -e "GHOSTSHIP_ALLOW=$allow" \
+        -v ghostship-data:/data -e "GHOSTSHIP_NAME=$(uname -n)" -e "GHOSTSHIP_ALLOW=$allow" \
         -e "GHOSTSHIP_BOTTLESHIP=http://host.docker.internal:$PORT"
+    # These stand for the system disk. Docker doesn't start with one the machine hasn't got.
+    for file in machine-id os-release passwd; do
+        [ ! -e "$ROOT/etc/$file" ] || set -- "$@" --mount "type=bind,src=/etc/$file,dst=/disks/system/etc/$file,readonly"
+    done
+    if [ -n "$DISKS" ]; then
+        # Only the disk itself, not what is mounted inside it. Docker had another word for that
+        # before 25, and has only this one since 29.
+        alone=bind-recursive=disabled
+        version_at_least "$($DOCKER version --format '{{.Client.Version}}' 2> /dev/null)" 25 || alone=bind-nonrecursive=true
+        while read -r folder name; do
+            set -- "$@" --mount "type=bind,src=$folder,dst=/disks/$name,readonly,$alone"
+        done < "$WORK/disks"
+    fi
     if [ "$GHOSTSHIP" = containers ]; then
         set -- "$@" -v /var/run/docker.sock:/var/run/docker.sock --group-add "$(stat -c %g "$ROOT/var/run/docker.sock")"
     fi
     $DOCKER run "$@" "$ghost_image" > "$WORK/why" 2>&1 || fail "$(tail -n 1 "$WORK/why")"
 }
 
-# ghost_head READONLY
 ghost_head() {
     cat <<QUADLET
 [Unit]
@@ -1200,14 +2052,21 @@ ContainerName=ghostship
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
-Mount=type=bind,src=/,dst=/disks/system,ro=$1
+SecurityLabelDisable=true
+Mount=type=bind,src=/etc/machine-id,dst=/disks/system/etc/machine-id,ro=true
+Mount=type=bind,src=/etc/os-release,dst=/disks/system/etc/os-release,ro=true
+Mount=type=bind,src=/etc/passwd,dst=/disks/system/etc/passwd,ro=true
 Volume=ghostship-data:/data:U
+Environment=GHOSTSHIP_NAME=%H
 Environment=GHOSTSHIP_BOTTLESHIP=http://host.containers.internal:$PORT
 Environment=GHOSTSHIP_ALLOW=$allow
 HealthCmd=["/usr/local/bin/ghostship","healthcheck"]
 HealthInterval=60s
 HealthStartPeriod=20s
 QUADLET
+    [ -z "$DISKS" ] || while read -r folder name; do
+        say "Mount=type=bind,src=$folder,dst=/disks/$name,ro=true,bind-nonrecursive=true,bind-propagation=private"
+    done < "$WORK/disks"
 }
 
 ghost_tail() {
@@ -1235,18 +2094,41 @@ undo_all() {
         break
     done
 
+    may_open=
+    for run in $runs; do
+        ! grep -q '^traefik-restart' "$STATE/$run"/*.steps || look_at_changed_start_settings
+        ! grep -q '^traefik-file' "$STATE/$run"/*.steps || look_before_letting_go
+    done
+
     say "This takes out:"
     for run in $runs; do cat "$STATE/$run"/*.steps; done | sort -u | while read -r what arg; do
         case $what in
             caddyfile) say "- Bottleship's lines in /etc/caddy/Caddyfile (Caddy keeps running)" ;;
-            restart) say "- The Caddy lines of Bottleship's container, which restarts" ;;
+            restart) say "- The proxy's lines of Bottleship's container, which restarts" ;;
+            traefik-file) say "- Bottleship's file in Traefik's settings folder (Traefik keeps running). If Bottleship is online, it goes back to your home network" ;;
+            traefik-restart)
+                say "- The start settings this script gave Traefik. TRAEFIK RESTARTS ONCE MORE for this, and your sites are away for a few seconds"
+                ;;
+            traefik-api) say "- The password on Traefik's API, in $arg" ;;
+            traefik-folder) say "- The folder $arg, if nothing else is in it" ;;
             new-bottleship) say "- Bottleship's container (what it remembers is kept)" ;;
             new-ghostship) say "- Ghostship's container" ;;
             folder) say "- The folder $DIR" ;;
+            parent) say "  (/opt/bottleship, if it stays, gets back the group and mode it had)" ;;
             linger) say "  (Your containers keep running when you're signed out. To stop that: sudo loginctl disable-linger $(id -un))" ;;
         esac
     done
-    say "Caddy itself stays installed."
+    ! cat "$STATE"/*/*.steps 2> /dev/null | grep -q '^caddy' || say "Caddy itself stays installed."
+    if [ -n "$may_open" ]; then
+        say
+        say "Without Bottleship's sign-in, these may be open to anyone:"
+        sed 's/^/- /' "$WORK/open"
+        if [ -n "$YES" ]; then
+            [ -n "$EVEN_OPEN" ] || refuse "apps may become open to anyone. To do it even so, add --even-open."
+        else
+            ask "Is that all right?" n || refuse "you said no."
+        fi
+    fi
     [ -n "$YES" ] || ask "Do this?" n || refuse "you said no."
 
     [ -z "$clean" ] || clean_caddyfile
@@ -1264,6 +2146,24 @@ undo_all() {
         exit 1
     fi
     say "Done."
+}
+
+# Traefik's file may hold settings of the owner's by now, which it needs to start.
+look_at_changed_start_settings() {
+    [ -f "$STATE/$run/main.sums" ] || return 0
+    path=$(sed -n 5p "$STATE/$run/traefik-how")
+    was=$(awk -v path="$path" '{ sum = $1; sub(/^[^ ]* /, "") } $0 == path { print sum }' "$STATE/$run/main.sums")
+    now=$(sum "$path") || refuse "$path couldn't be read."
+    [ "$now" = "$was" ] || [ "$now" = none ] \
+        || refuse "you changed $path, which has Traefik's start settings. Move your own lines to Traefik's own file, and this one away, then run undo again."
+}
+
+# Which apps would be open to anyone without Bottleship's file: $WORK/open.
+look_before_letting_go() {
+    { read -r MODE; read -r UNIT; read -r COMPOSE_DIR; read -r SERVICE; } < "$STATE/$run/how"
+    bottleship traefik-disconnect --look > "$WORK/open" 2> "$WORK/why" \
+        || refuse "Bottleship must be running, to take its file out of Traefik. Start it, then run this again."
+    [ ! -s "$WORK/open" ] || may_open=yes
 }
 
 # The Caddyfile was saved to since, so only the script's own lines go. Caddy tests it first.
@@ -1326,8 +2226,12 @@ COMMAND=install
 ADDRESS=
 IMAGE=
 GHOSTSHIP=
+DISKS=
 REPLACE=
 YES=
+EVEN_OPEN=
+TRAEFIK_API=
+TRAEFIK_USER=
 
 wrong() {
     printf '%s\n\n%s' "$1" "$USAGE" >&2
@@ -1342,16 +2246,20 @@ case ${1:-} in
 esac
 while [ $# -gt 0 ]; do
     case $1 in
-        --address | --image | --ghostship)
+        --address | --image | --ghostship | --traefik-api | --traefik-user)
             [ $# -gt 1 ] || wrong "$1 needs something after it."
             case $1 in
                 --address) ADDRESS=$2 ;;
                 --image) IMAGE=$2 ;;
                 --ghostship) GHOSTSHIP=$2 ;;
+                --traefik-api) TRAEFIK_API=$2 ;;
+                --traefik-user) TRAEFIK_USER=$2 ;;
             esac
             shift
             ;;
+        --disks) DISKS=yes ;;
         --replace) REPLACE=yes ;;
+        --even-open) EVEN_OPEN=yes ;;
         --yes) YES=yes ;;
         -h | --help)
             printf '%s' "$USAGE"
@@ -1377,7 +2285,12 @@ if [ "$COMMAND" = undo ]; then
 fi
 decide
 if ! show_plan; then
-    say "Nothing to do: everything is set up."
+    if [ "$CONNECTED" = theirs ]; then
+        say "Nothing to change here."
+        by_hand_left
+    else
+        say "Nothing to do: everything is set up."
+    fi
     exit 0
 fi
 [ "$COMMAND" = install ] || exit 0

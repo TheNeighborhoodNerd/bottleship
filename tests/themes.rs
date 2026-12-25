@@ -174,6 +174,7 @@ impl Server {
         let mailbox = std::sync::Arc::new(bottleship::mail::Mailbox::default());
         let mail = bottleship::mail::Mail::new(db.clone(), auth.mail_sealer(), mailbox.clone());
         let app = router(AppState {
+            traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
             mail: mail.clone(),
             jellyfin: bottleship::jellyfin::Jellyfin::new(db.clone(), auth.jellyfin_sealer()),
@@ -188,6 +189,7 @@ impl Server {
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library,
+            themes: None,
             pictures: Default::default(),
             db: db.clone(),
             auth: auth.clone(),
@@ -853,6 +855,233 @@ async fn the_stylesheet_carries_the_look_and_the_page_allows_bundled_fonts() {
     );
 }
 
+/// A small full theme (0.0.6), as the signed list would bring it.
+fn harbour_lights(version: &str) -> bottleship::theme::scene_package::ScenePackage {
+    let mut theme: serde_json::Value =
+        serde_json::from_str(include_str!("../themes/standard/theme.json")).unwrap();
+    // Its dark side alone: a theme that is always dark.
+    theme["light"] = theme["dark"].take();
+    theme.as_object_mut().unwrap().remove("dark");
+    theme["key"] = "harbour-lights".into();
+    theme["name"] = "Harbour Lights".into();
+    let colours = theme["light"].clone();
+    let set = |key: &str, name: &str| {
+        serde_json::json!({ "key": key, "name": name, "mode": "dark",
+            "colours": colours, "brightest": colours["background"] })
+    };
+    let sets = serde_json::json!({ "sets": [set("night", "Night"), set("fog", "Fog")] });
+    let about = serde_json::json!({ "format": 1, "version": version, "artist": "Robin",
+        "licence": "All rights reserved", "needs": "0.0.6" });
+    let scene = serde_json::json!({ "format": 1,
+        "light": { "display": "\"Bottleship Lights\", serif", "body": "Georgia" },
+        "fonts": [{ "family": "Bottleship Lights", "file": "lights.woff2", "weight": 400 }] });
+    let webp = b"RIFF\x10\0\0\0WEBPVP8 pretend";
+    let bytes = zip(&[
+        ("theme.json", theme.to_string().as_bytes()),
+        ("sets.json", sets.to_string().as_bytes()),
+        ("about.json", about.to_string().as_bytes()),
+        ("scene.json", scene.to_string().as_bytes()),
+        ("LICENSE.txt", b"Ask Robin."),
+        ("scene.css", b".scene { background: url(art/lamp.svg); }"),
+        (
+            "art/lamp.svg",
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>"#,
+        ),
+        ("fonts/lights.woff2", b"wOF2 pretend"),
+        ("previews/night.webp", webp),
+        ("previews/fog.webp", webp),
+    ]);
+    bottleship::theme::scene_package::read(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn a_downloaded_theme_with_two_sides_is_told_to_have_a_dark_one() {
+    let server = Server::new().await;
+    let admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    let mut package = harbour_lights("1.0.0");
+    package.manifest.dark = Some(package.manifest.light.clone());
+    server
+        .auth
+        .keep_downloaded_theme(&sam, package, address(), now())
+        .await
+        .unwrap();
+    let told = server.auth.downloaded_has_dark("harbour-lights").await;
+    assert_eq!(told.unwrap(), Some(true));
+}
+
+#[tokio::test]
+async fn a_downloaded_theme_is_kept_drawn_and_removed() {
+    use bottleship::auth::BackgroundChange;
+    use bottleship::auth::theme_downloads::Kept;
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    let auth = &server.auth;
+    let mut stranger = Browser::default();
+    let art = "/static/art/lamp.svg";
+
+    let kept = auth
+        .keep_downloaded_theme(&sam, harbour_lights("1.0.0"), address(), now())
+        .await
+        .unwrap();
+    assert_eq!(kept, Kept::New);
+    let dark = harbour_lights("1.0.0").manifest.dark.is_some();
+    let told = auth.downloaded_has_dark("harbour-lights").await.unwrap();
+    assert_eq!(told, Some(dark));
+    assert_eq!(auth.downloaded_has_dark("nonesuch").await.unwrap(), None);
+    // Getting it changes nothing yet, but it is on offer.
+    assert_eq!(auth.look().await.unwrap().theme, "standard");
+    assert_eq!(
+        server.get(&mut stranger, art).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let page = server.get(&mut admin, "/admin/look").await;
+    assert!(page.body.contains("theme-harbour-lights"), "{}", page.body);
+    let preview = "/static/themes/harbour-lights/preview/fog.webp";
+    assert!(page.body.contains(preview));
+    let picture = server.get(&mut admin, preview).await;
+    assert_eq!(picture.header("content-type"), "image/webp");
+
+    let mut wanted = choice("harbour-lights");
+    wanted.colour_set = Some("fog".to_string());
+    auth.apply_look(&sam, wanted, BackgroundChange::Keep, address(), now())
+        .await
+        .unwrap();
+    // Everybody's pages are drawn in it, signed in or not.
+    let login = server.get(&mut stranger, "/login").await;
+    assert!(login.body.contains("data-set=\"fog\""), "{}", login.body);
+    assert!(login.body.contains("class=\"scene\""), "{}", login.body);
+    let css = server.get(&mut stranger, "/static/theme.css").await.body;
+    assert!(css.contains(":root[data-set=\"night\"]"));
+    assert!(css.contains("url(art/lamp.svg)"));
+    let font = "/static/themes/harbour-lights/font/lights.woff2";
+    assert!(css.contains(font));
+    assert_eq!(
+        server.get(&mut stranger, font).await.header("content-type"),
+        "font/woff2"
+    );
+    // Its pictures run nothing, even opened on their own.
+    let lamp = server.get(&mut stranger, art).await;
+    assert_eq!(lamp.status, StatusCode::OK);
+    assert_eq!(lamp.header("content-type"), "image/svg+xml");
+    assert!(lamp.header("content-security-policy").contains("sandbox"));
+    // Its licence and CSS are not files anyone can ask for.
+    for path in [
+        "/static/themes/harbour-lights/css/scene.css",
+        "/static/themes/harbour-lights/art/lamp.svg",
+        "/static/art/other.svg",
+    ] {
+        let answer = server.get(&mut stranger, path).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // A newer version takes its place and stays in use.
+    let kept = auth
+        .keep_downloaded_theme(&sam, harbour_lights("1.1.0"), address(), now())
+        .await
+        .unwrap();
+    assert_eq!(kept, Kept::Replaced);
+    // The card says what Remove does, to sites as well as to the theme.
+    let cards = server.get(&mut admin, "/admin/look").await;
+    assert!(cards.body.contains("id=\"remove-hint-harbour-lights\""));
+    // An update needs no Apply, so it has its own words.
+    let updated = server
+        .get(&mut admin, "/admin/look?notice=theme_updated")
+        .await;
+    assert!(
+        updated
+            .body
+            .contains("Sites that use it show the new version already.")
+    );
+    let all = auth.downloaded_themes().await.unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].about.version, "1.1.0");
+    assert_eq!(auth.look().await.unwrap().theme, "harbour-lights");
+
+    // Removed: the site is on Default, and every file is gone.
+    let removed = auth
+        .remove_downloaded_theme(&sam, "harbour-lights", address(), now())
+        .await
+        .unwrap();
+    assert!(removed);
+    assert_eq!(auth.look().await.unwrap().theme, "standard");
+    for path in [art, font, preview] {
+        let answer = server.get(&mut stranger, path).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let again = auth
+        .remove_downloaded_theme(&sam, "harbour-lights", address(), now())
+        .await
+        .unwrap();
+    assert!(!again);
+}
+
+#[tokio::test]
+async fn without_a_key_there_is_no_tab_for_more_themes() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let page = server.get(&mut admin, "/admin/look").await;
+    assert!(!page.body.contains("/admin/look/more"));
+    let straight = server.get(&mut admin, "/admin/look/more").await;
+    assert_eq!(straight.location(), "/admin/look");
+    let picture = server
+        .get(
+            &mut admin,
+            "/admin/look/more/picture?theme=pirate&picture=0",
+        )
+        .await;
+    assert_eq!(picture.status, StatusCode::NOT_FOUND);
+    // Not for anybody else either.
+    let mut robin = server.member(&mut admin, "robin").await;
+    for path in ["/admin/look/more", "/admin/look/more/picture"] {
+        let refused = server.get(&mut robin, path).await;
+        assert_ne!(refused.status, StatusCode::OK, "{path}");
+    }
+    let refused = server
+        .post(&mut robin, "/admin/look/more/get", "theme=pirate")
+        .await;
+    assert_ne!(
+        refused.headers.get("location").map(|to| to.as_bytes()),
+        Some(b"/admin/look".as_slice())
+    );
+}
+
+#[tokio::test]
+async fn a_download_never_takes_a_built_in_theme_s_place() {
+    use bottleship::auth::theme_downloads::Kept;
+    let server = Server::new().await;
+    let admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    for taken in ["standard", "high-contrast", "tpl-000000000000"] {
+        let mut package = harbour_lights("1.0.0");
+        package.manifest.key = taken.to_string();
+        let kept = server
+            .auth
+            .keep_downloaded_theme(&sam, package, address(), now())
+            .await
+            .unwrap();
+        assert_eq!(kept, Kept::KeyTaken, "{taken}");
+    }
+    assert!(server.auth.downloaded_themes().await.unwrap().is_empty());
+
+    // Nor may a plugin bring a theme under a downloaded one's key.
+    let mut package = harbour_lights("1.0.0");
+    package.manifest.key = "lagoon".to_string();
+    server
+        .auth
+        .keep_downloaded_theme(&sam, package, address(), now())
+        .await
+        .unwrap();
+    let added = server
+        .auth
+        .install_plugin(&sam, lagoon_plugin("lagoon-pack"), false, address(), now())
+        .await
+        .unwrap();
+    assert!(added.is_err());
+    assert!(server.auth.packages().await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn bundled_fonts_are_served_to_anyone_and_nothing_else_is() {
     let server = Server::new().await;
@@ -1360,6 +1589,14 @@ async fn a_theme_package_installs_as_a_plugin_and_refusals_say_why() {
         .get(&mut admin, "/admin/look/package-preview?key=lagoon")
         .await;
     assert_eq!(preview.header("content-type"), "image/png");
+    // The list of themes shows it.
+    let look = server.get(&mut admin, "/admin/look").await;
+    assert!(
+        look.body
+            .contains("src=\"/admin/look/package-preview?key=lagoon&amp;v="),
+        "{}",
+        look.body
+    );
 
     for (plugin, words) in [
         (b"not a zip".to_vec(), "not a .zip"),
@@ -1382,7 +1619,7 @@ async fn a_theme_package_installs_as_a_plugin_and_refusals_say_why() {
                 "theme.json",
                 &lagoon_json(|value| value["key"] = "standard".into()),
             )]),
-            "built-in theme",
+            "kept for one of Bottleship",
         ),
         (
             zip(&[
@@ -1460,12 +1697,12 @@ async fn plugins_need_an_admin_with_two_factor_and_a_code_is_only_its_admins() {
     for (path, title, reason) in [
         (
             "/admin/machines/logs?machine=1",
-            "<h1>Hosts</h1>",
+            "<h1>Host settings</h1>",
             "restart their services",
         ),
         (
             "/admin/containers",
-            "<h1>Containers</h1>",
+            "<h1>Container settings</h1>",
             "what runs on each host",
         ),
     ] {
@@ -1724,6 +1961,68 @@ async fn each_person_sets_their_own_switches_on_the_account_page() {
 // ----- the way out still works (task 11) ------------------------------------
 
 // ----- review fixes ---------------------------------------------------------
+
+#[tokio::test]
+async fn a_packages_pictures_are_drawn_again_and_dimmed_one_for_each_side() {
+    let server = Server::new().await;
+    let mut admin = server.sam_with_two_factor().await;
+    let (white, blue) = (real_png([255, 255, 255]), real_png([0, 0, 90]));
+    let theme = lagoon_json(|_| {});
+    let package = zip(&[
+        ("theme.json", &theme),
+        ("background.png", &white),
+        ("background-dark.png", &blue),
+    ]);
+    let (_, code) = server.check_plugin(&mut admin, &package).await;
+    let install = format!("code={}", code.unwrap());
+    server
+        .post(&mut admin, "/admin/plugins/install", &install)
+        .await;
+    let sam = server.sam(&admin).await;
+    let apply = || {
+        server.auth.apply_look(
+            &sam,
+            choice("lagoon"),
+            bottleship::auth::BackgroundChange::Keep,
+            address(),
+            now(),
+        )
+    };
+    apply().await.unwrap();
+    let mut visitor = Browser::default();
+    let light = server
+        .get(&mut visitor, "/site-background?side=light")
+        .await;
+    let dark = server.get(&mut visitor, "/site-background?side=dark").await;
+    assert_eq!(light.header("content-type"), "image/jpeg");
+    assert_eq!(dark.header("content-type"), "image/jpeg");
+    assert_ne!(light.body, dark.body);
+    let css = server.get(&mut visitor, "/static/theme.css").await.body;
+    assert!(css.contains("url(/site-background?side=light&v="));
+    assert!(css.contains("url(/site-background?side=dark&v="));
+    assert!(!css.contains("url(/site-background?v="));
+
+    // Added before pictures were drawn again: shown as it was.
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE theme_packages SET background_shades = NULL,
+                     background_dark = NULL, background_dark_shades = NULL",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let css = server.get(&mut visitor, "/static/theme.css").await.body;
+    assert!(css.contains("url(/site-background?v="));
+    assert!(!css.contains("--template-picture"));
+
+    // Only called a picture: refused before anything is installed.
+    let fake = zip(&[("theme.json", &theme), ("background.png", PNG)]);
+    let (refused, code) = server.check_plugin(&mut admin, &fake).await;
+    assert!(code.is_none(), "{}", refused.body);
+}
 
 #[tokio::test]
 async fn an_unreadable_theme_is_served_as_standard_and_its_plugin_can_be_removed() {
@@ -2355,4 +2654,506 @@ async fn members_and_visitors_never_reach_the_look_routes() {
         .await;
     assert_eq!(sent.status, StatusCode::FORBIDDEN);
     assert_eq!(server.auth.look().await.unwrap().theme, "standard");
+}
+
+#[tokio::test]
+async fn a_background_picture_is_applied_and_shown_on_the_sign_in_screen() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut visitor = Browser::default();
+    let with_picture = |name: &'static str, bytes: &'static [u8]| {
+        vec![
+            Part::Text("theme", "standard"),
+            Part::Text("accent", ""),
+            Part::Text("font", "theme"),
+            Part::Text("corners", "theme"),
+            Part::File("background", name, bytes),
+        ]
+    };
+
+    // Not a picture Bottleship shows: refused, nothing saved.
+    for (name, bytes) in [
+        (
+            "evil.svg",
+            &b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"[..],
+        ),
+        ("moving.gif", &b"GIF89a\x01\0\x01\0"[..]),
+        ("notes.png", &b"just words"[..]),
+    ] {
+        let sent = server
+            .upload(&mut admin, "/admin/look/apply", &with_picture(name, bytes))
+            .await;
+        assert_eq!(sent.status, StatusCode::OK, "{name}");
+        assert!(sent.body.contains("PNG, JPEG or WebP"), "{name}");
+    }
+    assert!(!server.auth.look().await.unwrap().has_background);
+
+    let sent = server
+        .upload(
+            &mut admin,
+            "/admin/look/apply",
+            &with_picture("sea.png", PNG),
+        )
+        .await;
+    assert_eq!(
+        sent.location(),
+        "/admin/look?notice=applied",
+        "{}",
+        sent.body
+    );
+    let live = server.get(&mut visitor, "/site-background?v=2").await;
+    assert_eq!(live.status, StatusCode::OK);
+    assert_eq!(live.header("content-type"), "image/png");
+    assert_eq!(live.header("x-content-type-options"), "nosniff");
+    assert_eq!(live.bytes, PNG);
+    let sign_in = server.get(&mut visitor, "/login").await;
+    assert!(
+        sign_in.body.contains("<body class=\"public"),
+        "{}",
+        sign_in.body
+    );
+    let sheet = server.get(&mut visitor, "/static/theme.css?v=2").await;
+    assert!(sheet.body.contains("/site-background?v=2"));
+
+    // A later Apply keeps the picture; one that takes it away removes it.
+    let kept = server
+        .look_form(&mut admin, "standard", "", "theme", "theme")
+        .await;
+    assert_eq!(kept.location(), "/admin/look?notice=applied");
+    assert!(server.auth.look().await.unwrap().has_background);
+    let removed = server
+        .upload(
+            &mut admin,
+            "/admin/look/apply",
+            &[
+                Part::Text("theme", "standard"),
+                Part::Text("accent", ""),
+                Part::Text("font", "theme"),
+                Part::Text("corners", "theme"),
+                Part::Text("remove_background", "1"),
+            ],
+        )
+        .await;
+    assert_eq!(removed.location(), "/admin/look?notice=applied");
+    assert!(!server.auth.look().await.unwrap().has_background);
+    // Undo brings the picture back.
+    let undone = server.post(&mut admin, "/admin/look/undo", "").await;
+    assert_eq!(undone.location(), "/admin/look?notice=undone");
+    assert!(server.auth.look().await.unwrap().has_background);
+}
+
+#[tokio::test]
+async fn apply_is_live_at_once_and_undo_puts_the_last_look_back_once() {
+    use bottleship::auth::BackgroundChange;
+    let server = Server::new().await;
+    let admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    let auth = &server.auth;
+
+    let mut wanted = choice("standard");
+    wanted.accent = Some("#8ec5ff".to_string());
+    wanted.corners = Some("round".to_string());
+    auth.apply_look(
+        &sam,
+        wanted,
+        BackgroundChange::Set {
+            kind: "image/png",
+            bytes: PNG.to_vec(),
+        },
+        address(),
+        now(),
+    )
+    .await
+    .unwrap();
+    // Live at once, picture and all.
+    let live = auth.look().await.unwrap();
+    assert_eq!(live.theme, "standard");
+    assert_eq!(live.accent.as_deref(), Some("#8ec5ff"));
+    assert!(live.has_background);
+    assert_eq!(auth.background().await.unwrap().unwrap().data, PNG);
+
+    // A second Apply keeps the picture unless told otherwise.
+    auth.apply_look(
+        &sam,
+        choice("standard"),
+        BackgroundChange::Keep,
+        address(),
+        now(),
+    )
+    .await
+    .unwrap();
+    let live = auth.look().await.unwrap();
+    assert_eq!(live.accent, None);
+    assert!(live.has_background);
+    assert!(auth.has_previous_look().await.unwrap());
+
+    // Undo puts back the look from before the last Apply, once.
+    assert!(auth.undo_look(&sam, address(), now()).await.unwrap());
+    let live = auth.look().await.unwrap();
+    assert_eq!(live.theme, "standard");
+    assert_eq!(live.accent.as_deref(), Some("#8ec5ff"));
+    assert_eq!(live.corners.as_deref(), Some("round"));
+    assert!(live.has_background);
+    assert!(!auth.has_previous_look().await.unwrap());
+    assert!(!auth.undo_look(&sam, address(), now()).await.unwrap());
+
+    // Removing the picture, then undoing, brings the picture back.
+    let before = auth.look().await.unwrap().version;
+    auth.apply_look(
+        &sam,
+        choice("standard"),
+        BackgroundChange::Remove,
+        address(),
+        now(),
+    )
+    .await
+    .unwrap();
+    assert!(!auth.look().await.unwrap().has_background);
+    assert!(auth.undo_look(&sam, address(), now()).await.unwrap());
+    let live = auth.look().await.unwrap();
+    assert!(live.has_background);
+    // Every change moves the version on, so browsers fetch the new look.
+    assert!(live.version > before);
+}
+
+#[tokio::test]
+async fn the_look_form_refuses_what_is_not_on_offer() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    for (theme, accent, font, corners) in [
+        ("neon", "", "theme", "theme"),
+        ("pirate", "", "theme", "theme"),
+        ("gothic/raven", "", "theme", "theme"),
+        ("standard", "red", "theme", "theme"),
+        ("standard", "#123456;}", "theme", "theme"),
+        ("standard", "", "comic-sans", "theme"),
+        ("standard", "", "own", "theme"),
+        ("standard", "", "theme", "blobby"),
+    ] {
+        let sent = server
+            .look_form(&mut admin, theme, accent, font, corners)
+            .await;
+        assert_eq!(
+            sent.status,
+            StatusCode::OK,
+            "{theme} {accent} {font} {corners}"
+        );
+        assert!(
+            sent.body.contains("Error:"),
+            "{theme} {accent} {font} {corners}"
+        );
+    }
+    // Nothing went live and there is nothing to undo.
+    let live = server.auth.look().await.unwrap();
+    assert_eq!((live.theme.as_str(), live.version), ("standard", 1));
+    assert!(!server.auth.has_previous_look().await.unwrap());
+}
+
+#[tokio::test]
+async fn the_look_page_applies_at_once_and_undo_puts_the_old_look_back() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut visitor = Browser::default();
+
+    let page = server.get(&mut admin, "/admin/look").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("id=\"theme-standard\""));
+    // Nothing about themes that aren't here.
+    for gone in ["Cyberpunk", "The fun themes"] {
+        assert!(!page.body.contains(gone), "{gone}");
+    }
+    assert!(page.body.contains("action=\"/admin/look/apply\""));
+    // Nothing to go back to yet.
+    assert!(!page.body.contains("action=\"/admin/look/undo\""));
+
+    // Apply: live at once for everyone, with no password prompt even an
+    // hour after signing in (2026-11-20).
+    an_hour_later(&server).await;
+    let applied = server
+        .look_form(&mut admin, "standard", "#8ec5ff", "literata", "small")
+        .await;
+    assert_eq!(
+        applied.location(),
+        "/admin/look?notice=applied",
+        "{}",
+        applied.body
+    );
+    let live = server.auth.look().await.unwrap();
+    assert_eq!(
+        (live.theme.as_str(), live.font.as_deref(), live.version),
+        ("standard", Some("literata"), 2)
+    );
+    let sheet = server.get(&mut visitor, "/static/theme.css?v=2").await;
+    assert!(sheet.body.contains("literata"));
+    assert!(sheet.body.contains("--corner-radius: 0.375rem;"));
+    assert!(
+        server
+            .get(&mut visitor, "/login")
+            .await
+            .body
+            .contains("/static/theme.css?v=2")
+    );
+
+    // The Look page now offers Undo, which goes back once.
+    let page = server.get(&mut admin, "/admin/look?notice=applied").await;
+    assert!(
+        page.body.contains("action=\"/admin/look/undo\""),
+        "{}",
+        page.body
+    );
+    let undone = server.post(&mut admin, "/admin/look/undo", "").await;
+    assert_eq!(undone.location(), "/admin/look?notice=undone");
+    let live = server.auth.look().await.unwrap();
+    assert_eq!(
+        (live.theme.as_str(), live.font.as_deref()),
+        ("standard", None)
+    );
+    assert!(
+        server
+            .get(&mut visitor, "/login")
+            .await
+            .body
+            .contains("/static/theme.css?v=3")
+    );
+    let again = server.post(&mut admin, "/admin/look/undo", "").await;
+    assert_eq!(again.location(), "/admin/look?notice=nothing");
+    assert!(
+        !server
+            .get(&mut admin, "/admin/look")
+            .await
+            .body
+            .contains("action=\"/admin/look/undo\"")
+    );
+
+    // The preview's old addresses lead to the Look page.
+    for path in ["/admin/look/preview", "/admin/look/draft"] {
+        assert_eq!(
+            server.get(&mut admin, path).await.location(),
+            "/admin/look",
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_server_shell_reset_clears_the_look_the_undo_and_the_css_but_not_packages() {
+    use bottleship::auth::BackgroundChange;
+    let server = Server::new().await;
+    let admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    let added = server
+        .auth
+        .install_plugin(&sam, lagoon_plugin("lagoon-pack"), false, address(), now())
+        .await
+        .unwrap();
+    assert!(added.is_ok());
+    let mut wanted = choice("standard");
+    wanted.accent = Some("#8ec5ff".to_string());
+    server
+        .auth
+        .apply_look(&sam, wanted, BackgroundChange::Keep, address(), now())
+        .await
+        .unwrap();
+    server
+        .auth
+        .apply_look(
+            &sam,
+            choice("standard"),
+            BackgroundChange::Keep,
+            address(),
+            now(),
+        )
+        .await
+        .unwrap();
+    assert!(server.auth.has_previous_look().await.unwrap());
+    server
+        .auth
+        .set_custom_css(&sam, Some("a{}".to_string()), address(), now())
+        .await
+        .unwrap();
+
+    #[expect(clippy::disallowed_methods, reason = "this is the bottleship command")]
+    server
+        .auth
+        .reset_look_from_server_shell(now())
+        .await
+        .unwrap();
+
+    let live = server.auth.look().await.unwrap();
+    assert_eq!(live.theme, "standard");
+    assert_eq!(live.accent, None);
+    assert_eq!(live.custom_css_version, None);
+    assert!(!server.auth.has_previous_look().await.unwrap());
+    assert_eq!(server.auth.packages().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn theme_off_skips_the_whole_look_but_keeps_a_persons_own_switches() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let sent = server
+        .upload(
+            &mut admin,
+            "/admin/look/apply",
+            &[
+                Part::Text("theme", "standard"),
+                Part::Text("accent", "#8ec5ff"),
+                Part::Text("font", "nunito"),
+                Part::Text("corners", "square"),
+                Part::File("background", "sea.png", PNG),
+            ],
+        )
+        .await;
+    assert_eq!(
+        sent.location(),
+        "/admin/look?notice=applied",
+        "{}",
+        sent.body
+    );
+    server
+        .post(&mut admin, "/account/look", "look=larger_text")
+        .await;
+
+    server.get(&mut admin, "/theme-off").await;
+    let page = server.get(&mut admin, "/account").await;
+    assert!(
+        page.body.contains("/static/theme.css?name=standard"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("class=\"a11y-large\""));
+    let plain = server
+        .get(&mut admin, "/static/theme.css?name=standard")
+        .await;
+    for gone in [
+        "#8ec5ff",
+        "nunito",
+        "site-background",
+        "--corner-radius: 0;",
+    ] {
+        assert!(!plain.body.contains(gone), "{gone}");
+    }
+    // Back on.
+    server.get(&mut admin, "/theme-on").await;
+    let page = server.get(&mut admin, "/account").await;
+    assert!(page.body.contains("/static/theme.css?v=2"));
+}
+
+/// Themes taken out of Bottleship: whoever was on one sees Default, on every
+/// site, with no error, and the choice stays in the database as it was.
+#[tokio::test]
+async fn a_removed_theme_is_default_and_the_old_choice_is_kept() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "robin").await;
+    let sam = server.sam(&admin).await;
+    for accent in ["", "#8ec5ff"] {
+        let saved = server
+            .look_form(&mut admin, "standard", accent, "theme", "theme")
+            .await;
+        assert_eq!(saved.location(), "/admin/look?notice=applied");
+    }
+    let stored = || async {
+        server
+            .db
+            .call(|db| {
+                db.prepare("SELECT theme, colour_set FROM site_looks ORDER BY id")?
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .unwrap()
+    };
+    for old in bottleship::theme::builtin::RETIRED {
+        // The look in use, the one Undo puts back, and each person's own set.
+        server
+            .db
+            .call(move |db| {
+                db.execute(
+                    "UPDATE site_looks SET theme = ?1, colour_set = 'raven'",
+                    [old],
+                )?;
+                db.execute("UPDATE accounts SET colour_set = 'raven'", [])
+            })
+            .await
+            .unwrap();
+        let live = server.auth.look().await.unwrap();
+        assert_eq!(
+            (live.theme.as_str(), live.colour_set.as_deref()),
+            ("standard", None),
+            "{old}"
+        );
+        for path in ["/", "/account", "/static/theme.css"] {
+            let page = server.get(&mut robin, path).await;
+            assert_eq!(page.status, StatusCode::OK, "{old} {path}");
+            assert!(!page.body.contains("data-set="), "{old} {path}");
+            assert!(!page.body.contains("class=\"scene\""), "{old} {path}");
+        }
+    }
+    let page = server.get(&mut admin, "/admin/look").await;
+    for old in bottleship::theme::builtin::RETIRED {
+        assert!(!page.body.contains(&format!("id=\"theme-{old}\"")), "{old}");
+    }
+    // Adding a plugin looks at every saved theme; it leaves these alone.
+    let raven = || ("futurism".to_string(), Some("raven".to_string()));
+    assert_eq!(stored().await, [raven(), raven()]);
+    server
+        .auth
+        .install_plugin(&sam, lagoon_plugin("lagoon-pack"), false, address(), now())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored().await, [raven(), raven()]);
+    // Undo works between two such looks, and still shows Default.
+    let undone = server.post(&mut admin, "/admin/look/undo", "").await;
+    assert_eq!(undone.location(), "/admin/look?notice=undone");
+    assert_eq!(server.auth.look().await.unwrap().theme, "standard");
+}
+
+/// Someone who was on a theme that left the app: downloading it switches
+/// nothing, and they pick it again.
+#[tokio::test]
+async fn getting_an_old_theme_switches_nothing_until_it_is_picked() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let sam = server.sam(&admin).await;
+    let auth = &server.auth;
+    let saved = server
+        .look_form(&mut admin, "standard", "", "theme", "theme")
+        .await;
+    assert_eq!(saved.location(), "/admin/look?notice=applied");
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE site_looks SET theme = 'pirate', colour_set = 'fog' WHERE id = 1",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(auth.look().await.unwrap().theme, "standard");
+
+    let mut package = harbour_lights("1.0.0");
+    package.manifest.key = "pirate".to_string();
+    auth.keep_downloaded_theme(&sam, package, address(), now())
+        .await
+        .unwrap();
+    assert_eq!(auth.look().await.unwrap().theme, "standard");
+
+    // Picked again, it is used.
+    let picked = server
+        .look_form(&mut admin, "pirate", "", "theme", "theme")
+        .await;
+    assert_eq!(picked.location(), "/admin/look?notice=applied");
+    assert_eq!(auth.look().await.unwrap().theme, "pirate");
+}
+
+/// Scripts ask `window.bsCopy` for every Copy button, so it must stay in the
+/// script every page loads (a theme's block was once cut out along with it).
+#[test]
+fn the_copy_helper_is_in_the_shared_script() {
+    assert!(include_str!("../static/shell.js").contains("window.bsCopy = function"));
 }

@@ -22,6 +22,11 @@ pub const MAX_VOLUME_NAME: usize = 64;
 pub const MAX_PODMAN_ERROR: usize = 300;
 pub const MAX_WHY_NOT: usize = 200;
 pub const MAX_NAME: usize = 256;
+/// The characters kept of a newer image's digest.
+pub const VERSION_CHARS: usize = 16;
+/// The longest version label or build day, and project page, kept.
+pub const MAX_LABEL: usize = 64;
+pub const MAX_PROJECT: usize = 200;
 /// What a sealed report may take (the channel adds its own bytes).
 pub const REPORT_BUDGET: usize = crate::MAX_MESSAGE - 4096;
 
@@ -64,6 +69,33 @@ pub struct UpdateItem {
     /// The container's named volumes, for the Updates tab's data warning.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<String>,
+    /// Which image is newer: the start of its digest, to tell one newer
+    /// version from the next. Missing from an older Ghostship, and when only
+    /// Podman's own check answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// What the images say about themselves, for the "What is changing"
+    /// screen. Missing from an older Ghostship.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+}
+
+/// The labels of the image here and of the newer one. Every word of it is
+/// the image maker's, so it is only ever shown, never acted on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// The version label of the image here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub have: Option<String>,
+    /// The version label of the newer image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub will: Option<String>,
+    /// The day the newer image was built (`YYYY-MM-DD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<String>,
+    /// The newer image's project page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +148,13 @@ pub fn fit(mut report: UpdateReport) -> UpdateReport {
         item.container = cut(&item.container, MAX_NAME);
         item.image = cut(&item.image, MAX_NAME);
         item.why_not = item.why_not.take().map(|why| cut(&why, MAX_WHY_NOT));
+        item.version = item.version.take().map(|one| cut(&one, VERSION_CHARS));
+        if let Some(change) = &mut item.change {
+            for label in [&mut change.have, &mut change.will, &mut change.built] {
+                *label = label.take().map(|one| cut(&one, MAX_LABEL));
+            }
+            change.project = change.project.take().map(|one| cut(&one, MAX_PROJECT));
+        }
         item.volumes.truncate(MAX_VOLUMES);
         for volume in &mut item.volumes {
             *volume = cut(volume, MAX_VOLUME_NAME);
@@ -123,6 +162,13 @@ pub fn fit(mut report: UpdateReport) -> UpdateReport {
     }
     if size(&report) <= REPORT_BUDGET {
         return report;
+    }
+    // The labels go first: they only say more about an update.
+    for at in (0..report.items.len()).rev() {
+        report.items[at].change = None;
+        if size(&report) <= REPORT_BUDGET {
+            return report;
+        }
     }
     for at in (0..report.items.len()).rev() {
         report.items[at].volumes.clear();

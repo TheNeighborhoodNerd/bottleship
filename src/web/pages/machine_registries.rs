@@ -39,7 +39,10 @@ fn code_field(id: &str) -> Markup {
         label for=(id) { (words::REGISTRIES_FIELD_CODE) }
         input.text-input id=(id) type="text" name="code" inputmode="numeric" pattern=(crate::machines::words::CODE_PATTERN)
             maxlength="7" autocomplete="one-time-code" aria-describedby=(format!("{id}-hint"));
-        p.hint id=(format!("{id}-hint")) { (words::REGISTRIES_CODE_HINT) }
+        p.hint id=(format!("{id}-hint")) {
+            (words::REGISTRIES_CODE_HINT) (' ')
+            a href=(crate::web::pages::common::ADMIN_MACHINES_CODES) { (words::HOST_CODE_LINK) }
+        }
     }
 }
 

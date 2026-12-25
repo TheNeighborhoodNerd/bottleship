@@ -443,6 +443,7 @@ async fn page(
     let db = install.db.clone();
     let auth = install.auth.clone();
     let app = bottleship::web::router(bottleship::web::AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         mail: bottleship::mail::Mail::new(
@@ -458,6 +459,7 @@ async fn page(
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db,
         auth,
@@ -694,6 +696,7 @@ async fn page_as(
     let db = install.db.clone();
     let auth = install.auth.clone();
     let app = bottleship::web::router(bottleship::web::AppState {
+        traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
         backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
         caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
         mail: bottleship::mail::Mail::new(
@@ -709,6 +712,7 @@ async fn page_as(
         icons: bottleship::icons::Icons::new(db.clone()),
         events: bottleship::events::Events::new(db.clone()),
         library: None,
+        themes: None,
         pictures: Default::default(),
         db,
         auth,

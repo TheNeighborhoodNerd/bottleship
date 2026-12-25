@@ -5,24 +5,27 @@
 //! itself sends back, which is checked as if it were typed by hand.
 
 use axum::response::Response;
+use ghostship_proto::app_files::App;
 use ghostship_proto::stacks::{Engine, FolderRole, StackFile, StackKind, StackPlace};
 use maud::{Markup, html};
 
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::imports::{dozzle, portainer, scanopy, words};
+use crate::imports::{dozzle, homelable, portainer, scanopy, words};
 use crate::machines::alert_rules::Rule;
 use crate::machines::alert_rules_form::describe;
 use crate::network;
 use crate::stacks::convert::convert;
 use crate::stacks::words as stack_words;
 use crate::web::confirm::Confirmed;
+use crate::web::pages::admin_import_host::OnHosts;
 use crate::web::pages::admin_stack::load;
 use crate::web::pages::admin_stack_convert::stack_name_for;
 use crate::web::pages::admin_stack_edit::{editor_form, problem_page};
 use crate::web::pages::common::{
     ADMIN_IMPORT, ADMIN_IMPORT_ALERTS, ADMIN_IMPORT_ALERTS_CONFIRM, ADMIN_IMPORT_DEVICES,
-    ADMIN_IMPORT_DEVICES_CONFIRM, ADMIN_IMPORT_STACKS, ADMIN_IMPORT_STACKS_OPEN, ADMIN_NETWORK_MAP,
-    answer, redirect, server_error,
+    ADMIN_IMPORT_DEVICES_CONFIRM, ADMIN_IMPORT_HOMELABLE, ADMIN_IMPORT_HOMELABLE_CONFIRM,
+    ADMIN_IMPORT_STACKS, ADMIN_IMPORT_STACKS_OPEN, ADMIN_NETWORK_MAP, answer, redirect,
+    server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{Ui, hidden_field, page_titled, section_titled};
@@ -32,6 +35,7 @@ use crate::web::{Context, Posted, PostedList, Uploaded, now};
 const AROUND: usize = 16 * 1024;
 pub const ALERTS_UPLOAD: usize = dozzle::MAX_BYTES + AROUND;
 pub const DEVICES_UPLOAD: usize = scanopy::MAX_BYTES + AROUND;
+pub const HOMELABLE_UPLOAD: usize = homelable::MAX_BYTES + AROUND;
 pub const STACKS_UPLOAD: usize = portainer::MAX_UPLOAD + AROUND;
 /// Every alert Bottleship keeps, as the form sends them back.
 pub const ALERTS_FORM: usize = 128 * 1024;
@@ -48,7 +52,7 @@ struct Part {
     accept: &'static str,
 }
 
-const PARTS: [Part; 3] = [
+const PARTS: [Part; 4] = [
     Part {
         id: "import-stacks",
         heading: words::STACKS,
@@ -79,40 +83,93 @@ const PARTS: [Part; 3] = [
         hint: Some(words::DEVICES_FILE_HINT),
         accept: ".json,application/json",
     },
+    Part {
+        id: "import-homelable",
+        heading: words::HOMELABLE,
+        lead: words::HOMELABLE_LEAD,
+        how: words::HOMELABLE_HOW,
+        to: ADMIN_IMPORT_HOMELABLE,
+        label: words::HOMELABLE_FILE,
+        hint: None,
+        accept: ".db,.yaml,.yml",
+    },
 ];
 
 fn upload(ui: &Ui, part: &Part, problem: Option<&str>) -> Markup {
+    crate::web::ui::section_explained(
+        ui,
+        part.id,
+        part.heading,
+        html! { (part.how) },
+        None,
+        html! {
+            p { (part.lead) }
+            (file_form(part, problem))
+        },
+    )
+}
+
+fn file_form(part: &Part, problem: Option<&str>) -> Markup {
     let file = [part.id, "-file"].concat();
     let hint_id = [part.id, "-hint"].concat();
     let problem_id = [part.id, "-problem"].concat();
     let described_by = problem
         .map(|_| problem_id.as_str())
         .or(part.hint.map(|_| hint_id.as_str()));
-    section_titled(
-        part.id,
-        part.heading,
-        None,
-        html! {
-            p { (part.lead) }
-            (crate::web::ui::how(ui, html! { (part.how) }))
-            form method="post" action=(part.to) enctype="multipart/form-data" novalidate {
-                div.field.file-drop.field-has-problem[problem.is_some()] {
-                    label.label for=(file) { (part.label) }
-                    @if let Some(hint) = part.hint { p.hint id=(hint_id) { (hint) } }
-                    @if let Some(problem) = problem {
-                        p.notice.notice-important id=(problem_id) role="alert" { (problem) }
-                    }
-                    input.file-input type="file" id=(file) name="file" accept=(part.accept) autocomplete="off" aria-describedby=[described_by] aria-invalid=[problem.map(|_| "true")];
+    html! {
+        form method="post" action=(part.to) enctype="multipart/form-data" novalidate {
+            div.field.file-drop.field-has-problem[problem.is_some()] {
+                label.label for=(file) { (part.label) }
+                @if let Some(hint) = part.hint { p.hint id=(hint_id) { (hint) } }
+                @if let Some(problem) = problem {
+                    p.notice.notice-important id=(problem_id) role="alert" { (problem) }
                 }
-                button.button type="submit" { (words::OPEN) }
+                input.file-input type="file" id=(file) name="file" accept=(part.accept) autocomplete="off" aria-describedby=[described_by] aria-invalid=[problem.map(|_| "true")];
             }
-        },
-    )
+            button.button type="submit" { (words::OPEN) }
+        }
+    }
 }
 
-/// The three parts, on the Import page.
-pub(super) fn parts(ui: &Ui) -> Markup {
-    html! { @for part in &PARTS { (upload(ui, part, None)) } }
+/// The parts, on the Import page.
+pub(super) fn parts(ui: &Ui, on_hosts: &OnHosts) -> Markup {
+    html! {
+        @for (part, (from, app)) in PARTS.iter().zip(FROM_OF_PARTS) {
+            (piece(ui, from, part.id, part.heading, html! { (part.how) }, html! {
+                p { (part.lead) }
+                @if let Some(app) = app { (on_hosts.headed(ui, app)) }
+                (file_form(part, None))
+            }))
+        }
+    }
+}
+
+/// Which choice of the list each of [`PARTS`] belongs to, and the app its
+/// file can be brought from.
+const FROM_OF_PARTS: [(&str, Option<App>); PARTS.len()] = [
+    ("portainer", Some(App::Portainer)),
+    ("dozzle", Some(App::Dozzle)),
+    // Its list is in a database server.
+    ("scanopy", None),
+    ("homelable", Some(App::Homelable)),
+];
+
+/// What one choice of the "Import from" list shows (`from`: its word, or
+/// several with spaces between), under its heading.
+pub(super) fn piece(
+    ui: &Ui,
+    from: &str,
+    id: &str,
+    heading: &str,
+    how: Markup,
+    body: Markup,
+) -> Markup {
+    html! {
+        div.import-piece data-from=(from) role="group" aria-labelledby=(id) {
+            (crate::web::ui::h2_explained(ui, id, heading, how))
+            (body)
+        }
+    }
 }
 
 /// One part by itself, saying why its file can't be used.
@@ -644,4 +701,194 @@ pub async fn stacks_open(who: TwoStepAdminSession, posted: Posted) -> Response {
         }
     };
     page_titled(&ui, &title, !converted.refused.is_empty(), main)
+}
+
+// ---------------------------------------------------------- Homelable's map
+
+/// `POST /admin/import/homelable`: what the map would add.
+pub async fn homelable(_who: AdminSession, uploaded: Uploaded) -> Response {
+    let Uploaded {
+        context,
+        file,
+        too_big,
+        ..
+    } = uploaded;
+    let Some(file) = file else {
+        return refused(
+            ADMIN_IMPORT_HOMELABLE,
+            if too_big {
+                words::HOMELABLE_NOT_READ
+            } else {
+                words::NO_FILE
+            },
+        );
+    };
+    homelable_found(&context, file.bytes.to_vec()).await
+}
+
+/// The preview, from an upload or a copy from a host. Nothing is saved.
+pub(super) async fn homelable_found(context: &Context, bytes: Vec<u8>) -> Response {
+    let map = match tokio::task::spawn_blocking(move || homelable::read(&bytes)).await {
+        Ok(Ok(map)) => map,
+        Ok(Err(why)) => return refused(ADMIN_IMPORT_HOMELABLE, why),
+        Err(_) => return server_error(crate::auth::AuthError::Interrupted),
+    };
+    let found = context
+        .state
+        .db
+        .read(move |db| {
+            let devices = network::list(db, None)?;
+            let mut notes = std::collections::HashMap::new();
+            for device in &devices {
+                if let Some(text) = network::own::notes(db, &device.mac)? {
+                    notes.insert(device.mac.clone(), text);
+                }
+            }
+            Ok(homelable::matched(
+                &map,
+                &devices,
+                &network::diagram::list(db)?,
+                &notes,
+                &network::own::links(db)?,
+            ))
+        })
+        .await;
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+    };
+    let ui = Ui::current();
+    let left = words::homelable_left(&found);
+    let main = html! {
+        (back_link())
+        h1 #homelable-found { (words::HOMELABLE_TITLE) }
+        @if found.changes.is_empty() && found.links.is_empty() {
+            p { (words::HOMELABLE_NONE) }
+        } @else {
+            p { (words::DEVICES_INTRO) }
+        }
+        @if !left.is_empty() { ul { @for line in &left { li { (line) } } } }
+        @if found.more { p { (words::homelable_more(found.changes.len())) } }
+        @if !found.changes.is_empty() || !found.links.is_empty() {
+            form method="post" action=(ADMIN_IMPORT_HOMELABLE_CONFIRM) {
+                @if !found.changes.is_empty() {
+                (super::admin::table_box("homelable-found", html! {
+                    table.import-preview {
+                        thead {
+                            tr {
+                                th scope="col" { (words::DEVICE_KEEP) }
+                                th scope="col" { (words::DEVICE_COLUMN) }
+                                th scope="col" { (words::DEVICE_NOW) }
+                                th scope="col" { (words::HOMELABLE_NAME) }
+                                th scope="col" { (words::HOMELABLE_TYPE) }
+                                th scope="col" { (words::HOMELABLE_PLACE) }
+                                th scope="col" { (words::HOMELABLE_LABEL) }
+                                th scope="col" { (words::HOMELABLE_NOTES) }
+                            }
+                        }
+                        tbody {
+                            @for one in &found.changes {
+                                tr {
+                                    td { input type="checkbox" name="device" value=(one.sent()) checked autocomplete="off" aria-label=(words::use_name(one.name.as_deref().or(one.now.as_deref()).unwrap_or(&one.mac))); }
+                                    th scope="row" { code { (one.mac) } }
+                                    td { (one.now.as_deref().unwrap_or_default()) }
+                                    td { (one.name.as_deref().unwrap_or_default()) }
+                                    td { @if let Some(kind) = one.kind { (ui.t(super::network_diagram::type_text(kind))) } }
+                                    td { @if one.at.is_some() { (words::HOMELABLE_PLACED) } }
+                                    td { (one.label.as_deref().unwrap_or_default()) }
+                                    td {
+                                        @if let (Some(notes), Some(sent)) = (&one.notes, one.sent_notes()) {
+                                            bdi { (words::homelable_note(notes)) }
+                                            input type="hidden" name="notes" value=(sent);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }))
+                }
+                @if !found.links.is_empty() {
+                    h2 #homelable-links { (words::HOMELABLE_LINKS) }
+                    (super::admin::table_box("homelable-links", html! {
+                        table.import-preview {
+                            thead {
+                                tr {
+                                    th scope="col" { (words::HOMELABLE_BRING) }
+                                    th scope="col" { (words::HOMELABLE_FROM) }
+                                    th scope="col" { (words::HOMELABLE_TO) }
+                                    th scope="col" { (words::HOMELABLE_LINK_LABEL) }
+                                }
+                            }
+                            tbody {
+                                @for one in &found.links {
+                                    tr {
+                                        td { input type="checkbox" name="link" value=(one.sent()) checked autocomplete="off" aria-label=(words::homelable_link(&one.from, &one.to)); }
+                                        th scope="row" { bdi { (one.from) } }
+                                        td { bdi { (one.to) } }
+                                        td { bdi { (one.link.label.as_deref().unwrap_or_default()) } }
+                                    }
+                                }
+                            }
+                        }
+                    }))
+                }
+                button.button type="submit" { (words::HOMELABLE_ADD) }
+            }
+        }
+    };
+    page_titled(&ui, words::HOMELABLE_TITLE, false, main)
+}
+
+/// `POST /admin/import/homelable/confirm`: fills what is still unset on the
+/// ticked devices.
+pub async fn homelable_confirm(who: AdminSession, posted: PostedList) -> Response {
+    let PostedList { context, answers } = posted;
+    let notes: std::collections::HashMap<String, String> = answers
+        .all("notes")
+        .take(homelable::MOST)
+        .filter_map(homelable::notes_from_sent)
+        .collect();
+    let changes: Vec<homelable::Change> = answers
+        .all("device")
+        .take(homelable::MOST)
+        .filter_map(homelable::Change::from_sent)
+        .map(|mut change| {
+            change.notes = notes.get(&change.mac).cloned();
+            change
+        })
+        .collect();
+    let links: Vec<_> = answers
+        .all("link")
+        .take(homelable::MOST)
+        .filter_map(homelable::link_from_sent)
+        .collect();
+    let (from, at) = (context.from, now());
+    let saved = context
+        .state
+        .db
+        .call(move |db| {
+            let db = db.transaction()?;
+            let count = homelable::save(&db, &changes)?;
+            let drawn = homelable::save_links(&db, &links)?;
+            if count > 0 || drawn > 0 {
+                let words = words::log_homelable(count, drawn);
+                record_admin_change(
+                    &db,
+                    at,
+                    &who,
+                    Event::SettingChanged,
+                    network::LOG_SUBJECT,
+                    Some(("", &words)),
+                    from,
+                )?;
+            }
+            db.commit()?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await;
+    match saved {
+        Ok(()) => redirect(ADMIN_NETWORK_MAP),
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+    }
 }

@@ -11,6 +11,7 @@ use maud::{Markup, html};
 
 use crate::network::Listed;
 use crate::network::diagram::{NodeType, Spot, address_line, node_type};
+use crate::network::ports::Answering;
 use crate::web::pages::admin_network::{announced_text, app_link, kind_text};
 use crate::web::pages::common::ADMIN_NETWORK_MAP;
 use crate::web::pages::network_map::{Filter, device_link, is_online, network_words, shown_name};
@@ -193,7 +194,7 @@ pub fn grouped(
     ui: &Ui,
     devices: &[Listed],
     spots: &[Spot],
-    ports: &HashMap<String, Vec<(u16, bool)>>,
+    ports: &HashMap<String, Vec<Answering>>,
     by: GroupBy,
     filter: Filter,
     at: i64,
@@ -255,7 +256,7 @@ pub fn grouped(
 }
 
 /// One device: its icon, name and address; opened, its details.
-fn card(ui: &Ui, device: &Listed, kind: NodeType, ports: &[(u16, bool)], at: i64) -> Markup {
+fn card(ui: &Ui, device: &Listed, kind: NodeType, ports: &[Answering], at: i64) -> Markup {
     let address = address_line(&device.ips);
     let suggest = crate::network::ports::suggest_address(&device.ips);
     html! {
@@ -290,10 +291,10 @@ fn card(ui: &Ui, device: &Listed, kind: NodeType, ports: &[(u16, bool)], at: i64
                     @if !ports.is_empty() {
                         dt { (ui.t(Text::NetworkAnswersOn)) }
                         dd {
-                            @for (port, recognised) in ports {
+                            @for port in ports {
                                 span.net-gcard-port {
-                                    (crate::network::ports::port_name(*port).unwrap_or_default()) (' ') code { (port) }
-                                    @if *recognised {
+                                    (port.name) (' ') code { (port.port) }
+                                    @if port.recognised {
                                         (' ') span.port-recognised { (ui.t(Text::NetworkRecognised)) }
                                     }
                                 }
@@ -305,9 +306,9 @@ fn card(ui: &Ui, device: &Listed, kind: NodeType, ports: &[(u16, bool)], at: i64
                 p.net-gcard-actions {
                     a.button.button-secondary href=(device_link(device)) { (ui.t(Text::NetworkOpenDevice)) }
                     @if let Some(ip) = suggest {
-                        @for (port, _) in ports.iter().filter(|(_, recognised)| *recognised) {
-                            @if let Some(app) = crate::network::ports::app_kind(*port) {
-                                (' ') a.button.button-secondary href=(app_link(app, ip, *port, Some(shown_name(device)))) { (ui.t(Text::NetworkSuggestApp)) }
+                        @for port in ports.iter().filter(|port| port.recognised) {
+                            @if let Some(app) = port.kind {
+                                (' ') a.button.button-secondary href=(app_link(app, ip, port.port, Some(shown_name(device)))) { (ui.t(Text::NetworkSuggestApp)) }
                             }
                         }
                     }
