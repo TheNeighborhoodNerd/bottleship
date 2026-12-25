@@ -100,7 +100,12 @@ list does the same):
 - **A dashboard** (where Homepage's and Homarr's apps start), new or one you have. Each group
   becomes a heading on the dashboard, with its apps under it as app tiles.
 
-**Icons.** Bottleship looks for each app's icon in the icon library it already uses (selfh.st),
+**Icons.** Adding an app by hand looks the same way: the library by the app's name, then the
+app's own favicon, and the app's page offers another try if neither worked. A menu entry or
+dashboard item with no icon of its own shows the one the same app (the same address) has in the
+other place. Nothing is downloaded while **Download app icons** is off.
+
+In an import, Bottleship looks for each app's icon in the icon library it already uses (selfh.st),
 using the icon name in the file with its `.png` or `.svg` ending taken off, or else the app's
 name. For an app the library has no icon for, an `mdi-…` name in the file (Homepage's simple
 symbols, with or without a colour such as `mdi-home-#ff8800`) gives the same symbol on a coloured

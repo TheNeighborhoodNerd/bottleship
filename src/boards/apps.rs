@@ -255,6 +255,9 @@ pub struct BoardApp {
     pub ms: Option<i64>,
     /// How many items on boards show it.
     pub items: i64,
+    /// Whether its items show a picture: its own, or that of Bottleship's
+    /// app at the same address.
+    pub has_icon: bool,
 }
 
 /// What an admin typed for an app.
@@ -348,7 +351,14 @@ pub fn check_form(form: &AppForm) -> Result<AppForm, Vec<AppRefused>> {
 pub fn list(db: &Connection, site: HubSiteId) -> rusqlite::Result<Vec<BoardApp>> {
     db.prepare(
         "SELECT a.id, a.name, a.description, a.address, a.ping_address, a.home_address, a.up, a.ms,
-                (SELECT COUNT(*) FROM tiles t WHERE t.board_app_id = a.id)
+                (SELECT COUNT(*) FROM tiles t WHERE t.board_app_id = a.id),
+                a.icon IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM apps p
+                      JOIN sidebar_items s ON s.kind = 'app' AND s.target = p.id
+                       AND s.hub_site_id = p.hub_site_id
+                     WHERE p.hub_site_id = a.hub_site_id AND s.icon IS NOT NULL
+                       AND p.address = rtrim(replace(replace(lower(a.address),
+                               'https://', ''), 'http://', ''), '/'))
          FROM board_apps a WHERE a.hub_site_id = ?1 ORDER BY a.name COLLATE NOCASE, a.id",
     )?
     .query_map([site], |row| {
@@ -363,6 +373,7 @@ pub fn list(db: &Connection, site: HubSiteId) -> rusqlite::Result<Vec<BoardApp>>
             up: up.map(|up| up == 1),
             ms: row.get(7)?,
             items: row.get(8)?,
+            has_icon: row.get(9)?,
         })
     })?
     .collect()

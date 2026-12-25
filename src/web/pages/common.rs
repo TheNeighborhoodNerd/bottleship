@@ -586,6 +586,8 @@ pub const ADMIN_DASHBOARDS: &str = "/admin/dashboards";
 pub const ADMIN_BOARD_APPS: &str = "/admin/board-apps";
 pub const ADMIN_BOARD_APPS_DELETE: &str = "/admin/board-apps/delete";
 pub const ADMIN_BOARD_APPS_TEST: &str = "/admin/board-apps/test";
+/// The same for an app on dashboards.
+pub const ADMIN_BOARD_APPS_ICON: &str = "/admin/board-apps/icon";
 pub const ADMIN_DASHBOARD_DELETE: &str = "/admin/dashboards/delete";
 /// Asks for every connected item to be read again now.
 pub const ADMIN_BOARD_REFRESH: &str = "/admin/dashboards/refresh";
@@ -694,6 +696,8 @@ pub const ADMIN_BACKUPS_PASSPHRASE: &str = "/admin/backups/passphrase";
 pub const ADMIN_BACKUPS_SCHEDULE: &str = "/admin/backups/schedule";
 pub const ADMIN_BACKUPS_DOWNLOAD: &str = "/admin/backups/download";
 pub const ADMIN_APP_DELETE: &str = "/admin/pages/subdomains/app/delete";
+/// Tries again to get an app's icon (#673).
+pub const ADMIN_APP_ICON: &str = "/admin/pages/subdomains/app/icon";
 /// Tick several entries: the question before deleting or moving them.
 pub const ADMIN_APPS_ORGANISE: &str = "/admin/pages/subdomains/organise";
 pub const ADMIN_APPS_DELETE_MANY: &str = "/admin/pages/subdomains/delete-many";

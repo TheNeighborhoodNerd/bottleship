@@ -9,13 +9,16 @@
 //! Also `/gate/continue`, where a visitor lands after signing in on the way
 //! back to their app.
 
+use std::time::Duration;
+
 use axum::response::Response;
 use maud::{Markup, html};
 
 use crate::access::Access;
-use crate::apps::{App, AppForm, AppId, AppRefused, MAX_NAME_CHARS, check};
-use crate::auth::{AdminSession, Session, TwoStepAdminSession};
+use crate::apps::{App, AppForm, AppId, AppRefused, Apps, MAX_NAME_CHARS, check};
+use crate::auth::{AdminSession, AuthError, Session, TwoStepAdminSession};
 use crate::sites::AddressRefused;
+use crate::web::AppState;
 use crate::web::form::{FormAnswers, percent_encode};
 use crate::web::pages::admin_dashboards::{
     access_from, access_select, access_word, group_boxes, groups_of,
@@ -25,7 +28,7 @@ use crate::web::pages::admin_subdomains::{
     steps_left,
 };
 use crate::web::pages::common::{
-    ADMIN_APP, ADMIN_APP_ADD, ADMIN_APP_DELETE, ADMIN_SUBDOMAINS, SIGN_IN, answer,
+    ADMIN_APP, ADMIN_APP_ADD, ADMIN_APP_DELETE, ADMIN_APP_ICON, ADMIN_SUBDOMAINS, SIGN_IN, answer,
     button_with_value, problem_for, redirect, server_error,
 };
 use crate::web::text::Text;
@@ -99,12 +102,87 @@ pub async fn add(two_step: TwoStepAdminSession, posted: Posted) -> Response {
             if let Err(error) = publish_if_asked(&context, &two_step, ticked, &address).await {
                 return server_error(error);
             }
+            // Its icon, so the menu doesn't show a letter (#673). Looked for
+            // behind the page: saving never waits for it.
+            give_icon_later(&who, &context, id);
             redirect(&format!("{}?id={}&notice=added", ADMIN_APP, id.get()))
         }
         Ok(None) => {
             let problems = problems(&[taken_or_main(&context, &address).await]);
             render_new(&who, &context, &typed, &problems).await
         }
+    }
+}
+
+/// How long one search for an icon may take.
+pub(super) const ICON_WAIT: Duration = Duration::from_secs(10);
+
+/// Starts the search for a new app's icon and returns at once. A miss leaves
+/// the letter, and "Get its icon" on the app's page says why.
+fn give_icon_later(who: &AdminSession, context: &Context, id: AppId) {
+    // The site being changed is known to this request only, so its apps are
+    // taken before the task starts.
+    let (who, state, apps) = (who.clone(), context.state.clone(), context.apps());
+    tokio::spawn(async move {
+        if let Err(error) = give_icon(&who, &state, &apps, id).await {
+            crate::web::log_problem(&error);
+        }
+    });
+}
+
+/// Looks for an icon for an app of this name at these addresses. The error
+/// says why there is none, as a page's `icon=` says it.
+pub(super) async fn find_icon(
+    who: &AdminSession,
+    state: &AppState,
+    name: &str,
+    addresses: &[String],
+) -> Result<Result<String, &'static str>, AuthError> {
+    if !state.auth.icon_downloads_on().await? {
+        return Ok(Err("off"));
+    }
+    let names = crate::icons::names_for("", name);
+    let finding = state.icons.find(who, &names, addresses, true, now());
+    Ok(match tokio::time::timeout(ICON_WAIT, finding).await {
+        Ok(found) => found?.ok_or("none"),
+        Err(_) => Err("none"),
+    })
+}
+
+/// Gives an app with no icon one, if one can be had. Says how that went.
+async fn give_icon(
+    who: &AdminSession,
+    state: &AppState,
+    apps: &Apps,
+    id: AppId,
+) -> Result<&'static str, AuthError> {
+    let Some(app) = apps.get(id).await? else {
+        return Ok("gone");
+    };
+    if apps.has_icon(id).await? {
+        return Ok("added");
+    }
+    // Where it runs first: its own address may ask visitors to sign in.
+    let public = ["https://", app.address.as_str()].concat();
+    let addresses = [app.upstream.clone(), public];
+    Ok(match find_icon(who, state, &app.name, &addresses).await? {
+        Ok(word) => {
+            apps.give_icon(who, id, word).await?;
+            "added"
+        }
+        Err(why) => why,
+    })
+}
+
+/// `POST /admin/pages/subdomains/app/icon`: tries again to get an app's icon.
+pub async fn get_icon(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Some(id) = id_from(answer(&answers, "id")) else {
+        return gone();
+    };
+    match give_icon(&who, &context.state, &context.apps(), id).await {
+        Err(error) => server_error(error),
+        Ok(outcome) => redirect(&format!("{}?id={}&icon={outcome}", ADMIN_APP, id.get())),
     }
 }
 
@@ -692,6 +770,23 @@ async fn render_edit(
         Err(error) => return server_error(error),
         Ok(domain) => domain,
     };
+    let has_icon = match context.apps().has_icon(id).await {
+        Err(error) => return server_error(error),
+        Ok(has) => has,
+    };
+    // Just added and still without one, with downloads on: it is being looked for.
+    let looking = added
+        && !has_icon
+        && match context.state.auth.icon_downloads_on().await {
+            Err(error) => return server_error(error),
+            Ok(on) => on,
+        };
+    let tried = match context.query.get("icon") {
+        Some("added") => Some((NoticeKind::Done, Text::AppIconAddedNotice)),
+        Some("off") => Some((NoticeKind::Important, Text::AppIconDownloadsOff)),
+        Some("none") => Some((NoticeKind::Important, Text::AppIconNotFound)),
+        _ => None,
+    };
     let steps = if added {
         match steps_left(context, &form.address, Kind::App).await {
             Err(error) => return server_error(error),
@@ -708,8 +803,15 @@ async fn render_edit(
         @if added {
             (notice(&ui, NoticeKind::Done, Text::AppAddedNotice))
         }
+        @if let Some((kind, text)) = tried {
+            (notice(&ui, kind, text))
+        }
         @if let Some(steps) = steps {
             (steps)
+        }
+        @if !has_icon {
+            p { (ui.t(if looking { Text::AppIconLooking } else { Text::AppNoIcon })) }
+            (button_with_value(&ui, ADMIN_APP_ICON, "id", &id.get().to_string(), Text::AppGetIconButton, Some((Text::ForName, &form.name))))
         }
         (needs_two_step(&ui, context))
         form method="post" action=(ADMIN_APP) novalidate {

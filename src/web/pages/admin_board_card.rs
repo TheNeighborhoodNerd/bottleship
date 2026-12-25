@@ -286,7 +286,14 @@ async fn typed(
                         .await
                     {
                         Err(error) => return server_error(error),
-                        Ok(Ok(added)) => app = added,
+                        Ok(Ok(added)) => {
+                            app = added;
+                            // Its icon (#673), behind the page; the list of
+                            // apps offers another try if there is none.
+                            if let Some(id) = added {
+                                super::admin_board_apps::give_icon_later(who, context, id);
+                            }
+                        }
                         Ok(Err(refused)) => {
                             problems.extend(
                                 refused

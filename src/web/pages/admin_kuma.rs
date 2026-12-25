@@ -428,9 +428,9 @@ pub(super) fn why_markup(ui: &Ui, why: &Why) -> Markup {
     }
 }
 
-/// Gives the new apps icons from the library, by their address and name,
-/// as the Homarr import does (only downloaded while that is switched on).
-/// Nothing is fetched from Kuma's addresses. One not found, or not in time,
+/// Gives the new apps icons, as the Homarr import does: the library's, by
+/// their address and name, else the app's own favicon (only downloaded while
+/// icon downloads are switched on). An app with neither, or not done in time,
 /// is left without.
 pub(super) async fn fetch_icons(
     who: &TwoStepAdminSession,
@@ -443,28 +443,29 @@ pub(super) async fn fetch_icons(
         return given;
     };
     let until = tokio::time::Instant::now() + ICONS;
-    for (id, name, address) in apps {
-        for slug in crate::icons::names_for(address, name) {
-            let picking = context.state.icons.pick(&who, &slug, on, now());
-            match tokio::time::timeout_at(until, picking).await {
-                Ok(Ok(Ok(()))) => {
-                    let icon = crate::sidebar::Icon::Selfhst(slug).word();
-                    match context
-                        .dashboards()
-                        .set_board_app_icon(&who, *id, &icon)
-                        .await
-                    {
-                        Ok(true) => given += 1,
-                        Ok(false) => {}
-                        Err(error) => {
-                            crate::web::log_problem(&error);
-                            return given;
-                        }
-                    }
-                    break;
-                }
-                Ok(_) => {}
-                Err(_) => return given,
+    let asked: Vec<(Vec<String>, String)> = apps
+        .iter()
+        .map(|(_, name, address)| (crate::icons::names_for(address, name), address.clone()))
+        .collect();
+    let icons = context
+        .state
+        .icons
+        .find_all(&who, &asked, on, until, now())
+        .await;
+    for ((id, _, _), icon) in apps.iter().zip(icons) {
+        let Some(icon) = icon else {
+            continue;
+        };
+        match context
+            .dashboards()
+            .set_board_app_icon(&who, *id, &icon)
+            .await
+        {
+            Ok(true) => given += 1,
+            Ok(false) => {}
+            Err(error) => {
+                crate::web::log_problem(&error);
+                return given;
             }
         }
     }

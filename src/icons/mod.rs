@@ -460,6 +460,78 @@ impl Icons {
         Ok(Ok(()))
     }
 
+    /// Finds an icon for an app that has none: the library's, by the first
+    /// of `names` it has, else the app's own favicon from the first of
+    /// `addresses` that gives one. Gives the kept icon's word. Nothing is
+    /// fetched while downloads are off.
+    pub async fn find(
+        &self,
+        who: &AdminSession,
+        names: &[String],
+        addresses: &[String],
+        downloads_on: bool,
+        now: i64,
+    ) -> Result<Option<String>, AuthError> {
+        if !downloads_on {
+            return Ok(None);
+        }
+        for name in names {
+            if self.pick(who, name, downloads_on, now).await?.is_ok() {
+                return Ok(Some(crate::sidebar::Icon::Selfhst(name.clone()).word()));
+            }
+        }
+        // With a stand-in for the network, no app is asked either.
+        let ask_apps = matches!(self.fetch, Fetch::Real);
+        for address in addresses
+            .iter()
+            .filter(|address| ask_apps && !address.is_empty())
+        {
+            let address = if address.contains("://") {
+                address.clone()
+            } else {
+                ["http://", address].concat()
+            };
+            if let Ok(id) = self.from_service(who, &address, now).await? {
+                return Ok(Some(crate::sidebar::Icon::Upload(id).word()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// [`Icons::find`] for several apps, each given by its names and its
+    /// address. The library is asked about every app before any app is asked
+    /// for its favicon, so slow apps can't use up the time. An app not done
+    /// by `until` is left without.
+    pub async fn find_all(
+        &self,
+        who: &AdminSession,
+        apps: &[(Vec<String>, String)],
+        downloads_on: bool,
+        until: tokio::time::Instant,
+        now: i64,
+    ) -> Vec<Option<String>> {
+        let mut found: Vec<Option<String>> = vec![None; apps.len()];
+        for by_name in [true, false] {
+            for (at, (names, address)) in apps.iter().enumerate() {
+                if found[at].is_some() {
+                    continue;
+                }
+                let (names, addresses) = if by_name {
+                    (names.as_slice(), &[][..])
+                } else {
+                    (&[][..], std::slice::from_ref(address))
+                };
+                let finding = self.find(who, names, addresses, downloads_on, now);
+                match tokio::time::timeout_at(until, finding).await {
+                    Ok(Ok(word)) => found[at] = word,
+                    Ok(Err(error)) => crate::web::log_problem(&error),
+                    Err(_) => return found,
+                }
+            }
+        }
+        found
+    }
+
     /// Keeps an uploaded PNG or WebP picture. Gives its number.
     pub async fn upload(
         &self,
@@ -630,6 +702,27 @@ mod tests {
 
     use super::*;
 
+    /// The tests that add apps go through [`Icons::find`]: with a stand-in
+    /// for the network it must not ask the app for its favicon either.
+    #[tokio::test]
+    async fn a_stand_in_network_asks_no_app_for_its_favicon() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (icons, _dir) = icons_with(|_| None).await;
+        let admin = admin_of(&icons).await;
+        let found = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            icons.find(&admin, &[], &[address], true, 5),
+        )
+        .await;
+        assert!(
+            listener.accept().is_err(),
+            "something connected to the app's address"
+        );
+        assert_eq!(found.unwrap().unwrap(), None);
+    }
+
     const INDEX: &str = r#"[
         {"Name":"Plex","Reference":"plex","SVG":"Yes","PNG":"Yes","WebP":"Yes"},
         {"Name":"Evil","Reference":"../evil","SVG":"Yes","PNG":"Yes","WebP":"Yes"},
@@ -681,6 +774,33 @@ mod tests {
             .await
             .unwrap();
         (Icons::for_tests(db, Arc::new(fetch)), dir)
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_gives_no_icon_and_a_later_try_gets_it() {
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reachable = up.clone();
+        let (icons, _dir) = icons_with(move |path| {
+            if !reachable.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            if path.ends_with("index.json") {
+                return Some(INDEX.as_bytes().to_vec());
+            }
+            Some(good_webp())
+        })
+        .await;
+        let admin = admin_of(&icons).await;
+        let names = names_for("", "Plex");
+
+        let missed = icons.find(&admin, &names, &[], true, 1).await.unwrap();
+        assert_eq!(missed, None);
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Off: nothing is fetched, though it could be.
+        let off = icons.find(&admin, &names, &[], false, 2).await.unwrap();
+        assert_eq!(off, None);
+        let got = icons.find(&admin, &names, &[], true, 3).await.unwrap();
+        assert_eq!(got.as_deref(), Some("selfhst:plex"));
     }
 
     #[tokio::test]

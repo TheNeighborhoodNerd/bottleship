@@ -127,7 +127,11 @@ impl Site {
             oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
             visits: visits.clone(),
             updates: bottleship::updates::Updates::new(db.clone()),
-            icons: bottleship::icons::Icons::new(db.clone()),
+            // No network: adding an app looks for its icon.
+            icons: bottleship::icons::Icons::for_tests(
+                db.clone(),
+                std::sync::Arc::new(|_: &str| None),
+            ),
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,

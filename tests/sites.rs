@@ -15385,3 +15385,107 @@ async fn a_database_checks_account_and_password_change_without_losing_its_histor
         .await;
     assert_eq!(sealed(&server).await.1, None);
 }
+
+/// #673: an app that has an icon shows it in the menu however it got it, and
+/// an icon that couldn't be had is said, with another try.
+#[tokio::test]
+async fn an_apps_icon_is_looked_for_retried_and_shared_with_its_dashboard_app() {
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reachable = up.clone();
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        if !reachable.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        if path.ends_with("/index.json") {
+            let index = r#"[{"Name":"Sonarr","Reference":"sonarr","WebP":"Yes"}]"#;
+            return Some(index.as_bytes().to_vec());
+        }
+        Some(b"RIFF\x1a\0\0\0WEBPVP8 pretend".to_vec())
+    }))
+    .await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+
+    // Added while the library can't be reached.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=Sonarr&address=sonarr.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let page = server.get(&mut sam, BOTTLESHIP, added.location()).await;
+    assert!(page.body.contains("looking for this app"), "{}", page.body);
+    assert!(page.body.contains("Get its icon"), "{}", page.body);
+    let id = added
+        .location()
+        .split("id=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .unwrap()
+        .to_string();
+
+    // A dashboard app at the same address gets an icon later: the menu has it.
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO icons (source, slug, content_type, data, added_at)
+                 VALUES ('selfhst', 'plex', 'image/webp', x'00', 1);
+                 INSERT INTO board_apps (name, address, icon, created_at)
+                 VALUES ('Sonarr', 'https://sonarr.example.com/', 'selfhst:plex', 1);
+                 -- The menu gets an app's entry once Bottleship is online.
+                 INSERT INTO sidebar_items (kind, target, position, shown, hub_site_id)
+                 SELECT 'app', id, 1, 1, hub_site_id FROM apps;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let menu = server.get(&mut sam, BOTTLESHIP, "/admin/pages/menu").await;
+    assert!(menu.body.contains("/icon/selfhst/plex"), "{}", menu.body);
+    server
+        .db
+        .call(|db| {
+            db.execute("DELETE FROM board_apps", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // The library is back: another try gets the app's own.
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let tried = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/icon",
+            &format!("id={id}"),
+        )
+        .await;
+    let page = server.get(&mut sam, BOTTLESHIP, tried.location()).await;
+    assert!(page.body.contains("Icon added."), "{}", page.body);
+    assert!(!page.body.contains("Get its icon"), "{}", page.body);
+    let menu = server.get(&mut sam, BOTTLESHIP, "/admin/pages/menu").await;
+    assert!(menu.body.contains("/icon/selfhst/sonarr"), "{}", menu.body);
+
+    // Adding one more: the page answers first and the icon follows.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=Sonarr&address=shows.example.com&upstream=localhost%3A2&access=signed_in",
+        )
+        .await;
+    let mut body = String::new();
+    for _ in 0..50 {
+        body = server
+            .get(&mut sam, BOTTLESHIP, added.location())
+            .await
+            .body;
+        if !body.contains("Get its icon") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(!body.contains("Get its icon"), "{body}");
+}

@@ -10,13 +10,15 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::auth::AdminSession;
+use crate::auth::{AdminSession, AuthError};
 use crate::boards::apps::{AppForm, AppRefused, BoardApp};
+use crate::dashboards::Dashboards;
+use crate::web::AppState;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::admin_connections::apps_tabs;
 use crate::web::pages::common::{
-    ADMIN_BOARD_APPS, ADMIN_BOARD_APPS_DELETE, ADMIN_BOARD_APPS_TEST, answer, button_with_value,
-    problem_for, redirect, server_error,
+    ADMIN_BOARD_APPS, ADMIN_BOARD_APPS_DELETE, ADMIN_BOARD_APPS_ICON, ADMIN_BOARD_APPS_TEST,
+    answer, button_with_value, problem_for, redirect, server_error,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -40,6 +42,9 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         Some("test_ok") => Some((NoticeKind::Done, Text::BoardAppTestOk)),
         Some("test_noframe") => Some((NoticeKind::Done, Text::BoardAppTestNoFrame)),
         Some("test_down") => Some((NoticeKind::Important, Text::BoardAppTestDown)),
+        Some("icon_added") => Some((NoticeKind::Done, Text::AppIconAddedNotice)),
+        Some("icon_off") => Some((NoticeKind::Important, Text::AppIconDownloadsOff)),
+        Some("icon_none") => Some((NoticeKind::Important, Text::BoardAppIconNotFound)),
         _ => None,
     };
     render(&who, &context, editing, None, &[], message).await
@@ -138,6 +143,17 @@ fn row(ui: &Ui, app: &BoardApp) -> Markup {
                 a.button.button-secondary href=(format!("{}?edit={}#app-form", ADMIN_BOARD_APPS, app.id)) {
                     (ui.t(Text::BoardAppEditLink))
                     (screen_reader_context(ui, Text::ForName, &app.name))
+                }
+                @if !app.has_icon {
+                    (' ')
+                    (button_with_value(
+                        ui,
+                        ADMIN_BOARD_APPS_ICON,
+                        "id",
+                        &app.id.to_string(),
+                        Text::AppGetIconButton,
+                        Some((Text::ForName, &app.name)),
+                    ))
                 }
                 (' ')
                 (button_with_value(
@@ -245,6 +261,60 @@ pub async fn test(who: AdminSession, posted: Posted) -> Response {
     back(worst.notice())
 }
 
+/// Gives a dashboard app with no icon one (#673), if one can be had, by its
+/// name or from its own page. Says how that went.
+pub(super) async fn give_icon(
+    who: &AdminSession,
+    state: &AppState,
+    dashboards: &Dashboards,
+    id: i64,
+) -> Result<&'static str, AuthError> {
+    let apps = dashboards.board_apps(who).await?;
+    let Some(app) = apps.into_iter().find(|app| app.id == id) else {
+        return Ok("gone");
+    };
+    if app.has_icon {
+        return Ok("added");
+    }
+    let addresses = [app.home_address.clone(), app.address.clone()];
+    let found = super::admin_apps::find_icon(who, state, &app.name, &addresses).await?;
+    Ok(match found {
+        Ok(word) => {
+            dashboards.set_board_app_icon(who, id, &word).await?;
+            "added"
+        }
+        Err(why) => why,
+    })
+}
+
+/// Starts the search for a new app's icon and returns at once: saving never
+/// waits for it (#673).
+pub(super) fn give_icon_later(who: &AdminSession, context: &Context, id: i64) {
+    // The site being changed is known to this request only.
+    let (who, state) = (who.clone(), context.state.clone());
+    let dashboards = state.dashboards();
+    tokio::spawn(async move {
+        if let Err(error) = give_icon(&who, &state, &dashboards, id).await {
+            crate::web::log_problem(&error);
+        }
+    });
+}
+
+/// `POST /admin/board-apps/icon`: tries again to get an app's icon.
+pub async fn get_icon(who: AdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let Ok(id) = answer(&answers, "id").parse::<i64>() else {
+        return back("gone");
+    };
+    match give_icon(&who, &context.state, &context.state.dashboards(), id).await {
+        Err(error) => server_error(error),
+        Ok("added") => back("icon_added"),
+        Ok("off") => back("icon_off"),
+        Ok("none") => back("icon_none"),
+        Ok(_) => back("gone"),
+    }
+}
+
 /// Back to the list, with a notice if given.
 fn back(notice: &str) -> Response {
     if notice.is_empty() {
@@ -274,7 +344,9 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         Ok(Ok(Some(_))) if id.is_some() => {
             return back("saved");
         }
-        Ok(Ok(Some(_))) => {
+        Ok(Ok(Some(app))) => {
+            // The app is added whatever becomes of its icon.
+            give_icon_later(&who, &context, app);
             return back("added");
         }
         Ok(Ok(None)) => {

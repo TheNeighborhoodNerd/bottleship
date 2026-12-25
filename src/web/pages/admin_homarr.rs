@@ -298,13 +298,14 @@ fn counted(left_out: &[(String, Why)]) -> Vec<((&str, Why), usize)> {
 }
 
 /// Gives the new app items their icons: the library's own, by name, kept as
-/// when an admin picks one (and only downloaded while that is switched on).
-/// Nothing from Homarr's addresses is fetched. One that isn't found, or isn't
-/// in time, is left without.
+/// when an admin picks one, else the app's own favicon (and only downloaded
+/// while icon downloads are switched on). Nothing is fetched from the icon
+/// addresses Homarr had. An app with neither, or not done in time, is left
+/// without.
 async fn fetch_icons(
     who: &TwoStepAdminSession,
     context: &Context,
-    names: &[Vec<String>],
+    apps: &[(Vec<String>, String)],
     items: &[(i64, usize)],
 ) -> usize {
     let who = who.as_admin();
@@ -313,29 +314,31 @@ async fn fetch_icons(
         return given;
     };
     let until = tokio::time::Instant::now() + ICONS;
-    let mut found: HashMap<usize, Option<String>> = HashMap::new();
+    // Only the apps that have an item.
+    let wanted: Vec<usize> = items
+        .iter()
+        .map(|(_, app)| *app)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|app| *app < apps.len())
+        .collect();
+    let asked: Vec<(Vec<String>, String)> = wanted.iter().map(|app| apps[*app].clone()).collect();
+    let icons = context
+        .state
+        .icons
+        .find_all(&who, &asked, on, until, now())
+        .await;
+    let found: HashMap<usize, String> = wanted
+        .into_iter()
+        .zip(icons)
+        .filter_map(|(app, icon)| Some((app, icon?)))
+        .collect();
     for (tile, app) in items {
-        if !found.contains_key(app) {
-            let mut kept = None;
-            for name in names.get(*app).into_iter().flatten() {
-                let picking = context.state.icons.pick(&who, name, on, now());
-                match tokio::time::timeout_at(until, picking).await {
-                    Ok(Ok(Ok(()))) => {
-                        kept = Some(name.clone());
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(_) => return given,
-                }
-            }
-            found.insert(*app, kept);
-        }
-        if let Some(Some(name)) = found.get(app) {
-            let icon = crate::sidebar::Icon::Selfhst(name.clone()).word();
+        if let Some(icon) = found.get(app) {
             let tile = crate::dashboards::TileId::new(*tile);
             if let Err(error) = context
                 .dashboards()
-                .set_tile_icon(&who, tile, Some(&icon))
+                .set_tile_icon(&who, tile, Some(icon))
                 .await
             {
                 crate::web::log_problem(&error);
@@ -368,10 +371,13 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
     if plans.is_empty() {
         return redirect(&[ADMIN_IMPORT, "?notice=none_kept"].concat());
     }
-    let app_icons: Vec<Vec<String>> = pending
+    let app_icons: Vec<(Vec<String>, String)> = pending
         .apps
         .iter()
-        .map(|app| crate::icons::names_for(&app.icon, &app.name))
+        .map(|app| {
+            let names = crate::icons::names_for(&app.icon, &app.name);
+            (names, app.address.clone())
+        })
         .collect();
     let made = match context
         .dashboards()

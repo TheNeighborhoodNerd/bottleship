@@ -13,7 +13,7 @@
 
 pub mod personal;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
@@ -125,6 +125,9 @@ pub struct Candidate {
     pub target: i64,
     pub name: String,
     pub href: String,
+    /// The icon it has somewhere else ([`borrowed_app_icons`]), shown when
+    /// its menu entry has none of its own.
+    pub icon: Option<Icon>,
 }
 
 /// One saved row.
@@ -271,7 +274,9 @@ pub fn assemble(candidates: &[Candidate], rows: &[Row], viewer: &Viewer) -> Vec<
                             kind,
                             href: found.href.clone(),
                             label: row.label.clone().unwrap_or_else(|| shortened(&found.name)),
-                            icon: icon.unwrap_or_else(|| Icon::Ui(kind.default_icon().into())),
+                            icon: icon
+                                .or_else(|| found.icon.clone())
+                                .unwrap_or_else(|| Icon::Ui(kind.default_icon().into())),
                             external: false,
                         },
                     ));
@@ -288,7 +293,10 @@ pub fn assemble(candidates: &[Candidate], rows: &[Row], viewer: &Viewer) -> Vec<
                 kind: candidate.kind,
                 href: candidate.href.clone(),
                 label: shortened(&candidate.name),
-                icon: Icon::Ui(candidate.kind.default_icon().into()),
+                icon: candidate
+                    .icon
+                    .clone()
+                    .unwrap_or_else(|| Icon::Ui(candidate.kind.default_icon().into())),
                 external: false,
             });
         }
@@ -781,6 +789,69 @@ pub fn place_app(
     Ok(())
 }
 
+/// The icons apps have on dashboards, by the app's number: that of the
+/// dashboard app at the same address. An app set up in both places is one app
+/// to the people using it, whichever place got the icon (#673).
+pub fn borrowed_app_icons(
+    db: &Connection,
+    site: HubSiteId,
+) -> rusqlite::Result<HashMap<i64, Icon>> {
+    let mut statement = db.prepare(
+        "SELECT a.id, b.icon FROM apps a
+           JOIN board_apps b ON b.hub_site_id = a.hub_site_id
+            AND rtrim(replace(replace(lower(b.address), 'https://', ''), 'http://', ''), '/') = a.address
+          WHERE a.hub_site_id = ?1 AND b.icon IS NOT NULL
+          ORDER BY b.id",
+    )?;
+    let mut icons = HashMap::new();
+    let rows = statement.query_map([site], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (app, word) = row?;
+        if let Some(icon) = Icon::parse(&word) {
+            icons.entry(app).or_insert(icon);
+        }
+    }
+    Ok(icons)
+}
+
+/// Whether an app shows an icon: its menu entry's, or one it borrows.
+pub fn app_has_icon(db: &Connection, site: HubSiteId, app: i64) -> rusqlite::Result<bool> {
+    let own: bool = db
+        .prepare(
+            "SELECT EXISTS (SELECT 1 FROM sidebar_items
+             WHERE kind = 'app' AND target = ?1 AND hub_site_id = ?2 AND icon IS NOT NULL)",
+        )?
+        .query_row((app, site), |row| row.get(0))?;
+    Ok(own || borrowed_app_icons(db, site)?.contains_key(&app))
+}
+
+/// Gives an app's menu entry an icon Bottleship has, unless it has one.
+/// Whether the entry is shown stays as it was; a new one is shown, as an app
+/// with no entry yet is. An app deleted while its icon was looked for gets
+/// none: a new entry would pass to a later app with the same number (#673).
+pub fn give_app_icon(
+    db: &Connection,
+    site: HubSiteId,
+    app: i64,
+    word: &str,
+) -> rusqlite::Result<()> {
+    let app_there: bool = db
+        .prepare("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1 AND hub_site_id = ?2)")?
+        .query_row((app, site), |row| row.get(0))?;
+    if !app_there {
+        return Ok(());
+    }
+    let there: bool = db
+        .prepare(
+            "SELECT EXISTS (SELECT 1 FROM sidebar_items
+             WHERE kind = 'app' AND target = ?1 AND hub_site_id = ?2)",
+        )?
+        .query_row((app, site), |row| row.get(0))?;
+    place_app(db, site, app, Some(word), !there)
+}
+
 /// Whether an icon can be used: built in, or kept.
 pub fn icon_exists(db: &Connection, word: &str) -> rusqlite::Result<bool> {
     match Icon::parse(word) {
@@ -863,7 +934,72 @@ mod tests {
             target,
             name: name.to_string(),
             href: format!("/{}/{target}", kind.word()),
+            icon: None,
         }
+    }
+
+    #[test]
+    fn a_borrowed_icon_shows_until_the_entry_has_its_own() {
+        let mut app = candidate(Kind::App, 1, "Lidarr");
+        app.icon = Some(Icon::Selfhst("lidarr".into()));
+        let shown = |rows: &[Row]| {
+            assemble(std::slice::from_ref(&app), rows, &Viewer::Admin)[0]
+                .icon
+                .word()
+        };
+        assert_eq!(shown(&[]), "selfhst:lidarr");
+        let mut saved = row(1, Kind::App, 1, "Lidarr", 1, true);
+        assert_eq!(shown(std::slice::from_ref(&saved)), "selfhst:lidarr");
+        saved.icon = Some("ui:bell".into());
+        assert_eq!(shown(&[saved]), "ui:bell");
+    }
+
+    #[test]
+    fn an_app_borrows_from_the_dashboard_app_at_its_address_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut db = Connection::open_in_memory()?;
+        crate::db::migrate(&mut db)?;
+        db.execute_batch(
+            "INSERT INTO apps (id, name, address, created_at) VALUES
+                 (1, 'Lidarr', 'lidarr.example.com', 1), (2, 'Bazarr', 'bazarr.example.com', 1);
+             INSERT INTO board_apps (name, address, icon, created_at) VALUES
+                 ('Lidarr', 'https://Lidarr.example.com/', 'selfhst:lidarr', 1),
+                 ('Other', 'https://bazarr.example.com/sub', 'selfhst:sonarr', 1);",
+        )?;
+        let site = HubSiteId::MAIN;
+        let icons = borrowed_app_icons(&db, site)?;
+        assert_eq!(icons.get(&1), Some(&Icon::Selfhst("lidarr".into())));
+        assert_eq!(icons.get(&2), None);
+        assert!(app_has_icon(&db, site, 1)?);
+        assert!(!app_has_icon(&db, site, 2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn giving_an_icon_leaves_a_hidden_entry_hidden() -> Result<(), Box<dyn std::error::Error>> {
+        let mut db = Connection::open_in_memory()?;
+        crate::db::migrate(&mut db)?;
+        db.execute_batch(
+            "INSERT INTO apps (id, name, address, created_at) VALUES
+                 (1, 'Lidarr', 'lidarr.example.com', 1), (2, 'Bazarr', 'bazarr.example.com', 1);
+             INSERT INTO sidebar_items (kind, target, position, shown) VALUES ('app', 1, 99, 0);",
+        )?;
+        for app in [1, 2] {
+            give_app_icon(&db, HubSiteId::MAIN, app, "ui:bell")?;
+        }
+        let entry = |app: i64| {
+            db.query_row(
+                "SELECT shown, icon FROM sidebar_items WHERE kind = 'app' AND target = ?1",
+                [app],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+        };
+        assert_eq!(entry(1)?, (0, "ui:bell".to_string()));
+        // An app that is gone gets no entry.
+        give_app_icon(&db, HubSiteId::MAIN, 9, "ui:bell")?;
+        assert!(entry(9).is_err());
+        assert_eq!(entry(2)?, (1, "ui:bell".to_string()));
+        Ok(())
     }
 
     fn row(id: i64, kind: Kind, target: i64, label: &str, position: i64, shown: bool) -> Row {
