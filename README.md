@@ -18,11 +18,15 @@ be easy to start with, and to keep up as your servers grow. It runs as one conta
 [Quick start](#quick-start) · [Features](#what-it-does) ·
 [Documentation](#documentation) · [Changes](CHANGELOG.md)
 
-<p align="center">
-  <img src="docs/images/dashboard.webp" alt="A Bottleship dashboard: ten apps, each marked Up, above a card of three hosts and a card of the containers on them" width="800">
-</p>
+| Dashboards | Hosts |
+|---|---|
+| <a href="docs/images/panel-dashboards.webp"><img src="docs/images/panel-dashboards.webp" alt="A dashboard with app tiles, air quality, missing media, a calendar, downloads and the newest films" width="420"></a> | <a href="docs/images/panel-hosts.webp"><img src="docs/images/panel-hosts.webp" alt="The Hosts page: six hosts with their processor, memory, disk, load and network use" width="420"></a> |
+| **Containers** | **Network** |
+| <a href="docs/images/panel-containers.webp"><img src="docs/images/panel-containers.webp" alt="The Containers page: the running containers on every host, with their image, ports and address" width="420"></a> | <a href="docs/images/panel-network.webp"><img src="docs/images/panel-network.webp" alt="The Network map: router, switches, access points and the devices behind each, with live traffic on the lines" width="420"></a> |
+| **Status** | **Activity** |
+| <a href="docs/images/panel-status.webp"><img src="docs/images/panel-status.webp" alt="The Status page: checks marked Up, each with its uptime and a green heartbeat line" width="420"></a> | <a href="docs/images/panel-activity.webp"><img src="docs/images/panel-activity.webp" alt="The Alerts timeline on the Activity page: alerts that came close together, grouped into one card" width="420"></a> |
 
-<p align="center"><em>Screenshots show the look of 0.0.6, which is out soon. They use a demo install with made-up people, apps and addresses.</em></p>
+<p align="center"><em>Screenshots show the look of 0.0.6, which is out soon. They come from test installs: people and home devices are made up, and addresses are replaced. Click one to see it full size.</em></p>
 
 ## Why Bottleship
 
