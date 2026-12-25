@@ -620,4 +620,18 @@ mod tests {
         };
         assert_eq!(super::css(&no_glow), "#board{--tile-glow:0%;}\n");
     }
+
+    /// A tile too small for a name shows the app's picture alone, in every
+    /// theme: the rule is in the site's stylesheet, not in Default's, and comes
+    /// after the one that cuts a name short.
+    #[test]
+    fn small_app_tiles_have_no_name_in_any_theme() {
+        let site = include_str!("../../static/bottleship.css");
+        let (before, small) = site
+            .split_once("@container (max-inline-size: 5rem) and (max-block-size: 4.5rem) {")
+            .unwrap_or_default();
+        assert!(before.contains(".tile-name { display: block; white-space: nowrap;"));
+        let (rule, _) = small.split_once("\n}\n").unwrap_or_default();
+        assert!(rule.contains(".tile-name {\n    position: absolute; inline-size: 1px;"));
+    }
 }
