@@ -72,6 +72,7 @@
 - **The list for several containers at once can be read (#684).** Host names no longer break inside a word, a long error shows its start with the whole of it behind "Show details", and when every container was refused for the same reason that is said once above the list. A host's message is now kept up to 1000 characters, not 300, so it no longer stops mid-word.
 - **Stop, Start and Restart come back to a page that says what happened (fix).** Stopping a container systemd runs could land on "Page not found". Its page now has it as stopped, with Start.
 - **A host without NetworkManager or AccountsService says so in plain words (fix).** It showed the system bus's own error text.
+- **The Add form no longer waits long for a slow host (fix).** Where the engine wasn't known yet, the blank form could wait half a minute to hear it; it now opens after a few seconds.
 
 ## 0.0.6 (2026-12-25)
 
