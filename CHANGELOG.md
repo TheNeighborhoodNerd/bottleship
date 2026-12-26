@@ -6,6 +6,7 @@
 - **The bell says which app or host an alert is about, and opens it.** Several under one title are
   all named, each a link, and deleting them together asks first. Today's alerts show only the time.
 - **A cut alert can be read in full in the bell (fix).** Where a line doesn't show the whole message, "Whole message" opens it there and on a dashboard's Alerts item, for members too. The item waits with new alerts while a message is open.
+- **A narrow Alerts item on a dashboard offers "Whole message" for shorter alerts too (fix).** One cell wide, it could cut an alert of under 60 characters with no way to read the rest.
 - **Dark logos on dashboards show properly in light mode (fix).** A mostly black logo could look washed out or disappear.
 - **A user name box and a password box.** Built-in apps that sign in with a name and a password
   (NZBGet, qBittorrent, Frigate, FreshRSS, UniFi, Nextcloud and others) no longer take both in one
