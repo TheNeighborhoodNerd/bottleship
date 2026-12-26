@@ -251,7 +251,8 @@ fn kept(own: Option<&OwnFile>) -> Markup {
             None => p.notice.notice-important { (words::FILE_NOT_READ) },
             Some(own) => {
                 @match (host_file::data_source(own), &own.data) {
-                    (Some(source), _) => p { (words::file_keeps_data(source)) },
+                    (Some(folder), _) if folder.starts_with('/') => p.notice.notice-important { (words::file_keeps_folder(folder)) },
+                    (Some(volume), _) => p { (words::file_keeps_data(volume)) },
                     (None, Some(odd)) => p.notice.notice-important { (words::file_data_odd(odd)) },
                     (None, None) => p.notice.notice-important { (words::FILE_DATA_UNKNOWN) },
                 }

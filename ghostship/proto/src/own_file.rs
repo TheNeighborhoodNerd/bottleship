@@ -249,11 +249,14 @@ pub fn clean(file: &OwnFile) -> OwnFile {
         data: file.data.as_deref().map(plain),
         auto_update: file.auto_update.as_deref().map(plain),
         unconfined: file.unconfined,
+        // Read again as settings: a host that says more than one may see is
+        // left with "…".
         lines: file
             .lines
             .iter()
             .take(MAX_LINES)
-            .map(|line| plain(line))
+            .flat_map(|line| settings(&plain(line)))
+            .take(MAX_LINES)
             .collect(),
     }
 }
@@ -299,5 +302,25 @@ mod tests {
         assert!(unconfined(
             "PodmanArgs=--security-opt=apparmor=unconfined\n"
         ));
+    }
+
+    #[test]
+    fn a_reply_is_read_again_as_settings() {
+        let said = |lines: &[&str]| {
+            clean(&OwnFile {
+                lines: lines.iter().map(|line| (*line).to_string()).collect(),
+                ..OwnFile::default()
+            })
+            .lines
+        };
+        let honest = settings(
+            "Volume=/opt/g:/data:U\nEnvironment=A=1\nLabel=x=y\nPodmanArgs=--group-add=keep-groups\n",
+        );
+        let again: Vec<&str> = honest.iter().map(String::as_str).collect();
+        assert_eq!(said(&again), honest);
+        assert_eq!(
+            said(&["PodmanArgs=--privileged", "Image=a b;c", "no setting"]),
+            ["PodmanArgs=…", "Image=…"]
+        );
     }
 }

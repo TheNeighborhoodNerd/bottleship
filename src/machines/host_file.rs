@@ -57,18 +57,76 @@ pub struct Wanted {
 /// The volume every new file keeps the data in.
 const DATA_VOLUME: &str = "ghostship-data";
 
-/// Where the host keeps Ghostship's data, if it can stand in a file and a
-/// command as it is: a volume's name or a plain path. It came from the host.
+/// Where the host keeps Ghostship's data, if it may stand in a file and a
+/// command an admin copies to the host. It came from the host, and what is
+/// written there is given to Ghostship (`:U` changes its owner), so only a
+/// place named for Ghostship goes in.
 #[must_use]
 pub fn data_source(own: &OwnFile) -> Option<&str> {
     let text = own.data.as_deref()?;
+    // A longer one was cut on the way, and a cut path is another path.
+    if text.chars().count() >= ghostship_proto::own_file::MAX_LINE {
+        return None;
+    }
     let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    let named = |part: &str| part.to_ascii_lowercase().contains("ghostship");
     let fits = if let Some(rest) = text.strip_prefix('/') {
-        !rest.is_empty() && rest.chars().all(|c| plain(c) || "/@+".contains(c))
+        rest.chars().all(|c| plain(c) || "/@+".contains(c)) && data_folder(rest)
     } else {
-        text.starts_with(|c: char| c.is_ascii_alphanumeric()) && text.chars().all(plain)
+        text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && text.chars().all(plain)
+            && named(text)
     };
     fits.then_some(text)
+}
+
+/// Whether the folder `/rest` is one made for Ghostship: its own name or the
+/// one above says so, and it isn't among the system's. A home's account name
+/// never counts.
+fn data_folder(rest: &str) -> bool {
+    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    if parts
+        .iter()
+        .any(|part| matches!(*part, "" | "." | ".." | "systemd" | ".ssh"))
+    {
+        return false;
+    }
+    let system = match parts.as_slice() {
+        ["var", "lib", "containers" | "docker", ..] => true,
+        ["var", "lib", ..] => false,
+        [first, ..] => {
+            first.starts_with("lib")
+                || [
+                    "etc", "usr", "bin", "sbin", "boot", "dev", "proc", "sys", "run", "nix", "var",
+                ]
+                .contains(first)
+        }
+        [] => true,
+    };
+    let account = (parts.first() == Some(&"home")).then_some(1);
+    !system
+        && parts.iter().enumerate().rev().take(2).any(|(at, part)| {
+            Some(at) != account
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+                && part.to_ascii_lowercase().contains("ghostship")
+        })
+}
+
+/// Whether a line of the host's file says what holds `/data`.
+fn holds_data(line: &str) -> bool {
+    let at_data = |place: &str| place.trim_end_matches('/') == "/data";
+    if let Some(volume) = line.strip_prefix("Volume=") {
+        return volume.split(':').nth(1).is_some_and(at_data);
+    }
+    line.strip_prefix("Mount=").is_some_and(|mount| {
+        mount.split(',').any(|part| {
+            part.split_once('=').is_some_and(|(name, place)| {
+                matches!(name, "dst" | "destination" | "target") && at_data(place)
+            })
+        })
+    })
 }
 
 /// The `AutoUpdate=` to keep, if the host had one Podman knows.
@@ -166,12 +224,8 @@ pub fn yours_to_compare(own: &OwnFile, file: &str) -> Vec<String> {
 #[must_use]
 pub fn yours_left_out(own: &OwnFile, file: &str) -> Vec<String> {
     let new = ghostship_proto::own_file::settings(file);
-    let carried = data_source(own).is_some();
     let mut left: Vec<String> = Vec::new();
     for line in &own.lines {
-        let data = line
-            .strip_prefix("Volume=")
-            .is_some_and(|volume| volume.split(':').nth(1) == Some("/data"));
         // A hidden value can't be compared: the line is listed, unless it
         // is a variable, which [`yours_to_compare`] names.
         let spelled = line.replace("apparmor:unconfined", "apparmor=unconfined");
@@ -179,7 +233,7 @@ pub fn yours_left_out(own: &OwnFile, file: &str) -> Vec<String> {
             new.contains(&spelled) && (line.starts_with("Environment=") || !line.ends_with("=…"));
         if same
             || left.contains(line)
-            || (data && carried)
+            || holds_data(line)
             || (line.starts_with("AutoUpdate=") && auto_update(own).is_some())
             || line.starts_with("Environment=GHOSTSHIP_PAIR_CODE=")
             || older_release(line)
