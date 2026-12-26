@@ -78,6 +78,7 @@
 - **Podman hosts now say when a container is unhealthy, and alert about it (fix).** Podman leaves the health check out of the list Ghostship read, so an unhealthy container looked like any other running one there. The Containers list and the pods now show it, and Podman hosts send the same "unhealthy" alert as Docker hosts: one when it starts, and one when the container has been well for five minutes. A container that is only starting isn't unhealthy. After the update, a container that has been unhealthy for a while is told once.
 - **An unhealthy container's row is red (fix).** In the Containers list it had the page's own green behind it.
 - **The Containers list on a phone takes two or three short lines for each container** instead of one for every column: its tick, name and state, then host, image and quick links. The rest is on the container's page.
+- **Quadlets can be updated, started and stopped on Ubuntu (fix).** The files and commands Bottleship shows now take AppArmor's limit off Ghostship where it is given the system bus, so a new host needs no line added by hand. AppArmor then no longer limits Ghostship, which holds the container socket there already; [the guide](docs/GHOSTSHIP.md#apparmor-ubuntu-and-the-system-bus) says how to leave the line out.
 
 ## 0.0.6 (2026-12-25)
 
