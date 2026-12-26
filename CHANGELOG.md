@@ -32,6 +32,7 @@
 - **App tiles too small for a name show the picture alone, larger, in every theme (change).** Only Default did; other themes cut the name to a few letters. The name is still read out and shows when you point at the tile.
 - **A failed start or update no longer confuses the mark for a newer image (fix).** When a container's image was downloaded but the container then didn't start or was put back, others on that image could read as out of date for a day; that is now put right for Add, Edit, Recreate and Update. When nothing was downloaded, a correct mark stays.
 - **The mark for a newer image stays right on Podman 5 (fix).** This is about images whose registry Ghostship can't ask, where it goes by the timer's file. After a restart of Ghostship, a time without that file, a stopped quadlet or an Edit to another tag, a container already updated could say again that a newer image waits.
+- **An update that is put back while Ghostship checks for newer images no longer hides the mark later (fix).** On Podman 5, for images whose registry Ghostship can't ask, a container made again on its old image could lose a correct mark until the next timer file.
 
 ## 0.0.6 (2026-12-25)
 
