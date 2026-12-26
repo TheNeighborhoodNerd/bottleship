@@ -312,6 +312,7 @@ async fn run(settings: config::Settings) {
         }
         let ended = link::connect(&settings, &paired).await;
         away::set_session(None);
+        away::keep_unheard(&settings.data);
         consoles::close_all();
         match ended {
             link::Ended::Forgotten => {

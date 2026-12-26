@@ -40,6 +40,12 @@ static SECURITY_WANTED: AtomicBool = AtomicBool::new(false);
 /// This session's Bottleship asked for host watch (#73), so it knows host
 /// watch's away lines. Forgotten with the session.
 static HOST_WATCH_WANTED: AtomicBool = AtomicBool::new(false);
+/// Update results given to a session Bottleship hasn't been heard on since: a
+/// link can be dead a while before the session notices, and what went into it
+/// is lost.
+static UNHEARD: std::sync::Mutex<Unheard> = std::sync::Mutex::new(Unheard(Vec::new()));
+/// Anything heard this long after a result was sent shows the link outlived it.
+const HEARD_AFTER: i64 = 2;
 /// One change to the log files at a time.
 static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// How often the machine is looked at.
@@ -124,6 +130,95 @@ fn is_suricata(entry: &Entry) -> bool {
 /// Bottleship was heard just now.
 pub fn heard(now: i64) {
     LAST_HEARD.store(now, Ordering::SeqCst);
+    unheard().heard(now);
+}
+
+/// Results sent, each with when.
+struct Unheard(Vec<(i64, UpdateEntry)>);
+
+impl Unheard {
+    fn sent(&mut self, entry: UpdateEntry, now: i64) {
+        if self.0.len() >= MAX_AWAY_UPDATES {
+            self.0.remove(0);
+        }
+        self.0.push((now, entry));
+    }
+
+    /// It never went into the session after all.
+    fn unsent(&mut self, entry: &UpdateEntry, at: i64) {
+        if let Some(found) = self
+            .0
+            .iter()
+            .position(|(sent, one)| *sent == at && one == entry)
+        {
+            self.0.remove(found);
+        }
+    }
+
+    fn heard(&mut self, now: i64) {
+        self.0.retain(|(sent, _)| now < sent + HEARD_AFTER);
+    }
+
+    fn take(&mut self) -> Vec<(i64, UpdateEntry)> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+fn unheard() -> std::sync::MutexGuard<'static, Unheard> {
+    UNHEARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Tells Bottleship how an update ended: through whichever session is open
+/// now; with none, kept for when Bottleship is back.
+pub async fn tell_update(
+    data: &Path,
+    container: &str,
+    outcome: UpdateOutcome,
+    message: String,
+    keeps_mark: bool,
+) {
+    let entry = UpdateEntry {
+        container: container.to_string(),
+        outcome,
+        message: message.clone(),
+    };
+    // Listed before it is sent: the session can end right after taking it.
+    let at = crate::link::now();
+    unheard().sent(entry.clone(), at);
+    let told = send_now(FromGhostship::Updated {
+        container: container.to_string(),
+        outcome,
+        message,
+        keeps_mark,
+    })
+    .await;
+    if !told {
+        unheard().unsent(&entry, at);
+        note_update(
+            data,
+            &entry.container,
+            outcome,
+            &entry.message,
+            crate::link::now(),
+        );
+    }
+}
+
+/// The session is over: results Bottleship wasn't heard after are kept, to go
+/// again with the summary.
+pub fn keep_unheard(data: &Path) {
+    let results = unheard().take();
+    for (sent, result) in results {
+        note_update(
+            data,
+            &result.container,
+            result.outcome,
+            &result.message,
+            sent,
+        );
+    }
 }
 
 /// Whether a session is open, and when Bottleship was last heard (0: not
@@ -951,6 +1046,29 @@ mod tests {
             std::env::temp_dir().join(format!("ghostship-away-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
         data
+    }
+
+    #[test]
+    fn a_result_nothing_was_heard_after_is_kept() {
+        let entry = |name: &str| UpdateEntry {
+            container: name.to_string(),
+            outcome: UpdateOutcome::Updated,
+            message: String::new(),
+        };
+        let mut unheard = Unheard(Vec::new());
+        unheard.sent(entry("heard"), 100);
+        unheard.sent(entry("lost"), 140);
+        unheard.sent(entry("never-sent"), 140);
+        unheard.unsent(&entry("never-sent"), 140);
+        // A ping well after the first, at the moment the second went.
+        unheard.heard(140);
+        let kept: Vec<String> = unheard
+            .take()
+            .into_iter()
+            .map(|(_, one)| one.container)
+            .collect();
+        assert_eq!(kept, ["lost"]);
+        assert!(unheard.take().is_empty());
     }
 
     #[test]
