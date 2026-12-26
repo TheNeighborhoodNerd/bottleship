@@ -19,6 +19,9 @@
   their access; change it under Pages.
 - **Images, Volumes and Networks fit the window (fix).** A long image name or digest no longer
   runs over the columns beside it, and the page no longer scrolls sideways.
+- **Updates that can't be made from here say so properly (fix).** The reason under a container is
+  no longer cut off mid-word, and **Update all** is offered only when something waiting can be
+  updated from here.
 - **Container updates can all be done under Containers.** **Needs update** now has each host's last
   check, update window and **Check now**, folded into one line; **Update in the window** beside
   **Update**; and under a row the volume warning or why it can't be updated from here. The State

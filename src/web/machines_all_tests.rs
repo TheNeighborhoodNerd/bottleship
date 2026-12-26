@@ -519,3 +519,45 @@ fn pods_of_the_same_name_on_two_hosts_stay_apart() {
     );
     assert_eq!(items.len(), 2);
 }
+
+#[test]
+fn update_all_is_offered_only_when_something_can_be_updated() {
+    let mut host = machine("Box");
+    host.containers = vec![ghostship_proto::Container {
+        oom_killed: false,
+        pod: None,
+        protected: false,
+        labels: Vec::new(),
+        name: "web".into(),
+        image: String::new(),
+        state: "running".into(),
+        status: String::new(),
+        health: None,
+        ports: Vec::new(),
+    }];
+    let key = (host.id.clone(), "web".to_string());
+    let view = crate::web::pieces::list::View::read("/containers?part=containers", |_| None);
+    let place = Place {
+        path: "/containers",
+        field: "part",
+        host: None,
+        back: "/containers?part=containers",
+        view: &view,
+    };
+    let arrange = Arrange {
+        column: Column::Name,
+        descending: false,
+    };
+    let shown = [(host, None)];
+    let mut extra = TableExtra::default();
+    extra.newer.insert(key.clone());
+    let buttons = |extra: &TableExtra| {
+        update_buttons(place, &shown, extra, Show::All, "", arrange).into_string()
+    };
+    assert!(buttons(&extra).contains(words::CT_UPDATE_ALL));
+    extra.held.insert(key, "not from here".into());
+    let held = buttons(&extra);
+    assert!(!held.contains(words::CT_UPDATE_ALL), "{held}");
+    assert!(held.contains(words::CT_NEEDS_UPDATE), "{held}");
+    assert!(words::changes_intro(3, 0).contains("none can be updated here"));
+}

@@ -118,3 +118,16 @@ fn the_requests_carry_their_time() {
     let check = crate::ToGhostship::CheckUpdates(UpdateCheckRequest { id: 3, at: 9 });
     assert_eq!((check.at(), check.id()), (9, Some(3)));
 }
+
+#[test]
+fn a_reason_with_the_label_to_add_is_not_cut() {
+    // The longest usual reason is about 180 characters before the name.
+    let why = "w".repeat(260);
+    let report = UpdateReport {
+        at: 1,
+        checked_at: 1,
+        items: vec![item(1, &why, 0)],
+        podman_error: None,
+    };
+    assert_eq!(fit(report).items[0].why_not.as_deref(), Some(why.as_str()));
+}

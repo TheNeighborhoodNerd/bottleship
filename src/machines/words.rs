@@ -4717,6 +4717,9 @@ pub fn changes_intro(newer: usize, can: usize) -> String {
         1 => "1 container has a newer image".to_string(),
         _ => format!("{newer} containers have a newer image"),
     };
+    if can == 0 {
+        return format!("{have}; none can be updated here. Each says why below.");
+    }
     format!("{have}; {can} can be updated here. Untick any you want to leave.")
 }
 
