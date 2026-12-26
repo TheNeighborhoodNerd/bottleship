@@ -1245,12 +1245,10 @@ pub fn apply(
         .iter()
         .filter(|check| check.kind != "group")
         .collect();
-    let group_of = |index: usize| -> Option<&str> {
-        let parent = kuma_checks.get(index)?.parent?;
-        checks
-            .iter()
-            .find(|check| check.id == parent && check.kind == "group")
-            .map(|group| group.name.as_str())
+    let group_of = |index: usize| -> Vec<&str> {
+        kuma_checks
+            .get(index)
+            .map_or_else(Vec::new, |check| group_names(check, checks))
     };
     for (index, one) in planned.iter().enumerate() {
         let was_ok = reviewed
@@ -1297,13 +1295,13 @@ pub fn apply(
                     .any(|note| matches!(note, Note::SharedWith(_)))
                 {
                     save_monitor(db, monitor, name, one, page.as_ref(), now)?;
-                    put_in_group(db, monitor, group_of(index))?;
+                    put_in_group(db, monitor, &group_of(index))?;
                 }
             }
             Becomes::Check { name, probe } => match probes::save(db, name, probe.clone(), now)? {
                 Ok(added) => {
                     save_monitor(db, &added.address(), name, one, None, now)?;
-                    put_in_group(db, &added.address(), group_of(index))?;
+                    put_in_group(db, &added.address(), &group_of(index))?;
                     made.checks.push(name.clone());
                 }
                 Err(_) => made.refused_now.push(one.kuma_name.clone()),
@@ -1313,13 +1311,28 @@ pub fn apply(
     Ok(made)
 }
 
-/// Puts a check in the group Kuma had it in, making the group if needed.
-/// Nothing happens when it had none, or the group can't be made.
-fn put_in_group(db: &Connection, address: &str, group: Option<&str>) -> rusqlite::Result<()> {
-    if let Some(name) = group
-        && let Some(id) = super::groups::group_named(db, name)?
+/// The names of the Kuma groups a check sits in, outermost first
+/// ([`MAX_DEPTH`] at most).
+fn group_names<'a>(check: &KumaCheck, all: &'a [KumaCheck]) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    let mut parent = check.parent;
+    while names.len() < MAX_DEPTH
+        && let Some(group) =
+            parent.and_then(|id| all.iter().find(|one| one.id == id && one.kind == "group"))
     {
-        super::groups::assign(db, address, Some(id), &[])?;
+        names.push(group.name.as_str());
+        parent = group.parent;
+    }
+    names.reverse();
+    names
+}
+
+/// Puts a check in the group Kuma had it in, inside the groups that one sat
+/// in, making any that aren't there. Nothing happens when it had none, or no
+/// group can be made.
+fn put_in_group(db: &Connection, address: &str, names: &[&str]) -> rusqlite::Result<()> {
+    if let Some(id) = super::groups::group_path(db, names)? {
+        super::groups::move_check(db, address, Some(id))?;
     }
     Ok(())
 }
@@ -1984,6 +1997,28 @@ mod saving {
         let members = crate::uptime::groups::memberships(&db).unwrap();
         assert!(!members.is_empty());
         assert!(members.len() <= in_groups);
+    }
+
+    /// A group inside a group comes in as that, and two of one name under
+    /// different parents stay two.
+    #[test]
+    fn kumas_nesting_is_kept() {
+        let mut checks = kuma2();
+        let group = checks.iter().find(|check| check.kind == "group").cloned();
+        let check = checks.iter().find(|check| check.kind != "group").cloned();
+        let (Some(group), Some(check)) = (group, check) else {
+            panic!("the fixture has a group and a check");
+        };
+        let mut top = group.clone();
+        (top.id, top.name, top.parent) = (90_001, "House".into(), None);
+        let mut inside = group.clone();
+        (inside.id, inside.name, inside.parent) = (90_002, "Cellar".into(), Some(90_001));
+        let mut within = check.clone();
+        within.parent = Some(90_002);
+        checks.extend([top, inside]);
+        assert_eq!(group_names(&within, &checks), ["House", "Cellar"]);
+        within.parent = None;
+        assert!(group_names(&within, &checks).is_empty());
     }
 
     /// Something added between the review and Confirm is left out, and said.

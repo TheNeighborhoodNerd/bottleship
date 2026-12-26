@@ -297,6 +297,7 @@ fn list_bar(
         sort: None,
         page: 1,
         size: list::DEFAULT_SIZE,
+        usual: list::DEFAULT_SIZE,
         cols: ticked,
     };
     list::bar(

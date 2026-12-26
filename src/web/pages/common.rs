@@ -235,6 +235,7 @@ pub const ADMIN_MONITOR_RESTORE: &str = "/admin/monitor/restore";
 pub const ADMIN_MONITOR_MAINTENANCE: &str = "/admin/monitor/maintenance";
 pub const ADMIN_MONITOR_MAINTENANCE_DELETE: &str = "/admin/monitor/maintenance/delete";
 pub const ADMIN_MONITOR_GROUP: &str = "/admin/monitor/group";
+pub const ADMIN_MONITOR_GROUPS: &str = "/admin/monitor/groups";
 pub const ADMIN_MONITOR_ORGANISE: &str = "/admin/monitor/organise";
 pub const ADMIN_MACHINES: &str = "/admin/machines";
 /// The machines view for admins (#323), and one machine in it.

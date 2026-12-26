@@ -495,6 +495,7 @@
       split = fresh;
       traces = [];
       split.querySelectorAll(".monitor-row").forEach(traceRow);
+      draggables();
       var row = Array.prototype.find.call(split.querySelectorAll(".monitor-row"), function (r) {
         return addressOf(r) === address;
       });
@@ -529,13 +530,105 @@
   });
   fromSplit();
 
+  // ----- The board: drag a check or a group --------------------------------
+  // A check dropped on a panel moves into that group (every ticked one, if
+  // it is ticked). A group's heading dropped on another's goes before it.
+  // The page's own forms do the saving, so all of it also works without
+  // dragging: tick and "Move to", or a group's "Move".
+  var carried = null;
+  function draggables() {
+    if (!split.hasAttribute("data-may-change")) return;
+    split.querySelectorAll(".monitor-board .monitor-row, .monitor-panel:not(.monitor-panel-loose) > .monitor-panel-head > .monitor-group-head")
+      .forEach(function (part) { part.draggable = true; });
+    // Or the link would be what is dragged.
+    split.querySelectorAll(".monitor-board .monitor-row-link").forEach(function (link) { link.draggable = false; });
+  }
+  function send(action, fields) {
+    var form = document.createElement("form");
+    form.method = "post";
+    form.action = action;
+    fields.forEach(function (field) {
+      var input = document.createElement("input");
+      input.type = "hidden";
+      input.name = field[0];
+      input.value = field[1];
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    try { sessionStorage.setItem("monitor-scroll", String(window.scrollY)); } catch (e) { /* no storage */ }
+    form.submit();
+  }
+  // The panel a drag may be let go on: any for a check, another group's for
+  // a group.
+  function under(event) {
+    var panel = carried && event.target.closest && event.target.closest(".monitor-panel");
+    if (!panel) return null;
+    if (carried.group && (panel.getAttribute("data-group") === "none" || carried.panel.contains(panel))) return null;
+    return panel;
+  }
+  function mark(panel) {
+    split.querySelectorAll(".is-drop").forEach(function (other) { if (other !== panel) other.classList.remove("is-drop"); });
+    if (panel) panel.classList.add("is-drop");
+  }
+  document.addEventListener("dragstart", function (event) {
+    var target = event.target.closest ? event.target.closest("[draggable=true]") : null;
+    if (!target || !target.closest(".monitor-board")) return;
+    var group = !target.classList.contains("monitor-row");
+    carried = { group: group, part: target, panel: target.closest(".monitor-panel") };
+    event.dataTransfer.setData("text/plain", group ? target.textContent : nameOf(target));
+    event.dataTransfer.effectAllowed = "move";
+    target.classList.add("is-carried");
+    var loose = split.querySelector(".monitor-panel-loose[hidden]");
+    // A moment later: changing the page as a drag starts can end it.
+    if (loose && !group) setTimeout(function () { loose.hidden = false; loose.setAttribute("data-shown-for-drag", ""); }, 0);
+  });
+  document.addEventListener("dragover", function (event) {
+    var panel = under(event);
+    mark(panel);
+    if (panel) event.preventDefault();
+  });
+  document.addEventListener("drop", function (event) {
+    var panel = under(event);
+    if (!panel) return;
+    event.preventDefault();
+    var into = panel.getAttribute("data-group");
+    if (carried.group) {
+      send(split.getAttribute("data-groups"), [["do", "before"], ["group", carried.panel.getAttribute("data-group")], ["other", into]]);
+      return;
+    }
+    if (panel === carried.panel) return;
+    var box = carried.part.querySelector("input[name=address]");
+    var boxes = box && box.checked ? split.querySelectorAll("input[name=address]:checked") : [box];
+    var fields = [["do", "move"], ["into", into]];
+    Array.prototype.forEach.call(boxes, function (one) { fields.push(["address", one.value]); });
+    send(split.getAttribute("data-bulk"), fields);
+  });
+  document.addEventListener("dragend", function () {
+    mark(null);
+    if (carried) carried.part.classList.remove("is-carried");
+    carried = null;
+    var loose = split.querySelector(".monitor-panel-loose[data-shown-for-drag]");
+    if (loose) { loose.hidden = true; loose.removeAttribute("data-shown-for-drag"); }
+  });
+  draggables();
+  // Where the page was when something was dropped.
+  try {
+    var was = sessionStorage.getItem("monitor-scroll");
+    if (was !== null) {
+      sessionStorage.removeItem("monitor-scroll");
+      window.scrollTo(0, Number(was));
+    }
+  } catch (e) { /* no storage */ }
+
   // ----- S6: read the list again once a minute; say what changed -----------
   function refresh() {
-    if (document.hidden || split.classList.contains("has-selection")) return;
+    // Not while something is being dragged: it must stay where it is.
+    if (document.hidden || carried || split.classList.contains("has-selection")) return;
     fetch(listAddress, { credentials: "same-origin" }).then(function (reply) {
       return reply.ok ? reply.text() : null;
     }).then(function (html) {
-      if (!html) return;
+      // A drag may have begun while the page was on its way.
+      if (!html || carried) return;
       var next = new DOMParser().parseFromString(html, "text/html");
       var changes = [];
       next.querySelectorAll(".monitor-row").forEach(function (fresh) {
@@ -559,6 +652,41 @@
           takeChecks(trace, checksOf(row));
           trace.down = isDown;
           trace.drawnStill = false;
+        });
+      });
+      // Each panel's count, and its checks as the page has them now: down
+      // ones first, and one that has changed group in its new panel.
+      var rows = new Map();
+      split.querySelectorAll(".monitor-board .monitor-row").forEach(function (row) { rows.set(addressOf(row), row); });
+      next.querySelectorAll(".monitor-panel").forEach(function (fresh) {
+        var key = '.monitor-panel[data-group="' + fresh.getAttribute("data-group") + '"]';
+        var panel = split.querySelector(key);
+        if (!panel) return;
+        var head = panel.querySelector(".monitor-group-head");
+        var freshHead = fresh.querySelector(".monitor-group-head");
+        if (head && freshHead) {
+          var drags = head.draggable;
+          var copy = document.importNode(freshHead, true);
+          copy.draggable = drags;
+          head.replaceWith(copy);
+        }
+        panel.hidden = fresh.hidden;
+        var list = panel.querySelector(":scope > .monitor-rows");
+        var freshList = fresh.querySelector(":scope > .monitor-rows");
+        if (!list || !freshList) return;
+        var before = null; // the row put in its place last
+        Array.prototype.forEach.call(freshList.children, function (other) {
+          var row = rows.get(addressOf(other));
+          if (!row) return;
+          // The one with the keyboard is not moved, which would lose it: the
+          // rest go around it.
+          if (row.contains(document.activeElement)) {
+            if (row.parentNode === list) before = row;
+            return;
+          }
+          var here = before ? before.nextElementSibling : list.firstElementChild;
+          if (here !== row) list.insertBefore(row, here);
+          before = row;
         });
       });
       [".monitor-counts", ".monitor-round"].forEach(function (part) {

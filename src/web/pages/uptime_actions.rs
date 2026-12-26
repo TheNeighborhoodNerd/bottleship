@@ -259,7 +259,7 @@ pub async fn organise_check(who: TwoStepAdminSession, posted: Posted) -> Respons
             let mut group = chosen_group;
             let mut tags = ticked;
             if !new_group.is_empty() {
-                match groups::add_group(&transaction, &new_group)? {
+                match groups::add_group(&transaction, &new_group, None)? {
                     Ok(id) => group = Some(id),
                     Err(_) => return Ok("group-refused"),
                 }
@@ -412,8 +412,12 @@ pub async fn bulk(who: TwoStepAdminSession, posted: PostedList) -> Response {
         return refused;
     }
     let action = answer(&answers, "do").to_string();
-    if wanted.is_empty() || !["pause", "resume", "delete"].contains(&action.as_str()) {
+    if wanted.is_empty() || !["pause", "resume", "delete", "move"].contains(&action.as_str()) {
         return redirect(&[ADMIN_MONITOR, "?notice=bulk-none"].concat());
+    }
+    if action == "move" {
+        let into = answer(&answers, "into").to_string();
+        return move_checks(who, context, wanted, &into).await;
     }
     if action == "delete" {
         return confirm_bulk_delete(&context, wanted).await;
@@ -454,6 +458,148 @@ pub async fn bulk(who: TwoStepAdminSession, posted: PostedList) -> Response {
                     "?notice=bulk-paused"
                 } else {
                     "?notice=bulk-resumed"
+                },
+            ]
+            .concat(),
+        ),
+    }
+}
+
+/// Puts checks in a group (`into` its number, or `none`), keeping their tags.
+/// Logged for each check.
+async fn move_checks(
+    who: TwoStepAdminSession,
+    context: Context,
+    wanted: Vec<String>,
+    into: &str,
+) -> Response {
+    use uptime::groups;
+    let group = match into {
+        "" => return redirect(&[ADMIN_MONITOR, "?notice=move-none"].concat()),
+        "none" => None,
+        word => match word.parse::<i64>() {
+            Ok(id) if id > 0 => Some(id),
+            _ => return redirect(&[ADMIN_MONITOR, "?notice=group-refused"].concat()),
+        },
+    };
+    let admin = who.as_admin();
+    let (from, at) = (context.from, now());
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let were = groups::memberships(&transaction)?;
+            for address in &wanted {
+                let before = were.get(address).and_then(|member| member.group);
+                if before == group {
+                    continue;
+                }
+                if !groups::move_check(&transaction, address, group)? {
+                    return Ok(false);
+                }
+                record_admin_change(
+                    &transaction,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    uptime::LOG_SUBJECT,
+                    Some(("", &uptime::words::organised_entry(address))),
+                    from,
+                )?;
+            }
+            transaction.commit()?;
+            Ok(true)
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(moved) => redirect(
+            &[
+                ADMIN_MONITOR,
+                if moved {
+                    "?notice=moved"
+                } else {
+                    "?notice=group-refused"
+                },
+            ]
+            .concat(),
+        ),
+    }
+}
+
+/// `POST /admin/monitor/groups` (two-step, logged): the groups themselves.
+/// `do=add` (`name`, `inside`), `rename` (`group`, `name`), `up` and `down`
+/// (`group`), `into` (`group`, `inside`: moved to the end there) and `before`
+/// (`group`, `other`: put just before that group, beside it).
+pub async fn change_group(who: TwoStepAdminSession, posted: Posted) -> Response {
+    use uptime::groups;
+    let Posted { context, answers } = posted;
+    let number = |word: &str| {
+        answer(&answers, word)
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+    };
+    let action = answer(&answers, "do").to_string();
+    let (group, other, inside) = (number("group"), number("other"), number("inside"));
+    let name = answer(&answers, "name").trim().to_string();
+    let admin = who.as_admin();
+    let (from, at) = (context.from, now());
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let all = groups::groups(&transaction)?;
+            let found = |id: Option<i64>| all.iter().find(|one| Some(one.id) == id);
+            let done = match (action.as_str(), group) {
+                ("add", _) => groups::add_group(&transaction, &name, inside)?.is_ok(),
+                ("rename", Some(id)) => groups::rename(&transaction, id, &name)?.is_ok(),
+                ("up", Some(id)) => groups::step(&transaction, id, true)?,
+                ("down", Some(id)) => groups::step(&transaction, id, false)?,
+                ("into", Some(id)) => match found(group) {
+                    // Saved with nothing changed: it stays where it is.
+                    Some(one) if one.parent == inside => true,
+                    _ => groups::place(&transaction, id, inside, None)?.is_ok(),
+                },
+                ("before", Some(id)) => match found(other) {
+                    Some(beside) if beside.id != id => {
+                        groups::place(&transaction, id, beside.parent, other)?.is_ok()
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if !done {
+                return Ok(false);
+            }
+            let named = match found(group) {
+                Some(one) => one.name.clone(),
+                None => name.clone(),
+            };
+            record_admin_change(
+                &transaction,
+                at,
+                &admin,
+                Event::SettingChanged,
+                uptime::LOG_SUBJECT,
+                Some(("", &uptime::words::group_entry(&named))),
+                from,
+            )?;
+            transaction.commit()?;
+            Ok(true)
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(saved) => redirect(
+            &[
+                ADMIN_MONITOR,
+                if saved {
+                    "?notice=group-saved"
+                } else {
+                    "?notice=group-refused"
                 },
             ]
             .concat(),

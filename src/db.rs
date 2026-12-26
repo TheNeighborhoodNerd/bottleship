@@ -1448,6 +1448,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "removed_checks",
         sql: include_str!("../migrations/0252_removed_checks.sql"),
     },
+    Migration {
+        version: 253,
+        name: "check_group_parents",
+        sql: include_str!("../migrations/0253_check_group_parents.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -3856,6 +3861,57 @@ mod tests {
             [],
         )?;
         assert_eq!(main(&connection)?.1, "again.example.com");
+        Ok(())
+    }
+
+    /// Groups inside groups: every group keeps its number, name and
+    /// place and its checks, at the top; after it a name is new only among
+    /// the groups beside it.
+    #[test]
+    fn groups_carry_over_to_the_top_and_keep_their_checks() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut connection = Connection::open_in_memory()?;
+        // Found by name, so that a change of number at a merge costs nothing here.
+        let own = MIGRATIONS
+            .iter()
+            .find(|migration| migration.name == "check_group_parents")
+            .ok_or("the migration is listed")?;
+        migrate_to(&mut connection, own.version - 1)?;
+        connection.execute_batch(
+            "INSERT INTO check_groups (id, name, position) VALUES (3, 'Media', 1), (7, 'House', 0);
+             INSERT INTO check_group_members (address, group_id) VALUES
+                 ('https://a.lan/', 3), ('https://b.lan/', 7);",
+        )?;
+        migrate(&mut connection)?;
+        let groups: Vec<(i64, String, i64, Option<i64>)> = connection
+            .prepare("SELECT id, name, position, parent_id FROM check_groups ORDER BY id")?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            groups,
+            [
+                (3, "Media".to_string(), 1, None),
+                (7, "House".to_string(), 0, None)
+            ]
+        );
+        let members: i64 = connection.query_row(
+            "SELECT count(*) FROM check_group_members m JOIN check_groups g ON g.id = m.group_id",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(members, 2);
+        let add = |name: &str, parent: Option<i64>| {
+            connection.execute(
+                "INSERT INTO check_groups (name, parent_id) VALUES (?1, ?2)",
+                (name, parent),
+            )
+        };
+        assert!(add("media", None).is_err(), "taken at the top");
+        add("Media", Some(7))?;
+        add("Media", Some(3))?;
+        assert!(add("MEDIA", Some(7)).is_err(), "taken beside it");
         Ok(())
     }
 }

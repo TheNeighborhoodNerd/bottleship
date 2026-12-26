@@ -14282,8 +14282,7 @@ async fn checks_can_be_grouped_and_tagged() {
     // The check left out of it has a heading of its own.
     assert_eq!(list.body.matches("monitor-group-head").count(), 2);
     assert!(
-        list.body
-            .contains("<p class=\"monitor-group-head\"><strong>No group</strong></p>"),
+        list.body.contains("<strong>No group</strong>") && list.body.contains("1 of 1 up"),
         "{}",
         list.body
     );
@@ -14330,6 +14329,88 @@ async fn checks_can_be_grouped_and_tagged() {
     let mut member = server.member(&mut admin, "kim", None).await;
     let no = server
         .post(&mut member, "/admin/monitor/organise", "tag=1")
+        .await;
+    assert_ne!(no.status, StatusCode::SEE_OTHER);
+}
+
+/// The Status board: groups are added, renamed, ordered and put inside each
+/// other from the page, ticked checks move between them, and deleting one
+/// moves what was in it up. Members can do none of it.
+#[tokio::test]
+async fn groups_are_managed_on_the_board() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let address = "http://127.0.0.1:9/one";
+    server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            &format!("name=One&address={}", encoded(address)),
+        )
+        .await;
+    bottleship::uptime::check_all(&server.db, false, bottleship::web::now()).await;
+    for body in [
+        "do=add&name=House&inside=",
+        "do=add&name=Cellar&inside=1",
+        "do=add&name=Shed&inside=",
+        "do=add&name=Cellar&inside=3",
+        "do=rename&group=3&name=Barn",
+        "do=up&group=3",
+    ] {
+        let saved = server.post(&mut admin, "/admin/monitor/groups", body).await;
+        assert_eq!(
+            saved.location(),
+            "/admin/monitor?notice=group-saved",
+            "{body}"
+        );
+    }
+    // A name taken beside it, and a group inside itself, are refused.
+    for body in [
+        "do=add&name=barn&inside=",
+        "do=into&group=1&inside=2",
+        "do=into&group=2&inside=3",
+        "do=rename&group=99&name=Gone",
+    ] {
+        let refused = server.post(&mut admin, "/admin/monitor/groups", body).await;
+        assert_eq!(
+            refused.location(),
+            "/admin/monitor?notice=group-refused",
+            "{body}"
+        );
+    }
+    let moved = server
+        .post(
+            &mut admin,
+            "/admin/monitor/bulk",
+            &format!("do=move&into=2&address={}", encoded(address)),
+        )
+        .await;
+    assert_eq!(moved.location(), "/admin/monitor?notice=moved");
+    let board = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    let at = |text: &str| board.body.find(text).expect(text);
+    assert!(at("<strong>Barn</strong>") < at("<strong>House</strong>"));
+    // House's own Cellar follows it (Barn's comes earlier on the page).
+    assert!(board.body[at("<strong>House</strong>")..].contains("<strong>Cellar</strong>"));
+    assert!(at("class=\"monitor-board-inner\"") > 0);
+    // Its checks and the group inside it move up.
+    let gone = server
+        .post(&mut admin, "/admin/monitor/organise", "group=1")
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=label-deleted");
+    let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(!after.body.contains("<strong>House</strong>"));
+    assert!(
+        after.body.contains("<strong>Cellar</strong>"),
+        "{}",
+        after.body
+    );
+    let mut member = server.member(&mut admin, "kim", None).await;
+    let no = server
+        .post(
+            &mut member,
+            "/admin/monitor/groups",
+            "do=add&name=Mine&inside=",
+        )
         .await;
     assert_ne!(no.status, StatusCode::SEE_OTHER);
 }
@@ -14840,7 +14921,7 @@ async fn editing_a_web_checks_address_keeps_its_history_and_group() {
                 "INSERT INTO uptime_checks (address, at, up, ms) VALUES (?1, 5, 1, 7)",
                 [old],
             )?;
-            let group = bottleship::uptime::groups::add_group(db, "Core")?;
+            let group = bottleship::uptime::groups::add_group(db, "Core", None)?;
             if let Ok(group) = group {
                 bottleship::uptime::groups::assign(db, old, Some(group), &[])?;
             }

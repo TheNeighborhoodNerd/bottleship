@@ -5961,7 +5961,11 @@ table.alert-rules tr.rule-tried td { padding-block-start: 0; }
 .monitor-tools .net-filters { margin: 0; }
 /* Bulk buttons only once something is ticked. */
 .monitor-bulk-bar { display: none; }
-.monitor-bulk:has(.monitor-tick input:checked) .monitor-bulk-bar { display: flex; }
+/* A row of controls, not a line of text: no reading width, or Move to wraps. */
+.monitor-side:has(.monitor-tick input:checked) .monitor-bulk-bar { display: flex; align-items: center; max-inline-size: none; }
+.monitor-move { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.monitor-move .text-input { inline-size: auto; margin: 0; }
+.monitor-move .text-input + .button { margin-block-start: 0; }
 .monitor-split:not(.has-selection) .monitor-rows { grid-template-columns: repeat(auto-fill, minmax(18.5rem, 1fr)); gap: var(--s2); }
 /* A group is a list item, but not a line of text: no reading width. */
 .monitor-rows > .monitor-group { grid-column: 1 / -1; max-inline-size: none; }
@@ -6862,6 +6866,78 @@ body:not(.on-board, .in-settings) .lit:hover::before { opacity: 1; }
 @media (forced-colors: active) {
   .monitor-row.is-open { outline-color: Highlight; }
 }
+
+/* Status's groups as a board: a panel per group, one line per check, groups
+   inside groups. As many columns as fit; one on a narrow window. */
+.monitor-board { columns: 28rem; column-gap: var(--s3); list-style: none; margin: 0; padding: 0; }
+.monitor-board-inner { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s3); }
+.monitor-panel { max-inline-size: none; min-inline-size: 0; }
+.monitor-panel[hidden] { display: none; }
+.monitor-board > .monitor-panel {
+  break-inside: avoid; margin: 0 0 var(--s3); padding: var(--s2) var(--s3) var(--s3);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+}
+.monitor-board-inner > .monitor-panel { padding-inline-start: var(--s2); border-inline-start: 2px solid var(--hairline); }
+.monitor-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s3);
+  margin-block-end: var(--s2); padding-block-end: var(--s1); border-block-end: 1px solid var(--hairline);
+}
+.monitor-panel-head .monitor-group-head { margin: 0; gap: var(--s2); flex-wrap: wrap; min-block-size: 2rem; }
+.monitor-group-head strong { font-size: 1.125rem; overflow-wrap: anywhere; }
+.monitor-group-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.monitor-state { display: inline-block; flex: none; inline-size: 0.625rem; block-size: 0.625rem; border-radius: 2px; background: var(--muted); }
+.monitor-state.status-up { background: var(--beat-up); }
+.monitor-state.status-down { background: var(--beat-down); }
+.monitor-panel-head [draggable="true"] { cursor: grab; }
+.monitor-group-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s1); margin-inline-start: auto; }
+.monitor-group-tools .monitor-group-tool > summary {
+  display: inline-flex; align-items: center; min-block-size: 2rem; padding: 0 var(--s2);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; list-style: none;
+  font-size: 0.8125rem; font-weight: 500;
+}
+@media (pointer: coarse) { .monitor-group-tools .monitor-group-tool > summary { min-block-size: 2.75rem; } }
+.monitor-group-tool > summary::-webkit-details-marker { display: none; }
+/* An open one gets a row of its own under the buttons, which stay together. */
+.monitor-group-tools:has(details[open]) { flex-basis: 100%; }
+.monitor-group-tool[open] { flex-basis: 100%; order: 1; }
+.monitor-group-tools .monitor-group-tool[open] > summary { border-color: var(--link, var(--text)); }
+.monitor-group-tool form { display: grid; justify-items: start; gap: var(--s1); margin: var(--s2) 0; }
+.monitor-group-tool form .text-input, .monitor-group-tool form .button { margin: 0; }
+.monitor-group-tool form .text-input { inline-size: min(100%, 20rem); }
+.monitor-group-tool p { margin: var(--s2) 0; max-inline-size: none; }
+.monitor-group-steps { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.monitor-new-group { margin: 0; }
+.monitor-new-group[open] { flex-basis: 100%; }
+.monitor-new-group > summary { display: inline-block; cursor: pointer; list-style: none; }
+.monitor-new-group > summary::-webkit-details-marker { display: none; }
+.monitor-new-group form { display: grid; justify-items: start; gap: var(--s1); margin: var(--s2) 0 0; }
+.monitor-new-group form .text-input, .monitor-new-group form .button { margin: 0; }
+.monitor-new-group form .text-input { inline-size: min(100%, 22rem); }
+.monitor-panel-empty { margin: 0; color: var(--muted); }
+.monitor-panel.is-drop { outline: 2px dashed var(--link, var(--text)); outline-offset: 2px; border-radius: var(--radius-sm); }
+.monitor-row.is-carried { opacity: 0.45; }
+.monitor-board .monitor-rows, .monitor-split:not(.has-selection) .monitor-board .monitor-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.monitor-board .monitor-row-link {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2);
+  min-block-size: 2.75rem; padding: 0.125rem var(--s2); padding-inline-end: 2.5rem;
+}
+.monitor-board .monitor-row-top { flex: 1 1 12rem; padding: 0; }
+.monitor-board .monitor-row-address {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.monitor-board .monitor-row .pulse { flex: 1 1 8rem; max-inline-size: 12rem; margin: 0; }
+.monitor-board .pulse-line, .monitor-board .pulse-live { block-size: 1.75rem; }
+/* Each heartbeat line sets its canvas's size and reads it back. Unless the
+   box round it is closed off, every one of those reads balances the board's
+   columns again: seconds with a screen full of checks (2026-12-25). */
+.monitor-board .monitor-row:not(.is-open) .pulse.is-live { contain: strict; block-size: 1.75rem; }
+.monitor-board .monitor-tick { inset-block: 0; margin-block: auto; block-size: 2.25rem; }
+/* An opened check takes the whole width, its trace the whole line. */
+.monitor-board > .monitor-panel:has(.monitor-row.is-open) { column-span: all; }
+.monitor-board .monitor-row.is-open .pulse { flex-basis: 100%; max-inline-size: none; }
+.monitor-board .monitor-row.is-open .monitor-tick { margin-block: 0; }
+.has-selection .monitor-board { columns: 1; }
+.has-selection .monitor-board .monitor-group-tools { display: none; }
 
 /* ---------- UI overhaul: Network (UI-OVERHAUL.md N1-N5) ----------
    The map's side panel on the right, the history across the full width,
