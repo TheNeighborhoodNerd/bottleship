@@ -2,6 +2,8 @@
 
 ## Unreleased (0.0.7)
 
+- **A homepage you upload is open to the people you pick it for.** Pages you already have keep
+  their access; change it under Pages.
 - **A nightly Bottleship gives new hosts the nightly Ghostship (fix).** The start file and commands
   on the pairing page named `ghostship:latest`, the last release, so a new host was told to update
   right after pairing. A host that is already paired keeps the `latest` or `nightly` its own file names; where Bottleship

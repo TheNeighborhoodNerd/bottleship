@@ -3419,6 +3419,104 @@ async fn backdrops_come_from_the_ticked_libraries_and_bottleship_serves_them() {
 }
 
 #[tokio::test]
+async fn an_uploaded_homepage_opens_only_for_those_it_was_uploaded_for() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "robin").await;
+    let mut pat = server.member(&mut admin, "pat").await;
+    server.rank(&mut admin, 3, "power_user").await;
+    // The pages get the addresses home, home-2 and so on, in this order.
+    for audience in [
+        "home_users",
+        "home_power_users",
+        "home_super_users",
+        "home_admins",
+    ] {
+        let page = b"<!doctype html><title>Mine</title><h1>Inside only</h1>";
+        let made = server
+            .upload(
+                &mut admin,
+                "/admin/landing/html",
+                &[
+                    Part::Text("audience", audience),
+                    Part::File("html_file", "index.html", page),
+                ],
+            )
+            .await;
+        assert_eq!(
+            made.location(),
+            "/admin/landing?notice=html_made#build-your-own",
+            "{}",
+            made.body
+        );
+    }
+    let addresses = ["/p/home", "/p/home-2", "/p/home-3", "/p/home-4"];
+    let mut visitor = Browser::default();
+    for address in addresses {
+        let got = server.get(&mut visitor, address).await;
+        assert_ne!(got.status, StatusCode::OK, "{address}");
+        for body in [&got.body, &server.get(&mut visitor, "/pages").await.body] {
+            assert!(!body.contains("p-files/"), "{address}");
+            assert!(!body.contains("Inside only"), "{address}");
+        }
+    }
+    for listing in ["/pages", "/sitemap.xml"] {
+        let got = server.get(&mut visitor, listing).await;
+        assert!(!got.body.contains("/p/home"), "{listing}: {}", got.body);
+    }
+    // Robin is a User, Pat a Power User: each rank and those above.
+    for (browser, open) in [(&mut robin, 1), (&mut pat, 2), (&mut admin, 4)] {
+        for (number, address) in addresses.iter().enumerate() {
+            let got = server.get(browser, address).await;
+            assert_eq!(
+                got.status == StatusCode::OK,
+                number < open,
+                "{address}: {}",
+                got.status
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chosen_page_that_is_open_to_more_people_says_so() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let upload = async |admin: &mut Browser, audience: &'static str| {
+        let page = b"<!doctype html><title>Mine</title><h1>Mine</h1>";
+        server
+            .upload(
+                admin,
+                "/admin/landing/html",
+                &[
+                    Part::Text("audience", audience),
+                    Part::File("html_file", "index.html", page),
+                ],
+            )
+            .await;
+    };
+    let says = "Open to everyone, also without signing in.";
+    // For visitors, and for admins with a page of their own: nothing to say.
+    upload(&mut admin, "home_visitors").await;
+    upload(&mut admin, "home_admins").await;
+    let screen = server.get(&mut admin, "/admin/landing").await;
+    assert!(!screen.body.contains(says), "{}", screen.body);
+    // The visitors' page chosen for Users too.
+    let public = server.auth.home_settings().await.unwrap().visitors;
+    server.set("home_users", &public).await;
+    let screen = server.get(&mut admin, "/admin/landing").await;
+    assert_eq!(screen.body.matches(says).count(), 1, "{}", screen.body);
+    let number = public.trim_start_matches("page:");
+    assert!(
+        screen
+            .body
+            .contains(&format!("href=\"/admin/page?id={number}\"")),
+        "{}",
+        screen.body
+    );
+}
+
+#[tokio::test]
 async fn one_upload_makes_a_full_screen_page_and_chooses_it_for_that_audience() {
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
