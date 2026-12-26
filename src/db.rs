@@ -1569,6 +1569,9 @@ const READERS: usize = 4;
 #[derive(Clone)]
 pub struct Db {
     connection: Arc<Mutex<Option<Connection>>>,
+    /// The one place at the writer, waited for before a helper thread is
+    /// taken ([`Db::call`]). First come, first served.
+    writing: Arc<tokio::sync::Semaphore>,
     readers: Arc<Readers>,
     /// The database file, for a connection of its own ([`Db::on_own_connection`]).
     path: Arc<std::path::PathBuf>,
@@ -1646,30 +1649,49 @@ impl Db {
 
     /// Runs `work` against the database on a helper thread, on the one
     /// connection that may write. Use [`Db::read`] when nothing changes.
+    ///
+    /// Waiting for the writer takes no helper thread, so reads, which need
+    /// one, go on however many writes wait. The wait is a task of its own:
+    /// `work` is still done when the caller goes away meanwhile (a closed
+    /// browser, a time limit), so what was already done outside the database
+    /// is always written down. Never call this from inside `work`: it would
+    /// wait for itself. And as the wait is a task, the runtime must keep
+    /// turning: never block a one-thread runtime on a write's answer.
     pub async fn call<F, R>(&self, work: F) -> Result<R, DbError>
     where
         F: FnOnce(&mut Connection) -> rusqlite::Result<R> + Send + 'static,
         R: Send + 'static,
     {
         let shared = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            // A poisoned lock only means another call panicked; SQLite itself
-            // rolls back unfinished work, so the connection is still usable.
-            let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-            let connection = guard.as_mut().ok_or(DbError::Closed)?;
-            work(connection).map_err(DbError::Query)
+        let writing = Arc::clone(&self.writing);
+        tokio::spawn(async move {
+            let turn = writing.acquire_owned().await.map_err(|_| DbError::Closed)?;
+            tokio::task::spawn_blocking(move || {
+                // Given back last, once the connection is free again.
+                let _turn = turn;
+                // A poisoned lock only means another call panicked; SQLite itself
+                // rolls back unfinished work, so the connection is still usable.
+                let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                let connection = guard.as_mut().ok_or(DbError::Closed)?;
+                work(connection).map_err(DbError::Query)
+            })
+            .await
+            .map_err(|_| DbError::Interrupted)?
         })
         .await
         .map_err(|_| DbError::Interrupted)?
     }
 
-    /// Closes the database, finishing pending writes. After a clean close the
-    /// data folder holds just the one database file. Later calls on any clone
-    /// return [`DbError::Closed`].
+    /// Closes the database, once the writes already waiting are done. After a
+    /// clean close the data folder holds just the one database file. Later
+    /// calls on any clone return [`DbError::Closed`].
     pub async fn close(&self) {
         let shared = Arc::clone(&self.connection);
         let readers = Arc::clone(&self.readers);
         readers.permits.close();
+        // Behind the writes that came first. It is never closed, so this
+        // can't fail.
+        let turn = Arc::clone(&self.writing).acquire_owned().await;
         // If the helper thread can't run there is nothing left to tidy up.
         let _ = tokio::task::spawn_blocking(move || {
             // Readers first: the writer, closing last, tidies the WAL away.
@@ -1678,6 +1700,7 @@ impl Db {
             }
             let connection = shared.lock().unwrap_or_else(PoisonError::into_inner).take();
             drop(connection);
+            drop(turn);
         })
         .await;
     }
@@ -1790,6 +1813,7 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
 
     Ok(Db {
         connection: Arc::new(Mutex::new(Some(connection))),
+        writing: Arc::new(tokio::sync::Semaphore::new(1)),
         readers: Arc::new(Readers {
             slots: readers,
             permits: Arc::new(tokio::sync::Semaphore::new(READERS)),
@@ -2531,6 +2555,132 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(seen, 1);
+    }
+
+    /// Writes waiting for the writer take no helper thread, so reads go on
+    /// however many wait; and each is still done, in the order they came,
+    /// though nobody waits for its answer any more.
+    #[test]
+    fn waiting_writes_leave_the_reads_their_threads_and_are_all_done() {
+        const THREADS: usize = 4;
+        const WAITING: i64 = 40;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(THREADS)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (db, _folder) = temporary_db().await;
+            let (holding, held) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let writer = db.clone();
+            let slow_write = tokio::spawn(async move {
+                writer
+                    .call(move |_| {
+                        let _ = holding.send(());
+                        // Only a read stuck behind the writes lets the time run out.
+                        Ok(released.recv_timeout(Duration::from_secs(60)).is_ok())
+                    })
+                    .await
+            });
+            held.await.unwrap();
+            let waiting: Vec<_> = (0..WAITING)
+                .map(|number| {
+                    let db = db.clone();
+                    tokio::spawn(async move {
+                        db.call(move |connection| {
+                            connection.execute(
+                                "INSERT INTO settings (key, value) VALUES ('waited-' || ?1, ?1)",
+                                [number],
+                            )
+                        })
+                        .await
+                    })
+                })
+                .collect();
+            // On this one thread, each turn lets every task go as far as it can.
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            let read = db
+                .read(|connection| connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0)))
+                .await;
+            assert_eq!(read.unwrap(), 1);
+            // Their callers go away while they wait.
+            for task in &waiting {
+                task.abort();
+            }
+            for task in waiting {
+                assert!(task.await.unwrap_err().is_cancelled());
+            }
+            let _ = release.send(());
+            assert!(
+                slow_write.await.unwrap().unwrap(),
+                "the read waited for the writer"
+            );
+            // This one came last, so all the others are done by now.
+            let done: Vec<i64> = db
+                .call(|connection| {
+                    connection
+                        .prepare(
+                            "SELECT CAST(value AS INTEGER) FROM settings
+                             WHERE key LIKE 'waited-%' ORDER BY rowid",
+                        )?
+                        .query_map([], |row| row.get(0))?
+                        .collect()
+                })
+                .await
+                .unwrap();
+            assert_eq!(done, (0..WAITING).collect::<Vec<_>>());
+        });
+    }
+
+    /// Closing lets the writes already waiting go first.
+    #[tokio::test]
+    async fn closing_waits_for_the_writes_before_it() {
+        let (db, folder) = temporary_db().await;
+        let (holding, held) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let writer = db.clone();
+        let slow_write = tokio::spawn(async move {
+            writer
+                .call(move |_| {
+                    let _ = holding.send(());
+                    Ok(released.recv_timeout(Duration::from_secs(60)).is_ok())
+                })
+                .await
+        });
+        held.await.unwrap();
+        let writer = db.clone();
+        let waiting = tokio::spawn(async move {
+            writer
+                .call(|connection| {
+                    connection.execute("INSERT INTO settings (key, value) VALUES ('last', 'x')", [])
+                })
+                .await
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let closer = db.clone();
+        let closing = tokio::spawn(async move { closer.close().await });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let _ = release.send(());
+        assert!(slow_write.await.unwrap().unwrap());
+        assert_eq!(waiting.await.unwrap().unwrap(), 1);
+        closing.await.unwrap();
+        assert!(matches!(db.call(|_| Ok(())).await, Err(DbError::Closed)));
+        let again = connect(&Config::with_data_dir(folder.path()).database_path()).unwrap();
+        let kept: i64 = again
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = 'last'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1);
     }
 
     /// A read can never change anything.
