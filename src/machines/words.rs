@@ -4681,6 +4681,20 @@ pub fn bulk_select(container: &str) -> String {
     format!("Select {container}")
 }
 
+/// The fold with a host's whole message, under a row of the run.
+pub const BULK_DETAILS: &str = "Show details";
+/// Read out after it, so each fold says whose it is.
+pub const BULK_DETAILS_FOR_ALL: &str = "for all of them";
+
+pub fn bulk_details_for(container: &str, machine: &str) -> String {
+    format!("for {container} on {machine}")
+}
+
+/// Said once above the run when every row was refused alike.
+pub fn bulk_all_refused(count: usize, why: &str) -> String {
+    format!("All {count} were refused for the same reason: {why}")
+}
+
 /// `BulkRunHeading`.
 pub fn bulk_run_heading(count: usize) -> String {
     if count == 1 {

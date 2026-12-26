@@ -257,9 +257,49 @@ fn state_words(state: &ItemState) -> (&'static str, Option<&str>) {
     }
 }
 
+/// A host's whole message, folded. `data-keep` names the fold, so the page's
+/// refresh leaves it open (`machines.js`).
+fn details(key: &str, about: &str, said: &str) -> Markup {
+    html! {
+        details.bulk-said data-keep=(key) {
+            summary { (words::BULK_DETAILS) span.visually-hidden { (crate::machines::words::SPACE) (about) } }
+            p { (said) }
+        }
+    }
+}
+
+/// When every row was refused for the same reason: that reason, and the
+/// whole message where it is also the same everywhere.
+fn refused_alike(run: &bulk::Run) -> Option<(std::borrow::Cow<'_, str>, Option<&str>)> {
+    let mut whys = run.items.iter().map(|(_, _, state)| match state {
+        ItemState::Refused(why) if !why.is_empty() => Some(why.as_str()),
+        _ => None,
+    });
+    let first = whys.next()??;
+    let reason = bulk::brief(first);
+    let mut same_message = true;
+    for why in whys {
+        let why = why?;
+        if bulk::brief(why) != reason {
+            return None;
+        }
+        same_message &= why == first;
+    }
+    (run.items.len() > 1).then_some((reason, same_message.then_some(first)))
+}
+
 /// The run's list (inside `data-live`, so `machines.js` refreshes it).
 pub fn run_list(run: &bulk::Run) -> Markup {
+    let alike = refused_alike(run);
     html! {
+        @if let Some((reason, message)) = &alike {
+            div.notice.notice-important {
+                p { (words::bulk_all_refused(run.items.len(), reason)) }
+                @if let Some(message) = message.filter(|message| *message != reason.as_ref()) {
+                    (details("all", words::BULK_DETAILS_FOR_ALL, message))
+                }
+            }
+        }
         div.table-scroll {
             table.container-table.bulk-run {
                 thead {
@@ -272,12 +312,20 @@ pub fn run_list(run: &bulk::Run) -> Markup {
                 tbody {
                     @for (machine, container, state) in &run.items {
                         @let (word, said) = state_words(state);
+                        @let host = run.names.get(machine).map_or(machine.as_str(), String::as_str);
                         tr {
                             th scope="row" { (container) }
-                            td { (run.names.get(machine).map_or(machine.as_str(), String::as_str)) }
+                            td { (host) }
                             td {
                                 span class=([crate::machines::words::BULK_STATE_CLASS, word.replace(' ', "-").as_str()].concat()) { (word) }
-                                @if let Some(said) = said.filter(|said| !said.is_empty()) { (crate::machines::words::SPACE) span.muted { (said) } }
+                                @if let Some(said) = said.filter(|said| !said.is_empty()) {
+                                    @let short = bulk::brief(said);
+                                    @if alike.is_none() { (crate::machines::words::SPACE) span.muted { (short) } }
+                                    // Said whole above when every message is the same.
+                                    @if short != said && alike.as_ref().is_none_or(|(_, message)| message.is_none()) {
+                                        (details(&[machine.as_str(), "/", container.as_str()].concat(), &words::bulk_details_for(container, host), said))
+                                    }
+                                }
                             }
                         }
                     }

@@ -942,6 +942,10 @@ fn update_waiters() -> std::sync::MutexGuard<'static, HashMap<(String, String), 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The most of a host's answer that is kept: enough for a whole refusal from
+/// systemd or an engine, which a page folds away (#684).
+const MAX_SAID: usize = 1000;
+
 /// An accepted outcome goes to whoever waits for it (the oldest first).
 pub(super) fn update_finished(
     machine: &str,
@@ -959,7 +963,10 @@ pub(super) fn update_finished(
     if let Some(list) = waiters.get_mut(&key) {
         if !list.is_empty() {
             let waiter = list.remove(0);
-            let _ = waiter.send((outcome, words::redact(message).chars().take(300).collect()));
+            let _ = waiter.send((
+                outcome,
+                words::redact(message).chars().take(MAX_SAID).collect(),
+            ));
         }
         if list.is_empty() {
             waiters.remove(&key);
@@ -2067,7 +2074,7 @@ pub async fn serve_session(
                 // An answer goes to whoever is waiting for it (only answers
                 // to this machine's own requests count).
                 let reply = match &message {
-                    FromGhostship::Result { id, ok, message: said } => Some((*id, Reply::Result(*ok, clean(said, 300)))),
+                    FromGhostship::Result { id, ok, message: said } => Some((*id, Reply::Result(*ok, clean(said, MAX_SAID)))),
                     FromGhostship::LogLines { id, lines } => Some((
                         *id,
                         Reply::Lines(
