@@ -16,6 +16,7 @@
 //! What each word needs is what `ghostship/src/config.rs` checks when it
 //! starts, and what docs/GHOSTSHIP.md says.
 
+use ghostship_proto::own_file::OwnFile;
 use std::net::Ipv4Addr;
 
 use super::live::HostPasskeys;
@@ -48,6 +49,145 @@ pub struct Wanted {
     pub units: Vec<String>,
     /// Folders of the host's other disks ([`disks_known`]), a line each.
     pub disks: Vec<String>,
+    /// What a paired host's Ghostship was started with (#685), where it
+    /// could say: the new file keeps it.
+    pub own: Option<OwnFile>,
+}
+
+/// The volume every new file keeps the data in.
+const DATA_VOLUME: &str = "ghostship-data";
+
+/// Where the host keeps Ghostship's data, if it can stand in a file and a
+/// command as it is: a volume's name or a plain path. It came from the host.
+#[must_use]
+pub fn data_source(own: &OwnFile) -> Option<&str> {
+    let text = own.data.as_deref()?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    let fits = if let Some(rest) = text.strip_prefix('/') {
+        !rest.is_empty() && rest.chars().all(|c| plain(c) || "/@+".contains(c))
+    } else {
+        text.starts_with(|c: char| c.is_ascii_alphanumeric()) && text.chars().all(plain)
+    };
+    fits.then_some(text)
+}
+
+/// The `AutoUpdate=` to keep, if the host had one Podman knows.
+#[must_use]
+pub fn auto_update(own: &OwnFile) -> Option<&'static str> {
+    ["registry", "local"]
+        .into_iter()
+        .find(|how| own.auto_update.as_deref() == Some(*how))
+}
+
+/// Puts what the host has into the new file and the commands before it.
+fn keep(kind: Kind, own: &OwnFile, file: &mut String, prepare: &mut String) {
+    if let Some(source) = data_source(own) {
+        *file = file.replace(
+            &[DATA_VOLUME, ":/data"].concat(),
+            &[source, ":/data"].concat(),
+        );
+        *prepare = if source.starts_with('/') {
+            // A folder is no volume: it is given to the user itself.
+            prepare
+                .replace(
+                    &["docker volume create ", DATA_VOLUME, " >/dev/null\n"].concat(),
+                    "",
+                )
+                .replace(
+                    &[
+                        "\"$(docker volume inspect -f '{{.Mountpoint}}' ",
+                        DATA_VOLUME,
+                        ")\"",
+                    ]
+                    .concat(),
+                    source,
+                )
+        } else {
+            prepare.replace(DATA_VOLUME, source)
+        };
+    }
+    if kind != Kind::Docker
+        && let Some(how) = auto_update(own)
+        && let Some(image) = file.find("\nImage=")
+        && let Some(end) = file[image + 1..].find('\n')
+    {
+        file.insert_str(image + 1 + end, &["\nAutoUpdate=", how].concat());
+    }
+    // #683: where the host has AppArmor's limit off, it stays off.
+    if own.unconfined && !file.contains("apparmor=unconfined") {
+        let (after, line) = match kind {
+            Kind::Docker => (
+                "--security-opt no-new-privileges:true \\",
+                ["\n  ", words::APPARMOR_DOCKER, " \\"].concat(),
+            ),
+            _ => (
+                "\nNoNewPrivileges=true",
+                ["\n", words::APPARMOR_PODMAN].concat(),
+            ),
+        };
+        if let Some(at) = file.find(after) {
+            file.insert_str(at + after.len(), &line);
+        }
+    }
+}
+
+/// Whether `line` only names an older release of our own image, which the new
+/// file is meant to replace.
+fn older_release(line: &str) -> bool {
+    let ours = words::IMAGE.rsplit_once(':').map(|(name, _)| name);
+    line.strip_prefix("Image=")
+        .and_then(|image| image.rsplit_once(':'))
+        .is_some_and(|(name, tag)| {
+            Some(name) == ours && tag.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+}
+
+/// The variables both files set. The host's values aren't seen, so whether
+/// they differ can't be told: the page names them to be compared.
+#[must_use]
+pub fn yours_to_compare(own: &OwnFile, file: &str) -> Vec<String> {
+    let new = ghostship_proto::own_file::settings(file);
+    let mut names: Vec<String> = Vec::new();
+    for line in &own.lines {
+        if new.contains(line)
+            && let Some(name) = line
+                .strip_prefix("Environment=")
+                .and_then(|rest| rest.strip_suffix("=…"))
+            && name != "GHOSTSHIP_PAIR_CODE"
+            && !names.iter().any(|had| had == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// The settings of the host's own file that the new one doesn't have.
+#[must_use]
+pub fn yours_left_out(own: &OwnFile, file: &str) -> Vec<String> {
+    let new = ghostship_proto::own_file::settings(file);
+    let carried = data_source(own).is_some();
+    let mut left: Vec<String> = Vec::new();
+    for line in &own.lines {
+        let data = line
+            .strip_prefix("Volume=")
+            .is_some_and(|volume| volume.split(':').nth(1) == Some("/data"));
+        // A hidden value can't be compared: the line is listed, unless it
+        // is a variable, which [`yours_to_compare`] names.
+        let same =
+            new.contains(line) && (line.starts_with("Environment=") || !line.ends_with("=…"));
+        if same
+            || left.contains(line)
+            || (data && carried)
+            || (line.starts_with("AutoUpdate=") && auto_update(own).is_some())
+            || line.starts_with("Environment=GHOSTSHIP_PAIR_CODE=")
+            || older_release(line)
+        {
+            continue;
+        }
+        left.push(line.clone());
+    }
+    left
 }
 
 /// The file and the commands around it.
@@ -326,8 +466,12 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
         file.push('\n');
     }
     let again = wanted.code.is_empty();
+    let mut prepare = prepare(kind, &allow, wanted, own_user);
+    if let Some(own) = &wanted.own {
+        keep(kind, own, &mut file, &mut prepare);
+    }
     Steps {
-        prepare: prepare(kind, &allow, wanted, own_user),
+        prepare,
         file: match (kind, again) {
             // The name is taken by the one that runs now; its data stays.
             (Kind::Docker, true) => format!("docker rm -f ghostship\n{}", file.trim_end()),

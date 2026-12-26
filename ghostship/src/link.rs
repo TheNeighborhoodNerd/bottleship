@@ -385,6 +385,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         features: old_file
             .into_iter()
             .chain(bus_blocked)
+            .chain([ghostship_proto::own_file::FEATURE_OWN_FILE.to_string()])
             .chain([
                 ghostship_proto::inventory::FEATURE_INVENTORY.to_string(),
                 ghostship_proto::FEATURE_SECURITY.to_string(),
@@ -1088,6 +1089,15 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                         answer!(asked.id, crate::registries::forget(&current, &asked.registry));
                         send!(crate::registries::report(&current, now()));
+                    }
+                    ToGhostship::OwnFile(asked) => {
+                        // Only about itself, so no allow word: beside the
+                        // loop, as the engine may be slow.
+                        let (finished_tx, own_id, settings) = (finished_tx.clone(), own_id.clone(), current.clone());
+                        tokio::spawn(async move {
+                            let file = Box::new(crate::own_file::started_with(&settings, &own_id).await);
+                            let _ = finished_tx.send(FromGhostship::OwnFile { id: asked.id, file }).await;
+                        });
                     }
                     ToGhostship::CheckUpdates(asked) => {
                         let allowed = state_now!().allowed(settings);

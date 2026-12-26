@@ -143,6 +143,7 @@ pub(super) enum Reply {
     Templates(ghostship_proto::custom_templates::TemplatesDone),
     /// C5 Task 12: the machine's engine, cleaned again here.
     EngineInfo(Box<ghostship_proto::engine_info::EngineInfo>),
+    OwnFile(Box<ghostship_proto::own_file::OwnFile>),
 }
 /// The passkeys a host accepts (public `pk1:` lines) and the number the next
 /// approval must name (#610).
@@ -1333,6 +1334,7 @@ pub(super) async fn store(
             | FromGhostship::StackFiles(_)
             | FromGhostship::StackDone(_)
             | FromGhostship::EngineInfo { .. }
+            | FromGhostship::OwnFile { .. }
             | FromGhostship::Events { .. }
             | FromGhostship::Images { .. }
             | FromGhostship::AppFiles { .. }
@@ -2140,6 +2142,10 @@ pub async fn serve_session(
                         let (kept, also_cut) = ghostship_proto::events::clean(events);
                         Some((*id, Reply::Events(kept, *cut || also_cut)))
                     }
+                    FromGhostship::OwnFile { id, file } => Some((
+                        *id,
+                        Reply::OwnFile(Box::new(ghostship_proto::own_file::clean(file))),
+                    )),
                     FromGhostship::EngineInfo { id, info } => Some((
                         *id,
                         Reply::EngineInfo(Box::new(ghostship_proto::engine_info::clean(info))),
@@ -2197,6 +2203,7 @@ pub async fn serve_session(
                     | FromGhostship::StackFiles(_)
                     | FromGhostship::StackDone(_)
                     | FromGhostship::EngineInfo { .. }
+                    | FromGhostship::OwnFile { .. }
                     | FromGhostship::Events { .. }
                     | FromGhostship::Images { .. }
                     | FromGhostship::AppFiles { .. }

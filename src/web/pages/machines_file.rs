@@ -4,6 +4,7 @@
 //! same steps.
 
 use axum::response::Response;
+use ghostship_proto::own_file::OwnFile;
 use maud::{Markup, html};
 
 use super::admin_machines::{address_ok, code_changes, own_address, owners_machine_for_co_admin};
@@ -159,6 +160,11 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         Ok(Some(reading)) => reading.disks.into_iter().map(|disk| disk.name).collect(),
     };
 
+    // #685: what the host was started with, so the new file keeps it.
+    let own = machines::Hub::new(context.state.db.clone())
+        .own_file(&machine)
+        .await;
+
     let to_copy = host_file::disks_with_a_line(&disks);
     let wanted = Wanted {
         disks: host_file::disks_known(&disks),
@@ -169,6 +175,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         allow,
         subnet,
         units,
+        own,
     };
     let ui = Ui::current();
     let field = |name, label, hint, value: &str| {
@@ -194,7 +201,10 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let main = html! {
         h1 { (words::file_heading(&machine.name)) }
         p { (words::FILE_INTRO) }
-        p { (words::FILE_OWN_LINES) }
+        @if wanted.own.as_ref().is_none_or(|own| own.lines.is_empty()) {
+            p { (words::FILE_OWN_LINES) }
+        }
+        (kept(wanted.own.as_ref()))
         @if !to_copy.is_empty() && wanted.allow.iter().any(|word| word == "disks") {
             p.notice.notice-important { (words::file_disks_to_copy(&to_copy)) }
         }
@@ -231,6 +241,52 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         p { a href=([ADMIN_MACHINE, "?id=", id.as_str(), "#allow"].concat()) { (words::FILE_BACK) } }
     };
     page_titled(&ui, words::FILE_TITLE, !problems.is_empty(), main)
+}
+
+/// What the new file keeps of the host's own, what it can't, and how to keep
+/// a copy (#685).
+fn kept(own: Option<&OwnFile>) -> Markup {
+    html! {
+        @match own {
+            None => p.notice.notice-important { (words::FILE_NOT_READ) },
+            Some(own) => {
+                @match (host_file::data_source(own), &own.data) {
+                    (Some(source), _) => p { (words::file_keeps_data(source)) },
+                    (None, Some(odd)) => p.notice.notice-important { (words::file_data_odd(odd)) },
+                    (None, None) => p.notice.notice-important { (words::FILE_DATA_UNKNOWN) },
+                }
+                @if host_file::auto_update(own).is_some() { p { (words::FILE_KEEPS_UPDATE) } }
+                @if own.lines.is_empty() { p { (words::FILE_NO_LINES) } }
+            },
+        }
+        p { (words::FILE_COPY_FIRST) }
+        pre.snippet { code { (words::FILE_COPY_ROOT) "\n" (words::FILE_COPY_OWN) "\n" (words::FILE_COPY_DOCKER) } }
+    }
+}
+
+/// The settings of the host's own file that this one leaves out (#685).
+fn left_out_of(own: Option<&OwnFile>, file: &str) -> Markup {
+    let lines = own
+        .filter(|own| !own.lines.is_empty())
+        .map(|own| host_file::yours_left_out(own, file))
+        .unwrap_or_default();
+    let compare = own
+        .map(|own| host_file::yours_to_compare(own, file))
+        .unwrap_or_default();
+    html! {
+        @if !compare.is_empty() {
+            p.hint { (words::file_compare(&compare)) }
+        }
+        @if !lines.is_empty() {
+            div.notice.notice-important {
+                p { (words::FILE_YOURS) }
+                pre.snippet { code { @for line in &lines { (line) "\n" } } }
+                @if lines.iter().any(|line| line.contains('…')) {
+                    p.hint { (words::FILE_VALUES_UNSEEN) }
+                }
+            }
+        }
+    }
 }
 
 /// What was added to the ticks, and what the host must have before the file
@@ -304,6 +360,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 (block(&root.prepare))
             }
             p { (if new { words::CODE_ROOTFUL_FILE } else { words::FILE_ROOT_PUT }) }
+            (left_out_of(wanted.own.as_ref(), &root.file))
             (block(&root.file))
             (disks(Kind::RootPodman))
             p { (if new { words::CODE_ROOTFUL_START } else { words::FILE_START_ROOT }) }
@@ -332,6 +389,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 (block(&own.prepare))
             }
             p { (if new { words::CODE_PODMAN_FILE } else { words::FILE_OWN_PUT }) }
+            (left_out_of(wanted.own.as_ref(), &own.file))
             (block(&own.file))
             @if !own.disks_left_out.is_empty() {
                 p { (words::disks_left_out(&own.disks_left_out)) }
