@@ -13,14 +13,16 @@ use ghostship_proto::stacks::{
 use maud::{Markup, html};
 
 use crate::machines;
+use crate::machines::bulk;
 use crate::stacks::drafts::{self, Draft};
 use crate::stacks::review::{self, Line, place_from_query};
-use crate::stacks::store::{self, Source};
+use crate::stacks::store::Source;
 use crate::stacks::words;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_stack::{Loaded, back, load, log, place_fields};
 use crate::web::pages::common::{
-    ADMIN_STACK_EDIT, ADMIN_STACK_NEW, ADMIN_STACK_REVIEW, ADMIN_STACK_WRITE, MACHINES, redirect,
+    ADMIN_STACK_EDIT, ADMIN_STACK_NEW, ADMIN_STACK_REVIEW, ADMIN_STACK_WRITE, MACHINES,
+    MACHINES_BULK, redirect,
 };
 use crate::web::pages::machines_stacks::stack_address;
 use crate::web::ui::{Ui, hidden_field, page_titled};
@@ -552,7 +554,17 @@ pub async fn write(
         return draft_gone();
     };
     let deploy = answers.get("deploy") == Some("yes");
-    match send(&context, &who, draft, deploy, false).await {
+    let sent = match deploy {
+        // #686: a deploy goes on its own page, which shows how far it is.
+        true => match watched(&context, &who, &draft).await {
+            Ok(Some(page)) => return page,
+            // Too many runs are kept already: sent as it always was.
+            Ok(None) => send(&context, &who, draft, deploy, false).await,
+            Err(response) => Err(response),
+        },
+        false => send(&context, &who, draft, deploy, false).await,
+    };
+    match sent {
         Ok(sent) => back(&sent.machine, &sent.place, sent.ok, sent.said),
         Err(response) => response,
     }
@@ -566,19 +578,16 @@ pub(crate) struct Sent {
     pub said: String,
 }
 
-/// Sends a draft to the machine: the checks again, the old compose
-/// containers stopped when ticked, the write, the note and the log line.
-/// `Err` is a page to show instead (the stack gone, writing switched off,
-/// the checks refusing).
+/// The checks again, as a draft is sent: the stack still there, writing
+/// still on, the files passing. `Err` is the page to show instead.
 #[allow(clippy::result_large_err)]
-pub(crate) async fn send(
+async fn ready(
     context: &Context,
     who: &crate::auth::TwoStepAdminSession,
-    draft: Draft,
+    draft: &Draft,
     deploy: bool,
     put_back_on_failure: bool,
-) -> Result<Sent, Response> {
-    let admin = who.as_admin();
+) -> Result<(Loaded, bulk::Save), Response> {
     let loaded: Loaded = load(
         context,
         who.account_id(),
@@ -594,65 +603,98 @@ pub(crate) async fn send(
             words::WRITE_OFF.to_string(),
         ));
     }
-    if let Some(refused) = refusal(&draft, &loaded) {
+    if let Some(refused) = refusal(draft, &loaded) {
         return Err(back(&loaded.machine.id, &loaded.place, false, refused));
     }
-    let files: Vec<StackFile> = changed(&draft).into_iter().cloned().collect();
+    let files: Vec<StackFile> = changed(draft).into_iter().cloned().collect();
     let names: Vec<String> = files
         .iter()
         .map(|file| file.name.clone())
         .chain(draft.remove.iter().cloned())
         .collect();
-    let request = crate::machines::asks::StackWrite {
-        place: draft.place.clone(),
-        files,
-        remove: draft.remove.clone(),
-        expect: draft.expect.clone(),
-        deploy,
-        put_back_on_failure,
+    let save = bulk::Save {
+        request: crate::machines::asks::StackWrite {
+            place: draft.place.clone(),
+            files,
+            remove: draft.remove.clone(),
+            expect: draft.expect.clone(),
+            deploy,
+            put_back_on_failure,
+        },
+        // A converted project's old containers stop first, when ticked
+        // (kept, not removed); a refusal stops the write.
+        stop_first: match loaded.allows("stop") {
+            true => draft.stop_first.clone(),
+            false => Vec::new(),
+        },
+        source: draft.source,
+        template: draft.template.clone(),
+        names,
     };
+    Ok((loaded, save))
+}
+
+/// "Save and deploy" as a run, on the page that shows how far it is; `None`
+/// when too many runs are kept already.
+#[allow(clippy::result_large_err)]
+async fn watched(
+    context: &Context,
+    who: &crate::auth::TwoStepAdminSession,
+    draft: &Draft,
+) -> Result<Option<Response>, Response> {
+    let (loaded, save) = ready(context, who, draft, true, false).await?;
+    let pick = bulk::Pick {
+        machine: loaded.machine.id.clone(),
+        container: draft.place.name.clone(),
+        refused: None,
+    };
+    let job = bulk::Job::Deploy(Box::new(bulk::Deploy {
+        place: draft.place.clone(),
+        shown: loaded.shown_name().to_string(),
+        word: "deploy",
+        expect: draft.expect.clone(),
+        by: Some(who.account_id().get()),
+        save: Some(Box::new(save)),
+    }));
+    let token = bulk::start(
+        machines::Hub::new(context.state.db.clone()),
+        context.state.db.clone(),
+        who.as_admin(),
+        context.from,
+        job,
+        vec![pick],
+        Some(stack_address(&loaded.machine.id, &draft.place)),
+    );
+    Ok(token.map(|token| redirect(&[MACHINES_BULK, "?run=", &token].concat())))
+}
+
+/// Sends a draft to the machine and waits for it: the checks again, the old
+/// compose containers stopped when ticked, the write, the note and the log
+/// line. `Err` is a page to show instead (the stack gone, writing switched
+/// off, the checks refusing).
+#[allow(clippy::result_large_err)]
+pub(crate) async fn send(
+    context: &Context,
+    who: &crate::auth::TwoStepAdminSession,
+    draft: Draft,
+    deploy: bool,
+    put_back_on_failure: bool,
+) -> Result<Sent, Response> {
+    let admin = who.as_admin();
+    let (loaded, save) = ready(context, who, &draft, deploy, put_back_on_failure).await?;
     let hub = machines::Hub::new(context.state.db.clone());
-    // A converted project's old containers stop first, when ticked (kept,
-    // not removed); a refusal stops the write.
-    if !draft.stop_first.is_empty() && loaded.allows("stop") {
-        for container in &draft.stop_first {
-            if let crate::machines::Answer::Refused(why) = hub
-                .act(
-                    &loaded.machine.id,
-                    ghostship_proto::ContainerAction::Stop,
-                    container,
-                )
-                .await
-            {
-                return Err(back(&loaded.machine.id, &draft.place, false, why));
-            }
-        }
-    }
     let account = Some(who.account_id().get());
-    let (ok, said) = match hub.stack_write(&loaded.machine.id, request, account).await {
+    let done = bulk::save(&hub, &context.state.db, &loaded.machine.id, &save, account)
+        .await
+        .map_err(|why| back(&loaded.machine.id, &draft.place, false, why))?;
+    let (ok, said) = match done {
         Ok(done) => (
             done.ok,
             crate::web::pages::admin_stack::with_output(&done.message, &done.output),
         ),
         Err(answer) => crate::machines::words::answer(&answer),
     };
-    if ok {
-        let (id, place, source, template, now) = (
-            loaded.machine.id.clone(),
-            draft.place.clone(),
-            draft.source,
-            draft.template.clone(),
-            crate::web::now(),
-        );
-        let noted = context
-            .state
-            .db
-            .call(move |db| store::note(db, &id, &place, source, template.as_deref(), account, now))
-            .await;
-        if let Err(error) = noted {
-            crate::web::log_problem(&crate::auth::AuthError::Db(error));
-        }
-    }
+    let names = save.names;
     let action = if deploy {
         words::LOG_WRITE_AND_DEPLOY
     } else {

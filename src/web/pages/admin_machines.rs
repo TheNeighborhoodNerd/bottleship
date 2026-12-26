@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
 
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::machines::{self, AddRefused, Machine, host_file, words};
+use crate::machines::{self, AddRefused, Machine, bulk, host_file, words};
 use crate::security;
 use crate::web::clock::Moment;
 use crate::web::confirm::Confirmed;
@@ -21,7 +21,7 @@ use crate::web::pages::common::{
     ADMIN_MACHINES_CARD_HIDE, ADMIN_MACHINES_CODE, ADMIN_MACHINES_CODES, ADMIN_MACHINES_EXPECTED,
     ADMIN_MACHINES_LIMITS, ADMIN_MACHINES_REACH, ADMIN_MACHINES_RECHECK, ADMIN_MACHINES_REMOVE,
     ADMIN_MACHINES_STAND_IN, ADMIN_MACHINES_UNIT, ADMIN_MACHINES_WATCHER, ADMIN_SECURITY,
-    DASHBOARDS, answer, is_owner, problem_for, redirect, server_error,
+    DASHBOARDS, MACHINES_BULK, answer, is_owner, problem_for, redirect, server_error,
 };
 use crate::web::pages::common::{MACHINES, MACHINES_ONE};
 use crate::web::pages::machines_shared::{machines_table, row_state, shown_time, state_words};
@@ -2358,6 +2358,31 @@ pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
         )));
         let token = machines::keep_answer(ok, said);
         return redirect(&action_back(&answers, &id, &container, &token));
+    }
+    // #686: an update goes on its own page, which shows how far it is.
+    if action == ContainerAction::Update {
+        let pick = bulk::Pick {
+            machine: id.clone(),
+            container: container.clone(),
+            refused: None,
+        };
+        let back = action_back(&answers, &id, &container, "")
+            .trim_end_matches("&answer=")
+            .to_string();
+        let hub = machines::Hub::new(context.state.db.clone());
+        let db = context.state.db.clone();
+        if let Some(token) = bulk::start(
+            hub,
+            db,
+            admin.clone(),
+            context.from,
+            bulk::Job::Act(action),
+            vec![pick],
+            Some(back),
+        ) {
+            return redirect(&[MACHINES_BULK, "?run=", &token].concat());
+        }
+        // Too many runs are kept: as before, without the page.
     }
     let db = context.state.db.clone();
     let (from, machine) = (context.from, id.clone());

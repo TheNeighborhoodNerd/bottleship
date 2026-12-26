@@ -328,6 +328,85 @@ pub fn images(kind: &str, text: &str) -> Vec<String> {
     quadlet_values(text, section_of(kind), "Image")
 }
 
+/// The images a quadlet stack's containers would download as they start, if
+/// the host lacks them: each full registry `Image=`, with its tag, of a unit
+/// that says nothing to change how or whether Podman pulls it. A `.image` or
+/// `.build` unit, a variable, a short name, `localhost/`, a unit with a
+/// condition and one with its own pull or platform arguments are left to
+/// Podman.
+pub fn fetched_at_start(files: &[super::StackFile]) -> Vec<String> {
+    let mut wanted: Vec<String> = files
+        .iter()
+        .filter(|file| file_kind(&file.name) == Some("container"))
+        .filter_map(|file| {
+            if !pulls_as_usual(&file.text) {
+                return None;
+            }
+            let name = quadlet_values(&file.text, "Container", "Image").pop()?;
+            full_name(name.strip_prefix("docker://").unwrap_or(&name))
+        })
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    wanted
+}
+
+/// Whether Podman would pull this unit's image as it starts, the plain way.
+fn pulls_as_usual(text: &str) -> bool {
+    let usual_policy = quadlet_values(text, "Container", "Pull")
+        .pop()
+        .is_none_or(|policy| policy == "missing");
+    let own_arguments = quadlet_values(text, "Container", "PodmanArgs")
+        .iter()
+        .any(|args| {
+            ["--pull", "--platform", "--arch", "--os", "--variant"]
+                .iter()
+                .any(|flag| args.contains(flag))
+        });
+    let elsewhere = ["GlobalArgs", "ContainersConfModule"]
+        .iter()
+        .any(|key| !quadlet_values(text, "Container", key).is_empty());
+    let may_not_start = entries(text).iter().any(|entry| {
+        entry.section == "Unit"
+            && (entry.key.starts_with("Condition") || entry.key.starts_with("Assert"))
+    });
+    usual_policy && !own_arguments && !elsewhere && !may_not_start
+}
+
+/// `name` with its tag, when it says which registry it is on.
+fn full_name(name: &str) -> Option<String> {
+    let (host, rest) = name.split_once('/')?;
+    // A registry is a name, with a port at most: `dir:./x` and the like
+    // aren't one.
+    let (domain, port) = match host.split_once(':') {
+        Some((domain, port)) => (domain, Some(port)),
+        None => (host, None),
+    };
+    let registry = !domain.is_empty()
+        && domain
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-'))
+        && port.is_none_or(|port| !port.is_empty() && port.chars().all(|d| d.is_ascii_digit()))
+        && (port.is_some() || domain.contains('.'));
+    if !registry
+        || !super::powers::image_ok(name)
+        || name.ends_with(".image")
+        || name.ends_with(".build")
+    {
+        return None;
+    }
+    let tagged = name.contains('@')
+        || rest
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains(':'));
+    Some(if tagged {
+        name.to_string()
+    } else {
+        [name, ":latest"].concat()
+    })
+}
+
 /// Every image name a stack file can make a container from, for the names
 /// Ghostship keeps on their images (2026-12-24): [`images`], a quadlet
 /// build's `ImageTag=`, and each `image:` of a pod's YAML. Never a name

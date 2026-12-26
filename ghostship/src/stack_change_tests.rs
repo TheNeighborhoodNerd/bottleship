@@ -170,6 +170,7 @@ fn write_with(
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         asked,
     ))
@@ -475,6 +476,7 @@ fn remove_then_undo_through_actions() {
                 rootless: false,
                 key: &KEY,
                 docker: None,
+                progress: ghostship_engine::progress::Tracker::silent(),
             },
             StackActRequest {
                 id: 4,
@@ -531,6 +533,7 @@ fn compose_needs_the_engine() {
         std::path::Path::new("/srv/compose"),
         &place,
         ghostship_engine::compose::ComposeVerb::Up,
+        &ghostship_engine::progress::Tracker::silent(),
     ));
     assert!(!ok);
     assert!(words.contains("can't be reached"), "{words}");
@@ -548,6 +551,7 @@ fn act_on(at: &Machine, fake: &Fake, action: StackAction, expect: Vec<StackFileM
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
             id: 5,
@@ -801,6 +805,7 @@ fn a_bad_stack_name_is_refused_for_actions() {
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
             id: 6,
@@ -1081,6 +1086,7 @@ fn undo_stops_the_units_of_files_it_takes_away() {
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
             id: 7,
@@ -1198,6 +1204,7 @@ fn undo_refuses_an_earlier_version_that_no_longer_passes() {
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
             id: 8,
@@ -1256,6 +1263,7 @@ fn remove_stops_the_volume_and_network_units_too() {
             rootless: false,
             key: &KEY,
             docker: None,
+            progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
             id: 9,
@@ -1276,4 +1284,28 @@ fn remove_stops_the_volume_and_network_units_too() {
         at_line("reset-failed data-volume.service").is_some(),
         "{log:?}"
     );
+}
+
+#[test]
+fn only_a_deploy_of_passing_files_is_downloaded_ahead() {
+    let at = machine();
+    let files = vec![container("web.container", "example.com/web:1")];
+    let write = |files: Vec<StackFile>, deploy| {
+        ghostship_proto::ToGhostship::StackWrite(request(files, Vec::new(), Vec::new(), deploy))
+    };
+    let started =
+        |asked: ghostship_proto::ToGhostship| to_be_started(&at.settings, &allowed(), &KEY, &asked);
+    assert_eq!(started(write(files.clone(), true)), Some(files.clone()));
+    assert_eq!(started(write(files.clone(), false)), None);
+    let refused = vec![StackFile {
+        name: "web.container".into(),
+        text: "[Container]\nImage=example.com/web:1\nPrivileged=true\n".into(),
+    }];
+    assert_eq!(started(write(refused, true)), None);
+    assert_eq!(
+        to_be_started(&at.settings, &[], &KEY, &write(files.clone(), true)),
+        None
+    );
+    std::fs::create_dir_all(at.settings.stacks[0].join("media").join("web.container.d")).unwrap();
+    assert_eq!(started(write(files, true)), None);
 }

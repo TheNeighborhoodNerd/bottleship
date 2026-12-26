@@ -36,6 +36,7 @@ pub mod own_file;
 pub mod passkey;
 pub mod podman;
 pub mod processes;
+pub mod progress;
 pub mod protected;
 pub mod raw_inspect;
 pub mod registries;
@@ -750,6 +751,9 @@ pub enum FromGhostship {
         )]
         keeps_mark: bool,
     },
+    /// What an update is doing now (#686), after
+    /// [`ToGhostship::ProgressAsk`].
+    UpdateProgress(progress::UpdateProgress),
     /// What happened while Ghostship couldn't reach Bottleship (step 44e):
     /// sent once, after Hello, on the first connection back.
     Away(AwaySummary),
@@ -1456,6 +1460,10 @@ pub enum ToGhostship {
     /// a Ghostship whose Hello lists [`updates::FEATURE_UPDATE_CHECK`].
     /// Until it comes, Ghostship sends no [`FromGhostship::UpdateReport`].
     UpdatesWanted(Ping),
+    /// This Bottleship shows what an update is doing (#686): to a Ghostship
+    /// whose Hello lists [`progress::FEATURE_UPDATE_PROGRESS`], once a
+    /// session. Until then Ghostship sends no progress.
+    ProgressAsk(Ping),
     /// "Check now": check for newer images, at most every
     /// [`updates::CHECK_GAP_SECONDS`]; answered with a `Result`, then a
     /// report. Needs `update`.
@@ -1856,6 +1864,7 @@ impl ToGhostship {
             | Self::IdentifyWanted(ping)
             | Self::UnitsWanted(ping)
             | Self::UpdatesWanted(ping)
+            | Self::ProgressAsk(ping)
             | Self::RegistriesWanted(ping) => ping.at,
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
@@ -1932,6 +1941,7 @@ impl ToGhostship {
             | Self::UnitsWanted(_)
             | Self::WatchRules(_)
             | Self::UpdatesWanted(_)
+            | Self::ProgressAsk(_)
             | Self::RegistriesWanted(_)
             | Self::TerminalInput(_)
             | Self::TerminalResize(_)

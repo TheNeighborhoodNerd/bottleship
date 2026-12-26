@@ -4856,6 +4856,7 @@ pub fn window_queued_one(container: &str) -> String {
 
 // Separators and small pieces pages use between words (the screens test keeps typed text
 // out of src/web/pages).
+pub const SPACE_DOT: &str = " · ";
 pub const SPACE: &str = " ";
 /// An SVG `viewBox` from the origin: `0 0 {width} {height}`.
 pub fn view_box(width: f64, height: f64) -> String {
@@ -5526,5 +5527,171 @@ pub fn graph_unit(shares: bool, speeds: bool) -> &'static str {
         "Speeds"
     } else {
         "Numbers"
+    }
+}
+
+// #686: the page of an update's progress.
+pub const RUN_TITLE: &str = "Update progress";
+pub const RUN_PAUSE: &str = "Pause";
+pub const RUN_RESUME: &str = "Resume";
+pub const RUN_FAILED: &str = "Couldn't read the page again. Reload to see how it goes.";
+pub const RUN_RELOAD: &str = "Reload for the newest.";
+pub const RUN_WAITING_TURN: &str = "Waiting for its turn";
+pub const RUN_ASKING: &str = "Asking the host";
+pub const RUN_CHECKING: &str = "Looking at it and its registry";
+pub const RUN_NAMING: &str = "Asking what the image holds";
+pub const RUN_UPDATED: &str = "Done";
+pub const RUN_NOT_UPDATED: &str = "not updated";
+pub const RUN_BACK_STACK: &str = "Back to the stack";
+pub const RUN_BACK_CONTAINER: &str = "Back to the container";
+pub const RUN_STEP_DOWNLOAD: &str = "Download";
+pub const RUN_STEP_STOP: &str = "Stopping";
+pub const RUN_STEP_MAKE: &str = "Making new";
+pub const RUN_STEP_START: &str = "Starting";
+pub const RUN_STEP_WATCH: &str = "Stays up";
+pub const RUN_STEP_BACK: &str = "Putting back";
+pub const RUN_NOW_DOWNLOAD: &str = "Downloading";
+pub const RUN_NOW_STOP: &str = "Stopping";
+pub const RUN_NOW_MAKE: &str = "Making new";
+pub const RUN_NOW_START: &str = "Starting";
+pub const RUN_NOW_WATCH: &str = "Checking that it stays up";
+pub const RUN_NOW_BACK: &str = "Putting the old one back";
+pub const RUN_PART_WAITING: &str = "waiting";
+pub const RUN_PART_STARTED: &str = "started";
+pub const RUN_PART_GOT: &str = "downloaded";
+pub const RUN_PART_UNPACKING: &str = "unpacking";
+pub const RUN_PART_DONE: &str = "done";
+
+// The engines' own words for a part, under "Show details", and class names.
+pub const ENGINE_HERE: &str = "Already exists";
+pub const ENGINE_WAITING: &str = "Waiting";
+pub const ENGINE_STARTED: &str = "Pulling fs layer";
+pub const ENGINE_GETTING: &str = "Downloading";
+pub const ENGINE_GOT: &str = "Download complete";
+pub const ENGINE_UNPACKING: &str = "Extracting";
+pub const ENGINE_DONE: &str = "Pull complete";
+pub const RUN_SEG_CLASS: &str = "run-seg ";
+pub const RUN_CELL_CLASS: &str = "run-cell ";
+pub const RUN_PART_CLASS: &str = "run-part ";
+
+pub fn run_heading(action: &str, names: &[&str]) -> String {
+    let doing = match action {
+        "recreate" => "Making again:",
+        "deploy" => "Deploying",
+        _ => "Updating",
+    };
+    match names {
+        [one] => format!("{doing} {one}"),
+        more => format!("{doing} {} containers", more.len()),
+    }
+}
+
+pub fn run_count(finished: usize, all: usize) -> String {
+    format!("{finished} of {all} finished")
+}
+
+pub fn run_on(host: &str) -> String {
+    format!(" on {host}")
+}
+
+pub fn run_waiting_for(name: &str) -> String {
+    format!("Waiting for {name}")
+}
+
+pub fn run_update_ghostship(host: &str) -> String {
+    format!("Update Ghostship on {host} to see progress")
+}
+
+/// How long, so far or in all.
+pub fn run_time(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min {} s", seconds / 60, seconds % 60)
+    }
+}
+
+pub fn run_took(seconds: i64) -> String {
+    format!("took {}", run_time(seconds))
+}
+
+/// Bytes as megabytes, as Docker counts them.
+pub fn run_megabytes(bytes: u64) -> String {
+    let tenths = bytes / 100_000;
+    if tenths < 100 {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    } else {
+        (bytes / 1_000_000).to_string()
+    }
+}
+
+pub fn run_size(bytes: u64) -> String {
+    format!("{} MB", run_megabytes(bytes))
+}
+
+pub fn run_size_of(got: u64, total: u64) -> String {
+    format!("{} / {} MB", run_megabytes(got), run_megabytes(total))
+}
+
+pub fn run_speed(bytes_a_second: u64) -> String {
+    format!("{} MB/s", run_megabytes(bytes_a_second))
+}
+
+pub fn run_left(seconds: u64) -> String {
+    format!(
+        "{} left",
+        run_time(i64::try_from(seconds).unwrap_or(i64::MAX))
+    )
+}
+
+pub fn run_percent(percent: u64) -> String {
+    format!("{percent}%")
+}
+
+/// What the parts named so far come to.
+pub fn run_parts(all_listed: bool, named: usize, here: usize, done: usize) -> String {
+    let rest = named.saturating_sub(here);
+    if all_listed {
+        format!("{here} of {named} parts already here, {done} of {rest} done")
+    } else {
+        let parts = if named == 1 { "part" } else { "parts" };
+        format!("{named} {parts} so far: {here} already here, {done} of {rest} done")
+    }
+}
+
+pub fn run_parts_done(named: usize, here: usize, bytes: u64) -> String {
+    let rest = named.saturating_sub(here);
+    let size = if bytes == 0 {
+        String::new()
+    } else {
+        format!(", {}", run_size(bytes))
+    };
+    let parts = if named == 1 { "part" } else { "parts" };
+    let already = match here {
+        0 => String::new(),
+        1 => " 1 was already here,".to_string(),
+        _ => format!(" {here} were already here,"),
+    };
+    format!("{named} {parts},{already} {rest} downloaded{size}")
+}
+
+pub fn run_so_far(line: &str, bytes: u64) -> String {
+    format!("{line}, {} downloaded", run_size(bytes))
+}
+
+pub fn run_then(step: &str, parts: &str) -> String {
+    format!("{step} · {parts}")
+}
+
+/// A line of "Show details": a step as it was taken.
+pub fn run_step_line(step: &str, name: &str) -> String {
+    match step {
+        RUN_NOW_STOP => format!("Stopping {name} ..."),
+        RUN_NOW_MAKE => format!("Making the new {name}, with the old one's settings ..."),
+        RUN_NOW_START => format!("Starting {name} ..."),
+        RUN_NOW_WATCH => format!("Checking that {name} stays up ..."),
+        RUN_NOW_BACK => format!("Putting the old {name} back ..."),
+        other => format!("{other} {name} ..."),
     }
 }

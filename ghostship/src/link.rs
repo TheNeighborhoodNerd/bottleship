@@ -1035,6 +1035,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         crate::consoles::resize(&resize.session, resize.rows, resize.cols);
                     }
                     ToGhostship::TerminalClose(close) => crate::consoles::close(&close.session),
+                    ToGhostship::ProgressAsk(_) => {
+                        crate::away::want_progress(finished_tx.clone());
+                    }
                     ToGhostship::UpdatesWanted(_) => {
                         updates_wanted = true;
                         // The newest report goes out at the next tick.
@@ -1294,9 +1297,21 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             (finished_tx.clone(), current.clone(), std::sync::Arc::clone(&reloads), docker.clone());
                         tokio::spawn(async move {
                             let _place = place;
+                            let name = match &asked {
+                                ToGhostship::StackWrite(write) => write.place.name.clone(),
+                                ToGhostship::StackAct(act) => act.place.name.clone(),
+                                _ => String::new(),
+                            };
+                            let telling = crate::progress::Telling::start(&name, true);
+                            // A deploy may first download what the host lacks.
+                            let fetching = match &asked {
+                                ToGhostship::StackWrite(write) if write.deploy => ghostship_proto::stacks::PRE_PULL_SECONDS,
+                                ToGhostship::StackAct(act) if act.action.may_download() => ghostship_proto::stacks::PRE_PULL_SECONDS,
+                                _ => 0,
+                            };
                             let answer = tokio::time::timeout(
-                                Duration::from_secs(crate::stack_change::STACK_SECONDS),
-                                crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked),
+                                Duration::from_secs(crate::stack_change::STACK_SECONDS + fetching),
+                                crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked, &telling.tracker),
                             )
                             .await
                             .unwrap_or_else(|_| ghostship_proto::stacks::StackDone {
@@ -1307,6 +1322,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 summary: None,
                                 output: Vec::new(),
                             });
+                            telling.end().await;
                             let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
                         });
                     }
@@ -1577,7 +1593,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let before = running_image(&docker, &target.name).await;
                                             let image = target.images.first();
                                             let held = held(&docker, image.filter(|_| again.pull)).await;
-                                            let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref()).await;
+                                            let telling = crate::progress::Telling::start(&target.name, false);
+                                            let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref(), &telling.tracker).await;
+                                            telling.end().await;
                                             match done {
                                                 crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
                                                     keeps_mark = after_made(&docker, &data, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
@@ -1795,7 +1813,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let login = crate::registries::docker_login(&login_settings, &target);
                                 let image = target.images.first();
                                 let held = held(&docker, image).await;
-                                let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref()).await;
+                                let telling = crate::progress::Telling::start(&target.name, false);
+                                let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref(), &telling.tracker).await;
+                                telling.end().await;
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
                                 if matches!(outcome, ghostship_proto::UpdateOutcome::Updated | ghostship_proto::UpdateOutcome::UpToDate) {
@@ -2189,6 +2209,7 @@ fn feature_words(old_file: bool, bus_blocked: bool) -> Vec<String> {
             // Since 0.0.7.
             ghostship_proto::own_file::FEATURE_OWN_FILE,
             ghostship_proto::import_files::FEATURE,
+            ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
         ])
         .chain(bus_blocked.then_some(ghostship_proto::FEATURE_BUS_BLOCKED))
         .map(str::to_string)

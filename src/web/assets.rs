@@ -45,6 +45,8 @@ pub const MACHINE_USAGE_SCRIPT_PATH: &str = "/static/machine-usage.js";
 /// The shared chart piece's hover and shared marker (src/web/pieces/chart.rs).
 pub const CHART_SCRIPT_PATH: &str = crate::web::pieces::chart::SCRIPT_PATH;
 pub const MACHINES_LIVE_SCRIPT_PATH: &str = "/static/machines.js";
+/// An update's progress, asked for again as it runs (#686).
+pub const UPDATE_RUN_SCRIPT_PATH: &str = "/static/update-run.js";
 /// "What is changing": the Update button counts the ticked boxes.
 pub const CHANGES_SCRIPT_PATH: &str = "/static/changes.js";
 /// Status: live heartbeats, a monitor opening in place, changes said (UI overhaul S2-S6).
@@ -171,6 +173,11 @@ const ASSETS: &[Asset] = &[
         path: MACHINES_LIVE_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/machines.js"),
+    },
+    Asset {
+        path: UPDATE_RUN_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/update-run.js"),
     },
     Asset {
         path: CHANGES_SCRIPT_PATH,

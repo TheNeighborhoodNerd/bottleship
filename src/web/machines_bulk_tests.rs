@@ -75,7 +75,9 @@ fn what_stops_a_container_can_ask_first() {
 fn refusals_show_ghostships_words() {
     let run = Run {
         token: "t".into(),
-        action: ContainerAction::Restart,
+        job: crate::machines::bulk::Job::Act(ContainerAction::Restart),
+        told: Vec::new(),
+        back: None,
         items: vec![
             (
                 "m".into(),
@@ -110,7 +112,9 @@ fn a_long_refusal_is_short_in_the_row_and_whole_behind_the_fold() {
     .concat();
     let run = |second: ItemState| crate::machines::bulk::Run {
         token: "t".into(),
-        action: ContainerAction::Update,
+        job: crate::machines::bulk::Job::Act(ContainerAction::Restart),
+        told: Vec::new(),
+        back: None,
         items: vec![
             ("m".into(), "web".into(), ItemState::Refused(long.clone())),
             ("m".into(), "db".into(), second),

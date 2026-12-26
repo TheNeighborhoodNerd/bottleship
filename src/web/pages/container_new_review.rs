@@ -9,10 +9,12 @@ use maud::html;
 
 use super::container_new::{load, log};
 use crate::auth::TwoStepAdminSession;
-use crate::machines::{self, words};
+use crate::machines::{self, bulk, words};
 use crate::web::Posted;
 use crate::web::confirm::Confirmed;
-use crate::web::pages::common::{ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, answer, redirect};
+use crate::web::pages::common::{
+    ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, MACHINES_BULK, answer, redirect,
+};
 use crate::web::pages::container_form::Fields;
 use crate::web::pages::container_page::container_address;
 use crate::web::ui::{Ui, hidden_field, page_titled};
@@ -64,6 +66,23 @@ pub async fn recreate(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     };
     let pull = answer(&answers, "pull") == "yes";
     let hub = machines::Hub::new(context.state.db.clone());
+    // #686: on a page of its own, which shows how far it is.
+    let pick = bulk::Pick {
+        machine: id.clone(),
+        container: container.clone(),
+        refused: None,
+    };
+    if let Some(token) = bulk::start(
+        hub.clone(),
+        context.state.db.clone(),
+        who.as_admin(),
+        context.from,
+        bulk::Job::Recreate { pull },
+        vec![pick],
+        Some(container_address(&id, &container, None)),
+    ) {
+        return redirect(&[MACHINES_BULK, "?run=", &token].concat());
+    }
     let came = hub.recreate(&id, &container, pull).await;
     log(
         &context,

@@ -18,6 +18,11 @@
   their documentation or source and are not tried against the real app yet.
 - **A missing login is named.** A Homarr import brings no keys: its last page now links each app to
   its own form, and a dashboard item tells an admin which app needs what.
+- **An update shows its progress.** Update, Recreate, a compose or quadlet stack's Deploy (also
+  the editor's "save and deploy") and updating several containers open a page with a block for each
+  one: every part of the image being downloaded, the step it is on, and the engine's words under
+  "Show details", kept after a failure. A quadlet stack's Deploy now downloads the images the host
+  lacks before it starts the units. It takes a Ghostship of this version on the host.
 - **A number an app leaves out is missing, not 0 (fix).** A dashboard graph (Pi-hole, qBittorrent) fell to 0 when the app answered without the number; now nothing is kept for that moment, and a longer stretch shows as a gap. The same goes for the totals on app tiles, their history and alerts: a tile whose main total is missing now says the app can't be read, where it showed 0. Zeros already saved stay as they are.
 - **The bell says which app or host an alert is about, and opens it.** Several under one title are
   all named, each a link, and deleting them together asks first. Today's alerts show only the time.

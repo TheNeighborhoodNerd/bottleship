@@ -33,7 +33,9 @@ fn a_forgotten_run_says_so() {
 fn a_run_is_finished_when_every_item_is() {
     let mut run = Run {
         token: "t".into(),
-        action: ContainerAction::Restart,
+        job: Job::Act(ContainerAction::Restart),
+        told: Vec::new(),
+        back: None,
         items: vec![
             ("m".into(), "web".into(), ItemState::Done("ok".into())),
             ("m".into(), "db".into(), ItemState::Working),
@@ -50,4 +52,36 @@ fn a_run_is_finished_when_every_item_is() {
 fn a_known_refusal_is_said_in_bottleships_own_words() {
     let raw = "can't reach systemd: org.freedesktop.DBus.Error.AccessDenied: An AppArmor policy prevents this sender";
     assert_eq!(brief(raw), crate::machines::words::APPARMOR_BUS);
+}
+
+#[test]
+fn a_kept_run_holds_no_write() {
+    let place = ghostship_proto::stacks::StackPlace {
+        kind: ghostship_proto::stacks::StackKind::Quadlet,
+        role: ghostship_proto::stacks::FolderRole::Stacks,
+        folder: 0,
+        name: "media".into(),
+    };
+    let job = Job::Deploy(Box::new(Deploy {
+        place: place.clone(),
+        shown: "media".into(),
+        word: "deploy",
+        expect: Vec::new(),
+        by: None,
+        save: Some(Box::new(Save {
+            request: crate::machines::asks::StackWrite {
+                place,
+                files: Vec::new(),
+                remove: Vec::new(),
+                expect: Vec::new(),
+                deploy: true,
+                put_back_on_failure: false,
+            },
+            stop_first: Vec::new(),
+            source: crate::stacks::store::Source::Hand,
+            template: None,
+            names: Vec::new(),
+        })),
+    }));
+    assert!(matches!(job.kept(), Job::Deploy(kept) if kept.save.is_none()));
 }

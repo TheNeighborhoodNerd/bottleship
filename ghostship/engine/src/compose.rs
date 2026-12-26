@@ -6,17 +6,20 @@
 //! folder, never a path inside a container), and the engine's socket. It
 //! never builds images and never removes volumes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
 use bollard::Docker;
-use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::models::{ContainerCreateBody, CreateImageInfo, HostConfig, ProgressDetail};
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
+use ghostship_proto::progress::Step;
+
+use crate::progress::Tracker;
 
 /// The helper image: the official Docker CLI image, pinned by the digest of
 /// its multi-arch index (version 29.10.2-cli, looked up on Docker Hub on
@@ -68,7 +71,70 @@ pub fn command(dir: &Path, stack: &str, verb: ComposeVerb) -> Vec<String> {
         ComposeVerb::Down => &["down"],
     };
     words.extend(rest.iter().map(|word| (*word).to_string()));
+    // Up downloads: asked as JSON so each part's bytes are said (#686);
+    // [`plain_line`] turns the lines back into compose's usual words.
+    if verb == ComposeVerb::Up {
+        words.splice(1..1, ["--progress".to_string(), "json".to_string()]);
+    }
     words
+}
+
+/// One line of compose's JSON output as compose would have printed it, with
+/// what it says of a download part, and whether containers are starting. A
+/// line that isn't one is kept as it is.
+pub fn plain_line(raw: &str) -> (String, Option<CreateImageInfo>, Option<Step>) {
+    let Ok(line) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return (raw.to_string(), None, None);
+    };
+    let word = |key: &str| line.get(key).and_then(serde_json::Value::as_str);
+    let (Some(id), Some(text)) = (word("id"), word("text")) else {
+        // Errors carry `message`; compose's own log lines, `msg`.
+        let said = match (word("message"), word("msg"), word("level")) {
+            (Some(message), _, _) => message.to_string(),
+            (None, Some(msg), Some(level)) => format!("{level}: {msg}"),
+            _ => raw.to_string(),
+        };
+        return (said, None, None);
+    };
+    let part = ghostship_proto::progress::part_id_ok(id);
+    let mut plain = format!(" {id} {text}");
+    // A part's details are its running byte count, which the bars show.
+    if let Some(details) = word("details").filter(|_| !part) {
+        plain.push(' ');
+        plain.push_str(details);
+    }
+    let number = |key: &str| line.get(key).and_then(serde_json::Value::as_i64);
+    let info = part.then(|| CreateImageInfo {
+        id: Some(id.to_string()),
+        status: Some(text.to_string()),
+        progress_detail: Some(ProgressDetail {
+            current: number("current"),
+            total: number("total"),
+        }),
+        ..CreateImageInfo::default()
+    });
+    let step = (id.starts_with("Container ") && matches!(text, "Creating" | "Starting"))
+        .then_some(Step::Starting);
+    (plain, info, step)
+}
+
+/// Whether a line is worth keeping: compose tells each change of a part
+/// many times over, and once for every service that uses it.
+pub fn first_time(raw: &str, plain: &str, seen: &mut HashSet<String>) -> bool {
+    !(raw.starts_with('{') && plain.starts_with(' ')) || seen.insert(plain.to_string())
+}
+
+/// What one line says, written to `progress`.
+fn note(line: &str, progress: &Tracker) -> String {
+    let (plain, info, step) = plain_line(line);
+    if let Some(info) = info {
+        progress.step_from(Step::Checking, Step::Downloading);
+        progress.pulled(&info);
+    }
+    if let Some(step) = step {
+        progress.step(step);
+    }
+    plain
 }
 
 /// `uid:gid` from `/proc/self/status` text (the effective ids, the second
@@ -156,6 +222,7 @@ pub async fn run_helper(
     docker: &Docker,
     stack: &str,
     config: ContainerCreateBody,
+    progress: &Tracker,
 ) -> Result<Vec<String>, (String, Vec<String>)> {
     if docker.inspect_image(COMPOSE_HELPER).await.is_err() {
         let slow = docker
@@ -193,8 +260,11 @@ pub async fn run_helper(
             )
         })?;
     let id = made.id;
-    let outcome = run_made(docker, &id).await;
-    let output = read_output(docker, &id).await;
+    let outcome = run_made(docker, &id, progress).await;
+    let output = read_output(docker, &id, progress).await;
+    if outcome.is_ok() {
+        progress.pull_done();
+    }
     let _ = docker
         .remove_container(
             &id,
@@ -212,14 +282,46 @@ pub async fn run_helper(
     }
 }
 
-async fn run_made(docker: &Docker, id: &str) -> Result<(), String> {
+/// Reads the helper's lines while it runs; ends only with it.
+async fn follow(docker: &Docker, id: &str, progress: &Tracker) {
+    let options = LogsOptionsBuilder::new()
+        .stdout(true)
+        .stderr(true)
+        .follow(true)
+        .build();
+    let mut stream = docker.logs(id, Some(options));
+    let mut held = Vec::new();
+    while let Some(Ok(item)) = stream.next().await {
+        held.extend_from_slice(&item.into_bytes());
+        while let Some(end) = held.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = held.drain(..=end).collect();
+            note(String::from_utf8_lossy(&line).trim_end(), progress);
+        }
+        // A line this long is not one of compose's.
+        if held.len() > 16 * 1024 {
+            held.clear();
+        }
+    }
+}
+
+async fn run_made(docker: &Docker, id: &str, progress: &Tracker) -> Result<(), String> {
     docker
         .start_container(id, None)
         .await
         .map_err(|e| format!("the compose helper didn't start ({})", said(&e)))?;
     let mut waiting =
         docker.wait_container(id, None::<bollard::query_parameters::WaitContainerOptions>);
-    let waited = tokio::time::timeout(Duration::from_secs(HELPER_SECONDS), waiting.next()).await;
+    let reading = async {
+        follow(docker, id, progress).await;
+        std::future::pending::<()>().await;
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(HELPER_SECONDS), async {
+        tokio::select! {
+            ended = waiting.next() => ended,
+            () = reading => None,
+        }
+    })
+    .await;
     match waited {
         Err(_) => {
             let _ = docker.stop_container(id, None).await;
@@ -241,11 +343,18 @@ async fn run_made(docker: &Docker, id: &str) -> Result<(), String> {
     }
 }
 
-async fn read_output(docker: &Docker, id: &str) -> Vec<String> {
-    let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
+async fn read_output(docker: &Docker, id: &str, progress: &Tracker) -> Vec<String> {
+    // The end of the log: a long download writes many lines, and why it
+    // failed is the last of them.
+    let options = LogsOptionsBuilder::new()
+        .stdout(true)
+        .stderr(true)
+        .tail("2000")
+        .build();
     let mut stream = docker.logs(id, Some(options));
     let mut lines: Vec<String> = Vec::new();
     let mut read = 0usize;
+    let mut seen = HashSet::new();
     while let Some(Ok(item)) = stream.next().await {
         let bytes = match item {
             bollard::container::LogOutput::StdErr { message }
@@ -258,7 +367,10 @@ async fn read_output(docker: &Docker, id: &str) -> Vec<String> {
             break;
         }
         for line in String::from_utf8_lossy(&bytes).lines() {
-            lines.push(line.to_string());
+            let plain = note(line, progress);
+            if first_time(line, &plain, &mut seen) {
+                lines.push(plain);
+            }
         }
         if lines.len() > MOST_LINES * 4 {
             lines.drain(..lines.len() - MOST_LINES);

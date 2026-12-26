@@ -426,3 +426,68 @@ fn file_pages_keep_every_file() {
     assert_eq!(total, 6);
     assert!(pages.iter().all(|page| page.pages as usize == pages.len()));
 }
+
+#[test]
+fn a_deploy_fetches_first_only_what_a_unit_would() {
+    let file = |name: &str, text: &str| StackFile {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let files = [
+        file("web.container", "[Container]\nImage=ghcr.io/x/web\n"),
+        file(
+            "db.container",
+            "[Container]\nImage=docker://docker.io/library/postgres:16\nPull=missing\n",
+        ),
+        file("lan.container", "[Container]\nImage=192.0.2.2:5000/app:1\n"),
+        // Left to Podman: it pulls, or must not, or the name isn't settled.
+        file(
+            "new.container",
+            "[Container]\nImage=ghcr.io/x/new\nPull=newer\n",
+        ),
+        file(
+            "args.container",
+            "[Container]\nImage=ghcr.io/x/args\nPodmanArgs=--pull=never\n",
+        ),
+        file("unit.container", "[Container]\nImage=app.image\n"),
+        file("short.container", "[Container]\nImage=nginx:latest\n"),
+        file("own.container", "[Container]\nImage=localhost/mine:1\n"),
+        file("var.container", "[Container]\nImage=ghcr.io/x/web:${TAG}\n"),
+        file("data.volume", "[Volume]\nImage=ghcr.io/x/vol\n"),
+        file("dir.container", "[Container]\nImage=dir:./x/y\n"),
+        file(
+            "daemon.container",
+            "[Container]\nImage=docker-daemon:host.example/x:1\n",
+        ),
+        file(
+            "arch.container",
+            "[Container]\nImage=ghcr.io/x/arch\nPodmanArgs=--platform linux/arm64\n",
+        ),
+        file(
+            "if.container",
+            "[Unit]\nConditionPathExists=/x\n\n[Container]\nImage=ghcr.io/x/if\n",
+        ),
+    ];
+    assert_eq!(
+        files::fetched_at_start(&files),
+        [
+            "192.0.2.2:5000/app:1",
+            "docker.io/library/postgres:16",
+            "ghcr.io/x/web:latest",
+        ]
+    );
+}
+
+#[test]
+fn what_may_download_first_is_given_the_time() {
+    assert!(StackAction::Deploy.may_download());
+    assert!(StackAction::Undo.may_download());
+    for quick in [
+        StackAction::Start,
+        StackAction::Stop,
+        StackAction::Restart,
+        StackAction::Remove,
+    ] {
+        assert!(!quick.may_download());
+    }
+}

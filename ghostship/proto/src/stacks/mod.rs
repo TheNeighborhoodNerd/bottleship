@@ -19,6 +19,10 @@ pub const FEATURE_STACK_FILES: &str = "stack_files";
 /// Can deploy compose stacks on Docker through the helper.
 pub const FEATURE_COMPOSE_DEPLOY: &str = "compose_deploy";
 
+/// How long a Deploy may spend downloading what its host lacks before it
+/// starts the units (#686), on top of the stack change's own time.
+pub const PRE_PULL_SECONDS: u64 = 10 * 60;
+
 /// The most stacks in one answer.
 pub const MAX_STACKS: usize = 200;
 /// The most files in one stack.
@@ -243,6 +247,15 @@ pub enum StackAction {
     Undo,
     /// Stop the stack, then remove its files (one previous version kept).
     Remove,
+}
+
+impl StackAction {
+    /// Whether it starts files that may name an image the host lacks, so it
+    /// may first spend [`PRE_PULL_SECONDS`] downloading.
+    #[must_use]
+    pub fn may_download(self) -> bool {
+        matches!(self, Self::Deploy | Self::Undo)
+    }
 }
 
 /// Act on a whole stack; needs `stack_write`.

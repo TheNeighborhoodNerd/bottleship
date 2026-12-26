@@ -32,6 +32,14 @@ use super::live::{Answer, Hub, Reply};
 /// minutes and still answers).
 pub const STACK_ANSWER_SECONDS: u64 = 310;
 
+/// A deploy's or an undo's host may first download what it lacks (#686).
+fn stack_wait(downloads: bool) -> u64 {
+    match downloads {
+        true => STACK_ANSWER_SECONDS + ghostship_proto::stacks::PRE_PULL_SECONDS,
+        false => STACK_ANSWER_SECONDS,
+    }
+}
+
 /// A stack write as a page asks for it (the request without its id and time).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackWrite {
@@ -54,6 +62,7 @@ const OWN_FILE_SECONDS: u64 = 10;
 pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
     match request {
         ToGhostship::ApproveAllowed(_) => Some(ghostship_proto::passkey::FEATURE_PASSKEY),
+        ToGhostship::ProgressAsk(_) => Some(ghostship_proto::progress::FEATURE_UPDATE_PROGRESS),
         ToGhostship::Inspect(_) => Some(FEATURE_INSPECT),
         ToGhostship::RawInspect(_) => Some(ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT),
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),
@@ -1441,8 +1450,9 @@ impl Hub {
         self.checked(machine, FEATURE_STACK_FILES, "stack_write")
             .await?;
         let place = request.place.clone();
+        let wait = stack_wait(request.deploy);
         let reply = self
-            .ask_reply_within(machine, STACK_ANSWER_SECONDS, |id| {
+            .ask_reply_within(machine, wait, |id| {
                 ToGhostship::StackWrite(ghostship_proto::stacks::StackWriteRequest {
                     id,
                     at: crate::web::now(),
@@ -1470,8 +1480,9 @@ impl Hub {
         self.checked(machine, FEATURE_STACK_FILES, "stack_write")
             .await?;
         let asked = place.clone();
+        let wait = stack_wait(action.may_download());
         let reply = self
-            .ask_reply_within(machine, STACK_ANSWER_SECONDS, |id| {
+            .ask_reply_within(machine, wait, |id| {
                 ToGhostship::StackAct(ghostship_proto::stacks::StackActRequest {
                     id,
                     at: crate::web::now(),

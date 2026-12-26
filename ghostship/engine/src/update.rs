@@ -4,6 +4,8 @@
 //! fails its health check or stops while it is watched. No compose files are
 //! read; the old image is kept; volumes are never removed.
 
+use crate::progress::Tracker;
+use ghostship_proto::progress::Step;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -838,13 +840,15 @@ pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<String> 
 /// [`WATCH_SECONDS`] (longer while its health check is still starting); put
 /// back as it was if it fails. Only the download is bounded in time; once the
 /// old container is touched, every step runs to its end (each Docker call has
-/// its own limit).
+/// its own limit). What it is doing is written to `progress` (#686), which
+/// never makes it wait.
 pub async fn update(
     docker: &Docker,
     target: &Target,
     systemd: Option<&str>,
     data: &std::path::Path,
     login: Option<&bollard::auth::DockerCredentials>,
+    progress: &Tracker,
 ) -> Outcome {
     let Ok(_one) = ONE_AT_A_TIME.try_acquire() else {
         return Outcome::NotUpdated(
@@ -860,7 +864,8 @@ pub async fn update(
     let Some(mut claim) = Claim::take(target) else {
         return Outcome::NotUpdated(format!("{} is busy with another action", target.name));
     };
-    match prepare(docker, target, systemd, login, Remake::Update).await {
+    progress.plan(plan_of(crate::containers::is_quadlet(target), true));
+    match prepare(docker, target, systemd, login, Remake::Update, progress).await {
         Err(why) => Outcome::NotUpdated(why),
         Ok(None) => Outcome::UpToDate,
         Ok(Some(Prepared::Quadlet {
@@ -872,7 +877,7 @@ pub async fn update(
             old_id,
         })) => {
             update_quadlet(
-                docker,
+                (docker, progress),
                 &bus,
                 &unit,
                 &target.name,
@@ -882,7 +887,29 @@ pub async fn update(
             )
             .await
         }
-        Ok(Some(Prepared::Container(prepared))) => swap(docker, *prepared, data, &mut claim).await,
+        Ok(Some(Prepared::Container(prepared))) => {
+            swap(docker, *prepared, data, &mut claim, progress).await
+        }
+    }
+}
+
+/// The steps an update takes, for the page to show the ones to come.
+fn plan_of(quadlet: bool, pull: bool) -> &'static [Step] {
+    let all: &[Step] = if quadlet {
+        &[Step::Downloading, Step::Starting, Step::Watching]
+    } else {
+        &[
+            Step::Downloading,
+            Step::Stopping,
+            Step::Making,
+            Step::Starting,
+            Step::Watching,
+        ]
+    };
+    if pull {
+        all
+    } else {
+        all.get(1..).unwrap_or(all)
     }
 }
 
@@ -896,6 +923,7 @@ pub async fn recreate(
     data: &std::path::Path,
     pull: bool,
     login: Option<&bollard::auth::DockerCredentials>,
+    progress: &Tracker,
 ) -> Outcome {
     if crate::containers::is_quadlet(target) {
         return Outcome::NotUpdated(format!(
@@ -916,9 +944,21 @@ pub async fn recreate(
     let Some(mut claim) = Claim::take(target) else {
         return Outcome::NotUpdated(format!("{} is busy with another action", target.name));
     };
-    match prepare(docker, target, None, login, Remake::Recreate { pull }).await {
+    progress.plan(plan_of(false, pull));
+    match prepare(
+        docker,
+        target,
+        None,
+        login,
+        Remake::Recreate { pull },
+        progress,
+    )
+    .await
+    {
         Err(why) => Outcome::NotUpdated(why),
-        Ok(Some(Prepared::Container(prepared))) => swap(docker, *prepared, data, &mut claim).await,
+        Ok(Some(Prepared::Container(prepared))) => {
+            swap(docker, *prepared, data, &mut claim, progress).await
+        }
         Ok(_) => Outcome::NotUpdated(format!("{} can't be made again here", target.name)),
     }
 }
@@ -992,7 +1032,7 @@ pub async fn replace_with(
             .as_ref()
             .and_then(|policy| policy.maximum_retry_count),
     };
-    swap(docker, swap_this, data, &mut claim).await
+    swap(docker, swap_this, data, &mut claim, &Tracker::silent()).await
 }
 
 enum Prepared {
@@ -1037,6 +1077,7 @@ async fn prepare(
     systemd: Option<&str>,
     login: Option<&bollard::auth::DockerCredentials>,
     remake: Remake,
+    progress: &Tracker,
 ) -> Result<Option<Prepared>, String> {
     let pull = remake != Remake::Recreate { pull: false };
     if let Some(why) = refusal_for(docker, target, login, pull).await? {
@@ -1086,10 +1127,14 @@ async fn prepare(
         let options = CreateImageOptionsBuilder::new()
             .from_image(&reference)
             .build();
+        progress.all_listed(!is_podman(docker).await);
+        progress.step(Step::Downloading);
         let mut pulling = slow.create_image(Some(options), None, login.cloned());
         let pulled = tokio::time::timeout(Duration::from_secs(PULL_SECONDS), async {
             while let Some(step) = pulling.next().await {
-                step.map_err(|e| format!("the new image couldn't be downloaded ({})", said(&e)))?;
+                let line = step
+                    .map_err(|e| format!("the new image couldn't be downloaded ({})", said(&e)))?;
+                progress.pulled(&line);
             }
             Ok::<(), String>(())
         })
@@ -1098,6 +1143,7 @@ async fn prepare(
             Ok(done) => done?,
             Err(_) => return Err("the new image took too long to download".to_string()),
         }
+        progress.pull_done();
     }
     let new_image = docker
         .inspect_image(&reference)
@@ -1281,7 +1327,13 @@ async fn prepare(
 
 /// The old container aside, the new one made and watched; put back if it
 /// fails. Runs to its end.
-async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut Claim) -> Outcome {
+async fn swap(
+    docker: &Docker,
+    swap: Swap,
+    data: &std::path::Path,
+    claim: &mut Claim,
+    progress: &Tracker,
+) -> Outcome {
     let mut journal = Journal {
         name: swap.name.clone(),
         old_id: swap.old_id.clone(),
@@ -1301,6 +1353,7 @@ async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut C
     }
     let tried = async {
         if swap.was_running {
+            progress.step(Step::Stopping);
             let slow = docker.clone().with_timeout(Duration::from_secs(180));
             slow.stop_container(
                 &swap.old_id,
@@ -1313,6 +1366,7 @@ async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut C
             .await
             .map_err(|e| format!("the old container didn't stop ({})", said(&e)))?;
         }
+        progress.step(Step::Making);
         let old_name = format!("{}{OLD_SUFFIX}", swap.name);
         docker
             .rename_container(
@@ -1333,12 +1387,13 @@ async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut C
         journal.new_id = Some(new_id.clone());
         write_journal(data, &journal)?;
         if swap.was_running {
-            watch(docker, &new_id).await?;
+            watch(docker, &new_id, progress).await?;
         }
         Ok::<(), String>(())
     }
     .await;
     if let Err(why) = tried {
+        progress.step(Step::PuttingBack);
         let result = match put_back(docker, &journal).await {
             Ok(()) => Outcome::PutBack(why),
             Err(NotPutBack::TryAgain(also)) => {
@@ -1376,7 +1431,7 @@ async fn swap(docker: &Docker, swap: Swap, data: &std::path::Path, claim: &mut C
 /// and checked to run the new image; if it fails, the tag goes back to the
 /// old image, the unit is restarted, and the old image is checked to run.
 async fn update_quadlet(
-    docker: &Docker,
+    (docker, progress): (&Docker, &Tracker),
     bus: &zbus::Connection,
     unit: &str,
     name: &str,
@@ -1386,15 +1441,20 @@ async fn update_quadlet(
 ) -> Outcome {
     use crate::systemd::Acted;
     use ghostship_proto::ContainerAction::Restart;
+    progress.step(Step::Starting);
     let tried = match crate::systemd::act(bus, unit, Restart).await {
         // Nothing happened (systemd refused): nothing to put back.
         Err(Acted::NotDone(why)) => return Outcome::NotUpdated(why),
         Err(Acted::Failed(why)) => Err(why),
-        Ok(()) => watch_by_name(docker, name, old_id, new_image_id).await,
+        Ok(()) => {
+            progress.step(Step::Watching);
+            watch_by_name(docker, name, old_id, new_image_id).await
+        }
     };
     let Err(why) = tried else {
         return Outcome::Updated;
     };
+    progress.step(Step::PuttingBack);
     let (repo, tag) = split_reference(reference);
     if let Err(error) = docker
         .tag_image(
@@ -1618,11 +1678,13 @@ async fn make(
 }
 
 /// Starts the new container and watches it the whole time.
-async fn watch(docker: &Docker, new_id: &str) -> Result<(), String> {
+async fn watch(docker: &Docker, new_id: &str, progress: &Tracker) -> Result<(), String> {
+    progress.step(Step::Starting);
     docker
         .start_container(new_id, None)
         .await
         .map_err(|e| format!("the new container didn't start ({})", said(&e)))?;
+    progress.step(Step::Watching);
     let watching = tokio::time::Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;

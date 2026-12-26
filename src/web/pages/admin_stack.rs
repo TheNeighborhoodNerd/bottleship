@@ -11,7 +11,7 @@ use ghostship_proto::stacks::{
 use maud::{Markup, html};
 
 use crate::auth::{AccountId, AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::machines::{self, Machine};
+use crate::machines::{self, Machine, bulk};
 use crate::stacks::drafts::{self, Draft};
 use crate::stacks::review::{self, CONTAINERS_ONLY, place_from_query, place_to_show};
 use crate::stacks::store::{self, Source, kind_word, role_word};
@@ -19,7 +19,7 @@ use crate::stacks::words;
 use crate::web::confirm::{Confirmed, HighRisk};
 use crate::web::pages::common::{
     ADMIN_STACK_ACT, ADMIN_STACK_EDIT, ADMIN_STACK_FIX_Z, ADMIN_STACK_REVIEW, MACHINES,
-    MACHINES_ONE, owner_only, redirect, server_error,
+    MACHINES_BULK, MACHINES_ONE, owner_only, redirect, server_error,
 };
 use crate::web::pages::machines_stacks::stack_address;
 use crate::web::ui::{Ui, hidden_field, page_titled};
@@ -614,6 +614,33 @@ pub async fn act(who: TwoStepAdminSession, HighRisk(posted): HighRisk) -> Respon
     }
     let hub = machines::Hub::new(context.state.db.clone());
     let account = Some(who.account_id().get());
+    // #686: a deploy goes on its own page, which shows how far it is.
+    if action == StackAction::Deploy {
+        let pick = bulk::Pick {
+            machine: loaded.machine.id.clone(),
+            container: loaded.place.name.clone(),
+            refused: None,
+        };
+        let job = bulk::Job::Deploy(Box::new(bulk::Deploy {
+            place: loaded.place.clone(),
+            shown: loaded.shown_name().to_string(),
+            word,
+            expect: loaded.marks(),
+            by: account,
+            save: None,
+        }));
+        if let Some(token) = bulk::start(
+            hub.clone(),
+            context.state.db.clone(),
+            admin.clone(),
+            context.from,
+            job,
+            vec![pick],
+            Some(stack_address(&loaded.machine.id, &loaded.place)),
+        ) {
+            return redirect(&[MACHINES_BULK, "?run=", &token].concat());
+        }
+    }
     let (ok, said) = match hub
         .stack_act(
             &loaded.machine.id,

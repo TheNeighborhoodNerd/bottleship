@@ -46,6 +46,8 @@ fn helper_is_locked_down() {
         config.cmd.unwrap(),
         [
             "compose",
+            "--progress",
+            "json",
             "--project-directory",
             "/srv/ghostship/compose/books",
             "-f",
@@ -92,4 +94,46 @@ fn the_helper_runs_as_ghostship() {
     let mixed = "Uid:\t1000\t0\t0\t0\nGid:\t1000\t100\t100\t100\n";
     assert_eq!(ids_of(mixed).as_deref(), Some("0:100"));
     assert_eq!(ids_of("Name:\tx\n"), None);
+}
+
+#[test]
+fn composes_json_lines_read_as_its_own_words() {
+    let (plain, info, step) = plain_line(
+        r#"{"id":"c6d93be100dd","parent_id":"Image x","status":"Working","text":"Downloading","details":"146.9kB","current":146858,"total":13802618,"percent":1}"#,
+    );
+    assert_eq!(plain, " c6d93be100dd Downloading");
+    let detail = info.unwrap().progress_detail.unwrap();
+    assert_eq!(
+        (detail.current, detail.total),
+        (Some(146_858), Some(13_802_618))
+    );
+    assert_eq!(step, None);
+    let (plain, info, step) =
+        plain_line(r#"{"id":"Container books-web-1","status":"Working","text":"Starting"}"#);
+    assert_eq!(
+        (plain.as_str(), info.is_none()),
+        (" Container books-web-1 Starting", true)
+    );
+    assert_eq!(step, Some(ghostship_proto::progress::Step::Starting));
+    assert_eq!(plain_line("no such image").0, "no such image");
+    assert_eq!(
+        plain_line(r#"{"level":"warning","msg":"X is not set","time":"t"}"#).0,
+        "warning: X is not set"
+    );
+    assert_eq!(
+        plain_line(r#"{"error":true,"message":"manifest unknown"}"#).0,
+        "manifest unknown"
+    );
+}
+
+#[test]
+fn a_part_compose_repeats_is_written_once() {
+    let mut seen = std::collections::HashSet::new();
+    let raw = r#"{"id":"c6d93be100dd","text":"Downloading"}"#;
+    let plain = plain_line(raw).0;
+    assert!(first_time(raw, &plain, &mut seen));
+    assert!(!first_time(raw, &plain, &mut seen));
+    // What isn't one of compose's events is kept each time.
+    assert!(first_time(" indented", " indented", &mut seen));
+    assert!(first_time(" indented", " indented", &mut seen));
 }
