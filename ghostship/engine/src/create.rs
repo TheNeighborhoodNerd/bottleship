@@ -902,7 +902,7 @@ pub async fn create(
                 "the new settings failed ({why}); the old container is back"
             )),
             Outcome::NotUpdated(why) => Err(why),
-            Outcome::Broken(why) => Err(why),
+            Outcome::Broken(why) | Outcome::Unsettled(why) => Err(why),
         };
     }
     let made = docker

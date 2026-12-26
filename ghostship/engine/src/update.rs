@@ -46,6 +46,8 @@ pub enum Outcome {
     NotUpdated(String),
     /// It went wrong and couldn't be put back: the app may be down. Why.
     Broken(String),
+    /// Broken for now: the journal is kept and Ghostship goes on trying.
+    Unsettled(String),
 }
 
 impl Outcome {
@@ -64,6 +66,7 @@ impl Outcome {
                 Kind::Broken,
                 format!("{name}'s update went wrong: {why}. Check it by hand"),
             ),
+            Self::Unsettled(why) => (Kind::Broken, format!("{name}'s update went wrong: {why}")),
         }
     }
 }
@@ -756,6 +759,16 @@ impl NotPutBack {
     }
 }
 
+/// Left to a person, saying what else they have to put right: the old one's
+/// restart policy was turned off for the update, so it may still be.
+fn by_hand(journal: &Journal, why: impl Into<String>) -> NotPutBack {
+    let mut why = why.into();
+    if !matches!(journal.restart_policy.as_deref(), None | Some("" | "no")) {
+        why.push_str("; the old one may not start by itself until its restart policy is set again");
+    }
+    NotPutBack::ByHand(why)
+}
+
 /// A container's name as the engine reports it (`/app` → `app`).
 fn plain_name(name: Option<&str>) -> &str {
     name.unwrap_or_default().trim_start_matches('/')
@@ -819,10 +832,13 @@ async fn name_is_free(docker: &Docker, journal: &Journal) -> Result<Option<Strin
             return Ok(holder.id);
         }
         Some(_) => {
-            return Err(NotPutBack::ByHand(format!(
-                "another container is called {} now, so nothing was touched",
-                journal.name
-            )));
+            return Err(by_hand(
+                journal,
+                format!(
+                    "another container is called {} now, so nothing was touched",
+                    journal.name
+                ),
+            ));
         }
         None => {}
     }
@@ -830,11 +846,13 @@ async fn name_is_free(docker: &Docker, journal: &Journal) -> Result<Option<Strin
         return Ok(None);
     };
     match inspect_settled(docker, new_id).await {
-        Ok(new) => Err(NotPutBack::ByHand(format!(
-            "the new container is now called {}, so nothing was touched; the old one doesn't \
-             start by itself until its restart policy is set again",
-            plain_name(new.name.as_deref())
-        ))),
+        Ok(new) => Err(by_hand(
+            journal,
+            format!(
+                "the new container is now called {}, so nothing was touched",
+                plain_name(new.name.as_deref())
+            ),
+        )),
         Err(DockerResponseServerError {
             status_code: 404, ..
         }) => Ok(None),
@@ -869,9 +887,10 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
     };
     let now_named = plain_name(old.name.as_deref()).to_string();
     if now_named != journal.name && now_named != old_name {
-        return Err(NotPutBack::ByHand(format!(
-            "the old container is now called {now_named}, so nothing was touched"
-        )));
+        return Err(by_hand(
+            journal,
+            format!("the old container is now called {now_named}, so nothing was touched"),
+        ));
     }
     if !journal.committed
         && now_named == journal.name
@@ -884,8 +903,9 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
     }
     // An update stops the old one before setting it aside.
     if now_named == old_name && old.state.as_ref().and_then(|s| s.running) == Some(true) {
-        return Err(NotPutBack::ByHand(
-            "the set-aside container has been started by hand, so nothing was touched".to_string(),
+        return Err(by_hand(
+            journal,
+            "the set-aside container has been started by hand, so nothing was touched",
         ));
     }
     if journal.committed {
@@ -893,8 +913,9 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
         // one has gone since (the old one is then all there is).
         if now_named == old_name {
             if !still_there(docker, journal.new_id.as_deref()).await? {
-                return Err(NotPutBack::ByHand(
-                    "the new container is gone, so the old one was kept".to_string(),
+                return Err(by_hand(
+                    journal,
+                    "the new container is gone, so the old one was kept",
                 ));
             }
             docker
@@ -915,10 +936,10 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
     // An update makes the new one only once the old one is aside: both under
     // way at once, with the old one named back, is a person's doing.
     if now_named == journal.name && still_there(docker, journal.new_id.as_deref()).await? {
-        return Err(NotPutBack::ByHand(
+        return Err(by_hand(
+            journal,
             "the old container has its name back while the new one is still there, so nothing \
-             was touched"
-                .to_string(),
+             was touched",
         ));
     }
     let unnoted = if now_named == old_name {
@@ -1662,7 +1683,7 @@ async fn swap(
             Ok(()) => Outcome::PutBack(why),
             Err(NotPutBack::TryAgain(also)) => {
                 // The journal stays: Ghostship goes on trying.
-                return Outcome::Broken(format!(
+                return Outcome::Unsettled(format!(
                     "{why}; then putting it back failed ({also}): Ghostship will keep trying"
                 ));
             }
@@ -1675,18 +1696,23 @@ async fn swap(
     journal.committed = true;
     let noted = write_journal(data, &journal);
     let removed = put_back(docker, &journal).await;
-    if noted.is_ok() && matches!(removed, Err(NotPutBack::TryAgain(_))) {
-        // Left for the next start (the journal says what to do).
-    } else {
+    // Kept while Ghostship can still do it (the journal says what).
+    let kept = noted.is_ok() && matches!(removed, Err(NotPutBack::TryAgain(_)));
+    if !kept {
         clear_journal(data);
     }
-    match removed {
-        Ok(()) => Outcome::Updated,
-        Err(why) => Outcome::Broken(format!(
-            "the new version passed, but the old container {}{OLD_SUFFIX} is still there ({}): check it by hand",
-            swap.name,
-            why.why()
-        )),
+    let Err(why) = removed else {
+        return Outcome::Updated;
+    };
+    let said = format!(
+        "the new version passed, but the old container {}{OLD_SUFFIX} is still there ({})",
+        swap.name,
+        why.why()
+    );
+    if kept {
+        Outcome::Unsettled(format!("{said}: Ghostship will keep trying"))
+    } else {
+        Outcome::Broken(format!("{said}: check it by hand"))
     }
 }
 
@@ -2243,6 +2269,16 @@ mod tests {
             new_id: new_id.map(str::to_string),
             committed,
             stopping_until: None,
+        }
+    }
+
+    #[test]
+    fn an_ending_left_to_a_person_names_the_restart_policy_that_was_turned_off() {
+        for (policy, said) in [(Some("always"), true), (Some("no"), false), (None, false)] {
+            let mut journal = journal_of("web", None, false);
+            journal.restart_policy = policy.map(str::to_string);
+            let ending = by_hand(&journal, "nothing was touched");
+            assert_eq!(ending.why().contains("restart policy"), said, "{policy:?}");
         }
     }
 
