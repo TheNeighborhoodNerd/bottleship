@@ -288,11 +288,23 @@ async fn run(settings: config::Settings) {
     loop {
         // An update cut short (Ghostship or the machine stopped) is undone
         // first, and tried again each time until it is.
+        let mut ended = None;
         if let Ok(docker) = containers::connect(&settings.socket)
-            && let Some(said) = update::recover(&docker, &settings.data).await
+            && let Some(found) = update::recover(&docker, &settings.data).await
         {
-            eprintln!("{said}");
+            eprintln!("{}", found.said);
+            ended = found.ended.map(|(name, outcome)| {
+                let (outcome, message) = outcome.report(&name);
+                (name, outcome, message)
+            });
         }
+        // Bottleship is told what came of it with the next summary.
+        away::end_cut_short(
+            &settings.data,
+            ended,
+            update::left_over(&settings.data).as_deref(),
+            link::now(),
+        );
         let Some(paired) = config::Paired::load(&settings.state_file()) else {
             if !said_unpaired {
                 eprintln!(

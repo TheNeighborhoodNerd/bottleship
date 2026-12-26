@@ -100,3 +100,32 @@ fn an_old_ghostship_is_named_with_nothing_to_open() {
     assert!(page.contains("Update Ghostship on media-box"), "{page}");
     assert!(!page.contains("<details"), "{page}");
 }
+
+#[test]
+fn only_a_result_that_needs_a_look_says_so() {
+    use ghostship_proto::UpdateOutcome;
+    for (outcome, word) in [
+        (UpdateOutcome::Broken, words::RUN_BY_HAND),
+        (UpdateOutcome::NotUpdated, words::RUN_NOT_UPDATED),
+        (UpdateOutcome::PutBack, words::RUN_NOT_UPDATED),
+    ] {
+        let (answer, by_hand) = crate::machines::answered(outcome, "why".to_string());
+        assert_eq!(
+            answer,
+            crate::machines::Answer::Refused("why".to_string()),
+            "{outcome:?} is a failure"
+        );
+        let told = Told {
+            seen: Some(seen(Step::Watching, false)),
+            by_hand,
+            ..Told::default()
+        };
+        let page = run_cards(&run(ItemState::Refused("why".to_string()), told)).into_string();
+        assert!(page.contains(word), "{outcome:?}: {page}");
+        let other = match by_hand {
+            true => words::RUN_NOT_UPDATED,
+            false => words::RUN_BY_HAND,
+        };
+        assert!(!page.contains(other), "{outcome:?}: {page}");
+    }
+}

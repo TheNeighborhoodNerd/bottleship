@@ -638,6 +638,22 @@ fn journal_path(data: &std::path::Path) -> std::path::PathBuf {
     data.join("update-in-progress.json")
 }
 
+/// Notes down that an update is about to change its container. An error
+/// stops it there.
+pub type Changing = std::sync::Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+tokio::task_local! {
+    /// Set around one update, Recreate or Edit by whoever keeps a note of
+    /// it, for a Ghostship stopped before it hears how that ended: a journal
+    /// is gone once the update is decided, and a quadlet's update has none.
+    pub static CHANGING: Changing;
+}
+
+/// Said just before the first change.
+fn changing() -> Result<(), String> {
+    CHANGING.try_with(|note| note()).unwrap_or(Ok(()))
+}
+
 /// Writes the journal and makes sure it is on disk (a power cut can't leave
 /// it half written or missing).
 fn write_journal(data: &std::path::Path, journal: &Journal) -> Result<(), String> {
@@ -727,6 +743,12 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
     let old_name = format!("{}{OLD_SUFFIX}", journal.name);
     let old = match inspect_settled(docker, &journal.old_id).await {
         Ok(old) => old,
+        Err(DockerResponseServerError {
+            status_code: 404, ..
+        }) if journal.committed => {
+            // Removing it was all that was left.
+            return Ok(());
+        }
         Err(DockerResponseServerError {
             status_code: 404, ..
         }) => {
@@ -825,13 +847,28 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
     Ok(())
 }
 
+/// What [`recover`] found left of an update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recovered {
+    /// For Ghostship's log.
+    pub said: String,
+    /// The container and how its update ended, once that is settled.
+    pub ended: Option<(String, Outcome)>,
+}
+
+/// The container of an update still to be put back (or one running now).
+pub fn left_over(data: &std::path::Path) -> Option<String> {
+    let text = std::fs::read(journal_path(data)).ok()?;
+    Some(serde_json::from_slice::<Journal>(&text).ok()?.name)
+}
+
 /// After Ghostship (or the machine) stopped in the middle of an update: puts
 /// the old container back (or finishes a decided one). What happened, if
 /// anything was left. If the engine isn't ready, the journal stays and this
 /// is tried again next time. While an update is running here, its journal is
 /// no leftover: nothing is done (this is also asked each time a dropped link
 /// comes back, which an update outlives).
-pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<String> {
+pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<Recovered> {
     // Held until the end: no update starts on a journal being dealt with.
     let _one = ONE_AT_A_TIME.try_acquire().ok()?;
     let text = std::fs::read(journal_path(data)).ok()?;
@@ -839,36 +876,50 @@ pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<String> 
         Ok(journal) if crate::containers::name_ok(&journal.name) => journal,
         _ => {
             clear_journal(data);
-            return Some(
-                "an unreadable note of an update was found and removed: check for containers ending in -ghostship-old"
+            return Some(Recovered {
+                said: "an unreadable note of an update was found and removed: check for containers ending in -ghostship-old"
                     .to_string(),
-            );
+                ended: None,
+            });
         }
     };
-    let said = match put_back(docker, &journal).await {
-        Ok(()) if journal.committed => {
+    let (said, outcome) = match put_back(docker, &journal).await {
+        Ok(()) if journal.committed => (
             format!(
                 "{}'s update had finished; its old container is now removed",
                 journal.name
-            )
-        }
-        Ok(()) => format!(
-            "{}'s update was interrupted (Ghostship stopped), so the old version was put back",
-            journal.name
+            ),
+            Outcome::Updated,
+        ),
+        Ok(()) => (
+            format!(
+                "{}'s update was interrupted (Ghostship stopped), so the old version was put back",
+                journal.name
+            ),
+            Outcome::PutBack("Ghostship stopped in the middle of it".to_string()),
         ),
         Err(NotPutBack::TryAgain(why)) => {
-            return Some(format!(
-                "{}'s update was interrupted and couldn't be put back yet ({why}): Ghostship will try again",
-                journal.name
-            ));
+            return Some(Recovered {
+                said: format!(
+                    "{}'s update was interrupted and couldn't be put back yet ({why}): Ghostship will try again",
+                    journal.name
+                ),
+                ended: None,
+            });
         }
-        Err(NotPutBack::ByHand(why)) => format!(
-            "{}'s update was interrupted and wasn't put back: {why}. Check it by hand",
-            journal.name
+        Err(NotPutBack::ByHand(why)) => (
+            format!(
+                "{}'s update was interrupted and wasn't put back: {why}. Check it by hand",
+                journal.name
+            ),
+            Outcome::Broken(format!("it was interrupted, and {why}")),
         ),
     };
     clear_journal(data);
-    Some(said)
+    Some(Recovered {
+        said,
+        ended: Some((journal.name, outcome)),
+    })
 }
 
 /// Updates the container: downloads the newest image for its tag and, if it
@@ -1382,6 +1433,10 @@ async fn swap(
     if let Err(why) = write_journal(data, &journal) {
         return Outcome::NotUpdated(why);
     }
+    if let Err(why) = changing() {
+        clear_journal(data);
+        return Outcome::NotUpdated(why);
+    }
     // While it is aside, the old one must not be started by the daemon.
     if let Err(why) = set_restart_policy(docker, &swap.old_id, None, None).await {
         clear_journal(data);
@@ -1478,6 +1533,9 @@ async fn update_quadlet(
     use crate::systemd::Acted;
     use ghostship_proto::ContainerAction::Restart;
     progress.step(Step::Starting);
+    if let Err(why) = changing() {
+        return Outcome::NotUpdated(why);
+    }
     let tried = match crate::systemd::act(bus, unit, Restart).await {
         // Nothing happened (systemd refused): nothing to put back.
         Err(Acted::NotDone(why)) => return Outcome::NotUpdated(why),
@@ -1776,9 +1834,54 @@ mod tests {
         assert!(journal_path(data.path()).exists());
         // Over (or Ghostship started again): the journal is dealt with.
         drop(running);
-        let said = recover(&docker, data.path()).await.unwrap();
-        assert!(said.contains("couldn't be put back yet"), "{said}");
+        let found = recover(&docker, data.path()).await.unwrap();
+        assert!(found.said.contains("couldn't be put back yet"), "{found:?}");
+        assert_eq!(found.ended, None, "nothing to tell yet");
+        assert_eq!(left_over(data.path()).as_deref(), Some("web"));
         assert!(journal_path(data.path()).exists(), "kept for the next try");
+    }
+
+    /// An engine that has none of the containers it is asked about.
+    fn engine_without_them(data: &std::path::Path) -> Docker {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = data.join("gone.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 4096];
+                let _ = stream.read(&mut request).await;
+                let body = r#"{"message":"no such container"}"#;
+                let answer = format!(
+                    "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\n\
+                     connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        crate::containers::connect(socket.to_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_decided_update_whose_old_container_is_gone_has_finished() {
+        let data = tempfile::tempdir().unwrap();
+        let docker = engine_without_them(data.path());
+        let mut journal = Journal {
+            name: "web".to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: Some("new".to_string()),
+            committed: true,
+        };
+        assert_eq!(put_back(&docker, &journal).await, Ok(()));
+        // Not decided: the old one gone is for a person to look at.
+        journal.committed = false;
+        assert!(matches!(
+            put_back(&docker, &journal).await,
+            Err(NotPutBack::ByHand(_))
+        ));
     }
 
     #[test]

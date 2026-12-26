@@ -1193,6 +1193,8 @@ async fn an_update_in_a_run_waits_for_its_outcome() {
         outcome: ghostship_proto::UpdateOutcome::PutBack,
         message: "the new version didn't start; the old one is back".into(),
         keeps_mark: false,
+        // As an older Ghostship says it.
+        request: None,
     };
     socket
         .send(Message::Binary(channel.seal(&ended).unwrap().into()))

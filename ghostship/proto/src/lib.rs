@@ -750,6 +750,10 @@ pub enum FromGhostship {
             skip_serializing_if = "updates::is_false"
         )]
         keeps_mark: bool,
+        /// The id of the request this ends, so it can't end another one.
+        /// Older ends leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<u64>,
     },
     /// What an update is doing now (#686), after
     /// [`ToGhostship::ProgressAsk`].
@@ -1234,7 +1238,15 @@ pub struct AwayUpdate {
     pub outcome: UpdateOutcome,
     /// Ghostship's words for it (as in a live `Updated`).
     pub message: String,
+    /// As in a live `Updated`. Sent only after [`ToGhostship::UpdateIds`]:
+    /// an older Bottleship refuses a summary with a field it doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
 }
+
+/// The feature word of a Ghostship that says which request an update's
+/// outcome ends.
+pub const FEATURE_UPDATE_IDS: &str = "update_ids";
 
 /// The most things and updates one summary carries.
 pub const MAX_AWAY_ITEMS: usize = 50;
@@ -1464,6 +1476,9 @@ pub enum ToGhostship {
     /// whose Hello lists [`progress::FEATURE_UPDATE_PROGRESS`], once a
     /// session. Until then Ghostship sends no progress.
     ProgressAsk(Ping),
+    /// Bottleship reads [`AwayUpdate::request`] (sent to a Ghostship that
+    /// lists [`FEATURE_UPDATE_IDS`], before anything that brings a summary).
+    UpdateIds(Ping),
     /// "Check now": check for newer images, at most every
     /// [`updates::CHECK_GAP_SECONDS`]; answered with a `Result`, then a
     /// report. Needs `update`.
@@ -1865,6 +1880,7 @@ impl ToGhostship {
             | Self::UnitsWanted(ping)
             | Self::UpdatesWanted(ping)
             | Self::ProgressAsk(ping)
+            | Self::UpdateIds(ping)
             | Self::RegistriesWanted(ping) => ping.at,
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
@@ -1942,6 +1958,7 @@ impl ToGhostship {
             | Self::WatchRules(_)
             | Self::UpdatesWanted(_)
             | Self::ProgressAsk(_)
+            | Self::UpdateIds(_)
             | Self::RegistriesWanted(_)
             | Self::TerminalInput(_)
             | Self::TerminalResize(_)

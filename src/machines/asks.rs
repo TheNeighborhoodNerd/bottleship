@@ -63,6 +63,7 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
     match request {
         ToGhostship::ApproveAllowed(_) => Some(ghostship_proto::passkey::FEATURE_PASSKEY),
         ToGhostship::ProgressAsk(_) => Some(ghostship_proto::progress::FEATURE_UPDATE_PROGRESS),
+        ToGhostship::UpdateIds(_) => Some(ghostship_proto::FEATURE_UPDATE_IDS),
         ToGhostship::Inspect(_) => Some(FEATURE_INSPECT),
         ToGhostship::RawInspect(_) => Some(ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT),
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),

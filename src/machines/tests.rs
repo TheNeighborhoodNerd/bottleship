@@ -602,11 +602,19 @@ fn a_finished_update_stops_saying_a_newer_image_waits() {
         ("done", ghostship_proto::UpdateOutcome::Updated),
         ("failed", ghostship_proto::UpdateOutcome::PutBack),
     ] {
-        record_update(&db, &machine, &key, name, outcome, "said", false, 100).unwrap();
+        record_update(&db, &machine, &key, &came(name, outcome, None), false, 100).unwrap();
     }
     // Made again, but not brought up to date: the newer image still waits.
     let outcome = ghostship_proto::UpdateOutcome::Updated;
-    record_update(&db, &machine, &key, "remade", outcome, "said", true, 100).unwrap();
+    record_update(
+        &db,
+        &machine,
+        &key,
+        &came("remade", outcome, None),
+        true,
+        100,
+    )
+    .unwrap();
     let still: Vec<String> = db
         .prepare("SELECT container FROM container_updates WHERE state = 'newer' ORDER BY container")
         .unwrap()
@@ -615,6 +623,42 @@ fn a_finished_update_stops_saying_a_newer_image_waits() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert_eq!(still, ["failed", "remade"]);
+}
+
+/// An update's result as a Ghostship says it.
+fn came(
+    container: &str,
+    outcome: ghostship_proto::UpdateOutcome,
+    request: Option<u64>,
+) -> ghostship_proto::AwayUpdate {
+    ghostship_proto::AwayUpdate {
+        container: container.to_string(),
+        outcome,
+        message: "said".to_string(),
+        request,
+    }
+}
+
+#[test]
+fn a_result_sent_again_is_written_down_once() {
+    use ghostship_proto::UpdateOutcome::PutBack;
+    let db = db();
+    let (machine, key) = paired_machine(&db, "Pi");
+    let update = came("web", PutBack, Some(41));
+    for _ in 0..2 {
+        assert!(record_update(&db, &machine, &key, &update, false, 100).unwrap());
+    }
+    let summary = ghostship_proto::AwaySummary {
+        id: 1,
+        seconds: 30,
+        items: Vec::new(),
+        updates: vec![update],
+    };
+    assert!(record_away(&db, &machine, &key, &summary, 200).unwrap());
+    let alerts: i64 = db
+        .query_row("SELECT COUNT(*) FROM event_outbox", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(alerts, 1);
 }
 
 #[test]
@@ -627,9 +671,11 @@ fn a_machines_update_alerts_stop_at_its_share_of_the_hour() {
                 &db,
                 &machine,
                 &key,
-                &format!("app{n}"),
-                ghostship_proto::UpdateOutcome::PutBack,
-                "put back",
+                &came(
+                    &format!("app{n}"),
+                    ghostship_proto::UpdateOutcome::PutBack,
+                    None
+                ),
                 false,
                 100,
             )
@@ -1020,11 +1066,13 @@ fn a_summary_from_while_away_is_one_entry_and_one_alert() {
                 container: "sonarr".into(),
                 outcome: UpdateOutcome::PutBack,
                 message: "sonarr's update was put back: it stopped".into(),
+                request: None,
             },
             AwayUpdate {
                 container: "radarr".into(),
                 outcome: UpdateOutcome::Broken,
                 message: "radarr: never asked".into(),
+                request: None,
             },
         ],
     };
@@ -4856,6 +4904,7 @@ mod away_told {
                 container: "sonarr".into(),
                 outcome: UpdateOutcome::PutBack,
                 message: String::new(),
+                request: None,
             }],
         };
         assert!(record_away(&db, &machine, &KEY, &summary, 9000).unwrap());
