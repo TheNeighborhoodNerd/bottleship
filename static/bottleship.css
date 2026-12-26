@@ -8958,6 +8958,12 @@ progress.run-cell.started { border: 1px solid var(--accent); background: repeati
 .run-steps li.done { border-block-start-color: var(--done); }
 .run-steps li.now { border-block-start-color: var(--accent); color: var(--text); font-weight: 700; }
 .run-steps li.failed { border-block-start-color: var(--problem); color: var(--problem); font-weight: 700; }
+/* High contrast draws plain lines white, which made the steps not reached
+   brighter than the ones done: there they are a dim track. */
+html.a11y-contrast .run-steps li:not(.done, .now, .failed) { border-block-start-color: color-mix(in srgb, var(--text) 45%, transparent); }
+@media (prefers-contrast: more) {
+  :root .run-steps li:not(.done, .now, .failed) { border-block-start-color: color-mix(in srgb, var(--text) 45%, transparent); }
+}
 .run-problem { margin: 0; padding-inline-start: var(--s2); border-inline-start: 0.25rem solid var(--problem); overflow-wrap: anywhere; }
 .run-text summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }
 .run-text pre { max-block-size: 18rem; overflow: auto; margin: var(--s2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8125rem; }
