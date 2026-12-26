@@ -1435,7 +1435,8 @@ pub const ALLOW_CODE_HINT: &str = "Six digits from this host's own entry in your
 pub const CODE_BAD: &str = "The code should be six digits. Nothing was sent.";
 pub const ALLOW_SAVE: &str = "Save what this host allows";
 pub const NOT_CONNECTED: &str = "The host isn't connected, so nothing was done.";
-pub const NO_ANSWER: &str = "The host didn't answer in 30 seconds. It may or may not have happened: look at the container list in a minute.";
+// Said when the wait ran out, and when the connection broke off during it.
+pub const NO_ANSWER: &str = "No answer came from the host. It may or may not have happened: look at the container list in a minute.";
 pub const DONE: &str = "Done";
 pub const REFUSED: &str = "Refused";
 

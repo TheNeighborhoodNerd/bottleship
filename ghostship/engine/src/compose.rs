@@ -11,10 +11,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use bollard::Docker;
-use bollard::models::{ContainerCreateBody, CreateImageInfo, HostConfig, ProgressDetail};
+use bollard::models::{
+    ContainerCreateBody, ContainerSummary, ContainerSummaryStateEnum, CreateImageInfo, HostConfig,
+    ProgressDetail,
+};
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder,
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use ghostship_proto::progress::Step;
@@ -151,6 +154,69 @@ pub fn ids_of(status: &str) -> Option<String> {
     Some(format!("{}:{}", effective("Uid:")?, effective("Gid:")?))
 }
 
+/// What marks a helper, and how its name begins.
+const HELPER_LABEL: &str = "ghostship.compose-helper";
+const HELPER_NAME: &str = "ghostship-compose-";
+
+/// A helper left over: one of ours, made before `before` (this start of
+/// Ghostship: a later one is being made or read now), that has ended or was
+/// never started. A running one may be finishing somebody's deploy.
+fn ended_helper(found: &ContainerSummary, before: i64) -> bool {
+    found.created.is_some_and(|created| created < before)
+        && matches!(
+            found.state,
+            Some(
+                ContainerSummaryStateEnum::CREATED
+                    | ContainerSummaryStateEnum::EXITED
+                    | ContainerSummaryStateEnum::DEAD
+            )
+        )
+        && found
+            .labels
+            .as_ref()
+            .is_some_and(|labels| labels.contains_key(HELPER_LABEL))
+        && found
+            .names
+            .iter()
+            .flatten()
+            .any(|name| name.trim_start_matches('/').starts_with(HELPER_NAME))
+}
+
+/// Removes the helpers a stop or a restart left behind, once they aren't
+/// running (nothing else would: they are protected), saying how each ended.
+pub async fn sweep_helpers(docker: &Docker, before: i64) {
+    let filters = HashMap::from([("label".to_string(), vec![HELPER_LABEL.to_string()])]);
+    let options = ListContainersOptionsBuilder::default()
+        .all(true)
+        .filters(&filters)
+        .build();
+    let Ok(found) = docker.list_containers(Some(options)).await else {
+        return;
+    };
+    for helper in found.iter().filter(|found| ended_helper(found, before)) {
+        let Some(id) = helper.id.as_deref() else {
+            continue;
+        };
+        // Not forced: one that runs after all stays.
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(false)
+            .v(false)
+            .build();
+        if docker.remove_container(id, Some(options)).await.is_ok() {
+            eprintln!(
+                "Removed a compose helper left behind: {} ({}).",
+                helper
+                    .names
+                    .iter()
+                    .flatten()
+                    .next()
+                    .map_or("", |name| name.trim_start_matches('/')),
+                helper.status.as_deref().unwrap_or("")
+            );
+        }
+    }
+}
+
 /// The helper container's settings. `socket`: the engine's socket on the
 /// host; `socket_gid`: its group, so the helper may use it.
 pub fn helper_config(
@@ -163,7 +229,7 @@ pub fn helper_config(
     let folder = dir.to_string_lossy().to_string();
     let labels = HashMap::from([
         ("ghostship.protected".to_string(), "true".to_string()),
-        ("ghostship.compose-helper".to_string(), stack.to_string()),
+        (HELPER_LABEL.to_string(), stack.to_string()),
     ]);
     let tmpfs = HashMap::from([("/tmp".to_string(), "rw,noexec,nosuid,size=16m".to_string())]);
     ContainerCreateBody {
@@ -242,7 +308,7 @@ pub async fn run_helper(
         }
     }
     let name = format!(
-        "ghostship-compose-{stack}-{}",
+        "{HELPER_NAME}{stack}-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_millis())

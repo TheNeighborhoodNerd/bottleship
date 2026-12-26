@@ -15,13 +15,15 @@
   shutdown of its host waited 10 seconds and then killed it. It now stops at once. While it is
   adding a container, loading an image, or changing a stack, a disk, a network card or an account, it
   starts nothing new and gives that a few seconds to end first.
+  What doesn't end in time is said to be cut short. Ghostship removes the helper a cut-off Compose
+  stack change leaves: it looks when it starts, a minute later and ten minutes after that.
 - **A homepage you upload is open to the people you pick it for.** Pages you already have keep
   their access; change it under Pages.
 - **Images, Volumes and Networks fit the window (fix).** A long image name or digest no longer
   runs over the columns beside it, and the page no longer scrolls sideways.
-- **Updates that can't be made from here say so properly (fix).** The reason under a container is
-  no longer cut off mid-word, and **Update all** is offered only when something waiting can be
-  updated from here.
+- **Updates that can't be made from here say so properly (fix).** The reason under a container is no
+  longer cut off mid-word (the host needs the new Ghostship for this), and **Update all** is offered
+  only when something waiting can be updated from here.
 - **Container updates can all be done under Containers.** **Needs update** now has each host's last
   check, update window and **Check now**, folded into one line; **Update in the window** beside
   **Update**; and under a row the volume warning or why it can't be updated from here. The State

@@ -384,6 +384,12 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                 .await;
                 (Some(files), None)
             }
+            Err(crate::machines::Answer::NotConnected) => {
+                (None, Some(words::FILES_NOT_CONNECTED.to_string()))
+            }
+            Err(crate::machines::Answer::NoAnswer) => {
+                (None, Some(words::FILES_NO_ANSWER.to_string()))
+            }
             Err(answer) => (None, Some(crate::machines::words::answer(&answer).1)),
         }
     } else {

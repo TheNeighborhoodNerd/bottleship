@@ -1325,21 +1325,33 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 ToGhostship::StackAct(act) if act.action.may_download() => ghostship_proto::stacks::PRE_PULL_SECONDS,
                                 _ => 0,
                             };
-                            let answer = tokio::time::timeout(
-                                Duration::from_secs(crate::stack_change::STACK_SECONDS + fetching),
-                                crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked, &telling.tracker),
-                            )
-                            .await
-                            .unwrap_or_else(|_| ghostship_proto::stacks::StackDone {
+                            let failed = |why: &str| ghostship_proto::stacks::StackDone {
                                 id,
                                 ok: false,
-                                message: "the stack change took too long; check the machine".to_string(),
+                                message: why.to_string(),
                                 watched: Vec::new(),
                                 summary: None,
                                 output: Vec::new(),
-                            });
-                            telling.end().await;
-                            let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
+                            };
+                            let changing = tokio::time::timeout(
+                                Duration::from_secs(crate::stack_change::STACK_SECONDS + fetching),
+                                crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked, &telling.tracker),
+                            );
+                            let answer = tokio::select! {
+                                answer = changing => Some(answer.unwrap_or_else(|_| failed("the stack change took too long; check the machine"))),
+                                () = crate::winding_down::GATE.late() => None,
+                            };
+                            match answer {
+                                Some(answer) => {
+                                    telling.end().await;
+                                    let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
+                                }
+                                // Cut short: the answer goes first, there is little time left.
+                                None => {
+                                    let _ = finished_tx.send(FromGhostship::StackDone(failed(crate::winding_down::CUT_SHORT))).await;
+                                    telling.end().await;
+                                }
+                            }
                         });
                     }
                     ToGhostship::HostLive(asked) => {
@@ -1431,7 +1443,11 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 result = crate::host_change::act(&settings, asked.change) => result,
                                 () = crate::winding_down::GATE.late() => Err(crate::winding_down::CUT_SHORT.to_string()),
                             };
-                            eprintln!("Bottleship asked to {}: {}", shown(&what), match &result { Ok(_) => "done".to_string(), Err(why) => format!("refused ({why})") });
+                            eprintln!("Bottleship asked to {}: {}", shown(&what), match &result {
+                                Ok(_) => "done".to_string(),
+                                Err(why) if why == crate::winding_down::CUT_SHORT => format!("cut short ({why})"),
+                                Err(why) => format!("refused ({why})"),
+                            });
                             let (ok, message) = match result {
                                 Ok(done) => (true, done),
                                 Err(why) => (false, why),
@@ -1601,15 +1617,23 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     let before = running_image(&docker, &made.spec.name).await;
                                     let held = held(&docker, made.spec.pull.then_some(&made.spec.image)).await;
                                     let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref());
-                                    match crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making).await {
-                                        Ok(said) => {
+                                    let making = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making);
+                                    // Adding one has no journal: a stop that can't wait says so now or never. An Edit has one and is told at the next start.
+                                    let ended = tokio::select! {
+                                        ended = making => Some(ended),
+                                        () = crate::winding_down::GATE.late(), if !made.replace => None,
+                                    };
+                                    match ended {
+                                        // Not "Broken": its alert speaks of an old version, and there was none.
+                                        None => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name}: {}", crate::winding_down::CUT_SHORT)),
+                                        Some(Ok(said)) => {
                                             // An Edit makes the container again, so what was said of a newer image goes as for "Recreate".
                                             if made.replace || made.spec.pull {
                                                 keeps_mark = after_made(&docker, &data, &made.spec.name, Some(&made.spec.image), made.spec.pull, before).await;
                                             }
                                             (ghostship_proto::UpdateOutcome::Updated, said)
                                         }
-                                        Err(why) => {
+                                        Some(Err(why)) => {
                                             after_failed(&docker, Some(&made.spec.image), held).await;
                                             (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name} wasn't made: {why}"))
                                         }
@@ -1731,9 +1755,12 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         tokio::spawn(async move {
                             let _loading = loading;
                             let work = crate::engine_answers::images(&docker, &current_settings, &allowed_now, &own_id, asked);
-                            let answer = tokio::time::timeout(Duration::from_secs(600), work)
-                                .await
-                                .unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() });
+                            let failed = |why: &str| FromGhostship::Result { id, ok: false, message: why.to_string() };
+                            // Only a load is waited for by a stop, so only it is told of one.
+                            let answer = tokio::select! {
+                                answer = tokio::time::timeout(Duration::from_secs(600), work) => answer.unwrap_or_else(|_| failed("the container engine didn't answer in time")),
+                                () = crate::winding_down::GATE.late(), if _loading.is_some() => failed(crate::winding_down::CUT_SHORT),
+                            };
                             let _ = finished_tx.send(answer).await;
                         });
                     }
