@@ -200,8 +200,20 @@ pub(super) async fn load(
         .as_ref()
         .map_or(Engine::Unknown, |stored| stored.engine);
     let bind_roots = stored.map(|stored| stored.bind_roots).unwrap_or_default();
+    let mut how = ways(&machine, engine);
+    // Before the first stacks report, or after one that took too long, the
+    // engine isn't known: it is asked. A Podman host taken for Docker has an
+    // ordinary port written as 0.0.0.0, and saving would close it to IPv6.
+    if engine == Engine::Unknown {
+        let hub = machines::Hub::new(context.state.db.clone());
+        if let Ok(info) = hub.engine_info(&machine.id).await
+            && info.engine.eq_ignore_ascii_case("podman")
+        {
+            how = ways(&machine, Engine::Podman);
+        }
+    }
     Ok(Loaded {
-        ways: ways(&machine, engine),
+        ways: how,
         machine,
         bind_roots,
     })
