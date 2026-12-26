@@ -114,9 +114,24 @@ fn data_folder(rest: &str) -> bool {
         })
 }
 
+/// Whether `place` is `/data`, however it is written: the engine evens out a
+/// path before it mounts there.
+fn at_data(place: &str) -> bool {
+    let mut parts = Vec::new();
+    for part in place.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    place.starts_with('/') && parts == ["data"]
+}
+
 /// Whether a line of the host's file says what holds `/data`.
 fn holds_data(line: &str) -> bool {
-    let at_data = |place: &str| place.trim_end_matches('/') == "/data";
     if let Some(volume) = line.strip_prefix("Volume=") {
         return volume.split(':').nth(1).is_some_and(at_data);
     }
