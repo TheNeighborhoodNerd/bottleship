@@ -336,7 +336,9 @@ fn card(item: &Item, line: &str, open: bool) -> Markup {
     let shown = text(item);
     // One being worked on is a fold from the start, so it can be the one open.
     let at_work = *item.state == ItemState::Working && !item.told.silent;
-    let empty = !at_work && item.parts().is_empty() && steps(item).is_empty() && shown.is_empty();
+    // Details that only repeat the line above are none.
+    let no_more = shown.is_empty() || shown == line;
+    let empty = !at_work && item.parts().is_empty() && steps(item).is_empty() && no_more;
     let key = item.at.to_string();
     html! {
         // Nothing to open: just the line.
@@ -352,7 +354,8 @@ fn card(item: &Item, line: &str, open: bool) -> Markup {
                             li class=(mark) { (step_words(step).0) }
                         }
                     }
-                    @if matches!(item.state, ItemState::Refused(_)) && !item.said().is_empty() {
+                    // Not where the line above has already said all of it.
+                    @if matches!(item.state, ItemState::Refused(_)) && !item.said().is_empty() && item.said() != line {
                         p.run-problem { (item.said()) }
                     }
                     @if !shown.is_empty() {
