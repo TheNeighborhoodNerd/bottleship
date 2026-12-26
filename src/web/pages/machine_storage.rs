@@ -19,7 +19,6 @@ use crate::web::pages::common::{
     ADMIN_MACHINES_PRUNE, CONTAINERS_STORAGE, answer, redirect, server_error,
 };
 use crate::web::pages::machines_shared::{TableBar, shown_time, table_bar};
-use crate::web::pages::machines_tabs::{Tab, tab_address};
 use crate::web::pages::not_found;
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Context, Posted};
@@ -272,7 +271,10 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let body = html! {
         div.storage-page {
             @if !section {
-                p.view-choice { a href=(tab_address(&machine.id, Tab::Containers)) { (words::CONTAINER_BACK) } }
+                p.view-choice { a href=(crate::web::pages::containers_section::address(
+                    crate::web::pages::containers_section::Part::Containers,
+                    Some(&machine.id),
+                )) { (words::CONTAINER_BACK) } }
                 h1 { (title) }
                 (engine_nav(&machine.id, part))
             }

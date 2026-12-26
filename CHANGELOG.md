@@ -2,6 +2,10 @@
 
 ## Unreleased (0.0.7)
 
+- **Updating containers stays in Containers (fix).** The progress page, merged logs, images,
+  volumes, stacks and the container forms were marked as Hosts or Settings in the menu. They now
+  keep the Containers menu, and the way back leads to the list you came from, with its host and
+  filters. The Containers tab on the Hosts page takes you to Containers itself.
 - **The Podman steps need Podman 4.6 or newer (fix).** The guides and the setup script said 4.4, but
   the quadlet has a line that only 4.6 and newer understand.
 - **Choose how many rows your lists show, "All" included.** On your account page, under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.

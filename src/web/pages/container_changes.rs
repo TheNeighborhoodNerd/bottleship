@@ -13,7 +13,7 @@ use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{ADMIN_MACHINES, ADMIN_MACHINES_CHANGE, answer, redirect};
 use crate::web::pages::container_page::container_address;
-use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::ui::hidden_field;
 use crate::web::{Posted, now};
 use ghostship_proto::inspect::ContainerDetails;
@@ -273,7 +273,7 @@ pub async fn change(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
         ]
         .concat(),
         (ContainerChange::Remove { .. }, true) => {
-            let tab = tab_address(&id, Tab::Containers);
+            let tab = containers_section::address(Part::Containers, Some(&id));
             return redirect(&[tab.as_str(), "&answer=", &token].concat());
         }
         (

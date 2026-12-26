@@ -85,3 +85,12 @@ fn a_kept_run_holds_no_write() {
     }));
     assert!(matches!(job.kept(), Job::Deploy(kept) if kept.save.is_none()));
 }
+
+#[test]
+fn one_ticked_container_is_not_taken_for_its_own_button() {
+    assert!(to_one_container("/containers/one?id=a&name=web"));
+    assert!(to_one_container("/admin/machine?id=a"));
+    assert!(!to_one_container("/containers?part=containers&host=a"));
+    assert!(!to_one_container("/containers/changes?list=%2Fcontainers"));
+    assert!(!to_one_container("/machines?tab=updates"));
+}

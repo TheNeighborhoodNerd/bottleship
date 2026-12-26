@@ -405,10 +405,19 @@ pub fn brief(said: &str) -> Cow<'_, str> {
 }
 
 /// Whether the run was started from one container's own button or form.
+/// Every run has a way back, so it is told by where that leads.
 fn single_from_a_page(token: &str) -> bool {
-    runs()
-        .get(token)
-        .is_some_and(|run| run.items.len() == 1 && run.back.is_some())
+    runs().get(token).is_some_and(|run| {
+        run.items.len() == 1 && run.back.as_deref().is_some_and(to_one_container)
+    })
+}
+
+/// A container's own page, or its host's settings page: not a list that
+/// containers are ticked in.
+fn to_one_container(back: &str) -> bool {
+    use crate::web::pages::common::{ADMIN_MACHINE, CONTAINERS_ONE};
+    let path = back.split('?').next().unwrap_or("");
+    path == CONTAINERS_ONE || path == ADMIN_MACHINE
 }
 
 /// One line in Activity.

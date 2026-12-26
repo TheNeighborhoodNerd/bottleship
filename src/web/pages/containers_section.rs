@@ -15,10 +15,16 @@ use axum::response::Response;
 use maud::{Markup, html};
 
 use crate::auth::AdminSession;
+use crate::db::Db;
 use crate::machines::{self, Machine, Reading, words};
 use crate::web::form::percent_encode;
 use crate::web::pages::common::{
-    CONTAINERS, CONTAINERS_LOGS, CONTAINERS_TEMPLATES, MACHINES, redirect, server_error,
+    ADMIN_MACHINES_ACTION, ADMIN_MACHINES_BULK, ADMIN_MACHINES_CHANGE, ADMIN_MACHINES_CONSOLE,
+    ADMIN_MACHINES_CONTAINER_NEW, ADMIN_MACHINES_IMAGE, ADMIN_MACHINES_POD, ADMIN_MACHINES_PRUNE,
+    ADMIN_MACHINES_RECREATE, ADMIN_MACHINES_REVEAL, ADMIN_MACHINES_STORAGE_CREATE, ADMIN_STACK,
+    CONTAINERS, CONTAINERS_CHANGES, CONTAINERS_LOGS, CONTAINERS_TEMPLATES, MACHINES, MACHINES_BULK,
+    MACHINES_CONTAINER, MACHINES_LOGS_MERGED, MACHINES_LOGS_MERGED_ZIP, MACHINES_STORAGE, redirect,
+    server_error,
 };
 use crate::web::pages::machine_storage::{self, storage_address};
 use crate::web::pages::machines_tabs::{Tab, tab_address};
@@ -141,6 +147,22 @@ pub fn address(part: Part, host: Option<&str>) -> String {
     address
 }
 
+/// The address that shows this list as it is now, with its filters and page,
+/// for the way back from what is done to it. From a page that isn't the
+/// section's own (a host's page): the section's list of that host.
+pub fn list_address(here: &str, host: Option<&str>) -> String {
+    match here.split_once('?') {
+        Some((CONTAINERS, query)) => {
+            let kept: Vec<&str> = query
+                .split('&')
+                .filter(|pair| !pair.starts_with("answer=") && !pair.starts_with("all="))
+                .collect();
+            [CONTAINERS, "?", &kept.join("&")].concat()
+        }
+        _ => address(Part::Containers, host),
+    }
+}
+
 /// A host page's address kept inside this section.
 pub fn inside(address: &str) -> String {
     let join = if address.contains('?') { "&" } else { "?" };
@@ -167,7 +189,27 @@ pub struct Counts {
 /// from each host's last storage answer, only read from the cache; a missing
 /// or old one is asked for in the background for the next page.
 pub fn counts(context: &Context, hosts: &[Machine], host: Option<&str>) -> Counts {
-    let hub = machines::Hub::new(context.state.db.clone());
+    counts_from(&context.state.db, hosts, host, true)
+}
+
+/// The hosts being asked for their storage now, by data folder and host: one
+/// question at a time each, however many pages want the numbers.
+static ASKING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<(std::path::PathBuf, String)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn asking()
+-> std::sync::MutexGuard<'static, std::collections::HashSet<(std::path::PathBuf, String)>> {
+    ASKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `ask`: whether a missing or old answer is asked for. Not for a page under
+/// another address: an update's page is fetched every second, and each
+/// question takes one of the two places Ghostship has for such reads.
+fn counts_from(db: &Db, hosts: &[Machine], host: Option<&str>, ask: bool) -> Counts {
+    let hub = machines::Hub::new(db.clone());
     let mut counts = Counts {
         containers: Some(0),
         hosts: Some(hosts.len()),
@@ -193,14 +235,116 @@ pub fn counts(context: &Context, hosts: &[Machine], host: Option<&str>) -> Count
             add(&mut counts.volumes, storage.volumes.len());
             add(&mut counts.networks, storage.networks.len());
         }
-        if kept.is_none_or(|(_, fresh)| !fresh) {
-            let (warm, id) = (hub.clone(), machine.id.clone());
-            tokio::spawn(async move {
-                let _ = warm.storage(&id).await;
-            });
+        if ask && kept.is_none_or(|(_, fresh)| !fresh) {
+            let key = (db.data_dir().to_path_buf(), machine.id.clone());
+            if asking().insert(key.clone()) {
+                let (warm, id) = (hub.clone(), machine.id.clone());
+                tokio::spawn(async move {
+                    let _ = warm.storage(&id).await;
+                    asking().remove(&key);
+                });
+            }
         }
     }
     counts
+}
+
+/// The part of the section a page belongs to when its address isn't one of
+/// the section's own: a container action's run page, a stack's pages, the
+/// forms under `/admin/machines`. `None`: the page is about something else.
+/// The main menu and the side menu both go by this.
+pub fn part_of(path: &str) -> Option<Part> {
+    let under = |page: &str| {
+        path == page
+            || path
+                .strip_prefix(page)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    if under(ADMIN_STACK) {
+        return Some(Part::Stacks);
+    }
+    let containers = [
+        MACHINES_BULK,
+        MACHINES_CONTAINER,
+        ADMIN_MACHINES_BULK,
+        ADMIN_MACHINES_ACTION,
+        ADMIN_MACHINES_CHANGE,
+        ADMIN_MACHINES_RECREATE,
+        ADMIN_MACHINES_CONTAINER_NEW,
+        ADMIN_MACHINES_CONSOLE,
+        ADMIN_MACHINES_REVEAL,
+        ADMIN_MACHINES_POD,
+        CONTAINERS_CHANGES,
+    ];
+    if containers.into_iter().any(under) {
+        Some(Part::Containers)
+    } else if under(ADMIN_MACHINES_IMAGE) || under(ADMIN_MACHINES_PRUNE) || under(MACHINES_STORAGE)
+    {
+        Some(Part::Images)
+    } else if under(ADMIN_MACHINES_STORAGE_CREATE) {
+        Some(Part::Volumes)
+    } else if under(MACHINES_LOGS_MERGED) || under(MACHINES_LOGS_MERGED_ZIP) {
+        Some(Part::Logs)
+    } else {
+        None
+    }
+}
+
+/// The side menu drawn beside a container page that doesn't draw its own
+/// (the shell reads it; [`beside`] draws it).
+#[derive(Debug, Clone)]
+pub struct Beside {
+    part: Part,
+    host: Option<String>,
+    counts: Counts,
+}
+
+/// What [`beside`] needs for the page at `path`, or `None` for a page that
+/// isn't a container page or already has the menu.
+pub async fn beside_for(db: &Db, path: &str, query: &str) -> Option<Beside> {
+    let part = part_of(path)?;
+    let query = crate::web::form::FormAnswers::parse(query);
+    // One container's page, and a page opened from the section, draw it.
+    if path == MACHINES_CONTAINER || query.get("in") == Some("section") {
+        return None;
+    }
+    let asked = ["id", "machine", "host"]
+        .into_iter()
+        .find_map(|field| query.get(field));
+    // A run page says its hosts only in the run it shows.
+    let run = query
+        .get("run")
+        .and_then(|token| crate::machines::bulk::get(token, now()));
+    let ran_on = run.as_ref().and_then(|run| {
+        let (first, ..) = run.items.first()?;
+        run.items
+            .iter()
+            .all(|(machine, ..)| machine == first)
+            .then_some(first.as_str())
+    });
+    let asked = asked.or(ran_on).map(str::to_string);
+    let hosts: Vec<Machine> = db
+        .read(machines::list)
+        .await
+        .ok()?
+        .into_iter()
+        .filter(|machine| machine.paired)
+        .collect();
+    let host = asked.filter(|id| hosts.iter().any(|machine| &machine.id == id));
+    let counts = counts_from(db, &hosts, host.as_deref(), false);
+    Some(Beside { part, host, counts })
+}
+
+/// A container page with the section's menu down the left.
+pub fn beside(side: &Beside, main: Markup) -> Markup {
+    html! {
+        div.containers-section {
+            div.ct-frame.ct-beside {
+                (menu(side.part, side.host.as_deref(), side.counts))
+                div.ct-main { (main) }
+            }
+        }
+    }
 }
 
 /// The section's parts down the left; every one is an address that already
@@ -512,11 +656,13 @@ pub(crate) async fn containers_part(
         pods =
             crate::web::pages::machine_pods::section(machine, &hub.pods(&machine.id).await, locked);
     }
+    let back = list_address(&crate::web::ui::Ui::current().here, host);
+    extra.changes = crate::web::pages::machines_changes::address(host, &back);
     let place = machines_all::Place {
         path: CONTAINERS,
         field: "part",
         host,
-        back: "section",
+        back: &back,
         view: &view,
     };
     let show = machines_all::Show::from_key(context.query.get("show").unwrap_or(""));

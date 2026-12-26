@@ -27,7 +27,7 @@ use crate::web::pages::common::{
     ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, ADMIN_MACHINES_RECREATE, answer, redirect,
 };
 use crate::web::pages::container_form::{Fields, fields, from_this_form, shows_addresses};
-use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::request::Context;
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Posted, now};
@@ -497,7 +497,7 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     let token = machines::keep_answer(ok, said);
     redirect(
         &[
-            tab_address(&id, Tab::Containers).as_str(),
+            containers_section::address(Part::Containers, Some(&id)).as_str(),
             "&answer=",
             &token,
         ]

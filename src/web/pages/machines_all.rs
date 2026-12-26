@@ -83,7 +83,8 @@ pub fn moved(key: &str, keep: &[(&str, String)]) -> Option<String> {
         .map(|(name, value)| ["&", name, "=", &crate::web::form::percent_encode(value)].concat())
         .collect();
     match key {
-        "containers" => Some([CONTAINERS, "?part=containers", &kept].concat()),
+        // "allcontainers" was the Hosts page's own copy of the list.
+        "containers" | "allcontainers" => Some([CONTAINERS, "?part=containers", &kept].concat()),
         "stacks" => Some([CONTAINERS, "?part=stacks", &kept].concat()),
         "logs" => Some([CONTAINERS, "?part=logs"].concat()),
         "network" => Some("/admin/network-map?tab=clients".to_string()),
@@ -94,10 +95,11 @@ pub fn moved(key: &str, keep: &[(&str, String)]) -> Option<String> {
 }
 
 fn address(top: Top) -> String {
-    if top == Top::Machines {
-        MACHINES.to_string()
-    } else {
-        [MACHINES, "?tab=", top.key()].concat()
+    match top {
+        Top::Machines => MACHINES.to_string(),
+        // The tab leads to the Containers section itself.
+        Top::Containers => [crate::web::pages::common::CONTAINERS, "?part=containers"].concat(),
+        _ => [MACHINES, "?tab=", top.key()].concat(),
     }
 }
 
@@ -336,6 +338,8 @@ pub struct TableExtra {
     /// Whether the quick links may open a published port: the link names the
     /// host's address, so it is for a two-step session only.
     pub open_ports: bool,
+    /// "What is changing" with the way back to this list; empty: the plain one.
+    pub changes: String,
 }
 
 impl TableExtra {
@@ -607,8 +611,9 @@ pub struct Place<'a> {
     pub field: &'static str,
     /// The one host shown, if a host was picked.
     pub host: Option<&'a str>,
-    /// Where bulk changes send you back (see `machines_bulk`).
-    pub back: &'static str,
+    /// Where bulk changes send you back: this list's own address (see
+    /// `machines_bulk`).
+    pub back: &'a str,
     /// The shared list's place (page, rows a page, shown columns), read from
     /// the address.
     pub view: &'a crate::web::pieces::list::View,
@@ -732,15 +737,7 @@ pub fn update_buttons(
         .count();
     let on = show == Show::Updates;
     let other = if on { Show::All } else { Show::Updates };
-    let changes = match place.host {
-        Some(host) => [
-            CONTAINERS_CHANGES,
-            "?host=",
-            &crate::web::form::percent_encode(host),
-        ]
-        .concat(),
-        None => CONTAINERS_CHANGES.to_string(),
-    };
+    let changes = crate::web::pages::machines_changes::address(place.host, place.back);
     html! {
         div.ct-updates data-live="update-buttons" {
             @if count > 0 || on {
@@ -1120,7 +1117,8 @@ fn cell(
             td.image title=(container.image) {
                 // Before the name, so a long one never cuts it off.
                 @if extra.newer(machine, &container.name) {
-                    a.ct-newer href=([CONTAINERS_CHANGES, "#", &crate::web::pages::machines_changes::anchor(&machine.id, &container.name)].concat()) title=(words::CT_IMAGE_UPDATE) aria-label=(words::CT_IMAGE_UPDATE) {
+                    @let changes = if extra.changes.is_empty() { CONTAINERS_CHANGES } else { &extra.changes };
+                    a.ct-newer href=([changes, "#", &crate::web::pages::machines_changes::anchor(&machine.id, &container.name)].concat()) title=(words::CT_IMAGE_UPDATE) aria-label=(words::CT_IMAGE_UPDATE) {
                         (crate::web::shell::icon("circle-arrow-up"))
                     }
                 }

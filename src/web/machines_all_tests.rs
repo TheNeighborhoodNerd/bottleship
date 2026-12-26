@@ -304,7 +304,7 @@ fn drawn(
         path: "/containers",
         field: "part",
         host: None,
-        back: "section",
+        back: "/containers?part=containers",
         view: &view,
     };
     let arrange = Arrange {

@@ -17,7 +17,10 @@ use crate::machines::{self, words};
 use crate::web::Context;
 use crate::web::assets::CHANGES_SCRIPT_PATH;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
-use crate::web::pages::common::{ADMIN_MACHINES_BULK, CONTAINERS, server_error};
+use crate::web::pages::common::{
+    ADMIN_MACHINES_BULK, CONTAINERS, CONTAINERS_CHANGES, next_page, server_error,
+};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::ui::{NEW_TAB_REL, Ui, hidden_field, page_titled};
 
 /// The longest the page waits for release notes.
@@ -280,6 +283,18 @@ fn card(group: &Group, read: Option<&Read>, left: &mut usize) -> Markup {
     }
 }
 
+/// The address of this page for one host or all, remembering the list it
+/// was opened from.
+pub fn address(host: Option<&str>, list: &str) -> String {
+    use crate::web::form::percent_encode;
+    let mut address = [CONTAINERS_CHANGES, "?list=", &percent_encode(list)].concat();
+    if let Some(host) = host {
+        address.push_str("&host=");
+        address.push_str(&percent_encode(host));
+    }
+    address
+}
+
 /// `GET /containers/changes`.
 pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let admin = who.as_admin();
@@ -355,7 +370,13 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         answers.push(answer);
     }
 
-    let back = [CONTAINERS, "?part=containers"].concat();
+    // The list this was opened from, with its filters; else the host's.
+    let list = context
+        .query
+        .get("list")
+        .and_then(next_page)
+        .filter(|list| list.split('?').next() == Some(CONTAINERS))
+        .unwrap_or_else(|| containers_section::address(Part::Containers, host));
     let said = context.query.get("answer").and_then(machines::take_answer);
     let ui = Ui::current();
     let mut left = MAX_PICKS;
@@ -378,13 +399,14 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             }
             @if newer == 0 {
                 p { (words::CHANGES_NONE) }
-                p { a href=(back) { (words::CHANGES_BACK) } }
+                p { a href=(list) { (words::CHANGES_BACK) } }
             } @else {
                 p.lead { (words::changes_intro(newer, can)) }
                 @for machine in &blocked { (crate::web::pages::machines_cards::apparmor_before_update(machine)) }
                 @if can > MAX_PICKS { p.notice role="status" { (words::CHANGES_AT_MOST) } }
                 form method="post" action=(ADMIN_MACHINES_BULK) {
-                    (hidden_field("back", "changes"))
+                    (hidden_field("back", &address(host, &list)))
+                    (hidden_field("list", &list))
                     (hidden_field("action", "update"))
                     @for card in &cards { (card) }
                     div.changes-foot {
@@ -395,7 +417,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                                 (words::changes_update(first))
                             }
                         }
-                        a href=(back) { (words::CHANGES_BACK) }
+                        a href=(list) { (words::CHANGES_BACK) }
                         @if can > 0 { span.muted { (words::CHANGES_PUT_BACK) } }
                     }
                 }
