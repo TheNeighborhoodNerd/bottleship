@@ -373,7 +373,7 @@ fn use_form(
             div.field {
                 label for="stack-name" { (words::NAME_LABEL) }
                 p.hint #stack-name-hint { (words::NAME_HINT) }
-                input.text-input #stack-name type="text" name="stack" value=(stack) maxlength="40" required pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
+                input.text-input #stack-name type="text" name="stack" value=(stack) maxlength="40" required pattern="[a-z0-9][a-z0-9_\\-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
             }
             @let limits = loaded.limits();
             @for field in &template.fields {
