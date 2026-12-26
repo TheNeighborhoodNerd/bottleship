@@ -19,7 +19,7 @@ use crate::backup::archive::ArchiveError;
 use crate::backup::lock::{LockError, MAX_PASSPHRASE_BYTES};
 use crate::web::form::FormAnswers;
 use crate::web::pages::common::{
-    ADMIN_HOME, SETUP, SETUP_RESTORE, SIGN_IN, answer, problem_for, redirect, server_error,
+    HOME, SETUP, SETUP_RESTORE, SIGN_IN, answer, problem_for, redirect, server_error,
     start_session, with_cookie, with_status,
 };
 use crate::web::pages::two_factor::wait_text;
@@ -269,7 +269,8 @@ async fn sign_in_new_admin(context: &Context, answers: &FormAnswers) -> Response
             )
             .await
             {
-                Ok(cookie) => with_cookie(redirect(ADMIN_HOME), &cookie),
+                // The new admin arrives where everyone will: the homepage.
+                Ok(cookie) => with_cookie(redirect(HOME), &cookie),
                 Err(error) => server_error(error),
             }
         }

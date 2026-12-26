@@ -2370,7 +2370,7 @@ async fn home_boards_follow_the_person_then_the_group_then_the_rank() {
         let saved = server
             .post(&mut admin, groups, &set(group, board, order))
             .await;
-        assert_eq!(saved.location(), "/admin/landing?notice=saved");
+        assert_eq!(saved.location(), "/admin/landing?notice=group#group-homes");
     }
     assert_eq!(
         server.get(&mut robin, BOTTLESHIP, "/").await.location(),

@@ -798,7 +798,7 @@ async fn the_homepage_screen_shows_the_example_in_the_empty_welcome_box() {
     assert_eq!(screen.status, StatusCode::OK);
     let textarea = screen
         .body
-        .split("<textarea")
+        .split("id=\"home_welcome\"")
         .nth(1)
         .and_then(|rest| rest.split('>').next())
         .unwrap_or_default()
@@ -1745,10 +1745,14 @@ async fn the_homepage_screen_saves_a_choice_for_each_audience() {
     ] {
         assert!(main.contains(&format!("name=\"{name}\"")), "{name}: {main}");
     }
-    assert!(main.contains("value=\"signin\" selected"), "{main}");
-    // "Build your own" is on the page itself: no go-to-Pages sentence (#524).
+    // No landing page yet: visitors get the sign-in screen.
+    assert!(
+        main.contains("name=\"landing\" value=\"off\" checked"),
+        "{main}"
+    );
+    // Your own HTML is on the page itself: no go-to-Pages sentence (#524).
     assert!(!main.contains("Your own Home"));
-    assert!(main.contains("Build your own") && main.contains("name=\"html_file\""));
+    assert!(main.contains("id=\"build-your-own\"") && main.contains("name=\"html_file\""));
     assert!(main.contains("href=\"/admin/landing/ai-rules\""));
 
     let saved = server
@@ -1797,6 +1801,254 @@ async fn the_homepage_screen_saves_a_choice_for_each_audience() {
         assert_eq!(word, "builtin");
     }
     assert_eq!(settings.tiles, "");
+}
+
+#[tokio::test]
+async fn each_part_of_the_screen_changes_only_its_own_choices() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let family = server
+        .add_dashboard(&mut admin, "Family", "signed_in")
+        .await;
+    server.set("home_welcome", "Kept words").await;
+    let homepage = format!(
+        "part=homepage&home_users=dashboard%3A{family}&home_power_users=builtin\
+         &home_super_users=builtin&home_admins=builtin&home_visitors=builtin"
+    );
+    let saved = server.post(&mut admin, "/admin/landing", &homepage).await;
+    assert_eq!(saved.location(), "/admin/landing?notice=saved");
+    let settings = server.auth.home_settings().await.unwrap();
+    assert_eq!(settings.users, format!("dashboard:{family}"));
+    assert_eq!(settings.visitors, "signin", "not the homepage's to change");
+    assert_eq!(settings.welcome, "Kept words");
+
+    // Landing page on, then off: nobody's homepage moves.
+    for (sent, visitors) in [
+        ("part=landing&landing=on&home_visitors=builtin", "builtin"),
+        ("part=landing&landing=on&home_visitors=signin", "builtin"),
+        ("part=landing&landing=off&home_visitors=builtin", "signin"),
+    ] {
+        server.post(&mut admin, "/admin/landing", sent).await;
+        let settings = server.auth.home_settings().await.unwrap();
+        assert_eq!(settings.visitors, visitors, "{sent}");
+        assert_eq!(settings.users, format!("dashboard:{family}"), "{sent}");
+    }
+
+    server
+        .post(
+            &mut admin,
+            "/admin/landing",
+            "part=builtin&home_welcome=New+words&home_tiles=apps",
+        )
+        .await;
+    let settings = server.auth.home_settings().await.unwrap();
+    assert_eq!(settings.welcome, "New words");
+    assert_eq!(settings.tiles, "apps");
+    assert_eq!(settings.users, format!("dashboard:{family}"));
+}
+
+#[tokio::test]
+async fn home_asks_an_admin_for_a_homepage_until_one_is_saved() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    server.member(&mut admin, "robin").await;
+    let mut robin = server.signed_in("robin", ROBIN_PASSWORD).await;
+
+    let own = server.get(&mut admin, "/").await;
+    assert!(own.body.contains("This is your homepage"), "{}", own.body);
+    // No dashboard yet: the button leads to where one is made.
+    assert!(own.body.contains("Make a dashboard first"), "{}", own.body);
+    let theirs = server.get(&mut robin, "/").await;
+    assert!(!theirs.body.contains("This is your homepage"));
+    server
+        .add_dashboard(&mut admin, "Family", "signed_in")
+        .await;
+    let own = server.get(&mut admin, "/").await;
+    assert!(own.body.contains("Choose a dashboard"), "{}", own.body);
+    assert!(!own.body.contains("Make a dashboard first"), "{}", own.body);
+
+    // A site that wrote its welcome before has chosen already.
+    server.set("home_welcome", "Ours.").await;
+    let own = server.get(&mut admin, "/").await;
+    assert!(!own.body.contains("This is your homepage"), "{}", own.body);
+    server.set("home_welcome", "").await;
+
+    // Saving the landing page is not a homepage choice.
+    server
+        .post(&mut admin, "/admin/landing", "part=landing&landing=off")
+        .await;
+    let own = server.get(&mut admin, "/").await;
+    assert!(own.body.contains("This is your homepage"), "{}", own.body);
+
+    // Keeping what is there is one.
+    server
+        .post(
+            &mut admin,
+            "/admin/landing",
+            "part=homepage&home_users=builtin&home_power_users=builtin\
+             &home_super_users=builtin&home_admins=builtin",
+        )
+        .await;
+    let own = server.get(&mut admin, "/").await;
+    assert!(!own.body.contains("This is your homepage"), "{}", own.body);
+}
+
+#[tokio::test]
+async fn a_ready_made_landing_page_is_made_chosen_and_does_not_list_itself() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let made = server
+        .post(&mut admin, "/admin/landing/make", "page=information")
+        .await;
+    assert_eq!(
+        made.location(),
+        "/admin/landing?notice=page_made#landing",
+        "{}",
+        made.body
+    );
+    let settings = server.auth.home_settings().await.unwrap();
+    let id: i64 = settings
+        .visitors
+        .strip_prefix("page:")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let slug: String = server
+        .db
+        .call(move |db| {
+            db.query_row("SELECT slug FROM pages WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+        })
+        .await
+        .unwrap();
+    let mut visitor = Browser::default();
+    let files = server.home_files(&mut visitor).await;
+    let shown = server
+        .get(&mut visitor, &format!("{files}index.html"))
+        .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(
+        !shown.body.contains(&format!("href=\"/p/{slug}\"")),
+        "{}",
+        shown.body
+    );
+
+    // Anything else makes nothing.
+    let other = server
+        .post(&mut admin, "/admin/landing/make", "page=other")
+        .await;
+    assert_eq!(other.location(), "/admin/landing");
+}
+
+#[tokio::test]
+async fn a_second_ready_made_page_does_not_list_the_first() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    for _ in 0..2 {
+        let made = server
+            .post(&mut admin, "/admin/landing/make", "page=information")
+            .await;
+        assert_eq!(made.location(), "/admin/landing?notice=page_made#landing");
+    }
+    let first: String = server
+        .db
+        .call(|db| {
+            db.query_row("SELECT slug FROM pages ORDER BY id LIMIT 1", [], |row| {
+                row.get(0)
+            })
+        })
+        .await
+        .unwrap();
+    let mut visitor = Browser::default();
+    let files = server.home_files(&mut visitor).await;
+    let shown = server
+        .get(&mut visitor, &format!("{files}index.html"))
+        .await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(
+        !shown.body.contains(&format!("href=\"/p/{first}\"")),
+        "{}",
+        shown.body
+    );
+}
+
+#[tokio::test]
+async fn a_refused_file_leaves_no_page_and_says_so_in_its_part() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    for (audience, location, part, next) in [
+        (
+            "home_visitors",
+            "/admin/landing?notice=html_refused&at=landing#landing",
+            "id=\"landing\"",
+            "id=\"homepage\"",
+        ),
+        (
+            "home_signed_in",
+            "/admin/landing?notice=html_refused#build-your-own",
+            "id=\"build-your-own\"",
+            "id=\"group-homes\"",
+        ),
+    ] {
+        let refused = server
+            .upload(
+                &mut admin,
+                "/admin/landing/html",
+                &[
+                    Part::Text("audience", audience),
+                    Part::File("html_file", "pages.zip", b"not a zip"),
+                ],
+            )
+            .await;
+        assert_eq!(refused.location(), location, "{}", refused.body);
+        let pages: i64 = server
+            .db
+            .call(|db| db.query_row("SELECT COUNT(*) FROM pages", [], |row| row.get(0)))
+            .await
+            .unwrap();
+        assert_eq!(pages, 0);
+        let screen = server
+            .get(&mut admin, location.split('#').next().unwrap())
+            .await;
+        let main = main_of(&screen.body);
+        let said = main.find("That file couldn't be used").unwrap();
+        assert!(main.find(part).unwrap() < said, "{main}");
+        assert!(said < main.find(next).unwrap(), "{main}");
+    }
+}
+
+#[tokio::test]
+async fn one_upload_can_be_everyones_homepage() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let made = server
+        .upload(
+            &mut admin,
+            "/admin/landing/html",
+            &[
+                Part::Text("audience", "home_signed_in"),
+                Part::File("html_file", "index.html", b"<!doctype html><h1>Ours</h1>"),
+            ],
+        )
+        .await;
+    assert_eq!(
+        made.location(),
+        "/admin/landing?notice=html_made#build-your-own",
+        "{}",
+        made.body
+    );
+    let settings = server.auth.home_settings().await.unwrap();
+    for word in [
+        &settings.users,
+        &settings.power_users,
+        &settings.super_users,
+        &settings.admins,
+    ] {
+        assert_eq!(*word, settings.users);
+        assert!(word.starts_with("page:"), "{word}");
+    }
+    assert_eq!(settings.visitors, "signin");
 }
 
 #[tokio::test]
@@ -3431,6 +3683,7 @@ async fn an_uploaded_homepage_opens_only_for_those_it_was_uploaded_for() {
         "home_power_users",
         "home_super_users",
         "home_admins",
+        "home_signed_in",
     ] {
         let page = b"<!doctype html><title>Mine</title><h1>Inside only</h1>";
         let made = server
@@ -3450,7 +3703,13 @@ async fn an_uploaded_homepage_opens_only_for_those_it_was_uploaded_for() {
             made.body
         );
     }
-    let addresses = ["/p/home", "/p/home-2", "/p/home-3", "/p/home-4"];
+    let addresses = [
+        "/p/home",
+        "/p/home-2",
+        "/p/home-3",
+        "/p/home-4",
+        "/p/home-5",
+    ];
     let mut visitor = Browser::default();
     for address in addresses {
         let got = server.get(&mut visitor, address).await;
@@ -3464,13 +3723,18 @@ async fn an_uploaded_homepage_opens_only_for_those_it_was_uploaded_for() {
         let got = server.get(&mut visitor, listing).await;
         assert!(!got.body.contains("/p/home"), "{listing}: {}", got.body);
     }
-    // Robin is a User, Pat a Power User: each rank and those above.
-    for (browser, open) in [(&mut robin, 1), (&mut pat, 2), (&mut admin, 4)] {
-        for (number, address) in addresses.iter().enumerate() {
+    // Robin is a User, Pat a Power User: each rank and those above, and the
+    // one uploaded for everyone signed in.
+    for (browser, open) in [
+        (&mut robin, [true, false, false, false, true]),
+        (&mut pat, [true, true, false, false, true]),
+        (&mut admin, [true; 5]),
+    ] {
+        for (address, open) in addresses.iter().zip(open) {
             let got = server.get(browser, address).await;
             assert_eq!(
                 got.status == StatusCode::OK,
-                number < open,
+                open,
                 "{address}: {}",
                 got.status
             );
@@ -3533,7 +3797,7 @@ async fn one_upload_makes_a_full_screen_page_and_chooses_it_for_that_audience() 
         .await;
     assert_eq!(
         made.location(),
-        "/admin/landing?notice=html_made#build-your-own",
+        "/admin/landing?notice=html_made&at=landing#landing",
         "{}",
         made.body
     );

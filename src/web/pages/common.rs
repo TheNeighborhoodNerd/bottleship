@@ -551,6 +551,7 @@ pub const ADMIN_OUTSIDE_KEEP_LOCAL: &str = "/admin/outside/keep-local";
 pub const ADMIN_LANDING: &str = "/admin/landing";
 pub const ADMIN_LANDING_GROUPS: &str = "/admin/landing/groups";
 pub const ADMIN_LANDING_HTML: &str = "/admin/landing/html";
+pub const ADMIN_LANDING_MAKE: &str = "/admin/landing/make";
 pub const ADMIN_LANDING_AI_RULES: &str = "/admin/landing/ai-rules";
 pub const ADMIN_LANDING_BACKDROPS: &str = "/admin/landing/backdrops";
 pub const DASHBOARD: &str = "/dashboard";

@@ -194,7 +194,7 @@ fn tell_admins(db: &Connection, moved: &[Moved], now: i64) -> rusqlite::Result<(
         .map(|moved| format!("/p/{}", moved.slug))
         .collect();
     let body = format!(
-        "Every page can show your own HTML now, so your own Home moved over as an ordinary page called \"Home\" ({}), shown full screen. Its versions and the sites it may load files from came along, and Settings > Homepage now picks that page wherever it picked your own Home. Edit it in Pages like any other page.",
+        "Every page can show your own HTML now, so your own Home moved over as an ordinary page called \"Home\" ({}), shown full screen. Its versions and the sites it may load files from came along, and Settings > Landing and homepage now picks that page wherever it picked your own Home. Edit it in Pages like any other page.",
         addresses.join(", ")
     );
     let admins: Vec<i64> = db

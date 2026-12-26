@@ -107,6 +107,13 @@ pub struct PageInfo {
 }
 
 impl PageInfo {
+    /// Is it one to offer in a list of pages? A draft isn't, and nor is a
+    /// full-screen HTML page: that is a landing page (Sign in, Welcome), with
+    /// no menu of its own to come back from.
+    pub fn in_menu(&self) -> bool {
+        !self.draft && !(self.html && !self.framed)
+    }
+
     /// May this visitor see the page? A draft is seen by admins only.
     /// Otherwise the page's own rule decides.
     pub fn visible_to(&self, viewer: &Viewer) -> bool {

@@ -269,10 +269,7 @@ pub async fn candidates(
 ) -> Result<Vec<Candidate>, AuthError> {
     let mut found = Vec::new();
     for page in state.pages().in_site(site).menu(viewer).await? {
-        // A full-screen HTML page is a landing page (Sign in, Welcome): it
-        // has no menu of its own to come back from, so it is never offered
-        // in the menu or the top strip. Sign-in lives under the account.
-        if !page.draft && !(page.html && !page.framed) {
+        if page.in_menu() {
             found.push(Candidate {
                 kind: Kind::Page,
                 target: page.id.get(),

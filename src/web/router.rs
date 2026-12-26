@@ -697,6 +697,7 @@ pub fn router(state: AppState) -> Router {
         )
         .admin_get_with(ADMIN_LANDING, admin_landing::show)
         .admin_post_with(ADMIN_LANDING, admin_landing::save)
+        .admin_post_with(pages::common::ADMIN_LANDING_MAKE, admin_landing::make)
         .admin_post_with(
             pages::common::ADMIN_LANDING_BACKDROPS,
             admin_landing::save_backdrops,

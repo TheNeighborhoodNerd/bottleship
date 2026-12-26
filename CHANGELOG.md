@@ -2,6 +2,11 @@
 
 ## Unreleased (0.0.7)
 
+- **Landing page and homepage are one screen, in two parts.** Settings → Landing and homepage: what
+  people see before signing in (off, or a page you choose or make in one click), and where each
+  rank arrives afterwards. A new site's admin arrives on the homepage and is asked there to choose
+  one. Choices already made stay as they are; a site that had kept every default is asked once.
+- **A Welcome page no longer lists itself (fix)** under "Help and information".
 - **A homepage you upload is open to the people you pick it for.** Pages you already have keep
   their access; change it under Pages.
 - **A nightly Bottleship gives new hosts the nightly Ghostship (fix).** The start file and commands
