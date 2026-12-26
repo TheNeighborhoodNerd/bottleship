@@ -67,6 +67,9 @@ pub const SETTINGS_GUIDE: &str =
     "How to turn them on: the Stacks part of the Ghostship guide (docs/GHOSTSHIP.md).";
 pub const OUTPUT: &str = "What the host said";
 pub const NO_UNITS: &str = "No services yet: deploy to start them.";
+// Only looking: "nothing was done" here reads as if said of the change just asked for.
+pub const FILES_NOT_CONNECTED: &str = "The host isn't connected, so its files can't be shown now.";
+pub const FILES_NO_ANSWER: &str = "No answer came from the host, so its files can't be shown now.";
 
 pub fn source(how: &str) -> String {
     let how = match how {

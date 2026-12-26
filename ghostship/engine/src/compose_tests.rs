@@ -137,3 +137,28 @@ fn a_part_compose_repeats_is_written_once() {
     assert!(first_time(" indented", " indented", &mut seen));
     assert!(first_time(" indented", " indented", &mut seen));
 }
+
+#[test]
+fn only_an_ended_helper_of_ours_is_left_over() {
+    let found = |state, name: &str, label: &str| ContainerSummary {
+        state: Some(state),
+        created: Some(100),
+        names: Some(vec![name.to_string()]),
+        labels: Some(HashMap::from([(label.to_string(), "books".to_string())])),
+        ..ContainerSummary::default()
+    };
+    use ContainerSummaryStateEnum::{CREATED, DEAD, EXITED, RUNNING};
+    let name = "/ghostship-compose-books-1";
+    assert!(ended_helper(&found(EXITED, name, HELPER_LABEL), 101));
+    assert!(ended_helper(&found(DEAD, name, HELPER_LABEL), 101));
+    // Made and never started.
+    assert!(ended_helper(&found(CREATED, name, HELPER_LABEL), 101));
+    // One still at work.
+    assert!(!ended_helper(&found(RUNNING, name, HELPER_LABEL), 101));
+    // Not ours.
+    assert!(!ended_helper(&found(EXITED, "/books", HELPER_LABEL), 101));
+    assert!(!ended_helper(&found(EXITED, name, "com.example"), 101));
+    // Made since this start: a change of now, just made or still to be read.
+    assert!(!ended_helper(&found(CREATED, name, HELPER_LABEL), 100));
+    assert!(!ended_helper(&found(EXITED, name, HELPER_LABEL), 100));
+}

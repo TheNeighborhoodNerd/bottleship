@@ -320,6 +320,8 @@ async fn run(settings: config::Settings) {
         pair_on_first_start(&settings, &code).await;
     }
     tokio::spawn(keep_settling(settings.clone()));
+    // A stop in the middle of a stack change leaves its compose helper.
+    tokio::spawn(sweep_helpers(settings.clone()));
     let mut wait = 1;
     let mut said_unpaired = false;
     loop {
@@ -368,6 +370,20 @@ async fn run(settings: config::Settings) {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 wait = (wait * 2).min(60);
             }
+        }
+    }
+}
+
+/// The helper a stop left may still be at work at the next start: looked for
+/// again a minute later, and once no helper runs that long.
+async fn sweep_helpers(settings: config::Settings) {
+    let started = link::now();
+    for wait in [0, 60, ghostship_engine::compose::HELPER_SECONDS] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        if settings.allows_now("containers")
+            && let Ok(docker) = containers::connect(&settings.socket)
+        {
+            ghostship_engine::compose::sweep_helpers(&docker, started).await;
         }
     }
 }
