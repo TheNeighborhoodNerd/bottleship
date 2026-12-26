@@ -145,6 +145,8 @@ pub struct PodNames {
     pods: BTreeMap<String, String>,
     /// The infra containers' names: nobody made them, so they aren't listed.
     infra: BTreeSet<String>,
+    /// What the health checks say, by container.
+    health: BTreeMap<String, String>,
     /// The engine has no pods to ask for (Docker).
     none: bool,
     wait_until: Option<tokio::time::Instant>,
@@ -167,6 +169,9 @@ impl PodNames {
                     *INFRA.write().unwrap_or_else(PoisonError::into_inner) = infra
                         .map(|container| (container.name.clone(), container.state.clone()))
                         .collect();
+                }
+                if let Ok(health) = libpod::parse_health(&body) {
+                    self.health = health.into_iter().collect();
                 }
             }
             Ok(Ok((400..=499, _))) => self.none = true,
@@ -202,11 +207,15 @@ impl PodNames {
         self.pods.get(container)
     }
 
-    /// Names each container's pod, and leaves the infra containers out.
+    /// Names each container's pod, and leaves the infra containers out. A
+    /// running one gets its health too, where the list didn't say it.
     pub fn fill(&self, containers: &mut Vec<ghostship_proto::Container>) {
         containers.retain(|container| !self.infra.contains(&container.name));
         for container in containers {
             container.pod = self.of(&container.name).cloned();
+            if container.health.is_none() && container.state == "running" {
+                container.health = self.health.get(&container.name).cloned();
+            }
         }
     }
 }

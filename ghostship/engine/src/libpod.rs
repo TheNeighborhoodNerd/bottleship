@@ -223,6 +223,22 @@ pub fn parse_containers(bytes: &[u8]) -> Result<Vec<PodmanContainer>, String> {
         .collect())
 }
 
+/// What each container's own health check says (starting, healthy or
+/// unhealthy), by name, from `GET /containers/json`. Podman's Docker API
+/// leaves it out of its list.
+pub fn parse_health(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let value = json(bytes, "container list")?;
+    Ok(list(&value, "container list")?
+        .iter()
+        .filter_map(|container| {
+            let health = some_text(container, "Status")
+                .filter(|said| matches!(said.as_str(), "starting" | "healthy" | "unhealthy"))?;
+            let name = container.get("Names")?.as_array()?.first()?.as_str()?;
+            Some((name.trim_start_matches('/').to_owned(), health))
+        })
+        .collect())
+}
+
 /// The containers a person runs: everything but pods' infra containers.
 pub fn apps(containers: &[PodmanContainer]) -> impl Iterator<Item = &PodmanContainer> {
     containers.iter().filter(|container| !container.is_infra)
