@@ -876,12 +876,26 @@ pub const HANDSHAKES_AT_ONCE: usize = 16;
 pub const OUTSIDE_AT_ONCE: usize = 10;
 /// And how many one address (an IPv6 /64) may hold.
 pub const PER_ADDRESS: usize = 3;
+/// Whether a container list is kept. One that comes too soon is dropped,
+/// unless an action or change asked from here still owes it: Ghostship sends
+/// the list it left behind ahead of the answer, whenever that is.
+fn take_list(too_soon: bool, owed: &mut u8) -> bool {
+    if !too_soon {
+        return true;
+    }
+    let due = *owed > 0;
+    *owed = owed.saturating_sub(1);
+    due
+}
+
 /// Open, proven sessions (a few more than machines, for reconnects).
 pub const SESSIONS_AT_ONCE: usize = 64;
 /// The fewest seconds between two stored readings per machine, and between
 /// two container lists per connection: more often is dropped.
 pub(super) const READINGS_EVERY: u64 = 10;
 pub(super) const CONTAINERS_EVERY: u64 = 5;
+/// The most early container lists a connection is owed at once.
+const LISTS_OWED: u8 = 8;
 /// Seconds between two update reports, or two registry lists, kept from
 /// one machine.
 pub(super) const SHORT_LISTS_EVERY: u64 = 3;
@@ -1725,6 +1739,8 @@ pub async fn serve_session(
     let mut last_allowed: Option<(Vec<String>, Option<i64>)> = None;
     let mut allowed_stores: Vec<Instant> = Vec::new();
     let mut pending_allowed: Option<FromGhostship> = None;
+    // Lists an action or change asked from here may send ahead of its answer.
+    let mut lists_owed: u8 = 0;
     let too_soon = |last: &Option<Instant>, every: u64| {
         last.is_some_and(|at| at.elapsed() < Duration::from_secs(every))
     };
@@ -1843,6 +1859,9 @@ pub async fn serve_session(
                 if let ToGhostship::ScanAsk(ask) = &request {
                     scan_asked.push_front(ask.id);
                     scan_asked.truncate(4);
+                }
+                if matches!(request, ToGhostship::Action(_) | ToGhostship::ContainerChange(_)) {
+                    lists_owed = lists_owed.saturating_add(1).min(LISTS_OWED);
                 }
                 let forget = matches!(request, ToGhostship::Forget(_));
                 let Ok(sealed) = channel.seal(&request) else { break };
@@ -2274,7 +2293,7 @@ pub async fn serve_session(
                         .and_then(|kind| last_matches.get(kind).copied())
                         .flatten()
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)),
-                    FromGhostship::Containers { .. } => !too_soon(&last_containers, CONTAINERS_EVERY),
+                    FromGhostship::Containers { .. } => take_list(too_soon(&last_containers, CONTAINERS_EVERY), &mut lists_owed),
                     // Sent every 10 minutes: one a few minutes is plenty.
                     FromGhostship::Devices { .. } => {
                         !too_soon(&last_devices, DEVICES_EVERY) && take_devices(&machine)
@@ -2347,4 +2366,20 @@ pub async fn serve_session(
     }
     hub.close(&machine, number);
     send_within(&mut socket, Message::Close(None)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_early_list_is_taken_only_as_often_as_one_was_asked_for() {
+        let mut owed = 0;
+        assert!(take_list(false, &mut owed));
+        assert!(!take_list(true, &mut owed));
+        owed = 1;
+        assert!(take_list(false, &mut owed), "a due list uses nothing");
+        assert!(take_list(true, &mut owed));
+        assert!(!take_list(true, &mut owed));
+    }
 }

@@ -266,7 +266,12 @@ pub async fn change(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
     let (ok, said) = words::answer(&came);
     let token = machines::keep_answer(ok, said);
     let back = match (&change, worked) {
-        (ContainerChange::Rename { to }, true) => container_address(&id, to, None),
+        // The new name may not be in the host's list yet.
+        (ContainerChange::Rename { to }, true) => [
+            container_address(&id, to, None).as_str(),
+            crate::web::pages::container_page::AFTER_ACTION,
+        ]
+        .concat(),
         (ContainerChange::Remove { .. }, true) => {
             let tab = tab_address(&id, Tab::Containers);
             return redirect(&[tab.as_str(), "&answer=", &token].concat());

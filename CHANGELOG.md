@@ -70,6 +70,7 @@
 - **A host AppArmor blocks is told so (fix).** On Ubuntu, AppArmor can keep Ghostship off systemd and the system bus. The host's page now shows the one line to add, in place of the system's error text, and the warning stands wherever Update is offered. See [the guide](docs/GHOSTSHIP.md#apparmor-ubuntu-and-the-system-bus).
 - **A new Ghostship file keeps what the host has (fix).** Its data stays where it is and Podman goes on updating it, so the host stays paired; settings of your own that the new file leaves out are listed, variables both files set are named so you can compare their values, and where Bottleship can't read them the page says so before you replace yours.
 - **The list for several containers at once can be read (#684).** Host names no longer break inside a word, a long error shows its start with the whole of it behind "Show details", and when every container was refused for the same reason that is said once above the list. A host's message is now kept up to 1000 characters, not 300, so it no longer stops mid-word.
+- **Stop, Start and Restart come back to a page that says what happened (fix).** Stopping a container systemd runs could land on "Page not found". Its page now has it as stopped, with Start.
 
 ## 0.0.6 (2026-12-25)
 

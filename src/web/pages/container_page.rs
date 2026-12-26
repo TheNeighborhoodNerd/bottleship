@@ -67,6 +67,10 @@ impl Tab {
     }
 }
 
+/// Marks a visit that comes back from an action, so a container the host's
+/// list doesn't have is explained and not "Page not found".
+pub const AFTER_ACTION: &str = "&after=1";
+
 /// `/containers/one?id=…&name=…` (the old `/machines/container` opens it too), with `&tab=…` for another tab than
 /// Details. Names are checked by `words::container_name_ok` (letters,
 /// digits and `_.-`), so they need no escaping.
@@ -77,6 +81,46 @@ pub fn container_address(machine: &str, container: &str, tab: Option<&str>) -> S
         address.push_str(tab);
     }
     address
+}
+
+/// Where an action leaves a container the host's list doesn't have: a
+/// quadlet's is removed while it is stopped or restarting. What the action
+/// answered is kept on it.
+fn not_listed(context: &Context, machine: &Machine, name: &str) -> Response {
+    let ui = Ui::current();
+    let heading = words::container_heading(name, &machine.name);
+    let answer = context.query.get("answer").and_then(machines::take_answer);
+    let again = [
+        container_address(&machine.id, name, None).as_str(),
+        AFTER_ACTION,
+    ]
+    .concat();
+    let back = crate::web::pages::containers_section::address(
+        crate::web::pages::containers_section::Part::Containers,
+        Some(&machine.id),
+    );
+    let main = html! {
+        h1 { (heading) }
+        @if let Some((ok, said)) = &answer {
+            @if *ok {
+                p.notice role="status" { (said) }
+            } @else {
+                p.notice.notice-important role="status" { (said) }
+            }
+        }
+        (crate::web::pages::machines_cards::apparmor_before_update(machine))
+        p { (words::container_not_listed(name, &machine.name)) }
+        p { (words::CONTAINER_NOT_LISTED_WHY) }
+        p { a href=(again) { (words::CONTAINER_LOOK_AGAIN) } }
+        p { a href=(back) { (words::CONTAINER_BACK) } }
+    };
+    page_titled(&ui, &heading, false, main)
+}
+
+/// A quadlet that is stopped: systemd removed its container, so there is no
+/// log to ask the engine for. Ghostship lists it as "Stopped (its unit)".
+fn removed_by_systemd(container: &ghostship_proto::Container) -> bool {
+    container.state == "exited" && container.status.starts_with(words::STOPPED_UNIT)
 }
 
 pub(super) fn allows(machine: &Machine, word: &str) -> bool {
@@ -210,6 +254,9 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     };
     let machine = &found.machine;
     let Some(container) = machine.containers.iter().find(|c| c.name == name) else {
+        if context.query.get("after") == Some("1") {
+            return not_listed(&context, machine, &name);
+        }
         return not_found::missing(&context).await;
     };
     // The Console tab: on the two-column page it holds the start form; the full-width page
@@ -305,6 +352,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         crate::web::pages::container_raw::View::from_query(context.query.get("view").unwrap_or(""));
     let logs_ask = crate::web::pages::container_logs::LogsAsk::parse(&context.query);
     let logs_shown = if tab == Tab::Logs
+        && !removed_by_systemd(container)
         && !figures_only
         && !console_asked
         && !locked
@@ -424,6 +472,8 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                         p.notice { (words::LOGS_OWNER_ONLY) }
                     } @else if !allows(machine, "logs") {
                         p.notice { (words::LOGS_OFF) }
+                    } @else if removed_by_systemd(container) {
+                        p.hint { (words::CONTAINER_REMOVED_NO_LOG) }
                     } @else {
                         (container_two::figures(machine, container, live.as_ref(), &found.readings))
                         (crate::web::pages::container_logs::compact_bar(machine, &name, &logs_ask))
