@@ -2386,6 +2386,11 @@ pub struct Container {
     /// 137; left out when false, so an older Bottleship reads the list as before.
     #[serde(default, skip_serializing_if = "updates::is_false")]
     pub oom_killed: bool,
+    /// The Podman pod it is in, by name. Left out when it is in none, on
+    /// Docker, and while Podman hasn't said, so an older Bottleship reads the
+    /// list as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod: Option<String>,
 }
 
 impl Container {

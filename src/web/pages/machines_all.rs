@@ -13,6 +13,7 @@ use crate::machines::{Machine, Reading, words};
 use crate::web::pages::common::{CONTAINERS_CHANGES, MACHINES, MACHINES_ONE};
 use crate::web::pages::machines_cards::{self, MachineContainers, has_problem};
 use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::pieces::chips::State;
 
 /// The parts of the Hosts page that look across all machines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,8 +189,8 @@ impl Show {
     }
 }
 
-/// Whether a container matches what was searched for (its name, its image
-/// or its machine's name, ignoring case).
+/// Whether a container matches what was searched for (its name, its image,
+/// its stack, its pod or its machine's name, ignoring case).
 pub fn matches(
     search: &str,
     machine: &Machine,
@@ -203,6 +204,7 @@ pub fn matches(
             &container.image,
             &machine.name,
             stack.unwrap_or_default(),
+            container.pod.as_deref().unwrap_or_default(),
         ]
         .iter()
         .any(|text| text.to_lowercase().contains(&wanted))
@@ -417,17 +419,19 @@ fn rows_of<'a>(
 /// the same word together. By the chip's own word, so an unhealthy container
 /// is not lost among the running ones.
 fn state_order(container: &ghostship_proto::Container) -> (u8, &'static str) {
-    use crate::web::pieces::chips::State;
     let (state, word) = machines_cards::container_state(container);
-    let place = match state {
+    (state_place(state), word)
+}
+
+fn state_place(state: State) -> u8 {
+    match state {
         State::Problem => 0,
         State::Warning => 1,
         State::Paused => 2,
         State::Stopped => 3,
         State::Unknown => 4,
         State::Good => 5,
-    };
-    (place, word)
+    }
 }
 
 fn sorted(rows: &mut [Row<'_>], extra: &TableExtra, arrange: Arrange) {
@@ -485,6 +489,105 @@ fn sorted(rows: &mut [Row<'_>], extra: &TableExtra, arrange: Arrange) {
         let by = if arrange.descending { by.reverse() } else { by };
         by.then_with(|| a.1.name.cmp(&b.1.name))
     });
+}
+
+/// One entry of the list: a container by itself, or a pod with those of its
+/// containers that are listed.
+struct Item<'a> {
+    pod: Option<&'a str>,
+    rows: Vec<Row<'a>>,
+}
+
+impl Item<'_> {
+    fn name(&self) -> &str {
+        self.pod
+            .or_else(|| self.rows.first().map(|row| row.1.name.as_str()))
+            .unwrap_or_default()
+    }
+
+    /// The state it is sorted by: a pod's is the worst inside it.
+    fn state(&self) -> (u8, &'static str) {
+        self.rows
+            .iter()
+            .map(|row| state_order(row.1))
+            .min()
+            .unwrap_or((u8::MAX, ""))
+    }
+}
+
+/// The sorted rows with each pod's containers together. A pod is sorted by
+/// its own name and by the worst state inside it; in every other column it
+/// stands where the first of its containers does.
+fn items_of<'a>(rows: &[Row<'a>], arrange: Arrange) -> Vec<Item<'a>> {
+    let mut items: Vec<Item<'a>> = Vec::new();
+    let mut at: std::collections::HashMap<(&str, &str), usize> = std::collections::HashMap::new();
+    for row in rows {
+        let pod = row.1.pod.as_deref();
+        if let Some(pod) = pod {
+            if let Some(item) = at
+                .get(&(row.0.id.as_str(), pod))
+                .and_then(|place| items.get_mut(*place))
+            {
+                item.rows.push(*row);
+                continue;
+            }
+            at.insert((row.0.id.as_str(), pod), items.len());
+        }
+        items.push(Item {
+            pod,
+            rows: vec![*row],
+        });
+    }
+    let by_name =
+        |a: &Item<'_>, b: &Item<'_>| a.name().to_lowercase().cmp(&b.name().to_lowercase());
+    let turned = |by: std::cmp::Ordering| if arrange.descending { by.reverse() } else { by };
+    match arrange.column {
+        Column::Name | Column::Quick => items.sort_by(|a, b| turned(by_name(a, b))),
+        Column::State => {
+            items.sort_by(|a, b| turned(a.state().cmp(&b.state())).then_with(|| by_name(a, b)));
+        }
+        _ => {}
+    }
+    items
+}
+
+/// The entries of one page, and its pager's numbers: a page takes whole
+/// entries until it holds the rows a page asks for, so a pod is never cut in
+/// two and a page may run over. `lengths` are how many containers each holds.
+struct Cut {
+    items: std::ops::Range<usize>,
+    /// The containers shown, counted from 1.
+    first: usize,
+    last: usize,
+    page: crate::web::pieces::list::Page,
+}
+
+fn cut(lengths: &[usize], view: &crate::web::pieces::list::View) -> Cut {
+    // Where each page starts: the entry, and the containers before it.
+    let mut starts = vec![(0, 0)];
+    let (mut held, mut before) = (0, 0);
+    for (at, length) in lengths.iter().enumerate() {
+        if held >= view.size.max(1) {
+            starts.push((at, before));
+            held = 0;
+        }
+        held += length;
+        before += length;
+    }
+    let page = view.page.clamp(1, starts.len());
+    let (from, skipped) = starts.get(page - 1).copied().unwrap_or((0, 0));
+    let (to, last) = starts.get(page).copied().unwrap_or((lengths.len(), before));
+    Cut {
+        items: from..to,
+        first: skipped + 1,
+        last,
+        page: crate::web::pieces::list::Page {
+            page,
+            pages: starts.len(),
+            total: before,
+            size: view.size,
+        },
+    }
 }
 
 /// "210 MB / 1.0 GB" (a limit of 0 means none).
@@ -710,8 +813,10 @@ pub fn containers(
     let every_row = rows_of(&shown, machines, live, extra, arrange);
     let view = list_view(place, show, search, arrange);
     let picked = view.shown(&OWN_COLUMNS);
-    let page = list::Page::of(every_row.len(), &view);
-    let rows = page.rows(&every_row);
+    let items = items_of(&every_row, arrange);
+    let lengths: Vec<usize> = items.iter().map(|item| item.rows.len()).collect();
+    let cut = cut(&lengths, &view);
+    let narrowed = !search.trim().is_empty() || show != Show::All;
     // Drawn when the person didn't hide it; the host only when rows can come
     // from more than one. The sorted column stays, so its head can turn round.
     let on = |column: Column| match column {
@@ -752,7 +857,7 @@ pub fn containers(
                 p.ct-empty { (words::NO_MATCH) }
             } @else {
                 div.ct-scroll {
-                    table.container-table.ct-list {
+                    table.container-table.ct-list.ct-rows {
                         thead {
                             tr {
                                 td.pick-cell {
@@ -768,18 +873,12 @@ pub fn containers(
                             }
                         }
                         tbody {
-                            @for (machine, container, cpu, used) in rows {
-                                tr.container-problem[has_problem(container)] {
-                                    td.pick-cell { (machines_bulk::pick_box(machines_bulk::FORM, &machine.id, container, ticked_all)) }
-                                    th.ct-name scope="row" title=(container.name) {
-                                        @if words::container_name_ok(&container.name) {
-                                            a href=(crate::web::pages::container_page::container_address(&machine.id, &container.name, None)) { (container.name) }
-                                        } @else {
-                                            (container.name)
-                                        }
-                                    }
-                                    @for column in Column::ALL.into_iter().skip(1).filter(|column| on(*column)) {
-                                        (cell(column, machine, container, *cpu, *used, extra, at))
+                            @for item in items.get(cut.items.clone()).unwrap_or_default() {
+                                @if let Some(pod) = item.pod {
+                                    (pod_rows(pod, &item.rows, &on, search, narrowed, ticked_all, extra, at))
+                                } @else {
+                                    @for row in &item.rows {
+                                        (container_row(row, &on, None, search, ticked_all, extra, at))
                                     }
                                 }
                             }
@@ -788,10 +887,202 @@ pub fn containers(
                 }
                 div.ct-foot {
                     a.ct-all href=(machines_bulk::with_all(&tab_link(place, show, search, arrange))) { (words::BULK_SELECT_ALL) }
-                    (list::pager(&view, &page))
+                    (list::pager_of(&view, &cut.page, cut.first, cut.last))
                 }
             }
         }
+    }
+}
+
+/// What a pod's containers share with their pod's row.
+struct Inside<'a> {
+    /// The pod's key, the same on its button and its containers' rows.
+    key: &'a str,
+    last: bool,
+    shut: bool,
+}
+
+/// One container's row: by itself, or inside a pod.
+fn container_row(
+    (machine, container, cpu, used): &Row<'_>,
+    on: &dyn Fn(Column) -> bool,
+    inside: Option<&Inside<'_>>,
+    search: &str,
+    ticked: bool,
+    extra: &TableExtra,
+    at: i64,
+) -> Markup {
+    use crate::web::pages::machines_bulk;
+    html! {
+        tr.container-problem[has_problem(container)]
+            .pod-in[inside.is_some()]
+            .pod-last[inside.is_some_and(|pod| pod.last)]
+            .pod-shut[inside.is_some_and(|pod| pod.shut)]
+            data-in-pod=[inside.map(|pod| pod.key)] {
+            td.pick-cell { (machines_bulk::pick_box(machines_bulk::FORM, &machine.id, container, ticked)) }
+            th.ct-name scope="row" title=(container.name) {
+                @if words::container_name_ok(&container.name) {
+                    a href=(crate::web::pages::container_page::container_address(&machine.id, &container.name, None)) { (marked(&container.name, search)) }
+                } @else {
+                    (marked(&container.name, search))
+                }
+            }
+            @for column in Column::ALL.into_iter().skip(1).filter(|column| on(*column)) {
+                // One network for the whole pod: its row says these once.
+                @if inside.is_some() && matches!(column, Column::Ports | Column::Ip) {
+                    td {}
+                } @else {
+                    (cell(column, machine, container, *cpu, *used, extra, at))
+                }
+            }
+        }
+    }
+}
+
+/// A name with what was searched for marked in it.
+fn marked(name: &str, search: &str) -> Markup {
+    let wanted = search.trim().to_ascii_lowercase();
+    let found = (!wanted.is_empty())
+        .then(|| name.to_ascii_lowercase().find(&wanted))
+        .flatten()
+        .and_then(|at| {
+            let (before, rest) = name.split_at_checked(at)?;
+            let (hit, after) = rest.split_at_checked(wanted.len())?;
+            Some((before, hit, after))
+        });
+    html! {
+        @if let Some((before, hit, after)) = found {
+            (before) mark { (hit) } (after)
+        } @else {
+            (name)
+        }
+    }
+}
+
+/// A pod: its own row, then its listed containers. When the list is
+/// `narrowed` by the search or the state filter, a pod with a hit inside
+/// starts open, and one found by its own name stays shut.
+#[allow(clippy::too_many_arguments)]
+fn pod_rows(
+    pod: &str,
+    rows: &[Row<'_>],
+    on: &dyn Fn(Column) -> bool,
+    search: &str,
+    narrowed: bool,
+    ticked: bool,
+    extra: &TableExtra,
+    at: i64,
+) -> Markup {
+    use crate::web::pages::machines_bulk;
+    let Some((machine, first, ..)) = rows.first() else {
+        return html! {};
+    };
+    let all: Vec<&ghostship_proto::Container> = machine
+        .containers
+        .iter()
+        .filter(|container| container.pod.as_deref() == Some(pod))
+        .collect();
+    let wanted = search.trim().to_lowercase();
+    let by_its_name = !wanted.is_empty() && pod.to_lowercase().contains(&wanted);
+    let open = narrowed && (rows.len() < all.len() || !by_its_name);
+    let key = [machine.id.as_str(), "/", pod].concat();
+    let state = pod_state(&all);
+    let newer: Vec<&str> = rows
+        .iter()
+        .map(|row| row.1.name.as_str())
+        .filter(|name| extra.newer(machine, name))
+        .collect();
+    let can_tick = rows
+        .iter()
+        .any(|row| !row.1.protected && words::container_name_ok(&row.1.name));
+    html! {
+        tr.pod-row.pod-problem[state.state == State::Problem].pod-warning[state.state == State::Warning] {
+            td.pick-cell { (machines_bulk::pod_box(&key, pod, can_tick)) }
+            th.ct-name scope="row" title=(pod) {
+                // The button works with the script; without it every pod is
+                // open and only its name is shown.
+                button.pod-toggle type="button" data-pod=(key) aria-expanded=(if open { "true" } else { "false" }) {
+                    (crate::web::shell::icon("chevron-right"))
+                    span { (marked(pod, search)) }
+                }
+                span.pod-name { (marked(pod, search)) }
+                small data-pod-note=(key) data-ticked=(words::POD_TICKED) data-all-ticked=(words::POD_ALL_TICKED) {
+                    (words::pod_note(rows.len(), all.len())) span {}
+                }
+            }
+            @for column in Column::ALL.into_iter().skip(1).filter(|column| on(*column)) {
+                @match column {
+                    Column::Machine => (cell(column, machine, first, None, None, extra, at)),
+                    Column::State => td.ct-state title=(state.names) { (crate::web::pieces::chips::state(state.state, &state.words)) },
+                    Column::Ports => (cell(column, machine, &with_ports(first, &all), None, None, extra, at)),
+                    Column::Ip => td.mono { (all.iter().find_map(|container| extra.ip(machine, &container.name)).unwrap_or("-")) },
+                    Column::Image => td.image {
+                        @if !newer.is_empty() {
+                            span.pod-newer title=(words::pod_newer_title(&newer)) {
+                                span.ct-newer { (crate::web::shell::icon("circle-arrow-up")) }
+                                (words::pod_newer(newer.len()))
+                            }
+                        }
+                    },
+                    _ => td {},
+                }
+            }
+        }
+        @for (place, row) in rows.iter().enumerate() {
+            (container_row(row, on, Some(&Inside { key: &key, last: place + 1 == rows.len(), shut: !open }), search, ticked, extra, at))
+        }
+    }
+}
+
+/// The pod's published ports: one network, so every container in it has the
+/// same ones, but a stopped one may not say them.
+fn with_ports(
+    first: &ghostship_proto::Container,
+    all: &[&ghostship_proto::Container],
+) -> ghostship_proto::Container {
+    let mut ports: Vec<String> = all.iter().flat_map(|one| one.ports.clone()).collect();
+    ports.sort();
+    ports.dedup();
+    ghostship_proto::Container {
+        ports,
+        ..first.clone()
+    }
+}
+
+/// A pod's state in one chip.
+struct PodState {
+    state: State,
+    words: String,
+    /// The containers it is about.
+    names: String,
+}
+
+/// The worst state in a pod, with how many of its containers are in it.
+fn pod_state(all: &[&ghostship_proto::Container]) -> PodState {
+    let states: Vec<_> = all
+        .iter()
+        .map(|container| (machines_cards::container_state(container), &container.name))
+        .collect();
+    let worst = states
+        .iter()
+        .filter(|((state, _), _)| *state != State::Good)
+        .min_by_key(|((state, _), _)| state_place(*state));
+    let Some(((state, word), _)) = worst else {
+        return PodState {
+            state: State::Good,
+            words: words::STATE_RUNNING.to_string(),
+            names: String::new(),
+        };
+    };
+    let in_it: Vec<&str> = states
+        .iter()
+        .filter(|((_, other), _)| other == word)
+        .map(|(_, name)| name.as_str())
+        .collect();
+    PodState {
+        state: *state,
+        words: words::pod_state(word, in_it.len(), all.len()),
+        names: words::names_list(&in_it),
     }
 }
 
@@ -812,7 +1103,7 @@ fn cell(
         Column::Machine => html! {
             td.ct-host title=(machine.name) { a href=(tab_address(&machine.id, Tab::Overview)) { (machine.name) } }
         },
-        Column::State => html! { td { (machines_cards::container_chip(container)) } },
+        Column::State => html! { td.ct-state { (machines_cards::container_chip(container)) } },
         Column::Quick => {
             html! { td.quick-actions { (quick_actions(machine, container, extra.open_ports)) } }
         }

@@ -94,6 +94,7 @@ fn hours_are_read_in_the_sites_own_time_zone() {
 fn search_finds_by_name_image_or_machine_ignoring_case() {
     let container = ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: "Jellyfin".into(),
@@ -189,6 +190,7 @@ fn rows_without_a_stack_sort_last_both_ways() {
     let host = machine("Media box");
     let one = |name: &str| ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: name.into(),
@@ -236,6 +238,7 @@ fn sorting_by_state_puts_unhealthy_containers_first_and_together() {
     let host = machine("Box");
     let made = |name: &str, state: &str, health: Option<&str>| ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: name.into(),
@@ -267,4 +270,252 @@ fn sorting_by_state_puts_unhealthy_containers_first_and_together() {
     assert_eq!(order(false), "cfedbag");
     // The other way round, names stay A to Z within a state.
     assert_eq!(order(true), "agbdecf");
+}
+
+/// A container that runs, in a pod or not.
+fn in_pod(name: &str, pod: Option<&str>) -> ghostship_proto::Container {
+    ghostship_proto::Container {
+        oom_killed: false,
+        pod: pod.map(str::to_string),
+        protected: false,
+        labels: Vec::new(),
+        name: name.into(),
+        image: "registry.example.com/app:1".into(),
+        state: "running".into(),
+        status: "Up 2 hours".into(),
+        health: None,
+        ports: Vec::new(),
+    }
+}
+
+/// The list as its page draws it.
+fn drawn(
+    containers: Vec<ghostship_proto::Container>,
+    show: Show,
+    search: &str,
+    per: &str,
+) -> String {
+    let mut host = machine("Box");
+    host.containers = containers;
+    let view = crate::web::pieces::list::View::read("/containers?part=containers", |key| {
+        (key == "per").then(|| per.to_string())
+    });
+    let place = Place {
+        path: "/containers",
+        field: "part",
+        host: None,
+        back: "section",
+        view: &view,
+    };
+    let arrange = Arrange {
+        column: Column::Name,
+        descending: false,
+    };
+    containers_page(place, host, show, search, arrange)
+}
+
+fn containers_page(
+    place: Place<'_>,
+    host: crate::machines::Machine,
+    show: Show,
+    search: &str,
+    arrange: Arrange,
+) -> String {
+    let extra = TableExtra::default();
+    containers(
+        place,
+        &[(host, None)],
+        &|_, _| false,
+        show,
+        search,
+        arrange,
+        false,
+        &extra,
+        html! {},
+    )
+    .into_string()
+}
+
+#[test]
+fn a_pods_containers_are_under_its_own_row() {
+    let page = drawn(
+        vec![
+            in_pod("cinema", None),
+            in_pod("blog-web", Some("weblog")),
+            in_pod("arcade", None),
+            in_pod("blog-db", Some("weblog")),
+        ],
+        Show::All,
+        "",
+        "25",
+    );
+    // The pod stands at its own name's place, its containers right under it.
+    let at = |what: &str| {
+        page.find(what)
+            .unwrap_or_else(|| panic!("no {what} in {page}"))
+    };
+    let places = [
+        at("title=\"arcade\""),
+        at("title=\"cinema\""),
+        at("data-pod=\"machine-0001/weblog\""),
+        at("title=\"blog-db\""),
+        at("title=\"blog-web\""),
+    ];
+    assert!(places.is_sorted(), "{places:?}");
+    assert!(page.contains(&words::pod_note(2, 2)));
+    // Shut, and said so on a real button; its rows are there to be ticked.
+    assert!(page.contains("aria-expanded=\"false\""));
+    assert_eq!(page.matches("pod-shut").count(), 2);
+    assert_eq!(page.matches("name=\"pick\"").count(), 4);
+    // The pod's own box sends nothing.
+    assert_eq!(page.matches("data-pod-pick=").count(), 1);
+    assert!(!page.contains("value=\"machine-0001/weblog\""));
+}
+
+#[test]
+fn a_list_without_pods_is_as_it_was() {
+    let page = drawn(vec![in_pod("cinema", None)], Show::All, "", "25");
+    assert!(!page.contains("pod-"), "{page}");
+    assert!(!page.contains("data-in-pod"), "{page}");
+}
+
+#[test]
+fn a_hit_inside_opens_the_pod_with_only_the_hits() {
+    let list = || {
+        vec![
+            in_pod("blog-web", Some("weblog")),
+            in_pod("blog-cache", Some("weblog")),
+            in_pod("cinema", None),
+        ]
+    };
+    let page = drawn(list(), Show::All, "Cache", "25");
+    assert!(page.contains("aria-expanded=\"true\"") && !page.contains("pod-shut"));
+    assert!(page.contains(&words::pod_note(1, 2)));
+    assert!(page.contains("blog-<mark>cache</mark>"), "{page}");
+    assert!(!page.contains("title=\"blog-web\"") && !page.contains("title=\"cinema\""));
+    // Found by its own name: the whole pod, shut.
+    let page = drawn(list(), Show::All, "weblog", "25");
+    assert!(page.contains("aria-expanded=\"false\""));
+    assert!(page.contains(&words::pod_note(2, 2)));
+    // A state filter with nothing of the pod in it leaves the pod out.
+    let page = drawn(list(), Show::Stopped, "", "25");
+    assert!(page.contains(words::NO_MATCH) && !page.contains("weblog"));
+}
+
+#[test]
+fn a_pod_is_never_cut_in_two_by_a_page() {
+    let view = |page: usize, size: usize| {
+        let mut view = crate::web::pieces::list::View::read("/containers", |_| None);
+        view.page = page;
+        view.size = size;
+        view
+    };
+    // Entries of 4, 8 (a pod), 1, 10 (a pod) and 3 containers, 10 a page.
+    let lengths = [4, 8, 1, 10, 3];
+    let shown = |page| {
+        let cut = cut(&lengths, &view(page, 10));
+        (
+            cut.items,
+            cut.first,
+            cut.last,
+            cut.page.page,
+            cut.page.pages,
+        )
+    };
+    assert_eq!(shown(1), (0..2, 1, 12, 1, 3));
+    assert_eq!(shown(2), (2..4, 13, 23, 2, 3));
+    assert_eq!(shown(3), (4..5, 24, 26, 3, 3));
+    // Past the end is the last page.
+    assert_eq!(shown(9), shown(3));
+    assert_eq!(cut(&lengths, &view(1, 10)).page.size, 10);
+    // Every row on one page.
+    let all = cut(&lengths, &view(1, usize::MAX));
+    assert_eq!((all.items, all.last, all.page.pages), (0..5, 26, 1));
+    // Containers without pods: as ever.
+    let plain = cut(&[1; 26], &view(2, 25));
+    assert_eq!((plain.items, plain.first, plain.last), (25..26, 26, 26));
+    assert_eq!(cut(&[1; 25], &view(1, 25)).page.pages, 1);
+    assert_eq!(cut(&[], &view(1, 25)).items, 0..0);
+}
+
+#[test]
+fn a_pod_says_the_worst_state_inside_it() {
+    let with = |name: &str, state: &str, status: &str, health: Option<&str>| {
+        let mut one = in_pod(name, Some("weblog"));
+        one.state = state.into();
+        one.status = status.into();
+        one.health = health.map(str::to_string);
+        one
+    };
+    let good = with("web", "running", "Up 2 hours", Some("healthy"));
+    let plain = with("cache", "running", "Up 2 hours", None);
+    let sick = with("db", "running", "Up 2 hours", Some("unhealthy"));
+    let failed = with("jobs", "exited", "Exited (1) 2 hours ago", None);
+    let off = with("mail", "exited", "Exited (0) 2 hours ago", None);
+    let said = |all: &[&ghostship_proto::Container]| {
+        let state = pod_state(all);
+        (state.state, state.words, state.names)
+    };
+    assert_eq!(
+        said(&[&good, &plain]),
+        (State::Good, words::STATE_RUNNING.into(), String::new())
+    );
+    assert_eq!(
+        said(&[&good, &failed, &sick]),
+        (State::Problem, "1 of 3 unhealthy".into(), "db".into())
+    );
+    assert_eq!(
+        said(&[&good, &off, &failed]),
+        (State::Warning, "1 of 3 failed".into(), "jobs".into())
+    );
+    assert_eq!(
+        said(&[&off]),
+        (State::Stopped, words::STATE_STOPPED.into(), "mail".into())
+    );
+    // Sorted by state, the pod stands where its worst container would.
+    let host = machine("Box");
+    let loose = in_pod("arcade", None);
+    let rows: Vec<Row<'_>> = [&good, &loose, &sick]
+        .into_iter()
+        .map(|one| (&host, one, None, None))
+        .collect();
+    for (descending, first) in [(false, "weblog"), (true, "arcade")] {
+        let items = items_of(
+            &rows,
+            Arrange {
+                column: Column::State,
+                descending,
+            },
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name(), first, "descending {descending}");
+    }
+}
+
+#[test]
+fn a_pod_nothing_in_can_be_ticked_has_a_lock() {
+    let mut one = in_pod("ghostship", Some("tools"));
+    one.protected = true;
+    let page = drawn(vec![one.clone()], Show::All, "", "25");
+    assert!(!page.contains("data-pod-pick"), "{page}");
+    assert!(page.contains(words::POD_PROTECTED));
+    let page = drawn(vec![one, in_pod("web", Some("tools"))], Show::All, "", "25");
+    assert!(page.contains("data-pod-pick"));
+    assert_eq!(page.matches("name=\"pick\"").count(), 1);
+}
+
+#[test]
+fn pods_of_the_same_name_on_two_hosts_stay_apart() {
+    let (one, mut two) = (machine("Box"), machine("Attic"));
+    two.id = "machine-0002".into();
+    let (a, b) = (in_pod("web", Some("weblog")), in_pod("web", Some("weblog")));
+    let rows: Vec<Row<'_>> = vec![(&one, &a, None, None), (&two, &b, None, None)];
+    let items = items_of(
+        &rows,
+        Arrange {
+            column: Column::Name,
+            descending: false,
+        },
+    );
+    assert_eq!(items.len(), 2);
 }

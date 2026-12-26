@@ -262,6 +262,7 @@ fn watching_now_lists_running_matches_and_leaves_labels_to_the_machine() {
     let mut found = super::super::get(&db, &machine).unwrap().unwrap();
     let container = |name: &str, image: &str, state: &str| ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         name: name.into(),
         image: image.into(),
         state: state.into(),

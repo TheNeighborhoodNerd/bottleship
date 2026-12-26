@@ -252,3 +252,113 @@ fn pod_create_body_is_libpods() {
     assert_eq!(body["portmappings"][0]["host_port"], 8080);
     assert_eq!(body["portmappings"][1]["protocol"], "udp");
 }
+
+fn listed(name: &str) -> ghostship_proto::Container {
+    ghostship_proto::Container {
+        oom_killed: false,
+        pod: None,
+        protected: false,
+        labels: Vec::new(),
+        name: name.to_owned(),
+        image: String::new(),
+        state: "running".to_owned(),
+        status: String::new(),
+        health: None,
+        ports: Vec::new(),
+    }
+}
+
+const TWO_IN_A_POD: &str = r#"[
+    {"Id": "1", "Names": ["blog-infra"], "State": "running", "PodName": "blog", "IsInfra": true},
+    {"Id": "2", "Names": ["blog-web"], "State": "running", "PodName": "blog", "IsInfra": false},
+    {"Id": "3", "Names": ["music"], "State": "running", "PodName": "", "IsInfra": false}
+]"#;
+
+#[test]
+fn the_list_names_each_containers_pod_and_leaves_the_infra_container_out() {
+    let mut names = PodNames::default();
+    let mut list = vec![listed("blog-infra"), listed("blog-web"), listed("music")];
+    // Before Podman has said anything, the list is as it always was.
+    names.fill(&mut list);
+    assert_eq!(list.len(), 3);
+    assert!(list.iter().all(|container| container.pod.is_none()));
+
+    names.learn(&libpod::parse_containers(TWO_IN_A_POD.as_bytes()).unwrap());
+    names.fill(&mut list);
+    let said: Vec<_> = list
+        .iter()
+        .map(|container| (container.name.as_str(), container.pod.as_deref()))
+        .collect();
+    assert_eq!(said, [("blog-web", Some("blog")), ("music", None)]);
+}
+
+#[test]
+fn a_gone_container_keeps_its_pod_and_one_made_again_outside_it_does_not() {
+    let mut names = PodNames::default();
+    names.learn(&libpod::parse_containers(TWO_IN_A_POD.as_bytes()).unwrap());
+    // Its unit is stopped: Podman doesn't list it, Bottleship still does.
+    names.learn(&[]);
+    assert_eq!(names.of("blog-web").map(String::as_str), Some("blog"));
+    let alone = TWO_IN_A_POD.replace("\"PodName\": \"blog\"", "\"PodName\": \"\"");
+    names.learn(&libpod::parse_containers(alone.as_bytes()).unwrap());
+    assert_eq!(names.of("blog-web"), None);
+}
+
+/// An engine that gives `answer` to everyone, and how often it was asked.
+fn engine(
+    answer: String,
+) -> (
+    std::path::PathBuf,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let socket = std::env::temp_dir().join(format!(
+        "gs-pods-{}-{}.sock",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&socket);
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::Relaxed);
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).await;
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    (socket, asked)
+}
+
+fn answer(status: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[tokio::test]
+async fn docker_is_asked_for_pods_once_and_podman_every_round() {
+    use std::sync::atomic::Ordering;
+    let (socket, asked) = engine(answer("404 Not Found", "{\"message\":\"page not found\"}"));
+    let mut names = PodNames::default();
+    names.refresh(&socket).await;
+    names.refresh(&socket).await;
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(&socket).unwrap();
+
+    let (socket, asked) = engine(answer("200 OK", TWO_IN_A_POD));
+    let mut names = PodNames::default();
+    names.refresh(&socket).await;
+    names.refresh(&socket).await;
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    assert_eq!(names.of("blog-web").map(String::as_str), Some("blog"));
+    // One round without an answer changes nothing.
+    std::fs::remove_file(&socket).unwrap();
+    names.refresh(&socket).await;
+    assert_eq!(names.of("blog-web").map(String::as_str), Some("blog"));
+}

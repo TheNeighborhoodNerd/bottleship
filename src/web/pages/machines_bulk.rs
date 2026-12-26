@@ -57,11 +57,23 @@ pub fn pick_box_named(form: &str, machine: &str, container: &str, ticked: bool) 
     }
 }
 
+/// A pod's tick box: it ticks the pod's listed containers (`machines.js`) and
+/// sends nothing itself. Hidden without the script; a lock where none of them
+/// can be ticked.
+pub fn pod_box(key: &str, pod: &str, can_tick: bool) -> Markup {
+    if !can_tick {
+        return no_pick(words::POD_PROTECTED);
+    }
+    html! { input type="checkbox" data-pod-pick=(key) aria-label=(words::pod_select(pod)); }
+}
+
 /// The actions for ticked containers, joined, in a list's head (the tick
 /// boxes belong to this form). Each machine's part is checked before
 /// sending: a machine that doesn't allow it (or whose Ghostship is older)
 /// says so in the run.
 pub fn head_actions(with_update: bool, back: &str) -> Markup {
+    // What stops or holds a container up asks first when some of the ticked
+    // ones are out of sight, in a closed pod (`machines.js`).
     let actions = [
         ("start", words::BULK_START),
         ("stop", words::BULK_STOP),
@@ -73,11 +85,11 @@ pub fn head_actions(with_update: bool, back: &str) -> Markup {
         form.ct-bulk #(FORM) method="post" action=(ADMIN_MACHINES_BULK) aria-label=(words::BULK_WITH) {
             (hidden_field("back", back))
             @for (value, word) in actions {
-                button type="submit" name="action" value=(value) { (word) }
+                button type="submit" name="action" value=(value) data-ask=[(!matches!(value, "start" | "resume")).then(|| words::bulk_ask(word))] { (word) }
             }
-            @if with_update { button type="submit" name="action" value="update" { (words::BULK_UPDATE) } }
+            @if with_update { button type="submit" name="action" value="update" data-ask=(words::bulk_ask(words::BULK_UPDATE)) { (words::BULK_UPDATE) } }
             // Last and apart: it stops a container without letting it finish.
-            button.ct-kill type="submit" name="action" value="kill" { (words::BULK_KILL) }
+            button.ct-kill type="submit" name="action" value="kill" data-ask=(words::bulk_ask(words::BULK_KILL)) { (words::BULK_KILL) }
         }
     }
 }

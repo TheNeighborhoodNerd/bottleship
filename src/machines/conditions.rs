@@ -604,6 +604,7 @@ mod tests {
     fn the_watchdog_sees_what_skips_the_gate() {
         let c = |name: &str, image: &str, ports: &[&str]| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: name.into(),
@@ -768,6 +769,7 @@ mod tests {
     fn container_trouble_is_news_only_when_it_is() {
         let c = |state: &str, status: &str, health: Option<&str>| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "sonarr".into(),

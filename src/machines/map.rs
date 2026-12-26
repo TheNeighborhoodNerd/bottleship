@@ -378,6 +378,7 @@ mod tests {
     fn container(name: &str, image: &str, ports: &[&str]) -> Container {
         Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: name.into(),

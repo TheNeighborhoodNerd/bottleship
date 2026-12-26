@@ -3,7 +3,10 @@
 //! only, and is never removed here (its `.pod` file is, through Stacks).
 //! Removal is never forced: a running pod is stopped first.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::{PoisonError, RwLock};
+use std::time::Duration;
 
 use bollard::Docker;
 use ghostship_proto::podman::{MAX_POD_PORTS, Pod, PodAction, PodCreateRequest, pod_name_ok};
@@ -101,6 +104,111 @@ async fn pods_and_containers(
         libpod::parse_containers(&libpod::get(socket, "containers/json?all=true").await?)?;
     let pods = libpod::parse_pods(&libpod::get(socket, "pods/json").await?, &containers)?;
     Ok((pods, containers))
+}
+
+/// How long the container list waits for Podman to say which pods there are:
+/// it is read in the loop that answers Bottleship.
+const NAMES_LIMIT: Duration = Duration::from_secs(3);
+/// How long Podman is left alone after giving no answer in time.
+const SILENT_FOR: Duration = Duration::from_secs(60);
+/// More names than one list holds: those of containers long gone are dropped.
+const MAX_NAMES: usize = 1000;
+
+/// The infra containers there are, with their states, from the last answer.
+/// Nobody made them and nothing is done to them by hand, so no list, count or
+/// usage has them.
+static INFRA: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+
+/// Whether this is a pod's infra container, as far as is known.
+pub fn is_infra(name: &str) -> bool {
+    INFRA
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(name)
+}
+
+/// The known infra containers' states.
+pub fn infra_states() -> Vec<String> {
+    INFRA
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .cloned()
+        .collect()
+}
+
+/// Which pod each container is in, for the container list. Kept between
+/// rounds: when Podman gives no answer once, the list keeps its pods.
+#[derive(Debug, Default)]
+pub struct PodNames {
+    /// Container name to pod name.
+    pods: BTreeMap<String, String>,
+    /// The infra containers' names: nobody made them, so they aren't listed.
+    infra: BTreeSet<String>,
+    /// The engine has no pods to ask for (Docker).
+    none: bool,
+    wait_until: Option<tokio::time::Instant>,
+}
+
+impl PodNames {
+    /// Asks the engine at `socket` which pods its containers are in. Docker
+    /// says once that it has no such call, and isn't asked again.
+    pub async fn refresh(&mut self, socket: &Path) {
+        let now = tokio::time::Instant::now();
+        if self.none || self.wait_until.is_some_and(|until| now < until) {
+            return;
+        }
+        let asked = libpod::get_with_status(socket, "containers/json?all=true");
+        match tokio::time::timeout(NAMES_LIMIT, asked).await {
+            Ok(Ok((200, body))) => {
+                if let Ok(found) = libpod::parse_containers(&body) {
+                    self.learn(&found);
+                    let infra = found.iter().filter(|container| container.is_infra);
+                    *INFRA.write().unwrap_or_else(PoisonError::into_inner) = infra
+                        .map(|container| (container.name.clone(), container.state.clone()))
+                        .collect();
+                }
+            }
+            Ok(Ok((400..=499, _))) => self.none = true,
+            Ok(_) => {}
+            Err(_) => self.wait_until = Some(now + SILENT_FOR),
+        }
+    }
+
+    pub(crate) fn learn(&mut self, found: &[ghostship_proto::podman::PodmanContainer]) {
+        if self.pods.len() > MAX_NAMES {
+            self.pods.clear();
+        }
+        self.infra.clear();
+        for container in found {
+            if container.is_infra {
+                self.infra.insert(container.name.clone());
+            }
+            // One not in the answer keeps its pod: a quadlet's container is
+            // gone while its unit is stopped.
+            match &container.pod {
+                Some(pod) => {
+                    self.pods.insert(container.name.clone(), pod.clone());
+                }
+                None => {
+                    self.pods.remove(&container.name);
+                }
+            }
+        }
+    }
+
+    /// The pod a container is (or was last) in.
+    pub fn of(&self, container: &str) -> Option<&String> {
+        self.pods.get(container)
+    }
+
+    /// Names each container's pod, and leaves the infra containers out.
+    pub fn fill(&self, containers: &mut Vec<ghostship_proto::Container>) {
+        containers.retain(|container| !self.infra.contains(&container.name));
+        for container in containers {
+            container.pod = self.of(&container.name).cloned();
+        }
+    }
 }
 
 /// Every container in the pod by name, the infra container too (it is

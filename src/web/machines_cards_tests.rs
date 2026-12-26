@@ -133,6 +133,7 @@ fn a_quiet_machine_is_said_in_words() {
 fn containers_count_running_stopped_and_problems() {
     let make = |name: &str, state: &str, health: Option<&str>| Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: name.into(),

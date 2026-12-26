@@ -74,6 +74,7 @@
 - **Stop, Start and Restart come back to a page that says what happened (fix).** Stopping a container systemd runs could land on "Page not found". Its page now has it as stopped, with Start.
 - **A host without NetworkManager or AccountsService says so in plain words (fix).** It showed the system bus's own error text.
 - **The Add form no longer waits long for a slow host (fix).** Where the engine wasn't known yet, the blank form could wait half a minute to hear it; it now opens after a few seconds.
+- **Pods are groups in the Containers list.** A pod has a row of its own that opens and closes, with its containers under it: how many there are, the worst state among them, its ports and address, and whether one of them has a newer image. It works for pods from Quadlet files and pods made by hand. Ticking a pod ticks its containers; Stop, Kill, Restart, Pause and Update then name them and ask first while they are out of sight. A search or filter that finds a container inside opens its pod, and a pod is never split over two pages. The small extra container Podman makes for each pod is no longer listed. Needs Ghostship 0.0.7 on the host; until then the list is as before.
 
 ## 0.0.6 (2026-12-25)
 

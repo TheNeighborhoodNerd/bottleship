@@ -202,6 +202,7 @@ async fn a_ghostship_pairs_connects_reports_and_is_removed() {
         problem: None,
         containers: vec![Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "jellyfin".into(),

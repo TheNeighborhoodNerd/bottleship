@@ -13,6 +13,7 @@ const SAMPLE: &str = r#"[
 fn container(name: &str, image: &str) -> Container {
     Container {
         oom_killed: false,
+        pod: None,
         name: name.into(),
         image: image.into(),
         state: "running".into(),

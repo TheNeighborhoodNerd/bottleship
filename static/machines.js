@@ -92,7 +92,10 @@
     if (at >= 0) {
       // A fold is found by its name: something may have come in above it.
       var named = kept && fold(copy, kept.getAttribute("data-keep"));
-      var same = named ? named.querySelector("summary") : copy.querySelectorAll("*")[at];
+      var pod = now.hasAttribute("data-pod") && Array.prototype.find.call(copy.querySelectorAll("[data-pod]"), function (one) {
+        return one.getAttribute("data-pod") === now.getAttribute("data-pod");
+      });
+      var same = named ? named.querySelector("summary") : pod || copy.querySelectorAll("*")[at];
       if (same && same.tagName === now.tagName && typeof same.focus === "function") same.focus({ preventScroll: true });
     }
   };
@@ -116,6 +119,7 @@
             if (found.getAttribute("data-live") === name) fresh = found;
           });
           if (!fresh || busyInside(region)) return;
+          if (window.bottleshipPods) window.bottleshipPods(fresh);
           keepOpen(region, fresh);
           if (region.innerHTML !== fresh.innerHTML) swap(region, fresh);
         });
@@ -166,19 +170,93 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
 })();
 
-// The box in a list's head ticks every row shown. Delegated, so it still works
-// after a live update swaps the list; it stays hidden without this script.
+// The ticks of a list: the box in its head ticks every row shown, a pod's box
+// the pod's containers, and a pod opens and closes. Delegated, so it still works
+// after a live update swaps the list. Without this script those two boxes stay
+// hidden and every pod is open (the can-pick-all class says it runs).
 (function () {
   "use strict";
   if (window.bottleshipPickAllStarted) return;
   window.bottleshipPickAllStarted = true;
   document.documentElement.classList.add("can-pick-all");
+  var each = function (part, what, act) { Array.prototype.forEach.call(part.querySelectorAll(what), act); };
+  var rowsOf = function (table, pod) {
+    return Array.prototype.filter.call(table.querySelectorAll("tr[data-in-pod]"), function (row) { return row.getAttribute("data-in-pod") === pod; });
+  };
+  var boxesOf = function (rows) {
+    return rows.map(function (row) { return row.querySelector("input.pick-box"); }).filter(Boolean);
+  };
+
+  // What the person opened or closed on this page, by pod: a new copy of the
+  // list is given the same before it is shown.
+  var chosen = {};
+  var open = function (button, on) {
+    button.setAttribute("aria-expanded", String(on));
+    rowsOf(button.closest("table"), button.getAttribute("data-pod")).forEach(function (row) { row.classList.toggle("pod-shut", !on); });
+  };
+  window.bottleshipPods = function (part) {
+    each(part, "[data-pod]", function (button) {
+      var on = chosen[button.getAttribute("data-pod")];
+      if (on !== undefined) open(button, on);
+    });
+  };
+
+  // A box over several rows is ticked when all of them are, and dashed when
+  // some are; a closed pod says how many.
+  var over = function (box, boxes) {
+    var on = boxes.filter(function (one) { return one.checked; }).length;
+    box.checked = on > 0 && on === boxes.length;
+    box.indeterminate = on > 0 && on < boxes.length;
+    return on;
+  };
+  var count = function (table) {
+    each(table, "[data-pod-pick]", function (box) {
+      var row = box.closest("tr"), boxes = boxesOf(rowsOf(table, box.getAttribute("data-pod-pick")));
+      var on = over(box, boxes), note = row.querySelector("[data-pod-note]");
+      var closed = row.querySelector("[data-pod]").getAttribute("aria-expanded") === "false";
+      var said = !on || !closed ? "" : on === boxes.length ? ", " + note.getAttribute("data-all-ticked") : ", " + on + " " + note.getAttribute("data-ticked");
+      if (note.lastElementChild.textContent !== said) note.lastElementChild.textContent = said;
+    });
+    var all = table.querySelector("[data-pick-all]");
+    if (all) over(all, Array.prototype.slice.call(table.querySelectorAll("input.pick-box")));
+  };
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest("[data-pod]");
+    if (!button) return;
+    var on = button.getAttribute("aria-expanded") === "false";
+    chosen[button.getAttribute("data-pod")] = on;
+    open(button, on);
+    count(button.closest("table"));
+  });
   document.addEventListener("change", function (event) {
-    var all = event.target;
-    if (!all || !all.hasAttribute || !all.hasAttribute("data-pick-all")) return;
-    var table = all.closest("table");
+    var box = event.target;
+    var table = box && box.closest && box.closest("table");
     if (!table) return;
-    table.querySelectorAll("input.pick-box").forEach(function (box) { box.checked = all.checked; });
+    var ticks = null;
+    if (box.hasAttribute("data-pick-all")) ticks = Array.prototype.slice.call(table.querySelectorAll("input.pick-box"));
+    else if (box.hasAttribute("data-pod-pick")) ticks = boxesOf(rowsOf(table, box.getAttribute("data-pod-pick")));
+    else if (!box.classList.contains("pick-box")) return;
+    if (ticks) ticks.forEach(function (one) { one.checked = box.checked; });
+    count(table);
+  });
+  // "Select all shown" comes ticked, and a browser puts ticks back when it
+  // comes back to a page.
+  window.addEventListener("pageshow", function () {
+    each(document, "table", function (table) { if (table.querySelector("input.pick-box")) count(table); });
+  });
+
+  // An action on containers that are out of sight, in a closed pod, names
+  // every container it goes to and asks first.
+  document.addEventListener("submit", function (event) {
+    var button = event.submitter, ask = button && button.getAttribute("data-ask");
+    if (!ask) return;
+    var ticked = Array.prototype.filter.call(event.target.elements, function (one) { return one.classList.contains("pick-box") && one.checked; });
+    if (!ticked.some(function (one) { return one.closest(".pod-shut"); })) return;
+    var names = ticked.map(function (one) {
+      var row = one.closest("tr"), host = row.querySelector(".ct-host");
+      return row.querySelector(".ct-name").title + (host ? " (" + host.title + ")" : "");
+    });
+    if (!window.confirm(ask + "\n\n" + names.join("\n"))) event.preventDefault();
   });
 })();
 

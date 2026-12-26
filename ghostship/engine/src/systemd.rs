@@ -465,6 +465,9 @@ pub struct Stopped {
     pub unit: String,
     pub images: Vec<String>,
     pub labels: std::collections::HashMap<String, String>,
+    /// The pod it is in, once the list has said so ([`add_stopped`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod: Option<String>,
 }
 
 /// The most stopped quadlets remembered.
@@ -512,6 +515,7 @@ pub fn remember_stopped(data: &std::path::Path, target: &crate::containers::Targ
             unit: unit.to_string(),
             images: target.images.clone(),
             labels: target.labels.clone(),
+            pod: None,
         },
     );
     save_stopped(data, &all);
@@ -538,8 +542,13 @@ pub fn stopped_target(data: &std::path::Path, name: &str) -> Option<crate::conta
 }
 
 /// Adds the stopped quadlets that have no container to the list; forgets
-/// those that have one again (started some other way).
-pub fn add_stopped(containers: &mut Vec<ghostship_proto::Container>, data: &std::path::Path) {
+/// those that have one again (started some other way). `pods` knows which pod
+/// each was in, which is remembered for after a restart of Ghostship.
+pub fn add_stopped(
+    containers: &mut Vec<ghostship_proto::Container>,
+    data: &std::path::Path,
+    pods: &crate::pods::PodNames,
+) {
     let _one = stopped_lock();
     let all = stopped(data);
     if all.is_empty() {
@@ -551,8 +560,13 @@ pub fn add_stopped(containers: &mut Vec<ghostship_proto::Container>, data: &std:
             kept.remove(name);
             continue;
         }
+        let pod = pods.of(name).or(stopped.pod.as_ref()).cloned();
+        if let Some(kept) = kept.get_mut(name) {
+            kept.pod.clone_from(&pod);
+        }
         containers.push(ghostship_proto::Container {
             oom_killed: false,
+            pod,
             protected: false,
             labels: Vec::new(),
             name: name.clone(),
@@ -563,7 +577,7 @@ pub fn add_stopped(containers: &mut Vec<ghostship_proto::Container>, data: &std:
             ports: Vec::new(),
         });
     }
-    if kept.len() != all.len() {
+    if kept != all {
         save_stopped(data, &kept);
     }
 }
@@ -611,10 +625,26 @@ mod tests {
             )]),
         };
         remember_stopped(&data, &target, "gs-quad.service");
+        let pods = crate::pods::PodNames::default();
         let mut list = Vec::new();
-        add_stopped(&mut list, &data);
+        add_stopped(&mut list, &data, &pods);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].state, "exited");
+        assert_eq!(list[0].pod, None);
+        // Its pod is remembered once Podman said it, also by a Ghostship that
+        // started since.
+        let mut said = crate::pods::PodNames::default();
+        said.learn(
+            &crate::libpod::parse_containers(
+                br#"[{"Id": "abc", "Names": ["gs-quad"], "PodName": "blog"}]"#,
+            )
+            .unwrap(),
+        );
+        for pods in [&said, &pods] {
+            let mut list = Vec::new();
+            add_stopped(&mut list, &data, pods);
+            assert_eq!(list[0].pod.as_deref(), Some("blog"));
+        }
         let found = stopped_target(&data, "gs-quad").unwrap();
         assert_eq!(found.id, "", "no container id: it has none");
         assert_eq!(
@@ -624,6 +654,7 @@ mod tests {
         // Started some other way: it has a container again, and is forgotten.
         let mut list = vec![ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "gs-quad".into(),
@@ -633,7 +664,7 @@ mod tests {
             health: None,
             ports: vec![],
         }];
-        add_stopped(&mut list, &data);
+        add_stopped(&mut list, &data, &pods);
         assert_eq!(list.len(), 1);
         assert!(stopped_target(&data, "gs-quad").is_none());
         std::fs::remove_dir_all(&data).unwrap();

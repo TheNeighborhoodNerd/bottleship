@@ -380,6 +380,7 @@ mod tests {
                 .iter()
                 .map(|image| ghostship_proto::Container {
                     oom_killed: false,
+                    pod: None,
                     name: "it".into(),
                     image: (*image).into(),
                     state: "running".into(),

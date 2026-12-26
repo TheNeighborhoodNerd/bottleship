@@ -31,6 +31,7 @@ fn machine(features: &[&str], allowed: &[&str]) -> Machine {
 fn container(state: &str, protected: bool) -> Container {
     Container {
         oom_killed: false,
+        pod: None,
         name: "jellyfin".into(),
         image: "example.com/jellyfin:1".into(),
         state: state.into(),
