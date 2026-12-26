@@ -1103,9 +1103,9 @@ pub(crate) fn bell_words(ui: &Ui, rows: &[&Notification]) -> Markup {
     }
 }
 
-/// A message this long may be cut at a bell line's two lines, on some width or text size; a
-/// shorter one isn't.
-const MAY_BE_CUT: usize = 60;
+/// A message this long may be cut at a line's two lines, on some width or text size; a shorter
+/// one isn't. The narrowest is an Alerts item one cell wide, which cuts from about 55.
+const MAY_BE_CUT: usize = 40;
 
 /// The whole of what a bell line says, behind the fold Activity, Alerts has, where the line
 /// doesn't show it all (#616). A line shared by several things shows their names, and one shared
