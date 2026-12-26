@@ -204,15 +204,34 @@ fn keep(kind: Kind, own: &OwnFile, file: &mut String, prepare: &mut String) {
     }
 }
 
-/// Whether `line` only names an older release of our own image, which the new
-/// file is meant to replace.
-fn older_release(line: &str) -> bool {
+/// The tag after our own image's name in `image`, if it is ours.
+fn our_tag(image: &str) -> Option<&str> {
     let ours = words::IMAGE.rsplit_once(':').map(|(name, _)| name);
+    let (name, tag) = image.rsplit_once(':')?;
+    (Some(name) == ours).then_some(tag)
+}
+
+/// Whether what a tag names changes over time. `nightly-<commit>` and a
+/// version don't: a file that keeps one updates nothing.
+fn moves(tag: &str) -> bool {
+    matches!(tag, "latest" | "nightly")
+}
+
+/// Whether `line` only pins our own image to what the new file is meant to
+/// replace.
+fn older_release(line: &str) -> bool {
     line.strip_prefix("Image=")
-        .and_then(|image| image.rsplit_once(':'))
-        .is_some_and(|(name, tag)| {
-            Some(name) == ours && tag.chars().all(|c| c.is_ascii_digit() || c == '.')
-        })
+        .and_then(our_tag)
+        .is_some_and(|tag| !moves(tag))
+}
+
+/// The image a paired host's own file follows, when it is ours under a tag
+/// that moves: the new file keeps it.
+fn followed_image(own: &OwnFile) -> Option<&str> {
+    own.lines.iter().find_map(|line| {
+        line.strip_prefix("Image=")
+            .filter(|image| our_tag(image).is_some_and(moves))
+    })
 }
 
 /// The variables both files set. The host's values aren't seen, so whether
@@ -503,17 +522,17 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
     let list = allow.join(",");
     let more = Lines::of(kind, &allow, wanted);
     let own_user = own_user(kind, &allow);
+    // A paired host stays on the tag it has; a new one goes with Bottleship.
+    // (A match: `words::image` as a fallback would ask for a longer borrow.)
+    let image = match wanted.own.as_ref().and_then(followed_image) {
+        Some(theirs) => theirs,
+        None => words::image(),
+    };
     let made = match kind {
         Kind::RootPodman => words::rootful_quadlet,
         Kind::OwnPodman => words::podman_quadlet,
         Kind::Docker => words::snippet,
-    }(
-        &wanted.address,
-        words::IMAGE,
-        &wanted.code,
-        &list,
-        &wanted.keys,
-    );
+    }(&wanted.address, image, &wanted.code, &list, &wanted.keys);
     let mut file = String::new();
     for line in made.lines() {
         // A paired host needs no code.
@@ -521,7 +540,7 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
             continue;
         }
         let last = match kind {
-            Kind::Docker => line.trim() == words::IMAGE,
+            Kind::Docker => line.trim() == image,
             _ => line.starts_with("HealthCmd="),
         };
         if last {

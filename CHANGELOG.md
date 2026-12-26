@@ -2,6 +2,10 @@
 
 ## Unreleased (0.0.7)
 
+- **A nightly Bottleship gives new hosts the nightly Ghostship (fix).** The start file and commands
+  on the pairing page named `ghostship:latest`, the last release, so a new host was told to update
+  right after pairing. A host that is already paired keeps the `latest` or `nightly` its own file names; where Bottleship
+  can't read that file (with Docker, for one), the command follows Bottleship's own.
 - **Updating containers stays in Containers (fix).** The progress page, merged logs, images,
   volumes, stacks and the container forms were marked as Hosts or Settings in the menu. They now
   keep the Containers menu, and the way back leads to the list you came from, with its host and
