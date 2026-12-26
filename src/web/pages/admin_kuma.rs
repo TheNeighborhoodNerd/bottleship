@@ -91,7 +91,8 @@ pub async fn show(_: AdminSession, context: Context) -> Response {
         _ => None,
     };
     let host = on_hosts(&context).await;
-    upload_page(&ui, &host, None, message)
+    let two_step = super::common::two_step(&context);
+    upload_page(&ui, two_step, &host, None, message)
 }
 
 async fn on_hosts(context: &Context) -> maud::Markup {
@@ -102,6 +103,7 @@ async fn on_hosts(context: &Context) -> maud::Markup {
 /// `host`: the hosts Kuma was found on, to bring it from.
 fn upload_page(
     ui: &Ui,
+    two_step: bool,
     host: &maud::Markup,
     problem: Option<Text>,
     message: Option<Text>,
@@ -113,6 +115,10 @@ fn upload_page(
             (notice(ui, NoticeKind::Important, message))
         }
         p { (ui.t(Text::KumaImportIntro)) }
+        // Said before a file is chosen, not after it has gone up.
+        @if !two_step {
+            (crate::web::ui::two_factor_gate(ui, Text::ImportNeedsTwoStep))
+        }
         (host)
         @if !host.0.is_empty() { h2 { (crate::imports::words::FROM_HERE) } }
         ul {
@@ -193,19 +199,21 @@ pub async fn read(who: AdminSession, uploaded: Result<UploadedSite, Response>) -
     let UploadedSite { context, file, .. } = match uploaded {
         Ok(uploaded) => uploaded,
         Err(refused) if refused.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE => {
-            return upload_page(&ui, &html! {}, Some(Text::KumaTooBig), None);
+            return upload_page(&ui, true, &html! {}, Some(Text::KumaTooBig), None);
         }
         Err(refused) => return refused,
     };
     let Some(upload) = file else {
         let host = on_hosts(&context).await;
-        return upload_page(&ui, &host, Some(Text::KumaNoFile), None);
+        let two_step = super::common::two_step(&context);
+        return upload_page(&ui, two_step, &host, Some(Text::KumaNoFile), None);
     };
     let checks = match tokio::task::spawn_blocking(move || read_upload(upload)).await {
         Ok(Ok(checks)) => checks,
         Ok(Err(refused)) => {
             let host = on_hosts(&context).await;
-            return upload_page(&ui, &host, Some(refused_text(refused)), None);
+            let two_step = super::common::two_step(&context);
+            return upload_page(&ui, two_step, &host, Some(refused_text(refused)), None);
         }
         Err(_) => return server_error(crate::auth::AuthError::Interrupted),
     };

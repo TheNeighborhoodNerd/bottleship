@@ -178,6 +178,12 @@ async fn upload_page(
                     @for (word, name, _) in FROM { option value=(word) selected[word == start] { (name) } }
                 }
             }
+            // Said before a file is chosen, not after it has gone up.
+            @if !super::common::two_step(context) {
+                div.import-piece data-from=(words::FROM_TWO_STEP) {
+                    (crate::web::ui::two_factor_gate(ui, Text::ImportNeedsTwoStep))
+                }
+            }
             div.import-piece data-from="beszel" {
                 (on_hosts.headed(ui, App::Beszel))
                 @if on_hosts.has(App::Beszel) { h2 { (words::FROM_HERE) } }

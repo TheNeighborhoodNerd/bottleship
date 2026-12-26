@@ -9588,6 +9588,29 @@ async fn menu_links(server: &Server) -> Vec<(String, String, String)> {
         .unwrap()
 }
 
+/// An import that needs two-factor says so before a file is chosen, not
+/// after it has gone up (0.0.7).
+#[tokio::test]
+async fn imports_say_they_need_two_factor_before_a_file_is_chosen() {
+    const SAID: &str = "This import needs a sign-in with two-factor.";
+    let server = Server::new().await;
+    let pages = ["/admin/import", "/admin/uptime/import"];
+
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    for path in pages {
+        let page = server.get(&mut admin, BOTTLESHIP, path).await;
+        let said = page.body.find(SAID).expect(path);
+        let file = page.body.find("type=\"file\"").expect(path);
+        assert!(said < file, "{path}: {}", page.body);
+    }
+
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    for path in pages {
+        let page = server.get(&mut admin, BOTTLESHIP, path).await;
+        assert!(!page.body.contains(SAID), "{path}: {}", page.body);
+    }
+}
+
 // #481 (2026-12-06): Organizr has no dashboard, so there is
 // an Import entry under Server.
 #[tokio::test]
