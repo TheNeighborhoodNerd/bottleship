@@ -42,6 +42,7 @@
 - **Editing on a Podman host no longer closes a port to IPv6 (fix).** It happened while the host hadn't said yet which engine it has.
 - **Copies made for an import are also cleared when Bottleship or Ghostship starts.** They were already deleted once read.
 - **Ghostship's own log on the host also says when an app's file was copied for an import**, from which container and how it ended.
+- **Importing the database of an app that is running waits for a quiet moment (fix).** This is about apps that keep no separate file of newest changes. If the app keeps writing, the page says to try again.
 
 ## 0.0.6 (2026-12-25)
 

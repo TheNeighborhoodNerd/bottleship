@@ -12,6 +12,8 @@
 //! round (the same salts, bytes 16 to 24 of its header), every page the
 //! database may have been missing or halfway through is in the second log
 //! too, and SQLite puts the two together. Otherwise it is copied again.
+//! An app that keeps no such log writes into the database itself: there the
+//! host makes sure nothing was written meanwhile (`ghostship_engine::still`).
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
