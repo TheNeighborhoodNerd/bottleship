@@ -11,6 +11,8 @@
 - **New stack and Add app are back (fix).** Under Containers → Stacks, each host that lets
   Bottleship write stacks has the two buttons again, also before it has any stack. They went
   missing when the host's Stacks tab moved there.
+- **The search box on Containers → Stacks searches (fix).** It opened the list again without the
+  words typed. A search on one host now stays on that host.
 - **Name boxes check what you type again (fix).** Current browsers rejected the rule on the stack
   name and template key boxes and so checked nothing before sending. The server refused bad names
   all along.

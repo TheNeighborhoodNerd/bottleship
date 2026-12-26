@@ -2631,6 +2631,10 @@ async fn old_hosts_list_tabs_forward_to_their_new_sections() {
             "/containers?part=containers&q=web&view=table",
         ),
         ("/machines?tab=stacks", "/containers?part=stacks"),
+        (
+            "/machines?tab=stacks&q=web",
+            "/containers?part=stacks&q=web",
+        ),
         ("/machines?tab=logs", "/containers?part=logs"),
         ("/machines?tab=network", "/admin/network-map?tab=clients"),
         ("/machines?tab=hardware", "/admin/network-map?tab=diagram"),
