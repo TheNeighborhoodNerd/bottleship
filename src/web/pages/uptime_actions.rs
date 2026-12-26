@@ -116,10 +116,18 @@ pub async fn confirm_delete(_who: AdminSession, context: Context) -> Response {
                 .into_iter()
                 .find(|m| m.address == wanted)
                 .map(|m| m.name);
-            Ok((own, name, uptime::removed::offered_again(db, &wanted)?))
+            let yours = uptime::removed::shared_web_checks(db)?
+                .remove(&uptime::same_check(&wanted))
+                .unwrap_or_default();
+            Ok((
+                own,
+                name,
+                uptime::removed::offered_again(db, &wanted)?,
+                yours,
+            ))
         })
         .await;
-    let (own, name, offered) = match found {
+    let (own, name, offered, yours) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -132,8 +140,11 @@ pub async fn confirm_delete(_who: AdminSession, context: Context) -> Response {
         p { strong { (name) } }
         p { code { (address) } }
         p { (ui.t(Text::MonitorDeleteBody)) }
-        @if own == Own::Borrowed {
+        @if own == Own::Borrowed || !yours.is_empty() {
             p { (ui.t(if offered { Text::MonitorDeleteStays } else { Text::MonitorDeleteStaysPublic })) }
+        }
+        @for check in &yours {
+            p { (ui.t(Text::MonitorDeleteOwnWeb)) (' ') strong { (check) } }
         }
         @if may_change(&context) {
             form method="post" action=(ADMIN_MONITOR_DELETE) {
@@ -614,14 +625,19 @@ async fn confirm_bulk_delete(context: &Context, wanted: Vec<String>) -> Response
         .state
         .db
         .read(move |db| {
-            let mut go: Vec<(String, String, bool)> = Vec::new();
+            let mut go: Vec<(String, String, bool, Vec<String>)> = Vec::new();
             let all = uptime::monitors(db, now())?;
+            let shared = uptime::removed::shared_web_checks(db)?;
             for address in wanted {
                 let Some(monitor) = all.iter().find(|m| m.address == address) else {
                     continue;
                 };
-                let borrowed = owner(db, &address)? == Own::Borrowed;
-                go.push((address, monitor.name.clone(), borrowed));
+                let yours = shared
+                    .get(&uptime::same_check(&address))
+                    .cloned()
+                    .unwrap_or_default();
+                let stays = !yours.is_empty() || owner(db, &address)? == Own::Borrowed;
+                go.push((address, monitor.name.clone(), stays, yours));
             }
             Ok(go)
         })
@@ -637,10 +653,13 @@ async fn confirm_bulk_delete(context: &Context, wanted: Vec<String>) -> Response
             p { (ui.t(Text::MonitorBulkNothingToDelete)) }
         } @else {
             ul {
-                @for (_, name, borrowed) in &go {
+                @for (_, name, stays, yours) in &go {
                     li {
                         strong { (name) }
-                        @if *borrowed { (' ') span.hint { (ui.t(Text::MonitorBulkStays)) } }
+                        @if *stays { (' ') span.hint { (ui.t(Text::MonitorBulkStays)) } }
+                        @for check in yours {
+                            (' ') span.hint { (ui.t(Text::MonitorDeleteOwnWeb)) (' ') (check) }
+                        }
                     }
                 }
             }

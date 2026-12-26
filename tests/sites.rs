@@ -13876,6 +13876,16 @@ async fn a_deleted_check_shared_with_an_app_can_be_added_again() {
         server.db.call(move |db| db.execute(sql, [])).await.unwrap();
     }
     let delete = "address=https%3A%2F%2Fm.example%3A443";
+    // The question says that the web check goes too, one or ticked.
+    let says = "Your own web page check at the same address goes too";
+    let one = ["/admin/monitor/delete?", delete].concat();
+    let asked = server.get(&mut admin, BOTTLESHIP, &one).await;
+    assert!(asked.body.contains(says), "{}", asked.body);
+    let ticked = ["do=delete&", delete].concat();
+    let asked = server
+        .post(&mut admin, "/admin/monitor/bulk", &ticked)
+        .await;
+    assert!(asked.body.contains(says), "{}", asked.body);
     let gone = server
         .post(&mut admin, "/admin/monitor/delete", delete)
         .await;
