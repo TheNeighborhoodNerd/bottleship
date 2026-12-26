@@ -8066,6 +8066,30 @@ table.container-table.ct-list tr.pod-in > th.ct-name { position: relative; paddi
 .pod-in > th.ct-name::after { inset-block-start: 50%; inline-size: 0.75rem; border-block-start-width: 1px; }
 .ct-list mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) { .pod-toggle .icon { transition: none; } }
+/* On a phone a container is two or three short lines, not one for every column:
+   its tick, name and state, then its host, image and quick links. The other
+   columns are on its own page. */
+@media (max-width: 40rem) {
+  table.container-table.ct-rows, table.container-table.ct-rows tbody { display: block; }
+  table.container-table.ct-rows tbody tr { display: grid; grid-template: "pick name state" auto "pick host quick" auto "pick image quick" auto / 2.25rem minmax(0, 1fr) auto; align-items: center; column-gap: var(--s1); margin: 0; padding: var(--s2) var(--s3) var(--s2) var(--s2); border-block-start: 1px solid var(--hairline); }
+  table.container-table.ct-rows tbody tr > :is(th, td) { display: none; border: 0; padding: 0; max-inline-size: none; }
+  table.container-table.ct-rows tbody tr > .pick-cell { display: block; grid-area: pick; inline-size: auto; }
+  table.container-table.ct-rows tbody tr > .ct-name { display: block; grid-area: name; font-size: 0.9375rem; min-block-size: 1.75rem; align-content: center; }
+  table.container-table.ct-rows tbody tr > .ct-state { display: block; grid-area: state; justify-self: end; }
+  table.container-table.ct-rows tbody tr > .ct-host { display: block; grid-area: host; }
+  table.container-table.ct-rows tbody tr > .image:not(:empty) { display: block; grid-area: image; }
+  table.container-table.ct-rows tbody tr > .quick-actions { display: block; grid-area: quick; justify-self: end; }
+  /* The colour is the whole line's, not each part's. */
+  table.container-table.ct-list.ct-rows tbody tr > :is(th, td), table.container-table.ct-list.ct-rows tbody tr:is(:hover, .container-problem) > :is(th, td), table.container-table.ct-list.ct-rows tbody tr.pod-row:is(.pod-row, .pod-problem) > :is(th, td) { background: none; }
+  table.container-table.ct-rows tr.container-problem, table.container-table.ct-rows tr.pod-row.pod-problem { background: color-mix(in srgb, var(--problem) 13%, transparent); }
+  table.container-table.ct-rows tr.pod-row { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+  table.container-table.ct-rows tr.pod-row.pod-warning { background: color-mix(in srgb, var(--important) 10%, transparent); }
+  table.container-table.ct-rows tr.pod-row > :is(.ct-host, .image) { padding-inline-start: 1.2rem; }
+  .ct-rows .pod-toggle { min-block-size: 2.5rem; font-size: 1rem; }
+  table.container-table.ct-rows tbody tr.pod-in { position: relative; padding-inline-start: 2.1rem; }
+  table.container-table.ct-rows tr.pod-in > th.ct-name { position: static; padding-inline-start: 0; }
+  .ct-rows .pod-in > th.ct-name::before, .ct-rows .pod-in > th.ct-name::after { inset-inline-start: 1.1rem; }
+}
 
 /* Images, volumes, networks and events: the same panel as the container list. */
 .ct-tools { padding: var(--s3) var(--s4); }
