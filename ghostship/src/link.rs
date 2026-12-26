@@ -1651,7 +1651,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let allowed = state_now!().allowed(settings);
                         let refused = ghostship_engine::app_files::refusal(&allowed)
                             .or_else(|| ghostship_proto::app_files::problem(&asked.act).map(str::to_string));
+                        // Written on the machine itself too, not only in
+                        // Bottleship's Activity.
+                        let copying = crate::engine_answers::copy_asked(&asked.act).map(|what| shown(&what));
                         if let Some(why) = refused {
+                            if let Some(what) = copying {
+                                eprintln!("Bottleship asked to {what}: refused ({why})");
+                            }
                             answer!(id, Err::<String, String>(why));
                             continue;
                         }
@@ -1668,6 +1674,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             let answer = tokio::time::timeout(Duration::from_secs(600), work)
                                 .await
                                 .unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() });
+                            if let Some(what) = copying {
+                                eprintln!("Bottleship asked to {what}: {}", shown(&crate::engine_answers::copy_outcome(&answer)));
+                            }
                             let _ = finished_tx.send(answer).await;
                         });
                     }
