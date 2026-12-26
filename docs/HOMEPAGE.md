@@ -31,7 +31,11 @@ The welcome message is plain text, up to 2000 characters. A blank line starts a 
 A page you designed, shown full screen with no Bottleship menu around it. It is on **Settings → Homepage**, under **Build your own**:
 
 1. Pick who it is for, choose an HTML file (or a zip with `index.html` at the top and its pictures, CSS and scripts in it), and press **Upload and use**.
-2. Bottleship makes a page called Home, open to everyone and shown full screen, and chooses it for that audience. The other audiences stay as they were.
+2. Bottleship makes a page called Home, shown full screen, and chooses it for that audience. The other audiences stay as they were.
+
+Who can open the page follows who you picked: a page for visitors is open to everyone, one for Users to
+anyone signed in, one for Power Users or Super Users to that rank and higher, and one for Admins to
+admins only. Choosing the same page for someone else doesn't change this; change it under **Pages**.
 
 Relative links (`css/home.css`, `pictures/logo.png`) work the same as anywhere on the web. **AI instructions** on the same page holds the rules to give an AI that writes the page, with a **Download as AGENTS.md** button.
 

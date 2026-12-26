@@ -6,7 +6,7 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::access::Viewer;
+use crate::access::{Access, Viewer};
 use crate::apps::AppId;
 use crate::auth::{AdminSession, AuthError, GroupId, HOME_WELCOME_MAX_CHARS, HomeSettings, Rank};
 use crate::content::PageId;
@@ -16,15 +16,15 @@ use crate::home::{Audience, Choice, TileGroup};
 use crate::sites::SiteId;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::common::{
-    ADMIN_LANDING, ADMIN_LANDING_AI_RULES, ADMIN_LANDING_GROUPS, ADMIN_LANDING_HTML, answer,
-    problem_for, redirect, server_error,
+    ADMIN_LANDING, ADMIN_LANDING_AI_RULES, ADMIN_LANDING_GROUPS, ADMIN_LANDING_HTML, ADMIN_PAGE,
+    answer, problem_for, redirect, server_error,
 };
 use crate::web::pages::home::{Resolved, reach_of, resolve};
 use crate::web::shell::Reach;
 use crate::web::text::Text;
 use crate::web::ui::{
     Checkbox, NoticeKind, Problem, Ui, checkboxes, field_problem, hidden_field, notice, page,
-    problem_list, secondary_button, submit_button,
+    problem_list, screen_reader_context, secondary_button, submit_button,
 };
 use crate::web::{AppState, Context, Posted, now};
 
@@ -135,6 +135,33 @@ struct Row {
     fixed: Vec<(Choice, Text)>,
     groups: Vec<(Text, Vec<Offer>)>,
     usable: bool,
+    /// The chosen page is open to more people than this audience: in what
+    /// words, and the page's number.
+    wider: Option<(Text, i64)>,
+}
+
+/// Whom a page is open to beyond `audience`, in words; nothing when it is
+/// open to no more than them. Visitors are everyone already.
+fn open_beyond(access: &Access, audience: Audience) -> Option<Text> {
+    let theirs = match audience {
+        Audience::Visitors => return None,
+        Audience::Users => 1,
+        Audience::PowerUsers => 2,
+        Audience::SuperUsers => 3,
+        Audience::Admins => 4,
+    };
+    let (reach, says) = match access {
+        Access::Everyone => (0, Text::HomePageOpenEveryone),
+        Access::SignedIn | Access::RankAndAbove(Rank::User) => (1, Text::HomePageOpenSignedIn),
+        Access::RankAndAbove(Rank::PowerUser) => (2, Text::HomePageOpenPowerUsers),
+        Access::RankAndAbove(Rank::SuperUser) => (3, Text::HomePageOpenSuperUsers),
+        // Who is in a group can be anyone: more than admins alone.
+        Access::Groups(groups) if !groups.is_empty() => (3, Text::HomePageOpenGroups),
+        Access::Admins | Access::Groups(_) | Access::RankAndAbove(Rank::CoAdmin | Rank::Admin) => {
+            return None;
+        }
+    };
+    (reach < theirs).then_some(says)
 }
 
 async fn usable_for(
@@ -190,12 +217,19 @@ async fn rows(
             }
         }
         let usable = usable_for(state, &viewer, reach, current).await?;
+        let mut wider = None;
+        if let Choice::Page(id) = current
+            && let Some(page) = state.pages().by_id(&Viewer::Admin, PageId::new(id)).await?
+        {
+            wider = open_beyond(&page.access, audience).map(|says| (says, id));
+        }
         rows.push(Row {
             audience,
             current,
             fixed,
             groups,
             usable,
+            wider,
         });
     }
     Ok(rows)
@@ -320,7 +354,8 @@ fn build_your_own(ui: &Ui, said: Option<&str>) -> Markup {
             form method="post" action=(ADMIN_LANDING_HTML) enctype="multipart/form-data" novalidate {
                 div.field {
                     label.label for="landing_html_for" { (ui.t(Text::LandingHtmlFor)) }
-                    select.text-input id="landing_html_for" name="audience" {
+                    p.hint #landing_html_for-hint { (ui.t(Text::LandingHtmlForHint)) }
+                    select.text-input id="landing_html_for" name="audience" aria-describedby="landing_html_for-hint" {
                         @for audience in Audience::ALL {
                             option value=(audience.field()) { (ui.t(audience_label(audience))) }
                         }
@@ -359,11 +394,23 @@ pub async fn ai_rules(_who: AdminSession) -> Response {
         .into_response()
 }
 
-/// `POST /admin/landing/html`: your own HTML (a file or a zip with
-/// `index.html`) becomes a full-screen page open to everyone, and is chosen
-/// as Home for the audience asked for, in one step.
-pub async fn upload_html(who: AdminSession, uploaded: crate::web::UploadedSite) -> Response {
+/// Who may open a page uploaded for `audience`: them, and the ranks above.
+/// Choosing a page for someone never changes it.
+fn uploaded_access(audience: Audience) -> crate::access::Access {
     use crate::access::Access;
+    match audience {
+        Audience::Visitors => Access::Everyone,
+        Audience::Users => Access::SignedIn,
+        Audience::PowerUsers => Access::RankAndAbove(Rank::PowerUser),
+        Audience::SuperUsers => Access::RankAndAbove(Rank::SuperUser),
+        Audience::Admins => Access::Admins,
+    }
+}
+
+/// `POST /admin/landing/html`: your own HTML (a file or a zip with
+/// `index.html`) becomes a full-screen page open to the audience asked for,
+/// and is chosen as Home for them, in one step.
+pub async fn upload_html(who: AdminSession, uploaded: crate::web::UploadedSite) -> Response {
     use crate::content::{Layout, PageForm, SaveOutcome};
     let crate::web::UploadedSite {
         context,
@@ -396,7 +443,7 @@ pub async fn upload_html(who: AdminSession, uploaded: crate::web::UploadedSite) 
             body: String::new(),
             layout: Layout::Plain,
             draft: false,
-            access: Access::Everyone,
+            access: uploaded_access(audience),
             description: String::new(),
         };
         match pages.create(&who, form, false, context.from, now()).await {
@@ -731,6 +778,15 @@ fn audience_row(ui: &Ui, row: &Row) -> Markup {
                                 @let word = offer.choice.word();
                                 option value=(word) selected[word == current] { (offer.label) }
                             }
+                        }
+                    }
+                }
+                @if let Some((says, id)) = row.wider {
+                    p.hint {
+                        (ui.t(says)) (' ')
+                        a href=(format!("{}?id={id}", ADMIN_PAGE)) {
+                            (ui.t(Text::HomePageChangeAccess))
+                            (screen_reader_context(ui, Text::ForName, &ui.t(audience_label(row.audience))))
                         }
                     }
                 }
