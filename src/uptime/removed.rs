@@ -45,6 +45,32 @@ impl App {
     }
 }
 
+/// An app's addresses, as [`same_check`] spells them.
+pub struct AppAt {
+    pub name: String,
+    /// Where it is checked.
+    pub checked: String,
+    /// The whole address a click opens, its path included, without a `#…`
+    /// part (an import leaves that out of its addresses too).
+    pub clicked: Option<String>,
+}
+
+/// Every app's addresses, for an import to tell what is already here.
+pub fn app_addresses(db: &Connection) -> rusqlite::Result<Vec<AppAt>> {
+    Ok(apps(db)?
+        .into_iter()
+        .filter_map(|app| {
+            let checked = check_address(&app.address, &app.ping_address)?;
+            Some(AppAt {
+                checked: same_check(&checked),
+                clicked: front_page(&app.address)
+                    .map(|_| same_check(app.address.split('#').next().unwrap_or(&app.address))),
+                name: app.name,
+            })
+        })
+        .collect())
+}
+
 fn apps(db: &Connection) -> rusqlite::Result<Vec<App>> {
     db.prepare(
         "SELECT name, address, ping_address, off_boards_since IS NOT NULL

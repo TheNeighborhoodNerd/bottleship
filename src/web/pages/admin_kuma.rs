@@ -21,10 +21,11 @@ use crate::auth::{AdminSession, TwoStepAdminSession};
 use crate::dashboards::check::{LookedUp, look_up_all};
 use crate::uptime::kuma::{self, Becomes, KumaCheck, Note, Planned, Refused, Why};
 use crate::uptime::probes::Probe;
+use crate::uptime::removed::Removed;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
-    ADMIN_UPTIME, ADMIN_UPTIME_IMPORT, ADMIN_UPTIME_IMPORT_CONFIRM, answer, redirect, server_error,
-    tell_admin_after,
+    ADMIN_MONITOR, ADMIN_UPTIME, ADMIN_UPTIME_IMPORT, ADMIN_UPTIME_IMPORT_CONFIRM, answer,
+    redirect, server_error, tell_admin_after,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -331,6 +332,8 @@ async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -
                 }))
             }
         }
+        // Here, as the same file again may bring nothing and have no last page.
+        (stays_off_markup(&ui, &kuma::stays_off(&shown)))
         @if two_step && !coming.is_empty() {
             form method="post" action=(ADMIN_UPTIME_IMPORT_CONFIRM) {
                 (hidden_field("ticket", &ticket))
@@ -422,11 +425,31 @@ pub(super) fn why_markup(ui: &Ui, why: &Why) -> Markup {
         Why::DnsType(kind) => html! { (ui.t(Text::KumaWhyDnsType)) (' ') code { (kind) } },
         Why::DnsConditions => html! { (ui.t(Text::KumaWhyDnsConditions)) },
         Why::AlreadyChecked(name) => html! { (ui.t(Text::KumaWhyAlready)) (' ') strong { (name) } },
+        Why::CheckRemoved(gone) => {
+            html! { (ui.t(Text::KumaWhyRemoved)) (' ') strong { (gone.name) } }
+        }
         Why::SameAs(name) => html! { (ui.t(Text::KumaWhySameAs)) (' ') strong { (name) } },
         Why::TooMany => {
             html! { (ui.t(Text::KumaWhyTooMany { most: crate::uptime::probes::MOST })) }
         }
         Why::Forbidden => html! { (ui.t(Text::KumaWhyForbidden)) },
+    }
+}
+
+/// The addresses an import left unchecked because their check is off, and
+/// where to turn one on. Nothing when there are none.
+pub(super) fn stays_off_markup(ui: &Ui, off: &[Removed]) -> Markup {
+    html! {
+        @if !off.is_empty() {
+            (crate::web::ui::section(ui, "stays-off-heading", Text::ImportStaysOffHeading, Some(html! { (ui.t(Text::ImportStaysOffHint)) }), html! {
+                ul {
+                    @for one in off {
+                        li { strong { (one.name) } (' ') code { (one.address) } }
+                    }
+                }
+                p { a href=([ADMIN_MONITOR, "#monitor-removed"].concat()) { (ui.t(Text::ImportStaysOffLink)) } }
+            }))
+        }
     }
 }
 
@@ -515,6 +538,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
             p { (ui.t(Text::KumaRefusedNow)) }
             ul { @for name in &made.refused_now { li { (name) } } }
         }
+        (stays_off_markup(&ui, &made.stays_off))
         p { a href=(ADMIN_UPTIME) { (ui.t(Text::UptimeBackToChecks)) } }
     };
     page(&ui, Text::KumaDoneTitle, false, main)

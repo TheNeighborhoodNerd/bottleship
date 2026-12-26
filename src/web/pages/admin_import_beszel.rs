@@ -584,6 +584,7 @@ fn done_page(done: &Done) -> Response {
             }
             @if !done.refused.is_empty() { p { (words::beszel_refused(&done.refused)) } }
             @if !done.made.refused_now.is_empty() { p { (words::beszel_checks_refused(&done.made.refused_now)) } }
+            (admin_kuma::stays_off_markup(&ui, &done.made.stays_off))
             @if done.checks() + done.places > 0 {
                 p.import-go {
                     @if done.checks() > 0 { a href=(ADMIN_UPTIME) { (words::BESZEL_TO_CHECKS) } }
