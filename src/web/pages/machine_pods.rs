@@ -17,7 +17,7 @@ use crate::web::pages::common::{
     redirect,
 };
 use crate::web::pages::container_page::container_address;
-use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Posted, now};
 
@@ -187,7 +187,7 @@ fn remove_page(machine: &Machine, pod: &Pod) -> Response {
             (hidden_field("sure", "yes"))
             button.button.button-danger type="submit" { (words::pod_remove_button(&pod.name, pod.members.len())) }
         }
-        a.button.button-secondary href=(tab_address(&machine.id, Tab::Containers)) { (words::CANCEL) }
+        a.button.button-secondary href=(containers_section::address(Part::Containers, Some(&machine.id))) { (words::CANCEL) }
     };
     page_titled(&ui, &heading, false, main)
 }
@@ -213,7 +213,7 @@ pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
     }
     let pod = answer(&answers, "pod").to_string();
     let Some(action) = PodAction::from_word(answer(&answers, "action")) else {
-        return redirect(&tab_address(&id, Tab::Containers));
+        return redirect(&containers_section::address(Part::Containers, Some(&id)));
     };
     if !words::container_name_ok(&pod) {
         return redirect(ADMIN_MACHINES);
@@ -222,7 +222,7 @@ pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
         let token = machines::keep_answer(ok, said);
         redirect(
             &[
-                tab_address(&id, Tab::Containers).as_str(),
+                containers_section::address(Part::Containers, Some(&id)).as_str(),
                 "&answer=",
                 &token,
             ]
@@ -300,7 +300,7 @@ pub async fn create(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
         let token = machines::keep_answer(ok, said);
         redirect(
             &[
-                tab_address(&id, Tab::Containers).as_str(),
+                containers_section::address(Part::Containers, Some(&id)).as_str(),
                 "&answer=",
                 &token,
             ]

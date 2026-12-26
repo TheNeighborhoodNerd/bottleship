@@ -11,8 +11,10 @@ use crate::machines::bulk::{self, BulkRefused, ItemState, Job, Pick};
 use crate::machines::{self, words};
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{
-    ADMIN_MACHINES_BULK, CONTAINERS_CHANGES, MACHINES, MACHINES_BULK, redirect,
+    ADMIN_MACHINE, ADMIN_MACHINES_BULK, CONTAINERS, CONTAINERS_CHANGES, MACHINES, MACHINES_BULK,
+    next_page, redirect,
 };
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::pages::not_found;
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Context, Posted};
@@ -113,12 +115,37 @@ pub fn with_all(address: &str) -> String {
     [address, join, "all=1"].concat()
 }
 
+/// Whether an address is one of the pages a bulk change is started from in
+/// the Containers section: the list, or "What is changing".
+fn a_container_list(address: &str) -> bool {
+    let path = address.split('?').next().unwrap_or("");
+    path == CONTAINERS || path == CONTAINERS_CHANGES
+}
+
+/// Where a bulk change sends you back: the page it was pressed on, as the
+/// form says it, if that is one of ours; else the list.
 fn back_address(back: &str) -> String {
-    match back {
-        "updates" => [MACHINES, "?tab=updates"].concat(),
-        "changes" => [CONTAINERS_CHANGES, "?from=update"].concat(),
-        "section" => [crate::web::pages::common::CONTAINERS, "?part=containers"].concat(),
-        _ => [MACHINES, "?tab=containers"].concat(),
+    if back == "updates" {
+        return [MACHINES, "?tab=updates"].concat();
+    }
+    next_page(back)
+        .filter(|address| a_container_list(address))
+        .unwrap_or_else(|| containers_section::address(Part::Containers, None))
+}
+
+/// `address` with the answer to show on it.
+fn with_answer(address: &str, token: &str) -> String {
+    let join = if address.contains('?') { "&" } else { "?" };
+    [address, join, "answer=", token].concat()
+}
+
+/// The words of the link back to `address`, after a run.
+fn back_words(address: &str) -> &'static str {
+    // A host's settings page is under Hosts too.
+    if matches!(address.split('?').next(), Some(MACHINES | ADMIN_MACHINE)) {
+        words::BULK_BACK
+    } else {
+        words::CHANGES_BACK
     }
 }
 
@@ -127,9 +154,13 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let back = back_address(crate::web::pages::common::answer(&answers, "back"));
+    // "What is changing" shows its own answers; a run it starts goes back
+    // to the list it was opened from.
+    let list = next_page(crate::web::pages::common::answer(&answers, "list"))
+        .filter(|address| a_container_list(address));
     let refused = |said: &str| {
         let token = machines::keep_answer(false, said.to_string());
-        redirect(&[back.as_str(), "&answer=", &token].concat())
+        redirect(&with_answer(&back, &token))
     };
     let Some(action) =
         ContainerAction::from_word(crate::web::pages::common::answer(&answers, "action"))
@@ -167,7 +198,7 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
     {
         let (ok, said) = queue_for_window(&context, &admin, checked).await;
         let token = machines::keep_answer(ok, said);
-        return redirect(&[back.as_str(), "&answer=", &token].concat());
+        return redirect(&with_answer(&back, &token));
     }
     let hub = machines::Hub::new(context.state.db.clone());
     match bulk::start(
@@ -177,7 +208,7 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
         context.from,
         Job::Act(action),
         checked,
-        None,
+        Some(list.unwrap_or_else(|| back.clone())),
     ) {
         Some(token) => redirect(&[MACHINES_BULK, "?run=", &token].concat()),
         None => refused(words::BULK_BUSY),
@@ -363,7 +394,7 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
         None => html! {
             h1 { (words::BULK_RUN_TITLE) }
             p.notice role="status" { (words::BULK_RUN_GONE) }
-            p { a href=(MACHINES) { (words::BULK_BACK) } }
+            p { a href=(containers_section::address(Part::Containers, None)) { (words::CHANGES_BACK) } }
         },
         Some(run) if run.job.shows_progress() => {
             let names: Vec<&str> = match &run.job {
@@ -377,7 +408,7 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                 _ if run.items.len() == 1 && run.back.as_deref().is_some_and(to_a_container) => {
                     words::RUN_BACK_CONTAINER
                 }
-                _ => words::BULK_BACK,
+                _ => run.back.as_deref().map_or(words::CHANGES_BACK, back_words),
             };
             html! {
                 h1 { (words::run_heading(run.job.word(), &names)) }
@@ -386,7 +417,7 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                 p {
                     @match &run.back {
                         Some(address) => { a href=(address) { (back) } }
-                        None => { a href=(MACHINES) { (words::BULK_BACK) } }
+                        None => { a href=(containers_section::address(Part::Containers, None)) { (words::CHANGES_BACK) } }
                     }
                 }
             }
@@ -399,7 +430,8 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
                 (run_list(&run))
                 @if run.finished() { p role="status" { (words::BULK_RUN_FINISHED) } }
             }
-            p { a href=(MACHINES) { (words::BULK_BACK) } }
+            @let address = run.back.clone().unwrap_or_else(|| containers_section::address(Part::Containers, None));
+            p { a href=(address) { (back_words(&address)) } }
         },
     };
     page_titled(&ui, words::BULK_RUN_TITLE, false, main)

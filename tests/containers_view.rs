@@ -579,7 +579,9 @@ async fn only_a_container_with_a_newer_image_is_marked() {
     for shown in [
         "Image update available",
         "#circle-arrow-up",
-        "/containers/changes#c-machine-0001-sonarr",
+        // The row's arrow keeps the way back to this list.
+        "/containers/changes?list=",
+        "#c-machine-0001-sonarr",
         "Needs update",
         "Update all",
     ] {

@@ -789,6 +789,20 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     } else {
         shell::Shell::default()
     };
+    // A container page under another address keeps the Containers side menu.
+    let beside = match &session_seen {
+        Some(crate::auth::Session::Admin(_) | crate::auth::Session::TwoStepAdmin(_))
+            if wants_shell && on_main && !joining =>
+        {
+            pages::containers_section::beside_for(
+                &state.db,
+                request.uri().path(),
+                request.uri().query().unwrap_or(""),
+            )
+            .await
+        }
+        _ => None,
+    };
     // The Containers menu is folded in this browser: only its cookie says so.
     let shell = shell::Shell {
         section_folded: hosted::cookie_value(
@@ -797,6 +811,7 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
         )
         .as_deref()
             == Some("1"),
+        beside,
         logs_view: hosted::cookie_value(request.headers(), logs_view::cookie_name(exposure))
             .map(|text| logs_view::LogsView::from_cookie(&text))
             .unwrap_or_default(),

@@ -59,6 +59,9 @@ pub struct Shell {
     /// browser last left it (a small cookie, so no one has to be signed in
     /// to a setting for it).
     pub section_folded: bool,
+    /// The Containers side menu for a container page whose address is
+    /// elsewhere (`None` on every other page).
+    pub beside: Option<crate::web::pages::containers_section::Beside>,
     /// How the Logs screen shows its lines, as this browser last left it (also a cookie).
     pub logs_view: crate::web::logs_view::LogsView,
     /// Pages and subdomains in the top bar, as this person chose (on by default).
@@ -478,6 +481,7 @@ pub async fn build(
         items: assemble(&found, &rows, &viewer).into(),
         signed_in_plain: false,
         section_folded: false,
+        beside: None,
         logs_view: crate::web::logs_view::LogsView::default(),
     })
 }
@@ -1531,8 +1535,17 @@ fn menu_item_here(ui: &Ui, entry: &MenuEntry) -> bool {
         MenuItem::Activity => [ADMIN_ACTIVITY, ADMIN_VISITS, ADMIN_MAP]
             .iter()
             .any(|path| is_in(ui, path)),
+        // Container pages keep their old addresses under Hosts and Settings;
+        // whoever is on one is in Containers, not there.
+        MenuItem::Containers => is_in(ui, entry.href) || in_containers(ui),
+        MenuItem::Machines => is_in(ui, entry.href) && !in_containers(ui),
         _ => is_in(ui, entry.href),
     }
+}
+
+fn in_containers(ui: &Ui) -> bool {
+    let path = ui.here.split('?').next().unwrap_or("");
+    crate::web::pages::containers_section::part_of(path).is_some()
 }
 
 /// Whether the page is drawn in the Default theme, or a template on its layout. Only for how things look

@@ -8843,6 +8843,8 @@ main.shared-map-main > section.card.shared-map-card { max-inline-size: none; ove
 .lr-hosts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); }
 @media (max-width: 48rem) {
   .containers-section .ct-frame, .containers-section .ct-frame:has(> .ct-menu-folded) { grid-template-columns: minmax(0, 1fr); }
+  /* A form or a progress page under another address: what was asked for comes first, the menu after. */
+  .ct-beside > .ct-menu { order: 1; }
   .lr, .lr:has(.lr-tools) { grid-template-columns: minmax(0, 1fr); }
   .lr-side, .lr:has(.lr-tools) .lr-side { position: static; max-block-size: 14rem; }
   main select { max-inline-size: 100%; }

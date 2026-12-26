@@ -372,6 +372,10 @@ pub fn page_with_meta(
         }
         None => main,
     };
+    let main = match &ui.shell.beside {
+        Some(side) => crate::web::pages::containers_section::beside(side, main),
+        None => main,
+    };
     let full_title = browser_title(ui, &title, has_problems, here_path == "/");
     let mode = match ui.shell.mode {
         crate::auth::ViewMode::Auto => None,
@@ -382,9 +386,13 @@ pub fn page_with_meta(
     // Bottleship's own rules only: custom and plugin CSS could hide the
     // Co-Admin notices or dress one button up as another there (#213).
     let own_styles_only = own_styles_only(here_path);
-    let settings_area = ui.shell.who == crate::web::shell::Who::Admin
+    let admin_page = ui.shell.who == crate::web::shell::Who::Admin
         && crate::web::shell::is_in(ui, crate::web::pages::common::ADMIN_HOME)
         && !crate::web::shell::own_admin_page(ui);
+    // A stack's pages and the container forms sit under `/admin` without
+    // being settings: they are Containers'.
+    let container_page = crate::web::pages::containers_section::part_of(here_path).is_some();
+    let settings_area = admin_page && !container_page;
     // Email and Cloudflare are drawn compact in one column of short groups and folds,
     // not two columns of sections (bottleship.css, "Every Settings page, compact").
     let one_column = settings_area
@@ -530,6 +538,9 @@ pub fn page_with_meta(
                             (crate::web::shell::settings_menu(ui))
                             (content)
                         }
+                    } @else if admin_page {
+                        // Still asks before what was typed there is lost.
+                        div data-unsaved=(ui.t(Text::SettingsUnsavedAsk)) { (content) }
                     } @else {
                         (content)
                     }

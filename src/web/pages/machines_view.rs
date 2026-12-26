@@ -175,17 +175,6 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
     } else {
         None
     };
-    // Hosts > Containers: the Containers section's own list, for every host.
-    let containers_part = if top == machines_all::Top::Containers {
-        let shown: Vec<(Machine, Option<Reading>)> = found
-            .iter()
-            .filter(|(machine, ..)| machine.paired)
-            .map(|(machine, latest, ..)| (machine.clone(), latest.clone()))
-            .collect();
-        crate::web::pages::containers_section::containers_part(&context, &who, &shown, None).await
-    } else {
-        html! {}
-    };
     // Kept system services, counted for the table's column.
     let services_counts = if top == machines_all::Top::Machines && as_list {
         let ids: Vec<String> = machine_list.iter().map(|m| m.id.clone()).collect();
@@ -244,8 +233,6 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                 ))
             } @else if let Some(usage) = usage_part {
                 (usage)
-            } @else if top == machines_all::Top::Containers {
-                (containers_part)
             } @else {
             // M2: the servers at the top and centre; the view and live
             // updates in a side panel on the right. M4: the Usage switch is

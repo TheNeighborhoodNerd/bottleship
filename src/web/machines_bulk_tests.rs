@@ -133,3 +133,42 @@ fn a_long_refusal_is_short_in_the_row_and_whole_behind_the_fold() {
     assert_eq!(apart.matches(words::BULK_DETAILS).count(), 1, "{apart}");
     assert!(apart.contains("data-keep=\"m/web\""), "{apart}");
 }
+
+#[test]
+fn the_way_back_never_leaves_the_site() {
+    use crate::web::pages::containers_section::list_address;
+    let list = "/containers?part=containers";
+    let long = ["/containers?q=", &"a".repeat(4000)].concat();
+    for (asked, goes) in [
+        (
+            "/containers?part=containers&q=arr",
+            "/containers?part=containers&q=arr",
+        ),
+        ("/containers/changes?list=x", "/containers/changes?list=x"),
+        ("updates", "/machines?tab=updates"),
+        ("https://evil.example/containers", list),
+        ("//evil.example/containers", list),
+        ("/\\evil.example/containers", list),
+        ("javascript:alert(1)", list),
+        ("/containers?q=a\nb", list),
+        ("/account", list),
+        (long.as_str(), list),
+        ("", list),
+    ] {
+        assert_eq!(back_address(asked), goes, "{asked}");
+    }
+    for (here, shown) in [
+        (
+            "/containers?part=containers&answer=abc&q=x&all=1",
+            "/containers?part=containers&q=x",
+        ),
+        ("https://evil.example/containers?q=x", list),
+        ("//evil.example/containers?q=x", list),
+        ("javascript:alert(1)?q=x", list),
+    ] {
+        assert_eq!(list_address(here, None), shown, "{here}");
+    }
+    assert_eq!(back_words("/admin/machine?id=a"), words::BULK_BACK);
+    assert_eq!(back_words("/machines?tab=updates"), words::BULK_BACK);
+    assert_eq!(back_words(list), words::CHANGES_BACK);
+}

@@ -799,7 +799,7 @@
 // another is saved or the page is left. Remember which forms were changed,
 // and ask first. Without scripts nothing is asked, as before.
 (function () {
-  var layout = document.querySelector(".settings-layout[data-unsaved]");
+  var layout = document.querySelector("[data-unsaved]");
   if (!layout) return;
   var ask = layout.getAttribute("data-unsaved");
   var main = layout.querySelector("main");
