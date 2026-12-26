@@ -1258,6 +1258,12 @@ is one, two buttons stand beside **Pause updates** (which only pauses the page's
 **Needs update** lists just those containers, and **Update all** opens **What is changing**, as the
 arrow does. Updating a container clears its mark.
 
+**Needs update** has the same tools as Hosts → Updates. **Update checks**, one line above the list,
+opens to each host's last check, update window and **Check now**. A row says underneath what named
+volumes a newer image may change, or why the container can't be updated; **State → Can't be
+updated** lists only those. With containers ticked, **Update in the window** stands beside
+**Update**.
+
 **What is changing** (for an admin who has passed the second step) has one card for each image:
 the version now and the newer one, the day it was built, the release notes, the named volumes
 whose data the new version may change, and a tick box for each container. **Update** then works
@@ -1317,7 +1323,7 @@ than 3 seconds, Ghostship's own log says so (`podman logs ghostship`).
 
 A machine's Settings page has an **Update window**: the days, the time it starts (in the site's
 time zone, Settings → General) and how many hours it lasts (1 to 12). **Update in the window**
-on the Updates tab puts the ticked containers in that machine's queue; they run in the window, one
+(under Containers → Needs update, or on the Updates tab) puts the ticked containers in that machine's queue; they run in the window, one
 at a time, until the window ends. A start time that doesn't exist on the night the clocks go
 forward starts at the first minute after; one that happens twice when they go back starts at the
 first. If the machine is offline in its window, its updates wait for the next one and the Updates

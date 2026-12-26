@@ -9007,3 +9007,25 @@ html.a11y-contrast .run-steps li:not(.done, .now, .failed) { border-block-start-
   .run-part > span:nth-of-type(2), .run-part > span:nth-of-type(3) { display: none; }
 }
 @media (forced-colors: active) { .run-card progress { forced-color-adjust: none; --fill: CanvasText; background: GrayText; } }
+
+/* Containers, where updates are looked at: the checks folded above the list,
+   and a line under a row for what a newer image means there. */
+.ct-checks { margin-block-end: var(--s5); }
+.ct-checks > summary { cursor: pointer; justify-content: flex-start; }
+.ct-checks > summary::before { content: "\25B8"; color: var(--muted); }
+.ct-checks[open] > summary::before { content: "\25BE"; }
+.ct-checks .container-table { inline-size: 100%; }
+.ct-checks .table-scroll { position: relative; }
+.ct-checks .container-table th[scope="row"] { white-space: nowrap; }
+table.container-table.ct-list tbody tr.ct-note > td { padding-block-start: 0; border-block-start: 0; white-space: normal; overflow: visible; }
+/* Short lines: the list can be wider than its box, and the words stay in sight. */
+.ct-note p { margin: 0; max-inline-size: 55ch; font-size: 0.8125rem; }
+/* The number takes the button's own text colour: a theme's dark button hid it. */
+.ct-needs-update .ct-count { color: inherit; }
+/* The narrow list hides cells: the note's words come back, under its row. */
+@media (max-width: 40rem) {
+  table.container-table.ct-rows tbody tr.ct-note { display: block; border-block-start: 0; padding-block-start: 0; }
+  table.container-table.ct-list.ct-rows tbody tr.ct-note > td:last-child { display: block; padding-inline-start: 2.25rem; }
+}
+/* The box draws the last edge: a row line under it pokes past the round corners. */
+.ct-checks .container-table tbody tr:last-child > * { border-block-end: 0; }

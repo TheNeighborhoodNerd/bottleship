@@ -668,8 +668,28 @@ pub(crate) async fn containers_part(
     let show = machines_all::Show::from_key(context.query.get("show").unwrap_or(""));
     let search = context.query.get("q").unwrap_or("");
     let buttons = machines_all::update_buttons(place, shown, &extra, show, search, arrange);
+    // Where updates are looked at: the checks above, a note under a row.
+    extra.notes = matches!(show, machines_all::Show::Updates | machines_all::Show::Cant);
+    let checks = if extra.notes {
+        let ids: Vec<String> = list.iter().map(|machine| machine.id.clone()).collect();
+        context
+            .state
+            .db
+            .read(move |db| {
+                let windows = crate::web::pages::machines_updates::window_lines(db, &ids, at)?;
+                Ok((machines::updates::all(db)?, windows))
+            })
+            .await
+            .map(|(rows, windows)| {
+                crate::web::pages::machines_updates::checks(&list, &rows, &windows, &back)
+            })
+            .unwrap_or_default()
+    } else {
+        html! {}
+    };
     html! {
         (crate::web::pages::machines_tabs::live_controls_after(&buttons))
+        (checks)
         div data-live="all-containers" {
             (machines_all::containers(
                 place,
