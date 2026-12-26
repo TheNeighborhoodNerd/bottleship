@@ -143,6 +143,14 @@ pub fn image_name(image: &str) -> String {
     name.to_string()
 }
 
+/// What an app signs in with, where it asks for something and none is saved:
+/// the words for "it still needs one".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Login {
+    Key,
+    NameAndPassword,
+}
+
 /// An integration, read and checked.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +225,19 @@ pub struct Integration {
     /// round 2). Built-in files only; every sentence has evidence.
     #[serde(default)]
     pub privacy: Option<PrivacySheet>,
+}
+
+impl Integration {
+    /// What to ask for when a connection to this app has nothing saved.
+    pub fn login(&self) -> Option<Login> {
+        if self.name_and_password.is_some() {
+            Some(Login::NameAndPassword)
+        } else if self.needs_key || !matches!(self.sign_in, SignIn::None) {
+            Some(Login::Key)
+        } else {
+            None
+        }
+    }
 }
 
 /// What an app records about each person, in short sentences the privacy

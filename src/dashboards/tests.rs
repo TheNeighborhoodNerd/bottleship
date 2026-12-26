@@ -739,6 +739,7 @@ fn a_lines_link_is_for_admins_only() {
         view: "movies",
         lines: Some(vec![linked("/movie/alien-1979")]),
         problem: None,
+        missing: None,
         fetched_at: Some(AT),
     });
     for (viewer, at_home) in [

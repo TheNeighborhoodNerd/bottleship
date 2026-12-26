@@ -13,6 +13,7 @@ use super::homarr_plan::{BoardPlan, Connection, Parent, What};
 use crate::auth::{AdminSession, Event, WidgetSealer, record_admin_change};
 use crate::boards::reads::CONNECTIONS;
 use crate::hub_site::HubSiteId;
+use crate::integrations::Login;
 use crate::search::EngineForm;
 use crate::widgets::Service;
 
@@ -24,11 +25,21 @@ pub struct Made {
     pub boards: usize,
     pub items: usize,
     pub apps: usize,
-    /// The names of the connections made (those already here aren't).
-    pub connections: Vec<String>,
+    /// The connections made (those already here aren't).
+    pub connections: Vec<NewConnection>,
     pub engines: usize,
     /// The app items made, each with its app's place in the list.
     pub app_items: Vec<(i64, usize)>,
+}
+
+/// A connection the import made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewConnection {
+    pub id: i64,
+    pub name: String,
+    /// What it still needs before the app answers. `None`: nothing is asked
+    /// for, or what it needs came across (a repository's name).
+    pub login: Option<Login>,
 }
 
 /// Where and by whom.
@@ -478,7 +489,12 @@ fn connection_id(
         Some(("", name.as_str())),
         saving.from,
     )?;
-    made.connections.push(name);
+    let login = if connection.place.is_some() {
+        None
+    } else {
+        crate::integrations::registry::find(db, connection.kind)?.and_then(|found| found.login())
+    };
+    made.connections.push(NewConnection { id, name, login });
     Ok(id)
 }
 

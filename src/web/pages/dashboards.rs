@@ -15,10 +15,12 @@ use crate::auth::{Session, UserSession};
 use crate::boards::shape::{self, Child, Shape};
 use crate::boards::{faces, notes, reads};
 use crate::dashboards::{Dashboard, DashboardId, Tile, TileKind};
+use crate::integrations::Login;
 use crate::web::Context;
 use crate::web::board_day;
 use crate::web::clock::Moment;
 use crate::web::now;
+use crate::web::pages::admin_connections::connection_form_url;
 use crate::web::pages::common::{
     ADMIN_BOARD_CARD, ADMIN_BOARD_ITEM, ADMIN_BOARD_REFRESH, ADMIN_BOARD_SAVE,
     ADMIN_BOARD_SETTINGS, ADMIN_BOARD_TASK, ADMIN_DASHBOARD, ADMIN_TILE_SIZE, ADMIN_TILES_ARRANGE,
@@ -2618,10 +2620,57 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
     )
 }
 
+/// Which connections of an item still need a login, with the way to each
+/// one's form. For admins, who can add it; visitors learn nothing.
+fn missing_logins(ui: &Ui, tile: &Tile) -> Option<Markup> {
+    if ui.shell.who != crate::web::shell::Who::Admin {
+        return None;
+    }
+    let missing: std::collections::BTreeMap<i64, (&str, Login)> = tile
+        .reads
+        .iter()
+        .filter_map(|read| Some((read.connection, (read.name.as_str(), read.missing?))))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    Some(html! {
+        @for (connection, (name, login)) in &missing {
+            @let (needs, add) = match login {
+                Login::Key => (Text::ConnectionNeedsKey, Text::ConnectionAddIt),
+                Login::NameAndPassword => {
+                    (Text::ConnectionNeedsNameAndPassword, Text::ConnectionAddThem)
+                }
+            };
+            p.widget-note {
+                (ui.t_with(needs, name)) (crate::imports::words::SPACE)
+                a href=(connection_form_url(*connection)) {
+                    (ui.t(add))
+                    span.visually-hidden { (crate::imports::words::SPACE) (name) }
+                }
+            }
+        }
+    })
+}
+
 /// What a weather, feeds or calendar item shows (step 48, 64e), from what
 /// its connections last said. One that fails leaves the others showing;
-/// why is for the App connections page, not for visitors.
+/// why is for the App connections page, not for visitors. An admin is also
+/// told, above what the others show, which app still needs its login: under
+/// it, a small item would hide the line below its scroll.
 fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
+    let view = lines_view(ui, tile, now, dashboard);
+    // Where nothing else shows, `lines_view` has drawn the asking itself.
+    match missing_logins(ui, tile) {
+        Some(asks) if !matches!(view, WidgetView::Drawn(_)) => {
+            WidgetView::Drawn(Box::new(html! { (asks) (view_markup(view)) }))
+        }
+        _ => view,
+    }
+}
+
+/// The item's own lines, or why there are none.
+fn lines_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
     let note = |text: Text| WidgetView::Note(ui.t(text).into_owned());
     if tile.reads.is_empty() {
         // Neither the missing nor the queued: nothing is asked for.
@@ -2646,7 +2695,11 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
     let waiting = |read: &&reads::Read| {
         read.lines.is_none() && !(read.view == "library" && read.problem.is_none())
     };
+    let asks = missing_logins(ui, tile);
     if tile.reads.iter().all(|read| read.lines.is_none()) {
+        if let Some(asks) = asks {
+            return WidgetView::Drawn(Box::new(asks));
+        }
         return note(if tile.reads.iter().any(|read| read.problem.is_some()) {
             Text::WidgetUnavailable
         } else {
@@ -2700,6 +2753,9 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
         ),
     };
     if lines.is_empty() {
+        if let Some(asks) = asks {
+            return WidgetView::Drawn(Box::new(asks));
+        }
         // An app that can't be read isn't one with nothing to show.
         return note(if tile.reads.iter().any(|read| read.problem.is_some()) {
             Text::WidgetUnavailable
@@ -3000,6 +3056,12 @@ pub async fn status(context: Context) -> Response {
         Ok(day) => day.into_string(),
     };
     let at = now();
+    // This request loads no page frame, so `ui` doesn't say who is asking.
+    // An admin's items must say the same after a refresh as on the page.
+    let mut for_reads = ui.clone();
+    if is_admin(context.session.as_ref()) {
+        for_reads.shell.who = crate::web::shell::Who::Admin;
+    }
     let widgets: Vec<Value> = dashboard
         .tiles
         .iter()
@@ -3011,7 +3073,7 @@ pub async fn status(context: Context) -> Response {
             | TileKind::Containers
             | TileKind::Alerts
             | TileKind::Graph => Some((tile, local_view(&ui, tile, at))),
-            kind if kind.is_connected() => Some((tile, reads_view(&ui, tile, at, id.get()))),
+            kind if kind.is_connected() => Some((tile, reads_view(&for_reads, tile, at, id.get()))),
             _ => None,
         })
         .map(|(tile, view)| {
