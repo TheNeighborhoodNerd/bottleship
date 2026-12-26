@@ -111,6 +111,9 @@ async fn pods_and_containers(
 const NAMES_LIMIT: Duration = Duration::from_secs(3);
 /// How long Podman is left alone after giving no answer in time.
 const SILENT_FOR: Duration = Duration::from_secs(60);
+/// For the log, once each time it starts and ends.
+const TOO_SLOW: &str = "The container engine took more than 3 seconds to list its containers, so Bottleship may not show which pod they are in, or which are unhealthy. Ghostship asks again every minute.";
+const IN_TIME_AGAIN: &str = "The container engine lists its containers in time again.";
 /// More names than one list holds: those of containers long gone are dropped.
 const MAX_NAMES: usize = 1000;
 
@@ -150,9 +153,22 @@ pub struct PodNames {
     /// The engine has no pods to ask for (Docker).
     none: bool,
     wait_until: Option<tokio::time::Instant>,
+    /// The last time it was asked, the answer took too long.
+    slow: bool,
 }
 
 impl PodNames {
+    /// Notes whether the engine answered in time. What to log, when that
+    /// changed: a slow one would otherwise fill the log.
+    pub(crate) fn answered(&mut self, in_time: bool) -> Option<&'static str> {
+        let was_slow = std::mem::replace(&mut self.slow, !in_time);
+        match (was_slow, in_time) {
+            (false, false) => Some(TOO_SLOW),
+            (true, true) => Some(IN_TIME_AGAIN),
+            _ => None,
+        }
+    }
+
     /// Asks the engine at `socket` which pods its containers are in. Docker
     /// says once that it has no such call, and isn't asked again.
     pub async fn refresh(&mut self, socket: &Path) {
@@ -161,7 +177,14 @@ impl PodNames {
             return;
         }
         let asked = libpod::get_with_status(socket, "containers/json?all=true");
-        match tokio::time::timeout(NAMES_LIMIT, asked).await {
+        let answer = tokio::time::timeout(NAMES_LIMIT, asked).await;
+        // One that gave no answer at all (it is off) is neither.
+        if !matches!(answer, Ok(Err(_)))
+            && let Some(said) = self.answered(answer.is_ok())
+        {
+            eprintln!("{said}");
+        }
+        match answer {
             Ok(Ok((200, body))) => {
                 if let Ok(found) = libpod::parse_containers(&body) {
                     self.learn(&found);
