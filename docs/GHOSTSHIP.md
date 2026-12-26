@@ -315,14 +315,43 @@ With **update** allowed, each container on a machine's page has an **Update** bu
 5. otherwise removes the old container. The old image is kept, and volumes are never removed.
 
 One update runs at a time per machine, and while a container is being updated every other action
-on it waits. The button answers straight away ("updating…"); the outcome goes in
-Settings → Activity a few minutes later. If something goes wrong that can't be put back, the alert
+on it waits. The button opens a page that shows [how far it is](#watching-an-update); the outcome
+also goes in Settings → Activity. If something goes wrong that can't be put back, the alert
 "App update went wrong" says to check it by hand.
 
 If Bottleship loses the connection while an update runs, the update still finishes, but its
 outcome only shows in Ghostship's own log (`docker logs ghostship`) until warnings kept while
 Bottleship is away arrive (step 44e). If Ghostship itself stops halfway, it puts the old container
 back when it starts again.
+
+### Watching an update
+
+**Update**, **Recreate**, a stack's **Deploy** (also the editor's "save and deploy") and **With
+selected, Update** each open a page with a block for every container. The one being worked on opens by itself: a square for every part of
+the image, a bar for each part being downloaded (with its size, and a speed and time left worked
+out from the bytes reported), and the steps (download, stopping, making new, starting, stays
+up, and putting back when it comes to that). **Show details** has each part in the engine's
+words and Ghostship's message, and stays after a failure.
+
+- Only what the engine says is shown. **Docker** names every part at once and says the bytes,
+  also while unpacking. **Podman** names a part when it gets to it, says bytes about once a
+  second (nothing for a part done within one) and doesn't say when it unpacks.
+- For a **compose** stack, compose's output says the parts.
+- A **quadlet** container's update downloads the new image first, so its parts show. So does a
+  quadlet stack's Deploy (and Undo), for each image the host doesn't have yet (up to 10 minutes,
+  before the units start, so systemd's limit on a start doesn't cut a long download off; other
+  changes on that host don't wait for it, unless two are downloading at once). A **Stop** sent
+  during the download is done, but the deploy asked before it then starts the stack again: stop
+  it once more when the deploy has finished. Podman downloads the rest itself as a unit starts,
+  saying nothing, so only the step shows: an `.image` or `.build` unit, a name without its
+  registry or with a variable, a unit with `Pull=` other than `missing`, with its own pull or
+  platform arguments or with a condition, and a stack with drop-ins.
+- The page keeps the newest state, so reloading it or opening it later (for an hour) shows where
+  things are. It moves by itself; **Pause** stops that. Without JavaScript, reload it.
+- A machine needs a Ghostship of this version or newer; until then its block says to update it.
+  Ghostship can't update itself from Bottleship, so there is no such page for it.
+- Bottleship keeps this in memory only. Ghostship sends at most about one message a second for
+  an update, and never waits for Bottleship: a slow link can't slow an update down.
 
 ## Quadlets (Podman run by systemd)
 
@@ -1265,7 +1294,8 @@ On the Containers table, a machine's Containers tab and the Updates tab, tick th
 **With selected** (Start, Stop, Restart, Update) and **Apply**; **Select all shown** ticks what
 the filter shows. At most 50 at a time. Machines work side by side; on one machine, one container
 after another, and each update waits for the last to finish. The run's page shows each one as
-waiting, working, done, refused (with Ghostship's words) or no answer. The run goes on if you close
+waiting, working, done, refused (with Ghostship's words) or no answer; for updates it also shows
+[how far each one is](#watching-an-update). The run goes on if you close
 the page, and every action is in Settings → Activity. A container Ghostship protects has no tick
 box.
 

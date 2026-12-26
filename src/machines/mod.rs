@@ -32,6 +32,7 @@ pub mod map;
 pub mod notes;
 pub mod portainer;
 pub mod portainer_words;
+pub mod progress;
 pub mod range;
 pub mod reach;
 pub mod registries;

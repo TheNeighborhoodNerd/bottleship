@@ -141,6 +141,7 @@ pub mod machines_changes;
 pub mod machines_disks;
 pub mod machines_file;
 pub mod machines_limits;
+pub mod machines_run;
 pub mod machines_services;
 pub mod machines_shared;
 pub mod machines_stacks;

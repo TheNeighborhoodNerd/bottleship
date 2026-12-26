@@ -7,7 +7,7 @@ use ghostship_proto::{Container, ContainerAction};
 use maud::{Markup, html};
 
 use crate::auth::TwoStepAdminSession;
-use crate::machines::bulk::{self, BulkRefused, ItemState, Pick};
+use crate::machines::bulk::{self, BulkRefused, ItemState, Job, Pick};
 use crate::machines::{self, words};
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{
@@ -175,8 +175,9 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
         context.state.db.clone(),
         admin,
         context.from,
-        action,
+        Job::Act(action),
         checked,
+        None,
     ) {
         Some(token) => redirect(&[MACHINES_BULK, "?run=", &token].concat()),
         None => refused(words::BULK_BUSY),
@@ -347,6 +348,10 @@ pub fn run_list(run: &bulk::Run) -> Markup {
     }
 }
 
+fn to_a_container(address: &str) -> bool {
+    address.starts_with(crate::web::pages::common::CONTAINERS_ONE)
+}
+
 /// `GET /machines/bulk?run=<token>`.
 pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
     let token = context.query.get("run").unwrap_or("");
@@ -360,9 +365,35 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
             p.notice role="status" { (words::BULK_RUN_GONE) }
             p { a href=(MACHINES) { (words::BULK_BACK) } }
         },
+        Some(run) if run.job.shows_progress() => {
+            let names: Vec<&str> = match &run.job {
+                Job::Deploy(deploy) => vec![deploy.shown.as_str()],
+                _ => run.items.iter().map(|(_, name, _)| name.as_str()).collect(),
+            };
+            let back = match &run.job {
+                Job::Deploy(_) => words::RUN_BACK_STACK,
+                Job::Recreate { .. } => words::RUN_BACK_CONTAINER,
+                // One container's own Update button.
+                _ if run.items.len() == 1 && run.back.as_deref().is_some_and(to_a_container) => {
+                    words::RUN_BACK_CONTAINER
+                }
+                _ => words::BULK_BACK,
+            };
+            html! {
+                h1 { (words::run_heading(run.job.word(), &names)) }
+                @if run.items.len() > 1 { p.lead { (words::bulk_run_action(run.job.word())) } }
+                (crate::web::pages::machines_run::body(&run))
+                p {
+                    @match &run.back {
+                        Some(address) => { a href=(address) { (back) } }
+                        None => { a href=(MACHINES) { (words::BULK_BACK) } }
+                    }
+                }
+            }
+        }
         Some(run) => html! {
             h1 { (words::bulk_run_heading(run.items.len())) }
-            p.lead { (words::bulk_run_action(run.action.word())) }
+            p.lead { (words::bulk_run_action(run.job.word())) }
             @if !run.finished() { (crate::web::pages::machines_tabs::live_controls()) }
             div data-live="bulk-run" {
                 (run_list(&run))

@@ -28,6 +28,11 @@ static LAST_HEARD: AtomicI64 = AtomicI64::new(0);
 /// whichever session started them).
 static SESSION: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<FromGhostship>>> =
     std::sync::Mutex::new(None);
+/// The open session's sender, once its Bottleship asked for update progress
+/// (#686): the sender itself is kept, so progress can never go into a session
+/// that didn't ask.
+static PROGRESS_SESSION: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<FromGhostship>>> =
+    std::sync::Mutex::new(None);
 /// This session's Bottleship said it knows Suricata's messages (step 50,
 /// `ToGhostship::SecurityWanted`). Forgotten with the session: an older
 /// Bottleship never gets them.
@@ -55,6 +60,9 @@ const MAX_MESSAGE: usize = 300;
 pub fn set_session(sender: Option<tokio::sync::mpsc::Sender<FromGhostship>>) {
     SECURITY_WANTED.store(false, Ordering::SeqCst);
     HOST_WATCH_WANTED.store(false, Ordering::SeqCst);
+    *PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     CONNECTED.store(sender.is_some(), Ordering::SeqCst);
     *SESSION
         .lock()
@@ -79,6 +87,27 @@ pub fn want_host_watch() {
 /// Whether this session's Bottleship knows host watch's away lines.
 pub fn host_watch_wanted() -> bool {
     HOST_WATCH_WANTED.load(Ordering::SeqCst)
+}
+
+/// This session's Bottleship shows update progress (#686).
+pub fn want_progress(sender: tokio::sync::mpsc::Sender<FromGhostship>) {
+    *PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+}
+
+/// Sends an update's progress if the open session asked for it and has room
+/// now; it never waits.
+pub fn send_progress(progress: &ghostship_proto::progress::UpdateProgress) -> bool {
+    PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|sender| {
+            sender
+                .try_send(FromGhostship::UpdateProgress(progress.clone()))
+                .is_ok()
+        })
 }
 
 fn is_host_watch(entry: &Entry) -> bool {

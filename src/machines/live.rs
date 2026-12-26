@@ -519,6 +519,36 @@ impl Hub {
         answer
     }
 
+    /// [`Hub::recreate`], and waits for its outcome as
+    /// [`Hub::act_and_wait`] does.
+    pub async fn recreate_and_wait(&self, machine: &str, container: &str, pull: bool) -> Answer {
+        let (answer, outcome) = self.recreate_started(machine, container, pull).await;
+        self.outcome(answer, outcome).await
+    }
+
+    /// [`Hub::recreate`], with its place in line for the outcome.
+    pub async fn recreate_started(
+        &self,
+        machine: &str,
+        container: &str,
+        pull: bool,
+    ) -> (Answer, Outcome) {
+        let outcome = await_update(machine, container);
+        (self.recreate(machine, container, pull).await, outcome)
+    }
+
+    /// An update's request, with its place in line for the outcome.
+    pub async fn update_started(&self, machine: &str, container: &str) -> (Answer, Outcome) {
+        let outcome = await_update(machine, container);
+        let answer = self.act(machine, ContainerAction::Update, container).await;
+        (answer, outcome)
+    }
+
+    /// What came of an update that `answer` says started (or didn't).
+    pub async fn outcome(&self, answer: Answer, outcome: Outcome) -> Answer {
+        outcome_of(answer, outcome).await
+    }
+
     /// Rename or remove a container (C5 Task 2).
     pub async fn change(
         &self,
@@ -550,27 +580,8 @@ impl Hub {
         if action != ContainerAction::Update {
             return self.act(machine, action, container).await;
         }
-        let (told, outcome) = tokio::sync::oneshot::channel();
-        update_waiters()
-            .entry((machine.to_string(), container.to_string()))
-            .or_default()
-            .push(told);
-        let answer = self.act(machine, action, container).await;
-        if !matches!(answer, Answer::Done(_)) {
-            // No outcome will follow: the receiver goes, so its sender is
-            // dropped at the next outcome.
-            return answer;
-        }
-        match tokio::time::timeout(Duration::from_secs(UPDATE_ANSWER_SECONDS), outcome).await {
-            Ok(Ok((outcome, message))) => {
-                use ghostship_proto::UpdateOutcome;
-                match outcome {
-                    UpdateOutcome::Updated | UpdateOutcome::UpToDate => Answer::Done(message),
-                    _ => Answer::Refused(message),
-                }
-            }
-            _ => Answer::NoAnswer,
-        }
+        let (answer, outcome) = self.update_started(machine, container).await;
+        outcome_of(answer, outcome).await
     }
 
     /// Asks a machine to wake a device (step 52, f154). Only a Ghostship that
@@ -982,6 +993,38 @@ fn update_waiters() -> std::sync::MutexGuard<'static, HashMap<(String, String), 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// An update's place in line for its outcome.
+pub struct Outcome(tokio::sync::oneshot::Receiver<(ghostship_proto::UpdateOutcome, String)>);
+
+/// Waits in line for an update's outcome; called before the request is sent.
+fn await_update(machine: &str, container: &str) -> Outcome {
+    let (told, outcome) = tokio::sync::oneshot::channel();
+    update_waiters()
+        .entry((machine.to_string(), container.to_string()))
+        .or_default()
+        .push(told);
+    Outcome(outcome)
+}
+
+/// What came of an update: `answer` says whether it started.
+async fn outcome_of(answer: Answer, outcome: Outcome) -> Answer {
+    if !matches!(answer, Answer::Done(_)) {
+        // No outcome will follow: the receiver goes, so its sender is
+        // dropped at the next outcome.
+        return answer;
+    }
+    match tokio::time::timeout(Duration::from_secs(UPDATE_ANSWER_SECONDS), outcome.0).await {
+        Ok(Ok((outcome, message))) => {
+            use ghostship_proto::UpdateOutcome;
+            match outcome {
+                UpdateOutcome::Updated | UpdateOutcome::UpToDate => Answer::Done(message),
+                _ => Answer::Refused(message),
+            }
+        }
+        _ => Answer::NoAnswer,
+    }
+}
+
 /// The most of a host's answer that is kept: enough for a whole refusal from
 /// systemd or an engine, which a page folds away (#684).
 const MAX_SAID: usize = 1000;
@@ -1352,6 +1395,7 @@ pub(super) async fn store(
                 Ok(ok)
             }),
             FromGhostship::Forgotten
+            | FromGhostship::UpdateProgress(_)
             | FromGhostship::Result { .. }
             | FromGhostship::LogLines { .. }
             | FromGhostship::Inventory(_)
@@ -1656,6 +1700,11 @@ pub async fn serve_session(
         (
             ghostship_proto::registries::FEATURE_REGISTRIES,
             ToGhostship::RegistriesWanted,
+        ),
+        // #686: without this, Ghostship tells nothing of its updates.
+        (
+            ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
+            ToGhostship::ProgressAsk,
         ),
     ] {
         if !listed.iter().any(|given| given == feature) {
@@ -2105,6 +2154,12 @@ pub async fn serve_session(
                     }
                     continue;
                 }
+                // #686: an update's progress is kept in memory, for the run
+                // that asked for that update.
+                if let FromGhostship::UpdateProgress(progress) = message {
+                    super::progress::take(&machine, progress);
+                    continue;
+                }
                 // C3: a stack's files go to the admin who asked, never stored.
                 if let FromGhostship::StackFiles(page) = message {
                     if asked_here(page.id) {
@@ -2265,6 +2320,7 @@ pub async fn serve_session(
                     | FromGhostship::LogsPage(_)
                     | FromGhostship::Pods { .. }
                     | FromGhostship::Stacks(_)
+                    | FromGhostship::UpdateProgress(_)
                     | FromGhostship::StackFiles(_)
                     | FromGhostship::StackDone(_)
                     | FromGhostship::EngineInfo { .. }
@@ -2359,7 +2415,13 @@ pub async fn serve_session(
                     // per machine (kept across reconnections). One already
                     // stored is only confirmed again.
                     FromGhostship::Away(summary) => match away_gate(&machine, summary.id) {
-                        AwayGate::Store => true,
+                        AwayGate::Store => {
+                            // An update that ended while the link was down.
+                            for update in summary.updates.iter().take(ghostship_proto::MAX_AWAY_UPDATES) {
+                                update_finished(&machine, &update.container, update.outcome, &update.message);
+                            }
+                            true
+                        }
                         AwayGate::AlreadyStored => {
                             let Ok(sealed) = channel.seal(&ToGhostship::AwayKept(ghostship_proto::AwayKept { at: crate::web::now(), id: summary.id })) else { break };
                             if !send_within(&mut socket, Message::Binary(sealed.into())).await {

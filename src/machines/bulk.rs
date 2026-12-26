@@ -15,11 +15,16 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use ghostship_proto::ContainerAction;
+use ghostship_proto::progress::FEATURE_UPDATE_PROGRESS;
+use ghostship_proto::stacks::{StackAction, StackDone, StackFileMark, StackPlace};
 
+use super::asks::StackWrite;
 use super::live::{Answer, Hub};
+use super::progress::{self, Seen};
 use super::words;
 use crate::auth::{AdminSession, Event, record_admin_change};
 use crate::db::Db;
+use crate::stacks::store::Source;
 
 pub const MAX_PICKS: usize = 50;
 pub const MACHINES_AT_ONCE: usize = 4;
@@ -87,10 +92,124 @@ pub struct Pick {
     pub refused: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a run does to each of its items.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Job {
+    Act(ContainerAction),
+    /// Make the container again from its own settings.
+    Recreate {
+        pull: bool,
+    },
+    /// Deploy one compose or quadlet stack (the run's only item).
+    Deploy(Box<Deploy>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deploy {
+    pub place: StackPlace,
+    /// The stack's name as pages show it, and what Activity calls the action.
+    pub shown: String,
+    pub word: &'static str,
+    pub expect: Vec<StackFileMark>,
+    pub by: Option<i64>,
+    /// The editor's "save and deploy": the write that deploys, in place of
+    /// a Deploy of the files as they are.
+    pub save: Option<Box<Save>>,
+}
+
+/// A stack write the page has checked, and what goes with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Save {
+    pub request: StackWrite,
+    /// A converted project's old containers, stopped first.
+    pub stop_first: Vec<String>,
+    pub source: Source,
+    pub template: Option<String>,
+    /// The changed and removed files, for Activity.
+    pub names: Vec<String>,
+}
+
+/// Stops what must stop, writes (and deploys) and notes the stack. `Err`:
+/// a container wouldn't stop, so nothing was written.
+pub async fn save(
+    hub: &Hub,
+    db: &Db,
+    machine: &str,
+    save: &Save,
+    by: Option<i64>,
+) -> Result<Result<StackDone, Answer>, String> {
+    for container in &save.stop_first {
+        if let Answer::Refused(why) = hub.act(machine, ContainerAction::Stop, container).await {
+            return Err(why);
+        }
+    }
+    let done = hub.stack_write(machine, save.request.clone(), by).await;
+    if done.as_ref().is_ok_and(|done| done.ok) {
+        let (id, place, source, template, now) = (
+            machine.to_string(),
+            save.request.place.clone(),
+            save.source,
+            save.template.clone(),
+            crate::web::now(),
+        );
+        let noted = db
+            .call(move |db| {
+                crate::stacks::store::note(db, &id, &place, source, template.as_deref(), by, now)
+            })
+            .await;
+        if let Err(error) = noted {
+            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        }
+    }
+    Ok(done)
+}
+
+impl Job {
+    /// The action's word.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Job::Act(action) => action.word(),
+            Job::Recreate { .. } => "recreate",
+            Job::Deploy(_) => "deploy",
+        }
+    }
+
+    /// The job as its run keeps it for the page: the task has the write.
+    fn kept(&self) -> Job {
+        let mut job = self.clone();
+        if let Job::Deploy(deploy) = &mut job {
+            deploy.save = None;
+        }
+        job
+    }
+
+    /// Whether the run's page shows each item's progress (#686).
+    pub fn shows_progress(&self) -> bool {
+        !matches!(self, Job::Act(action) if *action != ContainerAction::Update)
+    }
+}
+
+/// What a run's page knows of one item beyond its state (#686).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    /// The host's Ghostship is too old to say how it goes.
+    pub silent: bool,
+    /// The newest progress; the last one, once the item ended.
+    pub seen: Option<Seen>,
+    /// What compose or systemd printed (a stack).
+    pub output: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub token: String,
-    pub action: ContainerAction,
+    pub job: Job,
+    /// As `items`, in order; may be shorter (nothing told yet).
+    pub told: Vec<Told>,
+    /// Where the run was started from, for a link back.
+    pub back: Option<String>,
     /// Machine id, container, state; with the machine's name once known.
     pub items: Vec<(String, String, ItemState)>,
     pub names: HashMap<String, String>,
@@ -112,10 +231,26 @@ fn runs() -> std::sync::MutexGuard<'static, Runs> {
 }
 
 fn set(token: &str, index: usize, state: ItemState) {
+    let now = crate::web::now();
+    if let Some(run) = runs().get_mut(token) {
+        if let Some(told) = run.told.get_mut(index) {
+            if state == ItemState::Working {
+                told.started = Some(now);
+            } else if state.finished() && told.started.is_some() {
+                told.ended = Some(now);
+            }
+        }
+        if let Some(item) = run.items.get_mut(index) {
+            item.2 = state;
+        }
+    }
+}
+
+fn tell(token: &str, index: usize, change: impl FnOnce(&mut Told)) {
     if let Some(run) = runs().get_mut(token)
-        && let Some(item) = run.items.get_mut(index)
+        && let Some(told) = run.told.get_mut(index)
     {
-        item.2 = state;
+        change(told);
     }
 }
 
@@ -127,19 +262,34 @@ fn named(token: &str, machine: &str, name: &str) {
 
 /// The run under `token`, if it is still kept.
 pub fn get(token: &str, now: i64) -> Option<Run> {
-    let mut runs = runs();
-    runs.retain(|_, run| now - run.started < RUN_KEPT_SECONDS && run.started <= now + 60);
-    runs.get(token).cloned()
+    let mut run = {
+        let mut runs = runs();
+        runs.retain(|_, run| now - run.started < RUN_KEPT_SECONDS && run.started <= now + 60);
+        runs.get(token).cloned()
+    }?;
+    // The ones working now, as last heard of.
+    let stack = matches!(run.job, Job::Deploy(_));
+    for ((machine, name, state), told) in run.items.iter().zip(&mut run.told) {
+        if *state == ItemState::Working {
+            told.seen = progress::seen(machine, name, stack);
+        }
+    }
+    Some(run)
 }
 
 /// What one machine's part of a run checks before sending: the machine
 /// exists, is paired and allows the action's word.
-fn refusal(machine: Option<&super::Machine>, action: ContainerAction) -> Option<String> {
+fn refusal(machine: Option<&super::Machine>, job: &Job) -> Option<String> {
     match machine {
         None => Some(words::NOT_CONNECTED.to_string()),
         Some(machine) if !machine.paired => Some(words::NOT_CONNECTED.to_string()),
-        Some(machine) if !machine.can_act(action) => Some(words::not_allowed(action.allow_word())),
-        Some(_) => None,
+        // A Recreate and a stack's Deploy are checked as they are asked.
+        Some(machine) => match job {
+            Job::Act(action) if !machine.can_act(*action) => {
+                Some(words::not_allowed(action.allow_word()))
+            }
+            _ => None,
+        },
     }
 }
 
@@ -150,8 +300,9 @@ pub fn start(
     db: Db,
     admin: AdminSession,
     from: IpAddr,
-    action: ContainerAction,
+    job: Job,
     picks: Vec<Pick>,
+    back: Option<String>,
 ) -> Option<String> {
     let token = crate::auth::new_token().ok()?;
     let now = crate::web::now();
@@ -175,7 +326,9 @@ pub fn start(
             token.clone(),
             Run {
                 token: token.clone(),
-                action,
+                job: job.kept(),
+                told: vec![Told::default(); picks.len()],
+                back,
                 items,
                 names: HashMap::new(),
                 started: now,
@@ -201,6 +354,7 @@ pub fn start(
     tokio::spawn(async move {
         let mut machines = Vec::new();
         for (machine, list) in by_machine {
+            let job = job.clone();
             let (hub, db, admin, at_once, token) = (
                 hub.clone(),
                 db.clone(),
@@ -212,7 +366,7 @@ pub fn start(
                 let Ok(_turn) = at_once.acquire_owned().await else {
                     return;
                 };
-                one_machine(&hub, &db, &admin, from, action, &token, &machine, list).await;
+                one_machine(&hub, &db, &admin, from, &job, &token, &machine, list).await;
             }));
         }
         for machine in machines {
@@ -248,13 +402,48 @@ pub fn brief(said: &str) -> Cow<'_, str> {
     [whole, "…"].concat().into()
 }
 
+/// Whether the run was started from one container's own button or form.
+fn single_from_a_page(token: &str) -> bool {
+    runs()
+        .get(token)
+        .is_some_and(|run| run.items.len() == 1 && run.back.is_some())
+}
+
+/// One line in Activity.
+async fn record(
+    db: &Db,
+    admin: &AdminSession,
+    from: IpAddr,
+    host: &str,
+    subject: &'static str,
+    what: String,
+) {
+    let (admin, host, at) = (admin.clone(), host.to_string(), crate::web::now());
+    let logged = db
+        .call(move |db| {
+            record_admin_change(
+                db,
+                at,
+                &admin,
+                Event::SettingChanged,
+                subject,
+                Some((&host, &what)),
+                from,
+            )
+        })
+        .await;
+    if let Err(error) = logged {
+        crate::web::log_problem(&crate::auth::AuthError::Db(error));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn one_machine(
     hub: &Hub,
     db: &Db,
     admin: &AdminSession,
     from: IpAddr,
-    action: ContainerAction,
+    job: &Job,
     token: &str,
     machine: &str,
     list: Vec<(usize, String)>,
@@ -270,30 +459,103 @@ async fn one_machine(
         if let Some(found) = &found {
             named(token, machine, &found.name);
         }
-        if let Some(why) = refusal(found.as_ref(), action) {
+        if let Some(why) = refusal(found.as_ref(), job) {
             set(token, index, ItemState::Refused(why));
             continue;
         }
+        let silent = !found.as_ref().is_some_and(|machine| {
+            machine
+                .features
+                .iter()
+                .any(|word| word == FEATURE_UPDATE_PROGRESS)
+        });
         let name = found.map(|m| m.name).unwrap_or_default();
+        let shows = job.shows_progress();
+        let stack = matches!(job, Job::Deploy(_));
+        if shows {
+            tell(token, index, |told| told.silent = silent);
+            progress::expect(machine, &container, stack);
+        }
         set(token, index, ItemState::Working);
-        let came = hub.act_and_wait(machine, action, &container).await;
-        let what = words::outcome_log(&words::action_log(action.word(), &container), &came);
-        let (admin, at) = (admin.clone(), crate::web::now());
-        let logged = db
-            .call(move |db| {
-                record_admin_change(
-                    db,
-                    at,
-                    &admin,
-                    Event::SettingChanged,
-                    words::LOG_SUBJECT,
-                    Some((&name, &what)),
-                    from,
-                )
-            })
-            .await;
-        if let Err(error) = logged {
-            crate::web::log_problem(&crate::auth::AuthError::Db(error));
+        // One started from a container's own button: who asked is written as
+        // soon as the host accepts, as it always was.
+        let single = single_from_a_page(token);
+        let (came, what) = match job {
+            Job::Act(ContainerAction::Update) if single => {
+                let (answer, waiting) = hub.update_started(machine, &container).await;
+                let what = words::outcome_log(
+                    &words::action_log(ContainerAction::Update.word(), &container),
+                    &answer,
+                );
+                record(db, admin, from, &name, words::LOG_SUBJECT, what).await;
+                (hub.outcome(answer, waiting).await, None)
+            }
+            Job::Act(action) => {
+                let came = hub.act_and_wait(machine, *action, &container).await;
+                let what = words::outcome_log(&words::action_log(action.word(), &container), &came);
+                (came, Some((words::LOG_SUBJECT, what)))
+            }
+            Job::Recreate { pull } => {
+                let (answer, waiting) = hub.recreate_started(machine, &container, *pull).await;
+                let what = words::outcome_log_with_reason(
+                    &words::recreate_log(&container, *pull),
+                    &answer,
+                );
+                record(db, admin, from, &name, words::LOG_SUBJECT, what).await;
+                (hub.outcome(answer, waiting).await, None)
+            }
+            Job::Deploy(deploy) => {
+                let done = match &deploy.save {
+                    Some(write) => save(hub, db, machine, write, deploy.by)
+                        .await
+                        .unwrap_or_else(|why| Err(Answer::Refused(why))),
+                    None => {
+                        hub.stack_act(
+                            machine,
+                            &deploy.place,
+                            StackAction::Deploy,
+                            deploy.expect.clone(),
+                            deploy.by,
+                        )
+                        .await
+                    }
+                };
+                let (came, first) = match done {
+                    Ok(done) => {
+                        // The host's own first line, as Activity always had it.
+                        let first = done.message.lines().next().unwrap_or("").to_string();
+                        tell(token, index, |told| told.output = done.output);
+                        let came = match done.ok {
+                            true => Answer::Done(done.message),
+                            false => Answer::Refused(done.message),
+                        };
+                        (came, first)
+                    }
+                    Err(answer) => {
+                        let said = words::answer(&answer).1;
+                        let first = said.lines().next().unwrap_or("").to_string();
+                        (answer, first)
+                    }
+                };
+                let what = match &deploy.save {
+                    Some(write) => crate::stacks::words::log_write(
+                        crate::stacks::words::LOG_WRITE_AND_DEPLOY,
+                        &deploy.place.name,
+                        &write.names,
+                        &first,
+                    ),
+                    None => crate::stacks::words::log_action(deploy.word, &deploy.shown, &first),
+                };
+                (came, Some((crate::stacks::words::LOG_SUBJECT, what)))
+            }
+        };
+        if shows {
+            // Before the state changes, so the page never loses the last word.
+            let seen = progress::finish(machine, &container, stack);
+            tell(token, index, |told| told.seen = seen);
+        }
+        if let Some((subject, what)) = what {
+            record(db, admin, from, &name, subject, what).await;
         }
         set(
             token,

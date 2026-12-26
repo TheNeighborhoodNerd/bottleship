@@ -5,6 +5,8 @@
 //! back), and the top units start. Every request is checked against the
 //! allow list as it is now; `stack_write` is the host's alone to give.
 
+use ghostship_engine::progress::Tracker;
+use ghostship_proto::progress::Step;
 use std::path::PathBuf;
 
 use ghostship_engine::stacks::{StackFolder, find_files, read_files};
@@ -22,7 +24,9 @@ use ghostship_proto::stacks::check::{
     Refusal, check_compose_files, check_quadlet_files, clashes, file_name_ok, names_overlap,
     stack_name_ok, stack_name_reserved,
 };
-use ghostship_proto::stacks::files::{file_kind, images, marked_protected, stem, unit_names};
+use ghostship_proto::stacks::files::{
+    fetched_at_start, file_kind, images, marked_protected, stem, unit_names,
+};
 use ghostship_proto::stacks::powers::{Limits, bind_sources, normalise};
 use ghostship_proto::stacks::{
     FolderRole, MAX_OUTPUT_LINES, StackActRequest, StackAction, StackDone, StackFile, StackKind,
@@ -43,6 +47,8 @@ pub struct Ways<'a, S: Systemd> {
     pub key: &'a [u8],
     /// The engine, for compose stacks (run through the Docker helper).
     pub docker: Option<&'a bollard::Docker>,
+    /// Where a deploy says what it is doing (#686).
+    pub progress: Tracker,
 }
 
 impl<S: Systemd> Ways<'_, S> {
@@ -105,6 +111,7 @@ pub async fn compose_run(
     folder: &std::path::Path,
     place: &StackPlace,
     verb: ghostship_engine::compose::ComposeVerb,
+    progress: &Tracker,
 ) -> (bool, String, Vec<String>) {
     let Some(docker) = docker else {
         return (
@@ -141,7 +148,10 @@ pub async fn compose_run(
         std::fs::metadata(&socket).ok().map(|meta| meta.gid())
     };
     let config = ghostship_engine::compose::helper_config(&dir, &place.name, verb, &socket, gid);
-    match ghostship_engine::compose::run_helper(docker, &place.name, config).await {
+    if verb == ghostship_engine::compose::ComposeVerb::Up {
+        progress.plan(&[Step::Downloading, Step::Starting]);
+    }
+    match ghostship_engine::compose::run_helper(docker, &place.name, config, progress).await {
         Ok(output) => (true, "Done.".to_string(), output),
         Err((why, output)) => (false, why, output),
     }
@@ -309,9 +319,12 @@ async fn deploy_now<S: Systemd>(
             Vec::new(),
         );
     }
+    ways.progress.then(Step::Starting);
+    ways.progress.step(Step::Starting);
     match act_on_units(sd, &top_units(&files), ContainerAction::Restart).await {
         Ok(said) => (true, "Deployed.".to_string(), said),
         Err((unit, why)) if put_back => {
+            ways.progress.step(Step::PuttingBack);
             let _ = undo_stack(folder, place, &previous, None, &hash);
             let _ = reload(sd, ways.limit).await;
             let restored = current(ways.settings, place);
@@ -344,11 +357,15 @@ fn checked(
 /// Whether the kept earlier version of a stack passes the checks:
 /// `Err(words)` when it doesn't (or can't be read). None kept passes: Undo
 /// itself says there is nothing to put back.
-fn earlier_passes<S: Systemd>(ways: &Ways<'_, S>, place: &StackPlace) -> Result<(), String> {
-    let previous = previous_dir(&ways.settings.data, place);
+fn earlier_passes(
+    settings: &Settings,
+    limits: &Limits,
+    place: &StackPlace,
+) -> Result<Vec<StackFile>, String> {
+    let previous = previous_dir(&settings.data, place);
     let earlier = ghostship_engine::stacks_write::read_previous(&previous, place.kind)?;
     let Some(earlier) = earlier else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let files: Vec<StackFile> = earlier
         .into_iter()
@@ -357,14 +374,94 @@ fn earlier_passes<S: Systemd>(ways: &Ways<'_, S>, place: &StackPlace) -> Result<
             text: String::from_utf8_lossy(&bytes).into_owned(),
         })
         .collect();
-    checked(place.kind, &files, &ways.limits(place))
-        .map(|_| ())
-        .map_err(|refusal| {
-            format!(
-                "The earlier version no longer passes Ghostship's checks, so nothing was undone: {}",
-                refusal.words()
-            )
+    match checked(place.kind, &files, limits) {
+        Ok(_) => Ok(files),
+        Err(refusal) => Err(format!(
+            "The earlier version no longer passes Ghostship's checks, so nothing was undone: {}",
+            refusal.words()
+        )),
+    }
+}
+
+/// The files a request would start, when it deploys a quadlet stack and they
+/// pass what can be checked without the stack lock. For downloading ahead
+/// only: the change itself checks everything again under the lock.
+fn to_be_started(
+    settings: &Settings,
+    allowed: &[String],
+    key: &[u8],
+    request: &ghostship_proto::ToGhostship,
+) -> Option<Vec<StackFile>> {
+    use ghostship_proto::ToGhostship;
+    if !allowed.iter().any(|word| word == "stack_write") {
+        return None;
+    }
+    let place = match request {
+        ToGhostship::StackWrite(asked) if asked.deploy => &asked.place,
+        ToGhostship::StackAct(asked) if asked.action.may_download() => &asked.place,
+        _ => return None,
+    };
+    if place.kind != StackKind::Quadlet {
+        return None;
+    }
+    let folder = own_folder(settings, place).ok()?;
+    let now = current(settings, place);
+    // A drop-in can change what a unit starts, and isn't read here.
+    if is_protected(&now) || has_drop_ins(&folder) || has_drop_ins(&folder.join(&place.name)) {
+        return None;
+    }
+    let limits = Limits::new(allowed, &settings.stack_bind_roots).for_stack(&place.name);
+    match request {
+        ToGhostship::StackWrite(asked) => {
+            let whole = final_set(&now, &asked.files, &asked.remove);
+            checked(place.kind, &whole, &limits).ok()?;
+            Some(whole)
+        }
+        ToGhostship::StackAct(asked) if asked.action == StackAction::Undo => {
+            same_as_seen(&as_files(&now), &asked.expect, &hash_with(key)).ok()?;
+            earlier_passes(settings, &limits, place).ok()
+        }
+        _ => {
+            ready_to_run(settings, &limits, &folder, place).ok()?;
+            Some(now)
+        }
+    }
+}
+
+/// Whether the folder holds a `….d` folder of drop-ins.
+fn has_drop_ins(folder: &std::path::Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_name().to_string_lossy().ends_with(".d")
+                && entry.file_type().is_ok_and(|kind| !kind.is_file())
         })
+    })
+}
+
+/// Podman would download inside systemd, saying nothing, with systemd's
+/// limit on the start running: what the host lacks is fetched first, before
+/// the stack lock is taken, so that nothing waits on a long download.
+async fn fetch_ahead(
+    docker: Option<&bollard::Docker>,
+    files: Option<Vec<StackFile>>,
+    progress: &Tracker,
+) {
+    let (Some(docker), Some(files)) = (docker, files) else {
+        return;
+    };
+    let wanted = fetched_at_start(&files);
+    if wanted.is_empty() || !ghostship_engine::update::is_podman(docker).await {
+        return;
+    }
+    let lacking = ghostship_engine::stacks_deploy::lacking(docker, &wanted).await;
+    if lacking.is_empty() {
+        return;
+    }
+    progress.plan(&[Step::Downloading, Step::Starting]);
+    progress.step(Step::Downloading);
+    ghostship_engine::stacks_deploy::fetch(docker, &lacking, progress).await;
+    // The download is behind us: a refusal from here on isn't its failure.
+    progress.step(Step::Starting);
 }
 
 /// Before anything runs a stack's files: they are checked again as they
@@ -655,6 +752,7 @@ pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) 
                 &folder,
                 &asked.place,
                 ghostship_engine::compose::ComposeVerb::Up,
+                &ways.progress,
             )
             .await;
             answer.ok = ok;
@@ -703,7 +801,7 @@ pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> S
     // Undo puts back only an earlier version that passes the checks as they
     // are now (it may have been kept before they got stricter).
     if asked.action == StackAction::Undo
-        && let Err(why) = earlier_passes(&ways, &asked.place)
+        && let Err(why) = earlier_passes(ways.settings, &ways.limits(&asked.place), &asked.place)
     {
         return done(id, false, why);
     }
@@ -862,7 +960,16 @@ async fn compose_act<S: Systemd>(
     let hash = hash_with(ways.key);
     let limits = ways.limits(&asked.place);
     let ready = || ready_to_run(ways.settings, &limits, folder, &asked.place);
-    let run = |verb| compose_run(ways.docker, ways.settings, folder, &asked.place, verb);
+    let run = |verb| {
+        compose_run(
+            ways.docker,
+            ways.settings,
+            folder,
+            &asked.place,
+            verb,
+            &ways.progress,
+        )
+    };
     let (ok, message, output) = match asked.action {
         StackAction::Deploy | StackAction::Start | StackAction::Restart => match ready() {
             Err(why) => (false, why, Vec::new()),
@@ -935,6 +1042,7 @@ pub async fn handle(
     reloads: &tokio::sync::Mutex<ReloadLimit>,
     docker: Option<&bollard::Docker>,
     request: ghostship_proto::ToGhostship,
+    progress: &Tracker,
 ) -> StackDone {
     let id = request.id().unwrap_or(0);
     let key = match crate::inventory::hash_key(&settings.data) {
@@ -948,6 +1056,12 @@ pub async fn handle(
     if let Some(why) = gate(allowed, &request) {
         return done(id, false, why);
     }
+    fetch_ahead(
+        docker,
+        to_be_started(settings, allowed, &key, &request),
+        progress,
+    )
+    .await;
     let mut limit = reloads.lock().await;
     let (mut answer, place) = match request {
         ghostship_proto::ToGhostship::StackWrite(asked) => {
@@ -960,6 +1074,7 @@ pub async fn handle(
                 rootless,
                 key: &key,
                 docker,
+                progress: progress.clone(),
             };
             (write(ways, asked).await, place)
         }
@@ -973,6 +1088,7 @@ pub async fn handle(
                 rootless,
                 key: &key,
                 docker,
+                progress: progress.clone(),
             };
             (act(ways, asked).await, place)
         }

@@ -37,6 +37,7 @@ mod neighbours;
 mod neighbours6;
 mod own_addresses;
 mod own_file;
+mod progress;
 mod registries;
 mod registry;
 mod scans;

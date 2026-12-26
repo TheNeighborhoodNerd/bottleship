@@ -23,6 +23,7 @@ pub mod logs;
 pub mod logwatch;
 pub mod pods;
 pub mod processes;
+pub mod progress;
 pub mod raw_inspect;
 pub mod reveal;
 pub mod stacks;
