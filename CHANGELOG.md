@@ -61,6 +61,15 @@
   well as their key, under "Use a name and password instead". Tried against the real app:
   qBittorrent 5.3.2, WUD 9.11.0 and Grafana. Gluetun, Komga, Paperless-ngx and pfSense follow
   their documentation or source and are not tried against the real app yet.
+- **Update Ghostship from Bottleship.** A host's page has an **Update Ghostship** button, and the Hosts
+  page one for every host with an older version, one at a time. The host downloads the newest version for
+  the tag it already uses, never an older one, and restarts Ghostship; if that can't reach Bottleship
+  within 5 minutes, the old one is put back. The page shows each step and how it ended, also after a
+  reload or a restart. New hosts have it with "Look after my containers"; one you paired earlier needs
+  one last update by hand, then its own Ghostship code. Tried on throwaway test machines: Podman on
+  Ubuntu (root and rootless quadlet, and `podman run` as root), Fedora with SELinux (root and rootless
+  quadlet), and Docker (with and without Compose). Not tried: `podman run` or Docker in your own
+  account, or a host in everyday use.
 - **A missing login is named.** A Homarr import brings no keys: its last page now links each app to
   its own form, and a dashboard item tells an admin which app needs what.
 - **An update shows its progress.** Update, Recreate, a compose or quadlet stack's Deploy (also

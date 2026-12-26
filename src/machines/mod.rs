@@ -30,6 +30,9 @@ pub mod limits;
 pub mod links;
 pub mod map;
 pub mod notes;
+pub mod own_update;
+pub mod own_update_run;
+pub mod own_update_words;
 pub mod portainer;
 pub mod portainer_words;
 pub mod progress;
@@ -3456,6 +3459,7 @@ pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
         [now - SUMMARY_DAYS * DAY],
     )?;
     usage::tidy(db, now)?;
+    own_update::tidy(db, now)?;
     drive_attributes::tidy(db, now - SUMMARY_DAYS * DAY)?;
     db.execute("DELETE FROM machine_codes WHERE expires_at <= ?1", [now])?;
     // Step 50b: Suricata's alerts past 30 days become counts, for every

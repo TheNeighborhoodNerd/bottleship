@@ -36,6 +36,10 @@ pub enum Step {
     Watching,
     /// The new one failed: the old one is being put back.
     PuttingBack,
+    /// Ghostship's own update: it is about to stop.
+    Restarting,
+    /// And Bottleship waits for the one that comes back.
+    Returning,
     Other,
 }
 
@@ -49,6 +53,8 @@ impl From<String> for Step {
             "starting" => Self::Starting,
             "watching" => Self::Watching,
             "putting_back" => Self::PuttingBack,
+            "restarting" => Self::Restarting,
+            "returning" => Self::Returning,
             _ => Self::Other,
         }
     }

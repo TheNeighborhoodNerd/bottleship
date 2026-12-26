@@ -11826,6 +11826,8 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
             "/admin/machines/allow",
             format!("id={vault}&allow=stats&code=123456"),
         ),
+        // Updating its Ghostship, alone or among other hosts.
+        ("/admin/machines/update-ghostship", format!("id={vault}")),
         // Words that would be signed with a passkey (#610) change nothing
         // either: the form itself is the same route.
         (

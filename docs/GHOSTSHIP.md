@@ -224,7 +224,7 @@ from the start, before you turn anything on.** The words decide what Ghostship r
 | Line | For |
 |---|---|
 | `/var/log/journal`, read-only, and its group | `system_logs` |
-| `/run/dbus/system_bus_socket`, with Docker and with Podman as root | `disks_read`, `network_read`, `accounts_read` |
+| `/run/dbus/system_bus_socket`, with Docker and with Podman as root | `disks_read`, `network_read`, `accounts_read`; with `podman run` as root, `update_ghostship` asks whether `podman-restart.service` is on |
 | `/srv/suricata/log`, read-only, its group, and `GHOSTSHIP_SURICATA_EVE` | `suricata` |
 
 Three things aren't there until you tick a word that needs them under **Set on the host only** and put
@@ -349,9 +349,91 @@ words and Ghostship's message, and stays after a failure.
 - The page keeps the newest state, so reloading it or opening it later (for an hour) shows where
   things are. It moves by itself; **Pause** stops that. Without JavaScript, reload it.
 - A machine needs a Ghostship of this version or newer; until then its block says to update it.
-  Ghostship can't update itself from Bottleship, so there is no such page for it.
 - Bottleship keeps this in memory only. Ghostship sends at most about one message a second for
   an update, and never waits for Bottleship: a slow link can't slow an update down.
+
+## Updating Ghostship
+
+With **update_ghostship** allowed, a host's page has an **Update Ghostship** button. It asks you to
+confirm it's you. Bottleship only says "now": it can't choose an image, a tag or a setting.
+
+1. Ghostship starts a short-lived helper from its own image, named `ghostship-update`. The helper
+   has the data folder, the engine's socket and, for a quadlet, systemd's bus; no network and no
+   capabilities.
+2. The helper downloads the newest image for the tag your file or command already names. It changes
+   nothing if the download fails, if that image is older than what runs or has no version label, if
+   it is newer than Bottleship (update Bottleship first), or if it is the one that was put back last.
+3. It stops Ghostship, copies its keys inside the data folder, starts the new one and waits up to
+   5 minutes for it to reach Bottleship.
+4. If it doesn't, the helper puts the old version back, and keeps trying for some minutes if
+   something is in the way, such as a full disk or an engine that is restarting. Changes are then
+   locked, and 6-digit codes used up to that moment stay refused. What you take away meanwhile
+   (`ghostship unpair`, `ghostship allow reset`, `ghostship passkey forget`, or removing the host in
+   Bottleship) stays taken away.
+
+The button is refused while something else on the host is being changed, and while the update runs
+Ghostship takes no other action. A host keeps one earlier Ghostship image, under
+`ghostship:previous`. The next update may be 10 minutes later.
+
+**On the page:** each step shows as it happens (download, restart, come back, done). Bottleship keeps how
+it went for 30 days, so you can reload the page, open it later or restart Bottleship. Settings →
+Activity has who asked and how it ended. Where a person is needed, the page has the commands to run on
+the host.
+
+**Several hosts:** when hosts have an older Ghostship than Bottleship, the Hosts page has one button for
+all that allow it. They go one at a time, and it stops at the first one that fails; the rest say **Not
+started**. One press takes up to 50 hosts.
+
+**Turning it on:** hosts you pair from now on with **Look after my containers** have it. A host that was
+already paired stays as it is until you type **its own Ghostship code** in the box on its page, or add the
+word to `GHOSTSHIP_ALLOW` on the host. A passkey can't turn it on. **The first time is by hand**, because
+the Ghostship that runs there now doesn't have this yet; the host's page has the commands. Don't add
+`update_ghostship` to `GHOSTSHIP_ALLOW` before that: an older Ghostship doesn't start with a word it
+doesn't know.
+
+**If Ghostship stays down** after the power went out in the first seconds of a new version that can't
+start: the file's tag still names that version. Find the earlier image in `podman images`, give it
+the name in Ghostship's `Image=` line with `podman tag <its id> <that name>`, and restart
+`ghostship.service`.
+
+**With `podman run` as root**, Ghostship asks systemd over the system bus whether
+`podman-restart.service` is on. The command needs the line for that bus (on Ubuntu with
+`--security-opt apparmor=unconfined`), and the host an account with Ghostship's number, because the bus
+hangs up on one it doesn't know. The account has no rights and no way to sign in:
+
+```sh
+getent passwd 65532 >/dev/null || sudo useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin ghostship-container
+```
+
+**With `podman run`, if Ghostship stays down** after a power cut during an update, the old one may
+still be set aside. **Only if `podman ps -a` lists `ghostship-ghostship-old`**, put it back:
+
+```sh
+podman rm --force ghostship
+podman rename ghostship-ghostship-old ghostship
+podman start ghostship
+podman update --restart=always ghostship
+```
+
+**Where the button isn't offered:** a version or digest in the file or command (change that line on
+the host); an image built or loaded on the host; the label `update=off`; `Pull=always` or `newer`;
+a registry on the host itself; no engine socket; a quadlet without systemd's bus; `podman run`
+without `systemctl enable podman-restart.service` (a restart midway would leave nothing running; with
+Podman in your own account it is `systemctl --user enable` with `loginctl enable-linger`, and Ghostship also needs
+`GHOSTSHIP_SYSTEMD` with that account's bus, as the quadlet file has it), or
+on a Podman older than 5.1 (it can't change a container's restart policy); a user namespace other
+than keep-id mapped by hand.
+
+A registry login given only in `GHOSTSHIP_REGISTRY_AUTH` isn't passed to the update's helper. Versions
+are compared by their numbers only (0.0.7 and 0.0.7-nightly count as the same against Bottleship's).
+
+**With `AutoUpdate=registry`:** after a put-back, Podman's own timer may fetch the same version
+again, and it undoes only a failed start, not a lost connection. To stop that until a newer one is
+out, take `AutoUpdate=registry` out of Ghostship's file, then `systemctl daemon-reload`.
+
+**What this adds:** whoever controls Bottleship can choose *when* a host that allows this runs the
+registry's current image for its tag, and by not answering can have every update put back. Images
+aren't signed.
 
 ## Quadlets (Podman run by systemd)
 
@@ -1776,7 +1858,7 @@ nothing about themselves and are not listed.
 Each power is off until the machine allows it. The words marked **machine only** can be turned on
 only in `GHOSTSHIP_ALLOW` on the machine itself: Bottleship can never add or remove them.
 
-The words marked **code only** only look at things. `GHOSTSHIP_ALLOW` can have them, and the **6-digit
+The words marked **code only** only look at things, except `update_ghostship`. `GHOSTSHIP_ALLOW` can have them, and the **6-digit
 code of the machine's own Ghostship** turns them on and off from the machine's page. A passkey can't,
 because a taken-over Bottleship could ask for one during a sign-in. They stay off until you turn
 them on. The files and commands Bottleship shows already give Ghostship what these words read, where
@@ -1813,6 +1895,7 @@ the polkit rule would give every program you run the same power.
 | `stop` | Stopping a container from Bottleship | |
 | `restart` | Restarting a container from Bottleship | |
 | `update` | Updating a container to a newer image ([Updating a container](#updating-a-container)) | |
+| `update_ghostship` | Updating Ghostship itself when an admin presses the button ([Updating Ghostship](#updating-ghostship)) | **code only** |
 | `logs` | Reading a container's logs, live or searched, and downloading them, admins only ([Reading a container's logs](#reading-a-containers-logs)) | |
 | `inspect` | A container's details: image, command, ports, mounts, environment with secrets hidden, and on the Inspect tab the engine's own answer hidden by the same rules at every depth ([A container's page](#a-containers-page)) | |
 | `prune` | Removing unused images and networks ([Images, volumes and networks](#images-volumes-and-networks)) | |

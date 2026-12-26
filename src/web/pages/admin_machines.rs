@@ -173,27 +173,35 @@ async fn list_page(
     passkey: bool,
 ) -> Response {
     let has_passkey = !own_keys(context).await.is_empty();
+    let viewer = context
+        .session
+        .as_ref()
+        .map(crate::auth::Session::account_id);
     let found = context
         .state
         .db
-        .read(|db| {
+        .read(move |db| {
             let list = machines::list(db)?;
+            let not_theirs = super::machines_own_update::not_theirs(db, viewer, &list)?;
             let mut latest = Vec::with_capacity(list.len());
             let mut limits = Vec::with_capacity(list.len());
             for machine in &list {
                 latest.push(machines::latest(db, &machine.id)?);
                 limits.push(machines::limits::get(db, &machine.id)?);
             }
-            Ok::<_, rusqlite::Error>(
+            let going = super::machines_own_update::going(db)?;
+            Ok::<_, rusqlite::Error>((
                 list.into_iter()
                     .zip(latest)
                     .zip(limits)
                     .map(|((machine, reading), limits)| (machine, reading, limits))
                     .collect::<Vec<_>>(),
-            )
+                going,
+                not_theirs,
+            ))
         })
         .await;
-    let found = match found {
+    let (found, going, not_theirs) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -225,6 +233,7 @@ async fn list_page(
             (pair_card(&ui, false))
         }
         @if !found.is_empty() {
+            @if can_change { (super::machines_own_update::all_hosts(&hub, found.iter().map(|(machine, ..)| machine).filter(|machine| !not_theirs.contains(&machine.id)), going.as_deref())) }
             (machines_table(rows, &view, |machine| [ADMIN_MACHINE, "?id=", machine.id.as_str()].concat(), true, html! {}, None))
             (crate::web::ui::gated(&ui, can_change, limits_all_form(&ui, None)))
             p { a href=(ADMIN_MACHINES_STAND_IN) { (words::STAND_IN_LINK) } (' ') (words::STAND_IN_HINT) }
@@ -772,10 +781,13 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 machines::update_window::waiting(db, &id)?,
                 crate::uptime::maintenance::site_zone(db)?,
             );
-            Ok::<_, rusqlite::Error>(Some((machine, conditions, doors, services, window)))
+            let own_update = machines::own_update::newest(db, &id)?;
+            Ok::<_, rusqlite::Error>(Some((
+                machine, conditions, doors, services, window, own_update,
+            )))
         })
         .await;
-    let (machine, conditions, doors, services, window) = match found {
+    let (machine, conditions, doors, services, window, own_update) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(None) => {
             let ui = Ui::current();
@@ -873,6 +885,7 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 }
             }
         }
+        @if !locked { (super::machines_own_update::section(&ui, &hub, &machine, own_update.as_ref(), two_step)) }
         (update_lines(&ui, &machine))
         @if locked {
             p.hint { (ui.t(Text::MachineOwnerOnlyHint)) }
@@ -1967,6 +1980,7 @@ pub(super) const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
             "remove",
             "healthcheck",
             "reconfigure",
+            "update_ghostship",
         ],
     ),
     (
@@ -2309,7 +2323,11 @@ pub async fn allow_passkey(who: TwoStepAdminSession, posted: Posted) -> Response
 }
 
 /// `to` with what the person ticked when the change was refused.
-fn back_to(id: &str, token: &str, kept: Option<&[String]>) -> Response {
+fn back_to(id: &str, token: &str, kept: Option<&[String]>, from: &str) -> Response {
+    // Sent from "Update Ghostship": its answer is said above that part.
+    if from == super::machines_own_update::BACK_HERE {
+        return redirect(&[ADMIN_MACHINE, "?id=", id, "&answer=", token].concat());
+    }
     let mut to = [ADMIN_MACHINE, "?id=", id, "&answer=", token, "&from=allow"].concat();
     if let Some(words) = kept {
         to.push_str("&ticked=");
@@ -2568,6 +2586,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
+    let from_part = answer(&answers, "back").to_string();
     // On the Admin's machine, the Admin's alone (#211).
     if owners_machine_for_co_admin(&context, admin.account_id(), &id)
         .await
@@ -2590,7 +2609,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
         .collect();
     if !code.is_empty() && !(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())) {
         let token = machines::keep_answer(false, words::CODE_BAD.to_string());
-        return back_to(&id, &token, Some(&typed));
+        return back_to(&id, &token, Some(&typed), &from_part);
     }
     let db = context.state.db.clone();
     let (from, machine) = (context.from, id.clone());
@@ -2646,7 +2665,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
     let came = done.unwrap_or(machines::Answer::NoAnswer);
     let (ok, said) = words::answer(&came);
     let token = machines::keep_answer(ok, said);
-    back_to(&id, &token, (!ok).then_some(typed.as_slice()))
+    back_to(&id, &token, (!ok).then_some(typed.as_slice()), &from_part)
 }
 
 /// The machine and container a logs page is for, checked: the machine

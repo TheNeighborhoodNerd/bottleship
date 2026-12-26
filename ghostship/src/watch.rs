@@ -98,6 +98,7 @@ fn locked() -> std::sync::MutexGuard<'static, ()> {
 pub fn forget(data: &Path) {
     let _guard = locked();
     let _ = std::fs::remove_file(path(data));
+    crate::self_update::drop_copy(data, "watch.json");
 }
 
 /// Changes the kept copy only if it is still there (never brings back one

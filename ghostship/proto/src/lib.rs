@@ -42,6 +42,7 @@ pub mod raw_inspect;
 pub mod registries;
 pub mod reveal;
 pub mod scan;
+pub mod self_update;
 pub mod services;
 pub mod snmp;
 pub mod stacks;
@@ -165,6 +166,8 @@ pub const ALLOW_WORDS: &[&str] = &[
     // gives for it, for a day (2026-12-25). Machine only: they can hold
     // passwords.
     "import_files",
+    // The "Update Ghostship" button.
+    "update_ghostship",
 ];
 
 /// Words only the host's own `GHOSTSHIP_ALLOW` can give: with these a
@@ -184,12 +187,13 @@ pub const HOST_ONLY_WORDS: [&str; 11] = [
     "import_files",
 ];
 
-/// Words that only look (#628): the host's own Ghostship code turns them on
-/// and off from Bottleship, where the host has what they need. A passkey
+/// Words the host's own Ghostship code turns on and off from Bottleship
+/// (#628), where the host has what they need: those that only look, and
+/// updating Ghostship itself. A passkey
 /// can't: a Bottleship that is broken into could ask for one during a
 /// sign-in. The host says which ones it can do
 /// ([`FromGhostship::Allowed`], `by_code`).
-pub const CODE_ONLY_WORDS: [&str; 12] = [
+pub const CODE_ONLY_WORDS: [&str; 13] = [
     "sweep",
     "suricata",
     "hostwatch",
@@ -202,6 +206,7 @@ pub const CODE_ONLY_WORDS: [&str; 12] = [
     "disks_read",
     "network_read",
     "accounts_read",
+    "update_ghostship",
 ];
 
 /// Why something on the channel was refused.
@@ -758,6 +763,16 @@ pub enum FromGhostship {
     /// What an update is doing now (#686), after
     /// [`ToGhostship::ProgressAsk`].
     UpdateProgress(progress::UpdateProgress),
+    /// Whether the button works here ([`self_update`]).
+    SelfUpdateStatus(self_update::Status),
+    /// The answer to [`ToGhostship::SelfUpdate`]: started, or why not.
+    SelfUpdateAnswer {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<self_update::Blocked>,
+    },
+    /// What the last run did.
+    SelfUpdateDone(self_update::Outcome),
     /// What happened while Ghostship couldn't reach Bottleship (step 44e):
     /// sent once, after Hello, on the first connection back.
     Away(AwaySummary),
@@ -1311,6 +1326,13 @@ pub enum ToGhostship {
     /// The summary with this id is stored: Ghostship may forget it (step
     /// 44e).
     AwayKept(AwayKept),
+    /// Say whether the button works here, and what the last run did: only
+    /// to a Ghostship listing [`self_update::FEATURE_SELF_UPDATE`].
+    SelfUpdateAsk(Ping),
+    /// Update Ghostship now.
+    SelfUpdate(self_update::Request),
+    /// The run's outcome is stored.
+    SelfUpdateKept(self_update::Kept),
     /// This machine watches Bottleship (step 44f): the alerts to send if
     /// Bottleship stops answering, and when it answers again, prepared by
     /// Bottleship (empty lists: it no longer watches).
@@ -1881,6 +1903,7 @@ impl ToGhostship {
             | Self::UpdatesWanted(ping)
             | Self::ProgressAsk(ping)
             | Self::UpdateIds(ping)
+            | Self::SelfUpdateAsk(ping)
             | Self::RegistriesWanted(ping) => ping.at,
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
@@ -1888,6 +1911,8 @@ impl ToGhostship {
             Self::ApproveAllowed(request) => request.at,
             Self::Logs(request) => request.at,
             Self::AwayKept(kept) => kept.at,
+            Self::SelfUpdate(request) => request.at,
+            Self::SelfUpdateKept(kept) => kept.at,
             Self::Watch(watch) => watch.at,
             Self::Inventory(request) => request.at,
             Self::SecurityWanted(ping) => ping.at,
@@ -1959,11 +1984,14 @@ impl ToGhostship {
             | Self::UpdatesWanted(_)
             | Self::ProgressAsk(_)
             | Self::UpdateIds(_)
+            | Self::SelfUpdateAsk(_)
+            | Self::SelfUpdateKept(_)
             | Self::RegistriesWanted(_)
             | Self::TerminalInput(_)
             | Self::TerminalResize(_)
             | Self::TerminalClose(_) => None,
             Self::TerminalOpen(request) => Some(request.id),
+            Self::SelfUpdate(request) => Some(request.id),
             Self::EngineInfo(request) => Some(request.id),
             Self::StorageCreate(request) => Some(request.id),
             Self::Events(request) => Some(request.id),

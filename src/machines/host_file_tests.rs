@@ -601,12 +601,18 @@ fn the_data_line_is_never_offered_back() {
     let own = OwnFile {
         data: Some("/etc".to_string()),
         lines: ghostship_proto::own_file::settings(
-            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\nVolume=/etc://data\nVolume=/etc:/data/.\nMount=type=bind,src=/etc,dst=/./data/x/..\n",
+            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\nVolume=/etc://data\nVolume=/etc:/data/.\nMount=type=bind,src=/etc,dst=/./data/x/..\nVolume=/data\nVolume=/srv/x:%h/../data\nMount=type=bind,src=/etc,dst=%h/../data\n",
         ),
         ..OwnFile::default()
     };
     let file = steps(Kind::RootPodman, &wanted(&["stats"])).file;
     assert!(yours_left_out(&own, &file).is_empty());
+    // A specifier further in names no other place than the line says.
+    let own = OwnFile {
+        lines: ghostship_proto::own_file::settings("Volume=/srv/films:/media/%H\n"),
+        ..OwnFile::default()
+    };
+    assert_eq!(yours_left_out(&own, &file), ["Volume=/srv/films:/media/%H"]);
 }
 
 /// #683: where the host has AppArmor's limit off, the new file keeps it off.

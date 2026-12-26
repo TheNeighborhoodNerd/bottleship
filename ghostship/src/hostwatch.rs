@@ -466,7 +466,23 @@ pub async fn report(
     });
     let containers = match (docker, &listed) {
         (Some(docker), Some(summaries)) => {
-            let (risks, cut) = risks(docker, summaries, &own_id, cache).await;
+            // Not the helper of Ghostship's own update.
+            let summaries: Vec<ContainerSummary> = summaries
+                .iter()
+                .filter(|one| {
+                    let labelled = one.labels.as_ref().is_some_and(|labels| {
+                        labels.contains_key(crate::self_update::host::HELPER_LABEL)
+                    });
+                    !crate::self_update::helper_of_a_run(
+                        &settings.data,
+                        now,
+                        &summary_name(one),
+                        labelled,
+                    )
+                })
+                .cloned()
+                .collect();
+            let (risks, cut) = risks(docker, &summaries, &own_id, cache).await;
             truncated |= cut;
             Some(risks)
         }

@@ -352,6 +352,8 @@ pub const ADMIN_MACHINES_REVEAL: &str = "/admin/machines/reveal";
 /// Start, stop or restart a system service on a machine (step 49d-2).
 pub const ADMIN_MACHINES_UNIT: &str = "/admin/machines/unit";
 pub const ADMIN_MACHINES_ALLOW: &str = "/admin/machines/allow";
+/// "Update Ghostship": pressing it, and the page of a run.
+pub const ADMIN_MACHINES_OWN_UPDATE: &str = "/admin/machines/update-ghostship";
 /// Ghostship's whole file for what is ticked (#624). Shows it; changes nothing.
 pub const ADMIN_MACHINES_FILE: &str = "/admin/machines/file";
 /// The host's own code and Bottleship's, told apart (#622).

@@ -65,6 +65,7 @@ fn has_what_it_needs(word: &str, settings: &Settings, on_host: bool, bus: bool) 
         "snmp" => !settings.snmp.is_empty(),
         "system_logs" => a_journal_opens(&settings.journal),
         "disks_read" | "network_read" | "accounts_read" => bus,
+        "update_ghostship" => opens(&settings.socket),
         _ => false,
     }
 }

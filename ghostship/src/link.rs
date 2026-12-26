@@ -252,6 +252,8 @@ pub async fn pair(settings: &Settings, typed: &str) -> Result<(Paired, String), 
             settings.data.display()
         ))
     })?;
+    // A put-back of a run that goes on keeps this pairing.
+    crate::self_update::drop_copy(&settings.data, "ghostship.json");
     let uri = authenticator_uri(settings, &totp_secret);
     Ok((paired, uri))
 }
@@ -508,6 +510,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // Update outcomes from an earlier session come through here too.
     let (finished_tx, mut finished) = tokio::sync::mpsc::channel::<FromGhostship>(4);
     crate::away::set_session(Some(finished_tx.clone()));
+    let mut self_update_told = false;
     crate::away::heard(&settings.data, now());
     // What happened while away: one summary, kept until Bottleship says it
     // has it; cut down to fit one message (cleared things first, then the
@@ -856,6 +859,17 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     let _ = socket.close(None).await;
                     return lost("Bottleship's requests were out of time".to_string());
                 }
+                // Counted before the journal is looked for, and an update writes
+                // its journal before it counts: one of the two sees the other.
+                let changing = crate::self_update::host::changes(&request)
+                    .then(crate::self_update::host::Changing::start);
+                if changing.is_some()
+                    && crate::self_update::open(&settings.data)
+                    && let Some(id) = request.id()
+                {
+                    answer!(id, Err::<String, String>("Ghostship is being updated: try again in a moment".to_string()));
+                    continue;
+                }
                 match request {
                     ToGhostship::Ping(_) => {}
                     ToGhostship::ServicesAsk(asked) => {
@@ -1044,6 +1058,21 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         crate::consoles::resize(&resize.session, resize.rows, resize.cols);
                     }
                     ToGhostship::TerminalClose(close) => crate::consoles::close(&close.session),
+                    ToGhostship::SelfUpdateAsk(_) => {
+                        if !self_update_told {
+                            self_update_told = true;
+                            tokio::spawn(crate::self_update::host::tell(current.clone(), finished_tx.clone()));
+                        }
+                    }
+                    ToGhostship::SelfUpdate(asked) => {
+                        // Beside the loop: the engine may be slow.
+                        let (finished_tx, settings) = (finished_tx.clone(), current.clone());
+                        tokio::spawn(async move {
+                            let refused = crate::self_update::host::request(&settings, &asked).await;
+                            let _ = finished_tx.send(FromGhostship::SelfUpdateAnswer { id: asked.id, refused }).await;
+                        });
+                    }
+                    ToGhostship::SelfUpdateKept(kept) => crate::self_update::kept(&settings.data, kept.run),
                     ToGhostship::ProgressAsk(_) => {
                         crate::away::want_progress(finished_tx.clone());
                     }
@@ -1072,6 +1101,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                         let (finished_tx, settings) = (finished_tx.clone(), current.clone());
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let done = crate::registries::login(&settings, &asked, now()).await;
                             let (ok, message) = match done {
                                 Ok(said) => (true, said),
@@ -1178,6 +1208,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let (finished_tx, own_id, settings) = (finished_tx.clone(), own_id.clone(), current.clone());
                         let changes = matches!(asked, ToGhostship::ContainerChange(_)) && allowed.iter().any(|word| word == "containers");
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let _place = place;
                             let work = crate::engine_answers::answer(&docker, &settings, &allowed, &own_id, asked);
                             let answers = tokio::time::timeout(Duration::from_secs(crate::engine_answers::TIME_LIMIT_SECONDS), work)
@@ -1209,6 +1240,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // Read again after, so the page shows the new state at once.
                         let reread = units_wanted && allowed.iter().any(|word| word == "units");
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let _place = place;
                             let result = tokio::time::timeout(
                                 Duration::from_secs(ACTION_SECONDS),
@@ -1312,6 +1344,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             (finished_tx.clone(), current.clone(), std::sync::Arc::clone(&reloads), docker.clone());
                         let work = crate::winding_down::GATE.begin();
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let (_place, _work) = (place, work);
                             let name = match &asked {
                                 ToGhostship::StackWrite(write) => write.place.name.clone(),
@@ -1438,6 +1471,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let (finished_tx, settings) = (finished_tx.clone(), settings.clone());
                         let work = crate::winding_down::GATE.begin();
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let (_place, _work) = (place, work);
                             let result = tokio::select! {
                                 result = crate::host_change::act(&settings, asked.change) => result,
@@ -1587,6 +1621,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // Making one again has a journal; adding one has none.
                         let work = matches!(asked, ToGhostship::ContainerCreate(_)).then(|| crate::winding_down::GATE.begin());
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let (_place, _work) = (place, work);
                             let data = current_settings.data.clone();
                             let (name, started) = match &asked {
@@ -1700,6 +1735,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                         let (finished_tx, data) = (finished_tx.clone(), settings.data.clone());
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let work = tokio::task::spawn_blocking(move || crate::engine_answers::templates(&data, asked));
                             let answer = work.await.unwrap_or_else(|_| FromGhostship::Result { id, ok: false, message: "the templates couldn't be read".to_string() });
                             let _ = finished_tx.send(answer).await;
@@ -1736,6 +1772,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             };
                             answer!(id, Ok::<String, String>(format!("downloading {image}")));
                             tokio::spawn(async move {
+                                let _changing = changing;
                                 let _place = place;
                                 let login = crate::registries::docker_login_for(&current_settings, &image);
                                 let (outcome, message) = match ghostship_engine::create::pull(&docker, &image, login.as_ref()).await {
@@ -1753,6 +1790,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // The end of an upload loads the image.
                         let loading = matches!(asked.act, ghostship_proto::images::ImageAct::ImportEnd { .. }).then(|| crate::winding_down::GATE.begin());
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let _loading = loading;
                             let work = crate::engine_answers::images(&docker, &current_settings, &allowed_now, &own_id, asked);
                             let failed = |why: &str| FromGhostship::Result { id, ok: false, message: why.to_string() };
@@ -1850,6 +1888,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         if asked.action == ghostship_proto::ContainerAction::Update {
                             // Answered once it has started; the outcome follows.
                             tokio::spawn(async move {
+                                let _changing = changing;
                                 let _place = place;
                                 let checked = async {
                                     let target = crate::containers::find(&docker, &asked.container).await?;
@@ -1907,6 +1946,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                         let listed = allowed.iter().any(|word| word == "containers");
                         tokio::spawn(async move {
+                            let _changing = changing;
                             let _place = place;
                             let work = async {
                                 let target = match crate::containers::find(&docker, &asked.container).await {
@@ -2017,12 +2057,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     ToGhostship::SetAllowed(asked) => {
                         let mut state = state_now!();
                         let result = state.set_allowed(&asked.allowed, settings, &by_code, now());
+                        let before = current.allowed.clone();
                         if result.is_ok() {
                             if let Err(error) = state.save(&settings.state_file()) {
                                 return lost(format!("the state couldn't be saved: {error}"));
                             }
                             current.allowed = state.allowed(settings);
                             apply_allowed!();
+                            say_update_word(&before, &current.allowed);
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
                         send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
@@ -2038,12 +2080,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     .map_err(str::to_string)
                             })
                             .and_then(|()| state.set_approved(&asked.allowed, settings));
+                        let before = current.allowed.clone();
                         if result.is_ok() {
                             if let Err(error) = state.save(&settings.state_file()) {
                                 return lost(format!("the state couldn't be saved: {error}"));
                             }
                             current.allowed = state.allowed(settings);
                             apply_allowed!();
+                            say_update_word(&before, &current.allowed);
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
                         send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
@@ -2061,6 +2105,16 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 }
             }
         }
+    }
+}
+
+/// The host's own log says when Bottleship turned the button on or off.
+fn say_update_word(before: &[String], after: &[String]) {
+    let word = ghostship_proto::self_update::WORD_UPDATE_GHOSTSHIP;
+    let has = |list: &[String]| list.iter().any(|one| one == word);
+    if has(before) != has(after) {
+        let now = if has(after) { "on" } else { "off" };
+        eprintln!("Update Ghostship was turned {now} from Bottleship.");
     }
 }
 
@@ -2284,6 +2338,7 @@ fn feature_words(old_file: bool, bus_blocked: bool) -> Vec<String> {
             ghostship_proto::import_files::FEATURE,
             ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
             ghostship_proto::FEATURE_UPDATE_IDS,
+            ghostship_proto::self_update::FEATURE_SELF_UPDATE,
         ])
         .chain(bus_blocked.then_some(ghostship_proto::FEATURE_BUS_BLOCKED))
         .map(str::to_string)
