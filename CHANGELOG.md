@@ -2,6 +2,14 @@
 
 ## Unreleased (0.0.7)
 
+- **Each app's form shows just the boxes it takes**, under the app's own names (API key, token,
+  user name and password), with where to find them. Where an app asks for nothing unless set to,
+  they stay folded under "It asks for a sign-in". Connections you have saved keep working.
+- **A second way to sign in for seven apps.** qBittorrent, Gluetun and WUD take an API key as well
+  as a name and password; Grafana, Komga, Paperless-ngx and pfSense take a name and password as
+  well as their key, under "Use a name and password instead". Tried against the real app:
+  qBittorrent 5.3.2, WUD 9.11.0 and Grafana. Gluetun, Komga, Paperless-ngx and pfSense follow
+  their documentation or source and are not tried against the real app yet.
 - **A missing login is named.** A Homarr import brings no keys: its last page now links each app to
   its own form, and a dashboard item tells an admin which app needs what.
 - **A number an app leaves out is missing, not 0 (fix).** A dashboard graph (Pi-hole, qBittorrent) fell to 0 when the app answered without the number; now nothing is kept for that moment, and a longer stretch shows as a gap. The same goes for the totals on app tiles, their history and alerts: a tile whose main total is missing now says the app can't be read, where it showed 0. Zeros already saved stay as they are.
@@ -10,10 +18,9 @@
 - **A cut alert can be read in full in the bell (fix).** Where a line doesn't show the whole message, "Whole message" opens it there and on a dashboard's Alerts item, for members too. The item waits with new alerts while a message is open.
 - **A narrow Alerts item on a dashboard offers "Whole message" for shorter alerts too (fix).** One cell wide, it could cut an alert of under 60 characters with no way to read the rest.
 - **Dark logos on dashboards show properly in light mode (fix).** A mostly black logo could look washed out or disappear.
-- **A user name box and a password box.** Built-in apps that sign in with a name and a password
-  (NZBGet, qBittorrent, Frigate, FreshRSS, UniFi, Nextcloud and others) no longer take both in one
-  box as `name:password`, when you connect one or add its tile. Connections you have saved keep
-  working. A custom app you made before 0.0.7 keeps its one box.
+- **A user name box and a password box.** Apps that sign in with a name and a password (NZBGet,
+  qBittorrent, Frigate, FreshRSS, UniFi, Nextcloud and others) no longer take both in one box as
+  `name:password`, when you connect one or add its tile. Connections you have saved keep working.
 - **The key's hint is the chosen app's own.** Where an app has its own words for where to find its
   key, they replace the general line instead of following it. For NZBGet the form says it has no
   API key and where its restricted user is set.

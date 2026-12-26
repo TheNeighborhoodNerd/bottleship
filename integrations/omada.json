@@ -3,6 +3,7 @@
   "key": "omada",
   "name": "TP-Link Omada controller",
   "version": "1.0.0",
+  "ask": {"boxes": ["Client ID", "Client secret"], "hint": "In the Omada controller, Global view: Settings, Platform Integration, Open API. Add an app in Client mode with the role Viewer."},
   "find": {
     "key_hint": "In the controller: Settings, Platform Integration, Open API. Add an app with Client credentials and the role Viewer, and type it here as client id:client secret"
   },

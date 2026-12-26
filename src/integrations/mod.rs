@@ -105,21 +105,42 @@ pub struct Find {
     pub key_hint: String,
 }
 
-/// What the two boxes of a name-and-password app say, where the app's own
-/// words differ from "User name" and "Password".
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+/// What the forms ask for when an app is connected: as many boxes as the
+/// app takes, called what the app calls them (`docs/SIGN-IN.md`).
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NamePassword {
-    #[serde(default)]
-    pub name_label: Option<String>,
-    #[serde(default)]
-    pub password_label: Option<String>,
-    /// Where in the app the two are set, under the first box.
+pub struct Ask {
+    /// None, one, or two. Two are saved as one key, with `join` between.
+    pub boxes: Vec<String>,
+    /// Where in the app to find or make it.
     #[serde(default)]
     pub hint: String,
+    /// `:` (the default) or `=`.
+    #[serde(default)]
+    pub join: Option<String>,
+    /// The app asks for nothing as it comes: the boxes stay folded away.
+    #[serde(default)]
+    pub optional: bool,
+    /// Not a secret (a place, a stock symbol): typed where it can be read.
+    #[serde(default)]
+    pub plain: bool,
+    /// A second way that also works, offered under a link.
+    #[serde(default)]
+    pub other: Option<OtherWay>,
 }
 
-/// The longest label of a name or password box, and the longest hint.
+/// A name and a password, for an app whose one box is the better way. Built-in
+/// files only.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherWay {
+    pub boxes: Vec<String>,
+    #[serde(default)]
+    pub hint: String,
+    pub sign_in: SignIn,
+}
+
+/// The longest name of a box, and the longest hint.
 pub const MAX_BOX_LABEL_CHARS: usize = 40;
 pub const MAX_BOX_HINT_CHARS: usize = 250;
 
@@ -143,12 +164,62 @@ pub fn image_name(image: &str) -> String {
     name.to_string()
 }
 
+/// The two boxes as the first 0.0.7 builds wrote them.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamePassword {
+    #[serde(default)]
+    name_label: Option<String>,
+    #[serde(default)]
+    password_label: Option<String>,
+    #[serde(default)]
+    hint: String,
+}
+
+impl From<NamePassword> for Ask {
+    fn from(old: NamePassword) -> Self {
+        Ask {
+            boxes: vec![
+                old.name_label.unwrap_or_else(|| "User name".into()),
+                old.password_label.unwrap_or_else(|| "Password".into()),
+            ],
+            hint: old.hint,
+            ..Ask::default()
+        }
+    }
+}
+
+/// The library apps' own files, by key.
+const LIBRARY_FILES: [(&str, &str); 4] = [
+    (
+        "adguardhome",
+        include_str!("../../library/adguardhome/integrations/adguardhome.json"),
+    ),
+    (
+        "bazarr",
+        include_str!("../../library/bazarr/integrations/bazarr.json"),
+    ),
+    (
+        "evershop",
+        include_str!("../../library/evershop/integrations/evershop.json"),
+    ),
+    (
+        "transmission",
+        include_str!("../../library/transmission/integrations/transmission.json"),
+    ),
+];
+
 /// What an app signs in with, where it asks for something and none is saved:
 /// the words for "it still needs one".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Login {
+    /// A file that doesn't say what it asks for.
     Key,
     NameAndPassword,
+    /// One thing, by the app's name for it.
+    One(String),
+    /// Two that aren't a name and a password.
+    Two(String, String),
 }
 
 /// An integration, read and checked.
@@ -162,12 +233,14 @@ pub struct Integration {
     /// The app needs a key or password to answer.
     #[serde(default)]
     pub needs_key: bool,
-    /// The app signs in with a name and a password, so the forms show a box
-    /// for each and join them into the key, `name:password` (#677). Said by
-    /// the app's file, not worked out from `sign_in`: some `basic` apps take
-    /// a key and a secret.
+    /// What the forms ask for. Left out: one "Key or password" box.
     #[serde(default)]
-    pub name_and_password: Option<NamePassword>,
+    pub ask: Option<Ask>,
+    /// What the first 0.0.7 builds said in place of `ask`: every custom app
+    /// with a name and a password kept this, and a plugin's file written
+    /// from their documentation may. Read into `ask` ([`read_any`]).
+    #[serde(default)]
+    name_and_password: Option<NamePassword>,
     #[serde(default)]
     pub sign_in: SignIn,
     /// Empty only for a recognise-only file (see [`Integration::recognise_only`]).
@@ -230,12 +303,41 @@ pub struct Integration {
 impl Integration {
     /// What to ask for when a connection to this app has nothing saved.
     pub fn login(&self) -> Option<Login> {
-        if self.name_and_password.is_some() {
-            Some(Login::NameAndPassword)
-        } else if self.needs_key || !matches!(self.sign_in, SignIn::None) {
-            Some(Login::Key)
-        } else {
-            None
+        match self.ask.as_ref().map(|ask| ask.boxes.as_slice()) {
+            Some([]) => None,
+            Some([one]) => Some(Login::One(one.clone())),
+            Some([_, second]) if second.ends_with("assword") => Some(Login::NameAndPassword),
+            Some([first, second, ..]) => Some(Login::Two(first.clone(), second.clone())),
+            None => (self.needs_key || !matches!(self.sign_in, SignIn::None)).then_some(Login::Key),
+        }
+    }
+
+    /// A library app installed before 0.0.7 keeps the file it came with,
+    /// which says nothing about its boxes. Bottleship's own file does, where
+    /// both sign in the same way: an admin's file in its place stays as it is.
+    pub(crate) fn borrow_ask(&mut self) {
+        if self.ask.is_some() {
+            return;
+        }
+        self.ask = LIBRARY_FILES
+            .iter()
+            .find(|(key, _)| *key == self.key)
+            .and_then(|(_, text)| read_any(text.as_bytes()).ok())
+            .filter(|own| own.sign_in_shown() == self.sign_in_shown())
+            .and_then(|own| own.ask);
+    }
+
+    /// The app as it is signed in to with `key`. Where two ways work, the
+    /// saved key's shape says which: a name and a password are saved
+    /// `name:password`, and no key or token holds a colon.
+    pub fn signing_in_with(&self, key: &str) -> std::borrow::Cow<'_, Self> {
+        match self.ask.as_ref().and_then(|ask| ask.other.as_ref()) {
+            Some(other) if key.contains(':') => {
+                let mut acting = self.clone();
+                acting.sign_in = other.sign_in.clone();
+                std::borrow::Cow::Owned(acting)
+            }
+            _ => std::borrow::Cow::Borrowed(self),
         }
     }
 }
@@ -1367,6 +1469,18 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
             "fixed headers (only built-in integrations may)".into(),
         ));
     }
+    // It sends what was typed another way, which no "wants to" page lists.
+    if found.ask.as_ref().is_some_and(|ask| ask.other.is_some()) {
+        return Err(Refused(
+            "a second way to sign in (only built-in integrations may)".into(),
+        ));
+    }
+    // The forms join a plugin's two boxes with a colon, whatever it says.
+    if found.ask.as_ref().is_some_and(|ask| ask.join.is_some()) {
+        return Err(Refused(
+            "another way to join two boxes (only built-in integrations may)".into(),
+        ));
+    }
     // The privacy notice speaks for what an app keeps, so only Bottleship's
     // own, researched sheets may be on it.
     if found.privacy.is_some() || found.recognise_only() {
@@ -1478,6 +1592,11 @@ pub(crate) fn read_any(bytes: &[u8]) -> Result<Integration, Refused> {
     }
     let mut found: Integration =
         serde_json::from_slice(bytes).map_err(|error| Refused(error.to_string()))?;
+    if let Some(old) = found.name_and_password.take()
+        && found.ask.is_none()
+    {
+        found.ask = Some(old.into());
+    }
     check(&found)?;
     // What is posted is sent exactly as shown: written out again plainly
     // (no escapes, repeated keys or padding to hide behind).
@@ -1662,6 +1781,7 @@ async fn sign_in(
     target: &Target,
     key: &str,
 ) -> Result<Session, Problem> {
+    let integration = &*integration.signing_in_with(key);
     let mut headers: Vec<(String, String)> = integration
         .headers
         .iter()

@@ -3,10 +3,10 @@
   "key": "sportarr",
   "name": "Sportarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Sportarr: Settings, General, Security, API Key."},
   "find": {
     "images": ["sportarr/sportarr"],
-    "port": 1867,
-    "key_hint": "In Sportarr: Settings, General"
+    "port": 1867
   },
   "needs_key": true,
   "sign_in": {

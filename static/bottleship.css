@@ -2315,6 +2315,11 @@ summary {
   font-weight: 700;
 }
 
+/* The second way to sign in, or one an app only asks for if set to: a plain
+   line until it is wanted. */
+.signin-more > summary { color: var(--link); text-decoration: underline; font-weight: 400; }
+.signin-more { margin-block-end: 1rem; }
+
 details.add-tile {
   margin: 0 0 1.5rem;
   padding: 0 1rem;

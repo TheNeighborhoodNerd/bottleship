@@ -3,8 +3,8 @@
   "key": "nextcloud",
   "name": "Nextcloud",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "An admin made just for Bottleship. An app password (Personal settings, Security) reads the numbers; only the real password makes accounts."},
   "needs_key": true,
-  "name_and_password": { "password_label": "App password", "hint": "An admin's user name and an app password (Nextcloud: Personal settings, Security)." },
   "sign_in": {
     "style": "basic"
   },

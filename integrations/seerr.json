@@ -3,6 +3,7 @@
   "key": "seerr",
   "name": "Seerr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Seerr: Settings, General, API Key."},
   "find": {
     "images": [
       "ghcr.io/seerr-team/seerr"

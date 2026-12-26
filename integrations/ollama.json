@@ -3,10 +3,10 @@
   "key": "ollama",
   "name": "Ollama",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": ["ollama/ollama"],
-    "port": 11434,
-    "key_hint": "No key needed"
+    "port": 11434
   },
   "needs_key": false,
   "private": true,

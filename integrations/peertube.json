@@ -3,12 +3,11 @@
   "key": "peertube",
   "name": "PeerTube",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A PeerTube administrator's sign-in, only for making accounts. The statistics need none.", "optional": true},
   "find": {
-    "images": ["chocobozzz/peertube"],
-    "key_hint": "No key needed"
+    "images": ["chocobozzz/peertube"]
   },
   "needs_key": false,
-  "name_and_password": { "hint": "Only needed for making accounts: an admin's name and password." },
   "reads": [
     {
       "path": "/api/v1/server/stats",

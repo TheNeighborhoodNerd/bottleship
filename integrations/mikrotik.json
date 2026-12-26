@@ -3,8 +3,8 @@
   "key": "mikrotik",
   "name": "MikroTik",
   "version": "1.1.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A RouterOS user (System, Users) whose group has the read, api and rest-api policies."},
   "needs_key": true,
-  "name_and_password": {},
   "private": true,
   "sign_in": {
     "style": "basic"

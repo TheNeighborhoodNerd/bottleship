@@ -3,11 +3,10 @@
   "key": "archiveteam-warrior",
   "name": "Archive Team Warrior",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "The HTTP username and password set in the Warrior's settings.", "optional": true},
   "needs_key": false,
   "private": true,
-  "sign_in": {
-    "style": "none"
-  },
+  "sign_in": {"style": "basic"},
   "every": 30,
   "find": {
     "images": [

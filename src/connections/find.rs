@@ -401,6 +401,10 @@ pub fn from_database(
             if !item.on {
                 find.port = None;
             }
+            // The same words the form says.
+            if let Some(ask) = &item.integration.ask {
+                find.key_hint.clone_from(&ask.hint);
+            }
             Some(Recognizer {
                 kind: item.integration.key,
                 name: item.integration.name,

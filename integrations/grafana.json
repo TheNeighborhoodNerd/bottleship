@@ -3,10 +3,10 @@
   "key": "grafana",
   "name": "Grafana",
   "version": "1.0.0",
+  "ask": {"boxes": ["Service account token"], "hint": "In Grafana: Administration, Users and access, Service accounts. The role Viewer is enough.", "other": {"boxes": ["User name", "Password"], "hint": "A Grafana user. The role Viewer is enough.", "sign_in": {"style": "basic"}}},
   "find": {
     "images": ["grafana/grafana", "grafana/grafana-oss", "grafana/grafana-enterprise"],
-    "port": 3000,
-    "key_hint": "In Grafana: Administration, Users and access, Service accounts; the role Viewer is enough"
+    "port": 3000
   },
   "needs_key": true,
   "private": true,

@@ -3,6 +3,7 @@
   "key": "qbittorrent",
   "name": "qBittorrent",
   "version": "1.4.0",
+  "ask": {"boxes": ["API key"], "hint": "In qBittorrent 5.2 or newer: Tools, Options, WebUI, Authentication, API Key.", "other": {"boxes": ["User name", "Password"], "hint": "The Web UI's user name and password, from Tools, Options, WebUI.", "sign_in": {"style": "form", "path": "/api/v2/auth/login", "sign_out": "/api/v2/auth/logout"}}},
   "find": {
     "images": [
       "linuxserver/qbittorrent",
@@ -13,12 +14,7 @@
     "port": 8080
   },
   "needs_key": true,
-  "name_and_password": { "hint": "The name and password of qBittorrent's web page." },
-  "sign_in": {
-    "style": "form",
-    "path": "/api/v2/auth/login",
-    "sign_out": "/api/v2/auth/logout"
-  },
+  "sign_in": {"style": "bearer"},
   "reads": [
     {
       "path": "/api/v2/transfer/info",

@@ -3,6 +3,7 @@
   "key": "releases",
   "name": "Latest release (GitHub)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Repository"], "hint": "A GitHub repository as owner/name.", "plain": true},
   "needs_key": true,
   "sign_in": {
     "style": "path"

@@ -3,8 +3,8 @@
   "key": "traefik",
   "name": "Traefik",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A user of the basicAuth middleware in front of Traefik's API.", "optional": true},
   "needs_key": false,
-  "name_and_password": { "hint": "Leave both empty, unless the API sits behind a name and password." },
   "private": true,
   "sign_in": {
     "style": "basic"

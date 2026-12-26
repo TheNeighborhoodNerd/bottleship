@@ -3,6 +3,7 @@
   "key": "jellyfin",
   "name": "Jellyfin",
   "version": "1.5.0",
+  "ask": {"boxes": ["API key"], "hint": "In Jellyfin: Dashboard, API Keys."},
   "find": {
     "images": [
       "jellyfin/jellyfin",
@@ -11,8 +12,7 @@
       "ghcr.io/linuxserver/jellyfin",
       "ghcr.io/jellyfin/jellyfin"
     ],
-    "port": 8096,
-    "key_hint": "In Jellyfin: Dashboard, API Keys"
+    "port": 8096
   },
   "needs_key": true,
   "sign_in": {

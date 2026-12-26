@@ -3,6 +3,7 @@
   "key": "unifi-os",
   "name": "UniFi OS console (Dream Machine, Cloud Gateway)",
   "version": "1.3.0",
+  "ask": {"boxes": ["API key"], "hint": "In UniFi Network: Settings, Control Plane, Integrations."},
   "needs_key": true,
   "sign_in": {
     "style": "header",

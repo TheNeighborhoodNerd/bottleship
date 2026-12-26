@@ -757,9 +757,23 @@ async fn a_form_sign_in_without_a_cookie_or_with_401_is_refused() {
     let refused =
         bottleship::integrations::run(&integration, &target(&address), Some("a:b"), 0).await;
     assert_eq!(refused, Err(Problem::Refused));
-    // No colon: not a username and password.
+    // No colon: an API key, sent as one and never to the sign-in page.
+    let (address, seen) = pretend_app(|_| ("403 Forbidden".into(), String::new())).await;
     let refused =
         bottleship::integrations::run(&integration, &target(&address), Some("nocolon"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+    {
+        let seen = seen.lock().unwrap();
+        assert!(!seen.is_empty());
+        for request in seen.iter() {
+            assert_ne!(request.1, "/api/v2/auth/login");
+            assert_eq!(header(request, "authorization"), Some("Bearer nocolon"));
+        }
+    }
+    // An app with only this way to sign in: not a username and password.
+    let only_form = built_in("freshrss").unwrap();
+    let refused =
+        bottleship::integrations::run(&only_form, &target(&address), Some("nocolon"), 0).await;
     assert_eq!(refused, Err(Problem::NoKey));
 }
 

@@ -3,10 +3,10 @@
   "key": "netdata",
   "name": "Netdata",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": ["netdata/netdata"],
-    "port": 19999,
-    "key_hint": "No key needed"
+    "port": 19999
   },
   "needs_key": false,
   "private": true,

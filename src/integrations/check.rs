@@ -311,6 +311,26 @@ pub(crate) fn plain_path_ok(path: &str) -> bool {
     path_ok_with(path, false)
 }
 
+/// Short names and hints, two boxes at most, and a second way only where the
+/// first is one box and the second a name and a password.
+fn ask_ok(ask: &super::Ask) -> bool {
+    let short = |boxes: &[String], hint: &str| {
+        boxes.len() <= 2
+            && boxes.iter().all(|label| {
+                !label.trim().is_empty() && label.chars().count() <= super::MAX_BOX_LABEL_CHARS
+            })
+            && hint.chars().count() <= super::MAX_BOX_HINT_CHARS
+    };
+    short(&ask.boxes, &ask.hint)
+        && ask
+            .join
+            .as_deref()
+            .is_none_or(|join| join == ":" || join == "=")
+        && ask.other.as_ref().is_none_or(|other| {
+            ask.boxes.len() == 1 && other.boxes.len() == 2 && short(&other.boxes, &other.hint)
+        })
+}
+
 /// A login header's `value`: plain header text holding `{token}` once
 /// (`Bearer {token}`), and no other placeholder.
 pub(super) fn login_value_ok(value: &str) -> bool {
@@ -446,16 +466,10 @@ pub(super) fn check(found: &Integration) -> Result<(), Refused> {
     {
         return refuse("how to find the app (image names)");
     }
-    if let Some(boxes) = &found.name_and_password
-        && (boxes.hint.chars().count() > super::MAX_BOX_HINT_CHARS
-            || [&boxes.name_label, &boxes.password_label]
-                .into_iter()
-                .flatten()
-                .any(|label| {
-                    label.trim().is_empty() || label.chars().count() > super::MAX_BOX_LABEL_CHARS
-                }))
+    if let Some(ask) = &found.ask
+        && !ask_ok(ask)
     {
-        return refuse("its name and password boxes");
+        return refuse("what it asks for when connected");
     }
     if found.recognise_only() {
         // Nothing to ask the app: only how to find it and its privacy sheet.

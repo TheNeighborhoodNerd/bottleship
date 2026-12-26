@@ -82,9 +82,10 @@ pub fn available(db: &Connection) -> rusqlite::Result<Vec<Available>> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (plugin, data) in rows {
-        let Ok(integration) = read(&data) else {
+        let Ok(mut integration) = read(&data) else {
             continue;
         };
+        integration.borrow_ask();
         let holder = Holder::Plugin(plugin.clone());
         let target = kind_target(&integration.key);
         // Reads that post need their own grant too (#59).

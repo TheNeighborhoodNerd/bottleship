@@ -3,6 +3,7 @@
   "key": "rss",
   "name": "News feed (RSS or Atom)",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "needs_key": false,
   "every": 900,
   "reads": [

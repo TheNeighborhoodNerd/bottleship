@@ -3,6 +3,7 @@
   "key": "vaultwarden",
   "name": "Vaultwarden",
   "version": "1.0.0",
+  "ask": {"boxes": ["Admin token"], "hint": "The ADMIN_TOKEN set on the Vaultwarden server: the token itself, not its hash."},
   "find": {
     "images": [
       "vaultwarden/server",

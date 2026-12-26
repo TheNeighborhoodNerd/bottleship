@@ -3,6 +3,7 @@
   "key": "llamacpp",
   "name": "llama.cpp",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "The key the server was started with (--api-key).", "optional": true},
   "needs_key": false,
   "private": true,
   "sign_in": {
@@ -15,8 +16,7 @@
     "images": [
       "ghcr.io/ggml-org/llama.cpp"
     ],
-    "port": 8080,
-    "key_hint": "The server's API key, if it was started with one"
+    "port": 8080
   },
   "reads": [
     {

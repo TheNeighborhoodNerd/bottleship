@@ -3,9 +3,9 @@
   "key": "worldmonitor",
   "name": "World Monitor",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
-    "images": ["ghcr.io/koala73/worldmonitor-selfhosted"],
-    "key_hint": "No key needed"
+    "images": ["ghcr.io/koala73/worldmonitor-selfhosted"]
   },
   "needs_key": false,
   "health": {

@@ -27,6 +27,7 @@ use crate::web::pages::common::{
     DASHBOARD, DASHBOARD_CSS, DASHBOARD_STATUS, DASHBOARDS, TILE_ICON, redirect, server_error,
     sign_in_then, with_status,
 };
+use crate::web::pages::sign_in_boxes::login_words;
 use crate::web::text::Text;
 use crate::web::ui::{
     BOARD_EDIT_SCRIPT_PATH, DASHBOARD_SCRIPT_PATH, NEW_TAB_REL, Ui, hidden_field, page,
@@ -2626,24 +2627,32 @@ fn missing_logins(ui: &Ui, tile: &Tile) -> Option<Markup> {
     if ui.shell.who != crate::web::shell::Who::Admin {
         return None;
     }
-    let missing: std::collections::BTreeMap<i64, (&str, Login)> = tile
+    let missing: std::collections::BTreeMap<i64, (&str, &Login)> = tile
         .reads
         .iter()
-        .filter_map(|read| Some((read.connection, (read.name.as_str(), read.missing?))))
+        .filter_map(|read| {
+            Some((
+                read.connection,
+                (read.name.as_str(), read.missing.as_ref()?),
+            ))
+        })
         .collect();
     if missing.is_empty() {
         return None;
     }
     Some(html! {
         @for (connection, (name, login)) in &missing {
-            @let (needs, add) = match login {
-                Login::Key => (Text::ConnectionNeedsKey, Text::ConnectionAddIt),
-                Login::NameAndPassword => {
-                    (Text::ConnectionNeedsNameAndPassword, Text::ConnectionAddThem)
-                }
+            @let needs = ui
+                .t(Text::ConnectionNeeds)
+                .replacen("{what}", &login_words(ui, login), 1)
+                .replacen("{app}", name, 1);
+            @let add = if matches!(login, Login::NameAndPassword | Login::Two(..)) {
+                Text::ConnectionAddThem
+            } else {
+                Text::ConnectionAddIt
             };
             p.widget-note {
-                (ui.t_with(needs, name)) (crate::imports::words::SPACE)
+                (needs) (crate::imports::words::SPACE)
                 a href=(connection_form_url(*connection)) {
                     (ui.t(add))
                     span.visually-hidden { (crate::imports::words::SPACE) (name) }

@@ -3,10 +3,10 @@
   "key": "youtarr",
   "name": "Youtarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Youtarr: Settings, API Keys & Bookmarklet. A read-only status key is enough."},
   "find": {
     "images": ["dialmaster/youtarr"],
-    "port": 3011,
-    "key_hint": "A status key: Youtarr Settings, API keys, role status_read"
+    "port": 3011
   },
   "needs_key": true,
   "private": true,

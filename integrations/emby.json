@@ -3,6 +3,7 @@
   "key": "emby",
   "name": "Emby",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": [
       "emby/embyserver",

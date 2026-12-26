@@ -3,6 +3,7 @@
   "key": "plex",
   "name": "Plex",
   "version": "1.3.0",
+  "ask": {"boxes": ["X-Plex-Token"], "hint": "In Plex Web: open any item, Get Info, View XML, and copy X-Plex-Token from the address."},
   "find": {
     "images": [
       "plexinc/pms-docker",

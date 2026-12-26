@@ -3,12 +3,12 @@
   "key": "nzbget",
   "name": "NZBGet",
   "version": "1.2.0",
+  "ask": {"boxes": ["Restricted user name", "Restricted user password"], "hint": "NZBGet has no API key. In NZBGet, open Settings, Security, set RestrictedUsername and RestrictedPassword, save all changes and reload NZBGet. Then type them here."},
   "find": {
     "images": ["lscr.io/linuxserver/nzbget"],
     "port": 6789
   },
   "needs_key": true,
-  "name_and_password": { "name_label": "Restricted user name", "password_label": "Restricted user password", "hint": "NZBGet has no API key. In NZBGet, open Settings, Security, set RestrictedUsername and RestrictedPassword, save all changes and reload NZBGet. Then type them here." },
   "sign_in": {
     "style": "basic"
   },

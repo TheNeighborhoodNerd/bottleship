@@ -3,9 +3,9 @@
   "key": "logchef",
   "name": "Logchef",
   "version": "1.0.0",
+  "ask": {"boxes": ["Service token"], "hint": "In Logchef: Administration, Service Tokens. It needs alerts:read."},
   "find": {
-    "images": ["ghcr.io/mr-karan/logchef"],
-    "key_hint": "In Logchef: Administration, Service Tokens"
+    "images": ["ghcr.io/mr-karan/logchef"]
   },
   "needs_key": true,
   "private": true,
