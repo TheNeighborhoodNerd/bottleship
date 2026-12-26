@@ -330,6 +330,11 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
     let own = host_file::steps(Kind::OwnPodman, wanted);
     let docker = host_file::steps(Kind::Docker, wanted);
     let block = |text: &str| html! { pre.snippet { code { (text) } } };
+    let apparmor = |file: &str| {
+        html! {
+            @if file.contains("apparmor=unconfined") { p.hint { (words::APPARMOR_DEFAULT) } }
+        }
+    };
     let disks = |kind: Kind| {
         html! {
             @if wanted.allow.iter().any(|word| word == "disks") {
@@ -362,6 +367,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
             p { (if new { words::CODE_ROOTFUL_FILE } else { words::FILE_ROOT_PUT }) }
             (left_out_of(wanted.own.as_ref(), &root.file))
             (block(&root.file))
+            (apparmor(&root.file))
             (disks(Kind::RootPodman))
             p { (if new { words::CODE_ROOTFUL_START } else { words::FILE_START_ROOT }) }
             (block(&root.start))
@@ -391,6 +397,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
             p { (if new { words::CODE_PODMAN_FILE } else { words::FILE_OWN_PUT }) }
             (left_out_of(wanted.own.as_ref(), &own.file))
             (block(&own.file))
+            (apparmor(&own.file))
             @if !own.disks_left_out.is_empty() {
                 p { (words::disks_left_out(&own.disks_left_out)) }
             }
@@ -422,6 +429,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 p { (words::FILE_DOCKER_PUT) }
             }
             (block(&docker.file))
+            (apparmor(&docker.file))
             (disks(Kind::Docker))
             @if new {
                 p { (words::CODE_PAIR) }

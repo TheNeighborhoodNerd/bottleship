@@ -77,7 +77,7 @@ pub const LOOKS_SURICATA: &str = "Intrusion alerts: every line with suricata or 
 pub const LOOKS_BUS: &str = "Disks, network settings and accounts, with Docker: the line with system_bus_socket. Podman as root has that line for restarting containers, and Podman in your own account doesn't have it.";
 pub const READINGS_ONLY: &str = "These lines are in the file even when you allow only readings, so that you can turn containers and what only looks on later with a code. If you only want readings, leave them out:";
 /// Which lines, for each file: every line with one of the texts it names.
-pub const READINGS_ONLY_ROOT: &str = "Podman as root: every line with podman.socket, /run/podman, system_bus_socket, /quadlets, journal, suricata or _GROUP.";
+pub const READINGS_ONLY_ROOT: &str = "Podman as root: every line with podman.socket, /run/podman, system_bus_socket, /quadlets, journal, suricata, apparmor or _GROUP.";
 pub const READINGS_ONLY_OWN: &str = "Podman in your own account: every line with /run/podman, /run/user-bus, /quadlets, journal, suricata or keep-groups.";
 pub const READINGS_ONLY_DOCKER: &str =
     "Docker: every line with docker.sock, journal, suricata or system_bus_socket.";
@@ -703,10 +703,15 @@ polkit.addRule(function(action, subject) {
 });
 RULES"##;
 
-/// The line a host AppArmor blocks adds to Ghostship's quadlet file (#683):
-/// Ubuntu's bus daemon refuses a program AppArmor confines, and an engine
-/// confines every container unless told not to.
+/// AppArmor's own line (#683), in the files and commands wherever a root
+/// engine's Ghostship is given the system bus: Ubuntu's bus daemon refuses a
+/// program AppArmor confines, and an engine confines every container unless
+/// told not to. Where there is no AppArmor (Fedora) it does nothing. Debian 13
+/// has it, but its bus doesn't ask it: there the line takes the protection off
+/// and gains nothing, and can be left out.
 pub const APPARMOR_PODMAN: &str = "PodmanArgs=--security-opt=apparmor=unconfined";
+/// Under a file or command that has the line.
+pub const APPARMOR_DEFAULT: &str = "The apparmor=unconfined line takes AppArmor's protection off Ghostship, so that it can use the system bus on Ubuntu. A host that doesn't need that, such as Debian or Fedora, can leave the line out.";
 /// The same for `docker run`.
 pub const APPARMOR_DOCKER: &str = "--security-opt apparmor=unconfined";
 
@@ -785,6 +790,7 @@ ContainerName=ghostship
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
+{APPARMOR_PODMAN}
 User={user}:{user}
 SecurityLabelDisable=true
 Volume=/run/podman:/run/podman
@@ -5133,6 +5139,7 @@ mod tests {
             "User=0:0",
             "DropCapability=ALL",
             "NoNewPrivileges=true",
+            APPARMOR_PODMAN,
             "SecurityLabelDisable=true",
             "Wants=podman.socket",
             "After=podman.socket",

@@ -104,6 +104,16 @@ fn every_file_has_what_the_hosts_code_can_turn_on() {
     }
     assert!(!own.file.contains(BUS), "{}", own.file);
     assert!(docker.file.contains(BUS), "{}", docker.file);
+    // Where a root engine gives the bus, AppArmor's limit is off (#683).
+    // Rootless Podman confines nothing.
+    let bus_line = docker.file.lines().find(|line| line.contains(BUS));
+    assert!(
+        bus_line.is_some_and(|line| line.contains(words::APPARMOR_DOCKER)),
+        "{}",
+        docker.file
+    );
+    assert!(has(&root.file, words::APPARMOR_PODMAN), "{}", root.file);
+    assert!(!own.file.contains("apparmor"), "{}", own.file);
     let ticked = steps(Kind::OwnPodman, &wanted(&["stats", "network_read"]));
     assert!(ticked.file.contains(BUS), "{}", ticked.file);
     for word in ["sweep", "services", "hostwatch"] {
@@ -511,6 +521,7 @@ fn without_the_lines_the_note_names_only_readings_are_left() {
             "suricata",
             "_GROUP",
             "keep-groups",
+            "apparmor",
             "SUBNET",
             "etwork",
         ] {

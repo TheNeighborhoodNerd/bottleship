@@ -206,7 +206,7 @@ For a host that only gives readings, leave out these lines before you start Ghos
 
 | How it runs | Leave out |
 |---|---|
-| Podman as root | Every line with `podman.socket`, `/run/podman`, `system_bus_socket`, `/quadlets`, `journal`, `suricata` or `_GROUP` |
+| Podman as root | Every line with `podman.socket`, `/run/podman`, `system_bus_socket`, `/quadlets`, `journal`, `suricata`, `apparmor` or `_GROUP` |
 | Podman in your own account | Every line with `/run/podman`, `/run/user-bus`, `/quadlets`, `journal`, `suricata` or `keep-groups` |
 | Docker | Every line with `docker.sock`, `journal`, `suricata` or `system_bus_socket` |
 
@@ -346,6 +346,8 @@ file to use, and the host needs nothing else: no user, no change to Podman's soc
   that run from a quadlet file. As root this too can do anything on the machine.
 - `Volume=…:/data:U`: Podman gives the data folder to Ghostship's user, so there is no `chown`.
 - `SecurityLabelDisable=true`: for SELinux, as for rootless Podman below.
+- `PodmanArgs=--security-opt=apparmor=unconfined`: for AppArmor, see
+  [AppArmor](#apparmor-ubuntu-and-the-system-bus) below.
 
 Tried on Podman 5.4 (Debian 13, 2026-12-22): pairing, the container list and leave to restart a
 service. Not yet tried with SELinux.
@@ -355,8 +357,9 @@ service. Not yet tried with SELinux.
 Ubuntu's system bus refuses a program that AppArmor confines, and Docker and root Podman confine
 every container unless told not to. `SecurityLabelDisable=true` doesn't change that: it is for
 SELinux. Without one more line, a Ghostship given the bus can't start, stop, restart or update
-quadlet containers, and with Docker it can't read disks, network settings or accounts. A host
-AppArmor blocks needs only this added, and its page in Bottleship says so:
+quadlet containers, and with Docker it can't read disks, network settings or accounts. The files
+and commands Bottleship shows have the line. A host set up before needs only this added, and
+its page in Bottleship says so:
 
 - **Root Podman:** in `/etc/containers/systemd/ghostship.container`, under `NoNewPrivileges=true`:
 
@@ -372,8 +375,15 @@ AppArmor blocks needs only this added, and its page in Bottleship says so:
 **What it takes away:** AppArmor no longer limits Ghostship at all, not only on the bus. Ghostship
 holds the container socket there, which already amounts to root on the machine. Everything else in
 its file stays: no capabilities, a read-only filesystem, no new privileges. Rootless Podman isn't
-affected and needs nothing. Where AppArmor is off, or doesn't watch the bus (Debian, Fedora), the
-line does nothing.
+affected and needs nothing. Fedora has no AppArmor, so there the line does nothing. Debian 13 does
+have AppArmor, and it confines containers, but its bus doesn't ask it: there the line takes that
+protection off Ghostship and gains nothing, so leave it out.
+
+**To leave it out** and keep AppArmor's limits: take the `PodmanArgs` line out of the file, or
+`--security-opt apparmor=unconfined` out of the command or compose file, and restart Ghostship. On
+Ubuntu it then can't start, stop, restart or update quadlet containers, and with Docker it can't
+read disks, network settings or accounts; everything else works, and its page says it is blocked.
+A new file or command from Bottleship has the line again, so take it out there too.
 
 ### A user of its own (rootful Podman, only for some words)
 
@@ -427,6 +437,7 @@ podman run -d --name ghostship --read-only --cap-drop ALL --security-opt no-new-
   -v /run/podman:/run/podman -e GHOSTSHIP_SOCKET=/run/podman/podman.sock \
   -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
   -e GHOSTSHIP_SYSTEMD=unix:path=/run/dbus/system_bus_socket \
+  --security-opt apparmor=unconfined \
   -v ghostship-data:/data:U \
   … (the rest of the snippet Bottleship shows)
 ```
@@ -927,6 +938,7 @@ made for services aren't listed.
 
    ```ini
    Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+   PodmanArgs=--security-opt=apparmor=unconfined
    ```
 
    In compose:
@@ -934,9 +946,13 @@ made for services aren't listed.
    ```yaml
        volumes:
          - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+       security_opt:
+         - no-new-privileges:true
+         - apparmor=unconfined
    ```
 
-   You may have this line already, for quadlets or system services. With SELinux, add
+   The second line is for [AppArmor](#apparmor-ubuntu-and-the-system-bus); rootless Podman
+   doesn't need it. You may have these lines already, for quadlets or system services. With SELinux, add
    `SecurityLabelDisable=true`.
 2. With Docker only: the bus answers no account the machine doesn't know, and the image's is 65532.
    Give the machine one, once, as root. It has no rights and can't sign in:

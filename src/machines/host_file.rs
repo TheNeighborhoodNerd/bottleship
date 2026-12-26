@@ -508,6 +508,8 @@ enum Line {
     Group(&'static str, &'static str),
     /// Rootless Podman: the groups the account itself is in.
     KeepGroups,
+    /// Docker with the system bus: AppArmor's limit off (#683).
+    Unconfined,
 }
 
 impl Line {
@@ -522,6 +524,7 @@ impl Line {
                 Self::Setting(text) => format!("  -e {text} \\"),
                 Self::Group(_, command) => format!("  --group-add \"$({command})\" \\"),
                 Self::KeepGroups => String::new(),
+                Self::Unconfined => format!("  {} \\", words::APPARMOR_DOCKER),
                 Self::If(path, lines) => {
                     let inner: Vec<String> = lines
                         .iter()
@@ -547,6 +550,7 @@ impl Line {
             // file for a line it doesn't know.
             Self::Group(name, _) => format!("PodmanArgs=--group-add={name}"),
             Self::KeepGroups => "PodmanArgs=--group-add=keep-groups".to_string(),
+            Self::Unconfined => words::APPARMOR_PODMAN.to_string(),
             // Taken out again by the commands after the file.
             Self::If(_, lines) => lines
                 .iter()
@@ -661,6 +665,10 @@ impl Lines {
                 }
                 _ => vec![Line::Mount(format!("{path}:{path}"))],
             };
+            // Rootless Podman confines nothing, so only Docker needs it here.
+            if kind == Kind::Docker && path == BUS {
+                lines.push(Line::Unconfined);
+            }
             if kind != Kind::OwnPodman {
                 lines.extend(
                     GROUPS

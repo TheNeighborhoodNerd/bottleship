@@ -51,7 +51,7 @@ pub const MAY_EACH_HINT: &str =
 pub const OUR_ADDRESS: &str = "Bottleship's address, as those hosts reach it";
 pub const WHAT_HAPPENS: &str = "On each ticked host, Portainer downloads Ghostship, looks up the disks with a small helper (busybox, removed again), and starts it. Nothing else there is changed. Seeing containers gives Ghostship full control of the apps on that host.";
 /// The rest of what each of these hosts gives from the start (#628).
-pub const LOOKS_ALWAYS: &str = "Where a host has them, Ghostship also gets its system logs (they can hold passwords) and Suricata's to look at, and with Docker the system bus. They stay off until you turn them on with that host's code, but here they can't be left out. To leave them out, add the host under One host.";
+pub const LOOKS_ALWAYS: &str = "Where a host has them, Ghostship also gets its system logs (they can hold passwords) and Suricata's to look at, and with Docker the system bus. They stay off until you turn them on with that host's code, but here they can't be left out. To leave them out, add the host under One host. With Docker, AppArmor's protection is also off for Ghostship, so that the bus works on Ubuntu.";
 pub const BACK: &str = "Back";
 pub const NONE_TICKED: &str = "Tick at least one host.";
 pub const NOTHING_ALLOWED: &str = "Tick at least one thing Bottleship may do.";

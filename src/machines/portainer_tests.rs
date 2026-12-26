@@ -120,7 +120,11 @@ fn ghostship_is_started_locked_down() {
     let settings = &docker["HostConfig"];
     assert_eq!(settings["CapDrop"], json!(["ALL"]));
     assert_eq!(settings["ReadonlyRootfs"], json!(true));
-    assert_eq!(settings["SecurityOpt"], json!(["no-new-privileges:true"]));
+    // With the bus, AppArmor's limit is off (#683); Podman's below has neither.
+    assert_eq!(
+        settings["SecurityOpt"],
+        json!(["no-new-privileges:true", "apparmor=unconfined"])
+    );
     // What only looks (#628): only what this host has, each group once.
     assert_eq!(settings["GroupAdd"], json!(["998", "999"]));
     // Never the host's own network, nor the bus where Ghostship is root.

@@ -1076,6 +1076,12 @@ fn ghostship(host: &Host, look: &Look, image: &str, ours: &str, code: &str, allo
             }
         }
     }
+    // Docker confines it, and Ubuntu's bus daemon then refuses it (#683).
+    if binds.iter().any(|bind| bind.starts_with(BUS))
+        && let Some(options) = settings["SecurityOpt"].as_array_mut()
+    {
+        options.push(json!("apparmor=unconfined"));
+    }
     if look.there.iter().any(|(path, _)| path.contains("suricata")) {
         env.push("GHOSTSHIP_SURICATA_EVE=/suricata/eve.json".to_string());
     }
