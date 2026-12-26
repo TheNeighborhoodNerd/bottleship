@@ -75,6 +75,38 @@ fn said(error: &bollard::errors::Error) -> String {
     )
 }
 
+/// Podman calls a container that has just ended "stopped" until it has tidied
+/// up after it: a state the engine's answer has no room for, so it can't be
+/// read at all.
+fn says_stopped(error: &bollard::errors::Error) -> bool {
+    matches!(
+        error,
+        bollard::errors::Error::JsonDataError { message, .. }
+            if message.contains("unknown variant `stopped`")
+    )
+}
+
+/// How many more looks, 3 seconds apart, before such a one is given up on.
+const STOPPED_LOOKS: u32 = 5;
+
+/// The container as the engine has it, looked at again while Podman says
+/// "stopped": the next look has it "exited", with its exit code.
+async fn inspect_settled(
+    docker: &Docker,
+    id: &str,
+) -> Result<bollard::models::ContainerInspectResponse, bollard::errors::Error> {
+    let mut looks = 0;
+    loop {
+        match docker.inspect_container(id, None).await {
+            Err(error) if says_stopped(&error) && looks < STOPPED_LOOKS => {
+                looks += 1;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 /// The image reference to download again, with its tag (Docker would
 /// download every tag of a reference without one). `None` if it is pinned
 /// to one image (a digest or an image id): nothing can change.
@@ -693,7 +725,7 @@ fn plain_name(name: Option<&str>) -> &str {
 async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> {
     use bollard::errors::Error::DockerResponseServerError;
     let old_name = format!("{}{OLD_SUFFIX}", journal.name);
-    let old = match docker.inspect_container(&journal.old_id, None).await {
+    let old = match inspect_settled(docker, &journal.old_id).await {
         Ok(old) => old,
         Err(DockerResponseServerError {
             status_code: 404, ..
@@ -1692,10 +1724,16 @@ async fn watch(docker: &Docker, new_id: &str, progress: &Tracker) -> Result<(), 
     let watching = tokio::time::Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let now = docker
-            .inspect_container(new_id, None)
-            .await
-            .map_err(|e| said(&e))?;
+        let now = match inspect_settled(docker, new_id).await {
+            Ok(now) => now,
+            Err(error) if says_stopped(&error) => {
+                return Err(format!(
+                    "the new version stopped within {} seconds",
+                    watching.elapsed().as_secs()
+                ));
+            }
+            Err(error) => return Err(said(&error)),
+        };
         if now.restart_count.unwrap_or(0) > 0 {
             return Err(format!(
                 "the new version stopped and was restarted within {} seconds",
@@ -1741,6 +1779,19 @@ mod tests {
         let said = recover(&docker, data.path()).await.unwrap();
         assert!(said.contains("couldn't be put back yet"), "{said}");
         assert!(journal_path(data.path()).exists(), "kept for the next try");
+    }
+
+    #[test]
+    fn podmans_just_stopped_is_known() {
+        let unread = |message: &str| bollard::errors::Error::JsonDataError {
+            message: message.to_string(),
+            column: 175,
+        };
+        assert!(says_stopped(&unread(
+            "unknown variant `stopped`, expected one of ``, `created`"
+        )));
+        assert!(!says_stopped(&unread("unknown variant `paused-ish`")));
+        assert!(!says_stopped(&bollard::errors::Error::RequestTimeoutError));
     }
 
     #[test]
