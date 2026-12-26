@@ -309,28 +309,13 @@ async fn run(settings: config::Settings) {
     {
         pair_on_first_start(&settings, &code).await;
     }
+    tokio::spawn(keep_settling(settings.clone()));
     let mut wait = 1;
     let mut said_unpaired = false;
     loop {
         // An update cut short (Ghostship or the machine stopped) is undone
-        // first, and tried again each time until it is.
-        let mut ended = None;
-        if let Ok(docker) = containers::connect(&settings.socket)
-            && let Some(found) = update::recover(&docker, &settings.data).await
-        {
-            eprintln!("{}", found.said);
-            ended = found.ended.map(|(name, outcome)| {
-                let (outcome, message) = outcome.report(&name);
-                (name, outcome, message)
-            });
-        }
-        // Bottleship is told what came of it with the next summary.
-        away::end_cut_short(
-            &settings.data,
-            ended,
-            update::left_over(&settings.data).as_deref(),
-            link::now(),
-        );
+        // first.
+        settle_cut_short(&settings).await;
         let Some(paired) = config::Paired::load(&settings.state_file()) else {
             if !said_unpaired {
                 eprintln!(
@@ -373,6 +358,72 @@ async fn run(settings: config::Settings) {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 wait = (wait * 2).min(60);
             }
+        }
+    }
+}
+
+/// Undoes (or finishes) an update that was cut short and keeps what came of
+/// it for Bottleship; `true` once one is settled. One at a time: a result
+/// still being found mustn't be told as unknown.
+async fn settle_cut_short(settings: &config::Settings) -> bool {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static SAID: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let _one = ONE.lock().await;
+    let mut ended = None;
+    if let Ok(docker) = containers::connect(&settings.socket)
+        && let Some(found) = update::recover(&docker, &settings.data).await
+    {
+        let mut said = SAID
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if worth_saying(said.as_ref(), &found.said, std::time::Instant::now()) {
+            eprintln!("{}", found.said);
+            *said = Some((found.said, std::time::Instant::now()));
+        }
+        ended = found.ended.map(|(name, outcome)| {
+            let (outcome, message) = outcome.report(&name);
+            (name, outcome, message)
+        });
+    }
+    let settled = ended.is_some();
+    // Bottleship is told what came of it with the next summary.
+    away::end_cut_short(
+        &settings.data,
+        ended,
+        update::left_over(&settings.data).as_deref(),
+        link::now(),
+    );
+    settled
+}
+
+/// The same words again only once an hour.
+fn worth_saying(
+    last: Option<&(String, std::time::Instant)>,
+    said: &str,
+    now: std::time::Instant,
+) -> bool {
+    last.is_none_or(|(before, at)| before != said || now.duration_since(*at) >= SAY_AGAIN)
+}
+const SAY_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// How soon an update left half way is tried again, and how far apart at most.
+const SETTLE_AGAIN: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(10 * 60));
+
+/// The loop above stays in its session while connected: an update left half
+/// way then is tried again from here, only while there is one.
+async fn keep_settling(settings: config::Settings) {
+    let (first, most) = SETTLE_AGAIN;
+    let mut wait = first;
+    loop {
+        tokio::time::sleep(wait).await;
+        if update::running() || update::left_over(&settings.data).is_none() {
+            wait = first;
+        } else if settle_cut_short(&settings).await {
+            away::tell_soon();
+            wait = first;
+        } else {
+            wait = (wait * 2).min(most);
         }
     }
 }
@@ -589,6 +640,23 @@ fn qr(text: &str) -> String {
         y += 2;
     }
     out
+}
+
+#[cfg(test)]
+mod settle_tests {
+    #[test]
+    fn the_same_words_are_logged_again_only_after_a_while() {
+        let start = std::time::Instant::now();
+        let last = ("still left".to_string(), start);
+        assert!(super::worth_saying(None, "still left", start));
+        assert!(!super::worth_saying(Some(&last), "still left", start));
+        assert!(super::worth_saying(Some(&last), "another reason", start));
+        assert!(super::worth_saying(
+            Some(&last),
+            "still left",
+            start + super::SAY_AGAIN
+        ));
+    }
 }
 
 #[cfg(test)]

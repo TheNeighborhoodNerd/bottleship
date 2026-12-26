@@ -334,10 +334,15 @@ impl Claim {
         if target.name.ends_with(OLD_SUFFIX) {
             return None;
         }
-        let keys: Vec<String> = [&target.name, &target.id]
+        Self::of([target.name.as_str(), target.id.as_str()])
+    }
+
+    /// All of `keys` (the empty ones aside), or none of them.
+    fn of<'a>(keys: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let keys: Vec<String> = keys
             .into_iter()
             .filter(|key| !key.is_empty())
-            .cloned()
+            .map(str::to_string)
             .collect();
         let mut busy = busy_set();
         if keys.iter().any(|key| busy.contains(key)) {
@@ -632,6 +637,29 @@ pub struct Journal {
     /// The new one passed: only the old one is left to remove.
     #[serde(default)]
     pub committed: bool,
+    /// The engine may still be stopping the old one until then (seconds
+    /// since 1970): it looks running, and stops after.
+    #[serde(default)]
+    pub stopping_until: Option<u64>,
+}
+
+/// On a new container: the id of the one it takes the place of, so a
+/// put-back knows it also when Ghostship stopped before noting its id.
+const REPLACES: &str = "io.bottleship.replaces";
+
+/// Past its stop time the engine kills a container; this long after that.
+const STOP_MARGIN_SECONDS: u64 = 15;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Whether a stop asked until `until` may still be going on. A time further
+/// off than any stop takes is a clock that moved: not waited for.
+fn still_stopping(until: Option<u64>, now: u64) -> bool {
+    until.is_some_and(|until| now < until && until - now <= 100 + STOP_MARGIN_SECONDS)
 }
 
 fn journal_path(data: &std::path::Path) -> std::path::PathBuf {
@@ -733,6 +761,87 @@ fn plain_name(name: Option<&str>) -> &str {
     name.unwrap_or_default().trim_start_matches('/')
 }
 
+/// Whether the engine still has the container `id` (none noted: it hasn't).
+async fn still_there(docker: &Docker, id: Option<&str>) -> Result<bool, NotPutBack> {
+    use bollard::errors::Error::DockerResponseServerError;
+    let Some(id) = id else {
+        return Ok(false);
+    };
+    match inspect_settled(docker, id).await {
+        Ok(_) => Ok(true),
+        Err(DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(false),
+        Err(error) => Err(NotPutBack::TryAgain(said(&error))),
+    }
+}
+
+/// The name the old one goes back to is free, or held by this update's new
+/// one, which still has it: otherwise a person has changed things since, and
+/// nothing is touched. The id of a new one the journal didn't get to note.
+async fn name_is_free(docker: &Docker, journal: &Journal) -> Result<Option<String>, NotPutBack> {
+    use bollard::errors::Error::DockerResponseServerError;
+    // The list, not a look-up by name: the engine also answers one of those
+    // with a container whose id starts with the name.
+    let options = bollard::query_parameters::ListContainersOptionsBuilder::default()
+        .all(true)
+        // Only those with the name in theirs, so another's state can't
+        // spoil the answer.
+        .filters(&HashMap::from([("name", vec![journal.name.as_str()])]))
+        .build();
+    let mut looks = 0;
+    let listed = loop {
+        match docker.list_containers(Some(options.clone())).await {
+            // Podman's word for one just ended, as in [`inspect_settled`].
+            Err(error) if says_stopped(&error) && looks < STOPPED_LOOKS => {
+                looks += 1;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            other => break other.map_err(|error| NotPutBack::TryAgain(said(&error)))?,
+        }
+    };
+    let holder = listed.into_iter().find(|one| {
+        one.names
+            .iter()
+            .flatten()
+            .any(|name| name.trim_start_matches('/') == journal.name)
+    });
+    match holder {
+        Some(holder) if journal.new_id.is_some() && holder.id == journal.new_id => return Ok(None),
+        Some(holder)
+            if journal.new_id.is_none()
+                && holder
+                    .labels
+                    .as_ref()
+                    .and_then(|labels| labels.get(REPLACES))
+                    == Some(&journal.old_id) =>
+        {
+            return Ok(holder.id);
+        }
+        Some(_) => {
+            return Err(NotPutBack::ByHand(format!(
+                "another container is called {} now, so nothing was touched",
+                journal.name
+            )));
+        }
+        None => {}
+    }
+    let Some(new_id) = &journal.new_id else {
+        return Ok(None);
+    };
+    match inspect_settled(docker, new_id).await {
+        Ok(new) => Err(NotPutBack::ByHand(format!(
+            "the new container is now called {}, so nothing was touched; the old one doesn't \
+             start by itself until its restart policy is set again",
+            plain_name(new.name.as_deref())
+        ))),
+        Err(DockerResponseServerError {
+            status_code: 404, ..
+        }) => Ok(None),
+        Err(error) => Err(NotPutBack::TryAgain(said(&error))),
+    }
+}
+
 /// Puts the old container back as it was, touching only the containers the
 /// journal names: the new one (by its id) removed, the old one named back,
 /// its restart policy back, started if it was running. If the update was
@@ -764,9 +873,30 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
             "the old container is now called {now_named}, so nothing was touched"
         )));
     }
+    if !journal.committed
+        && now_named == journal.name
+        && old.state.as_ref().and_then(|s| s.running) == Some(true)
+        && still_stopping(journal.stopping_until, unix_now())
+    {
+        return Err(NotPutBack::TryAgain(
+            "the old container may still be stopping".to_string(),
+        ));
+    }
+    // An update stops the old one before setting it aside.
+    if now_named == old_name && old.state.as_ref().and_then(|s| s.running) == Some(true) {
+        return Err(NotPutBack::ByHand(
+            "the set-aside container has been started by hand, so nothing was touched".to_string(),
+        ));
+    }
     if journal.committed {
-        // The new one passed: the old one, still aside, goes.
+        // The new one passed: the old one, still aside, goes, unless the new
+        // one has gone since (the old one is then all there is).
         if now_named == old_name {
+            if !still_there(docker, journal.new_id.as_deref()).await? {
+                return Err(NotPutBack::ByHand(
+                    "the new container is gone, so the old one was kept".to_string(),
+                ));
+            }
             docker
                 .remove_container(
                     &journal.old_id,
@@ -782,7 +912,22 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
         }
         return Ok(());
     }
-    if let Some(new_id) = &journal.new_id
+    // An update makes the new one only once the old one is aside: both under
+    // way at once, with the old one named back, is a person's doing.
+    if now_named == journal.name && still_there(docker, journal.new_id.as_deref()).await? {
+        return Err(NotPutBack::ByHand(
+            "the old container has its name back while the new one is still there, so nothing \
+             was touched"
+                .to_string(),
+        ));
+    }
+    let unnoted = if now_named == old_name {
+        name_is_free(docker, journal).await?
+    } else {
+        None
+    };
+    if now_named == old_name
+        && let Some(new_id) = journal.new_id.as_ref().or(unnoted.as_ref())
         && new_id != &journal.old_id
     {
         match docker
@@ -856,13 +1001,19 @@ pub struct Recovered {
     pub ended: Option<(String, Outcome)>,
 }
 
+/// Whether an update (or Recreate or Edit) is running on this machine now.
+pub fn running() -> bool {
+    ONE_AT_A_TIME.available_permits() == 0
+}
+
 /// The container of an update still to be put back (or one running now).
 pub fn left_over(data: &std::path::Path) -> Option<String> {
     let text = std::fs::read(journal_path(data)).ok()?;
     Some(serde_json::from_slice::<Journal>(&text).ok()?.name)
 }
 
-/// After Ghostship (or the machine) stopped in the middle of an update: puts
+/// After an update was cut short (Ghostship or the machine stopped, or the
+/// engine didn't answer the put-back): puts
 /// the old container back (or finishes a decided one). What happened, if
 /// anything was left. If the engine isn't ready, the journal stays and this
 /// is tried again next time. While an update is running here, its journal is
@@ -883,6 +1034,13 @@ pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<Recovere
             });
         }
     };
+    // No action on either container meanwhile; one already on them goes
+    // first, and this is tried again.
+    let _claim = Claim::of(
+        [journal.name.as_str(), journal.old_id.as_str()]
+            .into_iter()
+            .chain(journal.new_id.as_deref()),
+    )?;
     let (said, outcome) = match put_back(docker, &journal).await {
         Ok(()) if journal.committed => (
             format!(
@@ -893,10 +1051,10 @@ pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<Recovere
         ),
         Ok(()) => (
             format!(
-                "{}'s update was interrupted (Ghostship stopped), so the old version was put back",
+                "{}'s update was interrupted, so the old version was put back",
                 journal.name
             ),
-            Outcome::PutBack("Ghostship stopped in the middle of it".to_string()),
+            Outcome::PutBack("it was interrupted".to_string()),
         ),
         Err(NotPutBack::TryAgain(why)) => {
             return Some(Recovered {
@@ -1429,6 +1587,9 @@ async fn swap(
         restart_retries: swap.restart_retries,
         new_id: None,
         committed: false,
+        stopping_until: swap.was_running.then(|| {
+            unix_now() + u64::from(swap.stop_seconds.unsigned_abs()) + STOP_MARGIN_SECONDS
+        }),
     };
     if let Err(why) = write_journal(data, &journal) {
         return Outcome::NotUpdated(why);
@@ -1446,16 +1607,24 @@ async fn swap(
         if swap.was_running {
             progress.step(Step::Stopping);
             let slow = docker.clone().with_timeout(Duration::from_secs(180));
-            slow.stop_container(
-                &swap.old_id,
-                Some(
-                    StopContainerOptionsBuilder::new()
-                        .t(swap.stop_seconds)
-                        .build(),
-                ),
-            )
-            .await
-            .map_err(|e| format!("the old container didn't stop ({})", said(&e)))?;
+            let stopped = slow
+                .stop_container(
+                    &swap.old_id,
+                    Some(
+                        StopContainerOptionsBuilder::new()
+                            .t(swap.stop_seconds)
+                            .build(),
+                    ),
+                )
+                .await;
+            // Answered, either way: nothing is still stopping.
+            if matches!(
+                stopped,
+                Ok(()) | Err(bollard::errors::Error::DockerResponseServerError { .. })
+            ) {
+                journal.stopping_until = None;
+            }
+            stopped.map_err(|e| format!("the old container didn't stop ({})", said(&e)))?;
         }
         progress.step(Step::Making);
         let old_name = format!("{}{OLD_SUFFIX}", swap.name);
@@ -1466,11 +1635,15 @@ async fn swap(
             )
             .await
             .map_err(|e| format!("the old container couldn't be set aside ({})", said(&e)))?;
+        let mut body = swap.body;
+        body.labels
+            .get_or_insert_default()
+            .insert(REPLACES.to_string(), swap.old_id.clone());
         let new_id = make(
             docker,
             &swap.name,
             &swap.new_image_id,
-            swap.body,
+            body,
             swap.later,
             claim,
         )
@@ -1488,9 +1661,9 @@ async fn swap(
         let result = match put_back(docker, &journal).await {
             Ok(()) => Outcome::PutBack(why),
             Err(NotPutBack::TryAgain(also)) => {
-                // The journal stays: Ghostship tries again when it next starts.
+                // The journal stays: Ghostship goes on trying.
                 return Outcome::Broken(format!(
-                    "{why}; then putting it back failed ({also}): Ghostship will try again when it restarts"
+                    "{why}; then putting it back failed ({also}): Ghostship will keep trying"
                 ));
             }
             Err(NotPutBack::ByHand(also)) => Outcome::Broken(format!("{why}; then {also}")),
@@ -1510,7 +1683,7 @@ async fn swap(
     match removed {
         Ok(()) => Outcome::Updated,
         Err(why) => Outcome::Broken(format!(
-            "the new version runs, but the old container {}{OLD_SUFFIX} couldn't be removed ({}): remove it by hand",
+            "the new version passed, but the old container {}{OLD_SUFFIX} is still there ({}): check it by hand",
             swap.name,
             why.why()
         )),
@@ -1826,6 +1999,7 @@ mod tests {
             restart_retries: None,
             new_id: None,
             committed: false,
+            stopping_until: None,
         };
         write_journal(data.path(), &journal).unwrap();
         // As an update holds it while it runs.
@@ -1874,6 +2048,7 @@ mod tests {
             restart_retries: None,
             new_id: Some("new".to_string()),
             committed: true,
+            stopping_until: None,
         };
         assert_eq!(put_back(&docker, &journal).await, Ok(()));
         // Not decided: the old one gone is for a person to look at.
@@ -1882,6 +2057,256 @@ mod tests {
             put_back(&docker, &journal).await,
             Err(NotPutBack::ByHand(_))
         ));
+    }
+
+    /// An engine with these containers (asked for by name or id, then what
+    /// it says of them; `LIST`: what it lists) and no other; what it was asked goes into `asked`.
+    fn engine_with(
+        data: &std::path::Path,
+        containers: &'static [(&'static str, &'static str)],
+        asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> Docker {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = data.join("some.sock");
+        let _ = std::fs::remove_file(&socket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..read]);
+                let line = text.lines().next().unwrap_or_default().to_string();
+                let listing = line.contains("/containers/json");
+                let found = containers.iter().find(|(key, _)| {
+                    if listing {
+                        *key == "LIST"
+                    } else {
+                        line.contains(&["/containers/", key, "/json"].concat())
+                    }
+                });
+                asked.lock().unwrap().push(line.clone());
+                let (status, body) = match found {
+                    Some((_, body)) => ("200 OK", *body),
+                    None if listing => ("200 OK", "[]"),
+                    None => ("404 Not Found", r#"{"message":"no such container"}"#),
+                };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                     connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        crate::containers::connect(socket.to_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_a_person_changed_since_is_not_touched() {
+        const ASIDE: &str = r#"{"Id":"old","Name":"/web-ghostship-old","State":{"Running":false}}"#;
+        let journal = Journal {
+            name: "web".to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: Some("new".to_string()),
+            committed: false,
+            stopping_until: None,
+        };
+        let cases: [(&'static [(&str, &str)], &str); 3] = [
+            (
+                &[
+                    ("old", ASIDE),
+                    ("LIST", r#"[{"Id":"theirs","Names":["/web"]}]"#),
+                ],
+                "another container is called web now",
+            ),
+            (
+                &[("old", ASIDE), ("new", r#"{"Id":"new","Name":"/web2"}"#)],
+                "the new container is now called web2",
+            ),
+            (
+                &[(
+                    "old",
+                    r#"{"Id":"old","Name":"/web-ghostship-old","State":{"Running":true}}"#,
+                )],
+                "has been started by hand",
+            ),
+        ];
+        for (containers, says) in cases {
+            let data = tempfile::tempdir().unwrap();
+            let asked = std::sync::Arc::default();
+            let docker = engine_with(data.path(), containers, std::sync::Arc::clone(&asked));
+            let got = put_back(&docker, &journal).await;
+            assert!(
+                matches!(&got, Err(NotPutBack::ByHand(why)) if why.contains(says)),
+                "{says}: {got:?}"
+            );
+            let asked = asked.lock().unwrap();
+            assert!(
+                asked.iter().all(|line| line.starts_with("GET ")),
+                "{asked:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_container_stopped_before_it_was_noted_is_still_removed() {
+        const HOLDS: &[(&str, &str)] = &[
+            (
+                "old",
+                r#"{"Id":"old","Name":"/web-ghostship-old","State":{"Running":false}}"#,
+            ),
+            (
+                "LIST",
+                r#"[{"Id":"made","Names":["/web"],"Labels":{"io.bottleship.replaces":"old"}}]"#,
+            ),
+        ];
+        let journal = Journal {
+            name: "web".to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: None,
+            committed: false,
+            stopping_until: None,
+        };
+        let data = tempfile::tempdir().unwrap();
+        let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+        let docker = engine_with(data.path(), HOLDS, std::sync::Arc::clone(&asked));
+        // This engine can't rename, so it is left for the next try.
+        assert!(matches!(
+            put_back(&docker, &journal).await,
+            Err(NotPutBack::TryAgain(_))
+        ));
+        let asked = asked.lock().unwrap();
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.starts_with("DELETE ") && line.contains("/containers/made")),
+            "{asked:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_old_container_still_stopping_is_waited_for() {
+        const RUNNING: &[(&str, &str)] = &[(
+            "old",
+            r#"{"Id":"old","Name":"/web","State":{"Running":true}}"#,
+        )];
+        let mut journal = Journal {
+            name: "web".to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: None,
+            committed: false,
+            stopping_until: Some(unix_now() + 60),
+        };
+        let data = tempfile::tempdir().unwrap();
+        let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+        let docker = engine_with(data.path(), RUNNING, std::sync::Arc::clone(&asked));
+        assert!(matches!(
+            put_back(&docker, &journal).await,
+            Err(NotPutBack::TryAgain(why)) if why.contains("still be stopping")
+        ));
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|line| line.starts_with("GET "))
+        );
+        // Its stop time is over: it is put back.
+        journal.stopping_until = Some(unix_now() - 1);
+        let _ = put_back(&docker, &journal).await;
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| !line.starts_with("GET "))
+        );
+        assert!(!still_stopping(Some(unix_now() + 3600), unix_now()));
+    }
+
+    fn journal_of(name: &str, new_id: Option<&str>, committed: bool) -> Journal {
+        Journal {
+            name: name.to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: new_id.map(str::to_string),
+            committed,
+            stopping_until: None,
+        }
+    }
+
+    async fn put_back_on(
+        containers: &'static [(&'static str, &'static str)],
+        journal: &Journal,
+    ) -> (Result<(), NotPutBack>, Vec<String>) {
+        let data = tempfile::tempdir().unwrap();
+        let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
+        let docker = engine_with(data.path(), containers, std::sync::Arc::clone(&asked));
+        let got = put_back(&docker, journal).await;
+        let asked = asked.lock().unwrap().clone();
+        (got, asked)
+    }
+
+    #[tokio::test]
+    async fn a_name_is_not_taken_for_an_id_that_starts_with_it() {
+        // Asked for "db", an engine answers with the container whose id
+        // starts so; no container is called db.
+        const HOLDS: &[(&str, &str)] = &[
+            (
+                "old",
+                r#"{"Id":"old","Name":"/db-ghostship-old","State":{"Running":false}}"#,
+            ),
+            ("db", r#"{"Id":"db41","Name":"/other"}"#),
+        ];
+        let (_, asked) = put_back_on(HOLDS, &journal_of("db", None, false)).await;
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.contains("/containers/old/rename")),
+            "{asked:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_container_is_left_once_the_old_one_was_named_back_by_hand() {
+        const HOLDS: &[(&str, &str)] = &[
+            (
+                "old",
+                r#"{"Id":"old","Name":"/web","State":{"Running":true}}"#,
+            ),
+            ("new", r#"{"Id":"new","Name":"/web-new"}"#),
+        ];
+        let (got, asked) = put_back_on(HOLDS, &journal_of("web", Some("new"), false)).await;
+        assert!(matches!(got, Err(NotPutBack::ByHand(_))), "{got:?}");
+        assert!(
+            asked.iter().all(|line| line.starts_with("GET ")),
+            "{asked:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_old_one_is_kept_when_the_new_one_has_gone() {
+        const HOLDS: &[(&str, &str)] = &[(
+            "old",
+            r#"{"Id":"old","Name":"/web-ghostship-old","State":{"Running":false}}"#,
+        )];
+        let (got, asked) = put_back_on(HOLDS, &journal_of("web", Some("new"), true)).await;
+        assert!(matches!(got, Err(NotPutBack::ByHand(_))), "{got:?}");
+        assert!(
+            asked.iter().all(|line| line.starts_with("GET ")),
+            "{asked:?}"
+        );
     }
 
     #[test]
