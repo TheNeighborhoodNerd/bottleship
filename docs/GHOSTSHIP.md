@@ -1255,8 +1255,8 @@ it.
 
 The Containers list marks each of these with a blue arrow before the image's name. While there
 is one, two buttons stand beside **Pause updates** (which only pauses the page's own refreshing):
-**Needs update** lists just those containers, and **Update all** opens **What is changing**, as the
-arrow does. Updating a container clears its mark.
+**Needs update** lists just those containers, and **Update all** (when at least one of them can be
+updated from here) opens **What is changing**, as the arrow does. Updating a container clears its mark.
 
 **Needs update** has the same tools as Hosts → Updates. **Update checks**, one line above the list,
 opens to each host's last check, update window and **Check now**. A row says underneath what named

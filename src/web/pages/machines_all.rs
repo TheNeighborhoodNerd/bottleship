@@ -751,11 +751,18 @@ pub fn update_buttons(
     search: &str,
     arrange: Arrange,
 ) -> Markup {
-    let count = machines
+    let newer: Vec<(&Machine, &ghostship_proto::Container)> = machines
         .iter()
         .flat_map(|(machine, _)| machine.containers.iter().map(move |c| (machine, c)))
         .filter(|(machine, c)| extra.newer(machine, &c.name))
-        .count();
+        .collect();
+    let count = newer.len();
+    // "Update all" only where there is something it can do.
+    let any_can = newer.iter().any(|(machine, c)| {
+        !extra
+            .held
+            .contains_key(&(machine.id.clone(), c.name.clone()))
+    });
     let on = show == Show::Updates;
     let updatable = machines
         .iter()
@@ -770,7 +777,7 @@ pub fn update_buttons(
                     (words::CT_NEEDS_UPDATE) span.ct-count { (count) }
                 }
             }
-            @if count > 0 {
+            @if any_can {
                 a.button.button-secondary href=(changes) { (words::CT_UPDATE_ALL) }
             }
         }
