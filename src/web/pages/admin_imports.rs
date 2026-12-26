@@ -550,7 +550,7 @@ fn stack_form(asked: &Asked<'_>, hosts: &[(String, String)]) -> Markup {
         form.stack-edit method="post" action=(ADMIN_IMPORT_STACKS_OPEN) {
             div.field {
                 label for=(id("name")) { (words::STACK_NAME) }
-                input.text-input id=(id("name")) type="text" name="stack" value=(asked.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off";
+                input.text-input id=(id("name")) type="text" name="stack" value=(asked.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_\\-]{0,39}" autocomplete="off";
             }
             div.field {
                 label for=(id("host")) { (words::STACK_HOST) }

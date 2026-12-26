@@ -180,7 +180,7 @@ pub async fn show(who: crate::auth::TwoStepAdminSession, context: Context) -> Re
                 div.field {
                     label for="stack-name" { (words::NAME_LABEL) }
                     p.hint #stack-name-hint { (words::NAME_HINT) }
-                    input.text-input #stack-name type="text" name="stack" value=(loaded.place.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
+                    input.text-input #stack-name type="text" name="stack" value=(loaded.place.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_\\-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
                 }
                 span.checkbox-row {
                     input #copy-env type="checkbox" name="env" value="yes" aria-describedby="copy-env-hint";

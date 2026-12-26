@@ -8,6 +8,9 @@
 - **Status shows 100 checks a page; a bigger group stays whole.** That is so also for someone who chose All: with hundreds of heartbeat lines the page took many seconds to open. Every other list keeps All.
 - **Pages keep answering while the database is busy with a long write (fix).** Everything waiting to
   be saved is still saved, in the order it came.
+- **Name boxes check what you type again (fix).** Current browsers rejected the rule on the stack
+  name and template key boxes and so checked nothing before sending. The server refused bad names
+  all along.
 - **Each app's form shows just the boxes it takes**, under the app's own names (API key, token,
   user name and password), with where to find them. Where an app asks for nothing unless set to,
   they stay folded under "It asks for a sign-in". Connections you have saved keep working.

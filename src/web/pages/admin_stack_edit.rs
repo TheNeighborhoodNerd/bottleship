@@ -299,7 +299,7 @@ pub async fn new_form_with(
             div.field {
                 label for="stack-name" { (words::NAME_LABEL) }
                 p.hint #stack-name-hint { (words::NAME_HINT) }
-                input.text-input #stack-name type="text" name="name" maxlength="40" required pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
+                input.text-input #stack-name type="text" name="name" maxlength="40" required pattern="[a-z0-9][a-z0-9_\\-]{0,39}" autocomplete="off" aria-describedby="stack-name-hint";
             }
             fieldset {
                 legend { (words::KIND_LABEL) }
