@@ -837,6 +837,15 @@ pub const ADD_ALLOW_HINT: &str = "Ticked things go into the start command you co
 pub const ADD_ALLOW_POWER: &str = "Powerful ones: can only ever be set here or on the host";
 pub const ADD_ALLOW_POWER_HINT: &str = "Bottleship can't change these later. Before you run the command, check its GHOSTSHIP_ALLOW line: it should name only what you ticked. The next page adds the other lines each one needs.";
 
+/// The powerful words a new host's command or file can be given. Not
+/// `import_files`: it is for one import, needs a folder and ends by itself,
+/// so "Choose from a host" on Import says how to add it.
+pub fn powerful() -> impl Iterator<Item = &'static str> {
+    ghostship_proto::HOST_ONLY_WORDS
+        .into_iter()
+        .filter(|word| *word != ghostship_proto::import_files::WORD)
+}
+
 /// What the host must have, or do, before `word` works. Shown beside its
 /// box; what the file itself needs, [`super::host_file`] writes.
 #[must_use]
@@ -1388,6 +1397,7 @@ pub fn allow_short(word: &str) -> &'static str {
         "stack_powers" => "Stacks with power over the host",
         "console" => "Console in a container",
         "app_files" => "Copy an app's own files",
+        "import_files" => "Find files to import",
         "system_logs" => "Read the host's system logs",
         "vms" => "List a libvirt host's virtual machines",
         "disks_read" => "List the host's disks and what is on them",
@@ -1449,6 +1459,9 @@ pub fn allow_word(word: &str) -> &'static str {
         "images" => "Download, name, save and move images",
         "console" => {
             "Open a shell in a container and show a hidden value, one at a time (only someone on this host can allow this)"
+        }
+        "import_files" => {
+            "Find and copy the files Import knows by name, in one folder given for it, for 24 hours (set on the host only: such a file can hold passwords)"
         }
         "app_files" => {
             "Copy an app's own file to import it, such as Uptime Kuma's checks (set on the host only: such a file can hold passwords)"

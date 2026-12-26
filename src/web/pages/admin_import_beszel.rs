@@ -84,6 +84,7 @@ pub(super) fn file_form(problem: Option<&str>) -> Markup {
                 input.file-input #beszel-file type="file" name="file" accept=".db,.sqlite" autocomplete="off"
                     aria-describedby=(said) aria-invalid=[problem.map(|_| "true")];
             }
+            (super::admin_import_known::button("beszel"))
             button.button type="submit" { (words::OPEN) }
         }
     }

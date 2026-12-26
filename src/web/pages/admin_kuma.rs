@@ -126,8 +126,10 @@ fn upload_page(
                 problem,
                 accept: ".db,.json,.sqlite,application/json",
             }))
+            (super::admin_import_known::button("kuma"))
             (submit_button(ui, Text::KumaImportReadButton))
         }
+        script src=(crate::web::assets::IMPORT_KNOWN_SCRIPT_PATH) defer {}
     };
     page(ui, Text::KumaImportTitle, false, main)
 }

@@ -498,6 +498,15 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_IMPORT_HOST,
             pages::admin_import_host::bring,
         )
+        // A file an import knows by name, from the folder a host gave for it.
+        .two_step_admin_get_with(
+            pages::common::ADMIN_IMPORT_KNOWN,
+            pages::admin_import_known::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_IMPORT_KNOWN,
+            pages::admin_import_known::bring,
+        )
         .two_step_admin_post_with(
             pages::common::ADMIN_IMPORT_TRAEFIK,
             pages::admin_import_caddy::traefik,

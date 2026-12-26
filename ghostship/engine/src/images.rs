@@ -707,7 +707,7 @@ async fn drop_when_given_up(data: PathBuf, name: String) {
 }
 
 /// Bytes free for Ghostship in `dir`.
-fn free_bytes(dir: &Path) -> Option<u64> {
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
     let disk = rustix::fs::statvfs(dir).ok()?;
     Some(disk.f_bavail.saturating_mul(disk.f_frsize))
 }

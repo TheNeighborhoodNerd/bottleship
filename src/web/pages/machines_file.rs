@@ -55,7 +55,7 @@ fn file_words(by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> 
     ghostship_proto::CODE_ONLY_WORDS
         .into_iter()
         .filter(move |word| !code_changes(word, by_code))
-        .chain(ghostship_proto::HOST_ONLY_WORDS)
+        .chain(words::powerful())
 }
 
 /// The page with the file for what the host allows now (#623).

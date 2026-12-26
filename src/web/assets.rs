@@ -65,6 +65,8 @@ pub const TILE_FORM_SCRIPT_PATH: &str = "/static/tile-form.js";
 pub const BADGE_FORM_SCRIPT_PATH: &str = "/static/badge-form.js";
 /// Quiet hours' line of the night (2026-12-23).
 pub const QUIET_HOURS_SCRIPT_PATH: &str = "/static/quiet-hours.js";
+/// "Choose from a host" on Import (2026-12-25).
+pub const IMPORT_KNOWN_SCRIPT_PATH: &str = "/static/import-known.js";
 /// The settings pages' save bar (#524).
 pub const SETTINGS_BAR_SCRIPT_PATH: &str = "/static/settings-bar.js";
 /// The Network page's drawn map: layout, zoom, fold, traffic (2026-12-12).
@@ -239,6 +241,11 @@ const ASSETS: &[Asset] = &[
         path: QUIET_HOURS_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/quiet-hours.js"),
+    },
+    Asset {
+        path: IMPORT_KNOWN_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/import-known.js"),
     },
     Asset {
         path: TILE_FORM_SCRIPT_PATH,

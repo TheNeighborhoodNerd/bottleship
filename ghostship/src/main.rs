@@ -247,6 +247,9 @@ async fn run(settings: config::Settings) {
     if let Err(error) = ghostship_engine::images::clear_moves(&settings.data) {
         eprintln!("Ghostship could not remove old copies from its data folder: {error}");
     }
+    if let Err(error) = ghostship_engine::import_files::begin(&settings.data) {
+        eprintln!("Ghostship could not remove old copies from its data folder: {error}");
+    }
     own_file::started();
     if stats::started_with_old_file(&settings.disks_dir) {
         eprintln!("{OLD_FILE}");

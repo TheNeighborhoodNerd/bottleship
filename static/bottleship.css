@@ -576,6 +576,49 @@ main:has(table.import-preview) > p {
 /* A row is a line of the list, not text: the reading width (main li,
    70ch) would leave its Import button mid-card, short of the copy box. */
 .import-hosts > li { max-inline-size: none; }
+/* "Choose from a host" beside a file box, and the window it opens: the hosts
+   on the left, what the chosen one has beside them (2026-12-25). The chosen
+   host is a radio button, so it works without a script. */
+.known-open { display: flex; align-items: center; gap: var(--s3); max-inline-size: none; }
+.known-open > span { color: var(--muted); }
+.known-window {
+  inline-size: min(68rem, calc(100vw - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto;
+  padding: var(--s4); color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius, 0.75rem);
+}
+.known-window::backdrop { background: rgb(0 0 0 / 0.5); }
+.known-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); margin-block-end: var(--s3); }
+.known-head h2 { margin: 0; }
+.known-files p { max-inline-size: 78ch; }
+.known-hosts { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); column-gap: var(--s5, 1.5rem); align-content: start; }
+.known-host {
+  grid-column: 1; display: grid; gap: 0.125rem; align-content: center; min-block-size: 3.25rem; padding: var(--s2) var(--s3);
+  border: 1px solid transparent; border-block-end-color: var(--hairline); cursor: pointer; overflow-wrap: anywhere;
+}
+.known-host > span { color: var(--muted); font-size: 0.8125rem; }
+.known-host:hover { background: var(--lit-soft); }
+.known-pick:checked + .known-host { border-color: var(--border); border-radius: var(--radius-sm); }
+html.a11y-contrast :is(.known-window, .known-pick:checked + .known-host) { border-color: var(--border); }
+.known-pick:focus-visible + .known-host { outline: 0.1875rem solid var(--link); outline-offset: 0.125rem; }
+.known-side { display: none; grid-column: 2; grid-row: 1 / span 60; min-inline-size: 0; min-block-size: 22rem; }
+.known-pick:checked + .known-host + .known-side { display: block; }
+main .known-files .known-side > h3 { margin-block: 0 var(--s2); color: var(--text); font-size: 1rem; font-weight: 650; }
+.known-list th[scope="row"] { font-weight: 500; }
+.known-list th[scope="row"] label { display: flex; align-items: center; gap: var(--s3); min-block-size: 2.75rem; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.known-list td { white-space: nowrap; }
+.known-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); margin-block-start: var(--s3); }
+.known-foot .hint { margin: 0; }
+.known-foot .button { flex: none; }
+.known-how > li { max-inline-size: none; margin-block-end: var(--s2); }
+.known-how pre { margin-block: var(--s1); }
+@media (max-width: 45rem) {
+  .known-hosts { grid-template-columns: minmax(0, 1fr); }
+  .known-side { grid-column: 1; grid-row: auto; min-block-size: 0; padding-block: var(--s3); }
+  .known-foot { flex-wrap: wrap; }
+  .known-list :is(th, td):nth-child(3) { display: none; }
+  .known-list .table-wrap > table { table-layout: fixed; inline-size: 100%; min-inline-size: 0; }
+  .known-list :is(th, td):nth-child(2) { inline-size: 5.5rem; }
+}
 /* What an import didn't read, last inside its card, set off by a line. */
 .import-not-read {
   margin-block-start: var(--s5, 1.5rem); padding-block-start: var(--s4, 1rem);

@@ -196,6 +196,7 @@ async fn upload_page(
                         problem,
                         accept: ".yaml,.yml,.json,.sqlite,text/yaml,application/json",
                     })) }
+                    (super::admin_import_known::button("services"))
                     (submit_button(ui, Text::HomepageReadButton))
                 }
                 h2 { (ui.t(Text::ImportNotBroughtHeading)) }
@@ -216,6 +217,7 @@ async fn upload_page(
             }
             (super::admin_imports::parts(ui, &on_hosts))
         }
+        script src=(crate::web::assets::IMPORT_KNOWN_SCRIPT_PATH) defer {}
     };
     page(ui, Text::ImportPageTitle, problem.is_some(), main)
 }

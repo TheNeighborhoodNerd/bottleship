@@ -278,7 +278,7 @@ fn add_allow(ticked: &[&str]) -> Markup {
             }
         }
     };
-    let powerful = ghostship_proto::HOST_ONLY_WORDS;
+    let powerful: Vec<&str> = words::powerful().collect();
     let choices = [
         (
             "choice-look",
@@ -324,7 +324,7 @@ fn add_allow(ticked: &[&str]) -> Markup {
                 summary { (words::ADD_ALLOW_POWER) }
                 p.hint { (words::ADD_ALLOW_POWER_HINT) }
                 div.perm-grid {
-                    @for word in powerful { (tick(word)) }
+                    @for word in &powerful { (tick(word)) }
                 }
             }
         }
@@ -367,7 +367,7 @@ pub(super) fn allow_list<S: AsRef<str>>(ticked: &[S]) -> String {
         .iter()
         .flat_map(|(_, group)| group.iter())
         .copied()
-        .chain(ghostship_proto::HOST_ONLY_WORDS)
+        .chain(words::powerful())
         .filter(|word| ticked.iter().any(|one| one.as_ref() == *word))
         .collect::<Vec<_>>()
         .join(",")

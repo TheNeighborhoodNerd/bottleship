@@ -85,7 +85,10 @@ pub fn request_time_limit(request: &Request) -> Duration {
         return THEME_GET_WAIT;
     }
     let from_host = path == super::pages::common::ADMIN_IMPORT_HOST
-        || path == super::pages::common::ADMIN_MACHINES_IMAGE_EXPORT;
+        || path == super::pages::common::ADMIN_MACHINES_IMAGE_EXPORT
+        // Its list of files, a GET, waits no longer than other pages.
+        || (path == super::pages::common::ADMIN_IMPORT_KNOWN
+            && request.method() == axum::http::Method::POST);
     if from_host && length <= super::MAX_FORM_BYTES {
         return HOST_COPY_WAIT;
     }
@@ -219,13 +222,21 @@ mod tests {
         let page = Request::get("/").body(Body::empty()).unwrap();
         assert_eq!(request_time_limit(&page), REQUEST_WAIT);
         // A host may be copying for a while.
-        for path in ["/admin/import/from-host", "/admin/machines/image/export"] {
+        for path in [
+            "/admin/import/from-host",
+            "/admin/import/known",
+            "/admin/machines/image/export",
+        ] {
             let copy = Request::post(path)
                 .header(CONTENT_LENGTH, "120")
                 .body(Body::empty())
                 .unwrap();
             assert_eq!(request_time_limit(&copy), HOST_COPY_WAIT, "{path}");
         }
+        let list = Request::get("/admin/import/known?for=kuma")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(request_time_limit(&list), REQUEST_WAIT);
         // Getting a theme waits for the themes site.
         let get = Request::post("/admin/look/more/get")
             .header(CONTENT_LENGTH, "20")

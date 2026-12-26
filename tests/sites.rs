@@ -11850,6 +11850,31 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         "{}",
         logs.body
     );
+    // "Choose from a host" on Import (2026-12-25): neither in its list, nor a
+    // file from it.
+    let hosts = server
+        .get(&mut robin, BOTTLESHIP, "/admin/import/known?for=stacks")
+        .await;
+    let (_, shown) = hosts.body.split_once("<main").unwrap();
+    assert!(
+        shown.contains("Files found on your hosts") && !shown.contains("Vault"),
+        "{shown}"
+    );
+    let number = "0".repeat(32);
+    let refused = server
+        .post(
+            &mut robin,
+            "/admin/import/known",
+            &format!("for=stacks&machine={vault}&file={number}"),
+        )
+        .await;
+    assert!(
+        refused
+            .body
+            .contains(bottleship::imports::words::HOST_NOT_YOURS),
+        "{}",
+        refused.body
+    );
     // Back to unpaired, as the rest of this test expects.
     let unpaired = vault.clone();
     server

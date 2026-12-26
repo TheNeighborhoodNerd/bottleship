@@ -245,6 +245,7 @@ pub fn words_asked<S: AsRef<str>>(asked: &[S]) -> (Vec<String>, Vec<&'static str
     }
     let list = ghostship_proto::ALLOW_WORDS
         .iter()
+        .filter(|word| **word != ghostship_proto::import_files::WORD)
         .filter(|word| has(word) || added.contains(word))
         .map(|word| (*word).to_string())
         .collect();

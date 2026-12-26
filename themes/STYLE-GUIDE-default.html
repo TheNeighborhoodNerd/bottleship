@@ -404,6 +404,8 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
   background: transparent; color: var(--text); font-weight: 600; padding: 0.125rem 0.625rem; text-decoration: none;
 }
 :root .bell-head .bell-read { padding-inline: 0.375rem; }
+/* "Choose from a host" (2026-12-25): the window and the chosen host in the page's colour. */
+:root :is(.known-window, .known-pick:checked + .known-host) { border-color: var(--here); }
 :root .bell-head-acts { gap: var(--s1); }
 :root:root input.bell-tick[type="checkbox"] { margin-block-start: 0.6875rem; }
 :root :is(.tile-refresh-button, .bell-read):not(:focus-visible):hover {

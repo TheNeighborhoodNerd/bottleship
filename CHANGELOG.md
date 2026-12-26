@@ -79,6 +79,7 @@
 - **An unhealthy container's row is red (fix).** In the Containers list it had the page's own green behind it.
 - **The Containers list on a phone takes two or three short lines for each container** instead of one for every column: its tick, name and state, then host, image and quick links. The rest is on the container's page.
 - **Quadlets can be updated, started and stopped on Ubuntu (fix).** The files and commands Bottleship shows now take AppArmor's limit off Ghostship where it is given the system bus, so a new host needs no line added by hand. AppArmor then no longer limits Ghostship, which holds the container socket there already; [the guide](docs/GHOSTSHIP.md#apparmor-ubuntu-and-the-system-bus) says how to leave the line out.
+- **Choose a file for an import from a host.** Beside each file box on Import, **Choose from a host** lists the files that import knows by name (compose files, a Caddyfile, `kuma.db` and others) in one folder you give Ghostship. It is off until someone allows it on the host itself, is read only, and ends by itself after 24 hours. A file with another name is still uploaded.
 
 ## 0.0.6 (2026-12-25)
 
