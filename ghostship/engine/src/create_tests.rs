@@ -423,3 +423,69 @@ fn a_request_names_every_ports_address_or_none() {
     );
     assert!(addresses_unsaid(&ports("127.0.0.1:8080:80\n9090:90")).is_err());
 }
+
+#[test]
+fn a_number_the_engine_picked_is_not_asked_for_again() {
+    let one = |ip: &str, port: &str| PortBinding {
+        host_ip: (!ip.is_empty()).then(|| ip.to_string()),
+        host_port: Some(port.to_string()),
+    };
+    let map = |list: Vec<(&str, Vec<PortBinding>)>| {
+        list.into_iter()
+            .map(|(key, bindings)| (key.to_string(), Some(bindings)))
+            .collect::<HashMap<_, _>>()
+    };
+    let set = |list| HostConfig {
+        port_bindings: Some(map(list)),
+        ..HostConfig::default()
+    };
+    // One picked on one address, one range, one fixed.
+    let old = set(vec![
+        ("80/tcp", vec![one("127.0.0.1", "")]),
+        ("81/tcp", vec![one("", "9000-9010")]),
+        ("82/tcp", vec![one("", "8082")]),
+    ]);
+    let live = map(vec![
+        ("80/tcp", vec![one("127.0.0.1", "32768")]),
+        ("81/tcp", vec![one("0.0.0.0", "9003"), one("::", "9003")]),
+        ("82/tcp", vec![one("0.0.0.0", "8082")]),
+    ]);
+    let mut host = set(vec![
+        ("80/tcp", vec![one("127.0.0.1", "32768")]),
+        ("81/tcp", vec![one("", "9003")]),
+        ("82/tcp", vec![one("", "8082")]),
+    ]);
+    keep_unfixed(&mut host, &old, &live);
+    assert_eq!(host.port_bindings, old.port_bindings);
+    // A number typed over it is meant.
+    let mut host = set(vec![("80/tcp", vec![one("127.0.0.1", "8080")])]);
+    keep_unfixed(&mut host, &old, &live);
+    assert_eq!(
+        host.port_bindings,
+        Some(map(vec![("80/tcp", vec![one("127.0.0.1", "8080")])]))
+    );
+    // An older Bottleship names no address: the setting is found all the same,
+    // and then keeps its address.
+    let mut host = set(vec![("80/tcp", vec![one("", "32768")])]);
+    keep_unfixed(&mut host, &old, &live);
+    keep_addresses(&mut host, &old, false).unwrap();
+    assert_eq!(
+        host.port_bindings,
+        Some(map(vec![("80/tcp", vec![one("127.0.0.1", "")])]))
+    );
+    // Every exposed port published: there is no setting, and none is made.
+    let all = HostConfig {
+        publish_all_ports: Some(true),
+        ..HostConfig::default()
+    };
+    let mut host = set(vec![("80/tcp", vec![one("", "32768")])]);
+    keep_unfixed(&mut host, &all, &live);
+    let picked = PortBinding {
+        host_ip: None,
+        host_port: None,
+    };
+    assert_eq!(
+        host.port_bindings,
+        Some(map(vec![("80/tcp", vec![picked])]))
+    );
+}

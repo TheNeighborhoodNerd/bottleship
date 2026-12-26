@@ -37,6 +37,7 @@
 - **A container that never answers no longer holds up its host's pages (fix).** They could wait half a minute, again and again.
 - **One silent container no longer costs the others their image names (fix).** On Docker, those after it showed as protected.
 - **A container made from an image's full name gets the mark for a newer image (fix).** On Docker, one made from `docker.io/library/nginx:alpine` never did.
+- **A port Docker picked stays picked by Docker (fix).** Edit and Duplicate fixed the number the container happened to have. The new one is now set up as the old one was, ranges too.
 
 ## 0.0.6 (2026-12-25)
 
