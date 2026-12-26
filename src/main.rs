@@ -495,6 +495,9 @@ async fn run(
         // Step 49b: widgets' numbers' daily summaries and tidying.
         tokio::spawn(bottleship::history::keep_tidy(db.clone())),
         tokio::spawn(bottleship::machines::watch_offline(db.clone())),
+        tokio::spawn(bottleship::machines::own_update_run::keep_looking(
+            db.clone(),
+        )),
         // Containers C2: queued updates run in each machine's window.
         tokio::spawn(bottleship::machines::update_window::keep_running(
             db.clone(),

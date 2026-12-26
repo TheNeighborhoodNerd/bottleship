@@ -145,6 +145,8 @@ pub(super) enum Reply {
     /// C5 Task 12: the machine's engine, cleaned again here.
     EngineInfo(Box<ghostship_proto::engine_info::EngineInfo>),
     OwnFile(Box<ghostship_proto::own_file::OwnFile>),
+    /// "Update Ghostship": started, or why not.
+    OwnUpdate(Option<ghostship_proto::self_update::Blocked>),
 }
 /// The passkeys a host accepts (public `pk1:` lines) and the number the next
 /// approval must name (#610).
@@ -378,7 +380,7 @@ impl Hub {
         }
     }
 
-    async fn ask_reply(
+    pub(super) async fn ask_reply(
         &self,
         machine: &str,
         make: impl FnOnce(u64) -> ToGhostship,
@@ -1524,6 +1526,9 @@ pub(super) async fn store(
             }),
             FromGhostship::Forgotten
             | FromGhostship::UpdateProgress(_)
+            | FromGhostship::SelfUpdateStatus(_)
+            | FromGhostship::SelfUpdateAnswer { .. }
+            | FromGhostship::SelfUpdateDone(_)
             | FromGhostship::Result { .. }
             | FromGhostship::LogLines { .. }
             | FromGhostship::Inventory(_)
@@ -1684,6 +1689,9 @@ pub async fn serve_session(
     let wakes = features(ghostship_proto::services::FEATURE_WAKE);
     keep_code_ready(&db, &machine, None);
     keep_by_code(&db, &machine, None);
+    super::own_update_run::keep_status(&db, &machine, None);
+    super::own_update_run::came_back(&db, &machine).await;
+    let mut last_outcome: Option<(u64, Instant)> = None;
     {
         let mut known = PASSKEYS
             .lock()
@@ -1848,6 +1856,11 @@ pub async fn serve_session(
         (
             ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
             ToGhostship::ProgressAsk,
+        ),
+        // After progress, so a run going on is told of from the start.
+        (
+            ghostship_proto::self_update::FEATURE_SELF_UPDATE,
+            ToGhostship::SelfUpdateAsk,
         ),
     ] {
         if !listed.iter().any(|given| given == feature) {
@@ -2303,6 +2316,33 @@ pub async fn serve_session(
                     super::progress::take(&machine, progress);
                     continue;
                 }
+                // "Update Ghostship": whether it can, and what the last one did.
+                if let FromGhostship::SelfUpdateStatus(status) = message {
+                    super::own_update_run::keep_status(&db, &machine, Some(status));
+                    continue;
+                }
+                if let FromGhostship::SelfUpdateDone(outcome) = message {
+                    // Said once a session: the same one again at once, or a
+                    // stream of them, is dropped.
+                    let run = outcome.run;
+                    if last_outcome.is_some_and(|(last, at)| {
+                        at.elapsed() < Duration::from_millis(if last == run { 5000 } else { 200 })
+                    }) {
+                        continue;
+                    }
+                    last_outcome = Some((run, Instant::now()));
+                    match super::own_update_run::take_outcome(&db, &machine, outcome).await {
+                        Ok(kept) => {
+                            let Ok(sealed) = channel.seal(&kept) else { break };
+                            if !send_within(&mut socket, Message::Binary(sealed.into())).await {
+                                break;
+                            }
+                        }
+                        // Not confirmed: the host says it again.
+                        Err(error) => eprintln!("How a Ghostship's update ended couldn't be stored: {error}"),
+                    }
+                    continue;
+                }
                 // C3: a stack's files go to the admin who asked, never stored.
                 if let FromGhostship::StackFiles(page) = message {
                     if asked_here(page.id) {
@@ -2418,6 +2458,7 @@ pub async fn serve_session(
                         Reply::Pruned(super::asks::cleaned_pruned(removed, kept, *freed)),
                     )),
                     FromGhostship::Pods { id, pods } => Some((*id, Reply::Pods(super::asks::cleaned_pods(pods)))),
+                    FromGhostship::SelfUpdateAnswer { id, refused } => Some((*id, Reply::OwnUpdate(*refused))),
                     FromGhostship::StackDone(done) => Some((done.id, Reply::StackDone(Box::new(super::asks::cleaned_done(done))))),
                     _ => None,
                 };
@@ -2464,6 +2505,9 @@ pub async fn serve_session(
                     | FromGhostship::Pods { .. }
                     | FromGhostship::Stacks(_)
                     | FromGhostship::UpdateProgress(_)
+                    | FromGhostship::SelfUpdateStatus(_)
+                    | FromGhostship::SelfUpdateAnswer { .. }
+                    | FromGhostship::SelfUpdateDone(_)
                     | FromGhostship::StackFiles(_)
                     | FromGhostship::StackDone(_)
                     | FromGhostship::EngineInfo { .. }

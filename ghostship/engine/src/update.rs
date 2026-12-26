@@ -317,6 +317,11 @@ fn busy_set() -> std::sync::MutexGuard<'static, std::collections::HashSet<String
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether any container is being acted on now.
+pub fn any_busy() -> bool {
+    !busy_set().is_empty()
+}
+
 /// Whether a container (by name or id) is in the middle of an update, or is
 /// the old one kept aside by one.
 pub fn is_busy(target: &Target) -> bool {
@@ -331,6 +336,12 @@ pub fn is_busy(target: &Target) -> bool {
 pub struct Claim(Vec<String>);
 
 impl Claim {
+    /// Holding nothing yet: what [`make`] makes is added.
+    #[must_use]
+    pub fn none() -> Self {
+        Self(Vec::new())
+    }
+
     /// Claims a container (its name and id) for one action or update, or
     /// `None` if something already holds it (checked and taken at once).
     pub fn take(target: &Target) -> Option<Self> {
@@ -1429,12 +1440,53 @@ async fn prepare(
             old_id,
         }));
     }
-    let old_image = docker.inspect_image(&old_image_id).await.ok();
+    let (body, later) = made_again(docker, &old, &old_image_id, &old_id, &reference).await;
+    let restart_policy = old
+        .host_config
+        .as_ref()
+        .and_then(|host| host.restart_policy.as_ref());
+    let restart_retries = restart_policy.and_then(|policy| policy.maximum_retry_count);
+    let restart_policy = restart_policy
+        .and_then(|policy| policy.name)
+        .map(|name| name.to_string())
+        .filter(|name| !name.is_empty());
+    let was_running = old
+        .state
+        .as_ref()
+        .and_then(|state| state.running)
+        .unwrap_or(false);
+    // Its own stop time, at most 100 seconds.
+    let stop_seconds = i32::try_from(config.stop_timeout.unwrap_or(10).clamp(1, 100)).unwrap_or(10);
+    Ok(Some(Prepared::Container(Box::new(Swap {
+        name,
+        old_id,
+        new_image_id,
+        body,
+        later,
+        was_running,
+        stop_seconds,
+        restart_policy,
+        restart_retries,
+    }))))
+}
+
+/// The old container `old` again on `reference`: what to make it from, and
+/// the networks to join after that. Its settings, its volumes (also those
+/// without a name) and its addresses are kept.
+pub async fn made_again(
+    docker: &Docker,
+    old: &bollard::models::ContainerInspectResponse,
+    old_image_id: &str,
+    old_id: &str,
+    reference: &str,
+) -> (ContainerCreateBody, Vec<(String, EndpointSettings)>) {
+    let config = old.config.clone().unwrap_or_default();
+    let old_image = docker.inspect_image(old_image_id).await.ok();
     let mut body = settings_for_new(
         &config,
         old_image.as_ref().and_then(|image| image.config.as_ref()),
-        &old_id,
-        &reference,
+        old_id,
+        reference,
     );
     let mut host = old.host_config.clone().unwrap_or_default();
     leave_out_what_shared_spaces_refuse(&mut body, &mut host);
@@ -1541,7 +1593,7 @@ async fn prepare(
         .and_then(|settings| settings.networks.clone())
         .unwrap_or_default()
         .into_iter()
-        .map(|(network, endpoint)| (network, endpoint_for_new(&endpoint, &old_id)))
+        .map(|(network, endpoint)| (network, endpoint_for_new(&endpoint, old_id)))
         .collect();
     networks.sort_by(|a, b| a.0.cmp(&b.0));
     if let Some(mode) = host.network_mode.as_deref()
@@ -1550,16 +1602,6 @@ async fn prepare(
         let first = networks.remove(at);
         networks.insert(0, first);
     }
-    let restart_policy = host
-        .restart_policy
-        .as_ref()
-        .and_then(|policy| policy.name)
-        .map(|name| name.to_string())
-        .filter(|name| !name.is_empty());
-    let restart_retries = host
-        .restart_policy
-        .as_ref()
-        .and_then(|policy| policy.maximum_retry_count);
     body.host_config = Some(host);
     let mut later = Vec::new();
     if !shares_network {
@@ -1571,24 +1613,7 @@ async fn prepare(
         }
         later = networks.collect();
     }
-    let was_running = old
-        .state
-        .as_ref()
-        .and_then(|state| state.running)
-        .unwrap_or(false);
-    // Its own stop time, at most 100 seconds.
-    let stop_seconds = i32::try_from(config.stop_timeout.unwrap_or(10).clamp(1, 100)).unwrap_or(10);
-    Ok(Some(Prepared::Container(Box::new(Swap {
-        name,
-        old_id,
-        new_image_id,
-        body,
-        later,
-        was_running,
-        stop_seconds,
-        restart_policy,
-        restart_retries,
-    }))))
+    (body, later)
 }
 
 /// The old container aside, the new one made and watched; put back if it
@@ -1900,7 +1925,7 @@ async fn watch_by_name(
 
 /// Makes the new container (on exactly the image checked) and joins its
 /// other networks. Its id; or why not.
-async fn make(
+pub async fn make(
     docker: &Docker,
     name: &str,
     new_image_id: &str,

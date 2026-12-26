@@ -42,6 +42,7 @@ mod registries;
 mod registry;
 mod scans;
 mod seat;
+mod self_update;
 mod services;
 mod snmp;
 mod stack_change;
@@ -175,6 +176,7 @@ async fn command() -> std::process::ExitCode {
             // An update cut short by this is put right at the next start,
             // from its journal, as after a kill. Work with no journal gets a
             // few seconds to end.
+            let data = settings.data.clone();
             let mut running = std::pin::pin!(run(settings));
             let told = tokio::select! {
                 biased;
@@ -183,6 +185,9 @@ async fn command() -> std::process::ExitCode {
             };
             if told {
                 eprintln!("Ghostship was told to stop.");
+                // Asked to, by the host's own people or by an update: noted,
+                // so that the next start doesn't take it for a crash.
+                ghostship_engine::import_files::stopping(&data);
                 winding_down::GATE.close();
                 winding_down::GATE
                     .finish(winding_down::WAIT, running)
@@ -246,6 +251,15 @@ async fn command() -> std::process::ExitCode {
             _ => Err("ghostship passkey add <pk1: line>, list, or forget".to_string()),
         },
         Some("status") => status(&settings),
+        // The helper container's own command ("Update Ghostship").
+        Some(self_update::COMMAND) => match (args.get(1), args.get(2)) {
+            (Some(socket), Some(data)) => {
+                let mut settings = settings.clone();
+                settings.data = data.into();
+                self_update::helper::run(&settings, socket).await
+            }
+            _ => Err("ghostship self-update is what the update's helper runs".to_string()),
+        },
         Some("healthcheck") => health::check(&settings).map(|said| println!("{said}")),
         // Asked for: not a failure.
         Some("help" | "--help" | "-h") => {
@@ -284,7 +298,10 @@ async fn run(settings: config::Settings) {
     if let Err(error) = ghostship_engine::images::clear_moves(&settings.data) {
         eprintln!("Ghostship could not remove old copies from its data folder: {error}");
     }
-    if let Err(error) = ghostship_engine::import_files::begin(&settings.data) {
+    if let Err(error) = ghostship_engine::import_files::begin(
+        &settings.data,
+        self_update::started_by_update(&settings.data, link::now()),
+    ) {
         eprintln!("Ghostship could not remove old copies from its data folder: {error}");
     }
     own_file::started();
@@ -309,6 +326,8 @@ async fn run(settings: config::Settings) {
     // The owner's own network checks, if any are listed.
     tokio::spawn(checks::keep_checking(settings.clone()));
     tokio::spawn(checks::keep_beating(settings.clone()));
+    // "Update Ghostship": a run whose helper is gone gets one again.
+    tokio::spawn(self_update::host::keep_resumed(settings.clone()));
     // The heartbeat `ghostship healthcheck` reads.
     tokio::spawn(health::keep_writing(settings.clone()));
     // #444: the code from Bottleship's start file pairs this machine on
@@ -596,10 +615,16 @@ fn show_qr(settings: &config::Settings) -> Result<(), String> {
 /// authority over this machine).
 fn change_state(
     settings: &config::Settings,
-    change: impl FnOnce(&mut config::Paired, i64) -> &'static str,
+    change: impl Fn(&mut config::Paired, i64) -> &'static str,
 ) -> Result<(), String> {
     let path = settings.state_file();
     let mut paired = config::Paired::load(&path).ok_or("Not paired.")?;
+    // The same in the copy a put-back would use, or it would be undone.
+    let copy = self_update::copy_of(&settings.data, "ghostship.json");
+    if let Some(mut kept) = config::Paired::load(&copy) {
+        change(&mut kept, link::now());
+        kept.save(&copy).map_err(|error| error.to_string())?;
+    }
     let said = change(&mut paired, link::now());
     paired.save(&path).map_err(|error| error.to_string())?;
     println!("{said}");

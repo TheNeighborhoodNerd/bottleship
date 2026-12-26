@@ -1920,3 +1920,120 @@ async fn an_older_ghostship_is_never_asked_for_known_files() {
     );
     asking.abort();
 }
+
+/// "Update Ghostship" from the press to the host's report: the next host is
+/// asked only once the one before it is back, a report sent twice counts
+/// once, and a host that says no is not asked again.
+#[tokio::test]
+async fn ghostships_are_updated_one_after_the_other_and_a_report_counts_once() {
+    use bottleship::machines::own_update::{self, End, State};
+    use bottleship::machines::own_update_run::{Offer, carry_on};
+    use ghostship_proto::self_update::{Blocked, Ended, Outcome, Status};
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let allowed = &["stats", "update_ghostship"];
+    let (a, mut a_socket, mut a_channel) =
+        connected_with(&site, "A", allowed, &["self_update"]).await;
+    let (b, mut b_socket, mut b_channel) =
+        connected_with(&site, "B", allowed, &["self_update"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    for (id, socket, channel) in [
+        (&a, &mut a_socket, &mut a_channel),
+        (&b, &mut b_socket, &mut b_channel),
+    ] {
+        let asked = next_request(socket, channel).await;
+        assert!(matches!(asked, ToGhostship::SelfUpdateAsk(_)), "{asked:?}");
+        let found = machine(&site, id).await;
+        assert_eq!(hub.own_update_offer(&found), Offer::Unknown);
+        let status = FromGhostship::SelfUpdateStatus(Status::default());
+        send(socket, channel, &status).await;
+        for _ in 0..50 {
+            if hub.own_update_offer(&found) != Offer::Unknown {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            hub.own_update_offer(&found),
+            Offer::Ready(Status::default())
+        );
+    }
+
+    let hosts = [
+        (a.clone(), Status::default()),
+        (b.clone(), Status::default()),
+    ];
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at)
+                 VALUES (77, 'Sam', 'sam', 'x', 'admin', 1)",
+                [],
+            )?;
+            own_update::begin(db, "run", &hosts, Some(77), bottleship::web::now())
+        })
+        .await
+        .unwrap();
+    let states = || async {
+        site.db
+            .read(|db| own_update::of_run(db, "run"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|one| one.state)
+            .collect::<Vec<_>>()
+    };
+    tokio::spawn(carry_on(site.db.clone(), "run".to_string()));
+    let ToGhostship::SelfUpdate(asked) = next_request(&mut a_socket, &mut a_channel).await else {
+        panic!("A was not asked")
+    };
+    assert_eq!(asked.version, bottleship::VERSION);
+    assert_eq!(states().await, [State::Going, State::Waiting]);
+    let started = FromGhostship::SelfUpdateAnswer {
+        id: asked.id,
+        refused: None,
+    };
+    send(&mut a_socket, &mut a_channel, &started).await;
+
+    // B can't report for A's run; A's own report, sent twice, is kept once.
+    let done = FromGhostship::SelfUpdateDone(Outcome {
+        run: asked.run,
+        started: 1,
+        ended: 2,
+        from: "1".into(),
+        to: Some("2".into()),
+        result: Ended::Updated,
+    });
+    send(&mut b_socket, &mut b_channel, &done).await;
+    let kept = next_request(&mut b_socket, &mut b_channel).await;
+    assert!(matches!(kept, ToGhostship::SelfUpdateKept(_)), "{kept:?}");
+    assert_eq!(states().await, [State::Going, State::Waiting]);
+    send(&mut a_socket, &mut a_channel, &done).await;
+    send(&mut a_socket, &mut a_channel, &done).await;
+    let ToGhostship::SelfUpdateKept(kept) = next_request(&mut a_socket, &mut a_channel).await
+    else {
+        panic!("A may not forget its report yet")
+    };
+    assert_eq!(kept.run, asked.run);
+
+    // Only now is it B's turn, and B says no.
+    let ToGhostship::SelfUpdate(asked) = next_request(&mut b_socket, &mut b_channel).await else {
+        panic!("B was not asked")
+    };
+    let refused = FromGhostship::SelfUpdateAnswer {
+        id: asked.id,
+        refused: Some(Blocked::Busy),
+    };
+    send(&mut b_socket, &mut b_channel, &refused).await;
+    let expected = [
+        State::Ended(End::Host(Ended::Updated)),
+        State::Ended(End::Refused(Blocked::Busy)),
+    ];
+    for _ in 0..50 {
+        if states().await == expected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(states().await, expected);
+}

@@ -1598,6 +1598,14 @@ pub fn router(state: AppState) -> Router {
             pages::admin_machines::allow,
         )
         .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_OWN_UPDATE,
+            pages::machines_own_update::start,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_OWN_UPDATE,
+            pages::machines_own_update::show,
+        )
+        .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_ALLOW_PASSKEY,
             pages::admin_machines::allow_passkey,
         )

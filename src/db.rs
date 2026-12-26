@@ -1458,6 +1458,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "rows_a_page",
         sql: include_str!("../migrations/0254_rows_a_page.sql"),
     },
+    // "Update Ghostship": each host's update of its own Ghostship.
+    Migration {
+        version: 255,
+        name: "ghostship_updates",
+        sql: include_str!("../migrations/0255_ghostship_updates.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -3573,6 +3579,7 @@ mod tests {
         "edge_events",
         "email_links",
         "event_outbox",
+        "ghostship_updates",
         "group_members",
         "groups",
         "heartbeats",

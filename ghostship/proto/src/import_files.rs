@@ -346,7 +346,6 @@ mod tests {
             assert!(serde_json::from_str::<Act>(more).is_err(), "{more}");
         }
         assert!(crate::HOST_ONLY_WORDS.contains(&WORD));
-        assert_eq!(crate::ALLOW_WORDS.last(), Some(&WORD));
     }
 
     #[test]

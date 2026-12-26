@@ -16,7 +16,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ghostship_proto::app_files::same_round;
 use ghostship_proto::images::PAGE_BYTES;
@@ -42,12 +42,19 @@ const LOG_START: usize = 32;
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
 const KEEP: Duration = Duration::from_secs(KEEP_SECONDS);
+/// The file in the data folder that says when the time it is allowed for
+/// began, in seconds since 1970.
+const SINCE: &str = "import-since";
+/// There while Ghostship is down after it was asked to stop.
+const STOPPED: &str = "import-stopped";
 
 /// What all connections share.
 struct Host {
     folder: PathBuf,
     copies: PathBuf,
     started: Instant,
+    /// How much of the allowed time had run before this start.
+    before: Duration,
     /// One search or copy at a time. A disk that hangs can't be interrupted:
     /// the place stays taken until it is done, so nothing piles up behind it.
     one: Arc<Semaphore>,
@@ -69,13 +76,56 @@ struct Untried {
 static HOST: OnceLock<Arc<Host>> = OnceLock::new();
 
 /// For the start: removes copies a stop left behind. From here the time it
-/// is allowed for runs.
-pub fn begin(data: &Path) -> std::io::Result<()> {
-    HOST.get_or_init(|| Arc::new(Host::new(Path::new(FOLDER), data)));
+/// is allowed for runs, or goes on running: see [`already_run`].
+pub fn begin(data: &Path, updated: bool) -> std::io::Result<()> {
+    let before = already_run(data, updated);
+    HOST.get_or_init(|| {
+        Arc::new(Host {
+            before,
+            ..Host::new(Path::new(FOLDER), data)
+        })
+    });
     match std::fs::remove_dir_all(data.join(COPIES)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Ghostship was asked to stop: the next start by the host's own people
+/// begins the time anew.
+pub fn stopping(data: &Path) {
+    if let Err(error) = std::fs::write(data.join(STOPPED), "") {
+        eprintln!("Ghostship couldn't note that it was stopped: {error}");
+    }
+}
+
+/// How much of the allowed time had run before this start. Only a start after
+/// a proper stop begins it anew. One after a crash carries it on, and so
+/// does one made by updating Ghostship, which Bottleship can ask for:
+/// otherwise the folder could be kept open for ever from there.
+fn already_run(data: &Path, updated: bool) -> Duration {
+    let all = Duration::from_secs(ALLOWED_SECONDS);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let file = data.join(SINCE);
+    // The note of a stop counts once.
+    let stopped = std::fs::remove_file(data.join(STOPPED)).is_ok();
+    let kept = std::fs::read_to_string(&file);
+    let never = matches!(&kept, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+    let (since, run) = if (stopped && !updated) || (never && !updated) {
+        (now, Duration::ZERO)
+    } else {
+        // Missing after an update, unreadable, or in the future: run out.
+        match kept.ok().and_then(|since| since.trim().parse::<u64>().ok()) {
+            Some(since) if since <= now => return Duration::from_secs(now - since),
+            _ => (0, all),
+        }
+    };
+    if let Err(error) = std::fs::write(&file, since.to_string()) {
+        eprintln!("Ghostship couldn't note when choosing files for Import began: {error}");
+    }
+    run
 }
 
 /// One connection's part in it. When this goes, so do its numbers and copies.
@@ -465,6 +515,7 @@ impl Host {
             folder: folder.to_path_buf(),
             copies: data.join(COPIES),
             started: Instant::now(),
+            before: Duration::ZERO,
             one: Arc::new(Semaphore::new(1)),
             looked: Mutex::default(),
             copied: Mutex::default(),
@@ -482,7 +533,9 @@ impl Host {
             (true, false) => return Err(Why::NoFolder),
             (true, true) => {}
         }
-        if self.started.elapsed() >= Duration::from_secs(ALLOWED_SECONDS) {
+        if self.before.saturating_add(self.started.elapsed())
+            >= Duration::from_secs(ALLOWED_SECONDS)
+        {
             return Err(Why::RanOut);
         }
         let root = Root::open(&self.folder)?;

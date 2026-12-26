@@ -64,6 +64,9 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
         ToGhostship::ApproveAllowed(_) => Some(ghostship_proto::passkey::FEATURE_PASSKEY),
         ToGhostship::ProgressAsk(_) => Some(ghostship_proto::progress::FEATURE_UPDATE_PROGRESS),
         ToGhostship::UpdateIds(_) => Some(ghostship_proto::FEATURE_UPDATE_IDS),
+        ToGhostship::SelfUpdateAsk(_)
+        | ToGhostship::SelfUpdate(_)
+        | ToGhostship::SelfUpdateKept(_) => Some(ghostship_proto::self_update::FEATURE_SELF_UPDATE),
         ToGhostship::Inspect(_) => Some(FEATURE_INSPECT),
         ToGhostship::RawInspect(_) => Some(ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT),
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),

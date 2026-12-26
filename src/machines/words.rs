@@ -825,11 +825,18 @@ pub const ROOTFUL_START: &str = "systemctl daemon-reload && systemctl start ghos
 pub const FIRST_ALLOW: [&str; 4] = ["stats", "temperatures", "disks", "containers"];
 /// What "Look after my containers" ticks on top (#629): nothing that makes,
 /// changes or removes one.
-pub const CARE_ALLOW: [&str; 5] = ["start", "stop", "restart", "update", "logs"];
+pub const CARE_ALLOW: [&str; 6] = [
+    "start",
+    "stop",
+    "restart",
+    "update",
+    "logs",
+    "update_ghostship",
+];
 pub const ADD_CHOICE_LOOK: &str = "Only look";
 pub const ADD_CHOICE_CARE: &str = "Look after my containers";
 pub const ADD_CHOICE_EACH: &str = "Choose myself";
-pub const ADD_CHOICE_HINT: &str = "Look after my containers also lets Bottleship start, stop, restart and update them, and read their logs. The boxes below show what each choice ticks, and you can change them.";
+pub const ADD_CHOICE_HINT: &str = "Look after my containers also lets Bottleship start, stop, restart and update them, read their logs, and update Ghostship when you press the button. The boxes below show what each choice ticks, and you can change them.";
 /// [`FIRST_ALLOW`] as the command writes it.
 pub const FIRST_ALLOW_LIST: &str = "stats,temperatures,disks,containers";
 pub const ADD_ALLOW_HEADING: &str = "What this host may do";
@@ -1425,6 +1432,7 @@ pub fn allow_short(word: &str) -> &'static str {
         "disks_change" => "Mount, unmount and format disks",
         "network_change" => "Change the host's network settings",
         "accounts_change" => "Add, change and remove accounts",
+        "update_ghostship" => "Update Ghostship",
         _ => allow_word(word),
     }
 }
@@ -1500,6 +1508,9 @@ pub fn allow_word(word: &str) -> &'static str {
         }
         "network_change" => {
             "Change the address, router and name servers of the host's network cards (set on the host only)"
+        }
+        "update_ghostship" => {
+            "Update Ghostship itself when you press the button: the newest version of its own image, put back if it fails (needs the host's own code)"
         }
         "accounts_change" => {
             "Add, change, lock and remove people's accounts on the host, administrators too (set on the host only)"
@@ -5580,6 +5591,10 @@ pub const RUN_STEP_MAKE: &str = "Making new";
 pub const RUN_STEP_START: &str = "Starting";
 pub const RUN_STEP_WATCH: &str = "Stays up";
 pub const RUN_STEP_BACK: &str = "Putting back";
+pub const RUN_STEP_RESTART: &str = "Restart";
+pub const RUN_STEP_RETURN: &str = "Comes back";
+pub const RUN_NOW_RESTART: &str = "Restarting Ghostship";
+pub const RUN_NOW_RETURN: &str = "Waiting for it to reach Bottleship";
 pub const RUN_NOW_DOWNLOAD: &str = "Downloading";
 pub const RUN_NOW_STOP: &str = "Stopping";
 pub const RUN_NOW_MAKE: &str = "Making new";

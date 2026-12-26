@@ -5,6 +5,7 @@
 
 use axum::response::Response;
 use ghostship_proto::own_file::OwnFile;
+use ghostship_proto::self_update::WORD_UPDATE_GHOSTSHIP;
 use maud::{Markup, html};
 
 use super::admin_machines::{address_ok, code_changes, own_address, owners_machine_for_co_admin};
@@ -24,7 +25,7 @@ use crate::web::ui::{
 /// they are now, and a button that shows the file. A form of its own, so the
 /// permissions form above never sends them.
 pub(super) fn host_group(machine: &Machine, by_code: Option<&[String]>) -> Markup {
-    let words: Vec<&str> = file_words(by_code).collect();
+    let words: Vec<&str> = file_words(machine, by_code).collect();
     let looks = words
         .iter()
         .any(|word| ghostship_proto::CODE_ONLY_WORDS.contains(word));
@@ -51,9 +52,13 @@ pub(super) fn host_group(machine: &Machine, by_code: Option<&[String]>) -> Marku
 
 /// The words only this host's file changes: the powerful ones, and what its
 /// code can't turn on there yet ([`machines::Hub::by_code`], #628).
-fn file_words(by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> {
+/// Updating Ghostship itself is left out for one that doesn't know the word:
+/// it wouldn't start with it.
+fn file_words(machine: &Machine, by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> {
+    let knows = machines::own_update_run::has_it(machine);
     ghostship_proto::CODE_ONLY_WORDS
         .into_iter()
+        .filter(move |word| knows || *word != WORD_UPDATE_GHOSTSHIP)
         .filter(move |word| !code_changes(word, by_code))
         .chain(words::powerful())
 }
@@ -61,7 +66,7 @@ fn file_words(by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> 
 /// The page with the file for what the host allows now (#623).
 pub(super) fn link(machine: &Machine) -> String {
     let mut link = [ADMIN_MACHINES_FILE, "?id=", machine.id.as_str()].concat();
-    for word in file_words(None) {
+    for word in file_words(machine, None) {
         if machine.allowed.iter().any(|allowed| allowed == word) {
             link.push_str("&word=");
             link.push_str(word);
@@ -92,7 +97,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         Ok(Some(machine)) => machine,
     };
     let by_code = machines::Hub::new(context.state.db.clone()).by_code(&id);
-    let host_words: Vec<&str> = file_words(by_code.as_deref()).collect();
+    let host_words: Vec<&str> = file_words(&machine, by_code.as_deref()).collect();
     let host_only = |word: &str| host_words.contains(&word);
     // The rest stays as the host has it: its code changes those.
     let ticked: Vec<&str> = context

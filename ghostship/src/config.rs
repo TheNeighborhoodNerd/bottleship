@@ -1031,6 +1031,11 @@ impl Paired {
     }
 
     pub fn forget(path: &Path) -> std::io::Result<()> {
+        // Also from the copy of a run that goes on, which would bring it back.
+        if let (Some(data), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+        {
+            crate::self_update::drop_copy(data, name);
+        }
         match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),

@@ -130,15 +130,24 @@ fn at_data(place: &str) -> bool {
     place.starts_with('/') && parts == ["data"]
 }
 
+/// Whether `place` in the host's file may be `/data`: it is, or it begins
+/// with a systemd specifier (`%h/../data`), which only that host can read.
+fn may_be_data(place: &str) -> bool {
+    place.starts_with('%') || at_data(place)
+}
+
 /// Whether a line of the host's file says what holds `/data`.
 fn holds_data(line: &str) -> bool {
     if let Some(volume) = line.strip_prefix("Volume=") {
-        return volume.split(':').nth(1).is_some_and(at_data);
+        // With no colon it is the place itself, and the volume has no name.
+        let mut parts = volume.split(':');
+        let first = parts.next();
+        return parts.next().or(first).is_some_and(may_be_data);
     }
     line.strip_prefix("Mount=").is_some_and(|mount| {
         mount.split(',').any(|part| {
             part.split_once('=').is_some_and(|(name, place)| {
-                matches!(name, "dst" | "destination" | "target") && at_data(place)
+                matches!(name, "dst" | "destination" | "target") && may_be_data(place)
             })
         })
     })

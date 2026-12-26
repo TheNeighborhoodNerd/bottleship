@@ -232,7 +232,7 @@ async fn copies_go_with_the_connection_and_at_the_start() {
     // Left behind by a stop halfway.
     let left = trial.data.path().join(COPIES).join("left");
     std::fs::create_dir_all(&left).unwrap();
-    begin(trial.data.path()).unwrap();
+    begin(trial.data.path(), false).unwrap();
     assert!(!trial.data.path().join(COPIES).exists());
 }
 
@@ -481,4 +481,31 @@ async fn refusals_cant_flood_the_hosts_log() {
     assert!(host.rest().contains(": 51 refused"));
     assert_eq!(unknown(&connection).await, None);
     assert!(host.rest().contains(": 1 refused"));
+}
+
+#[test]
+fn only_a_start_after_a_proper_stop_begins_the_time_anew() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let all = Duration::from_secs(ALLOWED_SECONDS);
+    let long_ago = || std::fs::write(data.join(SINCE), "1000").unwrap();
+    // The first start begins it.
+    assert_eq!(already_run(data, false), Duration::ZERO);
+    // A crash and an update carry it on.
+    long_ago();
+    assert!(already_run(data, false) >= all);
+    stopping(data);
+    assert!(already_run(data, true) >= all);
+    // A stop and a start on the host begin it anew, once per stop.
+    stopping(data);
+    assert_eq!(already_run(data, false), Duration::ZERO);
+    assert!(already_run(data, false) < MINUTE);
+    long_ago();
+    assert!(already_run(data, false) >= all);
+    // A time in the future, or none after an update, has run out.
+    std::fs::write(data.join(SINCE), u64::MAX.to_string()).unwrap();
+    assert!(already_run(data, false) >= all);
+    std::fs::remove_file(data.join(SINCE)).unwrap();
+    assert!(already_run(data, true) >= all);
+    assert!(already_run(data, false) >= all);
 }

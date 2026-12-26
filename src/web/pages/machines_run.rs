@@ -12,12 +12,12 @@ use crate::machines::words;
 use crate::web::assets::UPDATE_RUN_SCRIPT_PATH;
 
 /// One item of the run, gathered.
-struct Item<'a> {
-    at: usize,
-    name: &'a str,
-    host: &'a str,
-    state: &'a ItemState,
-    told: Told,
+pub(super) struct Item<'a> {
+    pub at: usize,
+    pub name: &'a str,
+    pub host: &'a str,
+    pub state: &'a ItemState,
+    pub told: Told,
 }
 
 impl Item<'_> {
@@ -46,6 +46,8 @@ fn step_words(step: Step) -> (&'static str, &'static str) {
         Step::Starting => (words::RUN_STEP_START, words::RUN_NOW_START),
         Step::Watching => (words::RUN_STEP_WATCH, words::RUN_NOW_WATCH),
         Step::PuttingBack => (words::RUN_STEP_BACK, words::RUN_NOW_BACK),
+        Step::Restarting => (words::RUN_STEP_RESTART, words::RUN_NOW_RESTART),
+        Step::Returning => (words::RUN_STEP_RETURN, words::RUN_NOW_RETURN),
         Step::Checking | Step::Other => (words::RUN_CHECKING, words::RUN_CHECKING),
     }
 }
@@ -238,7 +240,7 @@ fn part_class(state: PartState) -> &'static str {
 }
 
 /// Every part as a small square, and a row for each one downloaded.
-fn drawing(item: &Item) -> Markup {
+pub(super) fn drawing(item: &Item) -> Markup {
     let parts = item.parts();
     let many = parts
         .iter()

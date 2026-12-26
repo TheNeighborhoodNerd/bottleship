@@ -80,8 +80,9 @@ Organizr's page, Scanopy's list, Portainer's backup, the board of a Homarr befor
 
 - **It opens more than the one file you pick.** While it is allowed, every file in the table can be
   read from that folder, and compose files often have passwords in them.
-- **It ends by itself** 24 hours after Ghostship started. Take the word and the folder out again when
-  you are done.
+- **It ends by itself** 24 hours after Ghostship started. Stopping and starting Ghostship on the host
+  begins the 24 hours anew. An update made with **Update Ghostship** doesn't, and neither does a
+  start after a crash or a power cut. Take the word and the folder out again when you are done.
 - **Only those files, and only to read.** Bottleship gets a list, and asks for a file by a number
   Ghostship made up, never by a path. Ghostship doesn't follow links, doesn't look on other disks
   mounted inside the folder, and leaves out hidden files and folders and files with a second name

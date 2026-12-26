@@ -9029,3 +9029,17 @@ table.container-table.ct-list tbody tr.ct-note > td { padding-block-start: 0; bo
 }
 /* The box draws the last edge: a row line under it pokes past the round corners. */
 .ct-checks .container-table tbody tr:last-child > * { border-block-end: 0; }
+/* "Update Ghostship" on a host's page and on the Hosts page (2026-12-25): the
+   button, how the last one went, and the commands when someone is needed. */
+.own-update { display: grid; gap: var(--s2); max-inline-size: 60rem; margin-block: var(--s4); padding: var(--s4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.own-update > *, .own-last > * { margin-block: 0; }
+.own-update h2 { font-size: 1.125rem; border: 0; padding: 0; }
+.own-update .button { justify-self: start; }
+.own-last { display: grid; gap: var(--s2); }
+.own-last:not(:last-child) { padding-block-end: var(--s3); border-block-end: 1px solid var(--hairline); }
+.own-update .notice p, .run-body .notice p { margin-block: 0 var(--s2); }
+.own-update pre, .run-body > pre, .run-body .notice pre { margin-block: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.own-allow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-block-end: var(--s2); }
+.own-allow .text-input { inline-size: 8rem; }
+.run-body > p { margin: 0; }
+html.a11y-contrast .own-update { border-color: var(--border); }
