@@ -1755,7 +1755,9 @@ runs there (root Podman, your own account's Podman, or Docker) with every line e
 host must have first, and the commands. It changes nothing itself. The file replaces the one you have.
 For a host that has paired, its Ghostship says where its data is, whether Podman updates it and which
 settings its own file has: the new file keeps the data's place and `AutoUpdate=`, and the page lists
-the lines it leaves out. Values of `Environment=` lines never leave the host. Where that can't be
+the lines it leaves out. The data's place goes in only where it is a volume or folder named for
+Ghostship (such as `/srv/ghostship`); otherwise put your own `:/data` line in, copied from your file.
+Compare a folder with your file before you use the new one. Values of `Environment=` lines never leave the host. Where that can't be
 read (an older Ghostship, one that isn't connected, or Docker's, which has no file of its own), the
 page says what would change: copy over lines you added yourself, such as your own `:/data` line, more
 disks or a graphics card, before you replace yours. **A new file that keeps the data somewhere else

@@ -595,6 +595,20 @@ fn the_older_apparmor_spelling_is_the_same_line() {
     assert!(yours_left_out(&own, &file).is_empty());
 }
 
+/// The line for `/data` is never offered to add back, however it is written.
+#[test]
+fn the_data_line_is_never_offered_back() {
+    let own = OwnFile {
+        data: Some("/etc".to_string()),
+        lines: ghostship_proto::own_file::settings(
+            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\n",
+        ),
+        ..OwnFile::default()
+    };
+    let file = steps(Kind::RootPodman, &wanted(&["stats"])).file;
+    assert!(yours_left_out(&own, &file).is_empty());
+}
+
 /// #683: where the host has AppArmor's limit off, the new file keeps it off.
 #[test]
 fn a_new_file_keeps_apparmors_limit_off() {
@@ -619,7 +633,16 @@ fn only_a_plain_data_place_goes_into_a_file() {
         data: Some(data.to_string()),
         ..OwnFile::default()
     };
-    for plain in ["ghostship-data", "my_volume.1", "/opt/ghostship/data"] {
+    for plain in [
+        "ghostship-data",
+        "stack_ghostship-data",
+        "/opt/ghostship/data",
+        "/srv/ghostship",
+        "/mnt/tank/ghostship",
+        "/mnt/user/appdata/ghostship",
+        "/home/sam/ghostship",
+        "/var/lib/ghostship",
+    ] {
         assert_eq!(data_source(&at(plain)), Some(plain));
     }
     for odd in [
@@ -632,9 +655,25 @@ fn only_a_plain_data_place_goes_into_a_file() {
         "a\nb",
         "-v",
         "%h/data",
+        "my_volume.1",
+        "/opt/data",
+        "/opt/ghostship/../x",
+        "/etc",
+        "/etc/ghostship",
+        "/etc/polkit-1/rules.d/50-ghostship.rules",
+        "/etc/containers/systemd/ghostship.container",
+        "/home/ghostship",
+        "/home/ghostship/x",
+        "/home/ghostship/.ssh",
+        "/lib64/ghostship",
+        "/var/ghostship",
+        "/var/lib/docker/volumes/ghostship",
+        "/opt/ghostship.d",
     ] {
         assert_eq!(data_source(&at(odd)), None, "{odd}");
     }
+    let long = ["/opt/ghostship/", &"a".repeat(200)].concat();
+    assert_eq!(data_source(&at(&long)), None);
     let mut asked = wanted(&["stats"]);
     asked.own = Some(at("/opt/my data"));
     assert!(

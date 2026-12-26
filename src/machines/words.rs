@@ -1010,17 +1010,22 @@ pub const FILE_OWN_LINES: &str = "It replaces the file you have. If you added li
 pub fn file_keeps_data(source: &str) -> String {
     format!("Read from this host: the new file keeps Ghostship's data in {source}, as now.")
 }
+/// A folder can be a link on the host, which its name doesn't show.
+pub fn file_keeps_folder(source: &str) -> String {
+    format!(
+        "This host says Ghostship's data is in {source}. Check that the :/data line in the file you have says the same before you use this one. With Docker, it is the Source of /data in the docker inspect you saved."
+    )
+}
 pub const FILE_KEEPS_UPDATE: &str = "Podman goes on updating it by itself (AutoUpdate=).";
 pub const FILE_NOT_READ: &str = "Bottleship couldn't read what this host's Ghostship was started with. The new file keeps the data in the volume ghostship-data, has no AutoUpdate= and none of your own lines. If your data is somewhere else, put your own :/data line into the new file first, or the host loses its pairing.";
 pub const FILE_DATA_UNKNOWN: &str = "Bottleship couldn't read where this host keeps Ghostship's data. The new file uses the volume ghostship-data: if yours is somewhere else, put your own :/data line into it first, or the host loses its pairing.";
 pub fn file_data_odd(source: &str) -> String {
     format!(
-        "This host keeps Ghostship's data in {source}, which Bottleship won't write into a file. Put your own :/data line into the new one first, or the host loses its pairing."
+        "This host keeps Ghostship's data in {source}, which Bottleship won't write into a file. Put your own :/data line, copied from the file you have, into the new one first, or the host loses its pairing."
     )
 }
 pub const FILE_NO_LINES: &str = "Bottleship couldn't read a file of this host's own, so it can't tell which of your settings the new one leaves out. Compare them before you replace yours.";
-pub const FILE_YOURS: &str =
-    "These lines of your file aren't in the one below. Add back the ones you still want:";
+pub const FILE_YOURS: &str = "The host says its file also has these lines. Add back the ones you still want, copied from your own file, not from here:";
 pub fn file_compare(names: &[String]) -> String {
     let names = names.join(", ");
     format!(
