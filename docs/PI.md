@@ -46,7 +46,7 @@ sudo apt install podman
 sudo loginctl enable-linger $USER
 ```
 
-`podman --version` should say 4.4 or newer. The last line keeps Bottleship running when you
+`podman --version` should say 4.6 or newer. The last line keeps Bottleship running when you
 sign out of the Pi. Then follow [INSTALL.md](INSTALL.md) from "1. Start Bottleship", way **A**
 (Podman). The steps are the same as on any server.
 
