@@ -20,6 +20,9 @@ const ACTIONS_AT_ONCE: usize = 2;
 const ACTION_SECONDS: u64 = 300;
 /// How often a summary of time away still waiting is sent again.
 const AWAY_RETRY_SECONDS: u64 = 11 * 60;
+/// How long a new connection waits to hear that Bottleship reads request ids
+/// before sending that summary without them.
+const FIRST_AWAY_SECONDS: u64 = 5;
 /// Log reads at once (apart from actions).
 const LOGS_AT_ONCE: usize = 2;
 /// The longest an inventory may take to gather (step 51).
@@ -505,17 +508,17 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // Update outcomes from an earlier session come through here too.
     let (finished_tx, mut finished) = tokio::sync::mpsc::channel::<FromGhostship>(4);
     crate::away::set_session(Some(finished_tx.clone()));
-    crate::away::heard(now());
+    crate::away::heard(&settings.data, now());
     // What happened while away: one summary, kept until Bottleship says it
     // has it; cut down to fit one message (cleared things first, then the
-    // oldest updates), or dropped if even that fails.
-    if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
-        send!(summary);
-    }
+    // oldest updates), or dropped if even that fails. It waits a moment for
+    // Bottleship to say whether it reads request ids (its first asks); an
+    // older one says nothing.
+    let mut ids_wanted = false;
     // One waiting (refused as too soon, or its answer lost) is tried again
     // every few minutes while connected, not only on the next connection.
     let mut away_timer = tokio::time::interval_at(
-        tokio::time::Instant::now() + Duration::from_secs(AWAY_RETRY_SECONDS),
+        tokio::time::Instant::now() + Duration::from_secs(FIRST_AWAY_SECONDS),
         Duration::from_secs(AWAY_RETRY_SECONDS),
     );
     let running = std::sync::Arc::new(tokio::sync::Semaphore::new(ACTIONS_AT_ONCE));
@@ -742,7 +745,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 }
             }
             _ = away_timer.tick() => {
-                if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
+                if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
                     send!(summary);
                 }
             }
@@ -831,7 +834,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 let request: ToGhostship = match channel.open(&bytes) {
                     Ok(request) => {
                         heard = std::time::Instant::now();
-                        crate::away::heard(now());
+                        crate::away::heard(&settings.data, now());
                         request
                     }
                     // Noise's counters no longer match: start again.
@@ -1416,7 +1419,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     }
                     ToGhostship::SecurityWanted(_) => {
                         crate::away::want_security();
-                        if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
+                        if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
                             send!(summary);
                         }
                     }
@@ -1425,7 +1428,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // held back till now, go too (#73).
                         if !crate::away::host_watch_wanted() {
                             crate::away::want_host_watch();
-                            if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, now()) {
+                            if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
                                 send!(summary);
                             }
                         }
@@ -1503,6 +1506,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         });
                     }
                     ToGhostship::AwayKept(kept) => crate::away::kept(&settings.data, kept.id),
+                    ToGhostship::UpdateIds(_) => {
+                        ids_wanted = true;
+                        if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
+                            send!(summary);
+                        }
+                        away_timer.reset();
+                    }
                     ToGhostship::Watch(watch) => {
                         let allowed = state_now!().allowed(settings);
                         match crate::watch::set(&settings.data, &allowed, &watch) {
@@ -1549,6 +1559,11 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let _ = finished_tx.send(FromGhostship::Result { id, ok: false, message: why }).await;
                                 return;
                             }
+                            // One that replaces a container is told of even if a
+                            // restart cuts it short.
+                            if !matches!(&asked, ToGhostship::ContainerCreate(made) if !made.replace) {
+                                crate::away::note_running(&data, id, &name);
+                            }
                             let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: format!("making {name}: this can take a few minutes; the outcome goes in the activity log") }).await;
                             // Set by a "Recreate" or Edit that left the container behind.
                             let mut keeps_mark = false;
@@ -1557,7 +1572,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     let login = crate::registries::docker_login_for(&current_settings, &made.spec.image);
                                     let before = running_image(&docker, &made.spec.name).await;
                                     let held = held(&docker, made.spec.pull.then_some(&made.spec.image)).await;
-                                    match ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref()).await {
+                                    let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref());
+                                    match crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making).await {
                                         Ok(said) => {
                                             // An Edit makes the container again, so what was said of a newer image goes as for "Recreate".
                                             if made.replace || made.spec.pull {
@@ -1575,7 +1591,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     let target = match crate::containers::find(&docker, &again.container).await {
                                         Ok(target) => target,
                                         Err(why) => {
-                                            let _ = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome: ghostship_proto::UpdateOutcome::NotUpdated, message: why, keeps_mark: false }).await;
+                                            crate::away::tell_update(&data, Some(id), &name, ghostship_proto::UpdateOutcome::NotUpdated, why, false).await;
                                             return;
                                         }
                                     };
@@ -1594,7 +1610,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let image = target.images.first();
                                             let held = held(&docker, image.filter(|_| again.pull)).await;
                                             let telling = crate::progress::Telling::start(&target.name, false);
-                                            let done = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref(), &telling.tracker).await;
+                                            let making = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref(), &telling.tracker);
+                                            let done = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making).await;
                                             telling.end().await;
                                             match done {
                                                 crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
@@ -1612,7 +1629,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 _ => return,
                             };
                             eprintln!("Making {name}: {}", message.chars().take(200).collect::<String>());
-                            crate::away::tell_update(&data, &name, outcome, message, keeps_mark).await;
+                            crate::away::tell_update(&data, Some(id), &name, outcome, message, keeps_mark).await;
                         });
                     }
                     ToGhostship::Templates(asked) => {
@@ -1676,7 +1693,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{image} wasn't downloaded: {why}")),
                                 };
                                 let name = ghostship_proto::images::OUTCOME_NAME;
-                                crate::away::tell_update(&current_settings.data, name, outcome, message, false).await;
+                                crate::away::tell_update(&current_settings.data, Some(id), name, outcome, message, false).await;
                             });
                             continue;
                         }
@@ -1801,6 +1818,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         return;
                                     }
                                 };
+                                crate::away::note_running(&data, asked.id, &target.name);
                                 let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok: true, message: format!("updating {}: this can take a few minutes; the outcome goes in the activity log", target.name) }).await;
                                 // Not bounded as a whole: once the old container is touched,
                                 // every step runs to its end (each has its own limit).
@@ -1808,7 +1826,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let image = target.images.first();
                                 let held = held(&docker, image).await;
                                 let telling = crate::progress::Telling::start(&target.name, false);
-                                let done = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref(), &telling.tracker).await;
+                                let updating = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref(), &telling.tracker);
+                                let done = crate::update::CHANGING.scope(crate::away::changing_of(&data, asked.id), updating).await;
                                 telling.end().await;
                                 let (outcome, message) = done.report(&target.name);
                                 eprintln!("Update of {}: {message}", target.name);
@@ -1819,7 +1838,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 }
                                 // Through whichever session is open now; with none, kept
                                 // for when Bottleship is back.
-                                crate::away::tell_update(&data, &target.name, outcome, message, false).await;
+                                crate::away::tell_update(&data, Some(asked.id), &target.name, outcome, message, false).await;
                             });
                             continue;
                         }
@@ -2201,6 +2220,7 @@ fn feature_words(old_file: bool, bus_blocked: bool) -> Vec<String> {
             ghostship_proto::own_file::FEATURE_OWN_FILE,
             ghostship_proto::import_files::FEATURE,
             ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
+            ghostship_proto::FEATURE_UPDATE_IDS,
         ])
         .chain(bus_blocked.then_some(ghostship_proto::FEATURE_BUS_BLOCKED))
         .map(str::to_string)

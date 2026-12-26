@@ -1159,9 +1159,7 @@ fn record_update(
     db: &Connection,
     machine: &str,
     key: &[u8; KEY_LEN],
-    container: &str,
-    outcome: ghostship_proto::UpdateOutcome,
-    message: &str,
+    update: &ghostship_proto::AwayUpdate,
     keeps_mark: bool,
     now: i64,
 ) -> rusqlite::Result<bool> {
@@ -1169,13 +1167,19 @@ fn record_update(
     if !seen(&transaction, machine, key, now)? {
         return Ok(false);
     }
+    // Sent again (a dropped link leaves a Ghostship unsure it arrived).
+    if already_recorded(db, machine, update.request) {
+        transaction.commit()?;
+        return Ok(true);
+    }
+    let outcome = update.outcome;
     let name: String = transaction.query_row(
         "SELECT name FROM machines WHERE id = ?1",
         [machine],
         |row| row.get(0),
     )?;
-    let container = clean(container, 128);
-    let message = clean(message, 300);
+    let container = clean(&update.container, 128);
+    let message = clean(&update.message, 300);
     crate::auth::record_system_change(
         &transaction,
         now,
@@ -1214,7 +1218,40 @@ fn record_update(
         )?;
     }
     transaction.commit()?;
+    recorded(db, machine, update.request);
     Ok(true)
+}
+
+/// The request ids of the update results lately written down, by database
+/// and machine.
+type Recorded = HashMap<(std::path::PathBuf, String), VecDeque<u64>>;
+static RECORDED: std::sync::LazyLock<Mutex<Recorded>> = std::sync::LazyLock::new(Mutex::default);
+
+fn already_recorded(db: &Connection, machine: &str, request: Option<u64>) -> bool {
+    let (Some(request), Some(path)) = (request, db.path()) else {
+        return false;
+    };
+    RECORDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(path.into(), machine.to_string()))
+        .is_some_and(|ids| ids.contains(&request))
+}
+
+fn recorded(db: &Connection, machine: &str, request: Option<u64>) {
+    let (Some(request), Some(path)) = (request, db.path()) else {
+        return;
+    };
+    let mut recorded = RECORDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ids = recorded
+        .entry((path.into(), machine.to_string()))
+        .or_default();
+    ids.push_back(request);
+    while ids.len() > 100 {
+        ids.pop_front();
+    }
 }
 
 /// How often one machine's summary of time away is accepted.
@@ -1484,6 +1521,8 @@ fn record_away(
         .iter()
         .take(ghostship_proto::MAX_AWAY_UPDATES)
         .filter(|update| words::container_name_ok(&update.container))
+        // One already written down as it happened isn't again.
+        .filter(|update| !already_recorded(db, machine, update.request))
         .collect();
     // In Bottleship's words, from the outcome and the checked name.
     let update_words: Vec<String> = updates
@@ -1537,6 +1576,9 @@ fn record_away(
         }
     }
     transaction.commit()?;
+    for update in &updates {
+        recorded(db, machine, update.request);
+    }
     Ok(true)
 }
 

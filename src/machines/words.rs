@@ -5542,6 +5542,9 @@ pub const RUN_CHECKING: &str = "Looking at it and its registry";
 pub const RUN_NAMING: &str = "Asking what the image holds";
 pub const RUN_UPDATED: &str = "Done";
 pub const RUN_NOT_UPDATED: &str = "not updated";
+/// An update that broke, or whose end isn't known: it may well be running the
+/// new version, so it is not called "not updated".
+pub const RUN_BY_HAND: &str = "check by hand";
 pub const RUN_BACK_STACK: &str = "Back to the stack";
 pub const RUN_BACK_CONTAINER: &str = "Back to the container";
 pub const RUN_STEP_DOWNLOAD: &str = "Download";

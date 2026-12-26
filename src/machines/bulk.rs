@@ -196,6 +196,8 @@ pub struct Told {
     pub ended: Option<i64>,
     /// The host's Ghostship is too old to say how it goes.
     pub silent: bool,
+    /// The host said the update broke, or how it ended isn't known.
+    pub by_hand: bool,
     /// The newest progress; the last one, once the item ended.
     pub seen: Option<Seen>,
     /// What compose or systemd printed (a stack).
@@ -480,6 +482,7 @@ async fn one_machine(
         // One started from a container's own button: who asked is written as
         // soon as the host accepts, as it always was.
         let single = single_from_a_page(token);
+        let mut by_hand = false;
         let (came, what) = match job {
             Job::Act(ContainerAction::Update) if single => {
                 let (answer, waiting) = hub.update_started(machine, &container).await;
@@ -488,10 +491,13 @@ async fn one_machine(
                     &answer,
                 );
                 record(db, admin, from, &name, words::LOG_SUBJECT, what).await;
-                (hub.outcome(answer, waiting).await, None)
+                let (came, look) = hub.outcome_told(answer, waiting).await;
+                by_hand = look;
+                (came, None)
             }
             Job::Act(action) => {
-                let came = hub.act_and_wait(machine, *action, &container).await;
+                let (came, look) = hub.act_and_wait_told(machine, *action, &container).await;
+                by_hand = look;
                 let what = words::outcome_log(&words::action_log(action.word(), &container), &came);
                 (came, Some((words::LOG_SUBJECT, what)))
             }
@@ -502,7 +508,9 @@ async fn one_machine(
                     &answer,
                 );
                 record(db, admin, from, &name, words::LOG_SUBJECT, what).await;
-                (hub.outcome(answer, waiting).await, None)
+                let (came, look) = hub.outcome_told(answer, waiting).await;
+                by_hand = look;
+                (came, None)
             }
             Job::Deploy(deploy) => {
                 let done = match &deploy.save {
@@ -556,6 +564,10 @@ async fn one_machine(
         }
         if let Some((subject, what)) = what {
             record(db, admin, from, &name, subject, what).await;
+        }
+        if by_hand {
+            // Before the state, so the page never calls it "not updated".
+            tell(token, index, |told| told.by_hand = true);
         }
         set(
             token,

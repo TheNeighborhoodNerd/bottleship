@@ -180,6 +180,7 @@ fn state_word(item: &Item) -> &'static str {
         ItemState::Waiting => words::BULK_WAITING,
         ItemState::Working => words::BULK_WORKING,
         ItemState::Done(_) => words::BULK_DONE,
+        ItemState::Refused(_) if item.told.by_hand => words::RUN_BY_HAND,
         ItemState::Refused(_) if item.seen().is_some() => words::RUN_NOT_UPDATED,
         ItemState::Refused(_) => words::BULK_REFUSED,
         ItemState::NoAnswer => words::BULK_NO_ANSWER,

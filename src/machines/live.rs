@@ -222,7 +222,19 @@ fn keep_passkeys(db: &Db, machine: &str, keys: &[String], once: Option<&str>) {
 /// Requests waiting for their answer, by id (process-wide).
 pub(super) static WAITING: std::sync::LazyLock<Mutex<HashMap<u64, Waiting>>> =
     std::sync::LazyLock::new(Mutex::default);
-pub(super) static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Starts somewhere new each time: a Ghostship may say an id back long
+/// after, and it must not name a request made since a restart.
+pub(super) static NEXT_REQUEST: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+    std::sync::LazyLock::new(|| {
+        let mut bytes = [0u8; 4];
+        // Without randomness: from 1, as ever.
+        let start = getrandom::fill(&mut bytes).map_or(0, |()| u32::from_le_bytes(bytes));
+        std::sync::atomic::AtomicU64::new((u64::from(start) << 16) + 1)
+    });
+
+fn next_request() -> u64 {
+    NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 /// How long Bottleship waits for a Ghostship's answer.
 pub const ANSWER_SECONDS: u64 = 30;
 
@@ -320,7 +332,17 @@ impl Hub {
     /// Sends a request that is answered and waits for the answer. `make`
     /// gets the request's id.
     pub async fn ask(&self, machine: &str, make: impl FnOnce(u64) -> ToGhostship) -> Answer {
-        match self.ask_reply(machine, make).await {
+        self.ask_as(next_request(), machine, make).await
+    }
+
+    /// [`Hub::ask`] under an id already taken.
+    async fn ask_as(
+        &self,
+        id: u64,
+        machine: &str,
+        make: impl FnOnce(u64) -> ToGhostship,
+    ) -> Answer {
+        match self.ask_reply_as(id, machine, ANSWER_SECONDS, make).await {
             Ok(Reply::Result(true, said)) => Answer::Done(said),
             Ok(Reply::Result(false, why)) => Answer::Refused(why),
             Ok(_) => Answer::Done(String::new()),
@@ -377,7 +399,18 @@ impl Hub {
         seconds: u64,
         make: impl FnOnce(u64) -> ToGhostship,
     ) -> Result<Reply, Answer> {
-        let id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.ask_reply_as(next_request(), machine, seconds, make)
+            .await
+    }
+
+    /// [`Hub::ask_reply_within`] under an id already taken.
+    async fn ask_reply_as(
+        &self,
+        id: u64,
+        machine: &str,
+        seconds: u64,
+        make: impl FnOnce(u64) -> ToGhostship,
+    ) -> Result<Reply, Answer> {
         let (tell, told) = tokio::sync::oneshot::channel();
         WAITING
             .lock()
@@ -411,6 +444,17 @@ impl Hub {
 
     /// Start, stop or restart a container on a machine.
     pub async fn act(&self, machine: &str, action: ContainerAction, container: &str) -> Answer {
+        self.act_as(next_request(), machine, action, container)
+            .await
+    }
+
+    async fn act_as(
+        &self,
+        request: u64,
+        machine: &str,
+        action: ContainerAction,
+        container: &str,
+    ) -> Answer {
         let is_update = action == ContainerAction::Update;
         if is_update {
             expect_update(machine, container);
@@ -418,7 +462,7 @@ impl Hub {
         let asked_for = container.to_string();
         let container = container.to_string();
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::Action(ActionRequest {
                     id,
                     at: crate::web::now(),
@@ -500,11 +544,22 @@ impl Hub {
     /// Make a container again from its own settings (C5 Task 4), like
     /// [`Hub::create`].
     pub async fn recreate(&self, machine: &str, container: &str, pull: bool) -> Answer {
+        self.recreate_as(next_request(), machine, container, pull)
+            .await
+    }
+
+    async fn recreate_as(
+        &self,
+        request: u64,
+        machine: &str,
+        container: &str,
+        pull: bool,
+    ) -> Answer {
         expect_update(machine, container);
         let asked_for = container.to_string();
         let container = container.to_string();
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::Recreate(ghostship_proto::create::RecreateRequest {
                     id,
                     at: crate::web::now(),
@@ -533,19 +588,39 @@ impl Hub {
         container: &str,
         pull: bool,
     ) -> (Answer, Outcome) {
-        let outcome = await_update(machine, container);
-        (self.recreate(machine, container, pull).await, outcome)
+        let request = next_request();
+        let outcome = self.await_update(machine, container, request);
+        let answer = self.recreate_as(request, machine, container, pull).await;
+        (answer, outcome)
     }
 
     /// An update's request, with its place in line for the outcome.
     pub async fn update_started(&self, machine: &str, container: &str) -> (Answer, Outcome) {
-        let outcome = await_update(machine, container);
-        let answer = self.act(machine, ContainerAction::Update, container).await;
+        let request = next_request();
+        let outcome = self.await_update(machine, container, request);
+        let answer = self
+            .act_as(request, machine, ContainerAction::Update, container)
+            .await;
         (answer, outcome)
+    }
+
+    /// Waits in line for the outcome of `request`; called before it is sent.
+    fn await_update(&self, machine: &str, container: &str, request: u64) -> Outcome {
+        let connection = OPEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.place(machine))
+            .map_or(0, |(number, _)| *number);
+        await_update(machine, container, request, connection)
     }
 
     /// What came of an update that `answer` says started (or didn't).
     pub async fn outcome(&self, answer: Answer, outcome: Outcome) -> Answer {
+        outcome_of(answer, outcome).await.0
+    }
+
+    /// [`Hub::outcome`], and whether a person has to look: see [`answered`].
+    pub async fn outcome_told(&self, answer: Answer, outcome: Outcome) -> (Answer, bool) {
         outcome_of(answer, outcome).await
     }
 
@@ -577,8 +652,19 @@ impl Hub {
         action: ContainerAction,
         container: &str,
     ) -> Answer {
+        self.act_and_wait_told(machine, action, container).await.0
+    }
+
+    /// [`Hub::act_and_wait`], and whether a person has to look: see
+    /// [`answered`].
+    pub async fn act_and_wait_told(
+        &self,
+        machine: &str,
+        action: ContainerAction,
+        container: &str,
+    ) -> (Answer, bool) {
         if action != ContainerAction::Update {
-            return self.act(machine, action, container).await;
+            return (self.act(machine, action, container).await, false);
         }
         let (answer, outcome) = self.update_started(machine, container).await;
         outcome_of(answer, outcome).await
@@ -981,7 +1067,13 @@ pub(super) fn updates_asked() -> std::sync::MutexGuard<'static, UpdatesAsked> {
 
 /// Bulk runs waiting for an update's outcome (C2 task 13), by machine and
 /// container: told the outcome and Ghostship's words once it is accepted.
-type UpdateWaiter = tokio::sync::oneshot::Sender<(ghostship_proto::UpdateOutcome, String)>;
+struct UpdateWaiter {
+    /// The request's id, which a newer Ghostship says back.
+    request: u64,
+    /// The number of the connection it was asked on.
+    connection: u64,
+    told: tokio::sync::oneshot::Sender<(ghostship_proto::UpdateOutcome, String)>,
+}
 #[allow(clippy::type_complexity)]
 static UPDATE_WAITERS: std::sync::LazyLock<Mutex<HashMap<(String, String), Vec<UpdateWaiter>>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -997,31 +1089,45 @@ fn update_waiters() -> std::sync::MutexGuard<'static, HashMap<(String, String), 
 pub struct Outcome(tokio::sync::oneshot::Receiver<(ghostship_proto::UpdateOutcome, String)>);
 
 /// Waits in line for an update's outcome; called before the request is sent.
-fn await_update(machine: &str, container: &str) -> Outcome {
+pub(super) fn await_update(
+    machine: &str,
+    container: &str,
+    request: u64,
+    connection: u64,
+) -> Outcome {
     let (told, outcome) = tokio::sync::oneshot::channel();
     update_waiters()
         .entry((machine.to_string(), container.to_string()))
         .or_default()
-        .push(told);
+        .push(UpdateWaiter {
+            request,
+            connection,
+            told,
+        });
     Outcome(outcome)
 }
 
 /// What came of an update: `answer` says whether it started.
-async fn outcome_of(answer: Answer, outcome: Outcome) -> Answer {
+async fn outcome_of(answer: Answer, outcome: Outcome) -> (Answer, bool) {
     if !matches!(answer, Answer::Done(_)) {
         // No outcome will follow: the receiver goes, so its sender is
         // dropped at the next outcome.
-        return answer;
+        return (answer, false);
     }
     match tokio::time::timeout(Duration::from_secs(UPDATE_ANSWER_SECONDS), outcome.0).await {
-        Ok(Ok((outcome, message))) => {
-            use ghostship_proto::UpdateOutcome;
-            match outcome {
-                UpdateOutcome::Updated | UpdateOutcome::UpToDate => Answer::Done(message),
-                _ => Answer::Refused(message),
-            }
-        }
-        _ => Answer::NoAnswer,
+        Ok(Ok((outcome, message))) => answered(outcome, message),
+        _ => (Answer::NoAnswer, false),
+    }
+}
+
+/// A host's result as an answer, and whether a person has to look: the update
+/// broke, or how it ended isn't known.
+pub(crate) fn answered(outcome: ghostship_proto::UpdateOutcome, message: String) -> (Answer, bool) {
+    use ghostship_proto::UpdateOutcome;
+    match outcome {
+        UpdateOutcome::Updated | UpdateOutcome::UpToDate => (Answer::Done(message), false),
+        UpdateOutcome::Broken => (Answer::Refused(message), true),
+        _ => (Answer::Refused(message), false),
     }
 }
 
@@ -1029,24 +1135,33 @@ async fn outcome_of(answer: Answer, outcome: Outcome) -> Answer {
 /// systemd or an engine, which a page folds away (#684).
 const MAX_SAID: usize = 1000;
 
-/// An accepted outcome goes to whoever waits for it (the oldest first).
+/// An accepted outcome goes to whoever waits for it: the one that asked
+/// `request`. An older Ghostship says no id: the oldest waiter then, and for
+/// one from a summary of time away (`away_on`, its connection's number) only
+/// one asked before that connection.
 pub(super) fn update_finished(
     machine: &str,
     container: &str,
+    request: Option<u64>,
+    away_on: Option<u64>,
     outcome: ghostship_proto::UpdateOutcome,
     message: &str,
 ) {
     let mut waiters = update_waiters();
     // Those who stopped waiting are dropped on the way.
     waiters.retain(|_, list| {
-        list.retain(|waiter| !waiter.is_closed());
+        list.retain(|waiter| !waiter.told.is_closed());
         !list.is_empty()
     });
     let key = (machine.to_string(), container.to_string());
     if let Some(list) = waiters.get_mut(&key) {
-        if !list.is_empty() {
-            let waiter = list.remove(0);
-            let _ = waiter.send((
+        let theirs = list.iter().position(|waiter| match request {
+            Some(request) => waiter.request == request,
+            None => away_on.is_none_or(|on| waiter.connection < on),
+        });
+        if let Some(at) = theirs {
+            let waiter = list.remove(at);
+            let _ = waiter.told.send((
                 outcome,
                 words::redact(message).chars().take(MAX_SAID).collect(),
             ));
@@ -1371,7 +1486,20 @@ pub(super) async fn store(
                 outcome,
                 message,
                 keeps_mark,
-            } => record_update(db, &id, &key, container, *outcome, message, *keeps_mark, now),
+                request,
+            } => record_update(
+                db,
+                &id,
+                &key,
+                &ghostship_proto::AwayUpdate {
+                    container: container.clone(),
+                    outcome: *outcome,
+                    message: message.clone(),
+                    request: *request,
+                },
+                *keeps_mark,
+                now,
+            ),
             FromGhostship::Away(summary) => record_away(db, &id, &key, summary, now),
             FromGhostship::Devices { devices, .. } => record_devices(db, &id, &key, devices, now),
             FromGhostship::Security(report) => record_security(db, &id, &key, report, now),
@@ -1640,6 +1768,21 @@ pub async fn serve_session(
     };
     if !send_within(&mut socket, Message::Binary(sealed.into())).await {
         return;
+    }
+    // Before anything that brings a summary of time away, so its update
+    // results can say which request each ends.
+    if listed
+        .iter()
+        .any(|word| word == ghostship_proto::FEATURE_UPDATE_IDS)
+    {
+        let Ok(sealed) = channel.seal(&ToGhostship::UpdateIds(Ping {
+            at: crate::web::now(),
+        })) else {
+            return;
+        };
+        if !send_within(&mut socket, Message::Binary(sealed.into())).await {
+            return;
+        }
     }
     if let Some(security) = security {
         let Ok(sealed) = channel.seal(&security) else {
@@ -2401,10 +2544,10 @@ pub async fn serve_session(
                     }
                     // An update's outcome: a few a minute at most (a
                     // Ghostship can't fill the activity log).
-                    FromGhostship::Updated { container, outcome, message, .. } => {
+                    FromGhostship::Updated { container, outcome, message, request, .. } => {
                         let taken = take_update(&machine, container);
                         if taken {
-                            update_finished(&machine, container, *outcome, message);
+                            update_finished(&machine, container, *request, None, *outcome, message);
                         }
                         taken
                     }
@@ -2418,7 +2561,7 @@ pub async fn serve_session(
                         AwayGate::Store => {
                             // An update that ended while the link was down.
                             for update in summary.updates.iter().take(ghostship_proto::MAX_AWAY_UPDATES) {
-                                update_finished(&machine, &update.container, update.outcome, &update.message);
+                                update_finished(&machine, &update.container, update.request, Some(number), update.outcome, &update.message);
                             }
                             true
                         }
@@ -2514,5 +2657,25 @@ mod tests {
         assert!(held.is_some(), "still allowed");
         drop_unallowed_list(&mut held, false);
         assert!(held.is_none(), "containers were withdrawn");
+    }
+
+    #[test]
+    fn a_result_goes_to_the_request_it_ends() {
+        use ghostship_proto::UpdateOutcome::{PutBack, Updated};
+        let got = |waiting: &mut Outcome| waiting.0.try_recv().ok().map(|(outcome, _)| outcome);
+        let mut first = await_update("m-ids", "web", 1, 5);
+        let mut second = await_update("m-ids", "web", 2, 5);
+        update_finished("m-ids", "web", Some(2), None, Updated, "");
+        assert_eq!(got(&mut first), None);
+        assert_eq!(got(&mut second), Some(Updated));
+        // One of a request nobody waits for ends nothing.
+        update_finished("m-ids", "web", Some(9), Some(8), PutBack, "");
+        assert_eq!(got(&mut first), None);
+        // Without an id, a summary can't end what was asked on its own
+        // connection, only what was asked before it.
+        update_finished("m-ids", "web", None, Some(5), PutBack, "");
+        assert_eq!(got(&mut first), None);
+        update_finished("m-ids", "web", None, Some(6), PutBack, "");
+        assert_eq!(got(&mut first), Some(PutBack));
     }
 }
