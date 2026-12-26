@@ -1384,16 +1384,23 @@ pub fn linked(ui: &Ui, text: Text, href: &str) -> Markup {
 /// page reads as "start here", not as a bare sentence (design review
 /// 2026-11-23, #201).
 pub fn empty_state(ui: &Ui, what: Text, how: Text, start: Option<&str>) -> Markup {
+    let how = html! {
+        @if let Some(start) = start {
+            (linked(ui, how, start))
+        } @else {
+            (ui.t(how))
+        }
+    };
+    empty_box(ui, what, how)
+}
+
+/// The same box, where how to add the first one is more than one sentence
+/// with one link.
+pub fn empty_box(ui: &Ui, what: Text, how: Markup) -> Markup {
     html! {
         div.empty-state {
             p { strong { (ui.t(what)) } }
-            p {
-                @if let Some(start) = start {
-                    (linked(ui, how, start))
-                } @else {
-                    (ui.t(how))
-                }
-            }
+            p { (how) }
         }
     }
 }

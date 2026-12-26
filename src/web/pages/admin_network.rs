@@ -37,6 +37,25 @@ pub(crate) fn when(ui: &Ui, at: i64) -> Markup {
     html! { time datetime=(moment.machine) { (moment.shown) } }
 }
 
+/// What to connect when nothing lists devices yet (#682): each app that does,
+/// as a link to its add form. The same words on this page and the map.
+pub(crate) fn add_a_source(ui: &Ui, apps: &[(String, String)]) -> Markup {
+    let has = |wanted: &str| apps.iter().any(|(key, _)| key == wanted);
+    html! {
+        (ui.t(Text::NetworkNoSources)) (' ')
+        @for (index, (key, name)) in apps.iter().enumerate() {
+            @if index > 0 { (',') (' ') }
+            a href=([ADMIN_CONNECTIONS, "?kind=", key, "#connection-form"].concat()) { (name) }
+        }
+        ('.')
+        // Two UniFi entries: the console's name says which devices it is for.
+        @if has("unifi") && has("unifi-os") {
+            (' ') (ui.t(Text::NetworkSourceUnifi))
+        }
+        (' ') (ui.t(Text::NetworkSourceModem))
+    }
+}
+
 /// `GET /admin/network`: where the devices come from, what Bottleship says
 /// about them and how long it remembers. The devices themselves are on
 /// Network in the main menu ([`super::network_map`]).
@@ -57,13 +76,14 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .read(move |db| {
             Ok((
                 network::sources(db)?,
+                network::source_apps(db)?,
                 network::full(db)?,
                 network::gone_days(db)?,
                 network::history::days(db)?,
             ))
         })
         .await;
-    let (sources, full, gone_days, history_days) = match found {
+    let (sources, apps, full, gone_days, history_days) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(found) => found,
     };
@@ -86,10 +106,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         }
         (crate::web::ui::section(&ui, "network-sources", Text::NetworkSourcesHeading, None, html! {
         @if sources.is_empty() {
-            p {
-                (ui.t(Text::NetworkNoSources)) (' ')
-                a href=(ADMIN_CONNECTIONS) { (ui.t(Text::AdminConnectionsLink)) }
-            }
+            p { (add_a_source(&ui, &apps)) }
         } @else {
             ul {
                 @for source in &sources {
