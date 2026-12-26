@@ -171,11 +171,16 @@ pub(super) struct Loaded {
     bind_roots: Vec<String>,
 }
 
+/// How long the blank Add form waits to hear which engine a host runs. It
+/// fills nothing from the host; every other step waits for the answer.
+const ENGINE_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 #[allow(clippy::result_large_err)]
 pub(super) async fn load(
     context: &Context,
     who: &TwoStepAdminSession,
     id: &str,
+    wait: Option<std::time::Duration>,
 ) -> Result<Loaded, Response> {
     if owners_machine_for_co_admin(context, who.account_id(), id)
         .await
@@ -206,7 +211,13 @@ pub(super) async fn load(
     // ordinary port written as 0.0.0.0, and saving would close it to IPv6.
     if engine == Engine::Unknown {
         let hub = machines::Hub::new(context.state.db.clone());
-        if let Ok(info) = hub.engine_info(&machine.id).await
+        let asking = hub.engine_info(&machine.id);
+        let asked = match wait {
+            // Past the limit the page goes on without an answer.
+            Some(limit) => tokio::time::timeout(limit, asking).await.ok(),
+            None => Some(asking.await),
+        };
+        if let Some(Ok(info)) = asked
             && info.engine.eq_ignore_ascii_case("podman")
         {
             how = ways(&machine, Engine::Podman);
@@ -270,7 +281,8 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
         .get("from")
         .filter(|name| words::container_name_ok(name))
         .map(str::to_string);
-    let loaded = match load(&context, &who, &id).await {
+    let blank = mode == Mode::Add || from.is_none();
+    let loaded = match load(&context, &who, &id, blank.then_some(ENGINE_WAIT)).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
@@ -404,7 +416,7 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     let from = Some(answer(&answers, "from"))
         .filter(|name| words::container_name_ok(name))
         .map(str::to_string);
-    let loaded = match load(&context, &who, &id).await {
+    let loaded = match load(&context, &who, &id, None).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };

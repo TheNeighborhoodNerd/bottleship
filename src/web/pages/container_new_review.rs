@@ -58,7 +58,7 @@ pub async fn recreate(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     if !words::container_name_ok(&container) {
         return redirect(ADMIN_MACHINES);
     }
-    let loaded = match load(&context, &who, &id).await {
+    let loaded = match load(&context, &who, &id, None).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
