@@ -141,6 +141,19 @@ pub fn said_too_big(why: &str) -> Option<Option<u64>> {
     Some(size.and_then(|size| size.parse().ok()))
 }
 
+/// Whether the database copied between these two logs goes with the second:
+/// both are of the same round (the salts, bytes 16 to 24 of a log's header).
+pub fn same_round(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
+    match (before, after) {
+        // Nothing waiting, or the first changes of a new round: the
+        // database was still.
+        (None, _) => true,
+        // Written into the database in between.
+        (Some(_), None) => false,
+        (Some(before), Some(after)) => before.get(16..24) == after.get(16..24),
+    }
+}
+
 /// Which file of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

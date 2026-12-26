@@ -16,6 +16,7 @@ pub mod engine_info;
 pub mod events;
 pub mod files;
 pub mod images;
+pub mod import_files;
 pub mod inspect;
 pub mod libpod;
 pub mod logs;

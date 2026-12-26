@@ -449,6 +449,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 ghostship_proto::events::FEATURE_EVENTS.to_string(),
                 ghostship_proto::images::FEATURE_IMAGES.to_string(),
                 ghostship_proto::app_files::FEATURE_APP_FILES.to_string(),
+                ghostship_proto::import_files::FEATURE.to_string(),
                 ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES.to_string(),
                 ghostship_proto::inspect::FEATURE_CONTAINER_STATS.to_string(),
                 ghostship_proto::host_live::FEATURE_HOST_LIVE.to_string(),
@@ -477,6 +478,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         seat,
     };
     let mut cpu = crate::stats::Before::default();
+    // What was found and copied for an import goes with this connection.
+    let import_files = ghostship_engine::import_files::Connection::new(&settings.data);
     // #81: the machine's own addresses go out only when Ghostship is on the
     // host's network (otherwise they would be the container's), found out
     // once a connection.
@@ -1773,6 +1776,24 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 eprintln!("Bottleship asked to {what}: {}", shown(&crate::engine_answers::copy_outcome(&answer)));
                             }
                             let _ = finished_tx.send(answer).await;
+                        });
+                    }
+                    ToGhostship::ImportFiles(asked) => {
+                        // Files an import knows, in the one folder the host
+                        // gave: only with "import_files", which only the host
+                        // can give. Each search and copy is in its own log.
+                        let allowed = state_now!()
+                            .allowed(settings)
+                            .iter()
+                            .any(|word| word == ghostship_proto::import_files::WORD);
+                        let (finished_tx, files) = (finished_tx.clone(), import_files.handle());
+                        tokio::spawn(async move {
+                            let id = asked.id;
+                            let answered = files.answer(asked.act, allowed).await;
+                            if let Some((what, how)) = answered.said {
+                                eprintln!("Bottleship asked to {}: {}", shown(&what), shown(&how));
+                            }
+                            let _ = finished_tx.send(FromGhostship::ImportFiles { id, done: answered.done }).await;
                         });
                     }
                     ToGhostship::Action(asked) => {

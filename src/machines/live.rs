@@ -139,6 +139,7 @@ pub(super) enum Reply {
     /// C5 Task 9: search hits (cleaned again here), a download's size or page.
     Images(ghostship_proto::images::ImagesDone),
     AppFiles(ghostship_proto::app_files::AppFilesDone),
+    ImportFiles(ghostship_proto::import_files::Done),
     /// C5 Task 14: the machine's own templates (cleaned again here), or one's text.
     Templates(ghostship_proto::custom_templates::TemplatesDone),
     /// C5 Task 12: the machine's engine, cleaned again here.
@@ -1359,6 +1360,7 @@ pub(super) async fn store(
             | FromGhostship::Events { .. }
             | FromGhostship::Images { .. }
             | FromGhostship::AppFiles { .. }
+            | FromGhostship::ImportFiles { .. }
             | FromGhostship::Templates { .. }
             // C5 Task 8: relayed to the console's browser, never stored.
             | FromGhostship::TerminalOutput(_)
@@ -2164,6 +2166,9 @@ pub async fn serve_session(
                     FromGhostship::AppFiles { id, done } => {
                         Some((*id, Reply::AppFiles(done.clone())))
                     }
+                    FromGhostship::ImportFiles { id, done } => {
+                        Some((*id, Reply::ImportFiles(done.clone())))
+                    }
                     FromGhostship::Events { id, events, cut } => {
                         let (kept, also_cut) = ghostship_proto::events::clean(events);
                         Some((*id, Reply::Events(kept, *cut || also_cut)))
@@ -2233,6 +2238,7 @@ pub async fn serve_session(
                     | FromGhostship::Events { .. }
                     | FromGhostship::Images { .. }
                     | FromGhostship::AppFiles { .. }
+                    | FromGhostship::ImportFiles { .. }
                     | FromGhostship::Templates { .. } => false,
                     // C5 Task 8: straight to the console's browser, only
                     // for a console opened on this machine; never stored.

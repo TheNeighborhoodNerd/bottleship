@@ -46,6 +46,54 @@ what is in it. You don't have to find the file or copy it to your computer.
 a database server, so those two are uploaded. So is an app that isn't in a container, one whose
 image has another name, Uptime Kuma on MariaDB, and Portainer's stacks made from Git.
 
+## Choose from a host
+
+Beside each file box is **Choose from a host**, for a file that is on one of your hosts and not
+in a container Bottleship knows. It lists the files that import knows by name, in one folder you
+give Ghostship on that host. You pick one, confirm it's you, and see what is in it as with an
+upload.
+
+| For | It knows |
+|---|---|
+| Uptime Kuma | `kuma.db` |
+| Homepage | `services.yaml` in a folder named `homepage`, or in the folder you gave or its `config` |
+| Homarr 1.0 or later | `appdata/db/db.sqlite` |
+| Caddy | `Caddyfile` |
+| Portainer | `compose.yaml`, `compose.yml`, `docker-compose.yaml` and `docker-compose.yml` |
+| Dozzle | `notifications.yml` in a folder named `dozzle`, or in the folder you gave or its `data` |
+| Homelable | `homelab.db` |
+| Beszel | `data.db` in a folder named `beszel_data` or `beszel` |
+
+A file with another name isn't found, so upload it. That goes for what you save yourself too:
+Organizr's page, Scanopy's list, Portainer's backup, the board of a Homarr before 1.0.
+
+**It is off until you allow it on the host**, in the command or file that starts Ghostship there:
+
+1. Add `import_files` to the words in `GHOSTSHIP_ALLOW`.
+2. Give Ghostship the folder, read only:
+   `--mount type=bind,src=/opt,dst=/import/opt,readonly,bind-recursive=disabled`. On Podman,
+   and on Docker before version 25, write `bind-nonrecursive` in place of
+   `bind-recursive=disabled`; in a quadlet:
+   `Mount=type=bind,src=/opt,dst=/import/opt,ro=true,bind-nonrecursive=true`. Where that is
+   enough, give it only the app's own folder, such as `src=/opt/caddy`.
+3. Start Ghostship again.
+
+- **It opens more than the one file you pick.** While it is allowed, every file in the table can be
+  read from that folder, and compose files often have passwords in them.
+- **It ends by itself** 24 hours after Ghostship started. Take the word and the folder out again when
+  you are done.
+- **Only those files, and only to read.** Bottleship gets a list, and asks for a file by a number
+  Ghostship made up, never by a path. Ghostship doesn't follow links, doesn't look on other disks
+  mounted inside the folder, and leaves out hidden files and folders and files with a second name
+  (hard links). It refuses a folder it could write to.
+- **It looks four folders deep**, for ten seconds at most, and says when the list may not be
+  complete. At most 30 files and 120 lists an hour.
+- Ghostship can't read a file its own account may not read. Upload that one.
+- It takes an admin who signed in with two-factor. Each file is written in Activity, and each search
+  and file in Ghostship's own log on the host. A Co-Admin can't read files from the owner's hosts.
+- Copies are deleted straight after, on both sides. For databases it also takes the newest changes,
+  which apps keep in a second file while they run.
+
 ## Your Caddyfile
 
 Bottleship reads your Caddyfile and lists every site in it that leads to an app: its name, its

@@ -61,7 +61,7 @@ fn found(machines: Vec<Machine>, only: Option<App>) -> Vec<There> {
 }
 
 /// The hosts a signed-in admin may read from: a Co-Admin not the owner's own.
-async fn machines_for(context: &Context) -> Vec<Machine> {
+pub(super) async fn machines_for(context: &Context) -> Vec<Machine> {
     let Some(account) = context.session.as_ref().map(Session::account_id) else {
         return Vec::new();
     };
@@ -304,7 +304,7 @@ pub async fn bring(who: TwoStepAdminSession, posted: Posted) -> Response {
         Err(Problem::Missing) => return refused(words::HOST_MISSING),
         Err(Problem::Busy) => return refused(words::HOST_BUSY),
         Err(Problem::TooBig(size)) => return refused(&words::app_too_big(app, size)),
-        Err(Problem::Odd) => return refused(words::HOST_ODD),
+        Err(Problem::Odd | Problem::Refused(_) | Problem::Left) => return refused(words::HOST_ODD),
         Err(Problem::Io(error)) => {
             crate::web::log_problem(&error);
             return refused(words::HOST_ODD);
@@ -349,7 +349,7 @@ pub async fn bring(who: TwoStepAdminSession, posted: Posted) -> Response {
 }
 
 /// A copy small enough for memory: no bigger than an upload may be.
-async fn small(path: std::path::PathBuf) -> Option<Vec<u8>> {
+pub(super) async fn small(path: std::path::PathBuf) -> Option<Vec<u8>> {
     let most = crate::homepage::homarr_db::MAX_BYTES as u64;
     let size = tokio::fs::metadata(&path).await.ok()?.len();
     if size > most {

@@ -24,6 +24,7 @@ pub mod host_live;
 pub mod host_sheets;
 pub mod hostwatch;
 pub mod images;
+pub mod import_files;
 pub mod inspect;
 pub mod inventory;
 pub mod kinds;
@@ -159,12 +160,16 @@ pub const ALLOW_WORDS: &[&str] = &[
     "disks_change",
     "network_change",
     "accounts_change",
+    // Copying the files an import knows by name out of one folder the host
+    // gives for it, for a day (2026-12-25). Machine only: they can hold
+    // passwords.
+    "import_files",
 ];
 
 /// Words only the host's own `GHOSTSHIP_ALLOW` can give: with these a
 /// Bottleship that is broken into could change the host, or read secrets
 /// from it.
-pub const HOST_ONLY_WORDS: [&str; 10] = [
+pub const HOST_ONLY_WORDS: [&str; 11] = [
     "unit_control",
     "prune_volumes",
     "stack_read",
@@ -175,6 +180,7 @@ pub const HOST_ONLY_WORDS: [&str; 10] = [
     "disks_change",
     "network_change",
     "accounts_change",
+    "import_files",
 ];
 
 /// Words that only look (#628): the host's own Ghostship code turns them on
@@ -811,6 +817,12 @@ pub enum FromGhostship {
         id: u64,
         done: app_files::AppFilesDone,
     },
+    /// Files an import knows, found or copied, answering
+    /// [`ToGhostship::ImportFiles`].
+    ImportFiles {
+        id: u64,
+        done: import_files::Done,
+    },
     /// The machine's own templates listed, or one's text, answering
     /// [`ToGhostship::Templates`].
     Templates {
@@ -1376,6 +1388,10 @@ pub enum ToGhostship {
     /// Copy one known app's file to import it, only to a Ghostship whose
     /// Hello lists [`app_files::FEATURE_APP_FILES`]; needs `app_files`.
     AppFiles(app_files::AppFilesRequest),
+    /// Find or copy a file an import knows by name, only to a Ghostship
+    /// whose Hello lists [`import_files::FEATURE`]; needs `import_files`
+    /// and the folder for it.
+    ImportFiles(import_files::Request),
     /// An admin's own app templates on the machine (C5 Task 14), only to a
     /// Ghostship whose Hello lists
     /// [`custom_templates::FEATURE_CUSTOM_TEMPLATES`]; needs `stack_write`.
@@ -1884,6 +1900,7 @@ impl ToGhostship {
             Self::Events(request) => request.at,
             Self::Images(request) => request.at,
             Self::AppFiles(request) => request.at,
+            Self::ImportFiles(request) => request.at,
             Self::Templates(request) => request.at,
             Self::TerminalInput(input) => input.at,
             Self::TerminalResize(resize) => resize.at,
@@ -1917,6 +1934,7 @@ impl ToGhostship {
             Self::Events(request) => Some(request.id),
             Self::Images(request) => Some(request.id),
             Self::AppFiles(request) => Some(request.id),
+            Self::ImportFiles(request) => Some(request.id),
             Self::Templates(request) => Some(request.id),
             Self::Action(request) => Some(request.id),
             Self::Unlock(request) => Some(request.id),

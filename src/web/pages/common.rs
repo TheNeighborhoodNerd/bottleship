@@ -188,6 +188,8 @@ pub const ADMIN_IMPORT_HOMELABLE: &str = "/admin/import/homelable";
 pub const ADMIN_IMPORT_HOMELABLE_CONFIRM: &str = "/admin/import/homelable/confirm";
 /// An app's own file, brought from the host it runs on (2026-12-17).
 pub const ADMIN_IMPORT_HOST: &str = "/admin/import/from-host";
+/// A file an import knows by name, found on a host (2026-12-25).
+pub const ADMIN_IMPORT_KNOWN: &str = "/admin/import/known";
 /// Asks a running Traefik for its addresses; the list after it is the
 /// Caddyfile's.
 pub const ADMIN_IMPORT_TRAEFIK: &str = "/admin/import/traefik";

@@ -67,6 +67,7 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
         ToGhostship::Events(_) => Some(ghostship_proto::events::FEATURE_EVENTS),
         ToGhostship::Images(_) => Some(ghostship_proto::images::FEATURE_IMAGES),
         ToGhostship::AppFiles(_) => Some(ghostship_proto::app_files::FEATURE_APP_FILES),
+        ToGhostship::ImportFiles(_) => Some(ghostship_proto::import_files::FEATURE),
         ToGhostship::Templates(_) => {
             Some(ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES)
         }
@@ -981,6 +982,87 @@ impl Hub {
             })
         })
         .await
+    }
+
+    /// Asks a host for the files an import knows there. Also when it doesn't
+    /// allow that: it says then what is missing.
+    pub async fn import_files_look(
+        &self,
+        machine: &str,
+        list: ghostship_proto::import_files::List,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        use ghostship_proto::import_files::{Act, SEARCH_SECONDS};
+        self.import_files(machine, Act::Look { list }, SEARCH_SECONDS + 5)
+            .await
+    }
+
+    /// Has the host copy a found file, by the number it gave.
+    pub async fn import_file_copy(
+        &self,
+        machine: &str,
+        number: &str,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        use ghostship_proto::import_files::{Act, FEATURE, WORD};
+        self.checked(machine, FEATURE, WORD).await?;
+        let number = number.to_string();
+        self.import_files(machine, Act::Copy { number }, LONG_IMAGE_SECONDS)
+            .await
+    }
+
+    pub async fn import_file_page(
+        &self,
+        machine: &str,
+        copy: &str,
+        part: ghostship_proto::import_files::Part,
+        offset: u64,
+    ) -> Result<Vec<u8>, Answer> {
+        use ghostship_proto::import_files::{Act, Done};
+        let act = Act::Page {
+            copy: copy.to_string(),
+            part,
+            offset,
+        };
+        match self
+            .import_files(machine, act, super::live::ANSWER_SECONDS)
+            .await?
+        {
+            Done::Page { data, .. } => {
+                let most = ghostship_proto::images::PAGE_BYTES;
+                ghostship_proto::terminal::decode(&data, most).ok_or(Answer::NoAnswer)
+            }
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// Has the host drop a copy. It does so by itself soon, if this is lost.
+    pub async fn import_file_end(&self, machine: &str, copy: &str) {
+        let act = ghostship_proto::import_files::Act::End {
+            copy: copy.to_string(),
+        };
+        let _ = self
+            .import_files(machine, act, super::live::ANSWER_SECONDS)
+            .await;
+    }
+
+    async fn import_files(
+        &self,
+        machine: &str,
+        act: ghostship_proto::import_files::Act,
+        seconds: u64,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        let reply = self
+            .ask_reply_within(machine, seconds, |id| {
+                ToGhostship::ImportFiles(ghostship_proto::import_files::Request {
+                    id,
+                    at: crate::web::now(),
+                    act,
+                })
+            })
+            .await?;
+        match reply {
+            Reply::ImportFiles(done) => Ok(done),
+            other => Err(unexpected(other)),
+        }
     }
 
     async fn image_reply(

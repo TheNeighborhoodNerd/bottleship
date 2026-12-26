@@ -1804,3 +1804,117 @@ async fn a_hosts_passkeys_are_known_only_once_it_has_said_them() {
     // The last one also said its own code is set up (#622).
     assert_eq!(hub.code_ready(&id), Some(true));
 }
+
+/// Answers for a host that has one known file, until its copy is ended: what
+/// was asked, in order. `page`: what it sends for the file.
+async fn host_with_a_file(
+    mut socket: Socket,
+    mut channel: ghostship_proto::Channel,
+    page: &'static [u8],
+) -> Vec<ghostship_proto::import_files::Act> {
+    use ghostship_proto::import_files::{Act, Done};
+    let mut asked = Vec::new();
+    loop {
+        let ToGhostship::ImportFiles(request) = next_request(&mut socket, &mut channel).await
+        else {
+            continue;
+        };
+        let done = match &request.act {
+            Act::Copy { .. } => Done::Copied {
+                copy: "c".repeat(32),
+                size: 13,
+                log: None,
+            },
+            Act::Page { .. } => Done::Page {
+                data: ghostship_proto::terminal::encode(page),
+                last: true,
+            },
+            _ => Done::Ended,
+        };
+        let answer = FromGhostship::ImportFiles {
+            id: request.id,
+            done,
+        };
+        send(&mut socket, &mut channel, &answer).await;
+        let ended = matches!(request.act, Act::End { .. });
+        asked.push(request.act);
+        if ended {
+            return asked;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_known_file_is_asked_for_by_number_and_its_copy_always_ended() {
+    use bottleship::imports::{from_host::Problem, from_known::fetch};
+    use ghostship_proto::import_files::{Act, FEATURE, List, WORD};
+    use std::os::unix::fs::PermissionsExt;
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let number = "a".repeat(32);
+    let path = "media/compose.yaml";
+    for (name, page, whole, stays) in [
+        ("whole", &b"services: {}\n"[..], true, true),
+        ("short", &b"serv"[..], false, true),
+        ("left", &b"services: {}\n"[..], false, false),
+    ] {
+        let (id, socket, channel) = connected_with(&site, name, &[WORD], &[FEATURE]).await;
+        let host = tokio::spawn(host_with_a_file(socket, channel, page));
+        let left = async {
+            if stays {
+                std::future::pending::<()>().await;
+            }
+        };
+        let folder = site.db.data_dir();
+        let got = fetch(&hub, folder, &id, List::Stacks, &number, path, left).await;
+        let asked = host.await.unwrap();
+        assert_eq!(
+            asked[0],
+            Act::Copy {
+                number: number.clone()
+            }
+        );
+        assert!(matches!(asked.last(), Some(Act::End { .. })), "{asked:?}");
+        if whole {
+            let copied = got.ok().unwrap();
+            let file = copied.path();
+            assert_eq!(std::fs::read(&file).unwrap(), page);
+            let mode =
+                |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&file), 0o600);
+            assert_eq!(mode(file.parent().unwrap()), 0o700);
+            // Deleted with it.
+            drop(copied);
+            assert!(!file.parent().unwrap().exists());
+        } else if stays {
+            assert!(matches!(got.err(), Some(Problem::Odd)));
+        } else {
+            // Nobody waited any more: not a page of it was read.
+            assert!(matches!(got.err(), Some(Problem::Left)));
+            assert_eq!(asked.len(), 2);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_older_ghostship_is_never_asked_for_known_files() {
+    use ghostship_proto::import_files::{List, WORD};
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    // With the word, but not the feature: then nothing is sent.
+    let (id, mut socket, mut channel) = connected_with(&site, "old", &[WORD], &[]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let number = "a".repeat(32);
+    assert!(matches!(
+        hub.import_file_copy(&id, &number).await,
+        Err(bottleship::machines::Answer::Refused(_))
+    ));
+    let asking = tokio::spawn(async move { hub.import_files_look(&id, List::Stacks).await });
+    let sent = request_within(&mut socket, &mut channel, Duration::from_secs(1)).await;
+    assert!(
+        !matches!(sent, Some(ToGhostship::ImportFiles(_))),
+        "{sent:?}"
+    );
+    asking.abort();
+}

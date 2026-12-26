@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use ghostship_proto::app_files::{App, MAX_BYTES, Part};
+use ghostship_proto::app_files::{App, MAX_BYTES, Part, same_round};
 use ghostship_proto::images::PAGE_BYTES;
 
 use super::tar::first_file;
@@ -42,6 +42,20 @@ pub struct Copied {
 }
 
 impl Copied {
+    /// An empty folder for one. Only this account can open it: it can hold
+    /// the app's passwords.
+    pub(super) fn new(data_dir: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        clear_older(data_dir, Duration::from_secs(60 * 60));
+        let folder = tempfile::Builder::new()
+            .prefix(FOLDER)
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(data_dir)?;
+        Ok(Self { folder })
+    }
+    pub(super) fn folder(&self) -> &Path {
+        self.folder.path()
+    }
     pub fn path(&self) -> PathBuf {
         self.folder.path().join("file")
     }
@@ -55,6 +69,8 @@ impl Copied {
 pub enum Problem {
     /// What the host, or the way to it, said.
     Host(Answer),
+    /// Why the host doesn't give the file ([`super::from_known`]).
+    Refused(ghostship_proto::import_files::Why),
     /// The app has no such file there.
     Missing,
     /// It kept changing while it was copied.
@@ -63,6 +79,8 @@ pub enum Problem {
     TooBig(Option<u64>),
     /// Not a file that can be read.
     Odd,
+    /// Nobody waits for it any more ([`super::from_known`]).
+    Left,
     Io(std::io::Error),
 }
 
@@ -123,12 +141,7 @@ async fn bring(
     container: &str,
     app: App,
 ) -> Result<Copied, Problem> {
-    clear_older(data_dir, Duration::from_secs(60 * 60));
-    // Only this account can open it: it can hold the app's passwords.
-    let folder = tempfile::Builder::new()
-        .prefix(FOLDER)
-        .tempdir_in(data_dir)?;
-    let copied = Copied { folder };
+    let copied = Copied::new(data_dir)?;
     let from = Source {
         hub,
         machine,
@@ -361,21 +374,9 @@ async fn unpack(folder: PathBuf, name: &str) -> Result<(), Problem> {
     .map_err(|_| Problem::Odd)?
 }
 
-/// Whether the database copied between these two logs goes with the second.
-fn same_round(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
-    match (before, after) {
-        // Nothing waiting, or the first changes of a new round: the
-        // database was still.
-        (None, _) => true,
-        // Written into the database in between.
-        (Some(_), None) => false,
-        (Some(before), Some(after)) => before.get(16..24) == after.get(16..24),
-    }
-}
-
 /// Has SQLite put a database and its log together; whether the result is
 /// whole. The file is somebody else's: the same care as an uploaded one.
-fn put_together(path: &Path) -> bool {
+pub(super) fn put_together(path: &Path) -> bool {
     crate::upload_db::put_log_in(path, Duration::from_secs(120)).unwrap_or(false)
 }
 

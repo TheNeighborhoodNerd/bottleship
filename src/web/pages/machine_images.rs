@@ -8,7 +8,7 @@ use axum::response::Response;
 use ghostship_proto::images::{FEATURE_IMAGES, ImageAct, SearchHit, WORD, problem};
 use maud::{Markup, html};
 
-use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
+use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
 use crate::machines::{self, Hub, Machine, words};
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
@@ -184,10 +184,26 @@ pub(super) async fn log(
     machine: &Machine,
     line: String,
 ) {
-    let (admin, from, at, name) = (who.as_admin(), context.from, now(), machine.name.clone());
-    let recorded = context
-        .state
-        .db
+    log_as(
+        &context.state.db,
+        who.as_admin(),
+        context.from,
+        machine.name.clone(),
+        line,
+    )
+    .await;
+}
+
+/// [`log`] for work that goes on after its request.
+pub(super) async fn log_as(
+    db: &crate::db::Db,
+    admin: AdminSession,
+    from: std::net::IpAddr,
+    name: String,
+    line: String,
+) {
+    let at = now();
+    let recorded = db
         .call(move |db| {
             record_admin_change(
                 db,

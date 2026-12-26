@@ -40,6 +40,7 @@ pub mod admin_hub_sites;
 pub mod admin_import_beszel;
 pub mod admin_import_caddy;
 pub mod admin_import_host;
+pub mod admin_import_known;
 pub mod admin_import_people;
 pub mod admin_imports;
 pub mod admin_integrations;
