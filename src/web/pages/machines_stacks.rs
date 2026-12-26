@@ -11,7 +11,7 @@ use crate::machines::Machine;
 use crate::stacks::store::{StoredStacks, kind_word, role_word};
 use crate::web::form::percent_encode;
 use crate::web::pages::common::{
-    ADMIN_STACK, ADMIN_STACK_NEW, ADMIN_TEMPLATES, MACHINES, MACHINES_ONE,
+    ADMIN_STACK, ADMIN_STACK_NEW, ADMIN_TEMPLATES, CONTAINERS, MACHINES_ONE,
 };
 use crate::web::text::Text;
 use crate::web::ui::Ui;
@@ -304,7 +304,10 @@ pub struct Row {
 
 /// The all-machines Stacks tab: grouped by the machine they run on (the
 /// seat's host), then the account; machines without a seat on their own.
-pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
+/// `host` is the one host the view is narrowed to, which a search keeps.
+pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str, host: Option<&str>) -> Markup {
+    // Before the loop below, which has a `host` of its own.
+    let narrowed = host;
     let mut rows: Vec<&Row> = rows.iter().filter(|row| shown(&row.machine)).collect();
     rows.sort_by(|a, b| {
         let host = |row: &Row| {
@@ -384,8 +387,9 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
         }
     };
     html! {
-        form.table-bar method="get" action=(MACHINES) role="search" {
-            input type="hidden" name="tab" value="stacks";
+        form.table-bar method="get" action=(CONTAINERS) role="search" {
+            input type="hidden" name="part" value="stacks";
+            @if let Some(id) = narrowed { input type="hidden" name="host" value=(id); }
             label for="stacks-q" { (ui.t(Text::StacksSearchLabel)) }
             input.text-input #stacks-q type="search" name="q" value=(search) maxlength="60" autocomplete="off";
             button.button type="submit" { (ui.t(Text::StacksSearchButton)) }

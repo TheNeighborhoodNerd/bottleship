@@ -197,18 +197,18 @@ fn all_machines_tab_groups_by_host_then_account() {
         row("machine-a", "media robot", Some(seat("robot"))),
         row("machine-b", "media helper", Some(seat("helper"))),
     ];
-    let html = all_stacks(&ui, &rows, "").into_string();
+    let html = all_stacks(&ui, &rows, "", None).into_string();
     let helper = html.find("media helper").unwrap();
     let robot = html.find(">media robot<").unwrap();
     let alone = html.find("Hosts on their own").unwrap();
     assert!(helper < robot && robot < alone, "{html}");
     // The search keeps only what matches.
-    let found = all_stacks(&ui, &rows, "photos").into_string();
+    let found = all_stacks(&ui, &rows, "photos", None).into_string();
     assert!(
         found.contains("photos") && !found.contains(">notes<"),
         "{found}"
     );
-    let none = all_stacks(&ui, &rows, "nothing-like-this").into_string();
+    let none = all_stacks(&ui, &rows, "nothing-like-this", None).into_string();
     assert!(none.contains("No stacks match."), "{none}");
 }
 
@@ -269,7 +269,7 @@ fn the_containers_menu_offers_new_stack_where_the_host_allows_it() {
         row("writes-none", &FULL, Vec::new()),
         row("reads-only", &["containers"], stored().stacks),
     ];
-    let html = all_stacks(&ui, &rows, "").into_string();
+    let html = all_stacks(&ui, &rows, "", None).into_string();
     for id in ["writes-some", "writes-none"] {
         assert!(
             html.contains(&format!("/admin/stack/new?machine={id}\"")),
@@ -278,12 +278,23 @@ fn the_containers_menu_offers_new_stack_where_the_host_allows_it() {
     }
     assert!(!html.contains("machine=reads-only\""), "{html}");
     // With no stacks anywhere the way to make one is still there.
-    let empty = all_stacks(&ui, &rows[1..2], "").into_string();
+    let empty = all_stacks(&ui, &rows[1..2], "", None).into_string();
     assert!(
         empty.contains("/admin/stack/new?machine=writes-none"),
         "{empty}"
     );
     // A search lists only what it found.
-    let none = all_stacks(&ui, &rows, "nothing-like-this").into_string();
+    let none = all_stacks(&ui, &rows, "nothing-like-this", None).into_string();
     assert!(!none.contains("/admin/stack/new"), "{none}");
+}
+
+#[test]
+fn a_search_stays_on_the_stacks_view_and_its_host() {
+    let ui = Ui::current();
+    let all = all_stacks(&ui, &[], "web", None).into_string();
+    assert!(all.contains("action=\"/containers\""), "{all}");
+    assert!(all.contains("name=\"part\" value=\"stacks\""), "{all}");
+    assert!(!all.contains("name=\"host\""), "{all}");
+    let one = all_stacks(&ui, &[], "web", Some("machine-a")).into_string();
+    assert!(one.contains("name=\"host\" value=\"machine-a\""), "{one}");
 }

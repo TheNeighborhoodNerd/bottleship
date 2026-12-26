@@ -74,7 +74,7 @@ impl Top {
 /// Where an old Hosts tab lives now (five-item menu, 2026-12-17):
 /// Containers, Stacks and Logs under Containers; the network, its hardware
 /// map and scan under Network. `keep` is the list's own address values
-/// (search, filter, view, sort), carried to Containers.
+/// (search, filter, view, sort), carried to Containers and its Stacks.
 pub fn moved(key: &str, keep: &[(&str, String)]) -> Option<String> {
     use crate::web::pages::common::CONTAINERS;
     let kept: String = keep
@@ -84,7 +84,7 @@ pub fn moved(key: &str, keep: &[(&str, String)]) -> Option<String> {
         .collect();
     match key {
         "containers" => Some([CONTAINERS, "?part=containers", &kept].concat()),
-        "stacks" => Some([CONTAINERS, "?part=stacks"].concat()),
+        "stacks" => Some([CONTAINERS, "?part=stacks", &kept].concat()),
         "logs" => Some([CONTAINERS, "?part=logs"].concat()),
         "network" => Some("/admin/network-map?tab=clients".to_string()),
         "scan" => Some("/admin/network-map?tab=scan".to_string()),

@@ -398,7 +398,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
     let body = match part {
         Part::Overview => overview_part(&context, &shown, host.as_deref()).await,
         Part::Containers => containers_part(&context, &who, &shown, host.as_deref()).await,
-        Part::Stacks => match stacks_part(&context, &ui, &shown).await {
+        Part::Stacks => match stacks_part(&context, &ui, &shown, host.as_deref()).await {
             Ok(markup) => markup,
             Err(answer) => return answer,
         },
@@ -655,6 +655,7 @@ async fn stacks_part(
     context: &Context,
     ui: &Ui,
     shown: &[(Machine, Option<Reading>)],
+    host: Option<&str>,
 ) -> Result<Markup, Response> {
     let list: Vec<Machine> = shown.iter().map(|(machine, _)| machine.clone()).collect();
     let rows = context
@@ -679,6 +680,7 @@ async fn stacks_part(
         ui,
         &rows,
         context.query.get("q").unwrap_or(""),
+        host,
     ))
 }
 
