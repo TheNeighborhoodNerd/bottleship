@@ -83,6 +83,7 @@
 - **Choose a file for an import from a host.** Beside each file box on Import, **Choose from a host** lists the files that import knows by name (compose files, a Caddyfile, `kuma.db` and others) in one folder you give Ghostship. It is off until someone allows it on the host itself, is read only, and ends by itself after 24 hours. A file with another name is still uploaded.
 - **Room for more of what a newer Ghostship can do (fix).** A host tells Bottleship what its Ghostship can do; past 64 entries the rest were dropped without a word. Bottleship now reads 96, and newer entries are listed last so an older Bottleship still sees the ones it knows.
 - **A new Ghostship file keeps AppArmor's limit off in either spelling (fix).** A host set up with Docker's older `apparmor:unconfined` lost it in the file Bottleship offered.
+- **A container list that arrives early isn't lost (fix).** Two lists within a few seconds could leave a host's containers out of date for up to five minutes.
 
 ## 0.0.6 (2026-12-25)
 
