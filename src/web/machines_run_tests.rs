@@ -82,6 +82,15 @@ fn a_failed_one_keeps_its_details_and_marks_the_step() {
 }
 
 #[test]
+fn a_reason_the_line_says_in_full_is_not_said_again() {
+    let why = words::BULK_NO_ANSWER.to_string();
+    let page = run_cards(&run(ItemState::Refused(why), Told::default())).into_string();
+    assert!(page.contains(words::BULK_NO_ANSWER), "{page}");
+    assert!(!page.contains("<details"), "{page}");
+    assert!(!page.contains("run-problem"), "{page}");
+}
+
+#[test]
 fn an_old_ghostship_is_named_with_nothing_to_open() {
     let told = Told {
         silent: true,
