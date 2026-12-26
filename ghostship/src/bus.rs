@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use zbus::DBusError as _;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant};
 
 /// An object's properties, by interface.
@@ -59,8 +60,18 @@ pub async fn blocked_by_apparmor(addresses: &[&str]) -> bool {
 
 /// What a service said, in words; `missing` when it isn't there at all.
 pub fn said(error: &zbus::Error, service: &str, missing: &str) -> String {
-    if let zbus::Error::MethodError(name, detail, _) = error {
-        let name = name.as_str();
+    // A missing service or a refusal comes as the call's own error, or, from
+    // the calls that go through the bus's standard interfaces, as the
+    // standard error of the same name.
+    let named = match error {
+        zbus::Error::MethodError(name, detail, _) => Some((name.to_string(), detail.clone())),
+        zbus::Error::FDO(standard) => Some((
+            standard.name().to_string(),
+            standard.description().map(str::to_string),
+        )),
+        _ => None,
+    };
+    if let Some((name, detail)) = named {
         if name.ends_with(".ServiceUnknown") || name.ends_with(".NameHasNoOwner") {
             return missing.to_string();
         }
@@ -211,5 +222,19 @@ mod tests {
     #[tokio::test]
     async fn a_bus_that_is_not_there_is_not_apparmor() {
         assert!(!blocked_by_apparmor(&["unix:path=/nowhere/at/all", "nonsense"]).await);
+    }
+
+    #[test]
+    fn a_service_the_host_lacks_is_said_plainly_however_it_arrives() {
+        let gone = zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown(
+            "The name org.freedesktop.NetworkManager was not provided by any .service files"
+                .to_string(),
+        )));
+        assert_eq!(
+            said(&gone, "NetworkManager", "no NetworkManager"),
+            "no NetworkManager"
+        );
+        let refused = zbus::Error::FDO(Box::new(zbus::fdo::Error::AccessDenied("no".to_string())));
+        assert!(said(&refused, "NetworkManager", "").contains("polkit"));
     }
 }
