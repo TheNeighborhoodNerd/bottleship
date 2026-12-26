@@ -97,10 +97,21 @@ pub async fn export(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
         return back_with(&address, false, why.to_string());
     }
     let hub = Hub::new(context.state.db.clone());
+    // Made first: a browser that leaves while the machine is still saving
+    // the image frees its place and file too.
+    let mut download = Download {
+        hub: hub.clone(),
+        machine: machine.id.clone(),
+        export: export.clone(),
+        offset: 0,
+        size: 0,
+        ended: false,
+    };
     let started = hub.image_export_start(&machine.id, &image, &export).await;
     let line = words::image_export_log(&image);
     let size = match started {
         Ok(size) => {
+            download.size = size;
             log(
                 &context,
                 &who,
@@ -115,14 +126,6 @@ pub async fn export(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> R
             let (ok, said) = words::answer(&came);
             return back_with(&address, ok, said);
         }
-    };
-    let download = Download {
-        hub,
-        machine: machine.id.clone(),
-        export,
-        offset: 0,
-        size,
-        ended: false,
     };
     let pages = futures_util::stream::unfold(Some(download), |state| async move {
         let mut download = state?;

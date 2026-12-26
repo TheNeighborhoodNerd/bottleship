@@ -11,10 +11,9 @@ use bollard::errors::Error;
 use bollard::query_parameters::{ContainerArchiveInfoOptions, DownloadFromContainerOptions};
 use futures_util::StreamExt;
 use ghostship_proto::app_files::{App, MAX_BYTES, Part, WORD};
-use ghostship_proto::images::MOVE_SECONDS;
 
 use crate::containers::{Target, find};
-use crate::images::{end, save};
+use crate::images::{Kind, end, save};
 use crate::inspect::label_lists;
 use crate::still::{BUSY, JOURNAL_START, Look, PAUSE, TRIES, in_use, still};
 
@@ -64,25 +63,14 @@ pub async fn start(
         target: &target,
         place: &place,
     };
-    let copied = if app.is_database() && part == Part::File {
-        from.whole_database(data, copy).await?
-    } else {
-        match from.about("").await? {
-            Some((size, _)) => Some(from.copy(data, copy, size).await?),
-            None => None,
-        }
-    };
-    let Some(copied) = copied else {
-        return Ok(None);
-    };
-    // Dropped by then even if Bottleship goes away in between: it can hold
-    // passwords.
-    let (data, copy) = (data.to_path_buf(), copy.to_string());
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(MOVE_SECONDS)).await;
-        end(&data, &copy).await;
-    });
-    Ok(Some(copied))
+    // The copy goes by itself if Bottleship goes away in between.
+    if app.is_database() && part == Part::File {
+        return from.whole_database(data, copy).await;
+    }
+    match from.about("").await? {
+        Some((size, _)) => from.copy(data, copy, size).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 /// One file of a container.
@@ -127,7 +115,8 @@ impl Source<'_> {
             }),
         );
         let what = format!("{}'s file", self.target.name);
-        save(data, copy, size, MAX_BYTES + AROUND, &what, reading).await
+        let size = (size, MAX_BYTES + AROUND);
+        save(data, copy, Kind::AppFile, size, &what, reading).await
     }
 
     /// Copies a database, again if its app wrote to it meanwhile (see
