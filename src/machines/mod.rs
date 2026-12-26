@@ -142,6 +142,14 @@ impl Machine {
             .any(|feature| feature == ghostship_proto::FEATURE_OLD_FILE)
     }
 
+    /// Whether AppArmor keeps its Ghostship off the system bus (#683): it
+    /// said so at its Hello, or a refusal did since.
+    pub fn bus_blocked(&self) -> bool {
+        self.features
+            .iter()
+            .any(|feature| feature == ghostship_proto::FEATURE_BUS_BLOCKED)
+    }
+
     /// Whether the machine allows a rename or remove (`word`) and its
     /// Ghostship can read the request.
     pub fn can_change(&self, word: &str) -> bool {
@@ -426,6 +434,18 @@ fn wrong_try(db: &Connection, code_id: &str) -> rusqlite::Result<()> {
 /// one container's name look like another's).
 /// The most characters of a machine's stored allow list (migration 0167).
 pub const MAX_ALLOWED_CHARS: usize = 2000;
+
+/// A refusal in AppArmor's words says what a Ghostship older than this check
+/// didn't (#683). Kept with the host's features, so its next Hello, after the
+/// line is added, takes it away again.
+pub fn note_bus_blocked(db: &Connection, machine: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE machines SET features = CASE WHEN features = '' THEN ?2 ELSE features || ',' || ?2 END
+          WHERE id = ?1 AND instr(',' || features || ',', ',' || ?2 || ',') = 0",
+        (machine, ghostship_proto::FEATURE_BUS_BLOCKED),
+    )?;
+    Ok(())
+}
 
 /// Words joined with commas, whole words only: one that would not fit is
 /// left out with those after it, never cut in two (a cut word could read as

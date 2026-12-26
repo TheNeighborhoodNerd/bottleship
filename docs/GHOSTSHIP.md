@@ -350,6 +350,31 @@ file to use, and the host needs nothing else: no user, no change to Podman's soc
 Tried on Podman 5.4 (Debian 13, 2026-12-22): pairing, the container list and leave to restart a
 service. Not yet tried with SELinux.
 
+### AppArmor (Ubuntu) and the system bus
+
+Ubuntu's system bus refuses a program that AppArmor confines, and Docker and root Podman confine
+every container unless told not to. `SecurityLabelDisable=true` doesn't change that: it is for
+SELinux. Without one more line, a Ghostship given the bus can't start, stop, restart or update
+quadlet containers, and with Docker it can't read disks, network settings or accounts. A host
+AppArmor blocks needs only this added, and its page in Bottleship says so:
+
+- **Root Podman:** in `/etc/containers/systemd/ghostship.container`, under `NoNewPrivileges=true`:
+
+  ```ini
+  PodmanArgs=--security-opt=apparmor=unconfined
+  ```
+
+  Then `systemctl daemon-reload && systemctl restart ghostship`.
+
+- **Docker:** make the container again with `--security-opt apparmor=unconfined`, or in compose
+  add `- apparmor=unconfined` under `security_opt:` and run `docker compose up -d`.
+
+**What it takes away:** AppArmor no longer limits Ghostship at all, not only on the bus. Ghostship
+holds the container socket there, which already amounts to root on the machine. Everything else in
+its file stays: no capabilities, a read-only filesystem, no new privileges. Rootless Podman isn't
+affected and needs nothing. Where AppArmor is off, or doesn't watch the bus (Debian, Fedora), the
+line does nothing.
+
 ### A user of its own (rootful Podman, only for some words)
 
 Ghostship refuses to run as root with `unit_control`, `stack_write` (quadlet stacks), `disks_change`,

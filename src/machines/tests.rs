@@ -543,6 +543,22 @@ fn containers_and_hello_are_cleaned() {
 }
 
 #[test]
+fn a_refusal_in_apparmors_words_flags_the_host_once_until_its_next_hello() {
+    let db = db();
+    let (id, _) = paired_machine(&db, "nas");
+    assert!(!get(&db, &id).unwrap().unwrap().bus_blocked());
+    note_bus_blocked(&db, &id).unwrap();
+    note_bus_blocked(&db, &id).unwrap();
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert!(machine.bus_blocked());
+    let flag = ghostship_proto::FEATURE_BUS_BLOCKED;
+    assert_eq!(
+        machine.features.iter().filter(|one| *one == flag).count(),
+        1
+    );
+}
+
+#[test]
 fn update_outcomes_are_taken_only_when_asked_for() {
     assert!(!take_update("m-take", "app"), "never asked");
     expect_update("m-take", "app");

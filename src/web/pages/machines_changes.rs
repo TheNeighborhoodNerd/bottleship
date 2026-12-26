@@ -288,6 +288,24 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         Ok(found) => found,
         Err(error) => return server_error(error),
     };
+    // #683: said before Update is pressed, for each host shown here.
+    let listed: Vec<String> = found
+        .iter()
+        .map(|item| item.row.machine_id.clone())
+        .collect();
+    let blocked = match context
+        .state
+        .db
+        .read(move |db| {
+            let mut all = machines::list(db)?;
+            all.retain(|machine| machine.bus_blocked() && listed.contains(&machine.id));
+            Ok(all)
+        })
+        .await
+    {
+        Ok(all) => all,
+        Err(error) => return server_error(AuthError::Db(error)),
+    };
     let newer = found.len();
     let can = found.iter().filter(|item| item.why.is_none()).count();
     let groups = group(found);
@@ -363,6 +381,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                 p { a href=(back) { (words::CHANGES_BACK) } }
             } @else {
                 p.lead { (words::changes_intro(newer, can)) }
+                @for machine in &blocked { (crate::web::pages::machines_cards::apparmor_before_update(machine)) }
                 @if can > MAX_PICKS { p.notice role="status" { (words::CHANGES_AT_MOST) } }
                 form method="post" action=(ADMIN_MACHINES_BULK) {
                     (hidden_field("back", "changes"))

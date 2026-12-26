@@ -832,6 +832,7 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 (said)
             }
         }
+        (super::machines_cards::apparmor(&machine))
         (old_file_notice(&machine, locked, two_step))
         (containers_notice(&ui, &machine, locked, two_step, hub.is_connected(&machine.id)))
         @if !conditions.is_empty() {

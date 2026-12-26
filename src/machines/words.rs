@@ -703,6 +703,43 @@ polkit.addRule(function(action, subject) {
 });
 RULES"##;
 
+/// The line a host AppArmor blocks adds to Ghostship's quadlet file (#683):
+/// Ubuntu's bus daemon refuses a program AppArmor confines, and an engine
+/// confines every container unless told not to.
+pub const APPARMOR_PODMAN: &str = "PodmanArgs=--security-opt=apparmor=unconfined";
+/// The same for `docker run`.
+pub const APPARMOR_DOCKER: &str = "--security-opt apparmor=unconfined";
+
+/// What a host's page says where Ubuntu's AppArmor keeps Ghostship off the
+/// system bus (#683), in place of the bus's own words.
+pub const APPARMOR_BUS: &str =
+    "This host's AppArmor blocks Ghostship from systemd. The host's own page shows the line to add.";
+
+/// The host page's notice for [`APPARMOR_BUS`]: the line to add and where.
+/// It offers no new file, which would drop lines of the host's own (#685).
+pub const APPARMOR_HEADING: &str = "This host's AppArmor blocks Ghostship from systemd.";
+pub const APPARMOR_WHY: &str = "Until Ghostship's file has one more line, containers that systemd runs can't be started, stopped or updated, and with Docker the host's disks, network settings and accounts can't be read.";
+pub const APPARMOR_PODMAN_WHERE: &str = "With Podman run as root, add this line to /etc/containers/systemd/ghostship.container, under NoNewPrivileges=true:";
+pub const APPARMOR_THEN: &str = "Then run:";
+pub const APPARMOR_RESTART: &str = "systemctl daemon-reload && systemctl restart ghostship";
+pub const APPARMOR_DOCKER_WHERE: &str = "With Docker, add this to the command that makes Ghostship's container, then make the container again (in a compose file, apparmor=unconfined under security_opt):";
+pub const APPARMOR_TAKES: &str =
+    "AppArmor then no longer limits Ghostship, which holds the container socket already.";
+/// Beside an Update button.
+pub const APPARMOR_BEFORE_UPDATE: &str =
+    "Starting, stopping or updating a container that systemd runs will be refused.";
+pub const APPARMOR_SHOW: &str = "Show the line to add";
+
+/// The plain sentence for a refusal Ghostship passes on in the machine's own
+/// words, where Bottleship knows it. Matched on the text: a Ghostship of any
+/// version sends it.
+#[must_use]
+pub fn short_reason(raw: &str) -> Option<&'static str> {
+    // The bus daemon's own words for a program AppArmor confines.
+    raw.contains("An AppArmor policy prevents")
+        .then_some(APPARMOR_BUS)
+}
+
 /// The quadlet file for Podman run as root, in
 /// `/etc/containers/systemd/ghostship.container`. It works with Podman as
 /// installed: the socket is `root:root 0660` in a root-only folder, so
@@ -1450,7 +1487,8 @@ pub fn outcome_log(what: &str, answer: &super::Answer) -> String {
 pub fn outcome_log_with_reason(what: &str, answer: &super::Answer) -> String {
     match answer {
         super::Answer::Refused(why) if !why.trim().is_empty() => {
-            format!("{what} ({REFUSED}: {})", redact(why.trim()))
+            let why = short_reason(why).map_or_else(|| redact(why.trim()), str::to_string);
+            format!("{what} ({REFUSED}: {why})")
         }
         other => outcome_log(what, other),
     }
@@ -1477,7 +1515,10 @@ pub fn container_name_ok(name: &str) -> bool {
 pub fn answer(answer: &super::Answer) -> (bool, String) {
     match answer {
         super::Answer::Done(said) => (true, format!("{DONE}: {said}")),
-        super::Answer::Refused(why) => (false, format!("{REFUSED}: {why}")),
+        super::Answer::Refused(why) => (
+            false,
+            format!("{REFUSED}: {}", short_reason(why).unwrap_or(why)),
+        ),
         super::Answer::NotConnected => (false, NOT_CONNECTED.to_string()),
         super::Answer::NoAnswer => (false, NO_ANSWER.to_string()),
     }
@@ -5121,6 +5162,16 @@ mod tests {
         // Three files stand for the system disk, each only where it is there.
         assert!(!command.contains("src=/,"));
         assert!(command.contains("  $(for f in machine-id os-release passwd; do test -e /etc/$f && echo \"--mount type=bind,src=/etc/$f,dst=/disks/system/etc/$f,readonly\"; done) \\\n"));
+    }
+
+    #[test]
+    fn an_apparmor_refusal_is_said_plainly_and_nothing_else_is() {
+        let raw = "can't reach systemd at unix:path=/run/dbus/system_bus_socket: org.freedesktop.DBus.Error.AccessDenied: An AppArmor policy prevents this sender from sending this message to this recipient";
+        assert_eq!(short_reason(raw), Some(APPARMOR_BUS));
+        assert_eq!(
+            short_reason("systemd said: org.freedesktop.DBus.Error.AccessDenied: no"),
+            None
+        );
     }
 }
 

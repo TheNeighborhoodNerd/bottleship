@@ -112,6 +112,7 @@ pub fn page(page: &Page<'_>, ui: &Ui, body: Markup) -> Markup {
                             p.notice.notice-important role="status" { (said) }
                         }
                     }
+                    (crate::web::pages::machines_cards::apparmor_before_update(machine))
                     div.ct-columns {
                         div.ct-left { (cards(page)) }
                         section.ct-panel aria-label=(container.name) {
