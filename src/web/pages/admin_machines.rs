@@ -494,7 +494,10 @@ fn code_page(
         p.pairing-code { strong { (code) } }
         h2 { (words::HOW_LEGEND) }
         p { (words::HOW_NOT_SURE) }
-        pre.snippet { code { (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) } }
+        pre.snippet { code {
+            (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) "\n"
+            (words::HOW_NOT_SURE_DOCKER)
+        } }
         p { (words::CODE_FULL_CONTROL) }
         @if keys.is_none() { p { strong { (words::FILE_KEYS_UNKNOWN) } } }
         (super::machines_file::before_you_start(&wanted, &added))

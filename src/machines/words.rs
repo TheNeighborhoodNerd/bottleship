@@ -1141,9 +1141,11 @@ pub fn passkey_add_command(key: &str) -> String {
 pub const HOW_LEGEND: &str = "How do your apps run?";
 pub const HOW_ROOTFUL: &str = "In Podman, as root";
 pub const HOW_ROOTLESS: &str = "In Podman, as your own user";
-pub const HOW_NOT_SURE: &str = "Not sure? Run these two. Whichever lists your apps is your answer:";
+pub const HOW_NOT_SURE: &str =
+    "Not sure? Run these three. Whichever lists your apps is your answer:";
 pub const HOW_NOT_SURE_ROOT: &str = "sudo podman ps";
 pub const HOW_NOT_SURE_USER: &str = "podman ps";
+pub const HOW_NOT_SURE_DOCKER: &str = "docker ps";
 pub const CODE_ROOTFUL_FILE: &str = "Put this in /etc/containers/systemd/ghostship.container:";
 pub const CODE_ROOTFUL_START: &str = "Start it as root. It pairs itself:";
 pub const CODE_FULL_CONTROL: &str =
