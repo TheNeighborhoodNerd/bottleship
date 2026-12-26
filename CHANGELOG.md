@@ -8,6 +8,9 @@
 - **Status shows 100 checks a page; a bigger group stays whole.** That is so also for someone who chose All: with hundreds of heartbeat lines the page took many seconds to open. Every other list keeps All.
 - **Pages keep answering while the database is busy with a long write (fix).** Everything waiting to
   be saved is still saved, in the order it came.
+- **New stack and Add app are back (fix).** Under Containers → Stacks, each host that lets
+  Bottleship write stacks has the two buttons again, also before it has any stack. They went
+  missing when the host's Stacks tab moved there.
 - **Name boxes check what you type again (fix).** Current browsers rejected the rule on the stack
   name and template key boxes and so checked nothing before sending. The server refused bad names
   all along.

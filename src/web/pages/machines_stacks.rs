@@ -257,10 +257,7 @@ pub fn stacks_tab(
                     p.muted { (ui.t(Text::StacksSelinuxUnknown)) }
                 }
                 @if writes {
-                    p.stack-buttons {
-                        a.button href=([ADMIN_STACK_NEW, "?machine=", &percent_encode(&machine.id)].concat()) { (ui.t(Text::StackNew)) }
-                        a.button.button-secondary href=([ADMIN_TEMPLATES, "?machine=", &percent_encode(&machine.id)].concat()) { (crate::stacks::words::ADD_APP) }
-                    }
+                    (make_buttons(ui, machine))
                 }
                 @if stored.stacks.is_empty() {
                     p { (ui.t(Text::StacksNone)) }
@@ -269,6 +266,17 @@ pub fn stacks_tab(
                     (groups(ui, machine, &stored.stacks, false))
                 }
             }
+        }
+    }
+}
+
+/// "New stack" and "Add app" for a host that lets stacks be written.
+fn make_buttons(ui: &Ui, machine: &Machine) -> Markup {
+    let host = percent_encode(&machine.id);
+    html! {
+        p.stack-buttons {
+            a.button href=([ADMIN_STACK_NEW, "?machine=", &host].concat()) { (ui.t(Text::StackNew)) }
+            a.button.button-secondary href=([ADMIN_TEMPLATES, "?machine=", &host].concat()) { (crate::stacks::words::ADD_APP) }
         }
     }
 }
@@ -335,9 +343,20 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
     let any = hosts
         .iter()
         .any(|(_, members)| members.iter().any(|(_, stacks)| !stacks.is_empty()));
+    // A host that lets stacks be written has its buttons here, also with
+    // none yet; a search lists only what it found.
+    let makes = |row: &Row| {
+        row.stored.is_some() && ghostship_proto::stacks::powers::writes_stacks(&row.machine.allowed)
+    };
+    let searching = !search.trim().is_empty();
+    let listed =
+        |row: &Row, stacks: &[StackSummary]| !stacks.is_empty() || (!searching && makes(row));
+    let shows_hosts = hosts
+        .iter()
+        .any(|(_, members)| members.iter().any(|(row, stacks)| listed(row, stacks)));
     let body = html! {
         @for (host, members) in &hosts {
-            section.stack-host.ct-box {
+            @if members.iter().any(|(row, stacks)| listed(row, stacks)) { section.stack-host.ct-box {
                 h2 {
                     @match host {
                         Some(_) => {
@@ -348,17 +367,20 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
                     }
                 }
                 @for (row, stacks) in members {
-                    @if !stacks.is_empty() {
+                    @if listed(row, stacks) {
                         h3 {
                             a href=([MACHINES_ONE, "?id=", &percent_encode(&row.machine.id), "&tab=stacks"].concat()) { (row.machine.name) }
                             @if let Some(seat) = &row.seat {
                                 (crate::machines::words::SPACE) span.muted { (seat.account) @if seat.rootless { (crate::machines::words::DOT) (ui.t(Text::StacksRootless)) } }
                             }
                         }
+                        @if makes(row) {
+                            (make_buttons(ui, &row.machine))
+                        }
                         (groups(ui, &row.machine, stacks, true))
                     }
                 }
-            }
+            } }
         }
     };
     html! {
@@ -368,12 +390,13 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str) -> Markup {
             input.text-input #stacks-q type="search" name="q" value=(search) maxlength="60" autocomplete="off";
             button.button type="submit" { (ui.t(Text::StacksSearchButton)) }
         }
-        @if any {
-            (body)
-        } @else if search.trim().is_empty() {
+        @if !any && !searching {
             p { (ui.t(Text::StacksNone)) }
             (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=portainer"].concat()))
-        } @else {
+        }
+        @if shows_hosts {
+            (body)
+        } @else if searching {
             p { (ui.t(Text::StacksNoneFound)) }
         }
     }

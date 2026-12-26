@@ -255,3 +255,35 @@ fn groups_are_found() {
         Group::Loose
     );
 }
+
+#[test]
+fn the_containers_menu_offers_new_stack_where_the_host_allows_it() {
+    let ui = Ui::current();
+    let row = |id: &str, allowed: &[&str], stacks: Vec<StackSummary>| Row {
+        machine: machine(id, id, allowed, &["stacks"]),
+        seat: None,
+        stored: Some(StoredStacks { stacks, ..stored() }),
+    };
+    let rows = [
+        row("writes-some", &FULL, stored().stacks),
+        row("writes-none", &FULL, Vec::new()),
+        row("reads-only", &["containers"], stored().stacks),
+    ];
+    let html = all_stacks(&ui, &rows, "").into_string();
+    for id in ["writes-some", "writes-none"] {
+        assert!(
+            html.contains(&format!("/admin/stack/new?machine={id}\"")),
+            "{html}"
+        );
+    }
+    assert!(!html.contains("machine=reads-only\""), "{html}");
+    // With no stacks anywhere the way to make one is still there.
+    let empty = all_stacks(&ui, &rows[1..2], "").into_string();
+    assert!(
+        empty.contains("/admin/stack/new?machine=writes-none"),
+        "{empty}"
+    );
+    // A search lists only what it found.
+    let none = all_stacks(&ui, &rows, "nothing-like-this").into_string();
+    assert!(!none.contains("/admin/stack/new"), "{none}");
+}
