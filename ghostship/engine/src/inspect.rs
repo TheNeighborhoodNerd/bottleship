@@ -91,15 +91,23 @@ fn ports(found: &ContainerInspectResponse) -> Vec<PortLine> {
     let bound = live.is_some_and(|map| map.values().flatten().any(|list| !list.is_empty()));
     // A stopped container lists none: what it is set to publish counts then,
     // or an Edit would leave its ports out.
+    // On the machine's own network nothing is published, whatever the
+    // settings say: the engine ignores them there.
+    let own_network = found
+        .host_config
+        .as_ref()
+        .and_then(|host| host.network_mode.as_deref())
+        == Some("host");
     let set = found
         .host_config
         .as_ref()
         .and_then(|host| host.port_bindings.as_ref())
-        .filter(|map| !bound && !map.is_empty());
+        .filter(|map| !bound && !own_network && !map.is_empty());
     let from_settings = set.is_some();
     // Set to publish every exposed port, and stopped: none is listed with a
     // number.
     let all_exposed = !bound
+        && !own_network
         && found
             .host_config
             .as_ref()
