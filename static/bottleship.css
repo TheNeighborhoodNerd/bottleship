@@ -8017,7 +8017,8 @@ details.ct-drop > ul { position: absolute; inset-inline-end: 0; z-index: 20; min
 details.ct-drop > ul a { display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s1) var(--s2); border-radius: var(--radius-sm); color: var(--text); text-decoration: none; white-space: nowrap; }
 details.ct-drop > ul a:hover, details.ct-drop > ul a[aria-current] { background: var(--layer-3); }
 .ct-empty { padding: 0 var(--s4) var(--s4); margin: 0; }
-.ct-scroll { overflow-x: auto; }
+/* Relative, so a column's hidden label stays inside the scrolling box and can't widen the page. */
+.ct-scroll { position: relative; overflow-x: auto; }
 table.container-table.ct-list { margin: 0; font-size: 0.875rem; }
 table.container-table.ct-list :is(th, td) { padding: var(--s2); vertical-align: middle; white-space: nowrap; overflow-wrap: normal; border-block-end: 0; border-block-start: 1px solid var(--hairline); }
 table.container-table.ct-list thead :is(th, td) { font-size: 0.8125rem; color: var(--muted); background: var(--layer-2); }
@@ -8162,6 +8163,8 @@ table.container-table.ct-list tr.pod-in > th.ct-name { position: relative; paddi
 table.container-table.ct-list th code { white-space: nowrap; }
 table.container-table.ct-list td.cell-path { max-inline-size: 18rem; overflow: hidden; text-overflow: ellipsis; }
 .storage-page table.ct-list th[scope="row"], .storage-page table.ct-list td { white-space: nowrap; }
+/* A long name or digest wraps in its own cell instead of running over the next ones. */
+.storage-page table.ct-list th[scope="row"] code { display: inline-block; inline-size: max-content; max-inline-size: 24rem; white-space: normal; overflow-wrap: break-word; }
 
 .stack-host.ct-box > :is(h2, h3, h4) { padding-inline: var(--s4); }
 .stack-host.ct-box h4 { color: var(--muted); }
