@@ -1502,7 +1502,12 @@ impl Dashboards {
                 from,
                 now,
             };
-            write(db, &saving, &plans, &apps, &engines)
+            let made = write(db, &saving, &plans, &apps, &engines)?;
+            // The import looks for these itself, as soon as they are saved.
+            for (tile, _) in &made.app_items {
+                crate::icons::queue::skip_tile(db, *tile)?;
+            }
+            Ok(made)
         })
         .await
     }
@@ -2318,6 +2323,10 @@ impl Dashboards {
         let site = self.site;
         self.run(move |db| {
             let made = crate::uptime::kuma::apply(db, &checks, &reviewed, &forbidden, site, now)?;
+            // The import looks for these itself, as soon as they are saved.
+            for (app, _, _) in &made.apps {
+                crate::icons::queue::skip(db, *app)?;
+            }
             if !made.apps.is_empty() || !made.checks.is_empty() {
                 record_admin_change(
                     db,
@@ -2752,6 +2761,8 @@ impl Dashboards {
                     fit: false,
                 };
                 let tile = insert_tile(db, &by, &new)?;
+                // The review chose its icon, or none.
+                crate::icons::queue::skip_tile(db, tile.get())?;
                 if let Some(word) = &item.icon
                     && crate::sidebar::icon_exists(db, word)?
                 {
@@ -3099,6 +3110,26 @@ impl Dashboards {
         tile: TileId,
         icon: Option<&str>,
     ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
+        self.put_tile_icon(tile, icon, false).await
+    }
+
+    /// An import's icon for a tile it made. An app that has one already keeps
+    /// it, and the tile shows that one.
+    pub async fn give_tile_icon(
+        &self,
+        _who: &AdminSession,
+        tile: TileId,
+        icon: &str,
+    ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
+        self.put_tile_icon(tile, Some(icon), true).await
+    }
+
+    async fn put_tile_icon(
+        &self,
+        tile: TileId,
+        icon: Option<&str>,
+        only_if_bare: bool,
+    ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
         use crate::sidebar::{Icon, Refused};
         let icon = match icon.filter(|icon| !icon.is_empty()) {
             None => None,
@@ -3130,11 +3161,17 @@ impl Dashboards {
             {
                 return Ok(Err(Refused::Icon));
             }
+            if only_if_bare && crate::boards::apps::tile_app_has_icon(db, tile.get())? {
+                return Ok(Ok(dashboard));
+            }
             db.execute(
                 "UPDATE tiles SET icon = ?1 WHERE id = ?2",
                 (&icon, tile.get()),
             )?;
             crate::boards::apps::sync_from_tile(db, tile.get())?;
+            if icon.is_none() {
+                crate::boards::apps::clear_icon(db, tile.get())?;
+            }
             Ok(Ok(dashboard))
         })
         .await

@@ -102,9 +102,6 @@ pub async fn add(two_step: TwoStepAdminSession, posted: Posted) -> Response {
             if let Err(error) = publish_if_asked(&context, &two_step, ticked, &address).await {
                 return server_error(error);
             }
-            // Its icon, so the menu doesn't show a letter (#673). Looked for
-            // behind the page: saving never waits for it.
-            give_icon_later(&who, &context, id);
             redirect(&format!("{}?id={}&notice=added", ADMIN_APP, id.get()))
         }
         Ok(None) => {
@@ -116,19 +113,6 @@ pub async fn add(two_step: TwoStepAdminSession, posted: Posted) -> Response {
 
 /// How long one search for an icon may take.
 pub(super) const ICON_WAIT: Duration = Duration::from_secs(10);
-
-/// Starts the search for a new app's icon and returns at once. A miss leaves
-/// the letter, and "Get its icon" on the app's page says why.
-fn give_icon_later(who: &AdminSession, context: &Context, id: AppId) {
-    // The site being changed is known to this request only, so its apps are
-    // taken before the task starts.
-    let (who, state, apps) = (who.clone(), context.state.clone(), context.apps());
-    tokio::spawn(async move {
-        if let Err(error) = give_icon(&who, &state, &apps, id).await {
-            crate::web::log_problem(&error);
-        }
-    });
-}
 
 /// Looks for an icon for an app of this name at these addresses. The error
 /// says why there is none, as a page's `icon=` says it.

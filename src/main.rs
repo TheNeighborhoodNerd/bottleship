@@ -449,6 +449,7 @@ async fn run(
         )),
         tokio::spawn(bottleship::updates::keep_checking(updates.clone())),
         tokio::spawn(bottleship::icons::Icons::new(db.clone()).look_at_all()),
+        tokio::spawn(bottleship::icons::Icons::new(db.clone()).keep_giving()),
         // Job 8: each person who has something new to read is told once.
         tokio::spawn(bottleship::privacy::keep_telling(db.clone())),
         tokio::spawn(bottleship::announcements::keep_tidy(db.clone())),

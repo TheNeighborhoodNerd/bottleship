@@ -287,19 +287,6 @@ pub(super) async fn give_icon(
     })
 }
 
-/// Starts the search for a new app's icon and returns at once: saving never
-/// waits for it (#673).
-pub(super) fn give_icon_later(who: &AdminSession, context: &Context, id: i64) {
-    // The site being changed is known to this request only.
-    let (who, state) = (who.clone(), context.state.clone());
-    let dashboards = state.dashboards();
-    tokio::spawn(async move {
-        if let Err(error) = give_icon(&who, &state, &dashboards, id).await {
-            crate::web::log_problem(&error);
-        }
-    });
-}
-
 /// `POST /admin/board-apps/icon`: tries again to get an app's icon.
 pub async fn get_icon(who: AdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
@@ -344,9 +331,7 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         Ok(Ok(Some(_))) if id.is_some() => {
             return back("saved");
         }
-        Ok(Ok(Some(app))) => {
-            // The app is added whatever becomes of its icon.
-            give_icon_later(&who, &context, app);
+        Ok(Ok(Some(_))) => {
             return back("added");
         }
         Ok(Ok(None)) => {

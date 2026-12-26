@@ -5877,6 +5877,11 @@ async fn sites_in_caddy_are_added_once_for_admins_only() {
         alone.add_found(now()).await.unwrap(),
         ["jellyfin.example.com"]
     );
+    // It waits for its icon like any app (0.0.7).
+    let icons =
+        bottleship::icons::Icons::for_tests(site.db.clone(), std::sync::Arc::new(|_: &str| None));
+    assert!(icons.give_wanted().await.unwrap());
+    assert!(!icons.give_wanted().await.unwrap());
     let page = site.get(&mut browser, "/admin/pages/subdomains").await;
     assert!(page.body.contains("Jellyfin"), "{}", page.body);
     let (shown_to, found): (String, bool) = site

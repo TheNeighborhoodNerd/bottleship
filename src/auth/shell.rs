@@ -4,7 +4,7 @@
 
 use std::net::IpAddr;
 
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::activity::{self, Event, Record};
 use super::service::{Auth, AuthError};
@@ -21,6 +21,11 @@ pub const MAX_ICON_BYTES: usize = 1024 * 1024;
 const TAGLINE_KEY: &str = "tagline";
 const ICON_VERSION_KEY: &str = "icon_version";
 const ICON_DOWNLOADS_KEY: &str = "icon_downloads";
+
+/// "Download app icons" is on, for work that already has the database.
+pub fn icon_downloads_on_in(db: &Connection) -> rusqlite::Result<bool> {
+    Ok(settings::read_value(db, ICON_DOWNLOADS_KEY)?.as_deref() != Some("off"))
+}
 
 /// Light, dark, or whatever the device says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -251,10 +256,7 @@ impl Auth {
     /// May Bottleship download app icons from selfh.st? On unless an admin
     /// switched it off (for networks with no internet).
     pub async fn icon_downloads_on(&self) -> Result<bool, AuthError> {
-        self.read(move |db, _| {
-            Ok(settings::read_value(db, ICON_DOWNLOADS_KEY)?.as_deref() != Some("off"))
-        })
-        .await
+        self.read(move |db, _| Ok(icon_downloads_on_in(db)?)).await
     }
 
     pub async fn set_icon_downloads(
