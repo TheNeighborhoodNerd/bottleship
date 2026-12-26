@@ -38,8 +38,8 @@ what is in it. You don't have to find the file or copy it to your computer.
 - **Only these apps, and only that file.** Bottleship names the app, never a path: Ghostship has
   its own list of where each app keeps its file. A container labelled `ghostship.deny=app_files`
   refuses.
-- It takes an admin who signed in with two-factor, and each one is written in Activity. A
-  Co-Admin can't read files from the owner's hosts.
+- It takes an admin who signed in with two-factor, and each one is written in Activity and in
+  Ghostship's own log on the host. A Co-Admin can't read files from the owner's hosts.
 - Files of up to 512 MB; a long Uptime Kuma history takes a while to copy.
 
 **Not from a host:** Organizr has no fixed place for its file, and Scanopy keeps its list in
