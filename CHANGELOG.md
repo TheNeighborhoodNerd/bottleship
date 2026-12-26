@@ -106,6 +106,9 @@
 - **A container list that arrives early isn't lost (fix).** Two lists within a few seconds could leave a host's containers out of date for up to five minutes.
 - **A slow host isn't said to have the Add form off (fix).** On a Podman host that writes stacks but doesn't make containers directly, a slow answer showed that the host doesn't allow it. The form now waits, and if the host stays silent it says that.
 - **The new Ghostship file is more careful with what a host reports (fix).** A data folder or volume goes into it only when it is named for Ghostship, the page asks you to compare a folder with your own file, and lines to add back are yours to copy from your own file.
+- **Dashboards have a fine mesh behind the widgets, on darker navy (Default theme, dark mode).** It
+  replaces the weave and its patches of light. The widgets glow more softly, and the strip with the
+  globe has no pattern. A dashboard's own picture still shows everywhere; light mode is unchanged.
 
 ## 0.0.6 (2026-12-25)
 
