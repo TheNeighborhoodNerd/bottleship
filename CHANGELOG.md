@@ -84,6 +84,7 @@
 - **Room for more of what a newer Ghostship can do (fix).** A host tells Bottleship what its Ghostship can do; past 64 entries the rest were dropped without a word. Bottleship now reads 96, and newer entries are listed last so an older Bottleship still sees the ones it knows.
 - **A new Ghostship file keeps AppArmor's limit off in either spelling (fix).** A host set up with Docker's older `apparmor:unconfined` lost it in the file Bottleship offered.
 - **A container list that arrives early isn't lost (fix).** Two lists within a few seconds could leave a host's containers out of date for up to five minutes.
+- **A slow host isn't said to have the Add form off (fix).** On a Podman host that writes stacks but doesn't make containers directly, a slow answer showed that the host doesn't allow it. The form now waits, and if the host stays silent it says that.
 
 ## 0.0.6 (2026-12-25)
 

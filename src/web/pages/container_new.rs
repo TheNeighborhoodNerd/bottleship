@@ -169,10 +169,23 @@ pub(super) struct Loaded {
     pub(super) machine: Machine,
     ways: Ways,
     bind_roots: Vec<String>,
+    /// The engine wasn't known, and the host was asked and didn't answer.
+    engine_silent: bool,
+}
+
+/// How long to wait for the engine: `limit` for a form that would be there
+/// without the answer, and the full time where only a Podman host has one.
+fn engine_wait(
+    limit: Option<std::time::Duration>,
+    machine: &Machine,
+) -> Option<std::time::Duration> {
+    let without = ways(machine, Engine::Unknown);
+    limit.filter(|_| without.engine || !writes_stacks(&machine.allowed))
 }
 
 /// How long the blank Add form waits to hear which engine a host runs. It
-/// fills nothing from the host; every other step waits for the answer.
+/// fills nothing from the host; every other step waits for the answer. So
+/// does the form on a host where only the answer says whether there is one.
 const ENGINE_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[allow(clippy::result_large_err)]
@@ -209,24 +222,30 @@ pub(super) async fn load(
     // Before the first stacks report, or after one that took too long, the
     // engine isn't known: it is asked. A Podman host taken for Docker has an
     // ordinary port written as 0.0.0.0, and saving would close it to IPv6.
+    let mut engine_silent = false;
     if engine == Engine::Unknown {
         let hub = machines::Hub::new(context.state.db.clone());
         let asking = hub.engine_info(&machine.id);
-        let asked = match wait {
+        let asked = match engine_wait(wait, &machine) {
             // Past the limit the page goes on without an answer.
             Some(limit) => tokio::time::timeout(limit, asking).await.ok(),
             None => Some(asking.await),
         };
-        if let Some(Ok(info)) = asked
-            && info.engine.eq_ignore_ascii_case("podman")
-        {
-            how = ways(&machine, Engine::Podman);
+        match asked {
+            Some(Ok(info)) if info.engine.eq_ignore_ascii_case("podman") => {
+                how = ways(&machine, Engine::Podman);
+            }
+            // Only an answer that didn't come may come another time. A
+            // refusal (not allowed, too old, not connected) is not "silent".
+            None | Some(Err(machines::Answer::NoAnswer)) => engine_silent = true,
+            Some(_) => {}
         }
     }
     Ok(Loaded {
         ways: how,
         machine,
         bind_roots,
+        engine_silent,
     })
 }
 
@@ -287,9 +306,15 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
         Err(response) => return response,
     };
     if !loaded.ways.quadlet && !loaded.ways.engine || (mode == Mode::Edit && !loaded.ways.engine) {
+        // Not "off" where the host only didn't say which engine it runs.
+        let why = if loaded.engine_silent && writes_stacks(&loaded.machine.allowed) {
+            words::FORM_ENGINE_SILENT
+        } else {
+            words::FORM_OFF
+        };
         return crate::web::pages::admin_stack_edit::problem_page(
             &heading(mode, &loaded.machine.name),
-            words::FORM_OFF,
+            why,
         );
     }
     let form = match (&from, mode) {

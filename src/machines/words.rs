@@ -4061,6 +4061,7 @@ pub const FORM_DUPLICATE: &str = "Duplicate";
 pub const FORM_EDIT: &str = "Edit";
 pub const FORM_RECREATE: &str = "Recreate";
 pub const FORM_RECREATE_PULL: &str = "Download its image again first";
+pub const FORM_ENGINE_SILENT: &str = "This host didn't say which engine it runs, so the form can't be shown yet. Try again in a moment.";
 pub const FORM_OFF: &str = "This host doesn't let Bottleship make containers: allow \"create\" on it, or \"stack_write\" and \"stack_powers\" on a Podman host.";
 pub const FORM_QUADLET_SAYS: &str = "On this host it becomes a .container file in Stacks: you see the file and what it may do before anything is written, and systemd starts it again after a restart.";
 pub const FORM_PORT_ADDRESS_OLD: &str = "Update Ghostship on this host first: a port here names an address, which its Ghostship can't keep yet. Take the address out only if the port should be open on every address.";

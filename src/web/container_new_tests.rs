@@ -156,3 +156,15 @@ fn a_port_written_with_0_is_said_on_the_form() {
         assert!(!unnumbered(&form(ports)), "{ports}");
     }
 }
+
+#[test]
+fn the_engine_is_waited_for_where_only_its_name_says_there_is_a_form() {
+    let short = Some(std::time::Duration::from_secs(4));
+    let creates = machine(&[CREATE_FEATURE], &["containers", "create"]);
+    assert_eq!(engine_wait(short, &creates), short);
+    let nothing = machine(&[], &["containers"]);
+    assert_eq!(engine_wait(short, &nothing), short);
+    let stacks = machine(&[], &["containers", "stack_write", "stack_powers"]);
+    assert_eq!(engine_wait(short, &stacks), None);
+    assert_eq!(engine_wait(None, &creates), None);
+}
