@@ -3728,12 +3728,12 @@ fn hello_without_features_stores_none() {
 fn hello_feature_words_are_cleaned() {
     let db = db();
     let (id, key) = paired_machine(&db, "Box");
-    let mut words: Vec<String> = (0..64).map(|n| format!("word{n}")).collect();
+    let mut words: Vec<String> = (0..MAX_FEATURES).map(|n| format!("word{n}")).collect();
     words.insert(0, "con,tainers".into());
-    assert_eq!(words.len(), 65);
+    assert_eq!(words.len(), MAX_FEATURES + 1);
     assert!(hello(&db, &id, &key, &hello_with(words), 9).unwrap());
     let kept = get(&db, &id).unwrap().unwrap().features;
-    assert_eq!(kept.len(), MAX_WORDS);
+    assert_eq!(kept.len(), MAX_FEATURES);
     assert_eq!(kept[0], "containers");
     assert!(kept.iter().all(|word| !word.contains(',')));
 }

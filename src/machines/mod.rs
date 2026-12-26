@@ -83,9 +83,10 @@ const PING_SECONDS: u64 = 45;
 /// The largest WebSocket message accepted.
 pub const MAX_MESSAGE: usize = ghostship_proto::MAX_MESSAGE + 1024;
 const DAY: i64 = 24 * 60 * 60;
-/// The most allow words or feature words read from one hello (Ghostship's
-/// lists grow with the container work, so there is room to spare).
+/// The most allow words read from one hello (Ghostship's list grows with the
+/// container work, so there is room to spare).
 pub const MAX_WORDS: usize = 64;
+pub use ghostship_proto::MAX_FEATURES;
 
 /// One machine, as the pages show it.
 #[derive(Debug, Clone, PartialEq)]
@@ -596,7 +597,7 @@ fn hello(
         .collect();
     let features: Vec<String> = features
         .iter()
-        .take(MAX_WORDS)
+        .take(MAX_FEATURES)
         .map(|word| clean(word, 30).replace(',', ""))
         .filter(|word| !word.is_empty())
         .collect();
@@ -613,7 +614,7 @@ fn hello(
             clean(arch, 20),
             join_words(&allowed, MAX_ALLOWED_CHARS),
             now,
-            join_words(&features, 1000),
+            join_words(&features, ghostship_proto::MAX_FEATURES_LENGTH),
         ),
     )? == 1;
     // No longer allowed while it was away: its inventory goes (step 51).
@@ -731,7 +732,7 @@ fn take_devices(machine: &str) -> bool {
 /// it may be sent [`ToGhostship::NamesWanted`].
 pub fn names_understood(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_NAMES))
+        if features.iter().take(crate::machines::MAX_FEATURES).any(|word| word == ghostship_proto::FEATURE_NAMES))
 }
 
 /// The name a machine found for a device, and how (step 52): the one the
@@ -885,7 +886,7 @@ const MAX_ADDRESSES: usize = 6;
 /// connection on a message it doesn't know).
 fn security_wanted(hello: &FromGhostship, now: i64) -> Option<ToGhostship> {
     let listed = matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_SECURITY));
+        if features.iter().take(crate::machines::MAX_FEATURES).any(|word| word == ghostship_proto::FEATURE_SECURITY));
     listed.then_some(ToGhostship::SecurityWanted(Ping { at: now }))
 }
 
