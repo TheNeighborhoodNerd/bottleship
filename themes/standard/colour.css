@@ -110,42 +110,43 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
     var(--ground);
 }
 
-/* --- A dashboard's own background (picked by the owner 2026-12-25): a fine weave on deep navy, not
-   black, with a few uneven patches of light. Each widget glows in its own colour and lets a little
-   of the weave through; a board's owner can turn the glow off (src/boards/look.rs). A board's own
-   picture and more contrast both win from this. Only gradients and shadows: no blur to draw. --- */
+/* --- A dashboard's own background (picked by the owner 2026-12-26, darker and calmer than the weave of
+   the day before): metal with tiny holes on dark navy, lit by the widgets, which each glow in their own
+   colour; a board's owner can turn the glow off (src/boards/look.rs). The strip with the globe stays
+   clean. A board's own picture and more contrast both win from this. Only gradients and shadows: no
+   script, and no blur to draw. --- */
 :root body.on-board {
-  --ground: color-mix(in srgb, #6474dc 13%, var(--background));
-  --weave: 0.5rem; --weave-lit: rgb(255 255 255 / 0.035); --weave-dark: rgb(0 0 0 / 0.24);
-  --patch: 20%; --tile-glow: 38%; --tile-solid: 78%;
-  --patch-1: var(--lit-teal); --patch-2: var(--lit-violet); --patch-3: var(--lit-blue);
+  --shade: 20%; --ground: color-mix(in srgb, #000000 var(--shade), color-mix(in srgb, #6474dc 13%, var(--background)));
+  --hole: rgb(0 0 0 / 0.36); --metal: rgb(255 255 255 / 0.016);
+  --mesh-x: 0.375rem; --mesh-y: 0.625rem;
+  --punch: 0.8; --tile-glow: 26%; --tile-solid: 78%;
 }
 /* At least as tall as the window, or the light starts again under a short dashboard. */
 :root:has(> body.on-board) { min-block-size: 100vh; }
 :root:root:root body.on-board:not(.public) {
+  --mesh-hole: radial-gradient(circle at center, var(--hole) 0.095rem, transparent 0.15rem);
   background:
-    repeating-linear-gradient(45deg, var(--weave-lit) 0 1px, transparent 1px var(--weave)),
-    repeating-linear-gradient(-45deg, var(--weave-dark) 0 1px, transparent 1px var(--weave)),
-    radial-gradient(38rem 26rem at 4% 20rem, color-mix(in srgb, var(--patch-1) var(--patch), transparent), transparent),
-    radial-gradient(44rem 34rem at 100% 34rem, color-mix(in srgb, var(--patch-2) var(--patch), transparent), transparent),
-    radial-gradient(56rem 30rem at 42% 100%, color-mix(in srgb, var(--patch-3) var(--patch), transparent), transparent),
+    var(--mesh-hole) 0 0 / var(--mesh-x) var(--mesh-y),
+    var(--mesh-hole) calc(var(--mesh-x) / 2) calc(var(--mesh-y) / 2) / var(--mesh-x) var(--mesh-y),
+    linear-gradient(var(--metal), var(--metal)),
     var(--ground);
 }
+/* Behind the globe (-1), over the mesh. A board's own picture takes it away: --strip-back. */
+:root body.on-board:not(.public) .day::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--strip-back, var(--ground)); }
 :root body.on-board .board-grid > .tile:not(.kind-heading) {
+  --glow-out: 0 0 1.125rem color-mix(in srgb, var(--own) var(--tile-glow), transparent), 0 0 3.5rem 0.625rem color-mix(in srgb, var(--own) calc(var(--tile-glow) * 0.42), transparent);
   background: color-mix(in srgb, var(--surface) var(--tile-solid), transparent);
-  box-shadow: var(--shine), 0 0 1.125rem color-mix(in srgb, var(--own) var(--tile-glow), transparent);
+  box-shadow: var(--shine), var(--glow-out);
 }
-:root body.on-board .board-grid > .tile:not(.kind-heading):hover {
-  box-shadow: var(--shine), 0 0 1.125rem color-mix(in srgb, var(--own) var(--tile-glow), transparent), 0 0.75rem 2rem -1rem var(--own);
-}
+:root body.on-board .board-grid > .tile:not(.kind-heading):hover { box-shadow: var(--shine), var(--glow-out), 0 0.75rem 2rem -1rem var(--own); }
 /* Quiet words and links a step brighter, as what is behind them is lighter now. */
 :root body.on-board .day-line { color: color-mix(in srgb, var(--muted) 65%, var(--text)); }
 :root body.on-board .board-grid { --link-lit: color-mix(in srgb, var(--link) 65%, var(--text)); }
 :root body.on-board .board-grid > .tile { --link: var(--link-lit); }
-/* A heading is only words: on the weave its fill was a black bar. */
+/* A heading is only words: on the mesh its fill was a black bar. */
 :root body.on-board .board-grid > .tile.kind-heading { background: var(--heading-back, none); }
 /* A phone's widgets fill its width, so their light would lie over everything. */
-@media (max-width: 48rem) { :root body.on-board { --patch: 9%; --tile-glow: 24%; } }
+@media (max-width: 48rem) { :root body.on-board { --tile-glow: 16%; } }
 @media (prefers-reduced-transparency: reduce) { :root body.on-board { --tile-solid: 100%; } }
 
 /* --- Over a dashboard: how its apps are, and which were down in the last 24 hours --- */
@@ -373,12 +374,12 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
 /* --- More contrast, and forced colours: no light at the top, no fades, no hidden colours,
    and no board picture (hence the weight: src/boards/look.rs, PAGE) --- */
 html.a11y-contrast:root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
-html.a11y-contrast:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; }
+html.a11y-contrast:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; --punch: 0; }
 html.a11y-contrast:root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
 html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.status-down > svg.icon) { background: none !important; filter: none; }
 @media (prefers-contrast: more), (forced-colors: active) {
   :root:root:root:root body.with-sidebar:not(.in-settings, .public) { background: var(--background); }
-  :root:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; }
+  :root:root body.on-board { --ground: var(--background); --tile-glow: 0%; --tile-solid: 100%; --punch: 0; }
   :root:root { --hairline: var(--border); --tone: transparent; --rail: var(--background); --shine: 0 0 #0000; --punch: 0; }
 }
 @media (forced-colors: active) {

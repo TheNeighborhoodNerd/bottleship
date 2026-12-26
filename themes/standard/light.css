@@ -24,8 +24,8 @@ LIGHT body { --link: #000000; --button: #000000; --button-text: #ffffff; --accen
 LIGHT body.with-sidebar:not(.public) { --ground: color-mix(in srgb, color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff) 34%, #ffffff); }
 /* Not on a dashboard: that has its own (colour.css), or the picture its owner chose, which this hid. */
 LIGHT body.with-sidebar:not(.public, .on-board) { background: var(--ground); }
-/* A dashboard's weave, patches of light and glow are for the dark side only (2026-12-25). */
-LIGHT body.on-board { --weave-lit: transparent; --weave-dark: transparent; --patch: 0%; --heading-back: var(--surface); }
+/* A dashboard's mesh and glow are for the dark side only (2026-12-25). */
+LIGHT body.on-board { --hole: transparent; --metal: transparent; --punch: 0; --heading-back: var(--surface); }
 LIGHT body.on-board .day-line { color: var(--muted); }
 LIGHT body .sidebar.sidebar.sidebar { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; --muted: #000000; }
 LIGHT body .sidebar .side-head { background: transparent; }

@@ -322,7 +322,7 @@ pub fn css(look: &BoardLook) -> String {
         tokens.push_str("--tile-glow:0%;");
     }
     if look.background.is_some() {
-        // Default lets a heading stand on its weave and a little of it through
+        // Default lets a heading stand on its mesh and a little of it through
         // the cards (themes/standard/colour.css). A picture can be any colour,
         // so words need their ground, and 100 percent is 100.
         tokens.push_str("--heading-back:var(--surface);");
@@ -334,9 +334,10 @@ pub fn css(look: &BoardLook) -> String {
     if let Some((dashboard, version)) = look.background {
         // Only numbers and words from fixed lists go in. What is written
         // straight on the page gets a plain ground, so it can be read on any
-        // picture.
+        // picture. Default's plain strip behind the globe goes, or it would
+        // hide the picture there.
         css.push_str(&format!(
-            "{PAGE}{{background:var(--layer-0) url(\"{picture}?id={dashboard}&v={version}\") center/{size} {repeat} {attachment}}}\n\
+            "{PAGE}{{background:var(--layer-0) url(\"{picture}?id={dashboard}&v={version}\") center/{size} {repeat} {attachment};--strip-back:none}}\n\
              main > :not(#board,.day,link,script,noscript,.visually-hidden){{inline-size:fit-content;max-inline-size:100%;padding:var(--s1) var(--s2);background:var(--surface);border-radius:0.5rem}}\n\
              .day-words,.site-footer nav{{inline-size:fit-content;padding:var(--s1) var(--s2);background:var(--surface);border-radius:0.5rem}}\n\
              .site-footer nav{{margin-inline:auto}}\n",
@@ -498,6 +499,9 @@ mod tests {
         // The names are the ones Default reads.
         let theme = include_str!("../../themes/standard/colour.css");
         assert!(theme.contains("var(--heading-back, none)"));
+        // Nor does the plain strip Default has behind the globe.
+        assert!(theme.contains("var(--strip-back, var(--ground))"));
+        assert!(css.contains(";--strip-back:none}"), "{css}");
         assert!(theme.contains("var(--surface) var(--tile-solid)"));
     }
 
