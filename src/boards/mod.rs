@@ -16,6 +16,7 @@
 
 pub mod acts;
 pub mod apps;
+pub mod card_height;
 pub mod columns;
 pub mod edits;
 pub mod faces;

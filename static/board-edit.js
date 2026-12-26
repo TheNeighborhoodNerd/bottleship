@@ -999,7 +999,8 @@
 
   // A new item of this kind in this spot (a section and, when the person
   // chose one, a place in the layout being arranged). Null when it's full.
-  function addItem(definition, section, rect) {
+  // `tall`: the rows this card needs, when more than its kind's (roomFor).
+  function addItem(definition, section, rect, tall) {
     const id = newId();
     const item = { id, kind: definition.kind, title: "", options: {}, places: {}, isNew: true };
     if (!placeIn(item, section, rect ? rect.w : definition.w, rect ? rect.h : definition.h, !rect)) {
@@ -1007,6 +1008,19 @@
       return null;
     }
     if (rect) Object.assign(placeOf(item), { x: rect.x, y: rect.y, w: rect.w, h: rect.h });
+    // The other layouts would copy this one's height in cells, and a phone's
+    // cells are about twice as big: give each its own.
+    if (tall && tall.rows > definition.h) {
+      for (const l of layouts) {
+        if (l.id === layout.id) continue;
+        const place = placeOf(item, l);
+        const { cols, rows } = area(section, l);
+        const taken = children(section, l).filter((c) => c.thing !== item).map((c) => c.p);
+        const h = rows == null ? rowsIn(tall, l) : Math.min(rowsIn(tall, l), rows);
+        const found = firstFree(taken, cols, place.w, h, rows);
+        if (found) Object.assign(place, found);
+      }
+    }
     items.set(id, item);
     if (!settle(section, item, null)) {
       items.delete(id);
@@ -1926,6 +1940,30 @@
     return at;
   }
 
+  // A card that needs more rows than its kind usually has (an app with
+  // graphs or a long list) comes with `tall`: the rows in the kind's own unit,
+  // and a phone's rows, which are nearly twice as big.
+  const rowsIn = (tall, l) => (l.columns <= 3 ? tall.phone : inCells(tall.rows, l));
+
+  // Where a new card goes. A size the person drew stays. At a chosen cell a
+  // tall card grows only while the cells below are free, so nothing already
+  // on the board is moved.
+  function roomFor(definition, spot, tall) {
+    const rect = rectFor(definition, spot);
+    if (!rect || spot.sized || !tall || !(tall.rows > definition.h)) return rect;
+    const { cols, rows } = area(spot.section);
+    const taken = children(spot.section).map((c) => c.p);
+    const want = rows == null ? rowsIn(tall, layout) : Math.min(rowsIn(tall, layout), rows);
+    if (!spot.rect) return firstFree(taken, cols, rect.w, want, rows) || rect;
+    const grown = Object.assign({}, rect);
+    while (grown.h < want && (rows == null || grown.y + grown.h < rows)) {
+      const next = Object.assign({}, grown, { h: grown.h + 1 });
+      if (taken.some((t) => overlaps(t, next))) break;
+      grown.h = next.h;
+    }
+    return grown;
+  }
+
   // ----- the panel: choosing what to add, and a card's settings ----------------
 
   // Asks Bottleship for a card and its settings form.
@@ -2070,7 +2108,7 @@
   }
   function showGhost(definition, spot, card) {
     hideGhost();
-    const rect = rectFor(definition, spot);
+    const rect = roomFor(definition, spot, card.tall);
     const grid = gridOf(spot.section);
     if (!rect || !grid) return;
     ghost = make("li", { class: card.look + " board-ghost", "aria-hidden": "true" });
@@ -2173,10 +2211,10 @@
         none.hidden = false;
         return;
       }
-      const rect = rectFor(definition, spot);
+      const rect = roomFor(definition, spot, card.tall);
       // The panel goes before the board changes, so nothing is put back.
       closePanel(false);
-      const id = addItem(definition, spot.section, rect);
+      const id = addItem(definition, spot.section, rect, spot.sized ? null : card.tall);
       if (!id) return;
       const item = items.get(id);
       Object.assign(item, { title: card.title, options: JSON.parse(JSON.stringify(card.options)), address: card.address || undefined, app: card.app || undefined, face: newFace(card) });

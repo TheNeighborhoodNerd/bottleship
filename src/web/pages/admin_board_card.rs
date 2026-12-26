@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{AdminSession, Session};
 use crate::boards::apps::{AppForm, BoardApp};
+use crate::boards::card_height;
 use crate::boards::reads::CONNECTIONS;
 use crate::boards::widgets::{self, Definition};
 use crate::dashboards::{DashboardId, ItemDraft, TileId, check_address};
@@ -181,6 +182,22 @@ async fn opened(
         item.app = chosen_app.or_else(|| apps.first().map(|app| app.id));
     }
     let app = item.app;
+    // A new app card is as tall as what its app draws: in the editor's own
+    // unit of two Base cells, and in a phone's rows.
+    let reads = options
+        .get(CONNECTIONS)
+        .and_then(|list| list.get(0))
+        .and_then(Value::as_i64)
+        .filter(|_| draft.tile.is_none() && draft.definition.kind == "appnews");
+    let tall = match reads {
+        None => None,
+        Some(id) => match dashboards.app_card_cells(who, id).await {
+            Err(error) => return server_error(error),
+            Ok(cells) => cells.map(|cells| {
+                json!({ "rows": cells.div_ceil(2), "phone": card_height::phone_rows(cells) })
+            }),
+        },
+    };
     match dashboards.preview_item(who, item).await {
         Err(error) => server_error(error),
         Ok(Ok(None)) => not_found(),
@@ -222,6 +239,7 @@ async fn opened(
                     "address": tile.address,
                     "app": app,
                     "options": tile.options,
+                    "tall": tall,
                 }),
             )
         }
