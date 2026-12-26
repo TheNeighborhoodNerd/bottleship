@@ -7,7 +7,7 @@
 //! they are known by and the one file of each are the list here, checked on
 //! the host. The app is only read, never stopped or changed. The copy waits
 //! in Ghostship's own folder, is read in pages, and is removed at the end
-//! (or after [`crate::images::MOVE_SECONDS`]).
+//! (or once nothing was read for [`IDLE_SECONDS`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,10 @@ pub const WORD: &str = "app_files";
 pub const FEATURE_APP_FILES: &str = "app_files";
 /// The biggest copy: a status history can be hundreds of megabytes.
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+/// A copy nothing is read from for this long is dropped. Bottleship waits
+/// far shorter for any one page, so an import still going never gets there.
+pub const IDLE_SECONDS: u64 = 2 * 60;
 
 /// An app whose own file Bottleship can import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

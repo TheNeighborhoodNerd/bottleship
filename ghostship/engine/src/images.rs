@@ -2,11 +2,12 @@
 //! move a `.tar` in pages through a file in the data folder
 //! (`images-moving/`, owner-only; at most [`MAX_MOVES`] at once, kept in
 //! one list so two at the same moment can't both slip in; each removed
-//! when done or after [`MOVE_SECONDS`]; never more than
+//! when done or when nothing happened to it for [`MOVE_SECONDS`]; copies
+//! of apps' files have places of their own, see [`Kind`]; never more than
 //! [`MAX_IMPORT_BYTES`], and only with that much room left on the disk).
 //! Pull is the update's own pull.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -29,11 +30,62 @@ pub const MAX_EXPORT_BYTES: u64 = MAX_IMPORT_BYTES;
 /// Room left on the disk after a move, whatever its size.
 pub const KEEP_FREE_BYTES: u64 = 1 << 30;
 
-/// The moves under way (by data folder and name) and when each began.
-/// Checked and changed under one lock: a move holds its place from start
-/// to [`end`].
-type Moves = HashMap<(PathBuf, String), Instant>;
+/// What is being moved. Each kind has [`MAX_MOVES`] places of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Image,
+    /// An app's file, for an import ([`crate::app_files`]).
+    AppFile,
+}
+
+impl Kind {
+    /// How long nothing may happen to one before it is given up.
+    fn patience(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Image => MOVE_SECONDS,
+            Self::AppFile => ghostship_proto::app_files::IDLE_SECONDS,
+        })
+    }
+
+    fn full(self) -> String {
+        let what = match self {
+            Self::Image => "images are moving",
+            Self::AppFile => "files are being copied for an import",
+        };
+        format!("{MAX_MOVES} {what} already: try again when one is done")
+    }
+}
+
+#[derive(Debug)]
+struct Move {
+    kind: Kind,
+    /// When something last happened to it.
+    last: Instant,
+    /// The machine is busy with it now: it isn't given up meanwhile.
+    working: bool,
+    /// No other move has this number, also not a later one of the same name.
+    number: u64,
+}
+
+impl Move {
+    fn given_up(&self, now: Instant) -> bool {
+        !self.working && now.saturating_duration_since(self.last) >= self.kind.patience()
+    }
+}
+
+/// The moves under way (by data folder and name). Checked and changed under
+/// one lock: a move holds its place from start to [`end`].
+type Moves = HashMap<(PathBuf, String), Move>;
 static MOVES: LazyLock<Mutex<Moves>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Moves ended before they had a place: the two requests are worked on side
+/// by side. They don't begin any more. Locked only with [`MOVES`] held.
+static ENDED_EARLY: Mutex<VecDeque<(PathBuf, String)>> = Mutex::new(VecDeque::new());
+const MAX_ENDED_EARLY: usize = 64;
+/// How often a save that waits for the engine looks whether it still has
+/// its place.
+const STILL_WANTED: Duration = Duration::from_secs(1);
+const NOT_WANTED: &str = "it was ended";
 
 use crate::containers::{Target, is_protected};
 
@@ -537,36 +589,121 @@ pub fn clear_moves(data: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Takes one of the [`MAX_MOVES`] places for `name`, or says why not.
-/// Places older than [`MOVE_SECONDS`] are given back first; their names
-/// come back so their files can go.
-fn reserve(data: &Path, name: &str) -> Result<Vec<String>, String> {
-    let mut moves = MOVES
+fn moves() -> std::sync::MutexGuard<'static, Moves> {
+    MOVES
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let limit = Duration::from_secs(MOVE_SECONDS);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn ended_early() -> std::sync::MutexGuard<'static, VecDeque<(PathBuf, String)>> {
+    ENDED_EARLY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Takes one of the [`MAX_MOVES`] places of its kind for `name`, or says why
+/// not. Those given up are freed first; their names come back so their files
+/// can go.
+fn reserve(data: &Path, name: &str, kind: Kind, now: Instant) -> Result<Vec<String>, String> {
+    let mut moves = moves();
+    let key = (data.to_path_buf(), name.to_string());
+    if ended_early().contains(&key) {
+        return Err(NOT_WANTED.to_string());
+    }
     let stale: Vec<String> = moves
         .iter()
-        .filter(|((folder, _), began)| folder == data && began.elapsed() >= limit)
+        .filter(|((folder, _), one)| folder == data && one.given_up(now))
         .map(|((_, name), _)| name.clone())
         .collect();
     for old in &stale {
         moves.remove(&(data.to_path_buf(), old.clone()));
     }
-    if moves.keys().filter(|(folder, _)| folder == data).count() >= MAX_MOVES {
-        return Err(format!(
-            "{MAX_MOVES} images are moving already: try again when one is done"
-        ));
+    let taken = moves
+        .iter()
+        .filter(|((folder, _), one)| folder == data && one.kind == kind)
+        .count();
+    if taken >= MAX_MOVES {
+        return Err(kind.full());
     }
-    moves.insert((data.to_path_buf(), name.to_string()), Instant::now());
+    let one = Move {
+        kind,
+        last: now,
+        working: false,
+        number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    };
+    moves.insert(key, one);
     Ok(stale)
 }
 
 fn release(data: &Path, name: &str) {
-    MOVES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&(data.to_path_buf(), name.to_string()));
+    moves().remove(&(data.to_path_buf(), name.to_string()));
+}
+
+/// Something happened to a move: its time starts again.
+fn touch(data: &Path, name: &str, working: Option<bool>) {
+    if let Some(one) = moves().get_mut(&(data.to_path_buf(), name.to_string())) {
+        one.last = Instant::now();
+        one.working = working.unwrap_or(one.working);
+    }
+}
+
+/// Keeps a move while the machine works on it, until this is dropped.
+struct Working<'a> {
+    data: &'a Path,
+    name: &'a str,
+    /// Its move's; `None` when that ended before this began.
+    number: Option<u64>,
+}
+
+impl<'a> Working<'a> {
+    fn on(data: &'a Path, name: &'a str) -> Self {
+        touch(data, name, Some(true));
+        let number = number(data, name);
+        Self { data, name, number }
+    }
+
+    /// Whether the move still has its place.
+    fn wanted(&self) -> bool {
+        self.number.is_some() && number(self.data, self.name) == self.number
+    }
+}
+
+fn number(data: &Path, name: &str) -> Option<u64> {
+    moves()
+        .get(&(data.to_path_buf(), name.to_string()))
+        .map(|one| one.number)
+}
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        if self.wanted() {
+            touch(self.data, self.name, Some(false));
+        }
+    }
+}
+
+/// How long until `name` could be given up; `None` once it has no place.
+fn time_left(data: &Path, name: &str, now: Instant) -> Option<Duration> {
+    let moves = moves();
+    let one = moves.get(&(data.to_path_buf(), name.to_string()))?;
+    let patience = one.kind.patience();
+    Some(if one.working {
+        patience
+    } else {
+        patience.saturating_sub(now.saturating_duration_since(one.last))
+    })
+}
+
+/// Removes a move's files once it is given up, whether or not another
+/// begins: a copy can hold passwords.
+async fn drop_when_given_up(data: PathBuf, name: String) {
+    while let Some(left) = time_left(&data, &name, Instant::now()) {
+        if left.is_zero() {
+            end(&data, &name).await;
+            return;
+        }
+        tokio::time::sleep(left).await;
+    }
 }
 
 /// Bytes free for Ghostship in `dir`.
@@ -592,7 +729,7 @@ async fn create_private(file_path: &Path) -> std::io::Result<tokio::fs::File> {
 
 /// Takes a place for `name` and checks there is room for `bytes`: old
 /// moves' files go (from this run or an earlier one).
-async fn make_room(data: &Path, name: &str, bytes: u64) -> Result<(), String> {
+async fn make_room(data: &Path, name: &str, bytes: u64, kind: Kind) -> Result<(), String> {
     let dir = folder(data);
     tokio::fs::DirBuilder::new()
         .recursive(true)
@@ -600,7 +737,7 @@ async fn make_room(data: &Path, name: &str, bytes: u64) -> Result<(), String> {
         .create(&dir)
         .await
         .map_err(|error| format!("can't make the folder for moving images: {error}"))?;
-    let stale = reserve(data, name)?;
+    let stale = reserve(data, name, kind, Instant::now())?;
     for old in stale {
         end(data, &old).await;
     }
@@ -619,7 +756,13 @@ async fn make_room(data: &Path, name: &str, bytes: u64) -> Result<(), String> {
             .and_then(|meta| meta.modified().ok())
             .and_then(|at| at.elapsed().ok())
             .is_none_or(|age| age >= Duration::from_secs(MOVE_SECONDS));
-        if old {
+        // One still being read was written long ago too.
+        let moving = entry
+            .path()
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| time_left(data, stem, Instant::now()).is_some());
+        if old && !moving {
             let _ = tokio::fs::remove_file(entry.path()).await;
         }
     }
@@ -627,6 +770,7 @@ async fn make_room(data: &Path, name: &str, bytes: u64) -> Result<(), String> {
         release(data, name);
         return Err("there isn't enough room on the machine's disk for that".to_string());
     }
+    tokio::spawn(drop_when_given_up(data.to_path_buf(), name.to_string()));
     Ok(())
 }
 
@@ -649,21 +793,24 @@ pub async fn export_start(
     }
     let slow = docker.clone().with_timeout(Duration::from_secs(600));
     let saving = slow.export_image(image);
-    save(data, export, known, MAX_EXPORT_BYTES, image, saving).await
+    let known = (known, MAX_EXPORT_BYTES);
+    save(data, export, Kind::Image, known, image, saving).await
 }
 
-/// Saves what the engine sends to a move's file; its size. `known`: about
-/// how big it will be. `what` names it in a refusal.
+/// Saves what the engine sends to a move's file; its size. `known`, `most`:
+/// about how big it will be, and may be. `what` names it in a refusal.
+/// Stops once the move is ended, and lets go of the engine's answer.
 pub(crate) async fn save(
     data: &Path,
     export: &str,
-    known: u64,
-    most: u64,
+    kind: Kind,
+    (known, most): (u64, u64),
     what: &str,
     saving: impl futures_util::Stream<Item = Result<hyper::body::Bytes, bollard::errors::Error>>,
 ) -> Result<u64, String> {
     let file_path = path(data, export, "tar")?;
-    make_room(data, export, known).await?;
+    make_room(data, export, known, kind).await?;
+    let working = Working::on(data, export);
     let mut file = match create_private(&file_path).await {
         Ok(file) => file,
         Err(error) => {
@@ -673,7 +820,18 @@ pub(crate) async fn save(
     };
     let mut saving = std::pin::pin!(saving);
     let mut size: u64 = 0;
-    while let Some(chunk) = saving.next().await {
+    loop {
+        let chunk = tokio::time::timeout(STILL_WANTED, saving.next()).await;
+        if !working.wanted() {
+            // Ended just before the file was made, it is still there.
+            let _ = tokio::fs::remove_file(&file_path).await;
+            return Err(format!("can't save {what}: {NOT_WANTED}"));
+        }
+        let chunk = match chunk {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) => continue,
+        };
         let written = match chunk {
             Ok(bytes) if size + bytes.len() as u64 > most => {
                 Err("it is too big to download".to_string())
@@ -709,6 +867,7 @@ pub async fn export_page(
     offset: u64,
 ) -> Result<(Vec<u8>, bool), String> {
     let file_path = path(data, export, "tar")?;
+    touch(data, export, None);
     let mut file = tokio::fs::File::open(&file_path)
         .await
         .map_err(|_| "that download is over: start it again".to_string())?;
@@ -736,6 +895,23 @@ pub async fn export_page(
     Ok((page, offset + filled as u64 >= length))
 }
 
+/// [`end`] as Bottleship asks for it: also for a move that is only about to
+/// begin.
+pub async fn end_asked(data: &Path, name: &str) {
+    if move_ok(name) {
+        let key = (data.to_path_buf(), name.to_string());
+        let moves = moves();
+        if !moves.contains_key(&key) {
+            let mut early = ended_early();
+            if early.len() >= MAX_ENDED_EARLY {
+                early.pop_front();
+            }
+            early.push_back(key);
+        }
+    }
+    end(data, name).await;
+}
+
 /// Remove a move's files and give its place back.
 pub async fn end(data: &Path, name: &str) {
     for ending in ["tar", "size"] {
@@ -752,7 +928,7 @@ pub async fn import_start(data: &Path, import: &str, size: u64) -> Result<(), St
     }
     let size_path = path(data, import, "size")?;
     let tar_path = path(data, import, "tar")?;
-    make_room(data, import, size).await?;
+    make_room(data, import, size, Kind::Image).await?;
     let made = async {
         let mut noted = create_private(&size_path).await?;
         noted.write_all(size.to_string().as_bytes()).await?;
@@ -784,6 +960,7 @@ pub async fn import_page(
 ) -> Result<(), String> {
     let size = expected(data, import).await?;
     let file_path = path(data, import, "tar")?;
+    touch(data, import, None);
     let mut file = tokio::fs::OpenOptions::new()
         .append(true)
         .open(&file_path)
@@ -812,6 +989,7 @@ pub async fn import_end(
 ) -> Result<String, String> {
     let size = expected(data, import).await?;
     let file_path = path(data, import, "tar")?;
+    let _working = Working::on(data, import);
     let file = tokio::fs::File::open(&file_path)
         .await
         .map_err(|_| "that upload is over: start it again".to_string())?;

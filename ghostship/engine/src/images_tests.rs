@@ -40,6 +40,106 @@ fn scratch() -> tempfile::TempDir {
     tempfile::tempdir().unwrap_or_else(|why| panic!("{why}"))
 }
 
+#[test]
+fn a_dead_move_blocks_nobody_and_a_slow_one_keeps_its_place() {
+    let dir = scratch();
+    let data = dir.path();
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let idle = ghostship_proto::app_files::IDLE_SECONDS;
+    // Each kind has places of its own.
+    for name in ["file-1", "file-2"] {
+        assert_eq!(reserve(data, name, Kind::AppFile, start), Ok(vec![]));
+    }
+    assert!(reserve(data, "file-3", Kind::AppFile, after(1)).is_err());
+    for name in ["image-1", "image-2"] {
+        assert_eq!(reserve(data, name, Kind::Image, start), Ok(vec![]));
+    }
+    assert!(reserve(data, "image-3", Kind::Image, after(1)).is_err());
+
+    // One is being worked on, the other was left: only that one goes.
+    let working = Working::on(data, "file-1");
+    assert_eq!(
+        reserve(data, "file-3", Kind::AppFile, after(idle + 5)),
+        Ok(vec!["file-2".to_string()])
+    );
+    assert_eq!(
+        time_left(data, "file-1", after(idle + 5)),
+        Some(Kind::AppFile.patience())
+    );
+    drop(working);
+    assert_eq!(
+        time_left(data, "file-1", after(2 * idle)),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(time_left(data, "file-2", start), None);
+
+    // An image that began long ago but was read just now stays.
+    let long = MOVE_SECONDS + 60;
+    if let Some(one) = moves().get_mut(&(data.to_path_buf(), "image-1".to_string())) {
+        one.last = after(long - 10);
+    }
+    let gone = reserve(data, "image-3", Kind::Image, after(long)).unwrap();
+    assert!(gone.contains(&"image-2".to_string()));
+    assert!(!gone.contains(&"image-1".to_string()));
+    assert!(reserve(data, "image-4", Kind::Image, after(long)).is_err());
+}
+
+#[tokio::test]
+async fn a_save_stops_when_its_move_is_ended() {
+    let dir = scratch();
+    let data = dir.path().to_path_buf();
+    let name = "aabbccddeeff00112233445566778800";
+    let file = path(&data, name, "tar").unwrap();
+    // An engine that sends a little and then goes on working.
+    let sent = futures_util::stream::iter([Ok(hyper::body::Bytes::from_static(b"some"))])
+        .chain(futures_util::stream::pending());
+    let from = data.clone();
+    let saving =
+        tokio::spawn(async move { save(&from, name, Kind::Image, (4, 100), "it", sent).await });
+    let soon = Duration::from_secs(20);
+    tokio::time::timeout(soon, async {
+        while !file.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    end_asked(&data, name).await;
+    let ended = tokio::time::timeout(soon, saving).await.unwrap().unwrap();
+    assert!(ended.is_err());
+    assert!(!file.exists());
+    assert_eq!(number(&data, name), None);
+
+    // Ended before it had its place: it doesn't begin.
+    let early = "aabbccddeeff00112233445566778801";
+    end_asked(&data, early).await;
+    let never = futures_util::stream::pending();
+    let ended = save(&data, early, Kind::Image, (4, 100), "it", never);
+    assert!(tokio::time::timeout(soon, ended).await.unwrap().is_err());
+    assert!(!path(&data, early, "tar").unwrap().exists());
+    assert_eq!(number(&data, early), None);
+}
+
+#[tokio::test]
+async fn a_copy_left_behind_goes_by_itself() {
+    let dir = scratch();
+    let name = "aabbccddeeff00112233445566778899";
+    import_start(dir.path(), name, 5).await.unwrap();
+    let file = path(dir.path(), name, "tar").unwrap();
+    let key = (dir.path().to_path_buf(), name.to_string());
+    assert!(file.exists());
+    // As if nothing had happened to it for long.
+    let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(MOVE_SECONDS)) else {
+        // A machine that only just started has no such moment.
+        return end(dir.path(), name).await;
+    };
+    moves().get_mut(&key).unwrap().last = long_ago;
+    drop_when_given_up(dir.path().to_path_buf(), name.to_string()).await;
+    assert!(!file.exists());
+    assert!(!moves().contains_key(&key));
+}
+
 #[tokio::test]
 async fn nothing_half_moved_is_left_after_a_start() {
     let dir = scratch();

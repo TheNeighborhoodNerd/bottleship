@@ -7,7 +7,8 @@
 //!   an update (never an alert). It uses the machine's own registry login.
 //! - Export: the machine saves the image to a file in its data folder and
 //!   says how big it is; Bottleship then reads it in [`PAGE_BYTES`] pages
-//!   and the file is removed at the end (or after [`MOVE_SECONDS`]).
+//!   and the file is removed at the end (or when nothing was read for
+//!   [`MOVE_SECONDS`]).
 //! - Import: the most it can be is said first (the browser's request
 //!   size; refused over [`MAX_IMPORT_BYTES`] before anything is sent),
 //!   then pages in order, then the engine loads it.
@@ -22,7 +23,7 @@ pub const OUTCOME_NAME: &str = "images";
 pub const PAGE_BYTES: usize = 40 * 1024;
 /// The largest `.tar` taken (8 GiB).
 pub const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-/// A move not finished in this long is dropped (its file removed).
+/// A move nothing happened to for this long is dropped (its file removed).
 pub const MOVE_SECONDS: u64 = 30 * 60;
 /// Most moves at once on one machine.
 pub const MAX_MOVES: usize = 2;

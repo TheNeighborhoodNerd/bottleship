@@ -135,17 +135,83 @@ struct Source<'a> {
     into: &'a Path,
 }
 
+/// A copy on the host. Dropped before its end, because whoever asked for the
+/// import went away or something failed, it still has the host remove it.
+struct OnHost {
+    hub: Hub,
+    machine: String,
+    copy: String,
+    /// The host's answer to making it, until it is there.
+    starting: Option<tokio::task::JoinHandle<Result<Option<u64>, Answer>>>,
+    ended: bool,
+}
+
+impl OnHost {
+    /// In a task of its own: a copy that is dropped while it is being made
+    /// can only be removed once it is there.
+    fn start(from: &Source<'_>, part: Part, copy: &str) -> Self {
+        let (hub, app) = (from.hub.clone(), from.app);
+        let (machine, container) = (from.machine.to_string(), from.container.to_string());
+        let name = copy.to_string();
+        let starting = tokio::spawn(async move {
+            hub.app_file_start(&machine, &container, app, part, &name)
+                .await
+        });
+        Self {
+            hub: from.hub.clone(),
+            machine: from.machine.to_string(),
+            copy: copy.to_string(),
+            starting: Some(starting),
+            ended: false,
+        }
+    }
+
+    /// Its size once it is there, or `None` when there is no such file.
+    async fn size(&mut self) -> Result<Option<u64>, Problem> {
+        let Some(starting) = self.starting.as_mut() else {
+            return Err(Problem::Odd);
+        };
+        let answer = starting.await;
+        self.starting = None;
+        Ok(answer.map_err(|_| Problem::Odd)??)
+    }
+
+    async fn end(mut self) {
+        self.hub.app_file_end(&self.machine, &self.copy).await;
+        self.ended = true;
+    }
+}
+
+impl Drop for OnHost {
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        // None while Bottleship itself is stopping: the host drops it later.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (hub, starting) = (self.hub.clone(), self.starting.take());
+        let machine = std::mem::take(&mut self.machine);
+        let copy = std::mem::take(&mut self.copy);
+        runtime.spawn(async move {
+            if let Some(starting) = starting {
+                let _ = starting.await;
+            }
+            hub.app_file_end(&machine, &copy).await;
+        });
+    }
+}
+
 impl Source<'_> {
     /// Copies one part to `name.tar`; whether the container has it.
     async fn part(&self, part: Part, name: &str, start_only: bool) -> Result<bool, Problem> {
         let copy = crate::auth::random_bytes::<16>()
             .map(|bytes| crate::auth::hex(&bytes))
             .map_err(|_| Problem::Odd)?;
-        let started = self
-            .hub
-            .app_file_start(self.machine, self.container, self.app, part, &copy)
-            .await?;
-        let Some(size) = started else {
+        let mut on_host = OnHost::start(self, part, &copy);
+        let Some(size) = on_host.size().await? else {
+            on_host.ended = true;
             return Ok(false);
         };
         // Only the first page: enough for how a log begins.
@@ -155,7 +221,7 @@ impl Source<'_> {
             size
         };
         let read = self.pages(&copy, size, name).await;
-        self.hub.app_file_end(self.machine, &copy).await;
+        on_host.end().await;
         read.map(|()| true)
     }
 

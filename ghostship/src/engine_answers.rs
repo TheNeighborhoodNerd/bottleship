@@ -424,7 +424,7 @@ pub async fn images(
                 }),
         ),
         ImageAct::End { name } => {
-            work::end(data, &name).await;
+            work::end_asked(data, &name).await;
             said(Ok("done".to_string()))
         }
         ImageAct::ImportStart { size, import } => said(
