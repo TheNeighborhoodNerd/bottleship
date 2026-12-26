@@ -47,7 +47,7 @@
   // ----- S2, S3: live traces ------------------------------------------------
   // The heartbeat of 2026-12-14: one beat for each real check, in its own
   // shape and colour. The last checks play again and again, oldest to newest,
-  // about one a second; the line breaks where they start over, and where
+  // about one every two seconds; the line breaks where they start over, and where
   // Bottleship has no results. Points are [across, up], smoothed between.
   var SHAPES = {
     s: [[0, 0], [0.1, 0], [0.17, 0.12], [0.24, 0], [0.3, 0], [0.34, -0.11], [0.397, 1], [0.451, -0.3],
@@ -57,6 +57,9 @@
     f: [[0, 0], [1, 0]],
   };
   var GAP = 0.16; // how much of a beat the line is broken for
+  // How fast every trace runs: 1 is about a beat a second, 0.5 one every two
+  // seconds. The one number to turn (the owner's call).
+  var BEAT_PACE = 0.5;
   var COLOURS = { s: "--beat-up", w: "--beat-slow", b: "--beat-retry", f: "--beat-down" };
   var paint = null; // the theme's colours, read once
   var traces = [];
@@ -102,7 +105,7 @@
       down: row.classList.contains("monitor-down"),
       paused: pulse.classList.contains("pulse-paused-line"),
       // Not all in step: each check has its own pace and its own start.
-      perSecond: 0.85 + (h % 30) / 100,
+      perSecond: BEAT_PACE * (0.85 + (h % 30) / 100),
       start: checks.length + (h % 997) / 997,
       shift: 0,
       seen: true,
