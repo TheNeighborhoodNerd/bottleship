@@ -83,6 +83,11 @@ pub fn set_session(sender: Option<tokio::sync::mpsc::Sender<FromGhostship>>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     CONNECTED.store(sender.is_some(), Ordering::SeqCst);
+    // A call to send kept from while there was no session: the new one sends
+    // once it has heard what Bottleship reads.
+    if sender.is_some() {
+        let _ = futures_util::FutureExt::now_or_never(NEWS.notified());
+    }
     *SESSION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = sender;
@@ -307,7 +312,13 @@ pub fn note_running(data: &Path, request: u64, container: &str) {
 /// `request` is about to change its container.
 pub fn changing_of(data: &Path, request: u64) -> ghostship_engine::update::Changing {
     let data = data.to_path_buf();
-    std::sync::Arc::new(move || note_changing(&data, request))
+    std::sync::Arc::new(move || {
+        // One still downloading when the stop came doesn't begin to change.
+        if crate::winding_down::GATE.closed() {
+            return Err("Ghostship is stopping, so nothing was changed".to_string());
+        }
+        note_changing(&data, request)
+    })
 }
 
 fn note_changing(data: &Path, request: u64) -> Result<(), String> {

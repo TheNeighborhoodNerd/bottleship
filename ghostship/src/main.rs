@@ -57,6 +57,7 @@ mod vms;
 mod wake;
 mod watch;
 mod wifi;
+mod winding_down;
 
 const HELP: &str = "Ghostship, the Bottleship agent.
 
@@ -172,11 +173,20 @@ async fn command() -> std::process::ExitCode {
     let done = match args.first().map(String::as_str) {
         None | Some("run") => {
             // An update cut short by this is put right at the next start,
-            // from its journal, as after a kill.
-            tokio::select! {
+            // from its journal, as after a kill. Work with no journal gets a
+            // few seconds to end.
+            let mut running = std::pin::pin!(run(settings));
+            let told = tokio::select! {
                 biased;
-                () = told_to_stop() => eprintln!("Ghostship was told to stop."),
-                () = run(settings) => {}
+                () = told_to_stop() => true,
+                () = &mut running => false,
+            };
+            if told {
+                eprintln!("Ghostship was told to stop.");
+                winding_down::GATE.close();
+                winding_down::GATE
+                    .finish(winding_down::WAIT, running)
+                    .await;
             }
             Ok(())
         }

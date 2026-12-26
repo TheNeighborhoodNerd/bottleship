@@ -36,9 +36,10 @@ fn a_running_ghostship_ends_at_once_when_told_to_stop() {
             if let Some(ended) = ghostship.try_wait().unwrap() {
                 break ended;
             }
-            if asked.elapsed() > Duration::from_secs(2) {
+            // A second may go to a file being written; an engine waits 10.
+            if asked.elapsed() > Duration::from_secs(5) {
                 ghostship.kill().unwrap();
-                panic!("still running 2 s after SIG{signal}");
+                panic!("still running 5 s after SIG{signal}");
             }
             std::thread::sleep(Duration::from_millis(20));
         };

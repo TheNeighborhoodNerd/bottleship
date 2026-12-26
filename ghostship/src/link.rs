@@ -1288,11 +1288,17 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     asked @ (ToGhostship::StackWrite(_) | ToGhostship::StackAct(_)) => {
                         let id = asked.id().unwrap_or(0);
                         let allowed = state_now!().allowed(settings);
-                        let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
+                        let place = std::sync::Arc::clone(&running).try_acquire_owned().ok().filter(|_| !crate::winding_down::GATE.closed());
+                        let Some(place) = place else {
+                            let why = if crate::winding_down::GATE.closed() {
+                                crate::winding_down::STOPPING
+                            } else {
+                                "this machine is busy; try again in a moment"
+                            };
                             send!(FromGhostship::StackDone(ghostship_proto::stacks::StackDone {
                                 id,
                                 ok: false,
-                                message: "this machine is busy; try again in a moment".to_string(),
+                                message: why.to_string(),
                                 watched: Vec::new(),
                                 summary: None,
                                 output: Vec::new(),
@@ -1304,8 +1310,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         }
                         let (finished_tx, settings, reloads, docker) =
                             (finished_tx.clone(), current.clone(), std::sync::Arc::clone(&reloads), docker.clone());
+                        let work = crate::winding_down::GATE.begin();
                         tokio::spawn(async move {
-                            let _place = place;
+                            let (_place, _work) = (place, work);
                             let name = match &asked {
                                 ToGhostship::StackWrite(write) => write.place.name.clone(),
                                 ToGhostship::StackAct(act) => act.place.name.clone(),
@@ -1396,6 +1403,11 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         }
                         let what = asked.change.log();
+                        // Before the code: it isn't used up for nothing.
+                        if crate::winding_down::GATE.closed() {
+                            answer!(asked.id, Err::<String, String>(crate::winding_down::STOPPING.to_string()));
+                            continue;
+                        }
                         let Ok(place) = std::sync::Arc::clone(&running).try_acquire_owned() else {
                             answer!(asked.id, Err::<String, String>("this machine is busy with other actions: try again shortly".to_string()));
                             continue;
@@ -1412,9 +1424,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             }
                         }
                         let (finished_tx, settings) = (finished_tx.clone(), settings.clone());
+                        let work = crate::winding_down::GATE.begin();
                         tokio::spawn(async move {
-                            let _place = place;
-                            let result = crate::host_change::act(&settings, asked.change).await;
+                            let (_place, _work) = (place, work);
+                            let result = tokio::select! {
+                                result = crate::host_change::act(&settings, asked.change) => result,
+                                () = crate::winding_down::GATE.late() => Err(crate::winding_down::CUT_SHORT.to_string()),
+                            };
                             eprintln!("Bottleship asked to {}: {}", shown(&what), match &result { Ok(_) => "done".to_string(), Err(why) => format!("refused ({why})") });
                             let (ok, message) = match result {
                                 Ok(done) => (true, done),
@@ -1536,6 +1552,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             answer!(id, Err::<String, String>(format!("this machine doesn't allow \"{}\"", ghostship_proto::create::WORD)));
                             continue;
                         }
+                        if crate::winding_down::GATE.closed() {
+                            answer!(id, Err::<String, String>(crate::winding_down::STOPPING.to_string()));
+                            continue;
+                        }
                         if docker.is_none() {
                             docker = crate::containers::connect(&settings.socket).ok();
                         }
@@ -1548,8 +1568,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         };
                         let (finished_tx, own_id, current_settings) = (finished_tx.clone(), own_id.clone(), settings.clone());
+                        // Making one again has a journal; adding one has none.
+                        let work = matches!(asked, ToGhostship::ContainerCreate(_)).then(|| crate::winding_down::GATE.begin());
                         tokio::spawn(async move {
-                            let _place = place;
+                            let (_place, _work) = (place, work);
                             let data = current_settings.data.clone();
                             let (name, started) = match &asked {
                                 ToGhostship::ContainerCreate(made) => (
@@ -1668,7 +1690,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let allowed = state_now!().allowed(settings);
                         let refused = ghostship_engine::images::refusal(&allowed)
                             .or_else(|| ghostship_proto::images::problem(&asked.act).map(str::to_string))
-                            .or_else(|| ghostship_engine::images::act_refusal(&asked.act, &allowed));
+                            .or_else(|| ghostship_engine::images::act_refusal(&asked.act, &allowed))
+                            .or_else(|| crate::winding_down::GATE.closed().then(|| crate::winding_down::STOPPING.to_string()));
                         if let Some(why) = refused {
                             answer!(id, Err::<String, String>(why));
                             continue;
@@ -1703,7 +1726,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             });
                             continue;
                         }
+                        // The end of an upload loads the image.
+                        let loading = matches!(asked.act, ghostship_proto::images::ImageAct::ImportEnd { .. }).then(|| crate::winding_down::GATE.begin());
                         tokio::spawn(async move {
+                            let _loading = loading;
                             let work = crate::engine_answers::images(&docker, &current_settings, &allowed_now, &own_id, asked);
                             let answer = tokio::time::timeout(Duration::from_secs(600), work)
                                 .await
@@ -1773,6 +1799,10 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         // (Bottleship learns nothing about what is there).
                         if !allowed.iter().any(|word| word == asked.action.allow_word()) {
                             answer!(asked.id, Err::<String, String>(format!("this machine doesn't allow \"{}\"", asked.action.allow_word())));
+                            continue;
+                        }
+                        if crate::winding_down::GATE.closed() {
+                            answer!(asked.id, Err::<String, String>(crate::winding_down::STOPPING.to_string()));
                             continue;
                         }
                         if docker.is_none() {

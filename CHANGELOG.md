@@ -9,10 +9,12 @@
 - **A Welcome page no longer lists itself (fix)** under "Help and information".
 - **A half-done update is put back without a restart (fix).** When the engine stopped answering
   during an update, the old version could stay set aside until Ghostship reconnected. Ghostship now
-  keeps trying, and leaves alone anything you have changed since. A second report from a host soon
-  after another is shown too.
-- **Ghostship stops at once when told to (fix).** It ignored the stop signal, so every restart,
-  update and shutdown of its host waited 10 seconds and then killed it.
+  keeps trying, and leaves alone a container you have renamed or replaced since, or started by hand
+  while it was set aside. A second report from a host soon after another is shown too.
+- **Ghostship stops when told to (fix).** It ignored the stop signal, so every restart, update and
+  shutdown of its host waited 10 seconds and then killed it. It now stops at once. While it is
+  adding a container, loading an image, or changing a stack, a disk, a network card or an account, it
+  starts nothing new and gives that a few seconds to end first.
 - **A homepage you upload is open to the people you pick it for.** Pages you already have keep
   their access; change it under Pages.
 - **Images, Volumes and Networks fit the window (fix).** A long image name or digest no longer
