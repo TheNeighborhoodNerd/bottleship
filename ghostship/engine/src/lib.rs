@@ -27,6 +27,7 @@ pub mod reveal;
 pub mod stacks;
 pub mod stacks_deploy;
 pub mod stacks_write;
+pub mod still;
 pub mod storage;
 pub mod storage_create;
 pub mod systemd;
