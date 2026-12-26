@@ -510,7 +510,10 @@ pub async fn note_protected(
     protected: &[(String, String)],
     others: &[(String, String)],
 ) {
-    note_volumes(docker, data, protected).await;
+    // The list is read in the loop that answers Bottleship: what isn't read
+    // in time is tried again at a later list.
+    let until = tokio::time::Instant::now() + crate::containers::DETAILS_LIMIT;
+    note_volumes(docker, data, protected, until).await;
     let Ok(kept) = kept_volumes(data) else {
         return;
     };
@@ -519,7 +522,7 @@ pub async fn note_protected(
         if !kept.values().any(|containers| containers.contains(name)) {
             continue;
         }
-        let Ok(found) = docker.inspect_container(id, None).await else {
+        let Some(found) = crate::containers::details_by(docker, id, until).await else {
             continue;
         };
         freed.extend(freed_by(&kept, name, &named_mounts(&found)));
@@ -533,7 +536,12 @@ pub async fn note_protected(
 /// Each container is read once; one that can't be read or remembered is
 /// tried again at the next list. When the list is full, the volumes the
 /// engine says are gone make room.
-async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(String, String)]) {
+async fn note_volumes(
+    docker: &Docker,
+    data: &std::path::Path,
+    protected: &[(String, String)],
+    until: tokio::time::Instant,
+) {
     let known = |id: &String| {
         NOTED
             .lock()
@@ -543,7 +551,7 @@ async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(Str
     let mut now = KeptVolumes::new();
     let mut read = Vec::new();
     for (id, name) in protected.iter().filter(|(id, _)| !known(id)) {
-        let Ok(found) = docker.inspect_container(id, None).await else {
+        let Some(found) = crate::containers::details_by(docker, id, until).await else {
             continue;
         };
         for volume in named_mounts(&found) {
@@ -565,8 +573,10 @@ async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(Str
         Ok(true) => {
             // Full: the volumes the engine says are gone make room, once.
             let mut gone = Vec::new();
+            let until = tokio::time::Instant::now() + crate::containers::DETAILS_LIMIT;
             for volume in kept_volumes(data).unwrap_or_default().into_keys() {
-                if volume_exists(docker, &volume).await == Ok(false) {
+                let there = tokio::time::timeout_at(until, volume_exists(docker, &volume)).await;
+                if matches!(there, Ok(Ok(false))) {
                     gone.push(volume);
                 }
             }
