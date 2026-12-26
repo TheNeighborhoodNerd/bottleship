@@ -54,6 +54,10 @@ pub const MAX_ICON_BYTES: usize = 256 * 1024;
 const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 /// The longest wait for one download.
 const WAIT: Duration = Duration::from_secs(20);
+/// How long [`Icons::find`] spends on the library before it turns to the app
+/// itself: a firewall that drops outgoing traffic answers nothing at all, and
+/// the app's own favicon must still get its turn.
+const LIBRARY_WAIT: Duration = Duration::from_secs(6);
 /// Most search results shown.
 pub const MAX_RESULTS: usize = 30;
 
@@ -92,6 +96,15 @@ pub enum IconProblem {
     BadWebsite,
     /// The website gave no icon Bottleship can use (#512).
     NoWebsiteIcon,
+}
+
+/// What a look in the library for an app's icon came to.
+enum InLibrary {
+    /// Kept now; its word.
+    Found(String),
+    NotThere,
+    /// No answer: asking again would only wait again.
+    Unreachable,
 }
 
 /// Where Bottleship gets a file from the library: a path (`/gh/selfhst/...`)
@@ -142,10 +155,20 @@ async fn real_get(path: &str, max: usize) -> Option<Vec<u8>> {
             .body(Full::new(Bytes::new()))
             .ok()?;
         let (status, body) = crate::fetch::exchange(stream, request, max).await.ok()?;
-        (status == 200).then_some(())?;
-        body.map(|body| body.to_vec())
+        answered(status, body.map(|body| body.to_vec()))
     };
     tokio::time::timeout(WAIT, asked).await.ok().flatten()
+}
+
+/// What the library's answer gives. A file that isn't there, or is too big,
+/// comes back empty and not as silence: the library can be reached, so it is
+/// asked for the next one.
+fn answered(status: u16, body: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    match (status, body) {
+        (200, Some(body)) => Some(body),
+        (200 | 404, _) => Some(Vec::new()),
+        _ => None,
+    }
 }
 
 /// The path of the library's index.
@@ -460,6 +483,38 @@ impl Icons {
         Ok(Ok(()))
     }
 
+    /// The library's icon by the first of `names` it has. With `ask` off, or
+    /// once it doesn't answer, only icons already kept are looked at.
+    async fn ask_library(
+        &self,
+        who: &AdminSession,
+        names: &[String],
+        mut ask: bool,
+        now: i64,
+    ) -> Result<InLibrary, AuthError> {
+        let asked = async {
+            let mut silent = false;
+            for name in names {
+                match self.pick(who, name, ask, now).await? {
+                    Ok(()) => {
+                        let word = crate::sidebar::Icon::Selfhst(name.clone()).word();
+                        return Ok(InLibrary::Found(word));
+                    }
+                    Err(IconProblem::Unreachable) => (ask, silent) = (false, true),
+                    Err(_) => {}
+                }
+            }
+            Ok(if silent {
+                InLibrary::Unreachable
+            } else {
+                InLibrary::NotThere
+            })
+        };
+        tokio::time::timeout(LIBRARY_WAIT, asked)
+            .await
+            .unwrap_or(Ok(InLibrary::Unreachable))
+    }
+
     /// Finds an icon for an app that has none: the library's, by the first
     /// of `names` it has, else the app's own favicon from the first of
     /// `addresses` that gives one. Gives the kept icon's word. Nothing is
@@ -475,10 +530,8 @@ impl Icons {
         if !downloads_on {
             return Ok(None);
         }
-        for name in names {
-            if self.pick(who, name, downloads_on, now).await?.is_ok() {
-                return Ok(Some(crate::sidebar::Icon::Selfhst(name.clone()).word()));
-            }
+        if let InLibrary::Found(word) = self.ask_library(who, names, true, now).await? {
+            return Ok(Some(word));
         }
         // With a stand-in for the network, no app is asked either.
         let ask_apps = matches!(self.fetch, Fetch::Real);
@@ -511,22 +564,29 @@ impl Icons {
         now: i64,
     ) -> Vec<Option<String>> {
         let mut found: Vec<Option<String>> = vec![None; apps.len()];
-        for by_name in [true, false] {
-            for (at, (names, address)) in apps.iter().enumerate() {
-                if found[at].is_some() {
-                    continue;
-                }
-                let (names, addresses) = if by_name {
-                    (names.as_slice(), &[][..])
-                } else {
-                    (&[][..], std::slice::from_ref(address))
-                };
-                let finding = self.find(who, names, addresses, downloads_on, now);
-                match tokio::time::timeout_at(until, finding).await {
-                    Ok(Ok(word)) => found[at] = word,
-                    Ok(Err(error)) => crate::web::log_problem(&error),
-                    Err(_) => return found,
-                }
+        if !downloads_on {
+            return found;
+        }
+        let mut ask = true;
+        for (at, (names, _)) in apps.iter().enumerate() {
+            let asking = self.ask_library(who, names, ask, now);
+            match tokio::time::timeout_at(until, asking).await {
+                Ok(Ok(InLibrary::Found(word))) => found[at] = Some(word),
+                Ok(Ok(InLibrary::NotThere)) => {}
+                Ok(Ok(InLibrary::Unreachable)) => ask = false,
+                Ok(Err(error)) => crate::web::log_problem(&error),
+                Err(_) => return found,
+            }
+        }
+        for (at, (_, address)) in apps.iter().enumerate() {
+            if found[at].is_some() {
+                continue;
+            }
+            let finding = self.find(who, &[], std::slice::from_ref(address), downloads_on, now);
+            match tokio::time::timeout_at(until, finding).await {
+                Ok(Ok(word)) => found[at] = word,
+                Ok(Err(error)) => crate::web::log_problem(&error),
+                Err(_) => return found,
             }
         }
         found
@@ -721,6 +781,40 @@ mod tests {
             "something connected to the app's address"
         );
         assert_eq!(found.unwrap().unwrap(), None);
+    }
+
+    #[test]
+    fn a_missing_picture_is_not_a_silent_library() {
+        assert_eq!(answered(404, Some(b"not found".to_vec())), Some(Vec::new()));
+        assert_eq!(answered(200, None), Some(Vec::new()));
+        assert_eq!(answered(503, Some(Vec::new())), None);
+        assert!(!webp_ok(&[]) && read_index(&[]).is_none());
+    }
+
+    /// A library that doesn't answer is asked once, not once for every name
+    /// and app, so the time is left for the apps' own favicons.
+    #[tokio::test]
+    async fn a_library_that_does_not_answer_is_asked_once() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let (icons, _dir) = icons_with(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            None
+        })
+        .await;
+        let admin = admin_of(&icons).await;
+        let names = ["plex".to_string(), "sonarr".to_string()];
+        let found = icons.find(&admin, &names, &[], true, 5).await.unwrap();
+        assert_eq!(found, None);
+        assert_eq!(asked.swap(0, Ordering::SeqCst), 1);
+        let apps = [
+            (names.to_vec(), String::new()),
+            (vec!["radarr".to_string()], String::new()),
+        ];
+        let until = tokio::time::Instant::now() + Duration::from_secs(5);
+        let found = icons.find_all(&admin, &apps, true, until, 5).await;
+        assert_eq!(found, [None, None]);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     const INDEX: &str = r#"[
