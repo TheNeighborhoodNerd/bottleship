@@ -632,7 +632,7 @@ fn row(
             td { (ui.t(if connection.has_secret { Text::ConnectionKeySaved } else { Text::NoneShort })) }
             td { (connection.tiles) }
             td.users-actions {
-                a.button.button-secondary href=([ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()) {
+                a.button.button-secondary href=(connection_form_url(connection.id)) {
                     (ui.t(Text::ConnectionEditLink))
                     (screen_reader_context(ui, Text::ForName, &connection.name))
                 }
@@ -701,6 +701,12 @@ fn key_box(ui: &Ui, about: &AboutApps, chosen: &str, saved: bool, problem: Optio
             }, Some(hint)))
         }
     }
+}
+
+/// A connection's own form, where its login is added or changed.
+pub(super) fn connection_form_url(id: i64) -> String {
+    let id = id.to_string();
+    [ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()
 }
 
 /// What the two boxes of a name-and-password app say (#677).

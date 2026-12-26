@@ -19,11 +19,13 @@ use crate::boards::widgets::choice_words;
 use crate::dashboards::check::{LookUps, LookedUp, look_up_all};
 use crate::homepage::homarr_db::{self, App, Engine, Homarr, Refused};
 use crate::homepage::homarr_plan::{self, BoardPlan, Connection, What, Why};
+use crate::integrations::Login;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin::table_box;
+use crate::web::pages::admin_connections::connection_form_url;
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_IMPORT, answer,
-    redirect, server_error, tell_admin_after,
+    ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_IMPORT, answer, redirect, server_error,
+    tell_admin_after,
 };
 use crate::web::pages::dashboards::dashboard_url;
 use crate::web::text::Text;
@@ -395,7 +397,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
         Err(error) => return server_error(error),
     };
     let with_icons = fetch_icons(&who, &context, &app_icons, &made.app_items).await;
-    for name in made.connections.clone() {
+    for name in made.connections.iter().map(|made| made.name.clone()) {
         tell_admin_after(&context, who.account_id(), move |co_admin| {
             crate::auth::co_admin::said::connection(
                 co_admin,
@@ -417,15 +419,28 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
         @if with_icons < made.app_items.len() {
             p { (ui.t(Text::HomarrDoneIcons { given: with_icons, of: made.app_items.len() })) }
         }
+        @if made.connections.iter().any(|new| new.login.is_some()) {
+            h2 { (ui.t(Text::AdminConnectionsLink)) }
+            p { (ui.t(Text::HomarrDoneKeys)) }
+            ul {
+                @for new in &made.connections {
+                    @if let Some(login) = new.login {
+                        li {
+                            a href=(connection_form_url(new.id)) {
+                                @let add = match login {
+                                    Login::Key => Text::HomarrAddKey,
+                                    Login::NameAndPassword => Text::HomarrAddNameAndPassword,
+                                };
+                                (ui.t_with(add, &new.name))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         p { (ui.t(Text::HomarrDoneAccess)) }
         @if let Some(board) = made.board {
             p { a href=(dashboard_url(crate::dashboards::DashboardId::new(board))) { (ui.t(Text::HomarrOpenBoard)) } }
-        }
-        @if !made.connections.is_empty() {
-            h2 { (ui.t(Text::AdminConnectionsLink)) }
-            p { (ui.t(Text::HomarrDoneKeys)) }
-            ul { @for name in &made.connections { li { (name) } } }
-            p { a href=(ADMIN_CONNECTIONS) { (ui.t(Text::AdminConnectionsLink)) } }
         }
         p { a href=(ADMIN_DASHBOARDS) { (ui.t(Text::DashboardsTitle)) } }
     };

@@ -2,6 +2,8 @@
 
 ## Unreleased (0.0.7)
 
+- **A missing login is named.** A Homarr import brings no keys: its last page now links each app to
+  its own form, and a dashboard item tells an admin which app needs what.
 - **A number an app leaves out is missing, not 0 (fix).** A dashboard graph (Pi-hole, qBittorrent) fell to 0 when the app answered without the number; now nothing is kept for that moment, and a longer stretch shows as a gap. The same goes for the totals on app tiles, their history and alerts: a tile whose main total is missing now says the app can't be read, where it showed 0. Zeros already saved stay as they are.
 - **The bell says which app or host an alert is about, and opens it.** Several under one title are
   all named, each a link, and deleting them together asks first. Today's alerts show only the time.
