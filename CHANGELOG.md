@@ -5,6 +5,7 @@
 - **Choose how many rows your lists show, "All" included.** On your account page, under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.
 - **The delete question names your own web page check (fix).** Where a site, app or connection has the same address as a web page check of yours, the question now says that yours goes too.
 - **Importing again makes no doubles (fix).** After you deleted a check, the same Uptime Kuma file made a second app. An app that is here already is now left as it is, and the Kuma, Beszel and Homarr imports name the addresses that stay unchecked because their check was removed or their app is on no dashboard, with the way to **Removed checks**.
+- **Status shows 100 checks a page; a bigger group stays whole.** That is so also for someone who chose All: with hundreds of heartbeat lines the page took many seconds to open. Every other list keeps All.
 - **Each app's form shows just the boxes it takes**, under the app's own names (API key, token,
   user name and password), with where to find them. Where an app asks for nothing unless set to,
   they stay folded under "It asks for a sign-in". Connections you have saved keep working.

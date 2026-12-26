@@ -401,6 +401,20 @@ fn all_shows_every_row_and_says_so_in_the_address() {
 }
 
 #[test]
+fn a_list_that_keeps_all_out_holds_to_its_limit_and_does_not_offer_it() {
+    let view = View::read_usually("/admin/monitor", 100, |key| {
+        (key == "per").then(|| "all".to_string())
+    })
+    .without_all(100);
+    assert_eq!((view.size, view.usual), (100, 100));
+    assert_eq!(view.page_link(2), "/admin/monitor?page=2");
+    let page = Page::of(640, &view);
+    let html = list::pager_without_all(&view, &page, 1, 100).into_string();
+    assert!(!html.contains("per=all"), "{html}");
+    assert!(html.contains("per=50"), "{html}");
+}
+
+#[test]
 fn a_lists_own_rows_a_page_is_left_out_of_its_addresses() {
     let view = View::read_usually("/admin/monitor", 100, |_| None);
     assert_eq!((view.size, view.usual), (100, 100));
