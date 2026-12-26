@@ -480,6 +480,7 @@ fn code_page(
     let ticked: Vec<&str> = allow.split(',').collect();
     let (allow, added) = host_file::words_asked(&ticked);
     let wanted = host_file::Wanted {
+        own: None,
         address: address.to_string(),
         code: code.to_string(),
         keys: keys.unwrap_or_default().to_string(),

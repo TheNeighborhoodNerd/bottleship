@@ -234,7 +234,7 @@ pub const PROBLEM_FILE: &str = "Show the whole corrected file";
 /// The host's Ghostship runs with an older file
 /// ([`ghostship_proto::FEATURE_OLD_FILE`]).
 pub const OLD_FILE: &str = "Replace Ghostship's file on this host.";
-pub const OLD_FILE_WHY: &str = "The one it runs with is an old one, and gives Ghostship more of the host than it needs. The new one leaves that part out. The container socket is still in it, for the container list: if you only want readings, the page with the file says which lines to leave out. Pairing, history and what you allow stay as they are.";
+pub const OLD_FILE_WHY: &str = "The one it runs with is an old one, and gives Ghostship more of the host than it needs. The new one leaves that part out. The container socket is still in it, for the container list: if you only want readings, the page with the file says which lines to leave out. History and what you allow stay as they are; the page with the file says first what else would change.";
 pub const OLD_FILE_SHOW: &str = "Show the new file";
 pub const PROBLEM_FILE_HINT: &str =
     "Made for what this host allows now, with the commands to reload and restart Ghostship.";
@@ -712,8 +712,7 @@ pub const APPARMOR_DOCKER: &str = "--security-opt apparmor=unconfined";
 
 /// What a host's page says where Ubuntu's AppArmor keeps Ghostship off the
 /// system bus (#683), in place of the bus's own words.
-pub const APPARMOR_BUS: &str =
-    "This host's AppArmor blocks Ghostship from systemd. The host's own page shows the line to add.";
+pub const APPARMOR_BUS: &str = "This host's AppArmor blocks Ghostship from systemd. The host's own page shows the line to add.";
 
 /// The host page's notice for [`APPARMOR_BUS`]: the line to add and where.
 /// It offers no new file, which would drop lines of the host's own (#685).
@@ -981,6 +980,35 @@ pub fn allow_names(list: &[&str]) -> String {
 
 pub const FILE_INTRO: &str = "This is the whole file for what you ticked. Bottleship hasn't changed anything: it counts once you put it on the host and restart Ghostship.";
 pub const FILE_OWN_LINES: &str = "It replaces the file you have. If you added lines of your own, such as more disks or a graphics card, copy them over.";
+/// What a new file keeps of the host's own, and what it can't (#685).
+pub fn file_keeps_data(source: &str) -> String {
+    format!("Read from this host: the new file keeps Ghostship's data in {source}, as now.")
+}
+pub const FILE_KEEPS_UPDATE: &str = "Podman goes on updating it by itself (AutoUpdate=).";
+pub const FILE_NOT_READ: &str = "Bottleship couldn't read what this host's Ghostship was started with. The new file keeps the data in the volume ghostship-data, has no AutoUpdate= and none of your own lines. If your data is somewhere else, put your own :/data line into the new file first, or the host loses its pairing.";
+pub const FILE_DATA_UNKNOWN: &str = "Bottleship couldn't read where this host keeps Ghostship's data. The new file uses the volume ghostship-data: if yours is somewhere else, put your own :/data line into it first, or the host loses its pairing.";
+pub fn file_data_odd(source: &str) -> String {
+    format!(
+        "This host keeps Ghostship's data in {source}, which Bottleship won't write into a file. Put your own :/data line into the new one first, or the host loses its pairing."
+    )
+}
+pub const FILE_NO_LINES: &str = "Bottleship couldn't read a file of this host's own, so it can't tell which of your settings the new one leaves out. Compare them before you replace yours.";
+pub const FILE_YOURS: &str =
+    "These lines of your file aren't in the one below. Add back the ones you still want:";
+pub fn file_compare(names: &[String]) -> String {
+    let names = names.join(", ");
+    format!(
+        "Your file and this one both set {names}. Bottleship doesn't see your values, so check that the file below says what you want."
+    )
+}
+pub const FILE_VALUES_UNSEEN: &str =
+    "… stands for a value Bottleship doesn't see: copy it from your file.";
+pub const FILE_COPY_FIRST: &str = "Keep a copy of what you have before you replace it:";
+pub const FILE_COPY_ROOT: &str =
+    "cp /etc/containers/systemd/ghostship.container ~/ghostship.container.old";
+pub const FILE_COPY_OWN: &str =
+    "cp ~/.config/containers/systemd/ghostship.container ~/ghostship.container.old";
+pub const FILE_COPY_DOCKER: &str = "docker inspect ghostship > ~/ghostship.old.json";
 /// Disks that already have a line in the host's file: Bottleship knows their
 /// names, not their folders, so it can't write the lines again.
 pub fn file_disks_to_copy(names: &[&str]) -> String {
@@ -1024,8 +1052,7 @@ pub const FILE_ROOT_PUT: &str =
     "Put this in /etc/containers/systemd/ghostship.container, in place of what is there:";
 pub const FILE_OWN_PUT: &str =
     "Put this in ~/.config/containers/systemd/ghostship.container, in place of what is there:";
-pub const FILE_DOCKER_PUT: &str =
-    "Run this as root. It replaces the Ghostship that runs now; its data and pairing stay:";
+pub const FILE_DOCKER_PUT: &str = "Run this as root. It replaces the Ghostship that runs now:";
 /// The old command goes with the old container.
 pub const FILE_DOCKER_LINES: &str = "First, look at what Ghostship is given now: this lists its address for Bottleship, after GHOSTSHIP_BOTTLESHIP=, and its folders, so you can write the lines of your other disks again.";
 pub const FILE_DOCKER_LINES_COMMAND: &str = "docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' ghostship";

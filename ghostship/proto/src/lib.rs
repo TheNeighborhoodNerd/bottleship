@@ -31,6 +31,7 @@ pub mod labels;
 pub mod lldp;
 pub mod logs;
 pub mod net;
+pub mod own_file;
 pub mod passkey;
 pub mod podman;
 pub mod processes;
@@ -823,6 +824,11 @@ pub enum FromGhostship {
         events: Vec<events::EngineEvent>,
         cut: bool,
     },
+    /// What Ghostship was started with, answering [`ToGhostship::OwnFile`].
+    OwnFile {
+        id: u64,
+        file: Box<own_file::OwnFile>,
+    },
     /// The machine's engine, answering [`ToGhostship::EngineInfo`].
     EngineInfo {
         id: u64,
@@ -1419,6 +1425,9 @@ pub enum ToGhostship {
     /// The log and event alert rules to apply (C6), only to a Ghostship whose Hello lists
     /// [`alerts::FEATURE_ALERT_RULES`].
     WatchRules(alerts::WatchRules),
+    /// What it was started with, for a new file that keeps it (#685). Only to
+    /// a Ghostship whose Hello lists [`own_file::FEATURE_OWN_FILE`].
+    OwnFile(own_file::OwnFileRequest),
     /// Bottleship keeps update reports (C2): sent once per session, only to
     /// a Ghostship whose Hello lists [`updates::FEATURE_UPDATE_CHECK`].
     /// Until it comes, Ghostship sends no [`FromGhostship::UpdateReport`].
@@ -1859,6 +1868,7 @@ impl ToGhostship {
             Self::Pods(request) => request.at,
             Self::PodAction(request) => request.at,
             Self::WatchRules(rules) => rules.at,
+            Self::OwnFile(request) => request.at,
             Self::CheckUpdates(request) => request.at,
             Self::ContainersNow(request) => request.at,
             Self::RegistryLogin(request) => request.at,
@@ -1939,6 +1949,7 @@ impl ToGhostship {
             Self::LogsRange(request) => Some(request.id),
             Self::Pods(request) => Some(request.id),
             Self::PodAction(request) => Some(request.id),
+            Self::OwnFile(request) => Some(request.id),
             Self::CheckUpdates(request) => Some(request.id),
             Self::ContainersNow(request) => Some(request.id),
             Self::RegistryLogin(request) => Some(request.id),

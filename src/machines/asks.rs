@@ -46,6 +46,9 @@ use ghostship_proto::system::{SystemAsk, SystemPart};
 
 use super::{Machine, words};
 
+/// How long [`super::Hub::own_file`] waits.
+const OWN_FILE_SECONDS: u64 = 10;
+
 /// The feature word a Ghostship must list for `request`, for the requests
 /// of C1 and C5; `None` for every other request.
 pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
@@ -60,6 +63,7 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
             Some(ghostship_proto::create::FEATURE_CREATE)
         }
         ToGhostship::EngineInfo(_) => Some(ghostship_proto::engine_info::FEATURE_ENGINE_INFO),
+        ToGhostship::OwnFile(_) => Some(ghostship_proto::own_file::FEATURE_OWN_FILE),
         ToGhostship::Events(_) => Some(ghostship_proto::events::FEATURE_EVENTS),
         ToGhostship::Images(_) => Some(ghostship_proto::images::FEATURE_IMAGES),
         ToGhostship::AppFiles(_) => Some(ghostship_proto::app_files::FEATURE_APP_FILES),
@@ -1081,6 +1085,33 @@ impl Hub {
         match reply {
             Reply::EngineInfo(info) => Ok(*info),
             other => Err(unexpected(other)),
+        }
+    }
+
+    /// What the host's Ghostship was started with (#685), for a new file
+    /// that keeps it. No allow word: it is only about itself, and only the
+    /// Admin's page with the file asks. `None`: an older Ghostship, one that
+    /// isn't connected, or no answer.
+    pub async fn own_file(
+        &self,
+        machine: &super::Machine,
+    ) -> Option<ghostship_proto::own_file::OwnFile> {
+        use ghostship_proto::own_file::{FEATURE_OWN_FILE, OwnFileRequest};
+        if !machine.paired || !machine.features.iter().any(|one| one == FEATURE_OWN_FILE) {
+            return None;
+        }
+        // A page waits for this, and it is quick to answer.
+        let reply = self
+            .ask_reply_within(&machine.id, OWN_FILE_SECONDS, |id| {
+                ToGhostship::OwnFile(OwnFileRequest {
+                    id,
+                    at: crate::web::now(),
+                })
+            })
+            .await;
+        match reply {
+            Ok(Reply::OwnFile(file)) => Some(*file),
+            _ => None,
         }
     }
 

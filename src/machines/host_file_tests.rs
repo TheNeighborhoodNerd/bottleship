@@ -1,4 +1,5 @@
 use super::*;
+use ghostship_proto::own_file::OwnFile;
 
 fn wanted(words: &[&str]) -> Wanted {
     let (allow, _) = words_asked(words);
@@ -524,4 +525,93 @@ fn without_the_lines_the_note_names_only_readings_are_left() {
             assert!(left.contains(kept), "{kind:?} lost {kept}: {left}");
         }
     }
+}
+
+/// #685: a made-up setup kept by hand. The new file keeps its data folder and
+/// auto-update, and names the lines it would drop.
+#[test]
+fn a_new_file_keeps_what_the_host_has() {
+    let old = "[Unit]\nAfter=my-own.target\n[Container]\nImage=ghcr.io/theneighborhoodnerd/ghostship:0.0.3\nVolume=/opt/ghostship/data:/data:U,Z\nAutoUpdate=registry\nEnvironment=GHOSTSHIP_PAIR_CODE=used\n";
+    let own = OwnFile {
+        data: Some("/opt/ghostship/data".to_string()),
+        auto_update: Some("registry".to_string()),
+        lines: ghostship_proto::own_file::settings(old),
+        ..OwnFile::default()
+    };
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(own.clone());
+    for kind in [Kind::RootPodman, Kind::OwnPodman] {
+        let file = steps(kind, &asked).file;
+        assert!(has(&file, "Volume=/opt/ghostship/data:/data:U"));
+        assert!(!file.contains("ghostship-data"));
+        assert!(has(&file, "AutoUpdate=registry"));
+        assert_eq!(yours_left_out(&own, &file), ["After=my-own.target"]);
+    }
+    let docker = steps(Kind::Docker, &asked).file;
+    assert!(docker.contains("-v /opt/ghostship/data:/data"));
+    assert!(!docker.contains("AutoUpdate"));
+}
+
+/// #685: a variable both files set may differ, so it is named; one only the
+/// host has is listed.
+#[test]
+fn variables_the_page_cannot_compare_are_named() {
+    let own = OwnFile {
+        lines: ghostship_proto::own_file::settings(
+            "Environment=GHOSTSHIP_SUBNET=192.168.5.0/24 GHOSTSHIP_OWN=1\n",
+        ),
+        ..OwnFile::default()
+    };
+    let file = steps(Kind::RootPodman, &wanted(&["sweep"])).file;
+    assert_eq!(yours_to_compare(&own, &file), ["GHOSTSHIP_SUBNET"]);
+    assert_eq!(yours_left_out(&own, &file), ["Environment=GHOSTSHIP_OWN=…"]);
+}
+
+/// #683: where the host has AppArmor's limit off, the new file keeps it off.
+#[test]
+fn a_new_file_keeps_apparmors_limit_off() {
+    let mut asked = wanted(&["stats", "disks_read"]);
+    asked.own = Some(OwnFile {
+        unconfined: true,
+        ..OwnFile::default()
+    });
+    for (kind, line) in [
+        (Kind::RootPodman, words::APPARMOR_PODMAN),
+        (Kind::OwnPodman, words::APPARMOR_PODMAN),
+        (Kind::Docker, words::APPARMOR_DOCKER),
+    ] {
+        let file = steps(kind, &asked).file;
+        assert_eq!(file.matches(line).count(), 1, "{kind:?}: {file}");
+    }
+}
+
+#[test]
+fn only_a_plain_data_place_goes_into_a_file() {
+    let at = |data: &str| OwnFile {
+        data: Some(data.to_string()),
+        ..OwnFile::default()
+    };
+    for plain in ["ghostship-data", "my_volume.1", "/opt/ghostship/data"] {
+        assert_eq!(data_source(&at(plain)), Some(plain));
+    }
+    for odd in [
+        "",
+        "/",
+        "a b",
+        "/opt/my data",
+        "/x:/y",
+        "$(id)",
+        "a\nb",
+        "-v",
+        "%h/data",
+    ] {
+        assert_eq!(data_source(&at(odd)), None, "{odd}");
+    }
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(at("/opt/my data"));
+    assert!(
+        steps(Kind::RootPodman, &asked)
+            .file
+            .contains("Volume=ghostship-data:/data:U")
+    );
 }

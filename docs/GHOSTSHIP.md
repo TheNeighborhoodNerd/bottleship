@@ -1722,8 +1722,14 @@ can turn them on too, `system_logs` included, and logs can hold passwords.
 **You don't have to write that file by hand.** On the host's page, under **Set on the host only**, tick
 what you want and press **Show the file to copy**. Bottleship shows Ghostship's whole file for the way it
 runs there (root Podman, your own account's Podman, or Docker) with every line each word needs, what the
-host must have first, and the commands. It changes nothing itself. The file replaces the one you have,
-so copy over lines you added yourself, such as more disks or a graphics card. `unit_control`,
+host must have first, and the commands. It changes nothing itself. The file replaces the one you have.
+For a host that has paired, its Ghostship says where its data is, whether Podman updates it and which
+settings its own file has: the new file keeps the data's place and `AutoUpdate=`, and the page lists
+the lines it leaves out. Values of `Environment=` lines never leave the host. Where that can't be
+read (an older Ghostship, one that isn't connected, or Docker's, which has no file of its own), the
+page says what would change: copy over lines you added yourself, such as your own `:/data` line, more
+disks or a graphics card, before you replace yours. **A new file that keeps the data somewhere else
+than before loses the pairing.** `unit_control`,
 `disks_change`, `network_change` and `accounts_change` are left out for Podman in your own account: there,
 the polkit rule would give every program you run the same power.
 

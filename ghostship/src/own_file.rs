@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use ghostship_proto::own_file::{OwnFile, settings as file_settings, unconfined};
 use ghostship_proto::trouble::Running;
 
 use crate::config::Settings;
@@ -65,6 +66,57 @@ async fn needs_reload(address: &str) -> Option<bool> {
         .get_property::<bool>("NeedDaemonReload")
         .await
         .ok()
+}
+
+/// What this Ghostship was started with (#685): the settings of its file, and
+/// from the engine where its data is and whether Podman updates it. What
+/// can't be read is left empty, and Bottleship says so.
+pub async fn started_with(settings: &Settings, own_id: &str) -> OwnFile {
+    let text = settings
+        .quadlets
+        .iter()
+        .find_map(|folder| std::fs::read_to_string(folder.join(FILE)).ok());
+    let mut file = OwnFile {
+        lines: text.as_deref().map(file_settings).unwrap_or_default(),
+        unconfined: text.as_deref().is_some_and(unconfined),
+        ..OwnFile::default()
+    };
+    // Too short to be sure it is this container and no other.
+    if own_id.len() < 12 {
+        return file;
+    }
+    let Ok(docker) = ghostship_engine::containers::connect(&settings.socket) else {
+        return file;
+    };
+    let Ok(Ok(found)) = tokio::time::timeout(LIMIT, docker.inspect_container(own_id, None)).await
+    else {
+        return file;
+    };
+    // Docker has no file of its own: the engine says how it was made.
+    file.unconfined |= found
+        .host_config
+        .and_then(|host| host.security_opt)
+        .is_some_and(|options| {
+            options
+                .iter()
+                .any(|option| option.ends_with("apparmor=unconfined"))
+        });
+    file.data = found
+        .mounts
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|mount| {
+            if mount.destination.as_deref() != Some("/data") {
+                return None;
+            }
+            // A volume by its name, anything else by the host folder.
+            mount.name.filter(|name| !name.is_empty()).or(mount.source)
+        });
+    file.auto_update = found
+        .config
+        .and_then(|config| config.labels)
+        .and_then(|mut labels| labels.remove("io.containers.autoupdate"));
+    file
 }
 
 /// What can be told about a problem first seen at `found`.
