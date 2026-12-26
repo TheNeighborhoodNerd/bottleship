@@ -1612,10 +1612,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 _ => return,
                             };
                             eprintln!("Making {name}: {}", message.chars().take(200).collect::<String>());
-                            let told = crate::away::send_now(FromGhostship::Updated { container: name.clone(), outcome, message: message.clone(), keeps_mark }).await;
-                            if !told {
-                                crate::away::note_update(&data, &name, outcome, &message, now());
-                            }
+                            crate::away::tell_update(&data, &name, outcome, message, keeps_mark).await;
                         });
                     }
                     ToGhostship::Templates(asked) => {
@@ -1679,10 +1676,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                     Err(why) => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{image} wasn't downloaded: {why}")),
                                 };
                                 let name = ghostship_proto::images::OUTCOME_NAME;
-                                let told = crate::away::send_now(FromGhostship::Updated { container: name.to_string(), outcome, message: message.clone(), keeps_mark: false }).await;
-                                if !told {
-                                    crate::away::note_update(&current_settings.data, name, outcome, &message, now());
-                                }
+                                crate::away::tell_update(&current_settings.data, name, outcome, message, false).await;
                             });
                             continue;
                         }
@@ -1825,10 +1819,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 }
                                 // Through whichever session is open now; with none, kept
                                 // for when Bottleship is back.
-                                let told = crate::away::send_now(FromGhostship::Updated { container: target.name.clone(), outcome, message: message.clone(), keeps_mark: false }).await;
-                                if !told {
-                                    crate::away::note_update(&data, &target.name, outcome, &message, now());
-                                }
+                                crate::away::tell_update(&data, &target.name, outcome, message, false).await;
                             });
                             continue;
                         }

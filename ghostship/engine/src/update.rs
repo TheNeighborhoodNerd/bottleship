@@ -796,8 +796,12 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
 /// After Ghostship (or the machine) stopped in the middle of an update: puts
 /// the old container back (or finishes a decided one). What happened, if
 /// anything was left. If the engine isn't ready, the journal stays and this
-/// is tried again next time.
+/// is tried again next time. While an update is running here, its journal is
+/// no leftover: nothing is done (this is also asked each time a dropped link
+/// comes back, which an update outlives).
 pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<String> {
+    // Held until the end: no update starts on a journal being dealt with.
+    let _one = ONE_AT_A_TIME.try_acquire().ok()?;
     let text = std::fs::read(journal_path(data)).ok()?;
     let journal = match serde_json::from_slice::<Journal>(&text) {
         Ok(journal) if crate::containers::name_ok(&journal.name) => journal,
@@ -1709,6 +1713,35 @@ async fn watch(docker: &Docker, new_id: &str, progress: &Tracker) -> Result<(), 
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_running_updates_journal_is_left_alone() {
+        let data = tempfile::tempdir().unwrap();
+        let socket = data.path().join("engine.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let docker = crate::containers::connect(socket.to_str().unwrap()).unwrap();
+        // No engine answers, once it is asked.
+        drop(listener);
+        let journal = Journal {
+            name: "web".to_string(),
+            old_id: "old".to_string(),
+            was_running: true,
+            restart_policy: None,
+            restart_retries: None,
+            new_id: None,
+            committed: false,
+        };
+        write_journal(data.path(), &journal).unwrap();
+        // As an update holds it while it runs.
+        let running = ONE_AT_A_TIME.try_acquire().unwrap();
+        assert_eq!(recover(&docker, data.path()).await, None);
+        assert!(journal_path(data.path()).exists());
+        // Over (or Ghostship started again): the journal is dealt with.
+        drop(running);
+        let said = recover(&docker, data.path()).await.unwrap();
+        assert!(said.contains("couldn't be put back yet"), "{said}");
+        assert!(journal_path(data.path()).exists(), "kept for the next try");
+    }
 
     #[test]
     fn registries_and_say_so() {
