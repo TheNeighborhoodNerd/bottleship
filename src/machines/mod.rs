@@ -2624,6 +2624,11 @@ fn record_containers(
         .take(200)
         .map(|c| Container {
             oom_killed: c.oom_killed,
+            pod: c
+                .pod
+                .as_deref()
+                .map(|pod| clean(pod, 100))
+                .filter(|pod| !pod.is_empty()),
             protected: c.protected,
             labels: c
                 .labels

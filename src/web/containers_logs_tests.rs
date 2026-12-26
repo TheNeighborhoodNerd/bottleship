@@ -166,6 +166,7 @@ fn the_download_asks_for_the_search_and_the_window_on_screen() {
 fn labelled(name: &str, group: Option<&str>) -> ghostship_proto::Container {
     ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: group
             .map(|group| vec![("group".to_string(), group.to_string())])

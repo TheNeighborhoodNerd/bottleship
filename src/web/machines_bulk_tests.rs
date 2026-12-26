@@ -4,6 +4,7 @@ use crate::machines::bulk::Run;
 fn container(name: &str, protected: bool) -> Container {
     Container {
         oom_killed: false,
+        pod: None,
         name: name.into(),
         image: "registry.example.com/app:1".into(),
         state: "running".into(),
@@ -52,6 +53,22 @@ fn the_bar_offers_update_only_when_allowed() {
     assert!(kill.is_some() && kill > with.find("value=\"update\""));
     let without = head_actions(false, "containers").into_string();
     assert!(!without.contains("value=\"update\""));
+}
+
+#[test]
+fn what_stops_a_container_can_ask_first() {
+    let bar = head_actions(true, "containers").into_string();
+    for (word, asks) in [
+        (words::BULK_START, false),
+        (words::BULK_STOP, true),
+        (words::BULK_RESTART, true),
+        (words::BULK_RESUME, false),
+        (words::BULK_UPDATE, true),
+        (words::BULK_KILL, true),
+    ] {
+        let said = ["data-ask=\"", &words::bulk_ask(word), "\""].concat();
+        assert_eq!(bar.contains(&said), asks, "{word}");
+    }
 }
 
 #[test]

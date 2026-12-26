@@ -943,6 +943,7 @@ mod tests {
     fn a_crash_loop_is_one_problem() {
         let c = |state: &str| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "sonarr".into(),

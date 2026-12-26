@@ -86,8 +86,11 @@ fn old_bottleship_reads_a_container_with_protected() {
     // A false field is not written, so an older Bottleship never sees it.
     let written = serde_json::to_string(&read).unwrap();
     assert!(!written.contains("protected"), "{written}");
+    // The same for a pod, which an older Ghostship doesn't name.
+    assert!(read.pod.is_none() && !written.contains("pod"), "{written}");
     let protected = Container {
         oom_killed: false,
+        pod: None,
         protected: true,
         labels: Vec::new(),
         ..read

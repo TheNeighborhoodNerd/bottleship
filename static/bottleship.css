@@ -8037,6 +8037,35 @@ table.ct-list :is(th.ct-name, td.ct-host, td.ports) { max-inline-size: 14rem; ov
   table.ct-list .ct-port, table.ct-list td.mono {
     font-size: 0.75rem; }
 }
+/* Pods: a row for the pod, its containers under it. The script opens and closes
+   them; without it (no can-pick-all) every pod is open and its name is plain text. */
+.pod-toggle { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--s1); max-inline-size: 100%; margin-inline-start: -0.2rem; cursor: pointer; color: var(--text); font-weight: 700; border-radius: var(--radius-sm); }
+.pod-toggle:hover { color: var(--accent); }
+.pod-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pod-toggle .icon { flex: none; inline-size: 1.125rem; block-size: 1.125rem; color: var(--accent); transition: rotate 140ms ease-out; }
+.pod-toggle[aria-expanded="true"] .icon { rotate: 90deg; }
+.pod-row small { display: block; padding-inline-start: 1.2rem; color: var(--muted); font-weight: 400; white-space: normal; }
+.can-pick-all .pod-name, html:not(.can-pick-all) :is(.pod-toggle, .pod-newer, [data-pod-pick]), .can-pick-all table.container-table.ct-list tr.pod-shut { display: none; }
+/* Until the script has run, the rows of pods wait out of sight, so shut pods don't show open
+   for a moment as the page loads. If it never runs, they appear after three seconds. */
+@media (scripting: enabled) {
+  html:not(.can-pick-all) .ct-rows tbody:has([data-pod][aria-expanded="false"]) tr[data-in-pod] { animation: pod-wait 0.01ms 3s backwards; }
+}
+@keyframes pod-wait { from { visibility: collapse; display: none; } }
+tr:has(> th > .pod-toggle[aria-expanded="true"]) .pod-newer { display: none; }
+.pod-newer { color: var(--muted); }
+.pod-newer .ct-newer { display: inline-flex; vertical-align: -0.2em; margin-inline-end: var(--s1); color: var(--update-mark); }
+.pod-newer .ct-newer .icon { inline-size: 1rem; block-size: 1rem; stroke-width: 2.5; }
+table.container-table.ct-list tr.pod-row > :is(th, td) { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+table.container-table.ct-list tr.pod-row.pod-problem > :is(th, td) { background: color-mix(in srgb, var(--problem) 13%, transparent); }
+table.container-table.ct-list tr.pod-row.pod-warning > :is(th, td) { background: color-mix(in srgb, var(--important) 10%, transparent); }
+table.container-table.ct-list tr.pod-in > th.ct-name { position: relative; padding-inline-start: 1.95rem; }
+.pod-in > th.ct-name::before, .pod-in > th.ct-name::after { content: ""; position: absolute; inset-inline-start: 0.85rem; border: 0 solid var(--muted); opacity: 0.6; }
+.pod-in > th.ct-name::before { inset-block: -1px 0; border-inline-start-width: 1px; }
+.pod-in.pod-last > th.ct-name::before { inset-block-end: 50%; }
+.pod-in > th.ct-name::after { inset-block-start: 50%; inline-size: 0.75rem; border-block-start-width: 1px; }
+.ct-list mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
+@media (prefers-reduced-motion: reduce) { .pod-toggle .icon { transition: none; } }
 
 /* Images, volumes, networks and events: the same panel as the container list. */
 .ct-tools { padding: var(--s3) var(--s4); }

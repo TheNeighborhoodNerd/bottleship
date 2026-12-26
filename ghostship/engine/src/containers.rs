@@ -38,7 +38,9 @@ pub fn health_in_status(status: &str) -> Option<String> {
 }
 
 pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
-    list_seen(docker).await.map(|listed| listed.containers)
+    let mut containers = list_seen(docker).await?.containers;
+    containers.retain(|container| !crate::pods::is_infra(&container.name));
+    Ok(containers)
 }
 
 /// Whether a list's `image` is only the running image's id, as Docker says
@@ -221,6 +223,7 @@ pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
             let id = target.id.clone();
             let container = Container {
                 oom_killed: false,
+                pod: None,
                 protected,
                 labels: ghostship_proto::labels::picked(&target.labels),
                 name,

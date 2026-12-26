@@ -269,19 +269,29 @@ pub enum Ended {
     Lost { lasted: i64, why: String },
 }
 
+/// What the engine lists, as Bottleship is told it: each container's pod
+/// named, and the quadlets Bottleship stopped, which have no container
+/// (systemd removes it), listed as stopped, so they can be started.
+async fn as_listed(
+    containers: &mut Vec<ghostship_proto::Container>,
+    pods: &mut ghostship_engine::pods::PodNames,
+    settings: &Settings,
+) {
+    pods.refresh(std::path::Path::new(&settings.socket)).await;
+    pods.fill(containers);
+    crate::systemd::add_stopped(containers, &settings.data, pods);
+}
+
 /// The containers as an action or a change left them, sent ahead of its
 /// answer: the page that shows the answer then has them, and a quadlet just
 /// stopped is on it as stopped, not missing until the next round.
-async fn list_after_change(
-    docker: &bollard::Docker,
-    data: &std::path::Path,
-) -> Option<FromGhostship> {
-    let mut containers =
-        tokio::time::timeout(Duration::from_secs(5), crate::containers::list(docker))
-            .await
-            .ok()?
-            .ok()?;
-    crate::systemd::add_stopped(&mut containers, data);
+///
+/// As the engine lists them: [`as_listed`] is for whoever sends it.
+async fn list_after_change(docker: &bollard::Docker) -> Option<FromGhostship> {
+    let containers = tokio::time::timeout(Duration::from_secs(5), crate::containers::list(docker))
+        .await
+        .ok()?
+        .ok()?;
     Some(FromGhostship::Containers {
         at: now(),
         containers,
@@ -488,6 +498,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // C2: update reports go out only after UpdatesWanted; each report once.
     let mut updates_wanted = false;
     let mut report_sent: u64 = 0;
+    // Which pod each container is in, as Podman says it.
+    let mut pod_names = ghostship_engine::pods::PodNames::default();
     let mut last_containers: Option<(i64, Vec<ghostship_proto::Container>)> = None;
     // Why the list couldn't be read, and when that was last sent (#520).
     let mut last_problem: Option<(i64, String)> = None;
@@ -721,9 +733,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     };
                     match listed {
                         Ok(mut containers) => {
-                            // Quadlets Bottleship stopped have no container (systemd
-                            // removes it): listed as stopped, so they can be started.
-                            crate::systemd::add_stopped(&mut containers, &settings.data);
+                            as_listed(&mut containers, &mut pod_names, settings).await;
                             let at = now();
                             let due = match &last_containers {
                                 Some((sent_at, sent)) => *sent != containers || at - sent_at >= CONTAINERS_EVERY_SECONDS,
@@ -852,6 +862,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     if !current.allows("containers") {
                         continue;
                     }
+                    let mut containers = containers.clone();
+                    as_listed(&mut containers, &mut pod_names, settings).await;
                     let mut fits = containers.clone();
                     let sealed = loop {
                         match channel.seal(&FromGhostship::Containers { at: *at, containers: fits.clone(), problem: None }) {
@@ -867,7 +879,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         Err(_) => return lost("Bottleship stopped reading".to_string()),
                     }
                     // Sent at no time: due again.
-                    last_containers = Some((0, containers.clone()));
+                    last_containers = Some((0, containers));
                     continue;
                 }
                 send!(message);
@@ -1222,7 +1234,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             let answers = tokio::time::timeout(Duration::from_secs(crate::engine_answers::TIME_LIMIT_SECONDS), work)
                                 .await
                                 .unwrap_or_else(|_| vec![FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() }]);
-                            if changes && let Some(list) = list_after_change(&docker, &settings.data).await {
+                            if changes && let Some(list) = list_after_change(&docker).await {
                                 let _ = finished_tx.send(list).await;
                             }
                             for answer in answers {
@@ -1891,7 +1903,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 Ok(done) => (true, done),
                                 Err(why) => (false, why),
                             };
-                            if listed && let Some(list) = list_after_change(&docker, &data).await {
+                            if listed && let Some(list) = list_after_change(&docker).await {
                                 let _ = finished_tx.send(list).await;
                             }
                             let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok, message }).await;

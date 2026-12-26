@@ -520,6 +520,7 @@ fn containers_and_hello_are_cleaned() {
     let many: Vec<Container> = (0..300)
         .map(|n| Container {
             oom_killed: false,
+            pod: (n == 0).then(|| "web\u{7}log".to_string()),
             protected: false,
             labels: Vec::new(),
             name: format!("c{n}"),
@@ -540,6 +541,9 @@ fn containers_and_hello_are_cleaned() {
     );
     assert_eq!(machine.containers.len(), 200);
     assert_eq!(machine.last_seen, Some(10));
+    // The pod a Ghostship names is kept, cleaned; without one there is none.
+    assert_eq!(machine.containers[0].pod.as_deref(), Some("weblog"));
+    assert_eq!(machine.containers[1].pod, None);
 }
 
 #[test]
@@ -1078,6 +1082,7 @@ fn the_watchdog_warns_online_about_what_skips_the_gate() {
     .unwrap();
     let c = |name: &str, image: &str, port: &str| Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: name.into(),
@@ -2075,6 +2080,7 @@ mod host_watch {
         let (id, key) = watched(&db);
         let containers = vec![Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "jellyfin".into(),
@@ -3546,6 +3552,7 @@ fn a_stored_container_keeps_its_labels_protection_and_memory_kill() {
     let (id, key) = paired_machine(&db, "Box");
     let list = vec![Container {
         oom_killed: true,
+        pod: None,
         protected: true,
         labels: vec![
             ("group".into(), "media".into()),
@@ -3576,6 +3583,7 @@ fn a_container_problem_keeps_the_last_good_list_and_a_good_read_clears_it() {
     let (id, key) = paired_machine(&db, "Box");
     let list = vec![Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: "jellyfin".into(),
@@ -4646,6 +4654,7 @@ mod away_told {
         }
         let restarting = Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "c".repeat(120),

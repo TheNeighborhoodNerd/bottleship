@@ -1023,7 +1023,9 @@ async fn containers_and_usage_look_across_all_machines() {
         .get(&mut admin, "/containers?part=containers&view=table")
         .await;
     assert!(
-        table.body.contains("class=\"container-table ct-list\""),
+        table
+            .body
+            .contains("class=\"container-table ct-list ct-rows\""),
         "{}",
         table.body
     );

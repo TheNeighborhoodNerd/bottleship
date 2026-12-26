@@ -4706,6 +4706,60 @@ pub fn bulk_all_refused(count: usize, why: &str) -> String {
     format!("All {count} were refused for the same reason: {why}")
 }
 
+/// Before an action on ticked containers some of which are in a closed pod:
+/// their names follow, one on each line.
+pub fn bulk_ask(action: &str) -> String {
+    format!("{action} these containers?")
+}
+
+// The pods in the Containers list.
+pub fn pod_select(pod: &str) -> String {
+    format!("Select the containers in {pod}")
+}
+pub const POD_PROTECTED: &str = "None of the containers in this pod can be selected";
+/// After how many are ticked in a closed pod.
+pub const POD_TICKED: &str = "ticked";
+pub const POD_ALL_TICKED: &str = "all ticked";
+
+/// Under a pod's name: how many containers it has, or how many of them the
+/// search or the filter leaves.
+pub fn pod_note(shown: usize, all: usize) -> String {
+    match (shown, all) {
+        (shown, all) if shown < all => format!("{shown} of {all} containers shown"),
+        (_, 1) => "Pod, 1 container".to_string(),
+        (_, all) => format!("Pod, {all} containers"),
+    }
+}
+
+/// A pod's state: the word alone when it is so for all of it.
+pub fn pod_state(word: &str, how_many: usize, all: usize) -> String {
+    if how_many == all {
+        return word.to_string();
+    }
+    let short = match word {
+        STATE_FAILED => "failed".to_string(),
+        STATE_OOM => "out of memory".to_string(),
+        _ => word.to_lowercase(),
+    };
+    format!("{how_many} of {all} {short}")
+}
+
+pub fn pod_newer(how_many: usize) -> String {
+    if how_many == 1 {
+        "1 newer image".to_string()
+    } else {
+        format!("{how_many} newer images")
+    }
+}
+
+pub fn pod_newer_title(containers: &[&str]) -> String {
+    format!("A newer image is waiting for {}", names_list(containers))
+}
+
+pub fn names_list(names: &[&str]) -> String {
+    names.join(", ")
+}
+
 /// `BulkRunHeading`.
 pub fn bulk_run_heading(count: usize) -> String {
     if count == 1 {
