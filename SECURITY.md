@@ -1,7 +1,7 @@
 # Security Policy
 
-Bottleship is in alpha. Only the newest release gets fixes, and its security has not been
-independently reviewed. Do not rely on it to protect anything.
+Bottleship is in alpha. Only the newest release gets fixes. We are testing
+aggressively for security and bugs.
 
 ## Reporting a Vulnerability
 

@@ -12,8 +12,8 @@ be easy to start with, and to keep up as your servers grow. It runs as one conta
 
 **Website: [bottleship.tech](https://bottleship.tech)**
 
-> **Bottleship is in alpha.** Its security has not been independently reviewed. Don't use
-> it to protect anything yet.
+> **Bottleship is in alpha.** We are testing aggressively for security and bugs, and
+> the interface is still being heavily reworked.
 
 [Quick start](#quick-start) · [Features](#what-it-does) ·
 [Documentation](#documentation) · [Changes](CHANGELOG.md)
@@ -140,7 +140,43 @@ contact forms.
 > [!WARNING]
 > **Never forward port 8585 on your router.** Until you finish "Go online" with Caddy, Bottleship must only be reachable from your home network. Forwarding the port puts the setup page, and your Admin account, on the internet.
 
-You need Docker (Podman steps are in the [install guide](docs/INSTALL.md)) on an x86 computer.
+You need Podman or Docker on an x86 computer.
+
+**Podman, as a quadlet** (a small file that lets systemd run the container under your own account;
+Podman 4.4 or newer). Save this as `~/.config/containers/systemd/bottleship.container`:
+
+```ini
+[Unit]
+Description=Bottleship
+
+[Container]
+Image=ghcr.io/theneighborhoodnerd/bottleship:latest
+ContainerName=bottleship
+PublishPort=8585:8585
+Volume=bottleship-data:/data
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+UserNS=keep-id:uid=65532,gid=65532
+Sysctl="net.ipv4.ping_group_range=65532 65532"
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+Then start it (the last line, needed once, keeps it running when you are signed out):
+
+```sh
+podman pull ghcr.io/theneighborhoodnerd/bottleship:latest
+systemctl --user daemon-reload
+systemctl --user start bottleship
+sudo loginctl enable-linger $USER
+```
+
+**Docker:**
 
 ```sh
 docker run -d --name bottleship --restart unless-stopped \
@@ -150,11 +186,15 @@ docker run -d --name bottleship --restart unless-stopped \
 ```
 
 Then open `http://your-server:8585` and make the admin account **straight away**. Bottleship asks
-for a **setup code**, which it prints in its log when it starts: `docker logs bottleship`. Nobody
-can make the admin account without it.
+for a **setup code**, which it prints in its log when it starts: `podman logs bottleship` or
+`docker logs bottleship`. Nobody can make the admin account without it.
 
-To update, make a backup, then run `docker pull ghcr.io/theneighborhoodnerd/bottleship:latest`,
-`docker rm -f bottleship` and the command above again. Your data stays in the volume.
+To update, and keep your data (it stays in the volume):
+
+- Podman: `podman pull ghcr.io/theneighborhoodnerd/bottleship:latest`, then
+  `systemctl --user restart bottleship`.
+- Docker: `docker pull ghcr.io/theneighborhoodnerd/bottleship:latest`, `docker rm -f bottleship` and
+  the command above again.
 
 There is no ARM image yet, so on a Raspberry Pi read the draft [Pi guide](docs/PI.md) and
 build from source:
