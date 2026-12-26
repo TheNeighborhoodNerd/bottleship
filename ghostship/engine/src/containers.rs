@@ -81,9 +81,8 @@ async fn name_images(
             && tokio::time::Instant::now() < until
         {
             asked += 1;
-            let details = docker.inspect_container(container, None);
             // One made from an id has no other name: that is kept too.
-            if let Ok(Ok(details)) = tokio::time::timeout_at(until, details).await
+            if let Some(details) = details_by(docker, container, until).await
                 && let Some(named) = details.config.and_then(|config| config.image)
             {
                 names.insert(container.clone(), named);
@@ -629,6 +628,30 @@ mod tests {
         let started = tokio::time::Instant::now();
         crate::create::note_protected(&docker, data.path(), &protected, &[]).await;
         assert!(started.elapsed() < DETAILS_EACH);
+    }
+
+    #[tokio::test]
+    async fn one_that_never_answers_does_not_cost_the_others_their_name() {
+        let (_folder, docker) = engine(|path| {
+            if path.contains("/containers/json") {
+                let all = ["mute-name", "named-after"].map(listed_by_id).join(",");
+                Some((200, format!("[{all}]")))
+            } else if path.contains("/containers/named-after/") {
+                made_from("web:1")
+            } else {
+                // Never answers, and is asked first.
+                None
+            }
+        });
+        for _ in 0..2 {
+            let listed = list_seen(&docker).await.unwrap();
+            let images: Vec<_> = listed
+                .containers
+                .iter()
+                .map(|one| (one.name.as_str(), one.image.as_str()))
+                .collect();
+            assert_eq!(images, [("mute-name", BY_ID), ("named-after", "web:1")]);
+        }
     }
 
     #[test]

@@ -35,6 +35,7 @@
 - **An update that is put back while Ghostship checks for newer images no longer hides the mark later (fix).** On Podman 5, for images whose registry Ghostship can't ask, a container made again on its old image could lose a correct mark until the next timer file.
 - **An app's own icon is still tried where the icon library can't be reached (fix).** Behind a firewall that drops outgoing traffic, waiting for the library used up the whole search. It now gets 6 seconds at most and is asked only until it first fails to answer. (#673)
 - **A container that never answers no longer holds up its host's pages (fix).** They could wait half a minute, again and again.
+- **One silent container no longer costs the others their image names (fix).** On Docker, those after it showed as protected.
 
 ## 0.0.6 (2026-12-25)
 
