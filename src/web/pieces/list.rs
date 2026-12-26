@@ -31,6 +31,17 @@ pub struct View {
 }
 
 impl View {
+    /// For a list that can't draw every row at once: "All" is `most` there,
+    /// whether the address says it or the person's own choice does.
+    pub fn without_all(mut self, most: usize) -> Self {
+        for rows in [&mut self.size, &mut self.usual] {
+            if *rows == ALL {
+                *rows = most;
+            }
+        }
+        self
+    }
+
     /// From the address's values (`get` is the page's query reader).
     pub fn read(base: &str, get: impl Fn(&str) -> Option<String>) -> Self {
         Self::read_usually(base, DEFAULT_SIZE, get)
@@ -300,9 +311,18 @@ pub fn pager(view: &View, page: &Page) -> Markup {
 /// The pager of a list whose pages aren't all `size` long: `first` and `last`
 /// are the rows this page shows, counted from 1.
 pub fn pager_of(view: &View, page: &Page, first: usize, last: usize) -> Markup {
+    pager_offering(view, page, first, last, true)
+}
+
+/// The same under a list that keeps "All" out (see `View::without_all`).
+pub fn pager_without_all(view: &View, page: &Page, first: usize, last: usize) -> Markup {
+    pager_offering(view, page, first, last, false)
+}
+
+fn pager_offering(view: &View, page: &Page, first: usize, last: usize, all: bool) -> Markup {
     let sizes: Vec<Choice<'_>> = PAGE_SIZES
         .iter()
-        .chain([&ALL])
+        .chain(all.then_some(&ALL))
         .map(|size| Choice {
             href: view.with(view.sort.as_ref(), 1, *size, view.cols.as_deref()),
             label: words::size_label(*size),

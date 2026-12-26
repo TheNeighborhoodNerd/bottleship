@@ -6938,6 +6938,7 @@ pub enum Text {
     AccountRowsLabel,
     AccountRowsHint,
     AccountRowsUsual,
+    MonitorAllHeld,
     AccountLookSavedNotice,
     PackageContrast {
         part: crate::theme::contrast::Part,
@@ -14171,7 +14172,8 @@ fn english(text: Text) -> Cow<'static, str> {
         AccountLookSave => "Save how it looks for me",
         AccountRowsLabel => "Rows a page in lists",
         AccountRowsUsual => "Each list's usual",
-        AccountRowsHint => "How many rows a list shows. A choice under a list changes only that view.",
+        AccountRowsHint => "How many rows a list shows. A choice under a list changes only that view. Status shows 100 checks a page; a bigger group stays whole.",
+        MonitorAllHeld => "Status shows 100 checks a page, so that it opens quickly; a bigger group stays whole.",
         AccountLookSavedNotice => "Saved. This is how Bottleship looks for you now.",
         PackageContrast {
             part,

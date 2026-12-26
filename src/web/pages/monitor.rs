@@ -474,7 +474,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     // The shared list's place (search, page, rows a page); its other
     // choices ride along in the base address.
     let boarded = !groups.is_empty();
-    let view = crate::web::pieces::list::View::read_usually(
+    let asked = crate::web::pieces::list::View::read_usually(
         &[
             ADMIN_MONITOR,
             "?show=",
@@ -492,6 +492,10 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         },
         |key| context.query.get(key).map(str::to_string),
     );
+    // No "All" here: hundreds of heartbeat lines took many seconds to open
+    // (2026-12-25). To be looked at again when they are drawn anew.
+    let all_held = asked.size == crate::web::pieces::list::ALL;
+    let view = asked.without_all(monitor_board::PAGE);
     let round = last.iter().map(|(_, at)| *at).max();
     let up = monitors.iter().filter(|m| m.up == Some(true)).count();
     let down = monitors.iter().filter(|m| m.up == Some(false)).count();
@@ -699,9 +703,17 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 }
             }
             @if boarded {
-                (crate::web::pieces::list::pager_of(&view, &paging, before + 1, before + held))
+                (crate::web::pieces::list::pager_without_all(&view, &paging, before + 1, before + held))
             } @else {
-                (crate::web::pieces::list::pager(&view, &paging))
+                (crate::web::pieces::list::pager_without_all(
+                    &view,
+                    &paging,
+                    (paging.page - 1) * paging.size + 1,
+                    (paging.page * paging.size).min(paging.total),
+                ))
+            }
+            @if all_held && paging.pages > 1 {
+                p.hint { (ui.t(Text::MonitorAllHeld)) }
             }
                 }
             }
