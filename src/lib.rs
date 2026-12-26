@@ -18,6 +18,24 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the old one's variables, which would go on naming the old build.
 const BUILD_PATH: &str = "/usr/share/bottleship/build";
 
+/// Where the image keeps its version label (Dockerfile, `VERSION`).
+const LABEL_PATH: &str = "/usr/share/bottleship/version";
+
+/// Whether this is a nightly: its image was labelled `<version>-nightly.…`.
+/// Read from the image alone, never from anything a request says.
+#[must_use]
+pub fn nightly() -> bool {
+    static NIGHTLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NIGHTLY.get_or_init(|| is_nightly(&std::fs::read_to_string(LABEL_PATH).unwrap_or_default()))
+}
+
+fn is_nightly(label: &str) -> bool {
+    label
+        .trim()
+        .strip_prefix(VERSION)
+        .is_some_and(|rest| rest.starts_with("-nightly."))
+}
+
 /// The version with the exact build, `0.0.5 (15f5e13b)`, as the settings show
 /// it. A program built without that file (by hand, say) says so.
 pub fn exact_version() -> &'static str {
@@ -117,7 +135,17 @@ pub mod widgets;
 
 #[cfg(test)]
 mod tests {
-    use super::{VERSION, with_build};
+    use super::{VERSION, is_nightly, with_build};
+
+    #[test]
+    fn only_a_nightlys_label_of_this_version_is_a_nightly() {
+        assert!(is_nightly(&format!(
+            "{VERSION}-nightly.202612260116.g241b54e9\n"
+        )));
+        for other in ["", "dev", VERSION, "0.0.0-nightly.202612260116.g241b54e9"] {
+            assert!(!is_nightly(other), "{other}");
+        }
+    }
 
     #[test]
     fn the_exact_version_names_the_commit_or_says_it_is_unknown() {

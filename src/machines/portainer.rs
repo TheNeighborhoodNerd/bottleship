@@ -721,7 +721,7 @@ impl Job {
     }
 
     async fn try_one(&self, row: usize, host: &Host) -> Result<Progress, String> {
-        let image = host_words::IMAGE;
+        let image = host_words::image();
         self.say(row, Progress::Working(words::STAGE_DOWNLOAD));
         // A host that can't reach the internet may have been given the image.
         if let Err(why) = self.portainer.pull(host.id, image).await

@@ -1166,6 +1166,18 @@ pub fn podman_pair_command(code: &str) -> String {
 }
 
 pub const IMAGE: &str = "ghcr.io/theneighborhoodnerd/ghostship:latest";
+/// What a nightly Bottleship names instead: `latest` is the last release.
+pub const IMAGE_NIGHTLY: &str = "ghcr.io/theneighborhoodnerd/ghostship:nightly";
+
+/// The image for a new Ghostship, to go with this Bottleship.
+#[must_use]
+pub fn image() -> &'static str {
+    if crate::nightly() {
+        IMAGE_NIGHTLY
+    } else {
+        IMAGE
+    }
+}
 
 pub fn labelled(label: &str, value: &str) -> String {
     format!("{label}: {value}")

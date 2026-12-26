@@ -65,6 +65,10 @@ RUN echo "${CITIES_SHA256}  /cities.mmdb.gz" | sha256sum -c - \
 FROM docker.io/library/rust:1.99-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7 AS build-number
 ARG BUILD=
 RUN printf '%s' "$BUILD" > /build && chmod 0644 /build
+# The image's version label, for the program too: a nightly's program says
+# the same number as a release's, and only this tells them apart.
+ARG VERSION=dev
+RUN printf '%s' "$VERSION" > /version && chmod 0644 /version
 
 # --- Final stage: no shell, no package manager, not root. ---
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:532c7a94f9e96ba9db75eb9388f4227751131c7cb0a411d1a8521af4096135de
@@ -85,6 +89,7 @@ COPY --from=countries /countries.mmdb /usr/share/bottleship/countries.mmdb
 # Viewers' cities on the Map (#517), read from disk only to place a new viewer.
 COPY --from=countries /cities.mmdb /usr/share/bottleship/cities.mmdb
 COPY --from=build-number /build /usr/share/bottleship/build
+COPY --from=build-number /version /usr/share/bottleship/version
 # Licences and credits travel with the program: Bottleship's own (AGPL), and the
 # notices that the code and data compiled in ask for (the Recog fingerprints are BSD-2).
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/bottleship/

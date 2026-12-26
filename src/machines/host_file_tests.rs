@@ -682,3 +682,37 @@ fn only_a_plain_data_place_goes_into_a_file() {
             .contains("Volume=ghostship-data:/data:U")
     );
 }
+
+#[test]
+fn a_paired_host_stays_on_the_tag_it_has() {
+    let name = "ghcr.io/theneighborhoodnerd/ghostship";
+    let shown = |tag: &str| {
+        let line = format!("Image={name}:{tag}");
+        let own = OwnFile {
+            lines: ghostship_proto::own_file::settings(&line),
+            ..OwnFile::default()
+        };
+        let wanted = Wanted {
+            own: Some(own.clone()),
+            ..wanted(&["stats"])
+        };
+        let root = steps(Kind::RootPodman, &wanted).file;
+        let docker = steps(Kind::Docker, &wanted).file;
+        (line, own, root, docker)
+    };
+    for tag in ["latest", "nightly"] {
+        let (line, own, root, docker) = shown(tag);
+        assert!(has(&root, &line), "{root}");
+        assert!(
+            docker.trim_end().ends_with(&format!("{name}:{tag}")),
+            "{docker}"
+        );
+        assert!(yours_left_out(&own, &root).is_empty());
+    }
+    // A tag that never moves is replaced, and isn't offered back.
+    for tag in ["0.0.3", "nightly-241b54e9"] {
+        let (_, own, root, _) = shown(tag);
+        assert!(has(&root, &format!("Image={}", words::image())), "{root}");
+        assert!(yours_left_out(&own, &root).is_empty());
+    }
+}
