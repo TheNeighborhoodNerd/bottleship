@@ -601,7 +601,7 @@ fn the_data_line_is_never_offered_back() {
     let own = OwnFile {
         data: Some("/etc".to_string()),
         lines: ghostship_proto::own_file::settings(
-            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\n",
+            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\nVolume=/etc://data\nVolume=/etc:/data/.\nMount=type=bind,src=/etc,dst=/./data/x/..\n",
         ),
         ..OwnFile::default()
     };
