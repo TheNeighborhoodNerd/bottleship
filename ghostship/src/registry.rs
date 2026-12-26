@@ -65,11 +65,30 @@ pub fn drops() -> u64 {
     DROPS.load(Ordering::SeqCst)
 }
 
+/// The names an answer about `image` may be kept under: as written, with its
+/// tag, and as Docker lists that tag, without Docker Hub's prefix, which a
+/// container made from the full name keeps.
+fn spellings(image: &str) -> impl Iterator<Item = String> {
+    [
+        Some(image.to_string()),
+        crate::update::reference(image),
+        Some(ghostship_engine::storage::same_image(image)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// What was kept about `image`, under any of its [`spellings`].
+fn kept<T>(image: &str, said: impl Fn(&Answered) -> T) -> Option<T> {
+    let last = LAST.lock().ok()?;
+    let last = last.as_ref()?;
+    spellings(image).find_map(|name| last.get(&name)).map(said)
+}
+
 /// Drops what is known of an image's tag, so the next check asks again.
 pub fn forget(image: &str) {
     let number = DROPS.fetch_add(1, Ordering::SeqCst) + 1;
-    let names = [Some(image.to_string()), crate::update::reference(image)];
-    for name in names.into_iter().flatten() {
+    for name in spellings(image) {
         if let Ok(mut last) = LAST.lock()
             && let Some(last) = last.as_mut()
         {
@@ -730,16 +749,12 @@ pub async fn check(
 
 /// Whether a tag has a newer image, from the last check (`None`: not known).
 pub fn newer(tag: &str) -> Option<bool> {
-    LAST.lock()
-        .ok()?
-        .as_ref()?
-        .get(tag)
-        .map(|answered| answered.newer)
+    kept(tag, |answered| answered.newer)
 }
 
 /// What the last check said of this image's tag, if it could ask.
 pub fn answer(image: &str) -> Option<bool> {
-    newer(image).or_else(|| crate::update::reference(image).and_then(|reference| newer(&reference)))
+    newer(image)
 }
 
 /// Whether the last check found a newer image for this one's tag.
@@ -749,11 +764,7 @@ pub fn waits(image: &str) -> bool {
 
 /// Which image a tag has now, from the last check: the start of its digest.
 pub fn newest(tag: &str) -> Option<String> {
-    LAST.lock()
-        .ok()?
-        .as_ref()?
-        .get(tag)
-        .map(|answered| answered.newest.clone())
+    kept(tag, |answered| answered.newest.clone())
 }
 
 /// The tags to ask now: never answered, or answered more than `gap`
@@ -1009,6 +1020,27 @@ mod tests {
         assert_eq!(newer(tag), None);
         keep_answers(answer(), 150, drops());
         assert_eq!(newer(tag), Some(true));
+    }
+
+    #[test]
+    fn a_full_docker_hub_name_finds_the_answer_for_the_short_tag() {
+        // Docker lists the tag without the prefix; a container keeps the
+        // name it was made from.
+        let found = (true, "sha256:abc123".to_string());
+        let found = HashMap::from([("fullname:alpine".to_string(), found)]);
+        keep_answers(found, 100, drops());
+        for written in [
+            "fullname:alpine",
+            "library/fullname:alpine",
+            "docker.io/library/fullname:alpine",
+            "index.docker.io/library/fullname:alpine",
+        ] {
+            assert_eq!(answer(written), Some(true), "{written}");
+            assert_eq!(newest(written).as_deref(), Some("abc123"), "{written}");
+        }
+        assert_eq!(answer("example.com/library/fullname:alpine"), None);
+        forget("docker.io/library/fullname:alpine");
+        assert_eq!(answer("fullname:alpine"), None);
     }
 
     #[test]
