@@ -380,3 +380,33 @@ fn time_ticks_are_even_whole_steps_and_never_repeat() {
         assert_eq!(ticks, want, "{span} s");
     }
 }
+
+#[test]
+fn all_shows_every_row_and_says_so_in_the_address() {
+    let view = view_of(&[("per", "all"), ("page", "4")]);
+    assert_eq!(view.size, list::ALL);
+    let rows: Vec<usize> = (0..640).collect();
+    let page = Page::of(rows.len(), &view);
+    assert_eq!((page.page, page.pages), (1, 1));
+    assert_eq!(page.rows(&rows), rows.as_slice());
+    let html = list::pager(&view, &page).into_string();
+    assert!(html.contains("640 in all"), "{html}");
+    assert!(
+        view.page_link(1).ends_with("per=all"),
+        "{}",
+        view.page_link(1)
+    );
+    // An empty list is one empty page, not a sum that runs over.
+    assert!(Page::of(0, &view).rows::<usize>(&[]).is_empty());
+}
+
+#[test]
+fn a_lists_own_rows_a_page_is_left_out_of_its_addresses() {
+    let view = View::read_usually("/admin/monitor", 100, |_| None);
+    assert_eq!((view.size, view.usual), (100, 100));
+    assert_eq!(view.page_link(2), "/admin/monitor?page=2");
+    let other = View::read_usually("/admin/monitor", 100, |key| {
+        (key == "per").then(|| "25".to_string())
+    });
+    assert_eq!(other.page_link(2), "/admin/monitor?page=2&per=25");
+}

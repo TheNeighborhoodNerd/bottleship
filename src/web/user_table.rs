@@ -8,6 +8,32 @@ use crate::auth::{AccountListing, Rank};
 
 pub const PAGE_SIZES: [usize; 4] = [10, 25, 50, 100];
 pub const DEFAULT_SIZE: usize = 25;
+/// "All": every row on one page.
+pub const ALL: usize = usize::MAX;
+
+/// Rows a page as an address or the account page says it: one of
+/// [`PAGE_SIZES`] or `all`.
+pub fn size_from(text: &str) -> Option<usize> {
+    if text == "all" {
+        return Some(ALL);
+    }
+    text.parse().ok().filter(|size| PAGE_SIZES.contains(size))
+}
+
+/// The same, written.
+pub fn size_word(size: usize) -> String {
+    if size == ALL {
+        "all".to_string()
+    } else {
+        size.to_string()
+    }
+}
+
+/// The rows a page a list starts with: the person's own choice (their account
+/// page), else the list's own.
+pub fn usual_size(own: usize) -> usize {
+    crate::web::ui::Ui::current().personal.rows.unwrap_or(own)
+}
 /// Longest search text kept.
 const QUERY_LETTERS: usize = 60;
 
@@ -44,6 +70,8 @@ pub struct View {
     pub sort: Option<(Key, bool)>,
     pub page: usize,
     pub size: usize,
+    /// Rows a page when the address says nothing, which it then leaves out.
+    pub usual: usize,
 }
 
 impl View {
@@ -61,10 +89,8 @@ impl View {
             .filter(|letter| !letter.is_control())
             .take(QUERY_LETTERS)
             .collect();
-        let size = size
-            .and_then(|text| text.parse::<usize>().ok())
-            .filter(|size| PAGE_SIZES.contains(size))
-            .unwrap_or(DEFAULT_SIZE);
+        let usual = usual_size(DEFAULT_SIZE);
+        let size = size.and_then(size_from).unwrap_or(usual);
         Self {
             search,
             sort: sort
@@ -75,6 +101,7 @@ impl View {
                 .filter(|page| *page >= 1)
                 .unwrap_or(1),
             size,
+            usual,
         }
     }
 
@@ -91,8 +118,8 @@ impl View {
         if page > 1 {
             parts.push(format!("page={page}"));
         }
-        if size != DEFAULT_SIZE {
-            parts.push(format!("per={size}"));
+        if size != self.usual {
+            parts.push(["per=", &size_word(size)].concat());
         }
         if parts.is_empty() {
             base.to_string()

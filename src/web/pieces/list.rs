@@ -10,7 +10,9 @@ use maud::{Markup, html};
 use super::tabs::{self, Choice};
 use super::words;
 
-pub use crate::web::user_table::{DEFAULT_SIZE, PAGE_SIZES};
+pub use crate::web::user_table::{ALL, DEFAULT_SIZE, PAGE_SIZES, usual_size};
+
+use crate::web::user_table::{size_from, size_word};
 
 /// A list's place: what the address says, read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,14 +36,15 @@ impl View {
         Self::read_usually(base, DEFAULT_SIZE, get)
     }
 
-    /// The same, for a list whose own rows a page is not the usual one.
+    /// The same, for a list whose own rows a page is not the usual one. A
+    /// person's own choice comes before either.
     pub fn read_usually(base: &str, usual: usize, get: impl Fn(&str) -> Option<String>) -> Self {
+        let usual = usual_size(usual);
         let sort = get("sort")
             .filter(|key| !key.is_empty())
             .map(|key| (key, get("dir").as_deref() != Some("down")));
         let size = get("per")
-            .and_then(|text| text.parse().ok())
-            .filter(|size| PAGE_SIZES.contains(size))
+            .and_then(|text| size_from(&text))
             .unwrap_or(usual);
         Self {
             base: base.to_string(),
@@ -83,7 +86,7 @@ impl View {
             parts.push(format!("page={page}"));
         }
         if size != self.usual {
-            parts.push(format!("per={size}"));
+            parts.push(["per=", &size_word(size)].concat());
         }
         if let Some(cols) = cols {
             parts.push(["cols=", &encode(&cols.join(","))].concat());
@@ -162,8 +165,8 @@ impl Page {
 
     /// This page's rows of the whole, sorted list.
     pub fn rows<'a, T>(&self, all: &'a [T]) -> &'a [T] {
-        let start = ((self.page - 1) * self.size).min(all.len());
-        &all[start..(start + self.size).min(all.len())]
+        let start = (self.page - 1).saturating_mul(self.size).min(all.len());
+        &all[start..start.saturating_add(self.size).min(all.len())]
     }
 }
 
@@ -255,7 +258,7 @@ pub fn search_form(view: &View, search: &Search<'_>) -> Markup {
                 input type="hidden" name="sort" value=(key);
                 input type="hidden" name="dir" value=(if *up { "up" } else { "down" });
             }
-            @if view.size != view.usual { input type="hidden" name="per" value=(view.size); }
+            @if view.size != view.usual { input type="hidden" name="per" value=(size_word(view.size)); }
             @if let Some(cols) = &view.cols { input type="hidden" name="cols" value=(cols.join(",")); }
             label.visually-hidden for="list-search" { (search.label) }
             input.text-input #list-search type="search" name="q" value=(view.search) placeholder=(search.label);
@@ -288,8 +291,9 @@ pub fn columns_menu(view: &View, columns: &[Column<'_>], own: &[&str]) -> Markup
 
 /// Under a list: how many are shown, the pages, and rows a page.
 pub fn pager(view: &View, page: &Page) -> Markup {
-    let first = (page.page - 1) * page.size + 1;
-    let last = (page.page * page.size).min(page.total);
+    // Saturating: "All" is as many rows a page as there could be.
+    let first = (page.page - 1).saturating_mul(page.size) + 1;
+    let last = page.page.saturating_mul(page.size).min(page.total);
     pager_of(view, page, first, last)
 }
 
@@ -298,6 +302,7 @@ pub fn pager(view: &View, page: &Page) -> Markup {
 pub fn pager_of(view: &View, page: &Page, first: usize, last: usize) -> Markup {
     let sizes: Vec<Choice<'_>> = PAGE_SIZES
         .iter()
+        .chain([&ALL])
         .map(|size| Choice {
             href: view.with(view.sort.as_ref(), 1, *size, view.cols.as_deref()),
             label: words::size_label(*size),

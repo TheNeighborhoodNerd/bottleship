@@ -337,6 +337,18 @@ pub async fn render(
                     }
                 }
             }
+            div.field {
+                label.label for="rows" { (ui.t(Text::AccountRowsLabel)) }
+                p.hint #rows-hint { (ui.t(Text::AccountRowsHint)) }
+                select.text-input #rows name="rows" aria-describedby="rows-hint" autocomplete="off" {
+                    option value="" selected[personal.rows.is_none()] { (ui.t(Text::AccountRowsUsual)) }
+                    @for size in crate::web::user_table::PAGE_SIZES.into_iter().chain([crate::web::user_table::ALL]) {
+                        option value=(crate::web::user_table::size_word(size)) selected[personal.rows == Some(size)] {
+                            (crate::web::pieces::words::size_label(size))
+                        }
+                    }
+                }
+            }
             (submit_button(&ui, Text::AccountLookSave))
         }
 
@@ -775,6 +787,10 @@ pub async fn save_look(who: UserSession, posted: Posted) -> Response {
         high_contrast: ticked("high_contrast"),
         larger_text: ticked("larger_text"),
         less_motion: ticked("less_motion"),
+        // Anything else, the empty choice included, is each list's own.
+        rows: answers
+            .get("rows")
+            .and_then(crate::web::user_table::size_from),
     };
     // The colour set (step 26), only when the form had the choice: "site",
     // or one of the live theme's own sets. Anything else is refused.

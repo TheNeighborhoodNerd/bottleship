@@ -285,6 +285,9 @@ fn collect(db: &Connection, id: AccountId, now: i64) -> rusqlite::Result<Option<
         .query_row([id.get()], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?;
+    let rows_a_page: Option<i64> = db
+        .prepare("SELECT rows_a_page FROM accounts WHERE id = ?1")?
+        .query_row([id.get()], |row| row.get(0))?;
 
     let invite: Option<i64> = db
         .prepare(
@@ -392,6 +395,8 @@ fn collect(db: &Connection, id: AccountId, now: i64) -> rusqlite::Result<Option<
                 "larger_text": larger_text,
                 "less_motion": less_motion,
                 "colours": colour_set,
+                // 0 is all.
+                "rows_a_page": rows_a_page,
             },
             "home_boards": home_boards,
         },

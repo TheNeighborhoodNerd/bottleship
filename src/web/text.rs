@@ -6930,6 +6930,9 @@ pub enum Text {
     AccountLookLessMotion,
     AccountLookLegend,
     AccountLookSave,
+    AccountRowsLabel,
+    AccountRowsHint,
+    AccountRowsUsual,
     AccountLookSavedNotice,
     PackageContrast {
         part: crate::theme::contrast::Part,
@@ -14156,6 +14159,9 @@ fn english(text: Text) -> Cow<'static, str> {
         AccountLookLessMotion => "Less motion: nothing slides or fades",
         AccountLookLegend => "Choose any of these",
         AccountLookSave => "Save how it looks for me",
+        AccountRowsLabel => "Rows a page in lists",
+        AccountRowsUsual => "Each list's usual",
+        AccountRowsHint => "How many rows a list shows. A choice under a list changes only that view.",
         AccountLookSavedNotice => "Saved. This is how Bottleship looks for you now.",
         PackageContrast {
             part,
