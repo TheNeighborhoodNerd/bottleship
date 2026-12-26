@@ -240,3 +240,18 @@ fn a_port_without_a_fixed_number_is_listed_with_0() {
     });
     assert_eq!(listed(exposed), Vec::<String>::new());
 }
+
+#[test]
+fn a_container_on_the_hosts_network_publishes_nothing() {
+    let found: ContainerInspectResponse = serde_json::from_value(serde_json::json!({
+        "Config": {"ExposedPorts": {"80/tcp": {}}},
+        "HostConfig": {
+            "NetworkMode": "host",
+            "PortBindings": {"80/tcp": [{"HostIp": "", "HostPort": "8080"}]},
+            "PublishAllPorts": true,
+        },
+        "NetworkSettings": {"Ports": {}},
+    }))
+    .unwrap();
+    assert!(ports(&found).is_empty());
+}
