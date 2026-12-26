@@ -7,6 +7,10 @@
   rank arrives afterwards. A new site's admin arrives on the homepage and is asked there to choose
   one. Choices already made stay as they are; a site that had kept every default is asked once.
 - **A Welcome page no longer lists itself (fix)** under "Help and information".
+- **A half-done update is put back without a restart (fix).** When the engine stopped answering
+  during an update, the old version could stay set aside until Ghostship reconnected. Ghostship now
+  keeps trying, and leaves alone anything you have changed since. A second report from a host soon
+  after another is shown too.
 - **Ghostship stops at once when told to (fix).** It ignored the stop signal, so every restart,
   update and shutdown of its host waited 10 seconds and then killed it.
 - **A homepage you upload is open to the people you pick it for.** Pages you already have keep

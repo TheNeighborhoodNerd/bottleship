@@ -744,6 +744,12 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     });
                 }
             }
+            () = crate::away::news() => {
+                if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
+                    send!(summary);
+                }
+                away_timer.reset();
+            }
             _ = away_timer.tick() => {
                 if let Some(summary) = crate::away::summary_to_send(&settings.data, &current.allowed, ids_wanted, now()) {
                     send!(summary);

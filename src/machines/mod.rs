@@ -1254,11 +1254,14 @@ fn recorded(db: &Connection, machine: &str, request: Option<u64>) {
     }
 }
 
-/// How often one machine's summary of time away is accepted.
+/// A machine's summaries of time away are accepted [`AWAY_MOST`] times in
+/// this long: the one after a reconnection, and what settled just after it.
 const AWAY_EVERY: Duration = Duration::from_secs(10 * 60);
+const AWAY_MOST: usize = 3;
 
-/// Per machine: when a summary was last stored, and the ids lately stored.
-type Aways = HashMap<String, (Instant, VecDeque<u64>)>;
+/// Per machine: the summaries taken lately (when, which), and the ids lately
+/// stored.
+type Aways = HashMap<String, (VecDeque<(Instant, u64)>, VecDeque<u64>)>;
 static AWAYS: std::sync::LazyLock<Mutex<Aways>> = std::sync::LazyLock::new(Mutex::default);
 
 enum AwayGate {
@@ -1267,34 +1270,31 @@ enum AwayGate {
     TooSoon,
 }
 
-/// Whether to store a summary: once per id, at most one every few minutes
-/// per machine. Storing takes the place at once (under the lock), so
-/// several connections at the same moment can't all pass.
+/// Whether to store a summary: once per id, and only so many in a while per
+/// machine. Storing takes a place at once (under the lock), so several
+/// connections at the same moment can't all pass.
 fn away_gate(machine: &str, id: u64) -> AwayGate {
     let mut aways = AWAYS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match aways.get(machine) {
-        Some((_, ids)) if ids.contains(&id) => AwayGate::AlreadyStored,
-        Some((at, _)) if at.elapsed() < AWAY_EVERY => AwayGate::TooSoon,
-        _ => {
-            aways
-                .entry(machine.to_string())
-                .or_insert_with(|| (Instant::now(), VecDeque::new()))
-                .0 = Instant::now();
-            AwayGate::Store
-        }
+    let (taken, stored) = aways.entry(machine.to_string()).or_default();
+    if stored.contains(&id) {
+        return AwayGate::AlreadyStored;
     }
+    taken.retain(|(at, _)| at.elapsed() < AWAY_EVERY);
+    // The same one, still being stored, or too many.
+    if taken.len() >= AWAY_MOST || taken.iter().any(|(_, one)| *one == id) {
+        return AwayGate::TooSoon;
+    }
+    taken.push_back((Instant::now(), id));
+    AwayGate::Store
 }
 
 fn away_stored(machine: &str, id: u64) {
     let mut aways = AWAYS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (at, ids) = aways
-        .entry(machine.to_string())
-        .or_insert_with(|| (Instant::now(), VecDeque::new()));
-    *at = Instant::now();
+    let (_, ids) = aways.entry(machine.to_string()).or_default();
     ids.push_back(id);
     while ids.len() > 10 {
         ids.pop_front();

@@ -1099,8 +1099,8 @@ fn summaries_are_stored_once_and_not_too_often() {
     let machine = "gate-test";
     assert!(matches!(away_gate(machine, 1), AwayGate::Store));
     assert!(
-        matches!(away_gate(machine, 9), AwayGate::TooSoon),
-        "the place is taken at once"
+        matches!(away_gate(machine, 1), AwayGate::TooSoon),
+        "the same one while it is being stored"
     );
     away_stored(machine, 1);
     assert!(
@@ -1108,8 +1108,13 @@ fn summaries_are_stored_once_and_not_too_often() {
         "the same one again: only confirmed"
     );
     assert!(
-        matches!(away_gate(machine, 2), AwayGate::TooSoon),
-        "another one right away: later"
+        matches!(away_gate(machine, 2), AwayGate::Store),
+        "what settled just after is shown too"
+    );
+    assert!(matches!(away_gate(machine, 3), AwayGate::Store));
+    assert!(
+        matches!(away_gate(machine, 4), AwayGate::TooSoon),
+        "only so many in ten minutes"
     );
 }
 

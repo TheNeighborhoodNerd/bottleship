@@ -62,6 +62,19 @@ const MAX_FILE: u64 = 1024 * 1024;
 const MAX_SUBJECT: usize = 128;
 const MAX_MESSAGE: usize = 300;
 
+/// Something was kept for the summary that shouldn't wait for its timer.
+static NEWS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The open session sends its summary now.
+pub fn tell_soon() {
+    NEWS.notify_one();
+}
+
+/// Ends when [`tell_soon`] was called.
+pub async fn news() {
+    NEWS.notified().await;
+}
+
 /// The session opened (with its sender) or ended.
 pub fn set_session(sender: Option<tokio::sync::mpsc::Sender<FromGhostship>>) {
     SECURITY_WANTED.store(false, Ordering::SeqCst);
