@@ -33,6 +33,7 @@
 - **A failed start or update no longer confuses the mark for a newer image (fix).** When a container's image was downloaded but the container then didn't start or was put back, others on that image could read as out of date for a day; that is now put right for Add, Edit, Recreate and Update. When nothing was downloaded, a correct mark stays.
 - **The mark for a newer image stays right on Podman 5 (fix).** This is about images whose registry Ghostship can't ask, where it goes by the timer's file. After a restart of Ghostship, a time without that file, a stopped quadlet or an Edit to another tag, a container already updated could say again that a newer image waits.
 - **An update that is put back while Ghostship checks for newer images no longer hides the mark later (fix).** On Podman 5, for images whose registry Ghostship can't ask, a container made again on its old image could lose a correct mark until the next timer file.
+- **An app's own icon is still tried where the icon library can't be reached (fix).** Behind a firewall that drops outgoing traffic, waiting for the library used up the whole search. It now gets 6 seconds at most and is asked only until it first fails to answer. (#673)
 
 ## 0.0.6 (2026-12-25)
 
