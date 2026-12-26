@@ -16,10 +16,45 @@ pub async fn connect(address: &str) -> Result<Connection, String> {
     zbus::connection::Builder::address(address)
         .build()
         .await
-        .map_err(|_| {
-            "Ghostship can't reach this machine's system bus: mount /run/dbus/system_bus_socket, and with Docker give the machine an account for Ghostship (see the guide, \"The host itself\")"
-                .to_string()
-        })
+        .map_err(|error| unreachable(&error.to_string()))
+}
+
+/// Why the bus couldn't be reached. AppArmor's refusal is passed on in the
+/// bus's own words (#683): the mount and the account are there then, and
+/// Bottleship knows the text.
+fn unreachable(error: &str) -> String {
+    if by_apparmor(error) {
+        let said: String = error.chars().take(200).collect();
+        return format!("Ghostship can't reach this machine's system bus: {said}");
+    }
+    "Ghostship can't reach this machine's system bus: mount /run/dbus/system_bus_socket, and with Docker give the machine an account for Ghostship (see the guide, \"The host itself\")"
+        .to_string()
+}
+
+fn by_apparmor(error: &str) -> bool {
+    error.contains("An AppArmor policy prevents")
+}
+
+/// How long the bus is given to answer while Ghostship says hello.
+const HELLO_SECONDS: u64 = 3;
+
+/// Whether AppArmor refuses Ghostship any of these buses. A bus that isn't
+/// there, or doesn't answer, is not that.
+pub async fn blocked_by_apparmor(addresses: &[&str]) -> bool {
+    for address in addresses {
+        let builder = zbus::connection::Builder::address(*address);
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(HELLO_SECONDS),
+            builder.build(),
+        )
+        .await;
+        if let Ok(Err(error)) = asked
+            && by_apparmor(&error.to_string())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// What a service said, in words; `missing` when it isn't there at all.
@@ -159,5 +194,22 @@ pub mod made {
                 .map(|(name, all)| (name.to_string(), all))
                 .collect(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_apparmors_refusal_is_passed_on() {
+        let refused = "org.freedesktop.DBus.Error.AccessDenied: An AppArmor policy prevents this sender from sending this message to this recipient";
+        assert!(unreachable(refused).contains(refused));
+        assert!(unreachable("No such file or directory").contains("mount /run/dbus"));
+    }
+
+    #[tokio::test]
+    async fn a_bus_that_is_not_there_is_not_apparmor() {
+        assert!(!blocked_by_apparmor(&["unix:path=/nowhere/at/all", "nonsense"]).await);
     }
 }

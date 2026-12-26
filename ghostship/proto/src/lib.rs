@@ -1083,6 +1083,11 @@ pub const MAX_DEVICE_NAME: usize = 64;
 /// each machine already.
 pub const FEATURE_OLD_FILE: &str = "old_file";
 
+/// In a Hello: AppArmor keeps this Ghostship off a system bus it was given
+/// (#683), so what goes through systemd is refused until its file has one
+/// more line. Not a thing it can do, like [`FEATURE_OLD_FILE`].
+pub const FEATURE_BUS_BLOCKED: &str = "apparmor_bus";
+
 /// In a Hello: this Ghostship can send device names (step 52), once
 /// Bottleship asks with [`ToGhostship::NamesWanted`].
 pub const FEATURE_NAMES: &str = "names";

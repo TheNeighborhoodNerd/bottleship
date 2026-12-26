@@ -213,6 +213,9 @@ pub fn updates_tab(
     let any_newer = rows.iter().any(|row| row.state == UpdateState::Newer);
     html! {
         p.lead { (words::UPDATES_INTRO) }
+        @for machine in machines.iter().filter(|machine| machine.paired && allows(machine, "update")) {
+            (crate::web::pages::machines_cards::apparmor_before_update(machine))
+        }
         section.update-machines aria-label=(words::UPDATES_MACHINES) {
             ul.plain-list {
                 @for machine in machines.iter().filter(|machine| machine.paired && allows(machine, "update")) {

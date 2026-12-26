@@ -498,6 +498,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                     p.notice.notice-important role="status" { (said) }
                 }
             }
+            (crate::web::pages::machines_cards::apparmor_before_update(machine))
             @if !locked && tab == Tab::Details && !console_asked {
                 (crate::web::pages::container_changes::forms(machine, container))
                 (crate::web::pages::machine_images::save_form(machine, container))

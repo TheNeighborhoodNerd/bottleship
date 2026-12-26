@@ -171,6 +171,7 @@ pub fn draw(one: &One<'_>, tab: Tab) -> Markup {
                 (dials(one))
             }
             @if tab == Tab::Overview {
+                (super::machines_cards::apparmor(one.machine))
                 (super::machines_cards::old_file(one.machine))
                 (super::machines_cards::read_problems([one.machine]))
                 @if !one.conditions.is_empty() {

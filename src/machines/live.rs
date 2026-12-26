@@ -2051,6 +2051,17 @@ pub async fn serve_session(
                 // Readings too often are dropped; Hello came once already,
                 // and "forgotten" only ever follows a Forget (which ends the
                 // connection), so neither is kept here.
+                // #683: a Ghostship older than the check says it only as it
+                // refuses.
+                if let FromGhostship::Result { ok: false, message: said, .. }
+                | FromGhostship::Updated { message: said, .. } = &message
+                    && words::short_reason(said).is_some()
+                {
+                    let id = machine.clone();
+                    if let Err(error) = db.call(move |db| crate::machines::note_bus_blocked(db, &id)).await {
+                        eprintln!("A machine's AppArmor refusal couldn't be noted: {error}");
+                    }
+                }
                 // An answer goes to whoever is waiting for it (only answers
                 // to this machine's own requests count).
                 let reply = match &message {

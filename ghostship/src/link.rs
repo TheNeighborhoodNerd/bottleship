@@ -347,6 +347,29 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
     // First in the list, which has a longest length in Bottleship.
     let old_file = crate::stats::started_with_old_file(&settings.disks_dir)
         .then(|| ghostship_proto::FEATURE_OLD_FILE.to_string());
+    // #683: said before anyone presses Update, not only when it is refused.
+    // The system bus counts only where something allowed reads it: Docker's
+    // file mounts it everywhere, and a host that uses nothing loses nothing.
+    let reads_bus = current.allowed.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "disks_read"
+                | "network_read"
+                | "accounts_read"
+                | "disks_change"
+                | "network_change"
+                | "accounts_change"
+        )
+    });
+    let buses: Vec<&str> = settings
+        .systemd
+        .as_deref()
+        .into_iter()
+        .chain(reads_bus.then_some(settings.system_bus.as_str()))
+        .collect();
+    let bus_blocked = crate::bus::blocked_by_apparmor(&buses)
+        .await
+        .then(|| ghostship_proto::FEATURE_BUS_BLOCKED.to_string());
     let hello = FromGhostship::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: hostname(settings),
@@ -361,6 +384,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         allowed: current.allowed.clone(),
         features: old_file
             .into_iter()
+            .chain(bus_blocked)
             .chain([
                 ghostship_proto::inventory::FEATURE_INVENTORY.to_string(),
                 ghostship_proto::FEATURE_SECURITY.to_string(),
