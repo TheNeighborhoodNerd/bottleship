@@ -17,7 +17,7 @@ applies to them too.
 - They start at boot with nothing else to set up.
 - With Podman they can run as **your own account, with no root service**.
 
-**What you need:** Podman 4.4 or newer (`podman --version` says which) on a Linux computer that
+**What you need:** Podman 4.6 or newer (`podman --version` says which) on a Linux computer that
 uses systemd (Debian, Ubuntu, Fedora and most others do). On Debian or Ubuntu:
 `sudo apt install podman`. Some keys below need Podman 5; they say so. Every file in this guide
 was checked with Podman 5.4 on Debian 13 (the first example was run, the rest were read by

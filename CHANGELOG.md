@@ -2,6 +2,8 @@
 
 ## Unreleased (0.0.7)
 
+- **The Podman steps need Podman 4.6 or newer (fix).** The guides and the setup script said 4.4, but
+  the quadlet has a line that only 4.6 and newer understand.
 - **Choose how many rows your lists show, "All" included.** On your account page, under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.
 - **The delete question names your own web page check (fix).** Where a site, app or connection has the same address as a web page check of yours, the question now says that yours goes too.
 - **Importing again makes no doubles (fix).** After you deleted a check, the same Uptime Kuma file made a second app. An app that is here already is now left as it is, and the Kuma, Beszel and Homarr imports name the addresses that stay unchecked because their check was removed or their app is on no dashboard, with the way to **Removed checks**.
