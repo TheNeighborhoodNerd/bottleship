@@ -9,6 +9,7 @@
 //! memory for an hour: the page is only useful while one runs, and every
 //! action is in Activity anyway.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -219,6 +220,32 @@ pub fn start(
         }
     });
     Some(token)
+}
+
+/// The most of a host's message a row shows before the rest folds away.
+const BRIEF: usize = 160;
+
+/// What a row says of a host's message (#684): a short one whole, and of a
+/// long one its start, up to the first ": " where that says enough, or else
+/// cut between words.
+pub fn brief(said: &str) -> Cow<'_, str> {
+    // A refusal Bottleship knows is said in its own words (#683).
+    if let Some(plain) = words::short_reason(said) {
+        return plain.into();
+    }
+    if said.chars().count() <= BRIEF {
+        return said.into();
+    }
+    if let Some((head, _)) = said.split_once(": ")
+        && (24..=BRIEF).contains(&head.chars().count())
+    {
+        return head.into();
+    }
+    let start: String = said.chars().take(BRIEF).collect();
+    let whole = start
+        .rsplit_once(' ')
+        .map_or(start.as_str(), |(whole, _)| whole);
+    [whole, "…"].concat().into()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -67,16 +67,32 @@
     var typing = now && region.contains(now) && /^(INPUT|TEXTAREA|SELECT)$/.test(now.tagName);
     // Ticked containers (several at once, C2 task 13) stay ticked.
     var picked = region.querySelector('input[name="pick"]:checked') !== null;
-    return typing || picked || region.querySelector("details[open]") !== null;
+    return typing || picked || region.querySelector("details[open]:not([data-keep])") !== null;
+  };
+  // A fold marked data-keep (a host's whole message) stays open in the new
+  // copy, so the part around it still updates while it is read.
+  var fold = function (part, key) {
+    return Array.prototype.find.call(part.querySelectorAll("details[data-keep]"), function (one) {
+      return one.getAttribute("data-keep") === key;
+    });
+  };
+  var keepOpen = function (region, fresh) {
+    region.querySelectorAll("details[data-keep][open]").forEach(function (was) {
+      var same = fold(fresh, was.getAttribute("data-keep"));
+      if (same) same.open = true;
+    });
   };
   var swap = function (region, fresh) {
     var now = document.activeElement;
     var at = -1;
     if (now && region.contains(now)) at = Array.prototype.indexOf.call(region.querySelectorAll("*"), now);
     var copy = document.importNode(fresh, true);
+    var kept = now && region.contains(now) && now.closest("details[data-keep]");
     region.replaceWith(copy);
     if (at >= 0) {
-      var same = copy.querySelectorAll("*")[at];
+      // A fold is found by its name: something may have come in above it.
+      var named = kept && fold(copy, kept.getAttribute("data-keep"));
+      var same = named ? named.querySelector("summary") : copy.querySelectorAll("*")[at];
       if (same && same.tagName === now.tagName && typeof same.focus === "function") same.focus({ preventScroll: true });
     }
   };
@@ -100,6 +116,7 @@
             if (found.getAttribute("data-live") === name) fresh = found;
           });
           if (!fresh || busyInside(region)) return;
+          keepOpen(region, fresh);
           if (region.innerHTML !== fresh.innerHTML) swap(region, fresh);
         });
         failed = false;

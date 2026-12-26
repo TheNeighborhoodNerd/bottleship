@@ -6229,6 +6229,13 @@ main:has(> form[action$="/admin/network/device"]) > dl dd a { white-space: nowra
 .bulk-done { color: var(--done); }
 .bulk-refused { color: var(--problem); }
 .bulk-working { color: var(--accent); }
+/* The run's list (#684): names don't break inside a word, and what happened
+   gets the rest of the width. A phone's rows are blocks, and wrap. */
+table.container-table.bulk-run th, table.container-table.bulk-run td:not(:last-child) { white-space: nowrap; overflow-wrap: normal; }
+table.container-table.bulk-run :is(th, td):last-child { inline-size: 100%; }
+.bulk-said summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }
+.bulk-said p { margin: var(--s2) 0 0; max-inline-size: 90ch; overflow-wrap: anywhere; }
+@media (max-width: 40rem) { table.container-table.bulk-run th, table.container-table.bulk-run td:not(:last-child) { white-space: normal; overflow-wrap: anywhere; } }
 .bulk-no-answer { color: var(--important); }
 
 /* Containers C2 task 14: a machine's update window and its queue. */

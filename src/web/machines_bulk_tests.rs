@@ -81,3 +81,34 @@ fn refusals_show_ghostships_words() {
     );
     assert!(list.contains(words::BULK_WAITING));
 }
+
+/// #684: one reason for every row is said once, and a long message keeps its
+/// whole text behind a fold.
+#[test]
+fn a_long_refusal_is_short_in_the_row_and_whole_behind_the_fold() {
+    let long = [
+        "can't reach systemd at unix:path=/run/bus: ",
+        &"x".repeat(200),
+    ]
+    .concat();
+    let run = |second: ItemState| crate::machines::bulk::Run {
+        token: "t".into(),
+        action: ContainerAction::Update,
+        items: vec![
+            ("m".into(), "web".into(), ItemState::Refused(long.clone())),
+            ("m".into(), "db".into(), second),
+        ],
+        names: Default::default(),
+        started: 0,
+    };
+
+    let alike = run_list(&run(ItemState::Refused(long.clone()))).into_string();
+    assert_eq!(alike.matches(&long).count(), 1, "{alike}");
+    assert_eq!(alike.matches(words::BULK_DETAILS).count(), 1, "{alike}");
+    assert!(alike.contains("All 2 were refused"), "{alike}");
+
+    let apart = run_list(&run(ItemState::Waiting)).into_string();
+    assert!(!apart.contains("All 2 were refused"), "{apart}");
+    assert_eq!(apart.matches(words::BULK_DETAILS).count(), 1, "{apart}");
+    assert!(apart.contains("data-keep=\"m/web\""), "{apart}");
+}

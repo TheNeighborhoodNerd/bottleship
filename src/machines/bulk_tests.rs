@@ -45,3 +45,9 @@ fn a_run_is_finished_when_every_item_is() {
     run.items[1].2 = ItemState::NoAnswer;
     assert!(run.finished());
 }
+
+#[test]
+fn a_known_refusal_is_said_in_bottleships_own_words() {
+    let raw = "can't reach systemd: org.freedesktop.DBus.Error.AccessDenied: An AppArmor policy prevents this sender";
+    assert_eq!(brief(raw), crate::machines::words::APPARMOR_BUS);
+}
