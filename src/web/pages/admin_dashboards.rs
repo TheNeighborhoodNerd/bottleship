@@ -647,7 +647,12 @@ fn add_tile_form(
                 label.label for="width" { (ui.t(Text::TileWidthLabel)) }
                 (number_select("width", "width", MAX_WIDTH, 1))
                 label.label for="height" { (ui.t(Text::TileHeightLabel)) }
-                (number_select("height", "height", MAX_HEIGHT, 1))
+                select.text-input.size-select id="height" name="height" {
+                    option value="0" selected { (ui.t(Text::TileHeightAutomatic)) }
+                    @for number in 1..=MAX_HEIGHT {
+                        option value=(number) { (number) }
+                    }
+                }
             }
             div.field {
                 (access_select(ui, "access", None, html! { (ui.t(Text::TileAccessLegend)) }, &TILE_ACCESS, "same"))

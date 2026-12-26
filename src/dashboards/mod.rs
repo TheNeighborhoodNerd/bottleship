@@ -1073,6 +1073,9 @@ struct NewTile<'a> {
     after: Option<TileId>,
     /// An app or link as Homarr places one: a square, one cell on a phone.
     square: bool,
+    /// No height was chosen on the form: an app widget starts as tall as
+    /// what it shows ([`crate::boards::card_height`]).
+    fit: bool,
 }
 
 /// Who is writing, from where and when.
@@ -1093,7 +1096,22 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         form,
         after,
         square,
+        fit,
     } = *new;
+    let fitted = match form.widget.as_ref().and_then(|w| w.service.as_ref()) {
+        Some(service) if fit => Some(
+            crate::integrations::registry::find(db, service.key())?
+                .map_or(crate::boards::card_height::LEAST, |found| {
+                    crate::boards::card_height::starting_cells(&found)
+                }),
+        ),
+        _ => None,
+    };
+    // The old form's height goes no further than its own choices; the board
+    // takes all of a fitted one.
+    let height = fitted.map_or(form.height, |cells| {
+        u8::try_from(cells).map_or(MAX_HEIGHT, |cells| cells.min(MAX_HEIGHT))
+    });
     db.prepare(
         "INSERT INTO tiles (dashboard_id, position, kind, title, address, body, width, height,
                             machine_id)
@@ -1107,7 +1125,7 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         &form.address,
         &form.body,
         form.width,
-        form.height,
+        height,
         &form.machine,
     ))?;
     let tile = TileId::new(db.last_insert_rowid());
@@ -1122,12 +1140,14 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
     } else {
         (
             u16::from(form.width) * crate::boards::OLD_FORM_WIDTH_FACTOR,
-            u16::from(form.height),
+            fitted.unwrap_or_else(|| u16::from(form.height)),
         )
     };
     let square = square && matches!(form.kind, TileKind::App | TileKind::Link);
     let (size, on_phone) = if square {
         ((w, h.max(w)), (1, 1))
+    } else if fitted.is_some() {
+        ((w, h), (w, crate::boards::card_height::phone_rows(h)))
     } else {
         ((w, h), (w, h))
     };
@@ -1771,6 +1791,27 @@ impl Dashboards {
             .await
     }
 
+    /// How tall, in Base's cells, a new app card reading this connection
+    /// starts ([`crate::boards::card_height`]).
+    pub async fn app_card_cells(
+        &self,
+        _who: &AdminSession,
+        connection: i64,
+    ) -> Result<Option<u16>, AuthError> {
+        self.read(move |db| {
+            let kind: Option<String> = db
+                .prepare("SELECT kind FROM app_connections WHERE id = ?1")?
+                .query_row([connection], |row| row.get(0))
+                .optional()?;
+            let Some(kind) = kind else {
+                return Ok(None);
+            };
+            Ok(crate::integrations::registry::find(db, &kind)?
+                .map(|found| crate::boards::card_height::starting_cells(&found)))
+        })
+        .await
+    }
+
     /// The connections of one kind of app, for a new card that starts with it.
     pub async fn connections_of_app(
         &self,
@@ -1897,6 +1938,7 @@ impl Dashboards {
                     form: &form,
                     after: None,
                     square: false,
+                    fit: false,
                 };
                 let tile = insert_tile(db, &by, &new)?;
                 crate::boards::store::write_item(
@@ -2583,6 +2625,8 @@ impl Dashboards {
         now: i64,
     ) -> Result<Result<Option<TileId>, Vec<TileRefused>>, AuthError> {
         let site = self.site;
+        // A height of 0 is the form's "Automatic"; the check makes it 1.
+        let fit = form.height == 0;
         let form = match check_tile(&form) {
             Ok(form) => form,
             Err(refused) => return Ok(Err(refused)),
@@ -2615,6 +2659,7 @@ impl Dashboards {
                 form: &form,
                 after: None,
                 square: false,
+                fit,
             };
             Ok(Ok(Some(insert_tile(db, &by, &new)?)))
         })
@@ -2691,6 +2736,7 @@ impl Dashboards {
                         form: &heading.form,
                         after: heading_tile,
                         square: false,
+                        fit: false,
                     };
                     heading_tile = Some(insert_tile(db, &by, &new)?);
                     under = Some(&heading.form.title);
@@ -2701,6 +2747,7 @@ impl Dashboards {
                     form: &item.tile.form,
                     after: heading_tile,
                     square: true,
+                    fit: false,
                 };
                 let tile = insert_tile(db, &by, &new)?;
                 if let Some(word) = &item.icon
