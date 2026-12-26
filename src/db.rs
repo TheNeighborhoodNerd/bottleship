@@ -1453,6 +1453,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "check_group_parents",
         sql: include_str!("../migrations/0253_check_group_parents.sql"),
     },
+    Migration {
+        version: 254,
+        name: "rows_a_page",
+        sql: include_str!("../migrations/0254_rows_a_page.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so

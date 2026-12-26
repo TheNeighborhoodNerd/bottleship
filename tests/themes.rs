@@ -791,6 +791,7 @@ async fn personal_switches_are_per_account_and_in_the_data_download() {
                 high_contrast: true,
                 larger_text: false,
                 less_motion: true,
+                rows: None,
             },
         )
         .await
@@ -1911,6 +1912,35 @@ async fn a_press_while_a_page_comes_in_has_its_script() {
         .await;
     let still = server.get(&mut robin, "/account").await;
     assert!(!still.body.contains("arrive.js"), "{}", still.body);
+}
+
+/// A person's own rows a page, from the account page: every list starts with
+/// it, and a choice under a list changes only that view.
+#[tokio::test]
+async fn each_person_sets_how_many_rows_their_lists_show() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "robin").await;
+    let chosen =
+        |body: &str, value: &str| body.contains(&format!("<option value=\"{value}\" selected>"));
+
+    let account = server.get(&mut admin, "/account").await;
+    assert!(chosen(&account.body, ""), "{}", account.body);
+    server.post(&mut admin, "/account/look", "rows=all").await;
+    let account = server.get(&mut admin, "/account").await;
+    assert!(chosen(&account.body, "all"), "{}", account.body);
+    let users = server.get(&mut admin, "/admin/users").await;
+    assert!(chosen(&users.body, "all"), "{}", users.body);
+    let users = server.get(&mut admin, "/admin/users?per=10").await;
+    assert!(chosen(&users.body, "10"), "{}", users.body);
+    // Theirs alone, and a number that isn't offered is no choice.
+    let robins = server.get(&mut robin, "/account").await;
+    assert!(chosen(&robins.body, ""), "{}", robins.body);
+    server.post(&mut admin, "/account/look", "rows=7").await;
+    let account = server.get(&mut admin, "/account").await;
+    assert!(chosen(&account.body, ""), "{}", account.body);
+    let users = server.get(&mut admin, "/admin/users").await;
+    assert!(chosen(&users.body, "25"), "{}", users.body);
 }
 
 // ----- personal switches on the account page (task 10) ----------------------

@@ -83,6 +83,24 @@ pub struct PersonalLook {
     pub high_contrast: bool,
     pub larger_text: bool,
     pub less_motion: bool,
+    /// Rows a page in lists; `None`: each list's own number.
+    pub rows: Option<usize>,
+}
+
+/// The stored number for [`PersonalLook::rows`]: 0 is all.
+fn rows_kept(rows: Option<usize>) -> Option<i64> {
+    match rows {
+        Some(crate::web::user_table::ALL) => Some(0),
+        rows => rows.and_then(|rows| i64::try_from(rows).ok()),
+    }
+}
+
+/// And back.
+fn rows_read(kept: Option<i64>) -> Option<usize> {
+    match kept? {
+        0 => Some(crate::web::user_table::ALL),
+        rows => usize::try_from(rows).ok(),
+    }
 }
 
 /// Reads row `id` of `site_looks`.
@@ -485,13 +503,15 @@ impl Auth {
         self.read(move |db, _| {
             Ok(db
                 .prepare(
-                    "SELECT high_contrast, larger_text, less_motion FROM accounts WHERE id = ?1",
+                    "SELECT high_contrast, larger_text, less_motion, rows_a_page FROM accounts
+                     WHERE id = ?1",
                 )?
                 .query_row([who.get()], |row| {
                     Ok(PersonalLook {
                         high_contrast: row.get(0)?,
                         larger_text: row.get(1)?,
                         less_motion: row.get(2)?,
+                        rows: rows_read(row.get(3)?),
                     })
                 })
                 .optional()?
@@ -541,13 +561,15 @@ impl Auth {
         let id = who.account_id();
         self.run(move |db, _| {
             db.execute(
-                "UPDATE accounts SET high_contrast = ?2, larger_text = ?3, less_motion = ?4
+                "UPDATE accounts SET high_contrast = ?2, larger_text = ?3, less_motion = ?4,
+                     rows_a_page = ?5
                  WHERE id = ?1",
                 (
                     id.get(),
                     look.high_contrast,
                     look.larger_text,
                     look.less_motion,
+                    rows_kept(look.rows),
                 ),
             )?;
             Ok(())

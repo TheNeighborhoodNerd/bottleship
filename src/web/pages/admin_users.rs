@@ -28,7 +28,7 @@ use crate::web::ui::{
     page, problem_list, row_box_name, screen_reader_context, secondary_button, submit_button,
     text_field,
 };
-use crate::web::user_table::{self, Key, PAGE_SIZES, View};
+use crate::web::user_table::{self, ALL, Key, PAGE_SIZES, View, size_word};
 use crate::web::{Context, Posted, now};
 
 /// The ranks someone can be given in the table, highest first (never
@@ -299,8 +299,8 @@ fn search_bar(ui: &Ui, view: &View) -> Markup {
                 label for="users-per" { (ui.t(Text::UsersPerPageLabel)) }
                 (' ')
                 select.text-input id="users-per" name="per" {
-                    @for size in PAGE_SIZES {
-                        option value=(size) selected[size == view.size] { (size) }
+                    @for size in PAGE_SIZES.into_iter().chain([ALL]) {
+                        option value=(size_word(size)) selected[size == view.size] { (crate::web::pieces::words::size_label(size)) }
                     }
                 }
             }

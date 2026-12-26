@@ -176,7 +176,7 @@ impl Filter {
             sort: None,
             page,
             size,
-            usual: list::DEFAULT_SIZE,
+            usual: list::usual_size(list::DEFAULT_SIZE),
             cols: None,
         };
         let shown = list::Page::of(rows.len(), &view);
