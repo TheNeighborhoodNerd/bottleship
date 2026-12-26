@@ -57,6 +57,7 @@
 - **An app card with graphs starts tall enough to show them.** Adding an app widget from a dashboard's form now picks its height by itself (Automatic), and the board editor gives a new app card the same room, so graphs and longer lists aren't out of sight until you resize. A height you choose stays yours, and cards already on a board don't change.
 - **Leaving the page during an import from a host ends it there too (fix).** The host removes its copy right away. Imports and image downloads and uploads no longer wait for each other, and a slow one that is still going keeps its place.
 - **A long import from a host, or a big image to download, is no longer stopped after a minute (fix).** The page now waits while the host is still copying.
+- **A file that is too big for its import says so (fix),** with the most it takes, the file's size if known, and what helps. It said the copy wasn't whole, or that it was the wrong file.
 
 ## 0.0.6 (2026-12-25)
 

@@ -195,10 +195,14 @@ pub async fn alerts(_who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = uploaded.file else {
         return refused(
             ADMIN_IMPORT_ALERTS,
-            if uploaded.too_big {
-                words::ALERTS_NOT_READ
+            &if uploaded.too_big {
+                words::too_big(
+                    words::ALERTS_FROM,
+                    None,
+                    crate::imports::dozzle::MAX_BYTES as u64,
+                )
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -293,10 +297,10 @@ pub async fn devices(_who: AdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_DEVICES,
-            if too_big {
-                words::DEVICES_NOT_READ
+            &if too_big {
+                words::too_big(words::DEVICES_FROM, None, scanopy::MAX_BYTES as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -429,10 +433,10 @@ pub async fn stacks(who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_STACKS,
-            if too_big {
-                words::STACKS_NOT_READ
+            &if too_big {
+                words::too_big(words::STACKS_FROM, None, portainer::MAX_UPLOAD as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -716,10 +720,10 @@ pub async fn homelable(_who: AdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_HOMELABLE,
-            if too_big {
-                words::HOMELABLE_NOT_READ
+            &if too_big {
+                words::too_big(words::HOMELABLE_APP, None, homelable::MAX_BYTES as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
