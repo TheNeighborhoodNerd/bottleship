@@ -375,6 +375,7 @@ pub fn look_tabs(ui: &Ui, current: &str) -> Markup {
 
 /// `GET /admin/look`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    crate::web::pages::admin_look_more::ask_behind(&context);
     let message = match context.query.get("notice") {
         Some("applied") => Some((NoticeKind::Done, Text::LookAppliedNotice)),
         Some("undone") => Some((NoticeKind::Done, Text::LookUndoneNotice)),
