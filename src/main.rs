@@ -382,6 +382,7 @@ async fn run(
     if let Err(error) = bottleship::backup::make::clear_work(&config.data_dir) {
         eprintln!("Bottleship could not tidy its backup work folder: {error}");
     }
+    bottleship::imports::from_host::clear_all(&config.data_dir);
     // Step 29: widget tiles from before app connections move onto them (their
     // keys sealed again for the connection). Tried again at every start.
     match bottleship::connections::Connections::new(db.clone(), auth.widget_sealer())
