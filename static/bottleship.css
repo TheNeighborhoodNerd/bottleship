@@ -4807,7 +4807,7 @@ main > form.users-search > :is(label, .text-input, .button) { margin: 0; }
 .container-table { inline-size: 100%; border-collapse: collapse; }
 .container-table th, .container-table td { text-align: start; padding: var(--s2); border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
 .container-table thead th a { font-weight: 700; }
-.container-table tr.container-problem th, .container-table tr.container-problem td { background: var(--accent-soft); }
+.container-table tr.container-problem > :is(th, td) { background: color-mix(in srgb, var(--problem) 13%, transparent); }
 @media (max-width: 40rem) { .container-table thead { position: absolute; inset-inline-start: -999rem; } .container-table tr { display: block; margin-block-end: var(--s3); } .container-table th, .container-table td { display: block; border: 0; padding-block: 0.1rem; } }
 
 /* An admin's "Refresh" on a connected item (outside the part the script

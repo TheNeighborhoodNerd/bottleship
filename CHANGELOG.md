@@ -76,6 +76,7 @@
 - **The Add form no longer waits long for a slow host (fix).** Where the engine wasn't known yet, the blank form could wait half a minute to hear it; it now opens after a few seconds.
 - **Pods are groups in the Containers list.** A pod has a row of its own that opens and closes, with its containers under it: how many there are, the worst state among them, its ports and address, and whether one of them has a newer image. It works for pods from Quadlet files and pods made by hand. Ticking a pod ticks its containers; Stop, Kill, Restart, Pause and Update then name them and ask first while they are out of sight. A search or filter that finds a container inside opens its pod, and a pod is never split over two pages. The small extra container Podman makes for each pod is no longer listed. Needs Ghostship 0.0.7 on the host; until then the list is as before.
 - **Podman hosts now say when a container is unhealthy, and alert about it (fix).** Podman leaves the health check out of the list Ghostship read, so an unhealthy container looked like any other running one there. The Containers list and the pods now show it, and Podman hosts send the same "unhealthy" alert as Docker hosts: one when it starts, and one when the container has been well for five minutes. A container that is only starting isn't unhealthy. After the update, a container that has been unhealthy for a while is told once.
+- **An unhealthy container's row is red (fix).** In the Containers list it had the page's own green behind it.
 
 ## 0.0.6 (2026-12-25)
 
