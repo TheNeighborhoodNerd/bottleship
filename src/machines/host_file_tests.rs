@@ -578,6 +578,23 @@ fn variables_the_page_cannot_compare_are_named() {
     assert_eq!(yours_left_out(&own, &file), ["Environment=GHOSTSHIP_OWN=…"]);
 }
 
+/// Docker's older spelling is the same line, not one the file leaves out.
+#[test]
+fn the_older_apparmor_spelling_is_the_same_line() {
+    let own = OwnFile {
+        unconfined: true,
+        lines: ghostship_proto::own_file::settings(
+            "PodmanArgs=--security-opt=apparmor:unconfined\n",
+        ),
+        ..OwnFile::default()
+    };
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(own.clone());
+    let file = steps(Kind::RootPodman, &asked).file;
+    assert_eq!(file.matches("apparmor=unconfined").count(), 1, "{file}");
+    assert!(yours_left_out(&own, &file).is_empty());
+}
+
 /// #683: where the host has AppArmor's limit off, the new file keeps it off.
 #[test]
 fn a_new_file_keeps_apparmors_limit_off() {

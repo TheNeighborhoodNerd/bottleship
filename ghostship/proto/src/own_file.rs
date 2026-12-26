@@ -58,13 +58,21 @@ pub fn settings(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a security option takes AppArmor's limit off, in either spelling
+/// (`apparmor:unconfined` is Docker's older one).
+#[must_use]
+pub fn takes_apparmor_off(option: &str) -> bool {
+    ["apparmor=unconfined", "apparmor:unconfined"]
+        .iter()
+        .any(|spelled| option.contains(spelled))
+}
+
 /// Whether the file itself takes AppArmor's limit off.
 #[must_use]
 pub fn unconfined(text: &str) -> bool {
     whole_lines(text).iter().any(|line| {
-        line.split_once('=').is_some_and(|(key, value)| {
-            key.trim() == "PodmanArgs" && value.contains("apparmor=unconfined")
-        })
+        line.split_once('=')
+            .is_some_and(|(key, value)| key.trim() == "PodmanArgs" && takes_apparmor_off(value))
     })
 }
 
@@ -207,6 +215,7 @@ fn ours(key: &str, value: &str) -> bool {
         "HealthCmd" => value == r#"["/usr/local/bin/ghostship","healthcheck"]"#,
         "PodmanArgs" => {
             value == "--security-opt=apparmor=unconfined"
+                || value == "--security-opt=apparmor:unconfined"
                 || value.strip_prefix("--group-add=").is_some_and(|group| {
                     !group.is_empty()
                         && group
@@ -284,6 +293,9 @@ mod tests {
         );
         assert!(!lines.join("\n").contains("hidden"));
         assert!(!unconfined(text));
+        assert!(unconfined(
+            "PodmanArgs=--security-opt apparmor:unconfined\n"
+        ));
         assert!(unconfined(
             "PodmanArgs=--security-opt=apparmor=unconfined\n"
         ));

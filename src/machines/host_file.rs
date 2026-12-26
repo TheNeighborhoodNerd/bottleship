@@ -174,8 +174,9 @@ pub fn yours_left_out(own: &OwnFile, file: &str) -> Vec<String> {
             .is_some_and(|volume| volume.split(':').nth(1) == Some("/data"));
         // A hidden value can't be compared: the line is listed, unless it
         // is a variable, which [`yours_to_compare`] names.
+        let spelled = line.replace("apparmor:unconfined", "apparmor=unconfined");
         let same =
-            new.contains(line) && (line.starts_with("Environment=") || !line.ends_with("=…"));
+            new.contains(&spelled) && (line.starts_with("Environment=") || !line.ends_with("=…"));
         if same
             || left.contains(line)
             || (data && carried)
