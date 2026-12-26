@@ -1096,6 +1096,14 @@ pub const MAX_NEIGHBOURS: usize = 1000;
 /// is never shown as something it isn't.
 pub const MAX_DEVICE_NAME: usize = 64;
 
+/// The most feature words Bottleship reads from one Hello. Bottleship 0.0.6
+/// and older read the first 64, so a newer word goes at the end of the list.
+pub const MAX_FEATURES: usize = 96;
+
+/// The most characters those words take, joined by commas: the room they are
+/// kept in.
+pub const MAX_FEATURES_LENGTH: usize = 1000;
+
 /// In a Hello: this Ghostship runs with an older file, to be replaced by the
 /// one Bottleship shows. Not a thing it can do, but this list is stored for
 /// each machine already.

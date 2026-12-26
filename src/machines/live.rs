@@ -1479,7 +1479,7 @@ pub async fn serve_session(
     // Step 52: device names only from a Ghostship that says it sends them.
     let wants_names = names_understood(&greeting);
     // Step 52: the service check and wake, only for a Ghostship that knows them.
-    let features = |word: &str| matches!(&greeting, FromGhostship::Hello { features, .. } if features.iter().take(crate::machines::MAX_WORDS).any(|w| w == word));
+    let features = |word: &str| matches!(&greeting, FromGhostship::Hello { features, .. } if features.iter().take(crate::machines::MAX_FEATURES).any(|w| w == word));
     let knows_services = features(ghostship_proto::services::FEATURE_SERVICES);
     let mut checks_services = knows_services
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "services"));
@@ -1502,7 +1502,7 @@ pub async fn serve_session(
     let listed: Vec<String> = match &greeting {
         FromGhostship::Hello { features, .. } => features
             .iter()
-            .take(crate::machines::MAX_WORDS)
+            .take(crate::machines::MAX_FEATURES)
             .cloned()
             .collect(),
         _ => Vec::new(),

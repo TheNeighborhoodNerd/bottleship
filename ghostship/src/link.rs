@@ -374,9 +374,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         ),
         rootless,
     );
-    // First in the list, which has a longest length in Bottleship.
-    let old_file = crate::stats::started_with_old_file(&settings.disks_dir)
-        .then(|| ghostship_proto::FEATURE_OLD_FILE.to_string());
+    let old_file = crate::stats::started_with_old_file(&settings.disks_dir);
     // #683: said before anyone presses Update, not only when it is refused.
     // The system bus counts only where something allowed reads it: Docker's
     // file mounts it everywhere, and a host that uses nothing loses nothing.
@@ -397,9 +395,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
         .into_iter()
         .chain(reads_bus.then_some(settings.system_bus.as_str()))
         .collect();
-    let bus_blocked = crate::bus::blocked_by_apparmor(&buses)
-        .await
-        .then(|| ghostship_proto::FEATURE_BUS_BLOCKED.to_string());
+    let bus_blocked = crate::bus::blocked_by_apparmor(&buses).await;
     let hello = FromGhostship::Hello {
         version: env!("CARGO_PKG_VERSION").to_string(),
         hostname: hostname(settings),
@@ -412,69 +408,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
             &settings.proc_dir,
         )),
         allowed: current.allowed.clone(),
-        features: old_file
-            .into_iter()
-            .chain(bus_blocked)
-            .chain([ghostship_proto::own_file::FEATURE_OWN_FILE.to_string()])
-            .chain([
-                ghostship_proto::inventory::FEATURE_INVENTORY.to_string(),
-                ghostship_proto::FEATURE_SECURITY.to_string(),
-                ghostship_proto::inventory::FEATURE_HOSTWATCH.to_string(),
-                ghostship_proto::services::FEATURE_SERVICES.to_string(),
-                ghostship_proto::services::FEATURE_WAKE.to_string(),
-                ghostship_proto::FEATURE_NAMES.to_string(),
-                ghostship_proto::passkey::FEATURE_PASSKEY.to_string(),
-                ghostship_proto::trouble::FEATURE_CONTAINERS_NOW.to_string(),
-                ghostship_proto::kinds::FEATURE_KINDS.to_string(),
-                ghostship_proto::services::FEATURE_GREETINGS.to_string(),
-                ghostship_proto::services::FEATURE_CERTS.to_string(),
-                ghostship_proto::services::FEATURE_IDENTIFY.to_string(),
-                ghostship_proto::apps::FEATURE_APPS.to_string(),
-                ghostship_proto::lldp::FEATURE_LLDP.to_string(),
-                ghostship_proto::vms::FEATURE_VMS.to_string(),
-                ghostship_proto::scan::FEATURE_SCAN.to_string(),
-                ghostship_proto::snmp::FEATURE_SNMP.to_string(),
-                ghostship_proto::snmp::FEATURE_SNMP_COUNTERS.to_string(),
-                ghostship_proto::units::FEATURE_UNITS.to_string(),
-                ghostship_proto::inspect::FEATURE_INSPECT.to_string(),
-                ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT.to_string(),
-                ghostship_proto::processes::FEATURE_PROCESSES.to_string(),
-                ghostship_proto::reveal::FEATURE_REVEAL.to_string(),
-                ghostship_proto::podman::FEATURE_POD_CREATE.to_string(),
-                ghostship_proto::create::FEATURE_CREATE.to_string(),
-                ghostship_proto::create::FEATURE_PORT_ADDRESSES.to_string(),
-                ghostship_proto::terminal::FEATURE_CONSOLE.to_string(),
-                ghostship_proto::engine_info::FEATURE_ENGINE_INFO.to_string(),
-                ghostship_proto::storage_create::FEATURE_STORAGE_CREATE.to_string(),
-                ghostship_proto::events::FEATURE_EVENTS.to_string(),
-                ghostship_proto::images::FEATURE_IMAGES.to_string(),
-                ghostship_proto::app_files::FEATURE_APP_FILES.to_string(),
-                ghostship_proto::import_files::FEATURE.to_string(),
-                ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES.to_string(),
-                ghostship_proto::inspect::FEATURE_CONTAINER_STATS.to_string(),
-                ghostship_proto::host_live::FEATURE_HOST_LIVE.to_string(),
-                ghostship_proto::system::FEATURE_SYSTEM_LOGS.to_string(),
-                ghostship_proto::host_sheets::FEATURE_DISKS.to_string(),
-                ghostship_proto::host_sheets::FEATURE_NETWORK.to_string(),
-                ghostship_proto::host_sheets::FEATURE_ACCOUNTS.to_string(),
-                ghostship_proto::host_changes::FEATURE_CHANGES.to_string(),
-                ghostship_proto::storage::FEATURE_STORAGE.to_string(),
-                ghostship_proto::storage::FEATURE_PRUNE.to_string(),
-                ghostship_proto::logs::FEATURE_LOG_SEARCH.to_string(),
-                ghostship_proto::logs::FEATURE_LOG_REGEX.to_string(),
-                ghostship_proto::logs::FEATURE_LOG_COUNTS.to_string(),
-                ghostship_proto::logs::FEATURE_LOG_FILTERS.to_string(),
-                ghostship_proto::storage::FEATURE_CONTAINER_SIZES.to_string(),
-                ghostship_proto::podman::FEATURE_PODS.to_string(),
-                ghostship_proto::alerts::FEATURE_ALERT_RULES.to_string(),
-                ghostship_proto::updates::FEATURE_UPDATE_CHECK.to_string(),
-                ghostship_proto::registries::FEATURE_REGISTRIES.to_string(),
-                ghostship_proto::stacks::FEATURE_STACKS.to_string(),
-                ghostship_proto::stacks::FEATURE_STACK_FILES.to_string(),
-                ghostship_proto::stacks::FEATURE_COMPOSE_DEPLOY.to_string(),
-                ghostship_proto::FEATURE_MORE_ACTIONS.to_string(),
-            ])
-            .collect(),
+        features: feature_words(old_file, bus_blocked),
         seat,
     };
     let mut cpu = crate::stats::Before::default();
@@ -2188,10 +2122,95 @@ async fn running_image(docker: &bollard::Docker, name: &str) -> Option<Runs> {
     Some((found.image, name.map(crate::update_check::counted_name)))
 }
 
+/// The feature words of a Hello. Bottleship reads at most
+/// [`ghostship_proto::MAX_FEATURES`], and 0.0.6 and older the first 64: a new
+/// word goes at the end.
+fn feature_words(old_file: bool, bus_blocked: bool) -> Vec<String> {
+    // First: a flag every release since it came in must see.
+    old_file
+        .then_some(ghostship_proto::FEATURE_OLD_FILE)
+        .into_iter()
+        .chain([
+            ghostship_proto::inventory::FEATURE_INVENTORY,
+            ghostship_proto::FEATURE_SECURITY,
+            ghostship_proto::inventory::FEATURE_HOSTWATCH,
+            ghostship_proto::services::FEATURE_SERVICES,
+            ghostship_proto::services::FEATURE_WAKE,
+            ghostship_proto::FEATURE_NAMES,
+            ghostship_proto::passkey::FEATURE_PASSKEY,
+            ghostship_proto::trouble::FEATURE_CONTAINERS_NOW,
+            ghostship_proto::kinds::FEATURE_KINDS,
+            ghostship_proto::services::FEATURE_GREETINGS,
+            ghostship_proto::services::FEATURE_CERTS,
+            ghostship_proto::services::FEATURE_IDENTIFY,
+            ghostship_proto::apps::FEATURE_APPS,
+            ghostship_proto::lldp::FEATURE_LLDP,
+            ghostship_proto::vms::FEATURE_VMS,
+            ghostship_proto::scan::FEATURE_SCAN,
+            ghostship_proto::snmp::FEATURE_SNMP,
+            ghostship_proto::snmp::FEATURE_SNMP_COUNTERS,
+            ghostship_proto::units::FEATURE_UNITS,
+            ghostship_proto::inspect::FEATURE_INSPECT,
+            ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT,
+            ghostship_proto::processes::FEATURE_PROCESSES,
+            ghostship_proto::reveal::FEATURE_REVEAL,
+            ghostship_proto::podman::FEATURE_POD_CREATE,
+            ghostship_proto::create::FEATURE_CREATE,
+            ghostship_proto::create::FEATURE_PORT_ADDRESSES,
+            ghostship_proto::terminal::FEATURE_CONSOLE,
+            ghostship_proto::engine_info::FEATURE_ENGINE_INFO,
+            ghostship_proto::storage_create::FEATURE_STORAGE_CREATE,
+            ghostship_proto::events::FEATURE_EVENTS,
+            ghostship_proto::images::FEATURE_IMAGES,
+            ghostship_proto::app_files::FEATURE_APP_FILES,
+            ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES,
+            ghostship_proto::inspect::FEATURE_CONTAINER_STATS,
+            ghostship_proto::host_live::FEATURE_HOST_LIVE,
+            ghostship_proto::system::FEATURE_SYSTEM_LOGS,
+            ghostship_proto::host_sheets::FEATURE_DISKS,
+            ghostship_proto::host_sheets::FEATURE_NETWORK,
+            ghostship_proto::host_sheets::FEATURE_ACCOUNTS,
+            ghostship_proto::host_changes::FEATURE_CHANGES,
+            ghostship_proto::storage::FEATURE_STORAGE,
+            ghostship_proto::storage::FEATURE_PRUNE,
+            ghostship_proto::logs::FEATURE_LOG_SEARCH,
+            ghostship_proto::logs::FEATURE_LOG_REGEX,
+            ghostship_proto::logs::FEATURE_LOG_COUNTS,
+            ghostship_proto::logs::FEATURE_LOG_FILTERS,
+            ghostship_proto::storage::FEATURE_CONTAINER_SIZES,
+            ghostship_proto::podman::FEATURE_PODS,
+            ghostship_proto::alerts::FEATURE_ALERT_RULES,
+            ghostship_proto::updates::FEATURE_UPDATE_CHECK,
+            ghostship_proto::registries::FEATURE_REGISTRIES,
+            ghostship_proto::stacks::FEATURE_STACKS,
+            ghostship_proto::stacks::FEATURE_STACK_FILES,
+            ghostship_proto::stacks::FEATURE_COMPOSE_DEPLOY,
+            ghostship_proto::FEATURE_MORE_ACTIONS,
+            // Since 0.0.7.
+            ghostship_proto::own_file::FEATURE_OWN_FILE,
+            ghostship_proto::import_files::FEATURE,
+        ])
+        .chain(bus_blocked.then_some(ghostship_proto::FEATURE_BUS_BLOCKED))
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_feature_words_reach_every_bottleship() {
+        let words = feature_words(true, true);
+        assert!(words.len() <= ghostship_proto::MAX_FEATURES);
+        assert!(words.join(",").len() <= ghostship_proto::MAX_FEATURES_LENGTH);
+        // The last word 0.0.6 knows stays within the 64 it reads.
+        let last = words
+            .iter()
+            .position(|word| word == ghostship_proto::FEATURE_MORE_ACTIONS);
+        assert!(last.is_some_and(|at| at < 64), "{last:?}");
+    }
 
     #[test]
     fn only_a_download_makes_the_registrys_answer_old() {
