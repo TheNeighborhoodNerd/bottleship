@@ -59,6 +59,8 @@ pub enum Problem {
     Missing,
     /// It kept changing while it was copied.
     Busy,
+    /// Bigger than its import takes ([`most`]); its size, if the host said.
+    TooBig(Option<u64>),
     /// Not a file that can be read.
     Odd,
     Io(std::io::Error),
@@ -72,12 +74,49 @@ impl From<std::io::Error> for Problem {
 
 impl From<Answer> for Problem {
     fn from(answer: Answer) -> Self {
+        if let Answer::Refused(why) = &answer
+            && let Some(size) = ghostship_proto::app_files::said_too_big(why)
+        {
+            return Self::TooBig(size);
+        }
         Self::Host(answer)
     }
 }
 
-/// Copies an app's file here.
+/// The biggest file the import from `app` reads, uploaded or from a host;
+/// for Portainer, its folder of stacks.
+pub fn most(app: App) -> u64 {
+    match app {
+        App::UptimeKuma => MAX_BYTES.min(crate::uptime::kuma::MAX_DB_BYTES),
+        App::Beszel => MAX_BYTES.min(super::beszel::MAX_BYTES),
+        App::Portainer => MAX_BYTES,
+        App::Homarr => crate::homepage::homarr_db::MAX_BYTES as u64,
+        App::Homepage => crate::homepage::MAX_BYTES as u64,
+        App::Dozzle => super::dozzle::MAX_BYTES as u64,
+        App::Caddy => crate::caddy::bring::MAX_BYTES as u64,
+        App::Homelable => super::homelable::MAX_BYTES as u64,
+    }
+}
+
+/// Copies an app's file here, if its import takes one that big.
 pub async fn fetch(
+    hub: &Hub,
+    data_dir: &Path,
+    machine: &str,
+    container: &str,
+    app: App,
+) -> Result<Copied, Problem> {
+    let copied = bring(hub, data_dir, machine, container, app).await?;
+    if app != App::Portainer {
+        let size = tokio::fs::metadata(copied.path()).await?.len();
+        if size > most(app) {
+            return Err(Problem::TooBig(Some(size)));
+        }
+    }
+    Ok(copied)
+}
+
+async fn bring(
     hub: &Hub,
     data_dir: &Path,
     machine: &str,
@@ -220,7 +259,17 @@ impl Source<'_> {
         } else {
             size
         };
-        let read = self.pages(&copy, size, name).await;
+        // Before any of it comes over. A database's log is counted with it
+        // once the two are put together.
+        let most = match part {
+            Part::File => most(self.app),
+            Part::Log => MAX_BYTES,
+        };
+        let read = if size > most + AROUND {
+            Err(Problem::TooBig(Some(size)))
+        } else {
+            self.pages(&copy, size, name).await
+        };
         on_host.end().await;
         read.map(|()| true)
     }
@@ -229,9 +278,6 @@ impl Source<'_> {
     /// thousands of them.
     async fn pages(&self, copy: &str, size: u64, name: &str) -> Result<(), Problem> {
         use tokio::io::AsyncWriteExt;
-        if size > MAX_BYTES + AROUND {
-            return Err(Problem::Odd);
-        }
         let path = self.into.join([name, ".tar"].concat());
         let mut file = tokio::fs::File::create(path).await?;
         let whole = PAGE_BYTES as u64;

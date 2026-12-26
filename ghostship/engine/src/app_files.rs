@@ -105,7 +105,8 @@ impl Source<'_> {
 
     async fn copy(&self, data: &Path, copy: &str, size: u64) -> Result<u64, String> {
         if size > MAX_BYTES {
-            return Err(format!("{}'s file is too big to copy", self.target.name));
+            let file = format!("{}'s file", self.target.name);
+            return Err(ghostship_proto::app_files::too_big(&file, size));
         }
         let slow = self.docker.clone().with_timeout(Duration::from_secs(600));
         let reading = slow.download_from_container(

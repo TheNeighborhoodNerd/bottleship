@@ -123,6 +123,24 @@ impl App {
     }
 }
 
+const TOO_BIG: &str = " is too big to copy";
+
+/// A host's refusal of a file over [`MAX_BYTES`], with its size.
+pub fn too_big(file: &str, size: u64) -> String {
+    format!("{file}{TOO_BIG} ({size} bytes)")
+}
+
+/// Whether a refusal is [`too_big`], and the size if it says so: a Ghostship
+/// before 0.0.7 doesn't.
+pub fn said_too_big(why: &str) -> Option<Option<u64>> {
+    let (_, rest) = why.rsplit_once(TOO_BIG)?;
+    let size = rest
+        .trim()
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(" bytes)"));
+    Some(size.and_then(|size| size.parse().ok()))
+}
+
 /// Which file of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -253,5 +271,12 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_refusal_for_size_is_known_with_or_without_the_size() {
+        assert_eq!(said_too_big(&too_big("kuma's file", 9)), Some(Some(9)));
+        assert_eq!(said_too_big("kuma's file is too big to copy"), Some(None));
+        assert_eq!(said_too_big("the engine didn't answer"), None);
     }
 }
