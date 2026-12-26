@@ -13,7 +13,7 @@ This guide helps you set up Bottleship on your home server.
 - **Podman** (recommended) or **Docker**. Pick one; the guide shows both.
   - **Podman** runs Bottleship as your own account, with no root service, and starts it
     with your server like any other service. On Debian 13, Ubuntu 24.04 or newer:
-    `sudo apt install podman catatonit` (Podman 4.4 or newer; `podman --version` says which).
+    `sudo apt install podman catatonit` (Podman 4.6 or newer; `podman --version` says which).
     `catatonit` lets rootless Podman start pods; without it, apps grouped in a pod don't start.
   - **Docker**, with Docker Compose. On Debian or Ubuntu:
     `sudo apt install docker.io docker-compose` (on Ubuntu, `docker-compose-v2` in place of `docker-compose`; then `docker compose version` should answer).
