@@ -133,8 +133,28 @@ fn help() -> String {
     )
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+/// What is still being written when Ghostship is told to stop gets this long.
+const WRITING: Duration = Duration::from_secs(1);
+
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Ghostship couldn't start: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(command());
+    // Waiting work is dropped where it is; a file being put in place on
+    // another thread is finished first.
+    runtime.shutdown_timeout(WRITING);
+    code
+}
+
+async fn command() -> std::process::ExitCode {
     // TLS for a Bottleship behind https.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -151,7 +171,13 @@ async fn main() -> std::process::ExitCode {
     }
     let done = match args.first().map(String::as_str) {
         None | Some("run") => {
-            run(settings).await;
+            // An update cut short by this is put right at the next start,
+            // from its journal, as after a kill.
+            tokio::select! {
+                biased;
+                () = told_to_stop() => eprintln!("Ghostship was told to stop."),
+                () = run(settings) => {}
+            }
             Ok(())
         }
         Some("pair") => match args.get(1) {
