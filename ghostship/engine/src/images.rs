@@ -528,6 +528,15 @@ fn path(data: &Path, name: &str, ending: &str) -> Result<PathBuf, String> {
     Ok(folder(data).join(format!("{name}.{ending}")))
 }
 
+/// Removes what a stop in the middle of a move or an import left behind.
+/// For the start, before anything can be moving.
+pub fn clear_moves(data: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(folder(data)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Takes one of the [`MAX_MOVES`] places for `name`, or says why not.
 /// Places older than [`MOVE_SECONDS`] are given back first; their names
 /// come back so their files can go.

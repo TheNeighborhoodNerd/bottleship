@@ -41,6 +41,23 @@ fn scratch() -> tempfile::TempDir {
 }
 
 #[tokio::test]
+async fn nothing_half_moved_is_left_after_a_start() {
+    let dir = scratch();
+    // Nothing there yet is fine.
+    clear_moves(dir.path()).unwrap();
+    let name = "00112233445566778899aabbccddeeff";
+    import_start(dir.path(), name, 5).await.unwrap();
+    std::fs::write(dir.path().join("keys"), "kept").unwrap();
+    clear_moves(dir.path()).unwrap();
+    assert!(!folder(dir.path()).exists());
+    assert!(dir.path().join("keys").exists());
+    release(dir.path(), name);
+    // And the next one makes its folder again.
+    import_start(dir.path(), name, 5).await.unwrap();
+    end(dir.path(), name).await;
+}
+
+#[tokio::test]
 async fn uploads_arrive_in_order_and_whole() {
     let dir = scratch();
     let data = dir.path().to_path_buf();

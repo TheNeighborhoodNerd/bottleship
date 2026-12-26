@@ -29,7 +29,7 @@ use crate::machines::{Answer, Hub};
 const TRIES: usize = 3;
 /// Pages asked for at once.
 const AT_ONCE: usize = 4;
-/// What a copy's folder is called, for [`clear_old`].
+/// What a copy's folder is called, for [`clear_older`].
 const FOLDER: &str = "import-";
 /// A tar file around it.
 const AROUND: u64 = 64 * 1024;
@@ -82,7 +82,7 @@ pub async fn fetch(
     container: &str,
     app: App,
 ) -> Result<Copied, Problem> {
-    clear_old(data_dir);
+    clear_older(data_dir, Duration::from_secs(60 * 60));
     // Only this account can open it: it can hold the app's passwords.
     let folder = tempfile::Builder::new()
         .prefix(FOLDER)
@@ -265,21 +265,32 @@ fn put_together(path: &Path) -> bool {
     crate::upload_db::put_log_in(path, Duration::from_secs(120)).unwrap_or(false)
 }
 
-/// Folders a stop in the middle of an import left behind.
-fn clear_old(data_dir: &Path) {
+/// Removes what a stop in the middle of an import left behind. For the
+/// start, before anything can be importing.
+pub fn clear_all(data_dir: &Path) {
+    clear_older(data_dir, Duration::ZERO);
+}
+
+/// Copies' folders of at least this age.
+fn clear_older(data_dir: &Path, least: Duration) {
     let Ok(entries) = std::fs::read_dir(data_dir) else {
         return;
     };
     for entry in entries.flatten() {
         let ours = entry.file_name().to_string_lossy().starts_with(FOLDER);
-        let old = entry
+        // A time from the future (a clock put back) counts as new.
+        let age = entry
             .metadata()
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(60 * 60));
-        if ours && old && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            .unwrap_or_default();
+        if ours
+            && age >= least
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Err(error) = std::fs::remove_dir_all(entry.path())
+        {
+            eprintln!("Bottleship could not remove an old copy from its data folder: {error}");
         }
     }
 }
@@ -336,7 +347,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mine = folder.path().join("import-abc");
         std::fs::create_dir(&mine).unwrap();
-        clear_old(folder.path());
+        std::fs::write(folder.path().join("import-notes"), "a file").unwrap();
+        std::fs::create_dir(folder.path().join("site-files")).unwrap();
+        clear_older(folder.path(), Duration::from_secs(60 * 60));
         assert!(mine.is_dir(), "another import may be using it");
+        clear_all(folder.path());
+        assert!(!mine.exists(), "none can be at the start");
+        assert!(folder.path().join("import-notes").exists());
+        assert!(folder.path().join("site-files").exists());
     }
 }

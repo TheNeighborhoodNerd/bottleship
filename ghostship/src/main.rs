@@ -244,6 +244,9 @@ async fn run(settings: config::Settings) {
             .is_ok();
         std::process::exit(i32::from(!stopped));
     }
+    if let Err(error) = ghostship_engine::images::clear_moves(&settings.data) {
+        eprintln!("Ghostship could not remove old copies from its data folder: {error}");
+    }
     own_file::started();
     if stats::started_with_old_file(&settings.disks_dir) {
         eprintln!("{OLD_FILE}");

@@ -40,6 +40,7 @@
 - **A port Docker picked stays picked by Docker (fix).** Edit and Duplicate fixed the number the container happened to have. The new one is now set up as the old one was, ranges too.
 - **No ports listed for a container on the host's own network (fix).** It publishes none, and Edit wouldn't save until they were taken out.
 - **Editing on a Podman host no longer closes a port to IPv6 (fix).** It happened while the host hadn't said yet which engine it has.
+- **Copies made for an import are also cleared when Bottleship or Ghostship starts.** They were already deleted once read.
 
 ## 0.0.6 (2026-12-25)
 
