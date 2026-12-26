@@ -99,7 +99,7 @@ pub async fn started_with(settings: &Settings, own_id: &str) -> OwnFile {
         .is_some_and(|options| {
             options
                 .iter()
-                .any(|option| option.ends_with("apparmor=unconfined"))
+                .any(|option| ghostship_proto::own_file::takes_apparmor_off(option))
         });
     file.data = found
         .mounts
