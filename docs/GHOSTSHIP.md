@@ -1280,6 +1280,9 @@ stopped or removed under **Pods**, below the list when one host is picked.
 
 This needs Ghostship 0.0.7 on the host. With an older one the containers are listed one by one.
 
+Pods missing, or an unhealthy container not marked? Podman may be slow to answer: when it takes more
+than 3 seconds, Ghostship's own log says so (`podman logs ghostship`).
+
 ### The update window
 
 A machine's Settings page has an **Update window**: the days, the time it starts (in the site's

@@ -363,6 +363,19 @@ async fn docker_is_asked_for_pods_once_and_podman_every_round() {
     assert_eq!(names.of("blog-web").map(String::as_str), Some("blog"));
 }
 
+#[test]
+fn a_slow_podman_is_logged_once_and_again_when_it_is_over() {
+    let mut names = PodNames::default();
+    assert_eq!(names.answered(true), None);
+    let slow = names.answered(false).unwrap();
+    assert!(slow.contains("unhealthy"), "{slow}");
+    assert_eq!(names.answered(false), None);
+    let over = names.answered(true).unwrap();
+    assert_ne!(over, slow);
+    assert_eq!(names.answered(true), None);
+    assert_eq!(names.answered(false), Some(slow));
+}
+
 #[tokio::test]
 async fn podmans_health_checks_reach_the_list() {
     // As Podman 5.4 answers: the health is the status, or it is empty.
