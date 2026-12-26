@@ -1,7 +1,8 @@
 //! "Get more themes" (0.0.6), a tab of Appearance: the themes on the signed
 //! list, a closer look at one, and "Get". The admin's browser only ever asks
 //! Bottleship; Bottleship asks the themes' site, and only when an admin opens
-//! this tab. Getting a theme changes no look: it is applied on the Theme tab.
+//! Appearance (any of its tabs) or presses a button under this one. Getting a
+//! theme changes no look: it is applied on the Theme tab.
 
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
@@ -17,6 +18,7 @@ use crate::web::pages::common::{
     ADMIN_LOOK, ADMIN_LOOK_MORE, ADMIN_LOOK_MORE_GET, ADMIN_LOOK_MORE_PICTURE, answer, redirect,
     server_error,
 };
+use crate::web::pages::machines_shared::shown_time;
 use crate::web::text::Text;
 use crate::web::ui::{PageHead, Ui, hidden_field, page, page_head, screen_reader_context};
 use crate::web::{Context, Posted, now};
@@ -105,15 +107,26 @@ fn closer(theme: &Theme) -> String {
     [ADMIN_LOOK_MORE, "?theme=", &theme.key].concat()
 }
 
+/// Opening another tab of Appearance asks for the list behind the page, so
+/// this tab has it up to date.
+pub(crate) fn ask_behind(context: &Context) {
+    if let Some(downloads) = &context.state.themes {
+        downloads.ask_behind(&context.state.db);
+    }
+}
+
 /// `GET /admin/look/more`: the list, or with `?theme=` one theme.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
     let Some(downloads) = &context.state.themes else {
         return redirect(ADMIN_LOOK);
     };
     let ui = Ui::current();
-    let list = match downloads.recent_list(&context.state.db).await {
-        Err(refused) => return refused_page(&ui, downloads, &refused),
-        Ok(list) => list,
+    let shown = downloads.shown(&context.state.db).await;
+    let Some(list) = shown.list else {
+        return match shown.failed {
+            Some(refused) => refused_page(&ui, downloads, &refused),
+            None => redirect(ADMIN_LOOK),
+        };
     };
     if let Some(key) = context.query.get("theme") {
         let Some(theme) = list.themes.iter().find(|theme| theme.key == key) else {
@@ -125,6 +138,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         &ui,
         downloads,
         html! {
+            @if let Some(refused) = &shown.failed {
+                (kept_notice(&ui, downloads, refused, shown.got))
+            }
             @if list.themes.is_empty() {
                 p { (ui.t(Text::MoreThemesNone)) }
             }
@@ -135,6 +151,26 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             }
         },
     )
+}
+
+/// Asking gave no list: why, above the list from before and when that was
+/// got.
+fn kept_notice(ui: &Ui, downloads: &Downloads, refused: &Refused, got: Option<i64>) -> Markup {
+    if let Some(detail) = refused.detail() {
+        crate::web::log_problem(&detail);
+    }
+    // "No answer" alone says there is no list to show.
+    let why = match refused {
+        Refused::Files(LibraryRefused::Unreachable(_)) => Text::MoreThemesNoAnswerKept,
+        other => problem(other),
+    };
+    html! {
+        p.notice.notice-important role="alert" {
+            strong.notice-label { (ui.t(Text::NoticeImportant)) } (' ')
+            (ui.t_with(why, downloads.site())) (' ')
+            (ui.t_with(Text::MoreThemesListKept, &shown_time(got)))
+        }
+    }
 }
 
 fn card(ui: &Ui, theme: &Theme) -> Markup {

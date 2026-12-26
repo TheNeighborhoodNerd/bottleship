@@ -211,7 +211,11 @@ the signed list of downloads, on Settings → Appearance, under **Get more theme
 `BOTTLESHIP_THEMES_URL` (an `https://` address) and `BOTTLESHIP_THEMES_KEY` (its public key).
 With only one of the two set, the tab is not shown, no site is asked, and the log says so at start.
 
-Only Bottleship asks that site, and only when an admin opens the tab; visitors' browsers never do. Getting a
+Only Bottleship asks that site, and only when an admin opens Settings → Appearance (any of its tabs) or
+presses a button under **Get more themes**; visitors' browsers never do. Each opening asks again (not more
+than once every few seconds), so a new theme shows without a Bottleship update. If the site can't be
+reached, or its list is refused, **Get more themes** says so and shows the list from before; when a list is
+kept and the site is slow to answer, the tab shows that list after 2 seconds. Getting a
 theme changes nothing until you apply it. Updating one is different: every site that uses it shows the new
 version at once. Removing it puts every site that uses it back on Default.
 
