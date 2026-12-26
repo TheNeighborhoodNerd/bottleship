@@ -166,7 +166,7 @@ fn public_service(address: &str) -> bool {
 /// websites when `online` (their `https://` address), without the checks
 /// that are turned off ([`removed`]).
 pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
-    let mut found = every_target(db, online, true)?;
+    let mut found = every_target(db, online, true, web::list(db)?)?;
     let gone = removed::off(db)?;
     found.retain(|target| !gone.contains(&same_check(&target.address)));
     Ok(found)
@@ -187,11 +187,13 @@ pub fn kept_as(kept: &HashMap<String, String>, address: String) -> String {
 }
 
 /// Everything that points at an address, removed checks included. Without
-/// `watched_public`, no connection to a public service counts.
+/// `watched_public`, no connection to a public service counts. The admin's
+/// own web checks are the ones handed in.
 fn every_target(
     db: &Connection,
     online: bool,
     watched_public: bool,
+    web_checks: Vec<web::WebCheck>,
 ) -> rusqlite::Result<Vec<Target>> {
     let mut found: Vec<Target> = Vec::new();
     let mut add = |address: String, name: String, trusted: Option<Vec<u8>>| {
@@ -276,7 +278,7 @@ fn every_target(
         }
     }
     // Web page checks an admin typed in (#521).
-    for check in web::list(db)? {
+    for check in web_checks {
         if !found.iter().any(|target| target.address == check.address) {
             found.push(Target {
                 address: check.address,

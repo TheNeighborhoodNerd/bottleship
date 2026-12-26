@@ -328,10 +328,32 @@ pub fn hand_over(db: &Connection) -> rusqlite::Result<()> {
 
 /// Every address something points at, as [`same_check`] spells it.
 pub(super) fn pointed_at(db: &Connection) -> rusqlite::Result<HashSet<String>> {
-    Ok(super::every_target(db, true, true)?
+    Ok(super::every_target(db, true, true, super::web::list(db)?)?
         .into_iter()
         .map(|target| same_check(&target.address))
         .collect())
+}
+
+/// The admin's own web page checks whose address an app, a website or a
+/// connection has too, by [`same_check`] spelling: deleting that check takes
+/// them along.
+pub fn shared_web_checks(db: &Connection) -> rusqlite::Result<HashMap<String, Vec<String>>> {
+    let checks = super::web::list(db)?;
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    if checks.is_empty() {
+        return Ok(found);
+    }
+    let others: HashSet<String> = super::every_target(db, true, true, Vec::new())?
+        .into_iter()
+        .map(|target| same_check(&target.address))
+        .collect();
+    for check in checks {
+        let key = same_check(&check.address);
+        if others.contains(&key) {
+            found.entry(key).or_default().push(check.name);
+        }
+    }
+    Ok(found)
 }
 
 /// The turned-off checks that can be turned on again, by name.
@@ -420,7 +442,7 @@ pub fn offered_again(db: &Connection, address: &str) -> rusqlite::Result<bool> {
         return Ok(true);
     }
     let key = same_check(address);
-    Ok(super::every_target(db, true, false)?
+    Ok(super::every_target(db, true, false, super::web::list(db)?)?
         .iter()
         .any(|target| same_check(&target.address) == key))
 }
