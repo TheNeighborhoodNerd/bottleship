@@ -22,8 +22,8 @@ use crate::integrations::devices::{Kind, Now};
 use crate::network::layout::{self, Layout};
 use crate::network::{self, Listed};
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_HISTORY,
-    ADMIN_NETWORK_LAYOUT, ADMIN_NETWORK_MAP, ADMIN_NETWORK_TRAFFIC, answer, server_error,
+    ADMIN_NETWORK, ADMIN_NETWORK_DEVICE, ADMIN_NETWORK_HISTORY, ADMIN_NETWORK_LAYOUT,
+    ADMIN_NETWORK_MAP, ADMIN_NETWORK_TRAFFIC, answer, server_error,
 };
 use crate::web::shell::icon;
 use crate::web::text::Text;
@@ -1954,6 +1954,14 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
             })
         }));
     }
+    let apps = if devices.is_empty() && sources.is_empty() {
+        match context.state.db.read(network::source_apps).await {
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+            Ok(apps) => apps,
+        }
+    } else {
+        Vec::new()
+    };
     let at = now();
     // Gear isn't on the Clients list, so a tag only gear has can't narrow it.
     let tags: Vec<_> = tags
@@ -2119,7 +2127,7 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         }
         @if devices.is_empty() && tab != Tab::Racks && tab != Tab::Workloads && tab != Tab::Scan {
             @if sources.is_empty() {
-                (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some(ADMIN_CONNECTIONS)))
+                (crate::web::ui::empty_box(&ui, Text::NetworkNoDevices, crate::web::pages::admin_network::add_a_source(&ui, &apps)))
                 (crate::web::ui::import_link(crate::imports::words::LINK_DEVICES, &[crate::web::pages::common::ADMIN_IMPORT, "?from=scanopy"].concat()))
             } @else {
                 (crate::web::ui::empty_state(&ui, Text::NetworkNoDevices, Text::NetworkNoDevicesHow, Some(ADMIN_NETWORK)))
