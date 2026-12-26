@@ -3,8 +3,8 @@
 Thank you for testing Bottleship while it is young. This page says how to set it up, what to try, and how to tell us when something goes
 wrong.
 
-> **This is an alpha.** Things will break. Its security has not been independently reviewed
-> yet, so don't put anything in it you couldn't stand to lose or have seen.
+> **This is an alpha.** Things will break. We are testing aggressively for security and
+> bugs. Still, don't put anything in it you couldn't stand to lose or have seen.
 
 ## What you need
 
@@ -74,7 +74,7 @@ is a problem too.
 ## 6. Updating
 
 Bottleship tells admins when a [new release](https://github.com/TheNeighborhoodNerd/bottleship/releases) is out. Follow
-[Updating Bottleship](INSTALL.md#updating-bottleship). Make a backup first.
+[Updating Bottleship](INSTALL.md#updating-bottleship). Your data stays.
 
 ## Known limits
 
