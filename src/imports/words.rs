@@ -537,6 +537,9 @@ pub const FROM: &str = "Import from";
 /// The choices that share a part of the page.
 pub const FROM_APPS: &str = "homarr homepage organizr";
 pub const FROM_USERS: &str = "jellyfin plex";
+/// The choices of "Import from" that need two-factor to bring anything in.
+pub const FROM_TWO_STEP: &str =
+    "beszel caddy dozzle homarr jellyfin plex portainer traefik uptime-kuma";
 pub const FROM_BESZEL: &str = "Beszel";
 pub const FROM_CADDY: &str = "Caddy";
 pub const FROM_DOZZLE: &str = "Dozzle";
