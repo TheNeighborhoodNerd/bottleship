@@ -204,6 +204,11 @@ fn the_cookie_is_locked_down_as_far_as_each_mode_allows() {
     }
 }
 
+/// How long what must not wait for the writer may take in the two tests below.
+/// They hold the writer until this is over, so what does wait never gets
+/// through, however long this is: it only allows for a slow, busy computer.
+const WRITER_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[tokio::test]
 async fn service_reads_and_healthz_do_not_wait_for_the_writer() {
     let (state, _folder) = test_state().await;
@@ -232,7 +237,7 @@ async fn service_reads_and_healthz_do_not_wait_for_the_writer() {
     });
     entered_rx.await.unwrap();
 
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    let result = tokio::time::timeout(WRITER_HELD, async {
         assert!(state.jellyfin.is_connected().await);
         assert_eq!(
             state.jellyfin.saved_address().await.unwrap().as_deref(),
@@ -336,7 +341,7 @@ async fn rate_limited_api_token_requests_do_not_wait_for_the_writer() {
         h
     };
 
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    let result = tokio::time::timeout(WRITER_HELD, async {
         let v1 = pages::api_v1::me(make_context(), bad_headers.clone()).await;
         assert_eq!(v1.status(), StatusCode::TOO_MANY_REQUESTS);
 

@@ -30,6 +30,13 @@
   they keep their colour then.
 - **Groups on Status use the whole width of the page**, with cards as wide as everywhere else. Checks
   without a group have a heading of their own, **No group**, when there are groups.
+- **Groups on Status are a board.** A panel per group and one line per check, down ones first, with
+  "7 of 8 up" in the heading; checks in no group come last under **No group**. Groups can sit inside
+  groups. Add, rename, order, nest and delete them on the page; move checks by ticking them and
+  choosing **Move to**, or by dragging. Deleting a group moves its checks and groups up a level, and
+  there can now be 200 groups. The list comes in pages of 100 checks that never cut a group in two.
+  A maintenance time on a group also covers the groups inside it, and the Uptime Kuma import keeps
+  Kuma's groups inside groups. Without any group the list looks as before.
 - **The heartbeats on Status beat half as fast**, about one every two seconds.
 - **Plugins can name a line's small graph and set its scale.** Two optional line settings, `graph_name` (in place of "The last 24 hours") and `graph_least_top` (50 without it), so a graph of small numbers, such as five birds in an hour, isn't drawn flat. Files and dashboards that don't use them are as before.
 - **Type Jellyfin's address and key once.** When you save Jellyfin sign-in with a key, Jellyfin is also set up under Settings, Apps, where dashboards, invites, account requests and Status use it. If your sign-in is already set up, type the key there once more. A key you type for sign-in replaces a different one saved under Apps for the same address, and when sign-in moves to a new address with a new key, the app at the old address moves with it (unless you confirmed its certificate). If you remove the app, it stays removed until you type the key in sign-in again. It works that way round only: saving a key under Apps never turns sign-in on.

@@ -169,6 +169,7 @@ fn public_maintenance(
             continue;
         }
         let (addresses, groups) = uptime::maintenance::targets(db, window.id)?;
+        let groups = uptime::groups::covered(db, &groups)?;
         let names: Vec<String> = listed
             .iter()
             .filter(|monitor| {

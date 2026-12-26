@@ -1144,6 +1144,10 @@ pub fn router(state: AppState) -> Router {
             pages::uptime_actions::organise_check,
         )
         .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_GROUPS,
+            pages::uptime_actions::change_group,
+        )
+        .two_step_admin_post_with(
             pages::common::ADMIN_MONITOR_ORGANISE,
             pages::uptime_actions::delete_label,
         )

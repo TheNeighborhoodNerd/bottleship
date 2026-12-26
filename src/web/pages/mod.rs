@@ -153,6 +153,7 @@ pub mod machines_view;
 pub mod map_streams;
 pub mod merged_logs;
 pub mod monitor;
+mod monitor_board;
 pub mod network_diagram;
 pub mod network_groups;
 pub mod network_map;

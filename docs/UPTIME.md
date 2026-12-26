@@ -87,18 +87,30 @@ Pausing, deleting and changing an address need two-factor and go in the activity
 
 ### Groups and tags
 
-Open a check and choose **Group and tags**. A check has one group and any tags. Make a new group
-or tag in the same form; tags take one of the theme's colours, and always show their name too.
+With at least one group, **Status → Monitor** shows a panel per group and one line per check, the
+down ones first. A heading says how many are up ("7 of 8 up · 1 paused"), counting the groups
+inside it, and a group is down when any check in it is. Checks in no group come last, under
+**No group**.
 
-- Groups are shown in the list with their own light: a group is down when any check in it is.
-- Click a tag above the list to show only the checks with it.
-- Deleting a group or a tag never deletes a check.
-- The Uptime Kuma import turns Kuma's groups into groups here.
+- **New group** makes one, inside another if you like (up to ten levels, 200 groups). Two groups
+  may have one name if they sit in different places.
+- **Rename**, **Move** and **Delete** are in each heading. Move changes the order, or puts the
+  group inside another. Deleting a group keeps its checks: they, and the groups inside it, move up
+  a level.
+- To move checks, tick them, choose a group beside **Move to** and press **Move selected**. With a
+  mouse you can also drag a check onto a group (a ticked one takes the other ticked ones along),
+  or drag a group's heading onto another to put it before that one.
+- A page holds about 100 checks (the pager can change that) and never cuts a top-level group in two.
+
+Open a check and choose **Group and tags** to set both there. A check has one group and any tags.
+Tags take one of the theme's colours, and always show their name too; click a tag above the list to
+show only the checks with it. The Uptime Kuma import keeps Kuma's groups, with their nesting.
 
 ### Maintenance times
 
 **Status → Monitor → Maintenance times.** Choose a one-off time (a start and an end) or a weekly
 one (days, a start time and a length in minutes), then the checks, or whole groups, it covers.
+A group covers the groups inside it too.
 Times are in the site's time zone, and a weekly time keeps its clock time when the clocks change.
 
 While one is on, its checks are not asked, send no alerts and are not counted against uptime.

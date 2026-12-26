@@ -571,6 +571,7 @@ fn list_view(
         sort: Some((arrange.column.key().to_string(), !arrange.descending)),
         page: place.view.page,
         size: place.view.size,
+        usual: crate::web::pieces::list::DEFAULT_SIZE,
         cols: place.view.cols.clone(),
     }
 }

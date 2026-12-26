@@ -418,7 +418,7 @@ mod tests {
         )
         .unwrap();
         assert!(crate::alerts::monitors::set_places(&db, old, &[place]).unwrap());
-        let group = crate::uptime::groups::add_group(&db, "Media")
+        let group = crate::uptime::groups::add_group(&db, "Media", None)
             .unwrap()
             .unwrap();
         let tag = crate::uptime::groups::add_tag(&db, "web", "blue")
