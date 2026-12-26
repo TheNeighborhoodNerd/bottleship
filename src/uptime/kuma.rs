@@ -34,6 +34,7 @@ use crate::boards::apps;
 use crate::hub_site::HubSiteId;
 use crate::uptime::health;
 use crate::uptime::probes::{self, Probe};
+use crate::uptime::removed::{self, Removed};
 use crate::uptime::timing::{self, Timing};
 
 /// The biggest `kuma.db` read (its history lives in the same file).
@@ -701,6 +702,9 @@ pub enum Why {
     DnsConditions,
     /// Bottleship already checks this address (as the named check).
     AlreadyChecked(String),
+    /// It is here already, with its check switched off (deleted, or its app
+    /// is on no dashboard): nothing is made a second time.
+    CheckRemoved(Removed),
     /// Another check in the file has the same address.
     SameAs(String),
     /// Bottleship's limit of TCP and DNS checks.
@@ -755,6 +759,15 @@ pub struct Planned {
 pub struct Existing {
     /// Monitor address → its name.
     pub checked: HashMap<String, String>,
+    /// Address → the switched-off check that stands for it, as
+    /// [`crate::uptime::same_check`] spells it.
+    pub off: HashMap<String, Removed>,
+    /// An app's whole click address, path included, as
+    /// [`crate::uptime::same_check`] spells it → its name: an app checked
+    /// at another address than the one a click opens.
+    pub apps: HashMap<String, String>,
+    /// The same for an app whose check is switched off.
+    pub apps_off: HashMap<String, Removed>,
     /// TCP and DNS check names.
     pub names: HashSet<String>,
     /// How many TCP and DNS checks there are.
@@ -774,9 +787,39 @@ impl Existing {
             }
             checked.insert(target.address, target.name);
         }
+        // A check that is off isn't a target, but its app is still here.
+        let off: HashMap<String, Removed> = removed::list(db)?
+            .into_iter()
+            .map(|gone| (crate::uptime::same_check(&gone.address), gone))
+            .collect();
+        // An app with an address to check is also here at the one a click
+        // opens, which is what an import reads: the whole address, so that
+        // another app under the same name isn't taken for it.
+        let here = removed::app_addresses(db)?;
+        let mut apps = HashMap::new();
+        for app in here.iter().filter(|app| !off.contains_key(&app.checked)) {
+            if let Some(clicked) = &app.clicked {
+                apps.entry(clicked.clone())
+                    .or_insert_with(|| app.name.clone());
+            }
+        }
+        let mut apps_off = HashMap::new();
+        for app in &here {
+            if let Some(clicked) = &app.clicked
+                && !apps.contains_key(clicked)
+                && let Some(gone) = off.get(&app.checked)
+            {
+                apps_off
+                    .entry(clicked.clone())
+                    .or_insert_with(|| gone.clone());
+            }
+        }
         let list = probes::list(db)?;
         Ok(Self {
             checked,
+            off,
+            apps,
+            apps_off,
             names: list.iter().map(|check| check.name.clone()).collect(),
             checks: list.len() as i64,
         })
@@ -800,7 +843,25 @@ pub fn plan(checks: &[KumaCheck], existing: &Existing) -> Vec<Planned> {
         let outcome = match outcome {
             Ok(becomes) => {
                 let monitor = becomes.monitor();
-                if let Some(name) = existing.checked.get(&monitor) {
+                let key = crate::uptime::same_check(&monitor);
+                // An app is here only at its whole address: another path of
+                // the same name is another app.
+                let whole = match &becomes {
+                    Becomes::App { address, .. } => Some(crate::uptime::same_check(address)),
+                    Becomes::Check { .. } => None,
+                };
+                if let Some(gone) = existing
+                    .off
+                    .get(&key)
+                    .or_else(|| whole.as_ref().and_then(|at| existing.apps_off.get(at)))
+                {
+                    Err(Why::CheckRemoved(gone.clone()))
+                } else if let Some(name) = existing
+                    .checked
+                    .get(&monitor)
+                    .or_else(|| existing.checked.get(&key))
+                    .or_else(|| whole.as_ref().and_then(|at| existing.apps.get(at)))
+                {
                     Err(Why::AlreadyChecked(name.clone()))
                 } else if let Some(first) = seen.get(&monitor) {
                     match becomes {
@@ -1201,6 +1262,25 @@ pub struct Made {
     pub checks: Vec<String>,
     /// Planned at review, refused now (the Kuma name).
     pub refused_now: Vec<String>,
+    /// Addresses in the file that stay unchecked: their check is off.
+    pub stays_off: Vec<Removed>,
+}
+
+/// The addresses an import leaves unchecked because their check is off, each
+/// once.
+pub fn stays_off(planned: &[Planned]) -> Vec<Removed> {
+    let mut seen = HashSet::new();
+    planned
+        .iter()
+        .filter_map(|one| match &one.outcome {
+            Err(Why::CheckRemoved(gone))
+                if seen.insert(crate::uptime::same_check(&gone.address)) =>
+            {
+                Some(gone.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 impl Made {
@@ -1238,7 +1318,18 @@ pub fn apply(
     let existing = Existing::read(db)?;
     let mut planned = plan(checks, &existing);
     mark_forbidden(&mut planned, forbidden);
-    let mut made = Made::default();
+    // Confirm no longer holds the address of a check left out at review
+    // ([`forget_secrets`]), so those come from the review, if still off.
+    let mut still_off = stays_off(&[reviewed, &planned].concat());
+    still_off.retain(|gone| {
+        existing
+            .off
+            .contains_key(&crate::uptime::same_check(&gone.address))
+    });
+    let mut made = Made {
+        stays_off: still_off,
+        ..Made::default()
+    };
     // `plan` takes the checks that aren't groups, in order; each one's
     // Kuma group (its parent) becomes a group here.
     let kuma_checks: Vec<&KumaCheck> = checks
@@ -1954,6 +2045,98 @@ mod saving {
                 .unwrap()
                 .timeout_seconds,
             20
+        );
+    }
+
+    /// The same file again after a delete, or after an address to check was
+    /// added, makes no second app and names what stays unchecked.
+    #[test]
+    fn the_same_file_again_makes_no_second_app() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let checks = kuma2();
+        let import = |db: &Connection| {
+            let mut held = checks.clone();
+            let planned = plan(&held, &Existing::read(db).unwrap());
+            // As the review does, before Confirm.
+            forget_secrets(&mut held, &planned);
+            apply(db, &held, &planned, &HashSet::new(), HubSiteId::MAIN, 1_000).unwrap()
+        };
+        assert_eq!(import(&db).apps.len(), 7);
+        db.execute_batch(
+            "INSERT INTO removed_checks (address, name, removed_at)
+             VALUES ('https://cloud.home:443', 'Nextcloud', 2);
+             DELETE FROM monitors WHERE address = 'https://cloud.home:443';",
+        )
+        .unwrap();
+        let again = import(&db);
+        assert!(
+            again.apps.is_empty() && again.checks.is_empty(),
+            "{again:?}"
+        );
+        assert_eq!(again.stays_off.len(), 1, "{again:?}");
+        assert_eq!(again.stays_off[0].address, "https://cloud.home:443");
+        // Checked at another address now: still the same app.
+        db.execute_batch(
+            "DELETE FROM removed_checks;
+             UPDATE board_apps SET ping_address = 'http://cloud-lan:80'
+              WHERE address LIKE 'https://cloud.home%';",
+        )
+        .unwrap();
+        assert!(import(&db).apps.is_empty());
+    }
+
+    /// Two apps behind one name are told apart by their paths: the one that
+    /// is here, checked at an address of its own, doesn't stand for the other.
+    #[test]
+    fn an_app_at_another_path_of_the_same_name_is_still_new() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let first = KumaCheck {
+            id: 1,
+            name: "Thing".into(),
+            kind: "http".into(),
+            active: true,
+            url: "https://proxy.home/sonarr".into(),
+            interval: 60.0,
+            ..KumaCheck::default()
+        };
+        let second = KumaCheck {
+            id: 2,
+            name: "Other".into(),
+            url: "https://proxy.home/radarr".into(),
+            ..first.clone()
+        };
+        let one = std::slice::from_ref(&first);
+        let planned = plan(one, &Existing::read(&db).unwrap());
+        let made = apply(&db, one, &planned, &HashSet::new(), HubSiteId::MAIN, 1_000).unwrap();
+        assert_eq!(made.apps.len(), 1, "{made:?}");
+        db.execute_batch("UPDATE board_apps SET ping_address = 'http://sonarr-lan:8989'")
+            .unwrap();
+        let both = [first, second];
+        let again = plan(&both, &Existing::read(&db).unwrap());
+        assert_eq!(again[0].outcome, Err(Why::AlreadyChecked("Thing".into())));
+        assert!(
+            matches!(&again[1].outcome, Ok(Becomes::App { .. })),
+            "{:?}",
+            again[1].outcome
+        );
+        // The same with the first one's check switched off.
+        db.execute_batch(
+            "INSERT INTO removed_checks (address, name, removed_at)
+             VALUES ('http://sonarr-lan:8989', 'Thing', 2)",
+        )
+        .unwrap();
+        let off = plan(&both, &Existing::read(&db).unwrap());
+        assert!(
+            matches!(&off[0].outcome, Err(Why::CheckRemoved(_))),
+            "{:?}",
+            off[0].outcome
+        );
+        assert!(
+            matches!(&off[1].outcome, Ok(Becomes::App { .. })),
+            "{:?}",
+            off[1].outcome
         );
     }
 

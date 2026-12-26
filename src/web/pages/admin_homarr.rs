@@ -436,6 +436,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
                 }
             }
         }
+        (crate::web::pages::admin_kuma::stays_off_markup(&ui, &made.stays_off))
         p { (ui.t(Text::HomarrDoneAccess)) }
         @if let Some(board) = made.board {
             p { a href=(dashboard_url(crate::dashboards::DashboardId::new(board))) { (ui.t(Text::HomarrOpenBoard)) } }
