@@ -218,6 +218,20 @@ pub fn store(
     transaction.commit()
 }
 
+/// Why a container can't be updated from here, in the words its row shows;
+/// None when nothing stands in the way.
+pub fn held_reason(row: &UpdateRow) -> Option<String> {
+    match row.state {
+        UpdateState::Newer if !row.can_update => Some(
+            row.why_not
+                .clone()
+                .unwrap_or_else(|| words::UPDATE_UNKNOWN.to_string()),
+        ),
+        UpdateState::Pinned => Some(words::UPDATE_PINNED.to_string()),
+        UpdateState::Newer | UpdateState::Current | UpdateState::Unknown => None,
+    }
+}
+
 /// Every kept row with its machine's name, by machine then container.
 pub fn all(db: &Connection) -> rusqlite::Result<Vec<UpdateRow>> {
     let mut statement = db.prepare(

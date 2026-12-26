@@ -131,6 +131,8 @@ pub enum Show {
     Problems,
     /// A newer image is waiting: the "Needs update" button, not the menu.
     Updates,
+    /// A newer image that can't be used from here, or one pinned image.
+    Cant,
 }
 
 impl Show {
@@ -140,11 +142,18 @@ impl Show {
             "stopped" => Show::Stopped,
             "problems" => Show::Problems,
             "updates" => Show::Updates,
+            "cant" => Show::Cant,
             _ => Show::All,
         }
     }
 
-    pub const ALL: [Show; 4] = [Show::All, Show::Running, Show::Stopped, Show::Problems];
+    pub const ALL: [Show; 5] = [
+        Show::All,
+        Show::Running,
+        Show::Stopped,
+        Show::Problems,
+        Show::Cant,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -153,6 +162,7 @@ impl Show {
             Show::Stopped => words::FILTER_STOPPED,
             Show::Problems => words::FILTER_PROBLEMS,
             Show::Updates => words::CT_NEEDS_UPDATE,
+            Show::Cant => words::FILTER_CANT_UPDATE,
         }
     }
 
@@ -163,6 +173,7 @@ impl Show {
             Show::Stopped => "stopped",
             Show::Problems => "problems",
             Show::Updates => "updates",
+            Show::Cant => "cant",
         }
     }
 
@@ -173,7 +184,7 @@ impl Show {
             Show::Stopped => container.state != words::TILE_RUNNING && !has_problem(container),
             Show::Problems => has_problem(container),
             // Asked of the update reports: see [`Show::lists`].
-            Show::Updates => false,
+            Show::Updates | Show::Cant => false,
         }
     }
 
@@ -186,6 +197,9 @@ impl Show {
     ) -> bool {
         match self {
             Show::Updates => extra.newer(machine, &container.name),
+            Show::Cant => extra
+                .held
+                .contains_key(&(machine.id.clone(), container.name.clone())),
             _ => self.keeps(container),
         }
     }
@@ -335,6 +349,12 @@ pub struct TableExtra {
     pub ip: std::collections::HashMap<(String, String), String>,
     /// The containers with a newer image waiting, as the Updates tab has them.
     pub newer: std::collections::HashSet<(String, String)>,
+    /// Why a container can't be updated from here.
+    pub held: std::collections::HashMap<(String, String), String>,
+    /// The named volumes of a container with a newer image waiting.
+    pub volumes: std::collections::HashMap<(String, String), String>,
+    /// Whether rows say the two above, on a line of their own.
+    pub notes: bool,
     /// Whether the quick links may open a published port: the link names the
     /// host's address, so it is for a two-step session only.
     pub open_ports: bool,
@@ -708,7 +728,7 @@ fn state_menu(
         details.ct-drop {
             summary.ct-btn { (words::ct_state_filter(show.label())) }
             ul {
-                @for choice in Show::ALL {
+                @for choice in Show::ALL.into_iter().filter(|choice| *choice != Show::Cant || show == Show::Cant || count(Show::Cant) > 0) {
                     li {
                         a href=(tab_link(place, choice, search, arrange)) aria-current=[(choice == show).then_some("true")] {
                             (choice.label()) span.muted { (count(choice)) }
@@ -720,8 +740,9 @@ fn state_menu(
     }
 }
 
-/// "Needs update" and "Update all", in the row with the page's pause button,
-/// while something in the list has a newer image.
+/// "Needs update" and "Update all", in the row with the page's pause button.
+/// "Needs update" stays while a host shown allows updates, also at nothing
+/// waiting: the last check, the window and Check now are behind it.
 pub fn update_buttons(
     place: Place<'_>,
     machines: &[(Machine, Option<Reading>)],
@@ -736,11 +757,14 @@ pub fn update_buttons(
         .filter(|(machine, c)| extra.newer(machine, &c.name))
         .count();
     let on = show == Show::Updates;
+    let updatable = machines
+        .iter()
+        .any(|(machine, _)| machine.paired && machine.allowed.iter().any(|word| word == "update"));
     let other = if on { Show::All } else { Show::Updates };
     let changes = crate::web::pages::machines_changes::address(place.host, place.back);
     html! {
         div.ct-updates data-live="update-buttons" {
-            @if count > 0 || on {
+            @if count > 0 || on || updatable {
                 a.button.button-secondary.ct-needs-update href=(tab_link(place, other, search, arrange))
                     aria-current=[on.then_some("true")] {
                     (words::CT_NEEDS_UPDATE) span.ct-count { (count) }
@@ -844,7 +868,7 @@ pub fn containers(
                 (list::search_form(&view, &list::Search { label: words::SEARCH_BUTTON, keep }))
                 (state_menu(place, machines, extra, show, search, arrange))
                 span.ct-spacer {}
-                (machines_bulk::head_actions(with_update, place.back))
+                (machines_bulk::head_actions(with_update, extra.notes, place.back))
                 (add)
                 (list::columns_menu(&view, &columns, &OWN_COLUMNS))
             }
@@ -931,6 +955,39 @@ fn container_row(
                 } @else {
                     (cell(column, machine, container, *cpu, *used, extra, at))
                 }
+            }
+        }
+        (note_row(machine, &container.name, on, inside, extra))
+    }
+}
+
+/// Under a row, where updates are looked at: what a newer image may do to
+/// the container's volumes, or why it can't be updated from here.
+fn note_row(
+    machine: &Machine,
+    name: &str,
+    on: &dyn Fn(Column) -> bool,
+    inside: Option<&Inside<'_>>,
+    extra: &TableExtra,
+) -> Markup {
+    if !extra.notes {
+        return html! {};
+    }
+    let key = (machine.id.clone(), name.to_string());
+    let (held, volumes) = (extra.held.get(&key), extra.volumes.get(&key));
+    if held.is_none() && volumes.is_none() {
+        return html! {};
+    }
+    let across = Column::ALL.into_iter().filter(|column| on(*column)).count();
+    html! {
+        tr.ct-note
+            .pod-in[inside.is_some()]
+            .pod-shut[inside.is_some_and(|pod| pod.shut)]
+            data-in-pod=[inside.map(|pod| pod.key)] {
+            td {}
+            td colspan=(across) {
+                @if let Some(why) = held { p.muted { (why) } }
+                @if let Some(volumes) = volumes { p.update-warning { (words::update_volumes_warning(volumes)) } }
             }
         }
     }

@@ -140,3 +140,17 @@ fn no_reports_yet_says_so() {
     assert!(page.contains(words::UPDATES_NO_REPORTS));
     assert!(!page.contains(words::UPDATES_NOTHING_SHOWN));
 }
+
+#[test]
+fn a_host_with_no_containers_is_not_waited_for() {
+    let mut empty = machine("m2", &[FEATURE_UPDATE_CHECK], &["update"]);
+    empty.containers_at = Some(1);
+    let machines = vec![machine("m1", &[FEATURE_UPDATE_CHECK], &["update"]), empty];
+    let rows = [row("web", UpdateState::Current, false)];
+    let page = checks(&machines, &rows, &HashMap::new(), "/containers").into_string();
+    assert!(!page.contains(words::UPDATES_SOME_UNCHECKED), "{page}");
+    assert!(page.contains(words::UPDATES_NOTHING_TO_CHECK));
+    // Kept fresh by the page, with the fold left as it was.
+    assert!(page.contains("data-live=\"update-checks\""));
+    assert!(page.contains("data-keep=\"update-checks\""));
+}

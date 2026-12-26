@@ -4580,11 +4580,21 @@ pub const UPDATES_SHOW_CANT: &str = "Can't update";
 pub const UPDATES_SHOW_ALL: &str = "Everything checked";
 pub const UPDATES_CHECK_NOW: &str = "Check now";
 pub const UPDATES_NEVER_CHECKED: &str = "Not checked yet";
+pub const UPDATES_NOTHING_TO_CHECK: &str = "No containers";
 pub const UPDATES_NONE: &str = "Every checked container is up to date.";
 pub const UPDATES_NOTHING_SHOWN: &str = "Nothing matches.";
 pub const UPDATES_NO_REPORTS: &str =
     "No host has reported an update check yet. Press Check now, or wait for the daily check.";
 pub const UPDATES_MACHINES: &str = "Hosts";
+/// The fold above the Containers list's "Needs update" view.
+pub const UPDATES_CHECKS_HEADING: &str = "Update checks";
+pub const UPDATES_COL_CHECKED: &str = "Last checked";
+pub const UPDATES_COL_WINDOW: &str = "Update window";
+pub const UPDATES_SOME_UNCHECKED: &str = "not every host has been checked yet";
+pub const FILTER_CANT_UPDATE: &str = "Can't be updated";
+pub fn updates_all_checked(when: &str) -> String {
+    format!("last checked {when}")
+}
 pub const UPDATES_OLDER_GHOSTSHIP: &str = "Update Ghostship on this host to use update checks.";
 pub const UPDATES_CHECK_ASKED: &str = "asked for an update check";
 
@@ -4831,6 +4841,7 @@ pub const WINDOW_QUEUE_NONE: &str = "Nothing is waiting.";
 pub const WINDOW_ZONE_NOTE: &str = "In this site's time zone (Settings).";
 pub const WINDOW_DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const UPDATES_IN_WINDOW: &str = "Update in the window";
+pub const UPDATES_ASK_WINDOW: &str = "Update these containers in the window?";
 pub const UPDATES_NO_WINDOW: &str = "No update window";
 pub const UPDATES_MISSED: &str = "Missed the last window: the host was offline.";
 pub const NO_ANSWER_WINDOW: &str = "no answer from the host in the window";

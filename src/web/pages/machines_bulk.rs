@@ -73,7 +73,7 @@ pub fn pod_box(key: &str, pod: &str, can_tick: bool) -> Markup {
 /// boxes belong to this form). Each machine's part is checked before
 /// sending: a machine that doesn't allow it (or whose Ghostship is older)
 /// says so in the run.
-pub fn head_actions(with_update: bool, back: &str) -> Markup {
+pub fn head_actions(with_update: bool, with_window: bool, back: &str) -> Markup {
     // What stops or holds a container up asks first when some of the ticked
     // ones are out of sight, in a closed pod (`machines.js`).
     let actions = [
@@ -90,11 +90,15 @@ pub fn head_actions(with_update: bool, back: &str) -> Markup {
                 button type="submit" name="action" value=(value) data-ask=[(!matches!(value, "start" | "resume")).then(|| words::bulk_ask(word))] { (word) }
             }
             @if with_update { button type="submit" name="action" value="update" data-ask=(words::bulk_ask(words::BULK_UPDATE)) { (words::BULK_UPDATE) } }
+            @if with_update && with_window { button type="submit" name="action" value=(IN_WINDOW) data-ask=(words::UPDATES_ASK_WINDOW) { (words::UPDATES_IN_WINDOW) } }
             // Last and apart: it stops a container without letting it finish.
             button.ct-kill type="submit" name="action" value="kill" data-ask=(words::bulk_ask(words::BULK_KILL)) { (words::BULK_KILL) }
         }
     }
 }
+
+/// The bar's "Update in the window": one button can say only one thing.
+const IN_WINDOW: &str = "update-window";
 
 /// The Updates tab's bar: Update now (the window comes with task 14).
 pub fn updates_bar(select_all: &str) -> Markup {
@@ -124,7 +128,7 @@ fn a_container_list(address: &str) -> bool {
 
 /// Where a bulk change sends you back: the page it was pressed on, as the
 /// form says it, if that is one of ours; else the list.
-fn back_address(back: &str) -> String {
+pub(crate) fn back_address(back: &str) -> String {
     if back == "updates" {
         return [MACHINES, "?tab=updates"].concat();
     }
@@ -134,7 +138,7 @@ fn back_address(back: &str) -> String {
 }
 
 /// `address` with the answer to show on it.
-fn with_answer(address: &str, token: &str) -> String {
+pub(crate) fn with_answer(address: &str, token: &str) -> String {
     let join = if address.contains('?') { "&" } else { "?" };
     [address, join, "answer=", token].concat()
 }
@@ -162,9 +166,15 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
         let token = machines::keep_answer(false, said.to_string());
         redirect(&with_answer(&back, &token))
     };
-    let Some(action) =
-        ContainerAction::from_word(crate::web::pages::common::answer(&answers, "action"))
-    else {
+    let word = crate::web::pages::common::answer(&answers, "action");
+    let in_window =
+        word == IN_WINDOW || crate::web::pages::common::answer(&answers, "when") == "window";
+    let word = if word == IN_WINDOW {
+        ContainerAction::Update.word()
+    } else {
+        word
+    };
+    let Some(action) = ContainerAction::from_word(word) else {
         return refused(words::BULK_NONE);
     };
     let values: Vec<&str> = answers.all("pick").collect();
@@ -193,9 +203,7 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
             refused: locked.then(|| words::LOGS_OWNER_ONLY.to_string()),
         });
     }
-    if action == ContainerAction::Update
-        && crate::web::pages::common::answer(&answers, "when") == "window"
-    {
+    if action == ContainerAction::Update && in_window {
         let (ok, said) = queue_for_window(&context, &admin, checked).await;
         let token = machines::keep_answer(ok, said);
         return redirect(&with_answer(&back, &token));
@@ -215,6 +223,34 @@ pub async fn apply(who: TwoStepAdminSession, posted: Posted) -> Response {
     }
 }
 
+/// One pick put in its host's window, or why it can't wait there. `held`:
+/// why its row says it can't be updated, so nothing waits for the night only
+/// to be refused when nobody looks.
+fn queue_one(
+    db: &rusqlite::Connection,
+    machine: &machines::Machine,
+    container: &str,
+    held: Option<&str>,
+    account: Option<crate::auth::AccountId>,
+    now: i64,
+) -> rusqlite::Result<Result<(), String>> {
+    use crate::machines::update_window;
+    let about = |why: &str| Ok(Err(crate::machines::words::about(container, why)));
+    if !machine.allowed.iter().any(|word| word == "update") {
+        return about(&words::not_allowed("update"));
+    }
+    if let Some(why) = held {
+        return about(why);
+    }
+    if update_window::get(db, &machine.id)?.is_none() {
+        return Ok(Err(words::updates_no_window_for(&machine.name)));
+    }
+    if !update_window::queue(db, &machine.id, container, account, now)? {
+        return about(words::QUEUED_ALREADY);
+    }
+    Ok(Ok(()))
+}
+
 /// "Update in the window": each pick queued on its machine, or refused
 /// (no window there, or the Co-Admin rule). Logged per item.
 async fn queue_for_window(
@@ -222,7 +258,6 @@ async fn queue_for_window(
     admin: &crate::auth::AdminSession,
     picks: Vec<Pick>,
 ) -> (bool, String) {
-    use crate::machines::update_window;
     let (account, now, from) = (admin.account_id(), crate::web::now(), context.from);
     let admin = admin.clone();
     let done = context
@@ -231,6 +266,14 @@ async fn queue_for_window(
         .call(move |db| {
             let mut queued = 0usize;
             let mut refused: Vec<String> = Vec::new();
+            let held: std::collections::HashMap<(String, String), String> =
+                crate::machines::updates::all(db)?
+                    .iter()
+                    .filter_map(|row| {
+                        crate::machines::updates::held_reason(row)
+                            .map(|why| ((row.machine_id.clone(), row.container.clone()), why))
+                    })
+                    .collect();
             for pick in picks {
                 let Some(machine) = machines::get(db, &pick.machine)? else {
                     continue;
@@ -239,37 +282,29 @@ async fn queue_for_window(
                     refused.push(crate::machines::words::about(&pick.container, &why));
                     continue;
                 }
-                if !machine.allowed.iter().any(|word| word == "update") {
-                    refused.push(crate::machines::words::about(
-                        &pick.container,
-                        &words::not_allowed("update"),
-                    ));
-                    continue;
-                }
-                if update_window::get(db, &machine.id)?.is_none() {
-                    let why = words::updates_no_window_for(&machine.name);
-                    if !refused.contains(&why) {
-                        refused.push(why);
+                let why = held
+                    .get(&(machine.id.clone(), pick.container.clone()))
+                    .map(String::as_str);
+                match queue_one(db, &machine, &pick.container, why, Some(account), now)? {
+                    Ok(()) => {
+                        queued += 1;
+                        let what = words::window_queued_one(&pick.container);
+                        crate::auth::record_admin_change(
+                            db,
+                            now,
+                            &admin,
+                            crate::auth::Event::SettingChanged,
+                            words::LOG_SUBJECT,
+                            Some((&machine.name, &what)),
+                            from,
+                        )?;
                     }
-                    continue;
-                }
-                if update_window::queue(db, &machine.id, &pick.container, Some(account), now)? {
-                    queued += 1;
-                    let what = words::window_queued_one(&pick.container);
-                    crate::auth::record_admin_change(
-                        db,
-                        now,
-                        &admin,
-                        crate::auth::Event::SettingChanged,
-                        words::LOG_SUBJECT,
-                        Some((&machine.name, &what)),
-                        from,
-                    )?;
-                } else {
-                    refused.push(crate::machines::words::about(
-                        &pick.container,
-                        words::QUEUED_ALREADY,
-                    ));
+                    // One host without a window says so once.
+                    Err(why) => {
+                        if !refused.contains(&why) {
+                            refused.push(why);
+                        }
+                    }
                 }
             }
             Ok::<_, rusqlite::Error>((queued, refused))

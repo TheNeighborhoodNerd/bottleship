@@ -11,6 +11,10 @@
   their access; change it under Pages.
 - **Images, Volumes and Networks fit the window (fix).** A long image name or digest no longer
   runs over the columns beside it, and the page no longer scrolls sideways.
+- **Container updates can all be done under Containers.** **Needs update** now has each host's last
+  check, update window and **Check now**, folded into one line; **Update in the window** beside
+  **Update**; and under a row the volume warning or why it can't be updated from here. The State
+  menu can list only those that can't. Hosts → Updates still works as before.
 - **A nightly Bottleship gives new hosts the nightly Ghostship (fix).** The start file and commands
   on the pairing page named `ghostship:latest`, the last release, so a new host was told to update
   right after pairing. A host that is already paired keeps the `latest` or `nightly` its own file names; where Bottleship
