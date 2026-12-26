@@ -81,6 +81,52 @@ fn keep_addresses(host: &mut HostConfig, old: &HostConfig, podman: bool) -> Resu
     Ok(())
 }
 
+/// A number the engine picked is not a wish for that number (2026-12-25): where
+/// a request asks for the number the old container has now, and its settings
+/// give that port none, or a range, the new one is set as the old one was.
+/// `live`: what the old container publishes now.
+fn keep_unfixed(
+    host: &mut HostConfig,
+    old: &HostConfig,
+    live: &HashMap<String, Option<Vec<PortBinding>>>,
+) {
+    let unfixed = |port: Option<&str>| {
+        port.is_none_or(|port| port.is_empty() || port == "0" || port.contains('-'))
+    };
+    for (key, wanted) in host.port_bindings.iter_mut().flatten() {
+        let now = live.get(key).and_then(Option::as_deref).unwrap_or_default();
+        let before = old.port_bindings.as_ref().and_then(|map| map.get(key));
+        let before = before.and_then(Option::as_deref).unwrap_or_default();
+        let mut kept: Vec<PortBinding> = Vec::new();
+        for mut asked in wanted.iter().flatten().cloned() {
+            let number = asked.host_port.clone();
+            if now.iter().any(|binding| binding.host_port == number)
+                && !before.iter().any(|binding| binding.host_port == number)
+            {
+                let mut open = before
+                    .iter()
+                    .filter(|binding| unfixed(binding.host_port.as_deref()));
+                let first = open.clone().next();
+                let setting = open
+                    .find(|binding| {
+                        binding.host_ip.as_deref().unwrap_or_default()
+                            == asked.host_ip.as_deref().unwrap_or_default()
+                    })
+                    .or(first);
+                if let Some(setting) = setting {
+                    asked.host_port.clone_from(&setting.host_port);
+                } else if before.is_empty() && old.publish_all_ports == Some(true) {
+                    asked.host_port = None;
+                }
+            }
+            if !kept.contains(&asked) {
+                kept.push(asked);
+            }
+        }
+        *wanted = Some(kept);
+    }
+}
+
 /// Whether a request leaves every port's address unsaid (an older
 /// Bottleship) rather than saying each. A mix of the two is refused.
 fn addresses_unsaid(ports: &[PodPort]) -> Result<bool, String> {
@@ -813,13 +859,20 @@ pub async fn create(
         (_, false) => HashMap::new(),
     };
     let (mut body, later) = body_for(spec, &kept);
-    if unsaid && let (Some(from), Some(host)) = (&from, body.host_config.as_mut()) {
+    if let (Some(from), Some(host)) = (&from, body.host_config.as_mut()) {
         let found = docker
             .inspect_container(&from.id, None)
             .await
             .map_err(|error| format!("can't read {} ({error})", from.name))?;
-        let podman = crate::update::is_podman(docker).await;
-        keep_addresses(host, &found.host_config.unwrap_or_default(), podman)?;
+        let old = found.host_config.unwrap_or_default();
+        // First: an older Bottleship's addresses are matched by the setting.
+        if let Some(live) = found.network_settings.and_then(|network| network.ports) {
+            keep_unfixed(host, &old, &live);
+        }
+        if unsaid {
+            let podman = crate::update::is_podman(docker).await;
+            keep_addresses(host, &old, podman)?;
+        }
     }
     // Only now: a request refused above has downloaded nothing.
     if spec.pull {
