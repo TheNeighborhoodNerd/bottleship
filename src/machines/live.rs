@@ -889,6 +889,31 @@ fn take_list(too_soon: bool, owed: &mut u8) -> bool {
     due
 }
 
+/// A container list that came too soon, with when it may be stored. The newest
+/// is kept, at the time the first one set: Ghostship takes a list it sent as
+/// known, and sends an unchanged one again only after 300 s.
+type HeldList = Option<(tokio::time::Instant, FromGhostship)>;
+
+/// Holds `message` back where it wasn't `taken`; a taken list is newer than
+/// any held one, which goes.
+fn hold_list(held: &mut HeldList, taken: bool, message: &FromGhostship) {
+    let due = held.take().map_or_else(
+        || tokio::time::Instant::now() + Duration::from_secs(CONTAINERS_EVERY),
+        |(due, _)| due,
+    );
+    if !taken {
+        *held = Some((due, message.clone()));
+    }
+}
+
+/// A held list goes once the host no longer allows containers: stored after
+/// that, it would bring back the list the new allow list made forgotten.
+fn drop_unallowed_list(held: &mut HeldList, containers_allowed: bool) {
+    if !containers_allowed {
+        *held = None;
+    }
+}
+
 /// Open, proven sessions (a few more than machines, for reconnects).
 pub const SESSIONS_AT_ONCE: usize = 64;
 /// The fewest seconds between two stored readings per machine, and between
@@ -1743,6 +1768,7 @@ pub async fn serve_session(
     let mut pending_allowed: Option<FromGhostship> = None;
     // Lists an action or change asked from here may send ahead of its answer.
     let mut lists_owed: u8 = 0;
+    let mut held_list: HeldList = None;
     let too_soon = |last: &Option<Instant>, every: u64| {
         last.is_some_and(|at| at.elapsed() < Duration::from_secs(every))
     };
@@ -1770,6 +1796,14 @@ pub async fn serve_session(
                 let Ok(sealed) = channel.seal(&ToGhostship::Ping(Ping { at: crate::web::now() })) else { break };
                 if !send_within(&mut socket, Message::Binary(sealed.into())).await {
                     break;
+                }
+            }
+            () = tokio::time::sleep_until(held_list.as_ref().map_or_else(tokio::time::Instant::now, |held| held.0)), if held_list.is_some() => {
+                if let Some((_, held)) = held_list.take() {
+                    last_containers = Some(Instant::now());
+                    if store(&db, &machine, key, held).await == Some(false) {
+                        break;
+                    }
                 }
             }
             _ = host_watch_timer.tick(), if watches_host => {
@@ -2255,6 +2289,7 @@ pub async fn serve_session(
                         // Turned on or off with the host's code (#628):
                         // asked from now on, or not any more.
                         let has = |word: &str| allowed.iter().take(crate::machines::MAX_WORDS).any(|one| one == word);
+                        drop_unallowed_list(&mut held_list, has("containers"));
                         watches_host = knows_host_watch && has("hostwatch");
                         checks_services = knows_services && has("services");
                         reads_lldp = knows_lldp && has("lldp");
@@ -2299,7 +2334,11 @@ pub async fn serve_session(
                         .and_then(|kind| last_matches.get(kind).copied())
                         .flatten()
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)),
-                    FromGhostship::Containers { .. } => take_list(too_soon(&last_containers, CONTAINERS_EVERY), &mut lists_owed),
+                    FromGhostship::Containers { .. } => {
+                        let taken = take_list(too_soon(&last_containers, CONTAINERS_EVERY), &mut lists_owed);
+                        hold_list(&mut held_list, taken, &message);
+                        taken
+                    }
                     // Sent every 10 minutes: one a few minutes is plenty.
                     FromGhostship::Devices { .. } => {
                         !too_soon(&last_devices, DEVICES_EVERY) && take_devices(&machine)
@@ -2387,5 +2426,31 @@ mod tests {
         assert!(take_list(false, &mut owed), "a due list uses nothing");
         assert!(take_list(true, &mut owed));
         assert!(!take_list(true, &mut owed));
+    }
+
+    #[test]
+    fn a_list_that_comes_too_soon_is_held_and_the_newest_wins() {
+        let list = |why: &str| FromGhostship::Containers {
+            at: 0,
+            containers: Vec::new(),
+            problem: Some(why.to_string()),
+        };
+        let mut held: HeldList = None;
+        hold_list(&mut held, false, &list("first"));
+        let due = held.as_ref().map(|held| held.0);
+        hold_list(&mut held, false, &list("second"));
+        assert_eq!(
+            held.as_ref().map(|held| held.0),
+            due,
+            "no later than before"
+        );
+        assert_eq!(held.as_ref().map(|held| &held.1), Some(&list("second")));
+        hold_list(&mut held, true, &list("third"));
+        assert!(held.is_none());
+        hold_list(&mut held, false, &list("fourth"));
+        drop_unallowed_list(&mut held, true);
+        assert!(held.is_some(), "still allowed");
+        drop_unallowed_list(&mut held, false);
+        assert!(held.is_none(), "containers were withdrawn");
     }
 }
