@@ -11738,6 +11738,7 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         for part in [
             "How do your apps run?",
             "sudo podman ps",
+            "docker ps",
             "GHOSTSHIP_QUADLETS=/quadlets",
             "With Docker",
         ] {

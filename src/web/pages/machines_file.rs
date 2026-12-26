@@ -234,7 +234,10 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             (before_you_start(&wanted, &added))
             h2 { (words::HOW_LEGEND) }
             p { (words::HOW_NOT_SURE) }
-            pre.snippet { code { (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) } }
+            pre.snippet { code {
+                (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) "\n"
+                (words::HOW_NOT_SURE_DOCKER)
+            } }
             (ways(&wanted))
             (socket_note())
         }
