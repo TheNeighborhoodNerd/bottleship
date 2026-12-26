@@ -6377,6 +6377,8 @@ main:has(#log-lines) { max-inline-size: none; }
    link and the Remove disclosure are one height on one line. */
 main:has(.stack-buttons, .stack-file, .stack-diff) { max-inline-size: 96rem; }
 main:has(.stack-buttons, .stack-file, .stack-diff) > :is(p, .notice) { max-inline-size: 75ch; }
+/* Containers keeps the full width: its Stacks view has these buttons too. */
+main:has(.containers-section) { max-inline-size: none; }
 .stack-buttons .inline-form { margin: 0; }
 .stack-buttons :is(.button, summary.button) {
   box-sizing: border-box; min-block-size: 2.75rem; display: inline-flex; align-items: center; margin: 0;
@@ -8257,6 +8259,7 @@ table.ct-list.events-table td:nth-child(5) { max-inline-size: 12rem; }
 .log-lines details.log-help { text-indent: 0; }
 /* All hosts' stacks: the headings stand in from the panel's edge, as its rows do. */
 .stack-host.ct-box :is(h2, h3, h4) { padding-inline: var(--s4); }
+.stack-host.ct-box > .stack-buttons { padding-inline: var(--s4); }
 .servers-toolbar .hosts-add { margin-inline-start: auto; }
 /* The log side list: room for a stack's whole name beside "Read all". */
 .lr-side summary { gap: var(--s1); }
