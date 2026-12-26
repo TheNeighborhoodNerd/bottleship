@@ -47,6 +47,11 @@ pub const WEBSITE_UPLOAD_WAIT: Duration = Duration::from_secs(12 * 60 * 60);
 /// waits ([`crate::theme::downloads::THEME_WAIT`], after the list). Only an
 /// admin gets this far.
 pub const THEME_GET_WAIT: Duration = Duration::from_secs(7 * 60);
+/// How long the answer may take when a host first has to copy a file: an
+/// app's database for an import (up to 512 MB, and again if the app wrote to
+/// it meanwhile), or an image it saves for a download. Only an admin gets
+/// this far.
+pub const HOST_COPY_WAIT: Duration = Duration::from_secs(60 * 60);
 /// The most connections Bottleship keeps open at once. A home server's real
 /// visitors never come close; past this, new connections are closed at once
 /// so one visitor opening thousands can't use up the server's memory.
@@ -78,6 +83,11 @@ pub fn request_time_limit(request: &Request) -> Duration {
     }
     if path == super::pages::common::ADMIN_LOOK_MORE_GET && length <= super::MAX_FORM_BYTES {
         return THEME_GET_WAIT;
+    }
+    let from_host = path == super::pages::common::ADMIN_IMPORT_HOST
+        || path == super::pages::common::ADMIN_MACHINES_IMAGE_EXPORT;
+    if from_host && length <= super::MAX_FORM_BYTES {
+        return HOST_COPY_WAIT;
     }
     let website = path == super::pages::common::ADMIN_SITE_ADD
         || path == super::pages::common::ADMIN_SITE_UPLOAD
@@ -208,6 +218,14 @@ mod tests {
         assert_eq!(request_time_limit(&upload), UPLOAD_WAIT);
         let page = Request::get("/").body(Body::empty()).unwrap();
         assert_eq!(request_time_limit(&page), REQUEST_WAIT);
+        // A host may be copying for a while.
+        for path in ["/admin/import/from-host", "/admin/machines/image/export"] {
+            let copy = Request::post(path)
+                .header(CONTENT_LENGTH, "120")
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(request_time_limit(&copy), HOST_COPY_WAIT, "{path}");
+        }
         // Getting a theme waits for the themes site.
         let get = Request::post("/admin/look/more/get")
             .header(CONTENT_LENGTH, "20")
