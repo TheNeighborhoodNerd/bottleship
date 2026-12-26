@@ -1155,13 +1155,19 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MONITOR_DELETE,
             pages::uptime_actions::delete,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MONITOR_BULK,
             pages::uptime_actions::bulk,
+            pages::uptime_actions::LIST_FORM,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MONITOR_BULK_DELETE,
             pages::uptime_actions::bulk_delete,
+            pages::uptime_actions::LIST_FORM,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_RESTORE,
+            pages::uptime_actions::restore,
         )
         .admin_get_with(pages::common::ADMIN_MACHINES, pages::admin_machines::show)
         .admin_get_with(

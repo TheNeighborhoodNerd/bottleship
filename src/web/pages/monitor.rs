@@ -16,8 +16,8 @@ use crate::web::clock::Moment;
 use crate::web::pages::common::{
     ADMIN_ALERTS_PAGE, ADMIN_MONITOR, ADMIN_MONITOR_ALERTS, ADMIN_MONITOR_BULK,
     ADMIN_MONITOR_CHECK, ADMIN_MONITOR_DELETE, ADMIN_MONITOR_GROUP, ADMIN_MONITOR_ITEM,
-    ADMIN_MONITOR_ORGANISE, ADMIN_MONITOR_PAUSE, ADMIN_UPTIME, ADMIN_UPTIME_CHECK,
-    ADMIN_UPTIME_NEW, STATUS, answer, redirect, server_error,
+    ADMIN_MONITOR_ORGANISE, ADMIN_MONITOR_PAUSE, ADMIN_MONITOR_RESTORE, ADMIN_UPTIME,
+    ADMIN_UPTIME_CHECK, ADMIN_UPTIME_NEW, STATUS, answer, redirect, server_error,
 };
 use crate::web::pages::pulse;
 use crate::web::pages::uptime_actions::Own;
@@ -287,6 +287,7 @@ fn host_links(
 
 /// `GET /admin/monitor`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    let may_change = crate::web::pages::uptime_actions::may_change(&context);
     let status_page_on = context
         .state
         .db
@@ -296,12 +297,32 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("checking") => Some((NoticeKind::Done, Text::MonitorCheckingNotice)),
         Some("deleted") => Some((NoticeKind::Done, Text::MonitorDeletedNotice)),
+        Some("deleted-kept") => Some((NoticeKind::Done, Text::MonitorDeletedKeptNotice)),
+        Some("gone") => Some((NoticeKind::Important, Text::MonitorGoneNotice)),
+        Some("restored") => Some((NoticeKind::Done, Text::MonitorRestoredNotice)),
         Some("label-deleted") => Some((NoticeKind::Done, Text::MonitorLabelDeletedNotice)),
         Some("wait") => Some((NoticeKind::Important, Text::MonitorWaitNotice)),
         Some("bulk-none") => Some((NoticeKind::Important, Text::MonitorBulkNoneNotice)),
+        Some("bulk-many") => Some((NoticeKind::Important, Text::MonitorBulkTooManyNotice)),
         Some("bulk-paused") => Some((NoticeKind::Done, Text::MonitorBulkPausedNotice)),
         Some("bulk-resumed") => Some((NoticeKind::Done, Text::MonitorBulkResumedNotice)),
-        Some("bulk-deleted") => Some((NoticeKind::Done, Text::MonitorBulkDeletedNotice)),
+        Some("bulk-deleted") => {
+            let count = |word| {
+                context
+                    .query
+                    .get(word)
+                    .and_then(|number| number.parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            Some((
+                NoticeKind::Done,
+                Text::MonitorBulkDeletedNotice {
+                    gone: count("gone"),
+                    kept: count("kept"),
+                    missing: count("missing"),
+                },
+            ))
+        }
         _ => None,
     };
     let at = now();
@@ -340,13 +361,15 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 uptime::groups::groups(db)?,
                 uptime::groups::tags(db)?,
                 uptime::groups::memberships(db)?,
+                uptime::removed::list(db)?,
             ))
         })
         .await;
-    let (host, mut monitors, last, mut beats, recent, usual, groups, tags, members) = match found {
-        Ok(found) => found,
-        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-    };
+    let (host, mut monitors, last, mut beats, recent, usual, groups, tags, members, removed) =
+        match found {
+            Ok(found) => found,
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        };
     // A host that isn't there (removed since the link was made) is not found;
     // so is a container it doesn't have.
     if host_id.is_some() && host.is_none() {
@@ -506,6 +529,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        @if !may_change && !monitors.is_empty() {
+            (crate::web::ui::two_factor_gate(&ui, Text::MonitorNeedsTwoStep))
+        }
         @if let Some((_, machine)) = &host {
             p.status-scope {
                 @match &container_name {
@@ -572,7 +598,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 p { (ui.t(Text::MonitorNoMatch)) }
             }
             form.monitor-bulk method="post" action=(ADMIN_MONITOR_BULK) {
-            @if !listed.is_empty() {
+            @if may_change && !listed.is_empty() {
                 p.monitor-bulk-bar {
                     button.button.button-secondary type="submit" name="do" value="pause" { (ui.t(Text::MonitorBulkPause)) }
                     button.button.button-secondary type="submit" name="do" value="resume" { (ui.t(Text::MonitorBulkResume)) }
@@ -686,6 +712,24 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         }
                 }
             }
+        }
+        @if host.is_none() && !removed.is_empty() {
+            (crate::web::ui::section(&ui, "monitor-removed", Text::MonitorRemovedHeading, Some(html! { (ui.t(Text::MonitorRemovedIntro)) }), html! {
+                ul.monitor-label-list {
+                    @for check in &removed {
+                        li {
+                            strong { (check.name) }
+                            code { (check.address) }
+                            @if may_change {
+                                form method="post" action=(ADMIN_MONITOR_RESTORE) {
+                                    (hidden_field("address", &check.address))
+                                    button.button.button-secondary type="submit" aria-label=(ui.t_with(Text::MonitorRestoreNamed, &check.name)) { (ui.t(Text::MonitorRestore)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }))
         }
         @if !beats.is_empty() {
             (crate::web::ui::section(&ui, "monitor-heartbeats", Text::MonitorHeartbeatsHeading, None, html! {
@@ -816,8 +860,8 @@ fn actions(ui: &Ui, monitor: &Monitor, own: Own) -> Markup {
             a.button.button-secondary href=([ADMIN_UPTIME_CHECK, "?address=", &address].concat()) { (ui.t(Text::MonitorEdit)) }
             @if let Some(kind) = kind {
                 a.button.button-secondary href=([ADMIN_UPTIME_NEW, "?kind=", kind, "&name=", &crate::web::form::percent_encode(&monitor.name)].concat()) { (ui.t(Text::MonitorClone)) }
-                a.button.button-secondary href=([ADMIN_MONITOR_DELETE, "?address=", &address].concat()) { (ui.t(Text::MonitorDelete)) }
             }
+            a.button.button-secondary href=([ADMIN_MONITOR_DELETE, "?address=", &address].concat()) { (ui.t(Text::MonitorDelete)) }
         }
     }
 }
@@ -1019,7 +1063,6 @@ async fn pane(
         Some("alerts-none") => Some((NoticeKind::Important, Text::MonitorAlertsNoneNotice)),
         Some("paused") => Some((NoticeKind::Done, Text::MonitorPausedNotice)),
         Some("resumed") => Some((NoticeKind::Done, Text::MonitorResumedNotice)),
-        Some("keep") => Some((NoticeKind::Important, Text::MonitorKeepNotice)),
         Some("organised") => Some((NoticeKind::Done, Text::MonitorOrganisedNotice)),
         Some("group-refused") => Some((NoticeKind::Important, Text::MonitorGroupRefusedNotice)),
         Some("tag-refused") => Some((NoticeKind::Important, Text::MonitorTagRefusedNotice)),
@@ -1032,7 +1075,9 @@ async fn pane(
             (pulse::line(&ui, &items, monitor.skip, at))
             (pulse::bars(&ui, &items))
             p.monitor-address { code { (monitor.address) } }
-            (actions(&ui, &monitor, own))
+            @if crate::web::pages::uptime_actions::may_change(context) {
+                (actions(&ui, &monitor, own))
+            }
             @if let Some(last) = last_at {
                 p.monitor-seen { (ui.t(Text::MonitorLastChecked)) (' ') (ago(&ui, at, last)) }
             }

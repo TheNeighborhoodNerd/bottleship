@@ -124,8 +124,11 @@ pub fn add(
     } else {
         None
     };
+    let key = super::same_check(&address);
     for target in super::targets(db, true)? {
-        if target.address == address || front.as_deref() == Some(target.address.as_str()) {
+        if super::same_check(&target.address) == key
+            || front.as_deref() == Some(target.address.as_str())
+        {
             return Ok(Err(Refused::AlreadyChecked(target.address)));
         }
     }
@@ -133,7 +136,13 @@ pub fn add(
         "INSERT INTO web_checks (name, address, made_at) VALUES (?1, ?2, ?3)",
         (name, &address, now),
     )?;
-    Ok(Ok(db.last_insert_rowid()))
+    let id = db.last_insert_rowid();
+    // Added again after it was removed: checked again, under either address.
+    super::removed::restore(db, &address)?;
+    if let Some(front) = &front {
+        super::removed::restore(db, front)?;
+    }
+    Ok(Ok(id))
 }
 
 /// Gives a web check another address and keeps everything about it: its
@@ -158,8 +167,9 @@ pub fn rename(
     if address == check.address {
         return Ok(Ok(check.address));
     }
+    let key = super::same_check(&address);
     for target in super::targets(db, true)? {
-        if target.address == address && target.address != check.address {
+        if super::same_check(&target.address) == key && target.address != check.address {
             return Ok(Err(Refused::AlreadyChecked(target.address)));
         }
     }
@@ -172,11 +182,26 @@ pub fn rename(
     }
     db.execute_batch("RELEASE rename_web_check")?;
     moved?;
+    super::removed::restore(db, &address)?;
     Ok(Ok(check.address))
 }
 
-/// Points every table that holds a check's address at its new one.
+/// Points every table that holds a check's address at its new one. What a
+/// check no longer asked left at the new address (its app is off every
+/// dashboard, or it was put away) goes first: the address is a row's key.
 fn move_everything(db: &Connection, old: &str, new: &str) -> rusqlite::Result<()> {
+    for table in [
+        "monitor_alert_places",
+        "check_badges",
+        "check_group_members",
+        "check_tag_members",
+        "check_maintenance_targets",
+        "uptime_checks",
+        "uptime_days",
+        "monitors",
+    ] {
+        db.execute(&format!("DELETE FROM {table} WHERE address = ?1"), [new])?;
+    }
     for (table, column) in [
         ("web_checks", "address"),
         ("monitors", "address"),
@@ -273,6 +298,23 @@ pub fn remove(db: &Connection, id: i64) -> rusqlite::Result<Option<WebCheck>> {
         )?;
     }
     Ok(Some(check))
+}
+
+/// Deletes the check shown at `address` with its history, and every web
+/// check of that address however it is spelled: one left behind would keep
+/// the address from being added again. The line for the activity log, when
+/// there was anything to delete.
+pub fn delete(db: &Connection, address: &str) -> rusqlite::Result<Option<String>> {
+    let key = super::same_check(address);
+    let mut own = None;
+    for check in list(db)? {
+        if super::same_check(&check.address) == key && remove(db, check.id)?.is_some() {
+            super::removed::drop_history(db, &check.address)?;
+            own = Some(log_entry(&check.name, &check.address));
+        }
+    }
+    let row = super::removed::drop_history(db, address)?;
+    Ok(own.or_else(|| row.map(|name| log_entry(&name, address))))
 }
 
 #[cfg(test)]
@@ -426,6 +468,38 @@ mod tests {
         assert_eq!(rename(&db, id, new).unwrap(), Ok(new.to_string()));
     }
 
+    /// A row nothing asks any more (its app was deleted) is in the way of no
+    /// new address.
+    #[test]
+    fn a_check_moves_onto_an_address_only_an_old_row_has() {
+        let db = db();
+        let id = add(&db, "Page", "https://example.com/old", 1)
+            .unwrap()
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO monitors (address, name, seen_at)
+             VALUES ('https://example.com/old', 'Page', 1),
+                    ('https://gone.example.com/x', 'Gone', 1);
+             INSERT INTO uptime_days (address, day, checks, ups, total_ms)
+             VALUES ('https://example.com/old', 1, 2, 2, 10),
+                    ('https://gone.example.com/x', 1, 9, 9, 9);",
+        )
+        .unwrap();
+        assert_eq!(
+            rename(&db, id, "https://gone.example.com/x").unwrap(),
+            Ok("https://example.com/old".to_string())
+        );
+        let moved: (String, i64) = db
+            .query_row(
+                "SELECT m.name, d.checks FROM monitors m JOIN uptime_days d ON d.address = m.address
+                  WHERE m.address = 'https://gone.example.com/x'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(moved, ("Page".to_string(), 2));
+    }
+
     #[test]
     fn an_address_an_app_already_has_says_so() {
         let db = db();
@@ -438,6 +512,17 @@ mod tests {
         assert_eq!(
             add(&db, "Again", "http://jellyfin:8096/", 1).unwrap(),
             Err(Refused::AlreadyChecked("http://jellyfin:8096".into()))
+        );
+        // However it is spelled.
+        db.execute(
+            "INSERT INTO app_connections (name, kind, address, created_at)
+             VALUES ('Media', 'jellyfin', 'https://media.home', 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            add(&db, "Media again", "https://media.home/", 1).unwrap(),
+            Err(Refused::AlreadyChecked("https://media.home".into()))
         );
         // A page of the same app is its own check.
         assert!(

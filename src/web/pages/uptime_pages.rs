@@ -909,6 +909,7 @@ pub async fn check_page(_who: AdminSession, context: Context) -> Response {
     let address = context.query.get("address").unwrap_or_default().to_string();
     let at = now();
     let wanted = address.clone();
+    let site = Ui::chosen_site();
     let found = context
         .state
         .db
@@ -950,12 +951,14 @@ pub async fn check_page(_who: AdminSession, context: Context) -> Response {
                 _ => None,
             };
             let badge = uptime::badges::of(db, &wanted)?;
+            // The dashboard app this check is for, whose address it follows.
+            let app = crate::boards::apps::checked_at(db, site, &wanted)?;
             Ok::<_, rusqlite::Error>(Some((
-                monitor, chosen, usual, timing, port_check, web_id, badge,
+                monitor, chosen, usual, timing, port_check, web_id, badge, app,
             )))
         })
         .await;
-    let (monitor, chosen, usual, timing, port_check, web_id, badge) = match found {
+    let (monitor, chosen, usual, timing, port_check, web_id, badge, app) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(None) => return crate::web::pages::not_found::missing(&context).await,
         Ok(Some(found)) => found,
@@ -1005,6 +1008,9 @@ pub async fn check_page(_who: AdminSession, context: Context) -> Response {
             }
         } @else {
             p.hint { (ui.t(Text::UptimeComesFromHint)) }
+            @if let Some(app) = app {
+                p { a href=(format!("{}?edit={app}#app-form", crate::web::pages::common::ADMIN_BOARD_APPS)) { (ui.t(Text::UptimeChangeOnApp)) } }
+            }
         }
     };
     page_titled(&ui, &monitor.name, false, main)
@@ -2197,7 +2203,15 @@ pub async fn remove_port_check(who: TwoStepAdminSession, posted: Posted) -> Resp
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
+            let had = uptime::probes::list(&transaction)?
+                .into_iter()
+                .find(|check| check.id == id)
+                .map(|check| (check.probe.address(), check.name));
             if let Some(name) = uptime::probes::remove(&transaction, id)? {
+                // An app at the same address doesn't bring the check back.
+                if let Some(had) = &had {
+                    uptime::removed::note(&transaction, std::slice::from_ref(had), at)?;
+                }
                 record_admin_change(
                     &transaction,
                     at,

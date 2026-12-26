@@ -15,6 +15,9 @@
 use rusqlite::{Connection, OptionalExtension};
 use sha2::Digest;
 
+/// A check as the metrics show it: name, up, last answer in ms, paused.
+type OwnMonitor = (String, Option<bool>, Option<i64>, bool);
+
 /// How a scrape token starts.
 pub const PREFIX: &str = "bsm_";
 /// The address Prometheus asks.
@@ -183,13 +186,24 @@ pub fn render(db: &Connection) -> rusqlite::Result<String> {
         label(crate::VERSION)
     ));
 
-    let monitors: Vec<(String, Option<bool>, Option<i64>, bool)> = db
+    // Without the checks no list shows.
+    let hidden = crate::uptime::removed::hidden(db)?;
+    let monitors: Vec<OwnMonitor> = db
         .prepare(
-            "SELECT name, up, last_ms, skip FROM monitors ORDER BY name COLLATE NOCASE, address",
+            "SELECT name, up, last_ms, skip, address FROM monitors
+              ORDER BY name COLLATE NOCASE, address",
         )?
         .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            let address: String = row.get(4)?;
+            Ok((
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+                address,
+            ))
         })?
+        .filter_map(|row| match row {
+            Ok((monitor, address)) => (!hidden.contains(&address)).then_some(Ok(monitor)),
+            Err(error) => Some(Err(error)),
+        })
         .collect::<rusqlite::Result<_>>()?;
     let checked: Vec<_> = monitors.iter().filter(|(.., skip)| !skip).collect();
     family(

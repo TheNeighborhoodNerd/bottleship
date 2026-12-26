@@ -1442,6 +1442,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "board_glow_off",
         sql: include_str!("../migrations/0251_board_glow_off.sql"),
     },
+    // Checks an admin removed from an app or a website stay removed.
+    Migration {
+        version: 252,
+        name: "removed_checks",
+        sql: include_str!("../migrations/0252_removed_checks.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -3557,6 +3563,8 @@ mod tests {
         // When each checked address's certificate runs out (Status, 0.0.5):
         // keyed by the address, as monitors are.
         "check_certificates",
+        // Deleted checks of the hub's, by their address.
+        "removed_checks",
         // The badges of the hub's checks, keyed by their address.
         "check_badges",
         // A heartbeat's pings, kept with the heartbeat they belong to, and
