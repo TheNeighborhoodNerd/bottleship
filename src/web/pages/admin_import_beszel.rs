@@ -538,6 +538,10 @@ pub async fn confirm(who: TwoStepAdminSession, posted: PostedList) -> Response {
             let Some(done) = beszel_save::save(&transaction, &chosen, &with)? else {
                 return Ok(None);
             };
+            // The import looks for these itself, as soon as they are saved.
+            for (app, _, _) in &done.made.apps {
+                crate::icons::queue::skip(&transaction, *app)?;
+            }
             if done.changed() {
                 let said = words::beszel_log(&done);
                 record_admin_change(

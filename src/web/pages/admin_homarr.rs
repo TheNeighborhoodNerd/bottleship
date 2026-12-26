@@ -338,11 +338,7 @@ async fn fetch_icons(
     for (tile, app) in items {
         if let Some(icon) = found.get(app) {
             let tile = crate::dashboards::TileId::new(*tile);
-            if let Err(error) = context
-                .dashboards()
-                .set_tile_icon(&who, tile, Some(icon))
-                .await
-            {
+            if let Err(error) = context.dashboards().give_tile_icon(&who, tile, icon).await {
                 crate::web::log_problem(&error);
                 return given;
             }

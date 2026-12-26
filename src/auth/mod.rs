@@ -290,6 +290,7 @@ pub use settings::{
     SITE_DESCRIPTION_MAX, SITE_NAME_MAX, SettingsRefused, SiteSettings, check as check_settings,
     time_zone, time_zones,
 };
+pub use shell::icon_downloads_on_in;
 pub use totp::{RECOVERY_CODE_COUNT, TotpSecret};
 
 use axum::extract::FromRequestParts;

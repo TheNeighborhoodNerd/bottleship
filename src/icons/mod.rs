@@ -35,6 +35,7 @@ use tokio::net::TcpStream;
 
 pub mod favicon;
 pub mod mdi;
+pub mod queue;
 mod svg;
 pub mod tone;
 
@@ -441,6 +442,15 @@ impl Icons {
         downloads_on: bool,
         now: i64,
     ) -> Result<Result<(), IconProblem>, AuthError> {
+        self.keep_library(slug, downloads_on, now).await
+    }
+
+    async fn keep_library(
+        &self,
+        slug: &str,
+        downloads_on: bool,
+        now: i64,
+    ) -> Result<Result<(), IconProblem>, AuthError> {
         // The name is checked before any address is built from it.
         if !slug_ok(slug) {
             return Ok(Err(IconProblem::BadName));
@@ -487,7 +497,6 @@ impl Icons {
     /// once it doesn't answer, only icons already kept are looked at.
     async fn ask_library(
         &self,
-        who: &AdminSession,
         names: &[String],
         mut ask: bool,
         now: i64,
@@ -495,7 +504,7 @@ impl Icons {
         let asked = async {
             let mut silent = false;
             for name in names {
-                match self.pick(who, name, ask, now).await? {
+                match self.keep_library(name, ask, now).await? {
                     Ok(()) => {
                         let word = crate::sidebar::Icon::Selfhst(name.clone()).word();
                         return Ok(InLibrary::Found(word));
@@ -521,7 +530,18 @@ impl Icons {
     /// fetched while downloads are off.
     pub async fn find(
         &self,
-        who: &AdminSession,
+        _who: &AdminSession,
+        names: &[String],
+        addresses: &[String],
+        downloads_on: bool,
+        now: i64,
+    ) -> Result<Option<String>, AuthError> {
+        self.find_unasked(names, addresses, downloads_on, now).await
+    }
+
+    /// The same for [`queue`], where an app was saved but nobody waits.
+    async fn find_unasked(
+        &self,
         names: &[String],
         addresses: &[String],
         downloads_on: bool,
@@ -530,7 +550,7 @@ impl Icons {
         if !downloads_on {
             return Ok(None);
         }
-        if let InLibrary::Found(word) = self.ask_library(who, names, true, now).await? {
+        if let InLibrary::Found(word) = self.ask_library(names, true, now).await? {
             return Ok(Some(word));
         }
         // With a stand-in for the network, no app is asked either.
@@ -544,7 +564,7 @@ impl Icons {
             } else {
                 ["http://", address].concat()
             };
-            if let Ok(id) = self.from_service(who, &address, now).await? {
+            if let Ok(id) = self.service_icon(&address, now).await? {
                 return Ok(Some(crate::sidebar::Icon::Upload(id).word()));
             }
         }
@@ -569,7 +589,7 @@ impl Icons {
         }
         let mut ask = true;
         for (at, (names, _)) in apps.iter().enumerate() {
-            let asking = self.ask_library(who, names, ask, now);
+            let asking = self.ask_library(names, ask, now);
             match tokio::time::timeout_at(until, asking).await {
                 Ok(Ok(InLibrary::Found(word))) => found[at] = Some(word),
                 Ok(Ok(InLibrary::NotThere)) => {}
@@ -596,6 +616,14 @@ impl Icons {
     pub async fn upload(
         &self,
         _who: &AdminSession,
+        bytes: Vec<u8>,
+        now: i64,
+    ) -> Result<Result<i64, IconProblem>, AuthError> {
+        self.keep_upload(bytes, now).await
+    }
+
+    async fn keep_upload(
+        &self,
         bytes: Vec<u8>,
         now: i64,
     ) -> Result<Result<i64, IconProblem>, AuthError> {

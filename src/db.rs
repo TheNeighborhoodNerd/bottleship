@@ -1800,6 +1800,8 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
         // run on the server.
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
         migrate(&mut connection)?;
+        // Every save from here on notes the apps that need an icon (#673).
+        crate::icons::queue::watch(&connection).map_err(DbError::Open)?;
         // Opened after the layout is up to date, and after WAL is on.
         let readers = (0..READERS)
             .map(|_| connect_reader(&database_path).map(|reader| Mutex::new(Some(reader))))

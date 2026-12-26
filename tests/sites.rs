@@ -73,6 +73,7 @@ struct Server {
     app: Router,
     auth: Auth,
     db: bottleship::db::Db,
+    icons: bottleship::icons::Icons,
     _folder: TempDir,
 }
 
@@ -172,6 +173,7 @@ impl Server {
             .await
             .unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
+        let icons = bottleship::icons::Icons::for_tests(db.clone(), fetch);
         let app = router(AppState {
             traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
@@ -185,7 +187,7 @@ impl Server {
             oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
             visits: bottleship::visits::Visits::new(),
             updates: bottleship::updates::Updates::new(db.clone()),
-            icons: bottleship::icons::Icons::for_tests(db.clone(), fetch),
+            icons: icons.clone(),
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
@@ -202,8 +204,15 @@ impl Server {
             app,
             auth,
             db,
+            icons,
             _folder: folder,
         }
+    }
+
+    /// Looks for the icons of every app waiting for one, as Bottleship does
+    /// behind the pages.
+    async fn give_icons(&self) {
+        while self.icons.give_wanted().await.unwrap() {}
     }
 
     async fn send(
@@ -9362,6 +9371,16 @@ async fn homepage_apps_are_reviewed_then_added_under_their_groups() {
             &format!("ticket={ticket}&add=0&add=2&dashboard=new"),
         )
         .await;
+    // No icon was ticked, so none is looked for afterwards either (0.0.7).
+    server.give_icons().await;
+    assert_eq!(
+        number(
+            &server,
+            "SELECT COUNT(*) FROM board_apps WHERE icon IS NOT NULL"
+        )
+        .await,
+        0
+    );
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     for words in [
         "Added 2 apps to From Homepage.",
@@ -15728,16 +15747,409 @@ async fn an_apps_icon_is_looked_for_retried_and_shared_with_its_dashboard_app() 
             "name=Sonarr&address=shows.example.com&upstream=localhost%3A2&access=signed_in",
         )
         .await;
-    let mut body = String::new();
-    for _ in 0..50 {
-        body = server
-            .get(&mut sam, BOTTLESHIP, added.location())
-            .await
-            .body;
-        if !body.contains("Get its icon") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    server.give_icons().await;
+    let body = server
+        .get(&mut sam, BOTTLESHIP, added.location())
+        .await
+        .body;
     assert!(!body.contains("Get its icon"), "{body}");
+}
+
+/// A pretend icon library with an icon by each of these names.
+fn icon_library(names: &'static [&'static str]) -> std::sync::Arc<bottleship::icons::FakeFetch> {
+    std::sync::Arc::new(move |path: &str| {
+        if path.ends_with("/index.json") {
+            let listed: Vec<String> = names
+                .iter()
+                .map(|name| format!(r#"{{"Name":"{name}","Reference":"{name}","WebP":"Yes"}}"#))
+                .collect();
+            return Some(format!("[{}]", listed.join(",")).into_bytes());
+        }
+        Some(b"RIFF\x1a\0\0\0WEBPVP8 pretend".to_vec())
+    })
+}
+
+/// The icon the dashboard app of this name has.
+async fn dashboard_app_icon(server: &Server, name: &'static str) -> Option<String> {
+    server
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT icon FROM board_apps WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The icon in the menu of the app at this address.
+async fn menu_icon(server: &Server, address: &'static str) -> Option<String> {
+    server
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT (SELECT s.icon FROM sidebar_items s
+                          WHERE s.kind = 'app' AND s.target = a.id)
+                   FROM apps a WHERE a.address = ?1",
+                [address],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The number of the one row `sql` finds.
+async fn number(server: &Server, sql: &'static str) -> i64 {
+    server
+        .db
+        .call(move |db| db.query_row(sql, [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+/// 0.0.7: every way an app comes in ends with the library's icon (#673).
+#[tokio::test]
+async fn every_way_an_app_comes_in_gets_its_icon() {
+    let server = Server::with_fetch(icon_library(&["alpha", "bravo", "charlie", "delta"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+
+    // The Apps list.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=alpha&app_address=http%3A%2F%2Falpha.lan",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // Add a tile.
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    let added = add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=bravo&address=http%3A%2F%2Fbravo.lan&width=1&height=1&access=same",
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // The board's card editor.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/board/card",
+            &format!("board={board}&kind=app&typed=1&add=1&card_app=new&card_title=charlie&card_address=http%3A%2F%2Fcharlie.lan%2F&o_openIn=newTab&o_descriptionDisplayMode=hidden&o_layout=column"),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    // Subdomains.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=delta&address=delta.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+
+    server.give_icons().await;
+    for name in ["alpha", "bravo", "charlie"] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await,
+            Some(format!("selfhst:{name}"))
+        );
+    }
+    assert_eq!(
+        menu_icon(&server, "delta.example.com").await.as_deref(),
+        Some("selfhst:delta")
+    );
+}
+
+/// An app renamed to something with an icon gets it, however it was renamed.
+/// Saving its tile then keeps it, and "no icon" takes it away (0.0.7).
+#[tokio::test]
+async fn a_renamed_app_gets_an_icon_and_saving_its_tile_keeps_it() {
+    let server = Server::with_fetch(icon_library(&["echo", "foxtrot", "golf", "hotel"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=one&app_address=http%3A%2F%2Fone.lan",
+        )
+        .await;
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=two&address=http%3A%2F%2Ftwo.lan&width=1&height=1&access=same",
+    )
+    .await;
+    server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=three&address=three.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "one").await, None);
+    assert_eq!(dashboard_app_icon(&server, "two").await, None);
+    assert_eq!(menu_icon(&server, "three.example.com").await, None);
+
+    // The Apps list.
+    let app = number(&server, "SELECT id FROM board_apps WHERE name = 'one'").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            &format!("app_id={app}&app_name=echo&app_address=http%3A%2F%2Fone.lan"),
+        )
+        .await;
+    // The tile's form.
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'two'").await;
+    let save = |title: &str| {
+        format!("id={tile}&title={title}&address=http%3A%2F%2Ftwo.lan&width=1&height=1&access=same")
+    };
+    server
+        .post(&mut sam, "/admin/dashboard/tile", &save("foxtrot"))
+        .await;
+    // Subdomains.
+    let app = number(&server, "SELECT id FROM apps").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app",
+            &format!("id={app}&name=golf&address=three.example.com&upstream=localhost%3A1&access=signed_in"),
+        )
+        .await;
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "echo").await.as_deref(),
+        Some("selfhst:echo")
+    );
+    assert_eq!(
+        dashboard_app_icon(&server, "foxtrot").await.as_deref(),
+        Some("selfhst:foxtrot")
+    );
+    assert_eq!(
+        menu_icon(&server, "three.example.com").await.as_deref(),
+        Some("selfhst:golf")
+    );
+
+    // Saved again, and renamed again: the icon it has stays.
+    for title in ["foxtrot", "hotel"] {
+        let saved = server
+            .post(&mut sam, "/admin/dashboard/tile", &save(title))
+            .await;
+        assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+        server.give_icons().await;
+    }
+    assert_eq!(
+        dashboard_app_icon(&server, "hotel").await.as_deref(),
+        Some("selfhst:foxtrot")
+    );
+
+    // "No icon" takes it away, and saving the tile doesn't bring it back.
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboard/tile/icon/pick",
+            &format!("id={tile}&icon="),
+        )
+        .await;
+    assert_eq!(dashboard_app_icon(&server, "hotel").await, None);
+    server
+        .post(&mut sam, "/admin/dashboard/tile", &save("hotel"))
+        .await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "hotel").await, None);
+}
+
+/// An import with the icon boxes ticked brings the icons itself, and saving a
+/// tile afterwards keeps them (0.0.7).
+#[tokio::test]
+async fn an_import_with_icons_ticked_brings_them() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let services = b"- Media:\n    - Lima:\n        href: http://lima.lan\n    - Mike:\n        href: http://mike.lan\n";
+    let read = server
+        .upload(
+            &mut sam,
+            "/admin/dashboards/import",
+            &[Part::File("services", "services.yaml", services)],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let ticket = ticket_in(&read.body);
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/confirm",
+            &format!("ticket={ticket}&add=0&add=1&icon=0&icon=1&dashboard=new"),
+        )
+        .await;
+    for (name, icon) in [("Lima", "selfhst:lima"), ("Mike", "selfhst:mike")] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await.as_deref(),
+            Some(icon)
+        );
+    }
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'Lima'").await;
+    let saved = server
+        .post(
+            &mut sam,
+            "/admin/dashboard/tile",
+            &format!(
+                "id={tile}&title=Lima&address=http%3A%2F%2Flima.lan&width=1&height=1&access=same"
+            ),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Lima").await.as_deref(),
+        Some("selfhst:lima")
+    );
+}
+
+/// A Homarr app with an item gets its icon from the import; one that sits only
+/// in a widget gets it behind the page (0.0.7).
+#[tokio::test]
+async fn homarr_apps_get_icons_also_those_only_in_a_widget() {
+    let _turn = HOMARR_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin", "kilo"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let bytes = homarr_database(
+        r#"INSERT INTO app VALUES ('a3', 'Kilo', NULL, 'x', 'https://kilo.example', NULL);
+           INSERT INTO item (id, board_id, kind, options) VALUES
+               ('i7', 'b1', 'bookmarks', '{"json": {"items": ["a3"]}}');
+           INSERT INTO item_layout VALUES
+               ('i7', 's2', 'l2', 0, 5, 1, 1), ('i7', 's2', 'l1', 0, 5, 1, 1);"#,
+    );
+    let page = upload_homarr(&server, &mut sam, &bytes).await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/homarr",
+            &format!("ticket={}&board=0", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(
+        dashboard_app_icon(&server, "Jellyfin").await.as_deref(),
+        Some("selfhst:jellyfin")
+    );
+    assert_eq!(dashboard_app_icon(&server, "Kilo").await, None);
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Kilo").await.as_deref(),
+        Some("selfhst:kilo")
+    );
+}
+
+/// An app that is here already keeps the icon chosen for it when a Homarr
+/// import puts it on another board (0.0.7).
+#[tokio::test]
+async fn a_homarr_import_keeps_a_chosen_icon() {
+    let _turn = HOMARR_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO board_apps (name, address, icon, created_at)
+                 VALUES ('Jellyfin', 'https://jf.example', 'ui:bell', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let page = upload_homarr(&server, &mut sam, &homarr_database("")).await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/homarr",
+            &format!("ticket={}&board=0", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    // The same app, with its own icon, and no other one on the new tile.
+    assert_eq!(
+        dashboard_app_icon(&server, "Jellyfin").await.as_deref(),
+        Some("ui:bell")
+    );
+    assert_eq!(number(&server, "SELECT COUNT(*) FROM board_apps").await, 1);
+    assert_eq!(
+        number(&server, "SELECT COUNT(*) FROM tiles WHERE icon IS NOT NULL").await,
+        0
+    );
+}
+
+/// The Uptime Kuma import brings its apps' icons (0.0.7).
+#[tokio::test]
+async fn an_uptime_kuma_import_brings_icons() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin", "radarr"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = upload_kuma(
+        &server,
+        &mut sam,
+        "backup.json",
+        &kuma_file("kuma1-backup.json"),
+    )
+    .await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/uptime/import/confirm",
+            &format!("ticket={}", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    for (name, icon) in [
+        ("Jellyfin", "selfhst:jellyfin"),
+        ("Radarr", "selfhst:radarr"),
+    ] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await.as_deref(),
+            Some(icon)
+        );
+    }
+}
+
+/// With "Download app icons" off nothing is asked, then or later (0.0.7).
+#[tokio::test]
+async fn with_icon_downloads_off_a_new_app_is_not_looked_up() {
+    let server = Server::with_fetch(icon_library(&["india"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let downloads = |word: &'static str| {
+        let db = server.db.clone();
+        async move {
+            db.call(move |db| {
+                db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('icon_downloads', ?1)",
+                    [word],
+                )
+            })
+            .await
+            .unwrap();
+        }
+    };
+    downloads("off").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=india&app_address=http%3A%2F%2Findia.lan",
+        )
+        .await;
+    server.give_icons().await;
+    downloads("on").await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "india").await, None);
 }

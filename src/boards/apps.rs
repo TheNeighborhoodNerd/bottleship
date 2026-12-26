@@ -77,8 +77,10 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
         Some(app) => {
             // The tile's one-line description (#528) is kept only when it
             // has one: an empty body never wipes what the Apps page wrote.
+            // A tile with no icon of its own shows the app's, so saving it
+            // leaves that one alone.
             db.execute(
-                "UPDATE board_apps SET name = ?1, address = ?2, icon = ?3,
+                "UPDATE board_apps SET name = ?1, address = ?2, icon = COALESCE(?3, icon),
                      description = CASE WHEN ?5 = '' THEN description ELSE ?5 END
                  WHERE id = ?4",
                 params![name, address, icon, app, description],
@@ -113,6 +115,26 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
             crate::uptime::check_soon();
         }
     }
+    Ok(())
+}
+
+/// The app behind a tile has an icon of its own.
+pub fn tile_app_has_icon(db: &Connection, tile: i64) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tiles t JOIN board_apps b ON b.id = t.board_app_id
+          WHERE t.id = ?1 AND b.icon IS NOT NULL)",
+        [tile],
+        |row| row.get(0),
+    )
+}
+
+/// "No icon" was chosen on a tile: its app loses the icon too.
+pub fn clear_icon(db: &Connection, tile: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE board_apps SET icon = NULL
+          WHERE id = (SELECT board_app_id FROM tiles WHERE id = ?1 AND kind = 'app')",
+        [tile],
+    )?;
     Ok(())
 }
 
