@@ -36,6 +36,7 @@
 - **An app's own icon is still tried where the icon library can't be reached (fix).** Behind a firewall that drops outgoing traffic, waiting for the library used up the whole search. It now gets 6 seconds at most and is asked only until it first fails to answer. (#673)
 - **A container that never answers no longer holds up its host's pages (fix).** They could wait half a minute, again and again.
 - **One silent container no longer costs the others their image names (fix).** On Docker, those after it showed as protected.
+- **A container made from an image's full name gets the mark for a newer image (fix).** On Docker, one made from `docker.io/library/nginx:alpine` never did.
 
 ## 0.0.6 (2026-12-25)
 
