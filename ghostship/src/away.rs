@@ -814,6 +814,7 @@ impl Watcher {
 pub async fn watch(settings: crate::config::Settings) {
     let mut watcher = Watcher::default();
     let mut docker: Option<bollard::Docker> = None;
+    let mut pods = ghostship_engine::pods::PodNames::default();
     let mut every = tokio::time::interval(Duration::from_secs(WATCH_SECONDS));
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -845,7 +846,15 @@ pub async fn watch(settings: crate::config::Settings) {
                     .map(|docker| docker.with_timeout(Duration::from_secs(20)));
             }
             match &docker {
-                Some(docker) => crate::containers::list(docker).await.ok(),
+                Some(docker) => match crate::containers::list(docker).await {
+                    Ok(mut found) => {
+                        // Podman says the health only in its own list.
+                        pods.refresh(std::path::Path::new(&current.socket)).await;
+                        pods.fill(&mut found);
+                        Some(found)
+                    }
+                    Err(_) => None,
+                },
                 None => None,
             }
         } else {

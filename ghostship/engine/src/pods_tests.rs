@@ -362,3 +362,29 @@ async fn docker_is_asked_for_pods_once_and_podman_every_round() {
     names.refresh(&socket).await;
     assert_eq!(names.of("blog-web").map(String::as_str), Some("blog"));
 }
+
+#[tokio::test]
+async fn podmans_health_checks_reach_the_list() {
+    // As Podman 5.4 answers: the health is the status, or it is empty.
+    let body = r#"[
+        {"Id": "1", "Names": ["web"], "State": "running", "Status": "unhealthy"},
+        {"Id": "2", "Names": ["off"], "State": "exited", "Status": "unhealthy"},
+        {"Id": "3", "Names": ["db"], "State": "running", "Status": "healthy"},
+        {"Id": "4", "Names": ["plain"], "State": "running", "Status": ""},
+        {"Id": "5", "Names": ["odd"], "State": "running", "Status": "Up 2 hours"}
+    ]"#;
+    let (socket, _) = engine(answer("200 OK", body));
+    let mut names = PodNames::default();
+    names.refresh(&socket).await;
+    std::fs::remove_file(&socket).unwrap();
+    let mut list: Vec<_> = ["web", "off", "db", "plain", "odd"].map(listed).into();
+    list[1].state = "exited".to_owned();
+    // What the list itself said stays.
+    list[2].health = Some("starting".to_owned());
+    names.fill(&mut list);
+    let said: Vec<_> = list.iter().map(|one| one.health.as_deref()).collect();
+    assert_eq!(
+        said,
+        [Some("unhealthy"), None, Some("starting"), None, None]
+    );
+}
