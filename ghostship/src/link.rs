@@ -269,6 +269,26 @@ pub enum Ended {
     Lost { lasted: i64, why: String },
 }
 
+/// The containers as an action or a change left them, sent ahead of its
+/// answer: the page that shows the answer then has them, and a quadlet just
+/// stopped is on it as stopped, not missing until the next round.
+async fn list_after_change(
+    docker: &bollard::Docker,
+    data: &std::path::Path,
+) -> Option<FromGhostship> {
+    let mut containers =
+        tokio::time::timeout(Duration::from_secs(5), crate::containers::list(docker))
+            .await
+            .ok()?
+            .ok()?;
+    crate::systemd::add_stopped(&mut containers, data);
+    Some(FromGhostship::Containers {
+        at: now(),
+        containers,
+        problem: None,
+    })
+}
+
 /// One connection: open, prove who each side is, then send readings and
 /// answer requests until it ends.
 pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
@@ -825,6 +845,31 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 if matches!(message, FromGhostship::SnmpCounters(_)) && !current.allows("snmp") {
                     continue;
                 }
+                // The list an action or a change left behind, cut to fit. It
+                // is sent again at the next round: an older Bottleship drops
+                // a list that follows another too closely.
+                if let FromGhostship::Containers { at, containers, .. } = &message {
+                    if !current.allows("containers") {
+                        continue;
+                    }
+                    let mut fits = containers.clone();
+                    let sealed = loop {
+                        match channel.seal(&FromGhostship::Containers { at: *at, containers: fits.clone(), problem: None }) {
+                            Ok(sealed) => break Some(sealed),
+                            Err(_) if !fits.is_empty() => fits.truncate(fits.len() / 2),
+                            Err(_) => break None,
+                        }
+                    };
+                    let Some(sealed) = sealed else { return lost("the container list couldn't be sent".to_string()) };
+                    match tokio::time::timeout(Duration::from_secs(10), socket.send(Message::Binary(sealed.into()))).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => return lost(error.to_string()),
+                        Err(_) => return lost("Bottleship stopped reading".to_string()),
+                    }
+                    // Sent at no time: due again.
+                    last_containers = Some((0, containers.clone()));
+                    continue;
+                }
                 send!(message);
             }
             message = socket.next() => {
@@ -1170,12 +1215,16 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             continue;
                         };
                         let (finished_tx, own_id, settings) = (finished_tx.clone(), own_id.clone(), current.clone());
+                        let changes = matches!(asked, ToGhostship::ContainerChange(_)) && allowed.iter().any(|word| word == "containers");
                         tokio::spawn(async move {
                             let _place = place;
                             let work = crate::engine_answers::answer(&docker, &settings, &allowed, &own_id, asked);
                             let answers = tokio::time::timeout(Duration::from_secs(crate::engine_answers::TIME_LIMIT_SECONDS), work)
                                 .await
                                 .unwrap_or_else(|_| vec![FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() }]);
+                            if changes && let Some(list) = list_after_change(&docker, &settings.data).await {
+                                let _ = finished_tx.send(list).await;
+                            }
                             for answer in answers {
                                 if finished_tx.send(answer).await.is_err() {
                                     break;
@@ -1796,6 +1845,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             });
                             continue;
                         }
+                        let listed = allowed.iter().any(|word| word == "containers");
                         tokio::spawn(async move {
                             let _place = place;
                             let work = async {
@@ -1841,6 +1891,9 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 Ok(done) => (true, done),
                                 Err(why) => (false, why),
                             };
+                            if listed && let Some(list) = list_after_change(&docker, &data).await {
+                                let _ = finished_tx.send(list).await;
+                            }
                             let _ = finished_tx.send(FromGhostship::Result { id: asked.id, ok, message }).await;
                         });
                     }

@@ -729,6 +729,17 @@ pub const APPARMOR_BEFORE_UPDATE: &str =
     "Starting, stopping or updating a container that systemd runs will be refused.";
 pub const APPARMOR_SHOW: &str = "Show the line to add";
 
+/// A container the host's list doesn't have, on the page an action came back
+/// to.
+pub fn container_not_listed(name: &str, host: &str) -> String {
+    format!("{name} isn't on {host} right now.")
+}
+pub const CONTAINER_NOT_LISTED_WHY: &str = "A container that systemd runs is removed while it is stopped or restarting, and is back once it starts.";
+pub const CONTAINER_LOOK_AGAIN: &str = "Look again";
+/// How Ghostship's status for a stopped quadlet begins.
+pub const STOPPED_UNIT: &str = "Stopped (";
+pub const CONTAINER_REMOVED_NO_LOG: &str = "systemd removed this container when it stopped, so there is no log to read here until it starts again.";
+
 /// The plain sentence for a refusal Ghostship passes on in the machine's own
 /// words, where Bottleship knows it. Matched on the text: a Ghostship of any
 /// version sends it.

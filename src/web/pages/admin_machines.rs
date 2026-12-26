@@ -2421,8 +2421,9 @@ fn action_back(
     token: &str,
 ) -> String {
     if answer(answers, "back") == "container" {
-        let page = crate::web::pages::container_page::container_address(id, container, None);
-        return [page.as_str(), "&answer=", token].concat();
+        use crate::web::pages::container_page::{AFTER_ACTION, container_address};
+        let page = container_address(id, container, None);
+        return [page.as_str(), AFTER_ACTION, "&answer=", token].concat();
     }
     [ADMIN_MACHINE, "?id=", id, "&answer=", token].concat()
 }
