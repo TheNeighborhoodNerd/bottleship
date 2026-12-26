@@ -3,6 +3,7 @@
   "key": "stock",
   "name": "Stock price (Yahoo Finance)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Stock symbol"], "hint": "A stock symbol, like AAPL.", "plain": true},
   "needs_key": true,
   "sign_in": {
     "style": "path"

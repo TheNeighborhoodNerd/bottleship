@@ -818,7 +818,7 @@ fn secret_fits(service: Option<&Service>, secret: &str) -> bool {
         return crate::integrations::path_key_ok(secret);
     }
     secret.len() <= MAX_SECRET_BYTES
-        && if password_style(service) {
+        && if password_style(service, secret) {
             !secret.chars().any(char::is_control)
         } else {
             secret
@@ -830,12 +830,12 @@ fn secret_fits(service: Option<&Service>, secret: &str) -> bool {
 /// Whether this app's key is a password (Pi-hole's): kept as typed, spaces
 /// allowed, never sent in a header. Known from the built-in integration
 /// file; a plugin's integration takes plain keys.
-fn password_style(service: Option<&Service>) -> bool {
+fn password_style(service: Option<&Service>, secret: &str) -> bool {
     // A built-in file says; a plugin's is checked again where the database
     // is at hand ([`key_fits`]), so here it is let through.
     service.is_some_and(|service| {
         crate::integrations::built_in(service.key())
-            .is_none_or(|integration| integration.key_is_password())
+            .is_none_or(|integration| integration.signing_in_with(secret).key_is_password())
     })
 }
 
@@ -851,7 +851,9 @@ fn key_fits(db: &Connection, service: &Service, secret: &str) -> rusqlite::Resul
     if crate::integrations::key_is_path_for(service.key(), integration.as_ref()) {
         return Ok(crate::integrations::path_key_ok(secret));
     }
-    let password = integration.is_some_and(|integration| integration.key_is_password());
+    // Where two ways work, the one this secret is sent by.
+    let password = integration
+        .is_some_and(|integration| integration.signing_in_with(secret).key_is_password());
     Ok(if password {
         !secret.chars().any(char::is_control)
     } else {
@@ -891,7 +893,7 @@ fn check_widget(form: Option<&WidgetForm>, refused: &mut Vec<TileRefused>) -> Wi
     };
     let secret = match &form.secret {
         SecretChange::Set(typed) if !typed.trim().is_empty() => {
-            let typed = if password_style(form.service.as_ref()) {
+            let typed = if password_style(form.service.as_ref(), typed) {
                 // A password: kept as typed (spaces are allowed in it), and
                 // sent inside escaped JSON, never in a header.
                 typed.as_str()

@@ -3,10 +3,10 @@
   "key": "komga",
   "name": "Komga",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Komga: your account, API Keys.", "other": {"boxes": ["User name", "Password"], "hint": "A Komga user; the email address is the user name.", "sign_in": {"style": "basic"}}},
   "find": {
     "images": ["gotson/komga"],
-    "port": 25600,
-    "key_hint": "In Komga: your account, API keys"
+    "port": 25600
   },
   "needs_key": true,
   "sign_in": {

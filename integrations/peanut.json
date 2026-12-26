@@ -3,8 +3,8 @@
   "key": "peanut",
   "name": "PeaNUT (UPS)",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "The account you sign in to PeaNUT with."},
   "needs_key": true,
-  "name_and_password": { "hint": "In PeaNUT: the user and password you sign in with." },
   "private": true,
   "sign_in": {
     "style": "basic"

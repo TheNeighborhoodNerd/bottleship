@@ -2978,38 +2978,169 @@ async fn the_mastodon_tiles_read_what_their_key_may() {
     ));
 }
 
-/// The forms show two boxes for these, and one for the rest: OPNsense,
-/// PatchMon and Omada take a key and a secret, Pi-hole a password only.
+/// Every app, the library's too, says what its forms ask for.
 #[test]
-fn the_apps_that_sign_in_with_a_name_and_password_say_so() {
-    let mut said: Vec<&str> = BUILT_IN
-        .iter()
-        .filter(|(key, _)| {
-            built_in(key).is_some_and(|integration| integration.name_and_password.is_some())
-        })
-        .map(|(key, _)| *key)
-        .collect();
-    said.sort_unstable();
+fn every_app_says_what_it_asks_for() {
+    let library = [
+        include_str!("../../library/adguardhome/integrations/adguardhome.json"),
+        include_str!("../../library/bazarr/integrations/bazarr.json"),
+        include_str!("../../library/evershop/integrations/evershop.json"),
+        include_str!("../../library/transmission/integrations/transmission.json"),
+    ];
+    let files = BUILT_IN.iter().map(|(_, text)| *text).chain(library);
+    let mut two = Vec::new();
+    for text in files {
+        let app = read_any(text.as_bytes()).unwrap();
+        let ask = app.ask.as_ref();
+        assert!(ask.is_some(), "{} doesn't say what it asks for", app.key);
+        let ask = ask.cloned().unwrap_or_default();
+        // Nothing to type means nothing is sent and none is required.
+        if ask.boxes.is_empty() {
+            assert!(!app.needs_key, "{}", app.key);
+            assert!(matches!(app.sign_in, SignIn::None), "{}", app.key);
+        } else {
+            assert!(!ask.hint.is_empty(), "{} says where to find it", app.key);
+        }
+        if ask.optional {
+            assert!(!app.needs_key, "{}", app.key);
+        }
+        if ask.boxes.len() == 2 {
+            two.push(app.key);
+        }
+    }
+    two.sort_unstable();
     assert_eq!(
-        said,
+        two,
         [
+            "adguardhome",
+            "archiveteam-warrior",
+            "evershop",
             "freshrss",
             "frigate",
             "glances",
-            "gluetun",
             "mikrotik",
             "nextcloud",
             "nextcloud-calendar",
             "nzbget",
+            "omada",
             "openwrt",
+            "opnsense",
+            "patchmon",
             "peanut",
             "peertube",
             "prometheus",
-            "qbittorrent",
+            "proxmox",
             "traefik",
+            "transmission",
             "unifi",
             "wazuh",
-            "wud",
         ]
     );
+}
+
+/// Where two ways work, a key saved as `name:password` before keeps being
+/// sent that way, and one without a colon is sent the app's better way.
+#[test]
+fn a_saved_name_and_password_is_still_sent_as_one() {
+    for (kind, password_way, key_way) in [
+        (
+            "qbittorrent",
+            "POST /api/v2/auth/login (a form), then its cookie",
+            "Authorization: Bearer",
+        ),
+        ("gluetun", "Authorization: Basic", "header X-API-Key"),
+        ("wud", "Authorization: Basic", "Authorization: Bearer"),
+        ("grafana", "Authorization: Basic", "Authorization: Bearer"),
+    ] {
+        let app = built_in(kind).unwrap();
+        assert_eq!(
+            app.signing_in_with("sam:pa:ss").sign_in_shown(),
+            password_way,
+            "{kind}"
+        );
+        assert_eq!(
+            app.signing_in_with("abc123").sign_in_shown(),
+            key_way,
+            "{kind}"
+        );
+        assert_eq!(app.signing_in_with("").sign_in_shown(), key_way, "{kind}");
+    }
+}
+
+/// Where two ways work, only the name and password way takes a password's
+/// characters; the other goes into a header and stays plain.
+#[test]
+fn a_key_with_a_second_way_is_still_a_plain_key() {
+    for kind in [
+        "gluetun",
+        "grafana",
+        "komga",
+        "paperless-ngx",
+        "pfsense",
+        "qbittorrent",
+        "wud",
+    ] {
+        let app = built_in(kind).unwrap();
+        assert!(app.signing_in_with("sam:pa ss").key_is_password(), "{kind}");
+        assert!(!app.signing_in_with("abc 123").key_is_password(), "{kind}");
+    }
+}
+
+/// A custom app's file as the first 0.0.7 nightly stored it, byte for byte:
+/// it still reads, and its saved `name:password` is sent as before.
+const FIRST_NIGHTLY_CUSTOM: &str = r#"{"actions":[],"format":1,"key":"custom-my-thing","name":"My Thing","name_and_password":{},"needs_key":true,"reads":[{"lines":[{"main":["v0"],"needed":true}],"path":"/stats"}],"sign_in":{"style":"basic"},"version":"1.0.0","words":{"v0":"Count: {count|string}"}}"#;
+
+#[test]
+fn a_file_from_the_first_nightly_of_0_0_7_still_reads() {
+    let app = read(FIRST_NIGHTLY_CUSTOM.as_bytes()).unwrap();
+    assert_eq!(app.ask.as_ref().unwrap().boxes, ["User name", "Password"]);
+    assert_eq!(app.login(), Some(Login::NameAndPassword));
+    assert_eq!(
+        app.signing_in_with("sam:pa:ss").sign_in_shown(),
+        "Authorization: Basic"
+    );
+    // With the labels a plugin's file could give them.
+    let labelled = FIRST_NIGHTLY_CUSTOM.replace(
+        r#""name_and_password":{}"#,
+        r#""name_and_password":{"name_label":"Email","hint":"Yours."}"#,
+    );
+    let ask = read(labelled.as_bytes()).unwrap().ask.unwrap();
+    assert_eq!(ask.boxes, ["Email", "Password"]);
+    assert_eq!(ask.hint, "Yours.");
+}
+
+/// A library app installed before 0.0.7 gets the boxes Bottleship's own file
+/// says, unless it signs in another way.
+#[test]
+fn an_installed_library_app_gets_its_boxes() {
+    for (key, text) in LIBRARY_FILES {
+        let own = read_any(text.as_bytes()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(text).unwrap();
+        file.as_object_mut().unwrap().remove("ask");
+        let mut old = read_any(file.to_string().as_bytes()).unwrap();
+        old.borrow_ask();
+        assert_eq!(
+            old.ask.map(|ask| ask.boxes),
+            own.ask.map(|ask| ask.boxes),
+            "{key}"
+        );
+    }
+    let theirs = FIRST_NIGHTLY_CUSTOM
+        .replace("custom-my-thing", "bazarr")
+        .replace(r#""name_and_password":{},"#, "")
+        .replace(r#""style":"basic""#, r#""style":"bearer""#);
+    let mut other = read(theirs.as_bytes()).unwrap();
+    other.borrow_ask();
+    assert!(other.ask.is_none());
+}
+
+/// A second way to sign in is for built-in files only.
+#[test]
+fn an_uploaded_file_cant_offer_a_second_way() {
+    let file = BUILT_IN
+        .iter()
+        .find(|(key, _)| *key == "grafana")
+        .map(|(_, text)| *text)
+        .unwrap();
+    assert!(read(file.as_bytes()).is_err_and(|why| why.0.contains("second way")));
 }

@@ -3,12 +3,10 @@
   "key": "wud",
   "name": "What's up, Docker (WUD)",
   "version": "1.0.0",
+  "ask": {"boxes": ["API token"], "hint": "In WUD 9 or newer: My Profile, personal API tokens, with read access.", "other": {"boxes": ["User name", "Password"], "hint": "A WUD user.", "sign_in": {"style": "basic"}}},
   "needs_key": false,
-  "name_and_password": { "hint": "Leave both empty, unless WUD asks for a name and password." },
   "private": true,
-  "sign_in": {
-    "style": "basic"
-  },
+  "sign_in": {"style": "bearer"},
   "reads": [
     {
       "path": "/api/containers",

@@ -3,6 +3,7 @@
   "key": "stalwart",
   "name": "Stalwart (mail)",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Stalwart: Account, Credentials, API Keys."},
   "find": {
     "images": [
       "stalwartlabs/stalwart",

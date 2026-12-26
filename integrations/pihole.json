@@ -3,6 +3,7 @@
   "key": "pihole",
   "name": "Pi-hole",
   "version": "1.2.1",
+  "ask": {"boxes": ["Password"], "hint": "In Pi-hole: Settings, Web interface / API, Expert, Configure app password. The web password works too without two-factor sign-in."},
   "find": {
     "images": [
       "pihole/pihole",

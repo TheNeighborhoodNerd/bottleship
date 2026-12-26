@@ -3,6 +3,7 @@
   "key": "evershop",
   "name": "EverShop",
   "version": "1.0.0",
+  "ask": {"boxes": ["Email", "Password"], "hint": "An EverShop admin's email and password."},
   "needs_key": true,
   "private": true,
   "every": 300,

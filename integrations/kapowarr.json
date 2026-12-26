@@ -3,10 +3,10 @@
   "key": "kapowarr",
   "name": "Kapowarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Kapowarr: Settings, General, Security, API Key."},
   "find": {
     "images": ["mrcas/kapowarr"],
-    "port": 5656,
-    "key_hint": "In Kapowarr: Settings, General"
+    "port": 5656
   },
   "needs_key": true,
   "sign_in": {

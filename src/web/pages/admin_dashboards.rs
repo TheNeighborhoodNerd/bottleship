@@ -18,9 +18,6 @@ use crate::dashboards::{
 };
 use crate::web::form::FormAnswers;
 use crate::web::pages::admin::table_box;
-use crate::web::pages::admin_connections::{
-    BoxesByKind, PairBoxes, boxes_of, name_and_password_boxes, typed_secret,
-};
 use crate::web::pages::admin_users::ticked_groups;
 use crate::web::pages::common::{
     ADMIN_DASHBOARD, ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_TILE_ADD, ADMIN_TILE_DELETE,
@@ -28,6 +25,9 @@ use crate::web::pages::common::{
     redirect, server_error, with_status,
 };
 use crate::web::pages::dashboards::{board, dashboard_url};
+use crate::web::pages::sign_in_boxes::{
+    BoxesByKind, SignInBoxes, boxes_of, sign_in_boxes, sign_in_data, typed_secret,
+};
 use crate::web::text::Text;
 use crate::web::ui::{
     NoticeKind, Problem, Ui, hidden_field, notice, page, problem_list, row_box_name,
@@ -504,9 +504,9 @@ async fn render_editor(
     let boxes: BoxesByKind = {
         let ui = Ui::current();
         on.iter()
-            .filter_map(|item| {
-                let boxes = boxes_of(&ui, &item.integration)?;
-                Some((item.integration.key.clone(), boxes))
+            .map(|item| {
+                let boxes = boxes_of(&ui, &item.integration);
+                (item.integration.key.clone(), boxes)
             })
             .collect()
     };
@@ -547,17 +547,34 @@ async fn render_editor(
         dashboard: id,
     };
     let ui = Ui::current();
+    // As on Settings, Apps: a two-box app's key problems point to the name.
+    let two_boxes = boxes
+        .get(answer(typed, "service"))
+        .is_some_and(|app| app.first_box() == "secret_name");
+    let listed: Vec<Problem> = problems
+        .iter()
+        .map(|problem| Problem {
+            field: if two_boxes && problem.field == "new-secret" {
+                "new-secret_name"
+            } else {
+                problem.field
+            },
+            text: problem.text,
+        })
+        .collect();
     let main = html! {
         p { a href=(ADMIN_DASHBOARDS) { (ui.t(Text::AdminDashboardsTitle)) } }
-        (problem_list(&ui, problems))
+        (problem_list(&ui, &listed))
         h1 { (dashboard.name) }
+        (sign_in_data(editing.boxes))
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
         p { (ui.t(Text::EditDashboardIntro)) }
         p { a href=(dashboard_url(id)) { (ui.t(Text::OpenDashboardLink)) } }
         (delete_link(&ui, id, &dashboard.name))
-        details.add-tile open[dashboard.tiles.is_empty() || !problems.is_empty()] {
+        details.add-tile
+            open[dashboard.tiles.is_empty() || !problems.is_empty() || !answer(typed, "show_boxes").is_empty()] {
             summary { (ui.t(Text::AddTileHeading)) }
             (add_tile_form(&ui, &dashboard, &editing, &connected, typed))
         }
@@ -659,6 +676,13 @@ fn add_tile_form(
             }
             (group_boxes("new", None, html! { (ui.t(Text::GroupsLegend)) }, groups, &[]))
             (submit_button(ui, Text::AddTileButton))
+            // Without scripts nothing changes until the form is sent.
+            noscript {
+                (' ')
+                button.button.button-secondary type="submit" name="show_boxes" value="1" {
+                    (ui.t(Text::SignInShowBoxes))
+                }
+            }
         }
     }
 }
@@ -876,12 +900,12 @@ pub fn tile_controls(ui: &Ui, editing: &Editing<'_>, tile: &Tile) -> Markup {
     }
 }
 
-/// The tile as typed; `Err` when a name and password can't be joined.
+/// The tile as typed; `Err` when two boxes can't be joined.
 fn tile_form(answers: &FormAnswers, kind: TileKind) -> Result<TileForm, Text> {
     // With a connected app picked, its saved key is used and the boxes are
     // hidden: whatever stays in them isn't looked at.
     let secret = if kind == TileKind::Widget && answer(answers, "connection").is_empty() {
-        typed_secret(answers)?
+        typed_secret(answers, answer(answers, "service"))?
     } else {
         String::new()
     };
@@ -990,22 +1014,11 @@ fn widget_fields(
                 input.text-input id=(id("fetch_from")) type="url" name="fetch_from" value=(fetch_from)
                     aria-describedby=(id("fetch_from-hint")) autocomplete="off" spellcheck="false";
             }
-            div data-key-box {
-            div.field data-part="typed" {
-                label.label for=(id("secret")) { (ui.t(Text::WidgetSecretLabel)) }
-                p.hint id=(id("secret-hint")) {
-                    (ui.t(if has_secret { Text::WidgetSecretSavedHint } else { Text::WidgetSecretHint }))
-                }
-                input.text-input id=(id("secret")) type="password" name="secret" value=""
-                    placeholder=[has_secret.then_some(crate::web::ui::SAVED_SECRET_SHOWN)]
-                    aria-describedby=(id("secret-hint")) autocomplete="off" spellcheck="false";
-            }
-            }
             div data-part="typed" {
-                (name_and_password_boxes(ui, &PairBoxes {
+                (sign_in_boxes(ui, &SignInBoxes {
                     boxes,
                     chosen: picked,
-                    from: &service_list,
+                    from: Some(&service_list),
                     prefix: &[prefix, "-"].concat(),
                     saved: has_secret,
                     problem: None,
@@ -1077,11 +1090,15 @@ pub async fn add_tile(who: AdminSession, posted: Posted) -> Response {
     let Some(kind) = TileKind::from_key(answer(&answers, "kind")) else {
         return redirect(&editor_url(id, ""));
     };
+    // Without scripts: the form again, with the boxes of the app picked.
+    if !answer(&answers, "show_boxes").is_empty() {
+        return render_editor(&who, &context, id, None, &answers, &[]).await;
+    }
     let mut form = match tile_form(&answers, kind) {
         Ok(form) => form,
         Err(text) => {
             let problem = Problem {
-                field: "new-secret_name",
+                field: "new-secret",
                 text,
             };
             return render_editor(&who, &context, id, None, &answers, &[problem]).await;

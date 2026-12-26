@@ -3,8 +3,8 @@
   "key": "wazuh",
   "name": "Wazuh",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A read-only user of the Wazuh manager API."},
   "needs_key": true,
-  "name_and_password": { "hint": "A Wazuh API user and its password." },
   "private": true,
   "sign_in": {
     "style": "login",

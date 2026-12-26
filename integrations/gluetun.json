@@ -3,12 +3,10 @@
   "key": "gluetun",
   "name": "Gluetun (VPN)",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "The apikey of a role in Gluetun's control server settings (/gluetun/auth/config.toml).", "other": {"boxes": ["User name", "Password"], "hint": "The user name and password of a basic role in Gluetun's control server settings.", "sign_in": {"style": "basic"}}},
   "needs_key": false,
-  "name_and_password": { "hint": "Leave both empty, unless the control server asks for a name and password." },
   "private": true,
-  "sign_in": {
-    "style": "basic"
-  },
+  "sign_in": {"style": "header", "name": "X-API-Key"},
   "reads": [
     {
       "path": "/v1/vpn/status",

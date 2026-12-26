@@ -3,12 +3,12 @@
   "key": "glances",
   "name": "Glances",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "Glances' password; the user name is glances unless you changed it.", "optional": true},
   "find": {
     "images": ["nicolargo/glances"],
     "port": 61208
   },
   "needs_key": false,
-  "name_and_password": { "hint": "Leave both empty, unless Glances has a password. Its user name is glances." },
   "private": true,
   "health": {
     "path": "/status",

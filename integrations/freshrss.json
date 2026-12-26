@@ -3,6 +3,7 @@
   "key": "freshrss",
   "name": "FreshRSS",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "API password"], "hint": "In FreshRSS: turn on Allow API access under Authentication, then set the API password under Profile."},
   "find": {
     "images": [
       "freshrss/freshrss",
@@ -10,7 +11,6 @@
     ]
   },
   "needs_key": true,
-  "name_and_password": { "password_label": "API password", "hint": "Your FreshRSS user name and its API password (FreshRSS: Profile, API management)." },
   "health": {
     "path": "/api/fever.php?api",
     "expect": "api_version"

@@ -492,7 +492,14 @@ fn connection_id(
     let login = if connection.place.is_some() {
         None
     } else {
-        crate::integrations::registry::find(db, connection.kind)?.and_then(|found| found.login())
+        crate::integrations::registry::find(db, connection.kind)?
+            .filter(|found| {
+                !found
+                    .ask
+                    .as_ref()
+                    .is_some_and(|ask| ask.optional || ask.plain)
+            })
+            .and_then(|found| found.login())
     };
     made.connections.push(NewConnection { id, name, login });
     Ok(id)

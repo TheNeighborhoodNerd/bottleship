@@ -3,6 +3,7 @@
   "key": "invoiceninja",
   "name": "Invoice Ninja",
   "version": "1.0.0",
+  "ask": {"boxes": ["API token"], "hint": "In Invoice Ninja: Settings, Account Management, Integrations, API Tokens."},
   "needs_key": true,
   "private": true,
   "sign_in": {

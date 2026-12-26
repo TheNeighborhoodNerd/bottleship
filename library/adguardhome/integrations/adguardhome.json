@@ -3,6 +3,7 @@
   "key": "adguardhome",
   "name": "AdGuard Home",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "The sign-in of AdGuard Home's web page."},
   "needs_key": true,
   "sign_in": { "style": "basic" },
   "reads": [

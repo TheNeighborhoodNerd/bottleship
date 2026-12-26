@@ -19,7 +19,6 @@ use crate::boards::widgets::choice_words;
 use crate::dashboards::check::{LookUps, LookedUp, look_up_all};
 use crate::homepage::homarr_db::{self, App, Engine, Homarr, Refused};
 use crate::homepage::homarr_plan::{self, BoardPlan, Connection, What, Why};
-use crate::integrations::Login;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin::table_box;
 use crate::web::pages::admin_connections::connection_form_url;
@@ -28,6 +27,7 @@ use crate::web::pages::common::{
     tell_admin_after,
 };
 use crate::web::pages::dashboards::dashboard_url;
+use crate::web::pages::sign_in_boxes::login_words;
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Ui, hidden_field, notice, page, submit_button};
 use crate::web::{Context, Posted, now};
@@ -424,14 +424,12 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
             p { (ui.t(Text::HomarrDoneKeys)) }
             ul {
                 @for new in &made.connections {
-                    @if let Some(login) = new.login {
+                    @if let Some(login) = &new.login {
                         li {
                             a href=(connection_form_url(new.id)) {
-                                @let add = match login {
-                                    Login::Key => Text::HomarrAddKey,
-                                    Login::NameAndPassword => Text::HomarrAddNameAndPassword,
-                                };
-                                (ui.t_with(add, &new.name))
+                                (ui.t(Text::HomarrAdd)
+                                    .replacen("{what}", &login_words(&ui, login), 1)
+                                    .replacen("{app}", &new.name, 1))
                             }
                         }
                     }

@@ -970,7 +970,7 @@ async fn apps_on_machines_are_found_added_by_a_prefilled_form_and_hidden_for_goo
     // Nothing is chosen, so no app's key is spoken of yet; the page's script
     // has the words for when one is.
     assert!(!odd.body.contains(">In Sonarr:"), "{}", odd.body);
-    assert!(odd.body.contains("client id:client secret"), "{}", odd.body);
+    assert!(odd.body.contains("Client secret"), "{}", odd.body);
 
     // Hide it: gone from the list, counted, and kept after another look.
     let hide = server

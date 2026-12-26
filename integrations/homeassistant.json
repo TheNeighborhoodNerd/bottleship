@@ -3,10 +3,10 @@
   "key": "homeassistant",
   "name": "Home Assistant",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": ["ghcr.io/home-assistant/home-assistant"],
-    "port": 8123,
-    "key_hint": "Leave it empty: Bottleship never keeps Home Assistant's key"
+    "port": 8123
   },
   "needs_key": false,
   "private": true,

@@ -3,6 +3,7 @@
   "key": "bazarr",
   "name": "Bazarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Bazarr: Settings, General, Security, API Key."},
   "needs_key": true,
   "sign_in": { "style": "header", "name": "X-API-KEY" },
   "reads": [

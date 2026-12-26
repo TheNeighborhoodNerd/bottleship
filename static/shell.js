@@ -1574,19 +1574,12 @@ setTimeout(function () {
   }, true);
 })();
 
-// Settings, Apps: the key box's hint, in the chosen app's own words if it has
-// any (#676).
+// Settings, Apps: boxes only some apps use (#633). Off as well as hidden, so
+// nothing typed for another app is sent along.
 (function () {
   "use strict";
   var kind = document.getElementById("kind");
-  var box = document.querySelector("[data-key-hints]");
-  if (!kind || !box) return;
-  var hints = JSON.parse(box.getAttribute("data-key-hints"));
-  var line = document.getElementById("secret-hint");
-  var usual = box.getAttribute("data-usual");
-  var keep = box.getAttribute("data-keep");
-  // Boxes only some apps use (#633). Off as well as hidden, so nothing typed
-  // for another app is sent along.
+  if (!kind) return;
   var some = document.querySelectorAll("[data-for-kinds]");
   function show() {
     some.forEach(function (box) {
@@ -1596,42 +1589,69 @@ setTimeout(function () {
     });
   }
   show();
-  kind.addEventListener("change", function () {
-    var own = hints[kind.value] || "";
-    if (line) line.textContent = keep ? (own ? own + " " + keep : keep) : own || usual;
-    show();
-  });
+  kind.addEventListener("change", show);
 })();
 
-// A name-and-password app (#677): its two boxes in place of the key's one.
-// Without this script both show.
+// The boxes for signing in to the app picked: as many as it takes, under the
+// app's own names (`sign_in_boxes.rs`). Without this script the server draws
+// them when the form is sent.
 (function () {
   "use strict";
-  document.querySelectorAll("[data-boxes]").forEach(function (pair) {
-    var pick = document.getElementById(pair.getAttribute("data-boxes-from"));
-    var form = pair.closest("form");
-    if (!pick || !form) return;
-    var boxes = JSON.parse(pair.getAttribute("data-boxes"));
-    var key = form.querySelector("[data-key-box]");
-    var labels = pair.querySelectorAll("label");
-    var hint = pair.querySelector("[data-box-hint]");
-    var unset = pair.querySelector("[data-no-script]");
-    if (unset) unset.remove();
-    // Off as well as hidden, so nothing typed in the other is sent.
-    function use(box, used) {
-      box.hidden = !used;
-      box.querySelectorAll("input").forEach(function (input) { input.disabled = !used; });
+  var data = document.querySelector("[data-signin-apps]");
+  if (!data) return;
+  var apps = JSON.parse(data.getAttribute("data-signin-apps"));
+  document.querySelectorAll("[data-signin-from]").forEach(function (box) {
+    var pick = document.getElementById(box.getAttribute("data-signin-from"));
+    if (!pick) return;
+    var main = box.querySelector("[data-signin-main]");
+    var more = box.querySelector("details");
+    var one = box.querySelector("[data-signin-one]");
+    var two = box.querySelector("[data-signin-two]");
+    var keep = box.getAttribute("data-signin-keep") || "";
+    // Off as well as hidden, so a box the app doesn't have sends nothing.
+    function use(part, used, folded) {
+      part.hidden = !used;
+      part.querySelectorAll("input").forEach(function (input) { input.disabled = !used; });
+      (used && folded ? more : main).appendChild(part);
+    }
+    // A field's label and hint; a screen reader hears the hint with the box.
+    function say(field, name, own) {
+      var label = field.querySelector("label");
+      var line = field.querySelector("p.hint");
+      var input = field.querySelector("input");
+      label.textContent = name;
+      if (!line) return;
+      var words = [own, keep].filter(Boolean).join(" ");
+      line.textContent = words;
+      line.hidden = !words;
+      if (words) input.setAttribute("aria-describedby", line.id);
+      else input.removeAttribute("aria-describedby");
     }
     function show() {
-      var words = Object.prototype.hasOwnProperty.call(boxes, pick.value) ? boxes[pick.value] : null;
-      use(pair, !!words);
-      if (key) use(key, !words);
-      if (!words) return;
-      labels[0].textContent = words.name;
-      labels[1].textContent = words.password;
-      hint.textContent = words.hint;
+      var app = Object.prototype.hasOwnProperty.call(apps, pick.value) ? apps[pick.value] : {};
+      use(one, !!app.one, app.more === "one");
+      use(two, !!app.two, app.more === "two");
+      more.hidden = !app.more;
+      more.querySelector("summary").textContent = app.words || "";
+      if (app.one) {
+        say(one, app.one.label, app.one.hint);
+        one.querySelector("input").type = app.one.plain ? "text" : "password";
+      }
+      if (app.two) {
+        var fields = two.querySelectorAll(".field");
+        say(fields[0], app.two.first, app.two.hint);
+        fields[1].querySelector("label").textContent = app.two.second;
+      }
     }
+    pick.addEventListener("change", function () {
+      // What was typed for one app isn't sent to the next.
+      box.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+      box.querySelectorAll(".field-problem").forEach(function (line) { line.remove(); });
+      box.querySelectorAll(".field-has-problem").forEach(function (field) { field.classList.remove("field-has-problem"); });
+      box.querySelectorAll("[aria-invalid]").forEach(function (input) { input.removeAttribute("aria-invalid"); });
+      more.open = false;
+      show();
+    });
     show();
-    pick.addEventListener("change", show);
   });
 })();

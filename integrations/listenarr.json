@@ -3,12 +3,12 @@
   "key": "listenarr",
   "name": "Listenarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Listenarr: Settings, General Settings, Authentication, API Key (Server).", "optional": true},
   "find": {
     "images": ["ghcr.io/listenarrs/listenarr"],
-    "port": 4545,
-    "key_hint": "The API key in Listenarr's config.json"
+    "port": 4545
   },
-  "needs_key": true,
+  "needs_key": false,
   "sign_in": {
     "style": "header",
     "name": "X-Api-Key"

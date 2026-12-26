@@ -3,6 +3,7 @@
   "key": "proxmox",
   "name": "Proxmox VE",
   "version": "1.0.0",
+  "ask": {"boxes": ["Token ID", "Secret"], "hint": "In Proxmox VE: Datacenter, Permissions, API Tokens. Give the user and the token the PVEAuditor role.", "join": "="},
   "needs_key": true,
   "private": true,
   "sign_in": {

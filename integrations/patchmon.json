@@ -3,6 +3,7 @@
   "key": "patchmon",
   "name": "PatchMon",
   "version": "1.0.0",
+  "ask": {"boxes": ["Token key", "Token secret"], "hint": "In PatchMon: Settings, Integrations, GetHomepage, New API Key."},
   "needs_key": true,
   "private": true,
   "sign_in": {

@@ -2097,6 +2097,9 @@ async fn app_actions_are_for_two_factor_admins_and_are_logged() {
             action.as_object_mut().unwrap().remove(key);
         }
     }
+    // Two ways to sign in are for built-in files only.
+    assert!(bottleship::integrations::read(copy.to_string().as_bytes()).is_err());
+    copy["ask"].as_object_mut().unwrap().remove("other");
     let copy = copy.to_string();
     assert!(bottleship::integrations::read(copy.as_bytes()).is_ok());
     server
@@ -2620,7 +2623,11 @@ async fn app_widgets_show_an_apps_news_and_never_its_key() {
         )
         .await;
     assert!(!editor.body.contains(KEY));
-    assert!(editor.body.contains("A key is saved"));
+    assert!(
+        editor
+            .body
+            .contains("One is saved: leave empty to keep it.")
+    );
     // An admins-only widget, which Robin must never see.
     add_tile(
         &server,

@@ -324,9 +324,13 @@ pub fn build(spec: &Spec, key: &str) -> Result<Vec<u8>, Why> {
     if let Some(every) = spec.every {
         file["every"] = json!(every);
     }
-    if spec.sign_in == SignIn::Basic {
-        file["name_and_password"] = json!({});
-    }
+    let boxes: &[&str] = match spec.sign_in {
+        SignIn::None => &[],
+        SignIn::Basic => &["User name", "Password"],
+        SignIn::Bearer => &["Token"],
+        _ => &["Key"],
+    };
+    file["ask"] = json!({ "boxes": boxes });
     let bytes = serde_json::to_vec(&file).map_err(|_| Why::Review)?;
     // The same review an uploaded file gets.
     super::read(&bytes).map_err(|_| Why::Review)?;

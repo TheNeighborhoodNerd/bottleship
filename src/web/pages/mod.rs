@@ -180,6 +180,7 @@ pub mod row_order;
 pub mod search;
 pub mod setup;
 pub mod sign_in;
+pub mod sign_in_boxes;
 pub mod site_menu;
 pub mod site_pages;
 pub mod start_page;

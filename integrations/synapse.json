@@ -3,9 +3,9 @@
   "key": "synapse",
   "name": "Matrix (Synapse)",
   "version": "1.1.0",
+  "ask": {"boxes": ["Access token"], "hint": "A server admin's access token. In Element: All settings, Help & About, at the bottom."},
   "find": {
-    "images": ["matrixdotorg/synapse"],
-    "key_hint": "An admin account's access token"
+    "images": ["matrixdotorg/synapse"]
   },
   "needs_key": true,
   "sign_in": {

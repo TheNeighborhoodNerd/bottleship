@@ -3,6 +3,7 @@
   "key": "sabnzbd",
   "name": "SABnzbd",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In SABnzbd: Config, General, API Key (not the NZB Key)."},
   "needs_key": true,
   "private": false,
   "sign_in": {
