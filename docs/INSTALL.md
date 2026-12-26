@@ -2,8 +2,8 @@
 
 This guide helps you set up Bottleship on your home server.
 
-> **Bottleship is in alpha.** Its security has not been
-> independently reviewed yet, so don't use it to protect anything important.
+> **Bottleship is in alpha.** We are testing aggressively for security and bugs, and
+> the interface is still being heavily reworked.
 
 ## What you need
 
@@ -258,23 +258,22 @@ Network**. See [The network map](NETWORK.md) (it shows how to give Bottleship a 
 
 ## Updating Bottleship
 
-1. **Make a backup first** (Settings → Backups → Make and download a backup).
-2. Pull the new image and restart:
+Pull the new image and restart:
 
-   ```sh
-   # Podman
-   podman pull ghcr.io/theneighborhoodnerd/bottleship:latest
-   systemctl --user daemon-reload && systemctl --user restart bottleship
-   # Docker, in Bottleship's folder
-   docker compose pull
-   docker compose up -d
-   ```
+```sh
+# Podman
+podman pull ghcr.io/theneighborhoodnerd/bottleship:latest
+systemctl --user daemon-reload && systemctl --user restart bottleship
+# Docker, in Bottleship's folder
+docker compose pull
+docker compose up -d
+```
 
-Bottleship updates its database by itself when it starts.
+Your data stays. Bottleship updates its database by itself when it starts.
 
 To go back, put the old version number on the `Image=` line (Podman) or the `image:` line
-(Docker) instead of `latest`, and run the same commands. Then restore the backup you made in
-step 1 (see [Backing up Bottleship](BACKUPS.md)). Each release's version tag stays available, from 0.0.2 on.
+(Docker) instead of `latest`, and run the same commands. Then restore a backup you made with
+that version (see [Backing up Bottleship](BACKUPS.md)). Each release's version tag stays available, from 0.0.2 on.
 
 **Installed 0.0.1 as a tester?** The images moved. On the `Image=` or `image:` line, change
 everything before `bottleship` (or `ghostship`) to `ghcr.io/theneighborhoodnerd/`, for Bottleship and each

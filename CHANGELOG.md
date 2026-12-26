@@ -114,7 +114,7 @@
 
 ### Updating from 0.0.5
 
-- Make a backup first (Settings → Backups). Your data is updated by itself at the first start.
+- Your data stays: it is updated by itself at the first start.
 - **Then update Ghostship on every host: Bottleship first, Ghostship after.** Its own checks are
   stricter: see "Security: update Ghostship on every host" below. The versions and notes behind
   the update arrow and a host's Wi-Fi signal need it as well.
@@ -355,7 +355,6 @@
 
 ### Known limits
 
-- **The security has not been independently reviewed yet.**
 - Images are for x86 only, so a Raspberry Pi can't use them.
 - An update can't be undone without a backup: 0.0.5 can't open the data once 0.0.6 has started.
 - People sharing one address are stopped together after five wrong tries. Behind a Cloudflare
