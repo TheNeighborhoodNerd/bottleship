@@ -143,7 +143,7 @@ contact forms.
 You need Podman or Docker on an x86 computer.
 
 **Podman, as a quadlet** (a small file that lets systemd run the container under your own account;
-Podman 4.4 or newer). Save this as `~/.config/containers/systemd/bottleship.container`:
+Podman 4.6 or newer). Save this as `~/.config/containers/systemd/bottleship.container`:
 
 ```ini
 [Unit]
