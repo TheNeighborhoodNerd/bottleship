@@ -13832,6 +13832,61 @@ async fn a_co_admins_kuma_import_is_told_to_the_admin() {
     assert!(done.body.contains("Added 0 apps"), "{}", done.body);
 }
 
+/// A web check and an app can share one check, spelled with and without the
+/// port. Deleting it takes the web check too, so the address is free again.
+#[tokio::test]
+async fn a_deleted_check_shared_with_an_app_can_be_added_again() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let add = "name=Page&address=https%3A%2F%2Fm.example";
+    let added = server.post(&mut admin, "/admin/uptime/web/add", add).await;
+    assert_eq!(added.location(), "/admin/uptime?notice=check-added#checks");
+    let row = "INSERT INTO monitors (address, name, seen_at)
+               VALUES ('https://m.example:443', 'App', 1)";
+    for sql in [
+        "INSERT INTO board_apps (name, address, created_at)
+         VALUES ('App', 'https://m.example:443', 1)",
+        row,
+    ] {
+        server.db.call(move |db| db.execute(sql, [])).await.unwrap();
+    }
+    let delete = "address=https%3A%2F%2Fm.example%3A443";
+    let gone = server
+        .post(&mut admin, "/admin/monitor/delete", delete)
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=deleted-kept");
+    let again = server.post(&mut admin, "/admin/uptime/web/add", add).await;
+    assert_eq!(again.location(), "/admin/uptime?notice=check-added#checks");
+
+    // Another web check can be moved there after the next delete, too.
+    let other = "name=Other&address=https%3A%2F%2Fo.example";
+    server
+        .post(&mut admin, "/admin/uptime/web/add", other)
+        .await;
+    server.db.call(move |db| db.execute(row, [])).await.unwrap();
+    server
+        .post(&mut admin, "/admin/monitor/delete", delete)
+        .await;
+    let id: i64 = server
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT id FROM web_checks WHERE name = 'Other'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    let form = format!("id={id}&address=https%3A%2F%2Fm.example&from=https%3A%2F%2Fo.example");
+    let moved = server.post(&mut admin, "/admin/uptime/edit", &form).await;
+    assert!(
+        moved.location().ends_with("notice=address-changed"),
+        "{}",
+        moved.location()
+    );
+}
+
 /// #521 task 2: the Web page kind of Add a check is a real form, with Test.
 #[tokio::test]
 async fn a_web_page_check_is_added_from_one_form_and_can_be_tried_first() {
@@ -14051,7 +14106,7 @@ async fn a_check_can_be_paused_resumed_cloned_and_deleted() {
     let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     // By its address: "Status page" is also the name of one of Status's tabs.
     assert!(!after.body.contains(&address), "{}", after.body);
-    // An address nobody made here can't be deleted this way.
+    // An address with no check says so.
     let kept = server
         .post(
             &mut admin,
@@ -14059,7 +14114,12 @@ async fn a_check_can_be_paused_resumed_cloned_and_deleted() {
             "address=http%3A%2F%2Fapp.lan",
         )
         .await;
-    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+    assert_eq!(
+        kept.location(),
+        "/admin/monitor?notice=gone",
+        "{}",
+        kept.body
+    );
     // A visitor can do none of it.
     let mut visitor = Browser::default();
     for path in ["/admin/monitor/pause", "/admin/monitor/delete"] {
@@ -14154,7 +14214,10 @@ async fn several_checks_can_be_paused_resumed_and_deleted_at_once() {
             ),
         )
         .await;
-    assert_eq!(gone.location(), "/admin/monitor?notice=bulk-deleted");
+    assert_eq!(
+        gone.location(),
+        "/admin/monitor?notice=bulk-deleted&gone=2&kept=0&missing=0"
+    );
     let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     assert!(after.body.contains("Gamma"), "{}", after.body);
     assert!(!after.body.contains(">Alpha<") && !after.body.contains(">Beta<"));
@@ -14651,10 +14714,10 @@ async fn the_add_page_opens_on_web_page_and_each_kind_is_a_plain_link() {
     assert!(!ping.body.contains("action=\"/admin/uptime/web/add\""));
 }
 
-/// #521 audit, review focus 4: a check that comes from an app is paused,
-/// never cloned or deleted, and its page says where it comes from.
+/// A check that comes from an app is deleted like any other: the app stays,
+/// the check stays away, and it can be turned on again.
 #[tokio::test]
-async fn a_check_from_an_app_offers_pause_not_delete() {
+async fn a_check_from_an_app_can_be_deleted_and_turned_on_again() {
     let server = Server::new().await;
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
     let address = "http://app.example.com:8080";
@@ -14663,6 +14726,10 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         .call(move |db| {
             db.execute(
                 "INSERT INTO monitors (address, name, seen_at) VALUES (?1, 'Sonarr', 1)",
+                [address],
+            )?;
+            db.execute(
+                "INSERT INTO board_apps (name, address, created_at) VALUES ('Sonarr', ?1, 1)",
                 [address],
             )?;
             Ok(())
@@ -14677,12 +14744,10 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         )
         .await;
     assert_eq!(open.status, StatusCode::OK, "{}", open.body);
-    for word in [">Pause<", ">Edit<"] {
+    for word in [">Pause<", ">Edit<", ">Delete<"] {
         assert!(open.body.contains(word), "{word}");
     }
-    for word in [">Clone<", ">Delete<"] {
-        assert!(!open.body.contains(word), "{word} must not be offered");
-    }
+    assert!(!open.body.contains(">Clone<"), "nothing to clone");
     let edit = server
         .get(
             &mut admin,
@@ -14696,15 +14761,55 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         edit.body
     );
     assert!(!edit.body.contains("name=\"from\""), "no address box");
-    // Delete is refused whatever is posted.
-    let kept = server
+    let ask = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/monitor/delete?address={}", encoded(address)),
+        )
+        .await;
+    assert!(ask.body.contains("it belongs to stays"), "{}", ask.body);
+    let gone = server
         .post(
             &mut admin,
             "/admin/monitor/delete",
             &format!("address={}", encoded(address)),
         )
         .await;
-    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+    assert_eq!(gone.location(), "/admin/monitor?notice=deleted-kept");
+    // The next round leaves the address alone; the app is still there.
+    let db = &server.db;
+    let asked = db
+        .read(|db| bottleship::uptime::targets(db, true))
+        .await
+        .unwrap();
+    assert!(
+        asked.iter().all(|target| target.address != address),
+        "{asked:?}"
+    );
+    let apps: i64 = db
+        .read(|db| db.query_row("SELECT count(*) FROM board_apps", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(apps, 1);
+    let listed = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(listed.body.contains("Removed checks"), "{}", listed.body);
+    let back = server
+        .post(
+            &mut admin,
+            "/admin/monitor/restore",
+            &format!("address={}", encoded(address)),
+        )
+        .await;
+    assert_eq!(back.location(), "/admin/monitor?notice=restored");
+    let again = db
+        .read(|db| bottleship::uptime::targets(db, true))
+        .await
+        .unwrap();
+    assert!(
+        again.iter().any(|target| target.address == address),
+        "{again:?}"
+    );
 }
 
 /// #521 audit, review focus 3: editing a web check's address keeps its

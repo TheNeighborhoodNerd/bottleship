@@ -231,6 +231,7 @@ pub const ADMIN_MONITOR_PAUSE: &str = "/admin/monitor/pause";
 pub const ADMIN_MONITOR_DELETE: &str = "/admin/monitor/delete";
 pub const ADMIN_MONITOR_BULK: &str = "/admin/monitor/bulk";
 pub const ADMIN_MONITOR_BULK_DELETE: &str = "/admin/monitor/bulk-delete";
+pub const ADMIN_MONITOR_RESTORE: &str = "/admin/monitor/restore";
 pub const ADMIN_MONITOR_MAINTENANCE: &str = "/admin/monitor/maintenance";
 pub const ADMIN_MONITOR_MAINTENANCE_DELETE: &str = "/admin/monitor/maintenance/delete";
 pub const ADMIN_MONITOR_GROUP: &str = "/admin/monitor/group";

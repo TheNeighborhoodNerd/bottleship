@@ -27,6 +27,7 @@ pub mod on_host;
 pub mod probes;
 pub mod pulse;
 pub mod pulse_shape;
+pub mod removed;
 pub mod schedule;
 mod slow;
 pub mod timing;
@@ -34,6 +35,8 @@ pub mod web;
 pub mod why;
 pub mod words;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -57,11 +60,17 @@ pub const STATUS_LOG_RESOLVED: &str = "incident resolved";
 
 /// How many checks are shown on the public status page.
 pub fn on_status_count(db: &rusqlite::Connection) -> rusqlite::Result<i64> {
-    db.query_row(
-        "SELECT count(*) FROM monitors WHERE on_status = 1",
-        [],
-        |row| row.get(0),
-    )
+    let hidden = removed::hidden(db)?;
+    let mut count = 0;
+    for address in db
+        .prepare("SELECT address FROM monitors WHERE on_status = 1")?
+        .query_map([], |row| row.get::<_, String>(0))?
+    {
+        if !hidden.contains(&address?) {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 /// Reads and writes one settings row.
 pub const SETTING_QUERY: &str = "SELECT value FROM settings WHERE key = ?1";
@@ -105,9 +114,85 @@ pub fn front_page(address: &str) -> Option<String> {
     Some(format!("{scheme}://{host}:{port}"))
 }
 
-/// Every address to check, each once: connections, tiles' machines, and
-/// websites when `online` (their `https://` address).
+/// What makes two addresses the same check: `https://name`, `https://NAME/`
+/// and `https://name:443` are one. Anything that isn't a web address is
+/// only itself.
+pub fn same_check(address: &str) -> String {
+    let (head, query) = match address.split_once('?') {
+        Some((head, query)) => (head, Some(query)),
+        None => (address, None),
+    };
+    let Some(app) = AppAddress::parse_connection(head) else {
+        return address.to_string();
+    };
+    let scheme = if app.secure { "https" } else { "http" };
+    let slash = if app.slash && !app.base.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    let mut key = format!(
+        "{scheme}://{}:{}{}{slash}",
+        app.host.to_ascii_lowercase(),
+        app.port,
+        app.base
+    );
+    if let Some(query) = query {
+        key.push('?');
+        key.push_str(query);
+    }
+    key
+}
+
+/// Services on the internet that widgets read. A connection to one isn't
+/// something of the owner's to watch.
+const PUBLIC_SERVICES: [&str; 5] = [
+    "api.open-meteo.com",
+    "air-quality-api.open-meteo.com",
+    "query1.finance.yahoo.com",
+    "api.mcsrvstat.us",
+    "api.github.com",
+];
+
+fn public_service(address: &str) -> bool {
+    AppAddress::parse_connection(address).is_some_and(|app| {
+        PUBLIC_SERVICES
+            .iter()
+            .any(|host| app.host.eq_ignore_ascii_case(host))
+    })
+}
+
+/// Every address to check, each once: connections, dashboard apps, and
+/// websites when `online` (their `https://` address), without the checks
+/// that are turned off ([`removed`]).
 pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
+    let mut found = every_target(db, online, true)?;
+    let gone = removed::off(db)?;
+    found.retain(|target| !gone.contains(&same_check(&target.address)));
+    Ok(found)
+}
+
+/// The address each check is asked and kept under, by spelling
+/// ([`same_check`]). An app, a tile or a page may have it typed another way.
+pub fn kept_addresses(db: &Connection) -> rusqlite::Result<HashMap<String, String>> {
+    Ok(targets(db, true)?
+        .into_iter()
+        .map(|target| (same_check(&target.address), target.address))
+        .collect())
+}
+
+/// Where the check for `address` is kept, going by [`kept_addresses`].
+pub fn kept_as(kept: &HashMap<String, String>, address: String) -> String {
+    kept.get(&same_check(&address)).cloned().unwrap_or(address)
+}
+
+/// Everything that points at an address, removed checks included. Without
+/// `watched_public`, no connection to a public service counts.
+fn every_target(
+    db: &Connection,
+    online: bool,
+    watched_public: bool,
+) -> rusqlite::Result<Vec<Target>> {
     let mut found: Vec<Target> = Vec::new();
     let mut add = |address: String, name: String, trusted: Option<Vec<u8>>| {
         if AppAddress::parse_connection(&address).is_some()
@@ -129,10 +214,24 @@ pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (address, name, trusted) in connections {
-        add(address, name, trusted);
+        // A public service is watched only if it already was: new ones
+        // aren't, and a deleted one stays gone.
+        let watched = !public_service(&address)
+            || (watched_public
+                && db
+                    .prepare("SELECT EXISTS (SELECT 1 FROM monitors WHERE address = ?1)")?
+                    .query_row([&address], |row| row.get::<_, bool>(0))?);
+        if watched {
+            add(address, name, trusted);
+        }
     }
     let tiles: Vec<(String, String)> = db
-        .prepare("SELECT address, title FROM tiles WHERE kind = 'app' ORDER BY id")?
+        // A tile with an app checks what its app checks (below): never a
+        // second address beside it.
+        .prepare(
+            "SELECT address, title FROM tiles
+              WHERE kind = 'app' AND board_app_id IS NULL ORDER BY id",
+        )?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (address, name) in tiles {
@@ -190,6 +289,28 @@ pub fn targets(db: &Connection, online: bool) -> rusqlite::Result<Vec<Target>> {
             });
         }
     }
+    // One check per address, however it is spelled. The spelling with its
+    // port is kept: apps and tiles look their lights up by it.
+    // Each address is spelled out once: a list this size is read on every
+    // page that shows a check.
+    let mut one: Vec<Target> = Vec::with_capacity(found.len());
+    let mut places: HashMap<String, usize> = HashMap::with_capacity(found.len());
+    for target in found {
+        match places.entry(same_check(&target.address)) {
+            Entry::Occupied(place) => {
+                if target.address == *place.key()
+                    && let Some(kept) = one.get_mut(*place.get())
+                {
+                    kept.address = target.address;
+                }
+            }
+            Entry::Vacant(place) => {
+                place.insert(one.len());
+                one.push(target);
+            }
+        }
+    }
+    let mut found = one;
     // Each monitor's own timing (U2).
     let timings = timing::all(db)?;
     for target in &mut found {
@@ -433,7 +554,22 @@ pub fn record_why(
         .iter()
         .map(|check| check.probe.address())
         .collect();
+    let gone = removed::off(db)?;
+    // A public service is only watched while it has a row, so a check of one
+    // deleted while this round ran mustn't make itself a new one. What is
+    // still pointed at without that row (an app, a check of its own) may.
+    let pointed_at = if results
+        .iter()
+        .any(|(target, ..)| public_service(&target.address))
+    {
+        removed::pointed_at(db)?
+    } else {
+        Default::default()
+    };
     for (target, answered, ms, why) in results {
+        if gone.contains(&same_check(&target.address)) {
+            continue;
+        }
         if probes::Probe::parse(&target.address).is_some() && !checks.contains(&target.address) {
             continue;
         }
@@ -444,6 +580,12 @@ pub fn record_why(
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
+        if was.is_none()
+            && public_service(&target.address)
+            && !pointed_at.contains(&same_check(&target.address))
+        {
+            continue;
+        }
         let (was_up, misses, skip) = was.unwrap_or((None, 0, 0));
         if skip == 1 {
             continue;
@@ -515,17 +657,30 @@ pub fn record_why(
 /// Every app tile's light, from its machine's monitor; a tile no monitor
 /// covers (or a skipped one) shows no light rather than an old one.
 pub fn tile_lights(db: &Connection, now: i64) -> rusqlite::Result<()> {
-    let tiles: Vec<(i64, String)> = db
-        .prepare("SELECT id, address FROM tiles WHERE kind = 'app'")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let tiles: Vec<(i64, String, Option<String>, Option<String>)> = db
+        .prepare(
+            "SELECT t.id, t.address, a.address, a.ping_address
+               FROM tiles t LEFT JOIN board_apps a ON a.id = t.board_app_id
+              WHERE t.kind = 'app'",
+        )?
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
-    for (id, address) in tiles {
-        let up: Option<i64> = match front_page(&address) {
+    let kept = kept_addresses(db)?;
+    for (id, address, app, ping) in tiles {
+        let checked = match app {
+            Some(app) => {
+                crate::boards::apps::check_address(&app, ping.as_deref().unwrap_or_default())
+            }
+            None => front_page(&address),
+        };
+        let up: Option<i64> = match checked {
             None => None,
             Some(front) => db
                 .query_row(
                     "SELECT up FROM monitors WHERE address = ?1 AND skip = 0",
-                    [&front],
+                    [&kept_as(&kept, front)],
                     |row| row.get::<_, Option<i64>>(0),
                 )
                 .optional()?
@@ -596,12 +751,24 @@ pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
             [&address],
         )?;
     }
-    Ok(())
+    removed::tidy(db)
 }
 
 /// Marks an address as still found (a skipped one isn't checked, but stays).
 fn still_seen(db: &Connection, targets: &[Target], now: i64) -> rusqlite::Result<()> {
+    removed::hand_over(db)?;
+    // A row no list shows is neither up nor down.
+    for hidden in removed::hidden(db)? {
+        db.execute(
+            "UPDATE monitors SET up = NULL, misses = 0 WHERE address = ?1",
+            [hidden],
+        )?;
+    }
     for target in targets {
+        db.execute(
+            "UPDATE monitors SET put_away = 0 WHERE address = ?1",
+            [&target.address],
+        )?;
         db.execute(
             "UPDATE monitors SET seen_at = ?1 WHERE address = ?2",
             (now, &target.address),
@@ -718,6 +885,11 @@ fn read_monitors(db: &Connection, now: i64, scope: Scope) -> rusqlite::Result<Ve
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let hidden = removed::hidden(db)?;
+    let rows: Vec<MonitorRow> = rows
+        .into_iter()
+        .filter(|row| !hidden.contains(&row.0))
+        .collect();
     let rows: Vec<MonitorRow> = match scope {
         Scope::Named(keys) => rows
             .into_iter()
@@ -1122,35 +1294,43 @@ pub fn set_choices(
     Ok(changed)
 }
 
-/// Pauses or resumes one check and nothing else about it (#521, task 4).
+/// Pauses or resumes these checks and nothing else about them (#521, task 4).
 /// A paused check shows no light and counts no misses; a resumed one is
-/// asked at the next round. The check's name when its state changed.
+/// asked at the next round. The names of those whose state changed. The
+/// dashboards' lights follow once, after the last: working them out reads
+/// every app and tile.
 pub fn set_paused(
     db: &Connection,
-    address: &str,
+    addresses: &[String],
     paused: bool,
-) -> rusqlite::Result<Option<String>> {
-    let name: Option<String> = db
-        .query_row(
-            "SELECT name FROM monitors WHERE address = ?1 AND skip != ?2",
+) -> rusqlite::Result<Vec<String>> {
+    let mut changed = Vec::new();
+    for address in addresses {
+        let name: Option<String> = db
+            .query_row(
+                "SELECT name FROM monitors WHERE address = ?1 AND skip != ?2",
+                (address, i64::from(paused)),
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(name) = name else {
+            continue;
+        };
+        db.execute(
+            "UPDATE monitors SET skip = ?2,
+                 up = CASE WHEN ?2 = 1 THEN NULL ELSE up END,
+                 misses = CASE WHEN ?2 = 1 THEN 0 ELSE misses END
+             WHERE address = ?1",
             (address, i64::from(paused)),
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(name) = name else {
-        return Ok(None);
-    };
-    db.execute(
-        "UPDATE monitors SET skip = ?2,
-             up = CASE WHEN ?2 = 1 THEN NULL ELSE up END,
-             misses = CASE WHEN ?2 = 1 THEN 0 ELSE misses END
-         WHERE address = ?1",
-        (address, i64::from(paused)),
-    )?;
-    let now = jiff::Timestamp::now().as_second();
-    tile_lights(db, now)?;
-    crate::boards::apps::lights(db, now)?;
-    Ok(Some(name))
+        )?;
+        changed.push(name);
+    }
+    if !changed.is_empty() {
+        let now = jiff::Timestamp::now().as_second();
+        tile_lights(db, now)?;
+        crate::boards::apps::lights(db, now)?;
+    }
+    Ok(changed)
 }
 
 /// Taken for the length of a round, so rounds never overlap.

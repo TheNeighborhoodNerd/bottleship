@@ -1,7 +1,7 @@
 # Uptime and the status page
 
-**Settings → Status checks** lists every address Bottleship checks: each app tile, each app connection,
-and each subdomain once Bottleship is online. Every minute it asks each for its front page:
+**Settings → Status checks** lists every address Bottleship checks: each dashboard app, each app
+connection, and each website once Bottleship is online. Every minute it asks each for its front page:
 
 - **Up**: any answer below 500 within ten seconds. **Down**: no answer, a time-out, or an error
   5xx, twice in a row (so one lost packet isn't a false alarm).
@@ -64,7 +64,23 @@ On an open check:
 - **Clone** opens the Add a check form with the kind and the name filled in and no address. It
   saves nothing until you add it.
 - **Delete** asks first, then removes the check, its history and its alert choices. A check that
-  comes from an app or a site can't be deleted here (the app or site owns it): pause it instead.
+  comes from an app, an app connection or a site can be deleted too: that thing stays, and the
+  check is listed under **Removed checks**, where **Check again** turns it back on (a connection
+  to a public service, below, is not listed: add it again with **Add a check**). Its address is
+  changed on the app itself (the check's **Edit** page links there).
+
+One address has one check, however it is spelled (`https://name` and `https://name:443` are the
+same). An app with an **Address to check** is checked there only, not also at the address a click
+opens.
+
+- **Taking an app off its last dashboard stops its check**, unless something else shows it (the
+  menu, a subdomain, a connection, a website, a check of your own, a group, the public status
+  page). It is listed under
+  **Removed checks**, and its history is kept for 30 days: put the app back and it carries on.
+  Apps that were never on a dashboard, such as imported ones, are checked as before.
+- **Connections to public services** that widgets read (weather, air quality, share prices,
+  Minecraft server status, GitHub releases) are not checked. One that already was stays until you
+  delete it.
 
 Tick boxes on the list pause, resume or delete several checks at once; deleting asks first.
 Pausing, deleting and changing an address need two-factor and go in the activity log.
@@ -185,7 +201,7 @@ checks** (an admin signed in with two-factor; you are asked to confirm it's you)
   machine's front page, or at the address's own page as its health page, with the keyword as the
   word to find. Bottleship looks for one whole word, in any case, in the first 16 KB, and doesn't
   follow redirects, so a keyword of several words is left out. Several checks on one machine become
-  several apps sharing that machine's one check.
+  several apps sharing that machine's one check. Deleting such a check leaves the app.
 - **TCP port checks**, **DNS checks** (A, AAAA, CNAME, MX and TXT records) and **ping checks** become TCP, DNS and ping checks.
 - How often, retries, upside-down mode, the status codes, a time limit you chose, and "tell again
   every" come with each check; one paused in Kuma (or in a paused group) comes in paused. Kuma

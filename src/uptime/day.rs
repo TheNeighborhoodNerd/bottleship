@@ -30,12 +30,14 @@ pub fn outages(
     let mut checked = db.prepare(
         "SELECT at, up FROM uptime_checks WHERE address = ?1 AND at > ?2 AND at <= ?3 ORDER BY at",
     )?;
+    let kept = super::kept_addresses(db)?;
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     for (tile, name) in tiles {
         let Some(address) = address_of(db, *tile)? else {
             continue;
         };
+        let address = super::kept_as(&kept, address);
         if !seen.insert(address.clone()) {
             continue;
         }

@@ -2,7 +2,8 @@
 //! or resume it, and delete it. Edit and Clone are links (Edit is the
 //! older check page; Clone is the Add a check form with the kind and the
 //! name filled in and no address). A check that comes from an app or a site
-//! can be paused but not deleted here: the app or site owns it.
+//! can be deleted too: the app or site stays, and the check stays away until
+//! it is turned on again ([`uptime::removed`]).
 
 use axum::response::{IntoResponse, Response};
 use maud::html;
@@ -14,16 +15,16 @@ use crate::web::pages::common::{
 };
 use crate::web::text::Text;
 use crate::web::ui::{Ui, danger_button, hidden_field, page};
-use crate::web::{Context, Posted, now};
+use crate::web::{Context, Posted, PostedList, now};
 
 /// How a check may be changed here, found from its address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Own {
-    /// A web page check: it can be deleted and cloned.
+    /// A web page check: it can be cloned.
     Web(i64),
     /// A port, DNS or ping check: the same.
     Port(i64),
-    /// An app's, a site's or a heartbeat's: pause only.
+    /// An app's, a site's or a connection's: deleting it leaves that be.
     Borrowed,
 }
 
@@ -68,8 +69,8 @@ pub async fn pause(who: TwoStepAdminSession, posted: Posted) -> Response {
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
-            let changed = uptime::set_paused(&transaction, &wanted, paused)?;
-            if let Some(name) = &changed {
+            let changed = uptime::set_paused(&transaction, std::slice::from_ref(&wanted), paused)?;
+            if let Some(name) = changed.first() {
                 let (before, after) = if paused {
                     ("", uptime::words::paused_entry(name))
                 } else {
@@ -86,7 +87,7 @@ pub async fn pause(who: TwoStepAdminSession, posted: Posted) -> Response {
                 )?;
             }
             transaction.commit()?;
-            Ok(changed.is_some())
+            Ok(!changed.is_empty())
         })
         .await;
     match done {
@@ -95,8 +96,14 @@ pub async fn pause(who: TwoStepAdminSession, posted: Posted) -> Response {
     }
 }
 
-/// `GET /admin/monitor/delete?address=`: asks first. Only checks made
-/// here can go; an app's or a site's is paused instead.
+/// Whether this sign-in may change checks: the changes all need a second
+/// step, so a page without one says so instead of offering a button that
+/// would refuse.
+pub fn may_change(context: &Context) -> bool {
+    matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_)))
+}
+
+/// `GET /admin/monitor/delete?address=`: asks first, and says what stays.
 pub async fn confirm_delete(_who: AdminSession, context: Context) -> Response {
     let address = context.query.get("address").unwrap_or_default().to_string();
     let wanted = address.clone();
@@ -109,15 +116,15 @@ pub async fn confirm_delete(_who: AdminSession, context: Context) -> Response {
                 .into_iter()
                 .find(|m| m.address == wanted)
                 .map(|m| m.name);
-            Ok((own, name))
+            Ok((own, name, uptime::removed::offered_again(db, &wanted)?))
         })
         .await;
-    let (own, name) = match found {
+    let (own, name, offered) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
-    let (Some(name), true) = (name, own != Own::Borrowed) else {
-        return redirect(&back(&address, "keep"));
+    let Some(name) = name else {
+        return redirect(&[ADMIN_MONITOR, "?notice=gone"].concat());
     };
     let ui = Ui::current();
     let main = html! {
@@ -125,9 +132,16 @@ pub async fn confirm_delete(_who: AdminSession, context: Context) -> Response {
         p { strong { (name) } }
         p { code { (address) } }
         p { (ui.t(Text::MonitorDeleteBody)) }
-        form method="post" action=(ADMIN_MONITOR_DELETE) {
-            (hidden_field("address", &address))
-            (danger_button(&ui, Text::MonitorDeleteConfirm))
+        @if own == Own::Borrowed {
+            p { (ui.t(if offered { Text::MonitorDeleteStays } else { Text::MonitorDeleteStaysPublic })) }
+        }
+        @if may_change(&context) {
+            form method="post" action=(ADMIN_MONITOR_DELETE) {
+                (hidden_field("address", &address))
+                (danger_button(&ui, Text::MonitorDeleteConfirm))
+            }
+        } @else {
+            (crate::web::ui::two_factor_gate(&ui, Text::MonitorNeedsTwoStep))
         }
         p { a href=(back(&address, "none")) { (ui.t(Text::CancelLink)) } }
     };
@@ -147,15 +161,64 @@ pub async fn delete(who: TwoStepAdminSession, posted: Posted) -> Response {
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
-            let gone = remove_one(&transaction, &wanted, &admin, at, from)?;
+            let gone = match remove_one(&transaction, &wanted, &admin, at, from)? {
+                Some(check) => Some(Gone {
+                    kept: uptime::removed::note(&transaction, &[check], at)? > 0,
+                }),
+                None => None,
+            };
             transaction.commit()?;
             Ok(gone)
         })
         .await;
     match done {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(true) => redirect(&[ADMIN_MONITOR, "?notice=deleted"].concat()),
-        Ok(false) => redirect(&back(&address, "keep")),
+        Ok(Some(Gone { kept: false })) => redirect(&[ADMIN_MONITOR, "?notice=deleted"].concat()),
+        Ok(Some(Gone { kept: true })) => {
+            redirect(&[ADMIN_MONITOR, "?notice=deleted-kept"].concat())
+        }
+        Ok(None) => redirect(&[ADMIN_MONITOR, "?notice=gone"].concat()),
+    }
+}
+
+/// `POST /admin/monitor/restore` (two-step, logged): turns the check of an
+/// app, website or connection on again after it was deleted.
+pub async fn restore(who: TwoStepAdminSession, posted: Posted) -> Response {
+    let Posted { context, answers } = posted;
+    let address = answer(&answers, "address").to_string();
+    let admin = who.as_admin();
+    let (from, at) = (context.from, now());
+    let done = context
+        .state
+        .db
+        .call(move |db| {
+            let transaction = db.transaction()?;
+            let name = uptime::removed::list(&transaction)?
+                .into_iter()
+                .find(|removed| removed.address == address)
+                .map(|removed| removed.name);
+            if let Some(name) = name
+                && uptime::removed::restore(&transaction, &address)?
+            {
+                record_admin_change(
+                    &transaction,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    uptime::LOG_SUBJECT,
+                    Some(("", &web::log_entry(&name, &address))),
+                    from,
+                )?;
+            }
+            transaction.commit()
+        })
+        .await;
+    match done {
+        Err(error) => server_error(crate::auth::AuthError::Db(error)),
+        Ok(()) => {
+            uptime::check_soon();
+            redirect(&[ADMIN_MONITOR, "?notice=restored"].concat())
+        }
     }
 }
 
@@ -274,28 +337,35 @@ pub async fn delete_label(who: TwoStepAdminSession, posted: Posted) -> Response 
     }
 }
 
-/// Deletes one check made here, with its history and alert choices, and
-/// logs it. `false` when it isn't one that can go (an app's, a site's or a
-/// heartbeat's check is paused instead).
+/// A check that was deleted.
+struct Gone {
+    /// The app, website or connection at its address stays.
+    kept: bool,
+}
+
+/// Deletes one check with its history and alert choices, and logs it. What
+/// an app, website or connection makes goes too: that thing stays. Returns the
+/// address and name, to be given to [`uptime::removed::note`] once everything
+/// ticked is gone, so the next round doesn't make the checks again. `None`
+/// when there is no such check.
 fn remove_one(
     transaction: &rusqlite::Transaction<'_>,
     address: &str,
     admin: &AdminSession,
     at: i64,
     from: std::net::IpAddr,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<Option<(String, String)>> {
+    let shown = uptime::removed::name_of(transaction, address)?;
     let gone = match owner(transaction, address)? {
-        Own::Web(id) => web::remove(transaction, id)?.map(|check| {
-            (
-                web::log_entry(&check.name, &check.address),
-                uptime::LOG_SUBJECT,
-            )
-        }),
         Own::Port(id) => probes::remove(transaction, id)?.map(|name| (name, probes::LOG_SUBJECT)),
-        Own::Borrowed => None,
+        // Not only the admin's web check spelled exactly so: an app can have
+        // the same check kept as `:443` beside it.
+        Own::Web(_) | Own::Borrowed => {
+            web::delete(transaction, address)?.map(|entry| (entry, uptime::LOG_SUBJECT))
+        }
     };
     let Some((entry, subject)) = gone else {
-        return Ok(false);
+        return Ok(None);
     };
     uptime::words::forget_alert_places(transaction, address)?;
     uptime::groups::forget(transaction, address)?;
@@ -308,31 +378,39 @@ fn remove_one(
         Some((&entry, "")),
         from,
     )?;
-    Ok(true)
+    let name = shown.unwrap_or_else(|| address.to_string());
+    Ok(Some((address.to_string(), name)))
 }
 
-/// The most checks one tick-box action takes in (a form can't send more
-/// than the list has, but nothing should trust that).
-const MOST_TICKED: usize = 500;
+/// The most checks one tick-box action takes in. More are refused in words,
+/// never cut off unseen.
+const MOST_TICKED: usize = 1_000;
+
+/// The most a tick-box action's form may send: [`MOST_TICKED`] long addresses.
+pub const LIST_FORM: usize = 256 * 1024;
 
 fn ticked(answers: &crate::web::form::FormAnswers) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for address in answers.all("address") {
-        if !address.is_empty() && !found.iter().any(|seen| seen == address) {
-            found.push(address.to_string());
-        }
-        if found.len() >= MOST_TICKED {
-            break;
-        }
-    }
-    found
+    let mut seen = std::collections::HashSet::new();
+    answers
+        .all("address")
+        .filter(|address| !address.is_empty() && seen.insert(*address))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The answer to more ticks than one action takes: nothing is done.
+fn too_many(wanted: &[String]) -> Option<Response> {
+    (wanted.len() > MOST_TICKED).then(|| redirect(&[ADMIN_MONITOR, "?notice=bulk-many"].concat()))
 }
 
 /// `POST /admin/monitor/bulk` (two-step, logged): pauses or resumes every
 /// ticked check, or, for "delete", asks first with the names listed.
-pub async fn bulk(who: TwoStepAdminSession, posted: Posted) -> Response {
-    let Posted { context, answers } = posted;
+pub async fn bulk(who: TwoStepAdminSession, posted: PostedList) -> Response {
+    let PostedList { context, answers } = posted;
     let wanted = ticked(&answers);
+    if let Some(refused) = too_many(&wanted) {
+        return refused;
+    }
     let action = answer(&answers, "do").to_string();
     if wanted.is_empty() || !["pause", "resume", "delete"].contains(&action.as_str()) {
         return redirect(&[ADMIN_MONITOR, "?notice=bulk-none"].concat());
@@ -348,23 +426,21 @@ pub async fn bulk(who: TwoStepAdminSession, posted: Posted) -> Response {
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
-            for address in &wanted {
-                if let Some(name) = uptime::set_paused(&transaction, address, paused)? {
-                    let (before, after) = if paused {
-                        (String::new(), uptime::words::paused_entry(&name))
-                    } else {
-                        (uptime::words::paused_entry(&name), String::new())
-                    };
-                    record_admin_change(
-                        &transaction,
-                        at,
-                        &admin,
-                        Event::SettingChanged,
-                        uptime::LOG_SUBJECT,
-                        Some((&before, &after)),
-                        from,
-                    )?;
-                }
+            for name in uptime::set_paused(&transaction, &wanted, paused)? {
+                let (before, after) = if paused {
+                    (String::new(), uptime::words::paused_entry(&name))
+                } else {
+                    (uptime::words::paused_entry(&name), String::new())
+                };
+                record_admin_change(
+                    &transaction,
+                    at,
+                    &admin,
+                    Event::SettingChanged,
+                    uptime::LOG_SUBJECT,
+                    Some((&before, &after)),
+                    from,
+                )?;
             }
             transaction.commit()
         })
@@ -392,23 +468,19 @@ async fn confirm_bulk_delete(context: &Context, wanted: Vec<String>) -> Response
         .state
         .db
         .read(move |db| {
-            let mut go: Vec<(String, String)> = Vec::new();
-            let mut stay: Vec<String> = Vec::new();
+            let mut go: Vec<(String, String, bool)> = Vec::new();
             let all = uptime::monitors(db, now())?;
             for address in wanted {
                 let Some(monitor) = all.iter().find(|m| m.address == address) else {
                     continue;
                 };
-                if owner(db, &address)? == Own::Borrowed {
-                    stay.push(monitor.name.clone());
-                } else {
-                    go.push((address, monitor.name.clone()));
-                }
+                let borrowed = owner(db, &address)? == Own::Borrowed;
+                go.push((address, monitor.name.clone(), borrowed));
             }
-            Ok((go, stay))
+            Ok(go)
         })
         .await;
-    let (go, stay) = match found {
+    let go = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -418,17 +490,22 @@ async fn confirm_bulk_delete(context: &Context, wanted: Vec<String>) -> Response
         @if go.is_empty() {
             p { (ui.t(Text::MonitorBulkNothingToDelete)) }
         } @else {
-            ul { @for (_, name) in &go { li { strong { (name) } } } }
+            ul {
+                @for (_, name, borrowed) in &go {
+                    li {
+                        strong { (name) }
+                        @if *borrowed { (' ') span.hint { (ui.t(Text::MonitorBulkStays)) } }
+                    }
+                }
+            }
             p { (ui.t(Text::MonitorBulkDeleteBody)) }
-        }
-        @if !stay.is_empty() {
-            p { (ui.t(Text::MonitorBulkSkipped)) }
-            ul { @for name in &stay { li { (name) } } }
-        }
-        @if !go.is_empty() {
-            form method="post" action=(ADMIN_MONITOR_BULK_DELETE) {
-                @for (address, _) in &go { (hidden_field("address", address)) }
-                (danger_button(&ui, Text::MonitorBulkDelete))
+            @if may_change(context) {
+                form method="post" action=(ADMIN_MONITOR_BULK_DELETE) {
+                    @for (address, ..) in &go { (hidden_field("address", address)) }
+                    (danger_button(&ui, Text::MonitorBulkDelete))
+                }
+            } @else {
+                (crate::web::ui::two_factor_gate(&ui, Text::MonitorNeedsTwoStep))
             }
         }
         p { a href=(ADMIN_MONITOR) { (ui.t(Text::CancelLink)) } }
@@ -438,9 +515,12 @@ async fn confirm_bulk_delete(context: &Context, wanted: Vec<String>) -> Response
 
 /// `POST /admin/monitor/bulk-delete` (two-step, logged): the ticked checks,
 /// each with its history, go in one step.
-pub async fn bulk_delete(who: TwoStepAdminSession, posted: Posted) -> Response {
-    let Posted { context, answers } = posted;
+pub async fn bulk_delete(who: TwoStepAdminSession, posted: PostedList) -> Response {
+    let PostedList { context, answers } = posted;
     let wanted = ticked(&answers);
+    if let Some(refused) = too_many(&wanted) {
+        return refused;
+    }
     let admin = who.as_admin();
     let (from, at) = (context.from, now());
     let done = context
@@ -448,14 +528,46 @@ pub async fn bulk_delete(who: TwoStepAdminSession, posted: Posted) -> Response {
         .db
         .call(move |db| {
             let transaction = db.transaction()?;
+            let (mut deleted, mut missing) = (Vec::new(), 0);
             for address in &wanted {
-                remove_one(&transaction, address, &admin, at, from)?;
+                match remove_one(&transaction, address, &admin, at, from)? {
+                    Some(check) => deleted.push(check),
+                    None => missing += 1,
+                }
             }
-            transaction.commit()
+            let kept = uptime::removed::note(&transaction, &deleted, at)?;
+            let gone = deleted.len();
+            transaction.commit()?;
+            Ok((gone, kept, missing))
         })
         .await;
     match done {
         Err(error) => server_error(crate::auth::AuthError::Db(error)),
-        Ok(()) => redirect(&[ADMIN_MONITOR, "?notice=bulk-deleted"].concat()),
+        Ok((gone, kept, missing)) => redirect(
+            &[
+                ADMIN_MONITOR,
+                "?notice=bulk-deleted&gone=",
+                &gone.to_string(),
+                "&kept=",
+                &kept.to_string(),
+                "&missing=",
+                &missing.to_string(),
+            ]
+            .concat(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A tick-box action takes every ticked check, not a short form's worth.
+    #[test]
+    fn every_ticked_check_is_taken() {
+        let sent: Vec<String> = (0..300).map(|n| format!("address=app{n}.home")).collect();
+        let answers = crate::web::form::FormAnswers::parse_list(&sent.join("&"));
+        assert_eq!(super::ticked(&answers).len(), 300);
+        assert!(super::too_many(&super::ticked(&answers)).is_none());
+        let many: Vec<String> = (0..=super::MOST_TICKED).map(|n| n.to_string()).collect();
+        assert!(super::too_many(&many).is_some());
     }
 }
