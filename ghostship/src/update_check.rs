@@ -342,7 +342,8 @@ fn forget_remade(states: &mut PodmanStates, written: i64, ran: &HashMap<String, 
 /// One image a container ran.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Seen {
-    /// When the container that ran it was made.
+    /// When the container that ran it was made; for one put back after a
+    /// failed update, when that update made its own.
     made: i64,
     image: String,
     /// The name it was made from; empty when not known.
@@ -362,7 +363,7 @@ impl Seen {
 /// What is noted of a container from one check to the next.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Note {
-    /// The images it ran, oldest first, at most [`MAX_SEEN`].
+    /// The images it ran, in the order they were seen, at most [`MAX_SEEN`].
     #[serde(default)]
     runs: Vec<Seen>,
     /// When an update of it ended well: an older file's "newer" is over,
@@ -396,8 +397,11 @@ fn note_runs(notes: &mut Notes, ran: &HashMap<String, Ran>, now: i64) {
     for (name, seen) in ran.iter().filter(|(_, seen)| !seen.runs.is_empty()) {
         let note = notes.entry(name.clone()).or_default();
         note.listed = now;
+        // An older container after a newer one: an update was put back. It
+        // ran again from soon after the newer one was made.
+        let last = note.runs.last().map_or(seen.made, |last| last.made);
         let runs = Seen {
-            made: seen.made,
+            made: seen.made.max(last),
             image: seen.runs.clone(),
             name: seen.name.clone(),
         };
@@ -410,7 +414,6 @@ fn note_runs(notes: &mut Notes, ran: &HashMap<String, Ran>, now: i64) {
             }
             _ => {
                 note.runs.push(runs);
-                note.runs.sort_by_key(|seen| seen.made);
                 let over = note.runs.len().saturating_sub(MAX_SEEN);
                 note.runs.drain(..over);
             }

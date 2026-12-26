@@ -442,6 +442,34 @@ fn a_stopped_quadlets_notes_wait_for_it_as_long_as_a_file_counts() {
 }
 
 #[test]
+fn a_check_during_an_update_that_is_put_back_mixes_nothing_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let old = seen(&[("web", 50, "old", "web:1")]);
+    check_at(data, 60, None, &old);
+    // A check while the new one is tried; then the old one is back.
+    check_at(data, 210, None, &seen(&[("web", 200, "new", "web:1")]));
+    for now in [220, 230, 240] {
+        check_at(data, now, None, &old);
+    }
+    let noted: Vec<String> = read_notes(data)["web"]
+        .runs
+        .iter()
+        .map(|seen| seen.image.clone())
+        .collect();
+    assert_eq!(noted, ["old", "new", "old"]);
+    // Made again on the old image after the next file: still waiting.
+    let again = seen(&[("web", 400, "old", "web:1")]);
+    assert_eq!(
+        check_at(data, 410, Some(300), &again),
+        Some(UpdateState::Newer)
+    );
+    // And updated for good: over.
+    let new = seen(&[("web", 500, "new", "web:1")]);
+    assert_eq!(check_at(data, 510, Some(300), &new), None);
+}
+
+#[test]
 fn a_container_never_noted_keeps_the_files_word() {
     let dir = tempfile::tempdir().unwrap();
     let web = seen(&[("web", 200, "any", "web:1")]);
