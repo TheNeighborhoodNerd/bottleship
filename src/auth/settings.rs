@@ -339,7 +339,28 @@ pub(super) const HOME_KEYS: [&str; 7] = [
     "home_tiles",
 ];
 
+/// Set once an admin has chosen a homepage (or saved what was there). Until
+/// then Home asks them to (`crate::web::pages::home`).
+pub(super) const HOME_CHOSEN_KEY: &str = "home_chosen";
+
 impl HomeSettings {
+    /// Whether an admin has already made the homepage theirs: a rank is given
+    /// something other than the built-in Home, or that Home has its own
+    /// welcome or lists. Sites from before [`HOME_CHOSEN_KEY`] are told by
+    /// this. The visitors' choice is the landing page, not the homepage.
+    pub fn homepage_was_tended(&self) -> bool {
+        [
+            &self.users,
+            &self.power_users,
+            &self.super_users,
+            &self.admins,
+        ]
+        .into_iter()
+        .any(|word| word != "builtin")
+            || !self.welcome.is_empty()
+            || self.tiles != DEFAULT_HOME_TILES
+    }
+
     pub(super) fn values(&self) -> [&str; 7] {
         [
             &self.visitors,

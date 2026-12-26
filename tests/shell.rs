@@ -3474,9 +3474,9 @@ async fn the_settings_start_page_lists_every_page_with_a_line_and_finds_them() {
     assert!(tokens.contains("href=\"/admin/tokens\""), "{tokens}");
     // Words people use for what they want find the page (#524 task 7).
     for (q, wanted) in [
-        ("html", "Homepage"),
-        ("own+design", "Homepage"),
-        ("ai", "Homepage"),
+        ("html", "Landing and homepage"),
+        ("own+design", "Landing and homepage"),
+        ("ai", "Landing and homepage"),
         ("uptime", "Status checks"),
     ] {
         let page = main_of(&server.get(&mut admin, &format!("/admin?q={q}")).await.body);

@@ -398,6 +398,30 @@ pub(super) async fn start_with_html(
     title: &str,
     html: String,
 ) -> Result<bool, crate::auth::AuthError> {
+    let stored = store_start(who, context, id, title, html).await;
+    if !matches!(stored, Ok(true)) {
+        remove_unfilled(who, context, id).await?;
+    }
+    stored
+}
+
+/// Takes away a page that was made for some HTML and didn't get it.
+pub(super) async fn remove_unfilled(
+    who: &AdminSession,
+    context: &Context,
+    id: PageId,
+) -> Result<(), crate::auth::AuthError> {
+    context.pages().delete(who, id, context.from, now()).await?;
+    context.sites().forget_unused_contents().await
+}
+
+async fn store_start(
+    who: &AdminSession,
+    context: &Context,
+    id: PageId,
+    title: &str,
+    html: String,
+) -> Result<bool, crate::auth::AuthError> {
     let upload = pasted(context, html).await?;
     match context
         .sites()

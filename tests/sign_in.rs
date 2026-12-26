@@ -474,7 +474,7 @@ async fn making_the_admin_signs_them_straight_in() {
     );
     let made = site.post(&mut browser, "/setup", &form).await;
     assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
-    assert_eq!(made.location(), "/admin");
+    assert_eq!(made.location(), "/");
 
     // The login cookie is locked down as far as a plain-HTTP home network
     // allows: unreadable by scripts, and not sent along with other sites'
@@ -751,7 +751,7 @@ async fn right_code_makes_the_admin() {
         .post(&mut browser, "/setup", &setup_form(SETUP_CODE))
         .await;
     assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
-    assert_eq!(made.location(), "/admin");
+    assert_eq!(made.location(), "/");
     assert!(!site.auth.needs_first_admin().await.unwrap());
 }
 
@@ -800,7 +800,7 @@ async fn racing_setups_make_one_admin() {
     let mut locations = [a.location().to_string(), b.location().to_string()];
     locations.sort();
     // One signed straight in; the other is told it is already set up.
-    assert_eq!(locations, ["/admin".to_string(), "/login".to_string()]);
+    assert_eq!(locations, ["/".to_string(), "/login".to_string()]);
     let admins: i64 = site
         .db
         .read(|db| {

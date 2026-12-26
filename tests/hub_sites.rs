@@ -3487,3 +3487,29 @@ async fn a_site_offers_the_entries_under_its_domain_that_sit_on_another_site() {
         .body;
     assert!(!after.contains("subdomain here?"));
 }
+
+/// Signing in is only on the main domain, so "no landing page" means
+/// something else on another site.
+#[tokio::test]
+async fn another_sites_landing_choice_offers_no_sign_in_screen() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let orchard = server
+        .add_site(&mut admin, "Orchard", "orchard.example")
+        .await;
+    for (site, says, button) in [
+        (1, "The sign-in screen (no landing page)", true),
+        (orchard, "Bottleship Home (no landing page)", false),
+    ] {
+        let screen = server
+            .get(&mut admin, &format!("/admin/landing?site={site}"))
+            .await;
+        assert!(screen.body.contains(says), "{}", screen.body);
+        assert_eq!(
+            screen.body.contains("name=\"page\" value=\"signin\""),
+            button,
+            "{}",
+            screen.body
+        );
+    }
+}

@@ -3803,6 +3803,18 @@ main section.card.part:not(:has(.button-danger)) > h2 {
   margin-block: 0 var(--s3); padding-block-end: var(--s2);
   border-block-end: 1px solid var(--hairline);
 }
+/* Landing page and homepage: the two side by side where there is room. */
+.landing-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); gap: var(--s5); align-items: start; }
+.landing-two > section.card.part { margin: 0; min-inline-size: 0; }
+main .landing-two > section.card.part { max-inline-size: none; }
+.landing-two h3 { margin-block: var(--s5) var(--s2); font-size: 1rem; }
+.landing-two details { margin-block-start: var(--s4); }
+.landing-form:has(#landing_off:checked) .landing-choice { display: none; }
+.landing-two summary { cursor: pointer; }
+.landing-ranks select.text-input { inline-size: 100%; min-inline-size: 0; }
+.landing-ranks th[scope="row"] { overflow-wrap: break-word; }
+.button-row { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.home-pick { margin-block-end: var(--s5); }
 section.card.part > form:last-child,
 section.card.part > :last-child {
   margin-block-end: 0;
