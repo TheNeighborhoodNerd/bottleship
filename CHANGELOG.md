@@ -2,6 +2,8 @@
 
 ## Unreleased (0.0.7)
 
+- On a host with more than 50 images, some containers were never checked for updates. All are now.
+  Update Ghostship on your hosts to get this.
 - **Ghostship's own data is given to no stack, container or volume (fix).** The folder or volume
   with its keys and what the host allows is refused by name, as a folder or anything in it and
   through a link, also with `stack_powers`. A folder above it is refused without `stack_powers`
@@ -242,6 +244,7 @@
 - **One container Podman hasn't tidied up no longer hides the whole list (fix).** After a container
   ended, Podman can call it "stopped" for a while, or for good if tidying up after it failed. A host
   then showed "could not read the containers". It now lists as exited. Update Ghostship on your hosts
+  to get this.
 - **Updating an app that uses keep-id works (fix).** In Podman in your own account, a container made
   with `--userns=keep-id` couldn't be updated or recreated: Podman refused the new one and the old one
   came back. A container with its own user ID mapping (`--uidmap`) still can't be made again here: it
