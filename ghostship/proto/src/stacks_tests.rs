@@ -542,6 +542,23 @@ fn a_quadlet_file_asks_for_the_name_podman_would_be_given() {
             "{args}"
         );
     }
+    // A pod's name may be given as `-n`, and the last one wins.
+    for args in ["-n web", "--name a -n=web", "-nweb"] {
+        let text = format!("[Pod]\nPodName=media\nPodmanArgs={args}\n");
+        assert_eq!(
+            one("media.pod", &text),
+            pod("media-pod.service", "web"),
+            "{args}"
+        );
+    }
+    // An option written with escapes: which name it gives isn't known.
+    assert_eq!(
+        one(
+            "web.container",
+            "[Container]\nPodmanArgs=--na\\x6de=other\n"
+        ),
+        container("web.service", "--na\\x6de")
+    );
     // A pod without PodName= is named for its file, not its unit.
     assert_eq!(
         one("media.pod", "[Pod]\nServiceName=m\n"),
@@ -555,6 +572,33 @@ fn a_quadlet_file_asks_for_the_name_podman_would_be_given() {
     for quiet in ["a.volume", "a.network", "a.image", "a.env", "compose.yaml"] {
         assert_eq!(one(quiet, ""), Vec::new(), "{quiet}");
     }
+}
+
+#[test]
+fn a_quoted_value_is_read_as_podman_reads_it() {
+    let one = |name: &str, text: &str| asked(&[quadlet(name, text)]);
+    let container = |unit: &str, name: &str| vec![(unit.to_string(), false, name.to_string())];
+    let pod = |unit: &str, name: &str| vec![(unit.to_string(), true, name.to_string())];
+    assert_eq!(
+        one("web.container", "[Container]\nContainerName=\"web\"\n"),
+        container("web.service", "web")
+    );
+    assert_eq!(
+        one("web.container", "[Container]\nContainerName=\"\"\n"),
+        container("web.service", "systemd-web")
+    );
+    assert_eq!(
+        one("media.pod", "[Pod]\nPodName=\"media\"\nServiceName=\"m\"\n"),
+        pod("m.service", "media")
+    );
+    let files = [
+        quadlet("shop.kube", "[Kube]\nYaml=\"shop.yaml\"\n"),
+        quadlet("shop.yaml", "kind: Pod\nmetadata:\n  name: till\n"),
+    ];
+    assert_eq!(
+        asked(&files),
+        [("shop.service".to_string(), true, "till".to_string())]
+    );
 }
 
 #[test]

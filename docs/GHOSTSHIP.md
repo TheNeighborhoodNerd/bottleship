@@ -653,7 +653,8 @@ when the name is free or the container or pod is that unit's own; a stack made b
 quadlets** may also take over the containers of the compose project it came from. Two files asking
 for one name are refused too, also from two stacks. The same goes for starting a quadlet's unit
 under **System services** or a stopped quadlet in the containers list. If Podman can't be asked,
-nothing is written or started. **Stop** and **Remove** don't ask. A container made later, by hand
+nothing is written or started. Where Ghostship's socket is Docker's, quadlet names can't be checked
+and aren't. **Stop** and **Remove** don't ask. A container made later, by hand
 or by another program, under a quadlet's name is still replaced if systemd starts that unit by
 itself (at boot, or with `systemctl`): Ghostship isn't asked then.
 
@@ -742,6 +743,36 @@ above off, for stacks that really need it (a VPN, a device, the host's network).
 aliases, tags, merge keys and `${...}` in those keys stay refused, so the review always shows
 what will run. **With it, anyone
 who can write a stack in Bottleship is root on that machine.** Bottleship can never add it.
+
+**Ghostship's own data is given to nothing.** The folder or volume that holds its keys and what
+the machine allows (`/data` in its container) can't be had by a stack, a container made or edited
+from Bottleship, or a volume made from it, also with `stack_powers`: not by the volume's name, not
+as a folder or anything in it, not through a link, and not by borrowing Ghostship's volumes. A
+folder *above* it is refused without `stack_powers` (an Edit keeps one the container has already,
+as long as it runs the same and is reached the same way). With it, such a folder (`/`, Docker's
+volumes folder) is given, so that backup and monitoring stacks work, and the review says so for
+`/` and the engines' folders. On Unraid, `/mnt/user`, `/mnt/cache` and `/mnt/disk…` count as one
+place. If Ghostship can't find its own container to see what is its own, it gives no folder or
+volume away. What this doesn't cover:
+
+- a container that mounts a folder above the data folder can read it, keys included;
+- links in folders Ghostship doesn't see at the machine's own path (only bind roots and the
+  compose stacks folder are), and paths that systemd or Compose fill in (`%h`, `~`, `${…}`);
+- another volume already on the host whose `device` is the data folder, or in it;
+- Podman's own annotations on a Kubernetes volume claim (`volume.podman.io/device`);
+- relative paths in a rootless quadlet, and a `device` without a leading `/`;
+- Unraid pools with other names than `cache` (`/mnt/nvme/…`);
+- Update and Recreate don't check: they give a container nothing it doesn't have;
+- the folder behind Ghostship's own data volume, where its socket doesn't allow asking about
+  volumes (a socket proxy);
+- what already runs keeps running, also after a restart of the machine. What is refused is
+  writing, deploying, starting, restarting and undoing a stack from Bottleship; Stop and Remove
+  always work, and starting a single container or service that is on the machine already isn't
+  looked at;
+- a stack with `stack_powers` can run commands on the machine, so this is no wall against someone
+  who means to get at it.
+
+Keep bind roots away from the data folder; Ghostship says in its log when one holds it.
 
 **`GHOSTSHIP_STACKS_HOST`** (optional): where each `GHOSTSHIP_STACKS` folder is on the host,
 in the same order. Ghostship acts only on units systemd says come from that stack's own files;

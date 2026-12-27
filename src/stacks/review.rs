@@ -6,7 +6,8 @@ use ghostship_proto::stacks::check::stack_name_ok;
 use ghostship_proto::stacks::files::{
     compose_binds, file_kind, is_system_folder, quadlet_binds, quadlet_values, stem,
 };
-use ghostship_proto::stacks::{StackFile, StackPlace};
+use ghostship_proto::stacks::reach::{Reach, holds_engine_data, reaches};
+use ghostship_proto::stacks::{StackFile, StackKind, StackPlace};
 use yaml_rust2::{Yaml, YamlLoader};
 
 use super::store::{kind_of, role_of};
@@ -189,6 +190,22 @@ fn quadlet_section(kind: &str) -> &'static str {
         "image" => "Image",
         _ => "Container",
     }
+}
+
+/// The folders the files mount that hold the whole machine or an engine's
+/// volumes, each with its file: Ghostship's own data may be in them.
+pub fn over_engine_data(
+    kind: StackKind,
+    stack: &str,
+    files: &[StackFile],
+) -> Vec<(String, String)> {
+    reaches(kind, stack, files)
+        .into_iter()
+        .filter_map(|(file, reach)| match reach {
+            Reach::Path(folder) if holds_engine_data(&folder) => Some((file, folder)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The powers one file gives its containers.

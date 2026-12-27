@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use ghostship_proto::protected::is_protected_image;
 use serde_json::Value;
 
 /// The label Podman puts on what a systemd unit makes: that unit's name.
@@ -19,6 +20,10 @@ pub struct Holder {
     pub unit: Option<String>,
     /// The compose project that made it.
     pub project: Option<String>,
+    /// Its name is another: the asked one is the start of its id.
+    pub by_id: bool,
+    /// Bottleship, Caddy, Ghostship or one marked protected.
+    pub protected: bool,
 }
 
 /// Who holds a name. Podman, or a stand-in in tests.
@@ -26,6 +31,12 @@ pub struct Holder {
 pub trait Holders {
     /// `Ok(None)`: the name is free. `Err`: it couldn't be asked.
     async fn holder(&self, pod: bool, name: &str) -> Result<Option<Holder>, String>;
+
+    /// Whether what answers isn't Podman at all: no quadlet unit replaces
+    /// its containers, and a name can't be checked there.
+    async fn is_another_engine(&self) -> bool {
+        false
+    }
 }
 
 /// Podman, at the socket Ghostship uses: its account's names, as its units'.
@@ -45,20 +56,14 @@ impl Podman<'_> {
             .map_err(|_| UNANSWERED.to_string())
     }
 
-    /// The labels of the container by this name, `None` when there is none.
+    /// The container by this name as Podman shows it, `None` when there is none.
     async fn container(&self, name: &str) -> Result<Option<Value>, String> {
         let (status, body) = self.ask(&format!("containers/{name}/json")).await?;
         match status {
-            200 => parsed(&body).map(|found| Some(found["Config"]["Labels"].clone())),
+            200 => parsed(&body).map(Some),
             404 => Ok(None),
             _ => Err(UNANSWERED.to_string()),
         }
-    }
-
-    /// Whether something answers there that has none of Podman's paths:
-    /// Docker, whose containers no quadlet unit replaces.
-    pub async fn is_another_engine(&self) -> bool {
-        matches!(self.ask("version").await, Ok((404, _)))
     }
 
     /// Docker says 404 to every one of Podman's own paths, so "none by that
@@ -76,11 +81,18 @@ fn parsed(body: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(body).map_err(|_| "Podman's answer couldn't be read".to_string())
 }
 
-fn holder_of(labels: &Value) -> Holder {
-    let label = |name: &str| labels[name].as_str().map(str::to_string);
+/// `found`: what Podman showed for `name`; `labels`: its labels in it.
+fn holder_of(found: &Value, labels: &Value, name: &str) -> Holder {
+    let label = |wanted: &str| labels[wanted].as_str().map(str::to_string);
     Holder {
         unit: label(UNIT_LABEL),
         project: label(PROJECT_LABEL),
+        by_id: found["Name"]
+            .as_str()
+            .is_some_and(|real| real.trim_start_matches('/') != name),
+        protected: label("ghostship.protected")
+            .is_some_and(|value| !value.trim().eq_ignore_ascii_case("false"))
+            || found["ImageName"].as_str().is_some_and(is_protected_image),
     }
 }
 
@@ -96,13 +108,18 @@ fn can_be_a_name(name: &str) -> bool {
 }
 
 impl Holders for Podman<'_> {
+    /// Something that has none of Podman's paths: Docker.
+    async fn is_another_engine(&self) -> bool {
+        matches!(self.ask("version").await, Ok((404, _)))
+    }
+
     async fn holder(&self, pod: bool, name: &str) -> Result<Option<Holder>, String> {
         if !can_be_a_name(name) {
             return Ok(None);
         }
         if !pod {
             return match self.container(name).await? {
-                Some(labels) => Ok(Some(holder_of(&labels))),
+                Some(found) => Ok(Some(holder_of(&found, &found["Config"]["Labels"], name))),
                 None => self.confirmed_free().await,
             };
         }
@@ -110,14 +127,16 @@ impl Holders for Podman<'_> {
         match status {
             200 => {
                 let found = parsed(&body)?;
-                let mut holder = holder_of(&found["Labels"]);
+                let mut holder = holder_of(&found, &found["Labels"], name);
                 // A `kube play` pod has its unit on its containers only.
                 if holder.unit.is_none()
                     && let Some(infra) = found["InfraContainerID"].as_str()
                     && can_be_a_name(infra)
-                    && let Some(labels) = self.container(infra).await?
+                    && let Some(shown) = self.container(infra).await?
                 {
-                    holder.unit = holder_of(&labels).unit;
+                    holder.unit = shown["Config"]["Labels"][UNIT_LABEL]
+                        .as_str()
+                        .map(str::to_string);
                 }
                 Ok(Some(holder))
             }
@@ -148,9 +167,18 @@ pub const fn kind_word(pod: bool) -> &'static str {
 
 /// Why the first of these names isn't free for who asks, or nothing.
 pub async fn refusal(holders: &impl Holders, claims: &[Claim]) -> Option<String> {
+    if claims.is_empty() || holders.is_another_engine().await {
+        return None;
+    }
     for claim in claims {
         let Claim { by, pod, name, .. } = claim;
         let kind = kind_word(*pod);
+        // Filled in only as the unit runs, or written with escapes.
+        if name.contains(['$', '\\', '"', '\'']) {
+            return Some(format!(
+                "{by}: Ghostship can't tell which {kind} name \"{name}\" will be, so can't check it is free. Write the name out."
+            ));
+        }
         match holders.holder(*pod, name).await {
             Ok(None) => {}
             Ok(Some(holder)) => {
@@ -158,8 +186,15 @@ pub async fn refusal(holders: &impl Holders, claims: &[Claim]) -> Option<String>
                     .unit
                     .as_ref()
                     .is_some_and(|unit| claim.units.contains(unit));
-                let converted = holder.project.is_some() && holder.project == claim.project;
+                let converted = holder.project.is_some()
+                    && holder.project == claim.project
+                    && !holder.protected;
                 if !own && !converted {
+                    if holder.by_id {
+                        return Some(format!(
+                            "{by}: the id of a {kind} on this machine starts with \"{name}\", so Podman takes that {kind} for one of this name, and starting this would replace it. Pick another name."
+                        ));
+                    }
                     return Some(format!(
                         "{by}: there is already a {kind} named \"{name}\" on this machine, and starting this would replace it. Pick another name, or remove that {kind} first."
                     ));

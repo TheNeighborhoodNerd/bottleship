@@ -7,6 +7,7 @@ use std::path::Path;
 
 use bollard::Docker;
 use ghostship_engine::storage::{self, QuadletNames};
+use ghostship_proto::stacks::powers::Limits;
 use ghostship_proto::{FromGhostship, ToGhostship};
 
 use crate::config::Settings;
@@ -134,16 +135,24 @@ async fn work(
             Ok(vec![FromGhostship::Processes { id: asked.id, list }])
         }
         ToGhostship::StorageCreate(asked) => {
-            // A volume that is a folder of the machine: never through a link.
+            // A volume that is a folder of the machine: never through a link,
+            // and never Ghostship's own data.
             if let ghostship_proto::storage_create::Made::Volume(volume) = &asked.made {
                 let devices = volume
                     .options
                     .iter()
                     .filter(|(key, _)| key == "device")
                     .map(|(_, value)| value.as_str());
-                if let Some(why) =
-                    crate::stack_change::folder_link(devices, allowed, &settings.stack_bind_roots)
-                {
+                if let Some(why) = crate::stack_change::folder_link(
+                    devices.clone(),
+                    allowed,
+                    &settings.stack_bind_roots,
+                ) {
+                    return Err(why);
+                }
+                let own = crate::own_data::read(settings, Some(docker), own_id).await;
+                let powers = Limits::new(allowed, &settings.stack_bind_roots).powers;
+                if let Some(why) = own.device_refusal(devices, powers) {
                     return Err(why);
                 }
             }

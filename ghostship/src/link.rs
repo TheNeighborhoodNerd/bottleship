@@ -1700,7 +1700,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let _ = ready.send(());
                                         }
                                     };
-                                    let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, &login, &current_settings.socket, &walk, &passed);
+                                    let own = crate::own_data::read(&current_settings, Some(&docker), &own_id).await;
+                                    let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, &login, &current_settings.socket, &walk, &own, &passed);
                                     let making = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making);
                                     // Adding one has no journal: a stop that can't wait says so now or never. An Edit has one and is told at the next start.
                                     tokio::pin!(making);

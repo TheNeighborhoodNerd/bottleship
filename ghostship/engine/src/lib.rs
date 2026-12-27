@@ -24,6 +24,7 @@ pub mod libpod;
 pub mod logs;
 pub mod logwatch;
 mod made_whole;
+pub mod own_data;
 pub mod pods;
 pub mod processes;
 pub mod progress;

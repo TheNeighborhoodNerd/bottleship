@@ -17,6 +17,7 @@ use ghostship_proto::create::{
 };
 use ghostship_proto::stacks::Engine;
 use ghostship_proto::stacks::powers::{Limits, writes_stacks};
+use ghostship_proto::stacks::reach::holds_engine_data;
 use maud::{Markup, html};
 
 use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
@@ -555,6 +556,17 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         let had = more_power(&had, &limits);
         power.retain(|one| !had.contains(one));
     }
+    // A folder new to it that may hold Ghostship's own data is said so.
+    let over: Vec<String> = spec
+        .binds
+        .iter()
+        .map(|bind| bind.source.as_str())
+        .filter(|folder| {
+            holds_engine_data(folder) && power.iter().any(|one| one.ends_with(*folder))
+        })
+        .map(words::over_engine_data)
+        .collect();
+    power.extend(over);
     if !power.is_empty() && (answer(&answers, "sure") != "yes" || !limits.powers) {
         return review(
             &loaded,

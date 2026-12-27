@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub mod check;
 pub mod files;
 pub mod powers;
+pub mod reach;
 
 /// Understands [`StacksAsk`] and [`StackReadRequest`].
 pub const FEATURE_STACKS: &str = "stacks";

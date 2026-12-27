@@ -146,6 +146,12 @@ pub fn power(file: &str, power: &super::review::Power) -> String {
     }
 }
 
+pub fn over_engine_data(file: &str, folder: &str) -> String {
+    format!(
+        "{file} mounts {folder}, which can hold Ghostship's own data: the host's key and what it allows could be read there."
+    )
+}
+
 /// For the activity log.
 pub fn log_read(stack: &str) -> String {
     format!("read files of {stack}")

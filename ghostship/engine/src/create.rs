@@ -16,8 +16,10 @@ use bollard::models::{
 use bollard::query_parameters::{CreateContainerOptionsBuilder, CreateImageOptionsBuilder};
 use ghostship_proto::create::{Bind, ContainerSpec, CreateRequest, refusal, shape_refusal};
 use ghostship_proto::podman::PodPort;
+use ghostship_proto::stacks::reach::Reach;
 
 use crate::containers::{Target, is_protected, is_quadlet};
+use crate::own_data::OwnData;
 use crate::update::Outcome;
 
 pub(crate) fn policy(name: &str) -> Option<RestartPolicy> {
@@ -624,20 +626,18 @@ async fn volume_refusal(
             .filter_map(|mount| mount.name.clone())
             .filter(|name| named.contains(&name.as_str()))
             .collect();
-        let Some(volume) = volumes.first() else {
+        if volumes.is_empty() {
             continue;
-        };
+        }
         let name = found
             .name
             .clone()
             .unwrap_or_default()
             .trim_start_matches('/')
             .to_string();
-        // Ghostship's own volume first, whatever the container is called.
+        // Ghostship's own were refused before ([`OwnData`]).
         if own_id.len() >= 12 && id.starts_with(own_id) {
-            return Ok(Some(format!(
-                "the volume {volume} is {name}'s, which is protected: another container can't have it"
-            )));
+            continue;
         }
         // The very container an Edit makes again keeps its own volumes,
         // and so does one that shares a volume with a protected container.
@@ -748,6 +748,8 @@ pub async fn create(
     login: Login<'_>,
     socket: &str,
     walk: &(dyn Fn(&str) -> Option<String> + Sync),
+    // Ghostship's own volumes and data folder, given to nothing.
+    own: &OwnData,
     // An Edit: called once it has passed every check, before anything is
     // changed.
     under_way: &(dyn Fn() + Sync),
@@ -791,6 +793,20 @@ pub async fn create(
     // A mix of said and unsaid port addresses is refused before anything else.
     addresses_unsaid(&spec.ports)?;
     let old = from.as_ref().filter(|_| asked.replace);
+    // An Edit's are judged on the finished container.
+    if !asked.replace
+        && let Some(why) = spec.binds.iter().find_map(|bind| {
+            let source = bind.source.clone();
+            let reach = if source.starts_with('/') {
+                Reach::Path(source)
+            } else {
+                Reach::Volume(source)
+            };
+            own.refusal(&reach, has("stack_powers"))
+        })
+    {
+        return Err(why);
+    }
     if let Some(why) = volume_refusal(docker, data, spec, old, own_id, has("stack_powers")).await? {
         return Err(why);
     }
@@ -826,6 +842,7 @@ pub async fn create(
             socket,
             bind_roots,
             walk,
+            own,
             powers: has("stack_powers"),
             console: has(VALUES_WORD),
         };
@@ -891,6 +908,7 @@ struct Machine<'a> {
     socket: &'a str,
     bind_roots: &'a [String],
     walk: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    own: &'a OwnData,
     /// `stack_powers`.
     powers: bool,
     /// `console`.
@@ -968,10 +986,28 @@ async fn edit(
                 )
             })?;
         borrowed.extend(named_mounts(&other));
+        // The folders it borrows aren't in the finished container's list.
+        let theirs = other
+            .id
+            .iter()
+            .map(|id| Reach::Container(id.clone()))
+            .chain(
+                other
+                    .mounts
+                    .iter()
+                    .flatten()
+                    .filter(|mount| mount.typ.as_deref() == Some("bind"))
+                    .filter_map(|mount| mount.source.clone())
+                    .map(Reach::Path),
+            );
+        // One above the data folder it borrows already: an edit that reaches
+        // further is refused for the borrowing itself ([`crate::edit_rules`]).
+        for reach in theirs {
+            if let Some(why) = machine.own.refusal(&reach, true) {
+                return Err(format!("{}: {why}", target.name));
+            }
+        }
     }
-    let in_container = ["/run/.containerenv", "/.dockerenv"]
-        .iter()
-        .any(|mark| std::path::Path::new(mark).exists());
     let podman = crate::update::is_podman(docker).await;
     // The rules count a value shown only in part as not seen.
     let unseen =
@@ -1003,10 +1039,7 @@ async fn edit(
                 console: machine.console,
                 bind_roots: machine.bind_roots,
                 walk: machine.walk,
-                // A host name can look like enough of an id: only a
-                // container really found counts.
-                own_unknown: in_container && !held.found_own,
-                own_volumes: &held.own,
+                own: machine.own,
                 borrowed: &borrowed,
                 image: judge.image,
                 guarded: &held.guarded,
@@ -1034,15 +1067,12 @@ async fn edit(
 /// What [`held_volumes`] found.
 #[derive(Default)]
 struct Held {
-    /// Whether this Ghostship's own container was among them.
-    found_own: bool,
-    own: BTreeSet<String>,
     guarded: BTreeMap<String, String>,
 }
 
-/// Ghostship's own volumes, and the volumes of protected containers with the
-/// container's name: those there now, and those remembered that still exist.
-/// What can't be read refuses.
+/// The volumes of protected containers with the container's name: those there
+/// now, and those remembered that still exist. Ghostship's own aren't among
+/// them ([`OwnData`] has those). What can't be read refuses.
 async fn held_volumes(
     docker: &Docker,
     data: &std::path::Path,
@@ -1070,8 +1100,6 @@ async fn held_volumes(
         };
         let volumes: Vec<String> = named_mounts(&found);
         if own_id.len() >= 12 && id.starts_with(own_id) {
-            held.found_own = true;
-            held.own.extend(volumes);
             continue;
         }
         if volumes.is_empty() {
