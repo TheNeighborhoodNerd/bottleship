@@ -109,6 +109,24 @@ fn only_the_folder_files_are_taken() {
 }
 
 #[test]
+fn a_repositorys_dot_env_is_left_out() {
+    let bytes = archive(&[
+        ("web/compose.yaml", b"services: {}\n"),
+        ("web/.env", &[0xff, 0x00]),
+        ("web/.gitignore", b"x"),
+    ]);
+    assert_eq!(
+        files_from_zip(&bytes, "web", StackKind::Compose).unwrap(),
+        vec![file("compose.yaml", "services: {}\n")]
+    );
+    let only = archive(&[("web/.env", b"PORT=80\n")]);
+    assert_eq!(
+        files_from_zip(&only, "web", StackKind::Compose),
+        Err(Refused::NoFiles)
+    );
+}
+
+#[test]
 fn a_big_archive_is_refused() {
     assert_eq!(MAX_STACK_ARCHIVE, 16 * 1024 * 1024);
     let big = "#".repeat(MAX_FILE_BYTES + 1);
@@ -498,3 +516,28 @@ fn approving_a_held_version_makes_it_approved() {
 }
 
 const GIT_HELD_REASON: &str = "it asks for more power than the approved one";
+
+#[test]
+fn a_dot_env_failure_is_logged_once() {
+    use ghostship_proto::stacks::check::Refusal;
+    // An older Ghostship's refusal, the way it reaches the check.
+    let mut done = ghostship_proto::stacks::StackDone {
+        id: 1,
+        ok: false,
+        message: Refusal::BadName(".env".into()).words(),
+        watched: Vec::new(),
+        summary: None,
+        output: Vec::new(),
+    };
+    crate::machines::asks::older_dot_env(StackKind::Compose, &mut done);
+    let setting = Refusal::ComposeSetting("COMPOSE_FILE".into()).words();
+    for said in [done.message.as_str(), &setting] {
+        let result = crate::stacks::words::git_result_failed(said);
+        assert!(!told_already(None, &result, said));
+        assert!(!told_already(Some("deployed"), &result, said));
+        assert!(told_already(Some(&result), &result, said), "{said}");
+    }
+    // Any other failure is logged each time, as before.
+    let other = "web couldn't start";
+    assert!(!told_already(Some(other), other, other));
+}

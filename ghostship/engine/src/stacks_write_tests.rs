@@ -366,3 +366,110 @@ fn a_change_whose_previous_wasnt_kept_says_so() {
     assert!(!written.kept);
     assert_eq!(read(&at.root.join("media/web.container")), "v2");
 }
+
+#[test]
+fn a_compose_stacks_dot_env_is_written_undone_and_removed() {
+    let at = place();
+    let stack = StackPlace {
+        kind: StackKind::Compose,
+        role: FolderRole::ComposeStacks,
+        ..media()
+    };
+    let previous = previous_dir(&at.data, &stack);
+    let write = |files: &[(String, Vec<u8>)], expect: &[StackFileMark]| {
+        write_stack(&at.root, &stack, &previous, files, &[], expect, &hash).unwrap();
+    };
+    let env = at.root.join("media/.env");
+    write(&[file("compose.yaml", "c"), file(".env", "v1")], &[]);
+    write(&[file(".env", "v2")], &[mark(".env", "v1")]);
+    assert_eq!(read(&env), "v2");
+    assert_eq!(read(&previous.join(".env")), "v1");
+    let now = [mark("compose.yaml", "c"), mark(".env", "v2")];
+    undo_stack(&at.root, &stack, &previous, Some(&now), &hash).unwrap();
+    assert_eq!(read(&env), "v1");
+    let now = [mark("compose.yaml", "c"), mark(".env", "v1")];
+    remove_stack_files(&at.root, &stack, &previous, &now, &hash).unwrap();
+    assert!(!at.root.join("media").exists());
+    undo_stack(&at.root, &stack, &previous, Some(&[]), &hash).unwrap();
+    assert_eq!(read(&env), "v1");
+}
+
+fn compose_media() -> StackPlace {
+    StackPlace {
+        kind: StackKind::Compose,
+        role: FolderRole::ComposeStacks,
+        ..media()
+    }
+}
+
+#[test]
+fn undo_leaves_alone_a_dot_env_the_change_didnt_touch() {
+    let at = place();
+    let stack = compose_media();
+    let previous = previous_dir(&at.data, &stack);
+    let write = |files: &[(String, Vec<u8>)], expect: &[StackFileMark]| {
+        write_stack(&at.root, &stack, &previous, files, &[], expect, &hash).unwrap();
+    };
+    let env = at.root.join("media/.env");
+    write(&[file("compose.yaml", "c1")], &[]);
+    std::fs::write(&env, "own").unwrap();
+    // A change to another file, as a Git deploy makes.
+    write(&[file("compose.yaml", "c2")], &[mark("compose.yaml", "c1")]);
+    assert!(!previous.join(".env").exists());
+    std::fs::write(&env, "later").unwrap();
+    let now = [mark("compose.yaml", "c2"), mark(".env", "later")];
+    undo_stack(&at.root, &stack, &previous, Some(&now), &hash).unwrap();
+    assert_eq!(read(&env), "later");
+    assert_eq!(read(&at.root.join("media/compose.yaml")), "c1");
+}
+
+#[test]
+fn undo_empties_a_dot_env_the_change_made() {
+    let at = place();
+    let stack = compose_media();
+    let previous = previous_dir(&at.data, &stack);
+    let write = |files: &[(String, Vec<u8>)], expect: &[StackFileMark]| {
+        write_stack(&at.root, &stack, &previous, files, &[], expect, &hash).unwrap();
+    };
+    let env = at.root.join("media/.env");
+    write(&[file("compose.yaml", "c")], &[]);
+    write(&[file(".env", "v1")], &[new_mark(".env")]);
+    let now = [mark("compose.yaml", "c"), mark(".env", "v1")];
+    undo_stack(&at.root, &stack, &previous, Some(&now), &hash).unwrap();
+    assert_eq!(read(&env), "");
+    let now = [mark("compose.yaml", "c"), mark(".env", "")];
+    undo_stack(&at.root, &stack, &previous, Some(&now), &hash).unwrap();
+    assert_eq!(read(&env), "v1");
+}
+
+#[test]
+fn a_dot_env_that_cant_be_read_is_left_as_it_is() {
+    let at = place();
+    let stack = compose_media();
+    let previous = previous_dir(&at.data, &stack);
+    let write = |files: &[(String, Vec<u8>)], expect: &[StackFileMark]| {
+        write_stack(&at.root, &stack, &previous, files, &[], expect, &hash)
+    };
+    write(&[file("compose.yaml", "c1")], &[]).unwrap();
+    let env = at.root.join("media/.env");
+    let big = "a".repeat(MAX_FILE_BYTES + 1);
+    std::fs::write(&env, &big).unwrap();
+    // The other files still change, the stack is still removed.
+    write(&[file("compose.yaml", "c2")], &[mark("compose.yaml", "c1")]).unwrap();
+    assert!(write(&[file(".env", "new")], &[new_mark(".env")]).is_err());
+    remove_stack_files(
+        &at.root,
+        &stack,
+        &previous,
+        &[mark("compose.yaml", "c2")],
+        &hash,
+    )
+    .unwrap();
+    assert_eq!(read(&env), big);
+
+    std::fs::remove_file(&env).unwrap();
+    std::os::unix::fs::symlink("elsewhere", &env).unwrap();
+    assert!(write(&[file(".env", "new")], &[new_mark(".env")]).is_err());
+    write(&[file("compose.yaml", "c3")], &[]).unwrap();
+    assert!(std::fs::symlink_metadata(&env).unwrap().is_symlink());
+}

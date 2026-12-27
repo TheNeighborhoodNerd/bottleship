@@ -332,3 +332,27 @@ fn new_actions_need_their_word_and_a_ghostship_that_reads_them() {
     assert!(!newer.can_act(ContainerAction::Kill));
     assert!(!newer.can_act(ContainerAction::HealthCheck));
 }
+
+#[test]
+fn an_older_ghostships_refusal_of_a_dot_env_says_what_to_do() {
+    let old = "\".env\" isn't a name Bottleship writes: letters, digits, dots, dashes and underscores, starting with a letter or digit";
+    let said = |kind, ok, message: &str| {
+        let mut done = StackDone {
+            id: 1,
+            ok,
+            message: message.to_string(),
+            watched: Vec::new(),
+            summary: None,
+            output: Vec::new(),
+        };
+        older_dot_env(kind, &mut done);
+        done.message
+    };
+    assert_eq!(
+        said(StackKind::Compose, false, old),
+        words::STACK_DOT_ENV_OLD
+    );
+    // A quadlet stack never takes a `.env`, and other words stay.
+    assert_eq!(said(StackKind::Quadlet, false, old), old);
+    assert_eq!(said(StackKind::Compose, false, "no"), "no");
+}

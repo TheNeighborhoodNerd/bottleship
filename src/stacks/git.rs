@@ -296,7 +296,8 @@ pub enum Refused {
 
 /// The stack's files in a branch archive: only the files directly in
 /// `path` (under the archive's one top folder) whose names pass Ghostship's
-/// file checks for `kind`. Everything else in the repository is left out.
+/// file checks for `kind`. Everything else in the repository is left out,
+/// and so is a `.env`: the stack's own holds the host's values.
 pub fn files_from_zip(
     bytes: &[u8],
     path: &str,
@@ -316,7 +317,9 @@ pub fn files_from_zip(
     let entries: Vec<zip::ZipEntry> = opened
         .entries()
         .iter()
-        .filter(|entry| !entry.path.contains('/') && file_name_ok(&entry.path, kind))
+        .filter(|entry| {
+            !entry.path.contains('/') && entry.path != ".env" && file_name_ok(&entry.path, kind)
+        })
         .cloned()
         .collect();
     if entries.is_empty() {
@@ -493,8 +496,9 @@ fn compose_rest(text: &str) -> Option<String> {
 
 /// The files to deploy from a version: as they are, or, for a quadlet stack
 /// whose folder in Git holds `compose.yaml`, converted on each deploy with
-/// the same rules as Convert (spec 11). The `.env` only fills the compose
-/// file's variables. Gives why a version can't be converted.
+/// the same rules as Convert (spec 11). A repository's `.env` is left out
+/// before this ([`files_from_zip`]), so it fills none of the variables. Gives
+/// why a version can't be converted.
 pub fn ready_files(
     files: &[StackFile],
     place: &StackPlace,
@@ -552,6 +556,15 @@ pub fn changed(before: &[StackFile], files: &[StackFile]) -> Vec<StackFile> {
 }
 
 // ------------------------------------------------------------ deciding
+
+/// Whether a failed deploy is in the activity log already. A `.env` on the
+/// host that stops one stops every check's the same way (a Ghostship from
+/// before 2026-12-26, or a `.env` the checks refuse): once is enough.
+pub fn told_already(last_result: Option<&str>, result: &str, said: &str) -> bool {
+    let about_dot_env =
+        said == crate::machines::words::STACK_DOT_ENV_OLD || said.starts_with(".env ");
+    about_dot_env && last_result == Some(result)
+}
 
 /// Why a version waits for an admin.
 #[derive(Debug, Clone, PartialEq, Eq)]

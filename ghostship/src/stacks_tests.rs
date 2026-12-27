@@ -200,3 +200,67 @@ fn a_compose_project_of_the_same_name_elsewhere_is_a_clash() {
     }];
     assert!(project_clash(&hand_run, "media", ours).is_some());
 }
+
+#[test]
+fn a_dot_env_that_cant_be_read_is_said() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(temp.path().join("blog")).unwrap();
+    let env = temp.path().join("blog/.env");
+    let folders = [StackFolder {
+        role: FolderRole::ComposeStacks,
+        index: 0,
+        path: temp.path().to_path_buf(),
+    }];
+    let said = || {
+        let mut stacks = vec![stack(StackKind::Compose, "blog", None)];
+        stacks[0].place.role = FolderRole::ComposeStacks;
+        mark_unread_dot_env(&folders, &mut stacks);
+        stacks[0]
+            .warnings
+            .iter()
+            .any(|warning| warning.file == ".env")
+    };
+    assert!(!said());
+    std::os::unix::fs::symlink("../shared.env", &env).unwrap();
+    assert!(said());
+    assert!(LINKED_DOT_ENV.len() <= 200 && UNREAD_DOT_ENV.len() <= 200);
+    std::fs::remove_file(&env).unwrap();
+    std::fs::create_dir(&env).unwrap();
+    assert!(!said());
+}
+
+/// An engine on a socket that gives every request this answer.
+fn engine(status: u16, body: &'static str) -> (tempfile::TempDir, Docker) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("engine.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0; 4096];
+            let _ = stream.read(&mut request).await;
+            let answer = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
+                 connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    let docker =
+        Docker::connect_with_unix(&socket.to_string_lossy(), 30, bollard::API_DEFAULT_VERSION)
+            .unwrap();
+    (folder, docker)
+}
+
+#[tokio::test]
+async fn a_project_is_gone_only_when_the_engine_lists_nothing() {
+    let (_folder, docker) = engine(200, "[]");
+    assert_eq!(project_gone(&docker, "blog").await, Ok(()));
+    let (_folder, docker) = engine(200, r#"[{"Id":"1","Names":["/blog-db-1"]}]"#);
+    let said = project_gone(&docker, "blog").await.unwrap_err();
+    assert!(said.ends_with(": blog-db-1"), "{said}");
+    let (_folder, docker) = engine(500, r#"{"message":"no"}"#);
+    let said = project_gone(&docker, "blog").await.unwrap_err();
+    assert!(said.contains("couldn't be asked"), "{said}");
+}

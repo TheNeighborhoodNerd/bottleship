@@ -1309,3 +1309,16 @@ fn only_a_deploy_of_passing_files_is_downloaded_ahead() {
     std::fs::create_dir_all(at.settings.stacks[0].join("media").join("web.container.d")).unwrap();
     assert_eq!(started(write(files, true)), None);
 }
+
+#[test]
+fn both_runs_lines_are_kept_within_the_limit() {
+    let lines = |word: &str, count: usize| -> Vec<String> {
+        (0..count).map(|n| format!("{word}{n}")).collect()
+    };
+    for (first, second, of_first) in [(5, 3, 5), (5, 100, 5), (100, 5, 35), (100, 100, 20)] {
+        let both = both_outputs(lines("a", first), lines("b", second));
+        assert_eq!(both.len(), MAX_OUTPUT_LINES.min(first + second));
+        assert_eq!(both.iter().filter(|l| l.starts_with('a')).count(), of_first);
+        assert_eq!(both.last(), Some(&format!("b{}", second - 1)));
+    }
+}

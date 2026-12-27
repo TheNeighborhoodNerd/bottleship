@@ -300,6 +300,8 @@ pub fn template_folder_hint(limits: &ghostship_proto::stacks::powers::Limits) ->
 
 pub const GIT_HEADING: &str = "Deploy from Git";
 pub const GIT_INTRO: &str = "Bottleship takes only the stack's files from the repository. It never runs anything from it and never builds images.";
+pub const GIT_DOT_ENV: &str =
+    "A .env in the repository isn't used; the stack's own .env is made and changed in its editor.";
 pub const GIT_KIND_LABEL: &str = "Git host";
 pub const GIT_KIND_FORGEJO: &str = "Forgejo or Gitea";
 pub const GIT_KIND_GITHUB: &str = "GitHub";

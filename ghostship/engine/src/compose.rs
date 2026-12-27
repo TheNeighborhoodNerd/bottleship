@@ -67,6 +67,11 @@ pub fn command(dir: &Path, stack: &str, verb: ComposeVerb) -> Vec<String> {
     .iter()
     .map(|word| (*word).to_string())
     .collect();
+    // Stop and Down reach every profile, so that a container of a profile
+    // that is off now is stopped and removed too.
+    if matches!(verb, ComposeVerb::Stop | ComposeVerb::Down) {
+        words.extend(["--profile".to_string(), "*".to_string()]);
+    }
     let rest: &[&str] = match verb {
         ComposeVerb::Up => &["up", "-d", "--no-build", "--remove-orphans"],
         ComposeVerb::Stop => &["stop"],
@@ -80,6 +85,19 @@ pub fn command(dir: &Path, stack: &str, verb: ComposeVerb) -> Vec<String> {
         words.splice(1..1, ["--progress".to_string(), "json".to_string()]);
     }
     words
+}
+
+/// A Stop or a Down once more, for the profiles that are on only: with every
+/// profile on, a fault in a service that is off fails the whole command.
+/// `None` for any other command.
+pub fn without_every_profile(config: &ContainerCreateBody) -> Option<ContainerCreateBody> {
+    let mut words = config.cmd.clone()?;
+    let at = words.iter().position(|word| word == "--profile")?;
+    words.drain(at..=at + 1);
+    Some(ContainerCreateBody {
+        cmd: Some(words),
+        ..config.clone()
+    })
 }
 
 /// One line of compose's JSON output as compose would have printed it, with

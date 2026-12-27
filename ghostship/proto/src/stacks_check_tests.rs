@@ -51,6 +51,118 @@ fn names() {
     assert!(file_name_ok("compose.yaml", StackKind::Compose));
     assert!(file_name_ok("stack.env", StackKind::Compose));
     assert!(!file_name_ok("web.container", StackKind::Compose));
+    // `.env` is the one hidden name, and only for a compose stack.
+    assert!(file_name_ok(".env", StackKind::Compose));
+    assert!(!file_name_ok(".env", StackKind::Quadlet));
+    for bad in [
+        ".ENV",
+        ".env.local",
+        ".app.env",
+        "..env",
+        ".env/x",
+        "../.env",
+        "x/.env",
+        "x\\.env",
+        ".env ",
+        ".hidden",
+        ".compose.yaml",
+    ] {
+        assert!(!file_name_ok(bad, StackKind::Compose), "{bad}");
+    }
+}
+
+const PLAIN_SERVICE: &str = "services:\n  web:\n    image: example.com/web:1\n";
+
+/// A compose stack with this `.env`, checked with and without
+/// `stack_powers`.
+fn with_env(compose: &str, env: &str) -> [Result<Vec<StackFile>, Refusal>; 2] {
+    let files = [file("compose.yaml", compose), file(".env", env)];
+    let powers = Limits::new(&[ALLOW_STACK_POWERS.to_string()], &[]);
+    [
+        check_compose_files(&files),
+        super::check_compose_files(&files, &powers),
+    ]
+}
+
+#[test]
+fn a_compose_stack_takes_a_dot_env() {
+    let env = "PORT=8080\r\nPASSWORD=\"a b # c\"\n# COMPOSE_FILE=old\nCOMPOSE_PROJECT_NAME=other\nexport COMPOSE_PROFILES=extra\nMY_COMPOSE_DIR=/x\nNOTE=${COMPOSE_PROJECT_NAME}\nDOCKER_DATA=/srv/data\n";
+    let compose = format!("{PLAIN_SERVICE}    ports:\n      - \"${{PORT}}:80\"\n");
+    for checked in with_env(&compose, env) {
+        assert_eq!(checked.unwrap()[1].name, ".env");
+    }
+}
+
+#[test]
+fn a_dot_env_gives_compose_no_settings() {
+    for (env, name) in [
+        ("COMPOSE_FILE=other.yaml\n", "COMPOSE_FILE"),
+        ("A=1\nCOMPOSE_COMPATIBILITY=1\n", "COMPOSE_COMPATIBILITY"),
+        (
+            "  export COMPOSE_REMOVE_ORPHANS = 1\n",
+            "COMPOSE_REMOVE_ORPHANS",
+        ),
+        ("COMPOSE_PROFILES=a\nCOMPOSE_FILE=x\n", "COMPOSE_FILE"),
+        ("COMPOSE_PROFILES_X=a\n", "COMPOSE_PROFILES_X"),
+        ("COMPOSE_ENV_FILES: x\n", "COMPOSE_ENV_FILES"),
+        (
+            "A=\"b\" COMPOSE_PATH_SEPARATOR=;\n",
+            "COMPOSE_PATH_SEPARATOR",
+        ),
+        ("A='b'COMPOSE_FILE=x\n", "COMPOSE_FILE"),
+        ("A=\"\n# \" COMPOSE_FILE=x\n", "COMPOSE_FILE"),
+    ] {
+        for checked in with_env(PLAIN_SERVICE, env) {
+            assert_eq!(
+                checked.unwrap_err(),
+                Refusal::ComposeSetting(name.to_string()),
+                "{env}"
+            );
+        }
+    }
+    // Compose reads no other env file by itself.
+    let other = [
+        file("compose.yaml", PLAIN_SERVICE),
+        file("app.env", "COMPOSE_FILE=x\n"),
+    ];
+    assert!(check_compose_files(&other).is_ok());
+}
+
+/// A service behind a profile is judged like any other, so a `.env` that
+/// turns the profile on brings in nothing unchecked.
+#[test]
+fn services_with_profiles_are_judged_too() {
+    let behind = |extra: &str| {
+        format!(
+            "{PLAIN_SERVICE}  more:\n    profiles: [extra]\n    image: example.com/more:1\n{extra}"
+        )
+    };
+    let env = "COMPOSE_PROFILES=extra\nV=/etc\n";
+    let [without, _] = with_env(&behind("    privileged: true\n"), env);
+    assert!(matches!(without, Err(Refusal::Power { .. })));
+    for checked in with_env(&behind("    volumes:\n      - \"${V}:/host\"\n"), env) {
+        assert!(matches!(checked, Err(Refusal::Power { .. })));
+    }
+    for checked in with_env(&behind("    build: .\n"), env) {
+        assert!(matches!(checked, Err(Refusal::ComposeKey { .. })));
+    }
+}
+
+#[test]
+fn a_dot_env_never_fills_in_what_decides_power() {
+    let env = "V=/etc\nP=true\nN=host\n";
+    for extra in [
+        "    volumes:\n      - \"${V}:/host\"\n",
+        "    privileged: ${P}\n",
+        "    network_mode: $N\n",
+        "    env_file: ${V}/shadow\n",
+        "    labels:\n      a: ${P}\n",
+        "volumes:\n  data:\n    driver_opts:\n      device: ${V}\n",
+    ] {
+        for checked in with_env(&format!("{PLAIN_SERVICE}{extra}"), env) {
+            assert!(matches!(checked, Err(Refusal::Power { .. })), "{extra}");
+        }
+    }
 }
 
 #[test]

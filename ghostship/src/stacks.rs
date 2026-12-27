@@ -10,7 +10,9 @@ use std::time::Duration;
 use bollard::Docker;
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ghostship_engine::stacks::{StackFolder, find_files, group, unit_states};
-use ghostship_proto::stacks::{Engine, FolderRole, StackFile, StackKind, StackPlace, StackSummary};
+use ghostship_proto::stacks::{
+    Engine, FolderRole, StackFile, StackKind, StackPlace, StackSummary, StackWarning, WarningKind,
+};
 
 use crate::config::Settings;
 
@@ -139,6 +141,35 @@ pub async fn placed(docker: &Docker) -> Vec<Placed> {
         .collect()
 }
 
+/// Nothing of the compose project `name` is left, running or stopped.
+/// `Err(words)` when something is, or the engine couldn't be asked.
+pub async fn project_gone(docker: &Docker, name: &str) -> Result<(), String> {
+    let filters = HashMap::from([(
+        "label".to_string(),
+        vec![format!("com.docker.compose.project={name}")],
+    )]);
+    let options = ListContainersOptionsBuilder::default()
+        .all(true)
+        .filters(&filters)
+        .build();
+    let left = docker.list_containers(Some(options)).await.map_err(|_| {
+        "Compose removed what it could, but the engine couldn't be asked whether containers of this stack are left, so its files were kept."
+            .to_string()
+    })?;
+    if left.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = left
+        .iter()
+        .filter_map(|container| container.names.iter().flatten().next())
+        .map(|name| name.trim_start_matches('/'))
+        .collect();
+    Err(format!(
+        "The other containers were already removed; these are still there, so the files were kept. Remove them, then try again: {}",
+        names.join(", ")
+    ))
+}
+
 /// Puts each container with its stack: a quadlet's by its unit, a compose
 /// project's by its name. A project with containers but no file becomes a
 /// stack of its own (containers only, never writable).
@@ -227,6 +258,7 @@ pub async fn summaries(
     let stack_write = ghostship_proto::stacks::powers::writes_stacks(allowed);
     let mut stacks = group(files, stack_write, says.selinux == Some(true));
     mark_previous(&settings.data, &mut stacks);
+    mark_unread_dot_env(&folders(settings), &mut stacks);
     if let Some(address) = settings.systemd.as_deref()
         && let Ok(bus) = crate::systemd::connect(address).await
     {
@@ -240,6 +272,49 @@ pub async fn summaries(
         add_containers(&mut stacks, &placed(docker).await);
     }
     (says.engine, says.selinux, stacks, cut)
+}
+
+/// Each at most 200 characters: Bottleship cuts a longer one.
+const LINKED_DOT_ENV: &str = "is a link, so it can't be shown or changed here, and isn't written over. Compose follows it only inside the stack's folder: a link leading outside finds nothing, so its variables are empty.";
+const UNREAD_DOT_ENV: &str = "can't be read (or is over 32 KiB), so it can't be shown or changed here. It isn't written over.";
+
+/// Warns on a compose stack whose `.env` is there but wasn't read (a link,
+/// too big): it can't be shown or changed. The compose helper is given the
+/// stack's folder only, so a link leading outside it finds nothing there.
+pub fn mark_unread_dot_env(folders: &[StackFolder], stacks: &mut [StackSummary]) {
+    for stack in stacks {
+        let place = &stack.place;
+        if place.kind != StackKind::Compose || stack.files.iter().any(|file| file.name == ".env") {
+            continue;
+        }
+        let Some(folder) = folders
+            .iter()
+            .find(|folder| folder.role == place.role && folder.index == place.folder)
+        else {
+            continue;
+        };
+        let path = folder.path.join(&place.name).join(".env");
+        let Ok(found) = std::fs::symlink_metadata(path) else {
+            continue;
+        };
+        // Compose passes over a folder of that name.
+        if !found.is_dir() {
+            let detail = if found.is_symlink() {
+                LINKED_DOT_ENV
+            } else {
+                UNREAD_DOT_ENV
+            };
+            // First, so that a long list of warnings never cuts it off.
+            stack.warnings.insert(
+                0,
+                StackWarning {
+                    kind: WarningKind::Unsupported,
+                    file: ".env".to_string(),
+                    detail: detail.to_string(),
+                },
+            );
+        }
+    }
 }
 
 /// Whether each stack has a kept earlier version (for **Undo last

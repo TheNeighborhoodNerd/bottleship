@@ -151,11 +151,37 @@ pub async fn compose_run(
     if verb == ghostship_engine::compose::ComposeVerb::Up {
         progress.plan(&[Step::Downloading, Step::Starting]);
     }
-    match ghostship_engine::compose::run_helper(docker, &place.name, config, progress).await {
+    let again = ghostship_engine::compose::without_every_profile(&config);
+    let run = |config| ghostship_engine::compose::run_helper(docker, &place.name, config, progress);
+    match run(config).await {
         Ok(output) => (true, "Done.".to_string(), output),
-        Err((why, output)) => (false, why, output),
+        Err((why, first)) => match again {
+            None => (false, why, first),
+            // The first run's lines too: they say what Compose found wrong.
+            Some(config) => match run(config).await {
+                Ok(second) => (
+                    true,
+                    format!("Done. {PROFILES_MAY_RUN}"),
+                    both_outputs(first, second),
+                ),
+                Err((why, second)) => (false, why, both_outputs(first, second)),
+            },
+        },
     }
 }
+
+/// Two runs' lines within an answer's limit, neither crowding the other out.
+fn both_outputs(mut first: Vec<String>, mut second: Vec<String>) -> Vec<String> {
+    let room = MAX_OUTPUT_LINES.saturating_sub(first.len());
+    let of_second = second.len().min(room.max(MAX_OUTPUT_LINES / 2));
+    first.drain(..first.len().saturating_sub(MAX_OUTPUT_LINES - of_second));
+    second.drain(..second.len() - of_second);
+    first.append(&mut second);
+    first
+}
+
+/// Said when a Stop or a Down worked only for the profiles that are on.
+const PROFILES_MAY_RUN: &str = "Containers of profiles that aren't on may still run.";
 
 fn done(id: u64, ok: bool, message: impl Into<String>) -> StackDone {
     StackDone {
@@ -474,7 +500,8 @@ fn ready_to_run(
     place: &StackPlace,
 ) -> Result<(), String> {
     let files = current(settings, place);
-    if files.is_empty() {
+    // A `.env` alone, as Undo of a new stack would leave, is no stack.
+    if files.iter().all(|file| file.name == ".env") {
         return Err("that stack isn't on this machine any more".to_string());
     }
     if let Err(refusal) = checked(place.kind, &files, limits) {
@@ -998,12 +1025,21 @@ async fn compose_act<S: Systemd>(
         }
         StackAction::Remove => {
             let (ok, why, output) = run(ComposeVerb::Down).await;
+            // A Down leaves the containers of a service the file no longer
+            // names, and one for only the profiles that are on leaves the
+            // others': the files stay while any is there.
+            let left = match ways.docker {
+                Some(docker) if ok => crate::stacks::project_gone(docker, &asked.place.name).await,
+                _ => Ok(()),
+            };
             if !ok {
                 (
                     false,
                     format!("The stack couldn't be stopped ({why}), so nothing was removed."),
                     output,
                 )
+            } else if let Err(why) = left {
+                (false, why, output)
             } else {
                 match remove_stack_files(folder, &asked.place, &previous, &asked.expect, &hash) {
                     Ok(()) => (true, "Removed. Undo brings it back.".to_string(), output),

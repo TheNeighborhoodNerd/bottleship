@@ -14,7 +14,7 @@
 use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use ghostship_proto::stacks::StackFile;
+use ghostship_proto::stacks::{StackFile, StackKind};
 use maud::{Markup, html};
 
 use crate::auth::{AccountId, Event, TwoStepAdminSession, record_admin_change};
@@ -147,6 +147,9 @@ pub(crate) async fn section(context: &Context, loaded: &Loaded) -> Markup {
         section.stack-git aria-labelledby="stack-git-heading" {
             h2 #stack-git-heading { (words::GIT_HEADING) }
             p.muted { (words::GIT_INTRO) }
+            @if loaded.place.kind == StackKind::Compose {
+                p.muted { (words::GIT_DOT_ENV) }
+            }
             @match &found {
                 None => { (setup_form(loaded, None)) }
                 Some((source, still)) => {
@@ -857,16 +860,18 @@ async fn check_once(state: &AppState, id: i64) -> String {
                     let said = done.message.lines().next().unwrap_or("").to_string();
                     // Ghostship's words when it put the last version back.
                     let put_back = done.message.contains(git::GHOSTSHIP_PUT_BACK);
-                    let what =
-                        words::log_git(words::GIT_LOG_FAILED, &source.place.name, &shown, &said);
-                    tell(
-                        state,
-                        &source,
-                        what,
-                        put_back.then_some(EventKind::StackPutBack),
-                    )
-                    .await;
-                    words::git_result_failed(&said)
+                    let result = words::git_result_failed(&said);
+                    if !git::told_already(source.last_result.as_deref(), &result, &said) {
+                        let what = words::log_git(
+                            words::GIT_LOG_FAILED,
+                            &source.place.name,
+                            &shown,
+                            &said,
+                        );
+                        let alert = put_back.then_some(EventKind::StackPutBack);
+                        tell(state, &source, what, alert).await;
+                    }
+                    result
                 }
                 Err(machines::Answer::Refused(why)) => {
                     hold(

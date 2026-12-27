@@ -944,7 +944,8 @@ pub fn yaml_trick(text: &str) -> Option<&'static str> {
 }
 
 /// Whether text has a `${...}` or `$NAME` compose would fill in (`$$` is a
-/// plain `$`).
+/// plain `$`). A name may start with more than the ASCII letters: compose
+/// matches names whatever the case, so any letter counts.
 pub fn interpolates(text: &str) -> bool {
     let mut letters = text.chars().peekable();
     while let Some(letter) = letters.next() {
@@ -955,7 +956,7 @@ pub fn interpolates(text: &str) -> bool {
             Some('$') => {
                 letters.next();
             }
-            Some(next) if *next == '{' || *next == '_' || next.is_ascii_alphabetic() => {
+            Some(next) if *next == '{' || *next == '_' || next.is_alphabetic() => {
                 return true;
             }
             _ => {}

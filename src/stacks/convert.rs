@@ -54,7 +54,10 @@ pub fn fill(text: &str, env: &BTreeMap<String, String>, unset: &mut Vec<String>)
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
-    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // Compose's letters: it matches names whatever the case, which takes in
+    // the long s and the kelvin sign.
+    let is_letter = |c: char| c.is_ascii_alphabetic() || matches!(c, '\u{17f}' | '\u{212a}');
+    let is_name = |c: char| is_letter(c) || c.is_ascii_digit() || c == '_';
     while i < chars.len() {
         let c = chars[i];
         if c != '$' {
@@ -92,7 +95,7 @@ pub fn fill(text: &str, env: &BTreeMap<String, String>, unset: &mut Vec<String>)
                 }
                 i += 3 + end;
             }
-            Some(next) if next.is_ascii_alphabetic() || *next == '_' => {
+            Some(next) if is_letter(*next) || *next == '_' => {
                 let start = i + 1;
                 let mut end = start;
                 while end < chars.len() && is_name(chars[end]) {

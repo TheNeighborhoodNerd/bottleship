@@ -829,6 +829,20 @@ with no network, a read-only root, no extra powers, and the stack's folder read-
 downloads it the first time. It never builds images (a compose file with `build:` is refused)
 and **Remove** never deletes volumes.
 
+A compose stack's files are `compose.yaml`, a `.env` with your own variables (Compose reads it by
+itself) and other files ending `.env`. Of Compose's own settings (names starting `COMPOSE_`) the
+`.env` may set only `COMPOSE_PROJECT_NAME` (the stack's name still counts) and `COMPOSE_PROFILES`.
+A Ghostship from before 0.0.7 doesn't take a file named `.env`. A `.env` on the machine that is a
+link or over 32 KiB isn't shown or changed from Bottleship (the stack's page says so), and is never
+written over. Compose follows a link only while it stays inside the stack's folder, which is all of
+the machine's folders it is given: a `.env` that leads outside is missing to it, without an error,
+so its variables are empty. Ghostship doesn't check a `.env` over 32 KiB or one that links to a
+file inside the stack's folder, though Compose reads it. **Stop** and **Remove** also reach the
+services of a profile that isn't on. If Compose fails that way, they are tried again for the
+profiles that are on, and **Stop** then says the others may still run. **Remove** keeps the files
+while any container of the stack is left. Undo leaves a `.env` as it is when the change being undone
+didn't touch it.
+
 ### Converting a compose project to quadlets (Podman)
 
 On a Podman machine, a compose stack's page offers **Convert to quadlets**. Bottleship turns the
@@ -863,7 +877,8 @@ deployed until you press **Approve and deploy**.
 
 - Bottleship takes only the files directly in that folder whose names a stack may have (at most
   16, from a branch archive of at most 16 MiB). It never runs anything from the repository and
-  never builds images. Files that are only on the machine stay (a template's `.env`, say).
+  never builds images. Files that are only on the machine stay. A `.env` in the repository isn't
+  used; the stack's own `.env` is made and changed in its editor.
 - Later versions deploy on their own, and are put back if they don't start (alert: **Stack
   update put back**). A version that asks for more power than the approved one (a new system
   folder, the host's network, privileged, a socket, devices…), fails the checks or can't be
