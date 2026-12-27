@@ -149,6 +149,12 @@ Served from Bottleship itself (no CDN), each file unchanged except where said.
 `vendor/extism/` is [Extism](https://github.com/extism/extism) 1.41.0 by Dylibso, Inc., changed
 for Bottleship, under the BSD 3-Clause licence in `vendor/extism/LICENSE`.
 
+## bollard-stubs
+
+`vendor/bollard-stubs/` is bollard-stubs 1.53.1-rc.29.3.1 from the
+[bollard](https://github.com/fussybeaver/bollard) project, changed for Bottleship, under the
+Apache-2.0 licence in `vendor/bollard-stubs/LICENSE`.
+
 ## Libraries under the Mozilla Public License 2.0
 
 Built into Bottleship unmodified, as published on crates.io, where their source is (and at the
