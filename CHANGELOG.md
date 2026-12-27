@@ -21,6 +21,12 @@
   A choice made before this update can't be told from an app that never got one: such an app gets
   an icon once, and choosing the standard icon again keeps it off. For an app that is both on a
   subdomain and on a dashboard, choose it on its tile and in the menu.
+- **Appearance shows the Default theme on a filled dashboard (change).** Its pictures were of the
+  sign-in screen; they are now of a made-up dashboard with apps, a calendar and downloads.
+- **Appearance names the theme in use and shows its picture in your light or dark (fix).** A line
+  above the large picture names the theme, with its colour set when one is chosen, and the picture
+  is the light or dark side you see, or your device's while you follow it. A theme refused on Apply
+  is no longer shown there as if it were in use.
 - **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
   deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
   which words went on or off in what the host allows, with the host's code or a passkey. These lines

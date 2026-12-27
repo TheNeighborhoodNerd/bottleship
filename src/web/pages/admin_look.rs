@@ -13,7 +13,7 @@
 use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::auth::{AdminSession, BackgroundChange, Look, LookChoice, PackageInfo};
+use crate::auth::{AdminSession, BackgroundChange, Look, LookChoice, PackageInfo, ViewMode};
 use crate::theme::board::{self, Board, ChipColour, Strength};
 use crate::theme::builtin;
 use crate::theme::downloaded::Downloaded;
@@ -443,7 +443,9 @@ pub(super) async fn render(
             (notice(&ui, NoticeKind::Important, Text::ThemeOffHereNotice))
             p { a href=(THEME_ON_PATH) { (ui.t(Text::ThemeOnLink)) } }
         }
-        (look_form(&ui, &form, to_edit.has_background, &offers, problems, suggestion.as_deref()))
+        // The large picture is of the look in use, not of a refused form.
+        @let in_use = in_use_picture(&offers, &Form::of(&to_edit), ui.shell.mode);
+        (look_form(&ui, &form, to_edit.has_background, &offers, problems, suggestion.as_deref(), in_use.as_ref()))
         // Outside the look's own form; the Remove buttons in it name these.
         @for offer in offers.iter().filter(|offer| offer.downloaded.is_some()) {
             @let key = &offer.manifest.key;
@@ -499,6 +501,7 @@ fn look_form(
     offers: &[ThemeOffer],
     problems: &[Problem],
     suggestion: Option<&str>,
+    in_use: Option<&InUse>,
 ) -> Markup {
     let any_own_font = offers.iter().any(|offer| {
         offer
@@ -701,10 +704,9 @@ fn look_form(
                 // look.js reads its colours for the accent check.
                 input #look-theme type="hidden" name="theme" value=(form.picked())
                     data-grounds=(current_grounds(offers, form));
-                // The theme in use, large (#469).
-                @if let Some(src) = in_use_picture(offers, form) {
-                    img.theme-picture.theme-picture-large src=(src) alt=""
-                        width="1000" height="600" decoding="async";
+                // The theme in use, named and large (#469).
+                @if let Some(shown) = in_use {
+                    (in_use_block(ui, shown))
                 }
                 // Every theme in its own place, whichever is in use (#442),
                 // but for any held back for later (see `builtin::HELD_BACK`)
@@ -1408,22 +1410,70 @@ fn package_picture(offer: &ThemeOffer) -> String {
     [ADMIN_LOOK_PACKAGE_PREVIEW, "?key=", key, "&v=", &added].concat()
 }
 
-/// The screenshot of the theme and colour set in use, for the top of the
-/// list (#469): its address, for a built-in or a downloaded theme.
-fn in_use_picture(offers: &[ThemeOffer], form: &Form) -> Option<String> {
+/// The theme in use, as the top of the list shows it (#469).
+struct InUse {
+    theme: String,
+    /// The colour set's name, when one is chosen.
+    set: Option<String>,
+    /// The picture: the light side's, for a theme with two sides.
+    src: String,
+    /// The dark side's picture, for a theme with two sides.
+    dark: Option<String>,
+    /// Whose light or dark choice picks between the two.
+    mode: ViewMode,
+}
+
+/// The screenshots of the theme and colour set in `form`, for a built-in or a
+/// downloaded theme; `mode` is the light or dark choice of who is looking.
+fn in_use_picture(offers: &[ThemeOffer], form: &Form, mode: ViewMode) -> Option<InUse> {
     let theme = form.theme.as_str();
     let offer = offers.iter().find(|offer| offer.manifest.key == theme)?;
     let sets = offer.sets();
-    let name = sets
-        .iter()
-        .find(|set| set.key == form.colour_set)
-        .or_else(|| sets.first())
-        .map_or("light", |set| set.key.as_str());
-    if offer.downloaded.is_some() {
-        let files = crate::theme::downloaded::FILES_PATH;
-        return Some(format!("{files}/{theme}/preview/{name}.webp"));
+    let chosen = sets.iter().find(|set| set.key == form.colour_set);
+    let (light, dark) = match chosen.or_else(|| sets.first()) {
+        Some(set) => (
+            set.key.clone(),
+            (set.dark.as_ref()).map(|_| [set.key.as_str(), "-dark"].concat()),
+        ),
+        None => (
+            "light".to_string(),
+            (offer.manifest.dark.as_ref()).map(|_| "dark".to_string()),
+        ),
+    };
+    let address = |name: &str| -> Option<String> {
+        if offer.downloaded.is_some() {
+            let files = crate::theme::downloaded::FILES_PATH;
+            return Some(format!("{files}/{theme}/preview/{name}.webp"));
+        }
+        crate::theme::previews::find(theme, name).map(crate::theme::previews::address)
+    };
+    Some(InUse {
+        theme: offer.manifest.name.clone(),
+        set: chosen.map(|set| set.name.clone()),
+        src: address(&light)?,
+        dark: dark.and_then(|name| address(&name)),
+        mode,
+    })
+}
+
+/// The line that names the theme in use, and its large picture. With two
+/// sides the browser takes the one that fits; static/shell.js changes `media`
+/// when the light or dark switch is pressed on this page.
+fn in_use_block(ui: &Ui, shown: &InUse) -> Markup {
+    let line = match &shown.set {
+        Some(set) => (ui.t_with(Text::LookInUseNowSet, &shown.theme)).replacen("{}", set, 1),
+        None => ui.t_with(Text::LookInUseNow, &shown.theme),
+    };
+    html! {
+        p { (line) }
+        picture {
+            @if let Some(dark) = &shown.dark {
+                source data-dark-side media=(crate::web::ui::dark_side_media(shown.mode)) srcset=(dark);
+            }
+            img.theme-picture.theme-picture-large src=(shown.src) alt=""
+                width="1000" height="600" decoding="async";
+        }
     }
-    crate::theme::previews::find(theme, name).map(crate::theme::previews::address)
 }
 
 #[cfg(test)]
@@ -1484,5 +1534,29 @@ mod tests {
         assert!(accent_reads_on(&light.link, &offers[0].manifest.light));
         // Both sides go to the browser's check.
         assert_eq!(offers[0].grounds(OWN).matches(';').count(), 1);
+    }
+
+    #[test]
+    fn the_large_picture_is_the_side_the_person_sees() {
+        let offers = [offer("standard")];
+        let form = Form {
+            theme: "standard".to_string(),
+            colour_set: OWN.to_string(),
+            ..Form::default()
+        };
+        let ui = Ui::default();
+        for (mode, media) in [
+            (ViewMode::Auto, "(prefers-color-scheme:"),
+            (ViewMode::Light, "media=\"not"),
+            (ViewMode::Dark, "media=\"all\""),
+        ] {
+            let shown = in_use_picture(&offers, &form, mode).unwrap();
+            assert!(shown.src.ends_with("/standard/light.webp"));
+            assert!((shown.dark.as_deref()).is_some_and(|dark| dark.ends_with("/dark.webp")));
+            assert_eq!(shown.set, None);
+            let markup = in_use_block(&ui, &shown).into_string();
+            assert!(markup.contains(media), "{markup}");
+            assert!(markup.contains(&ui.t_with(Text::LookInUseNow, &offers[0].manifest.name)));
+        }
     }
 }

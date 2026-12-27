@@ -276,6 +276,17 @@ impl Default for Ui {
     }
 }
 
+/// The `media` of a picture's dark side for someone who chose `mode`: the
+/// device decides until a person picks light or dark. static/shell.js says the
+/// same when the switch is pressed.
+pub fn dark_side_media(mode: crate::auth::ViewMode) -> &'static str {
+    match mode {
+        crate::auth::ViewMode::Auto => "(prefers-color-scheme: dark)",
+        crate::auth::ViewMode::Light => "not all",
+        crate::auth::ViewMode::Dark => "all",
+    }
+}
+
 /// Whether a page at `path` is drawn without custom or plugin CSS (#213):
 /// Settings, sign-in, account, "Confirm it's you", set-up and invite pages.
 pub fn own_styles_only(path: &str) -> bool {

@@ -6803,6 +6803,10 @@ pub enum Text {
     LookThemeLegend,
     LookThemeApply,
     LookThemeInUse,
+    /// `{}` is the theme's name.
+    LookInUseNow,
+    /// The theme's name, then its colour set's.
+    LookInUseNowSet,
     LookThemeDetails,
     LookThemeFollowsDevice,
     LookThemeDark,
@@ -14074,6 +14078,8 @@ fn english(text: Text) -> Cow<'static, str> {
         LookThemeLegend => "Theme",
         LookThemeApply => "Apply",
         LookThemeInUse => "In use",
+        LookInUseNow => "The theme in use now: {}.",
+        LookInUseNowSet => "The theme in use now: {} ({}).",
         LookThemeDetails => "Details",
         LookThemeFollowsDevice => "Light or dark, following each device's own setting.",
         LookThemeDark => "Dark.",

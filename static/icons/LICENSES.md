@@ -22,8 +22,14 @@ The small interface icons in `ui.svg` come from [Lucide](https://lucide.dev), ve
 ## App icons (downloaded when an admin picks one)
 
 Icons by [selfh.st/icons](https://selfh.st/icons), licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bottleship does not ship these. It
-downloads the WebP file for an icon when an admin picks it, and stores it in its own database.
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bottleship does not ship the icon files.
+It downloads the WebP file for an icon when an admin picks it, and stores it in its own database.
+
+The screenshots of the Default theme shown on Appearance (`themes/standard/previews/`) are of a
+made-up dashboard and show some of these icons, drawn small: Jellyfin, Seerr, NZBGet, qBittorrent,
+Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Home Assistant, Uptime Kuma, Beszel, Tracearr, Pixelfin,
+Grimoire, DumbBudget, Kapowarr and Immich. Each is used under the same licence, by
+[selfh.st/icons](https://selfh.st/icons); names and logos belong to their projects.
 
 ## Brand (`../brand/`)
 

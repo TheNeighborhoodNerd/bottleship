@@ -154,6 +154,11 @@
       } else {
         root.setAttribute("data-mode", chosen);
       }
+      // A picture with a light and a dark side (Appearance) follows too.
+      var media = chosen === "dark" ? "all" : chosen === "light" ? "not all" : "(prefers-color-scheme: dark)";
+      Array.prototype.forEach.call(document.querySelectorAll("source[data-dark-side]"), function (side) {
+        side.media = media;
+      });
       var after = order[(order.indexOf(chosen) + 1) % order.length];
       input.value = after;
       useIcon(button, icons[chosen]);

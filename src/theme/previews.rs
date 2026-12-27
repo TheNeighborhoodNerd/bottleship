@@ -1,7 +1,7 @@
 //! Screenshots of the built-in themes for the Look page (#469). Each is a
-//! real picture of Bottleship in that theme (and colour set, light or
-//! dark), taken by `scripts/theme-previews.sh` and kept in
-//! `themes/<key>/previews/`. The list itself is written by that script
+//! real picture of a dashboard with invented apps and data in that theme
+//! (and colour set, light or dark), taken by `scripts/theme-previews.sh`
+//! and kept in `themes/<key>/previews/`. The list itself is written by that script
 //! (`previews_list.rs`); run it again after changing a theme.
 
 /// One screenshot.
