@@ -7911,7 +7911,7 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
     & main > ul { margin: var(--s1) 0 var(--s3); }
     & form.undo { display: flex; align-items: center; gap: var(--s3); margin: var(--s1) 0 var(--s2); padding: 0; border: 0; background: none; }
     & form.undo p { margin: 0; }
-    & .theme-picture-large { max-block-size: 9rem; inline-size: auto; margin-block: var(--s1); }
+    & .theme-picture-large { max-inline-size: 30rem; margin-block: var(--s1) var(--s3); }
     /* numbered set-up steps side by side */
     & main > ol.steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3) 2.25rem; list-style: none; padding: 0; margin: var(--s2) 0; }
     & main > ol.steps > li { margin: 0; align-self: start; }
