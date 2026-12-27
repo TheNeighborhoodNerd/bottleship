@@ -213,6 +213,9 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OldPodman => {
             "Its Podman is older than 5.1, which can't update a Ghostship started with podman run. Update it on the host."
         }
+        Blocked::InTheWay => {
+            "Another container on this host has a name ending in -ghostship-old, which the update needs. Remove or rename it there, then try again."
+        }
         Blocked::Other => "This host says it can't be updated from here.",
     }
 }

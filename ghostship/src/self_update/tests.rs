@@ -158,6 +158,7 @@ fn journal_for(run: u64) -> Journal {
         from: "0.0.7".to_string(),
         swapped: 0,
         arrived: false,
+        left: false,
         before_previous: None,
         failed: None,
         tries: 0,
@@ -169,7 +170,36 @@ fn journal_for(run: u64) -> Journal {
 async fn the_new_one_is_never_removed_when_there_is_no_old_one() {
     // The engine knows no container: the old one went when the new one arrived.
     let (_folder, docker, removed) = engine(404, 404);
-    assert!(helper::new_gone(&docker, &journal_for(7)).await.is_err());
+    assert!(
+        helper::new_gone(&docker, &journal_for(7), false)
+            .await
+            .is_err()
+    );
+    assert!(removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_engine_that_cannot_say_keeps_the_new_one_too() {
+    let (_folder, docker, removed) = engine(500, 500);
+    assert!(
+        helper::new_gone(&docker, &journal_for(7), false)
+            .await
+            .is_err()
+    );
+    assert!(removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_wrecked_new_one_does_not_hold_up_the_last_try() {
+    // The new one can't be described, the old one can. A 503 isn't a wreck,
+    // so nothing clears it away first.
+    let (_folder, docker, removed) = engine(503, 200);
+    let journal = Journal {
+        name: "ghostship-update".to_string(),
+        ..journal_for(7)
+    };
+    assert!(helper::new_gone(&docker, &journal, false).await.is_err());
+    assert!(helper::new_gone(&docker, &journal, true).await.is_ok());
     assert!(removed.lock().unwrap().is_empty());
 }
 

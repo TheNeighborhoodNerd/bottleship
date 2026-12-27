@@ -244,6 +244,17 @@ async fn look(settings: &Settings, seen: &mut Seen) -> Result<Here, No> {
             if own.host_config.as_ref().and_then(|host| host.auto_remove) == Some(true) {
                 return Err(Blocked::Other.into());
             }
+            // The old one is set aside under this name: taken by another, no
+            // update gets through.
+            let aside = [name.as_str(), update::OLD_SUFFIX].concat();
+            match docker.inspect_container(&aside, None).await {
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404, ..
+                }) => {}
+                Ok(found) if super::helper::is_leftover(&settings.data, &found) => {}
+                Ok(_) => return Err(Blocked::InTheWay.into()),
+                Err(_) => return Err(Blocked::Other.into()),
+            }
             if podman {
                 if !can_change_policy(&docker).await {
                     return Err(Blocked::OldPodman.into());
@@ -632,6 +643,7 @@ pub async fn request(settings: &Settings, request: &Request) -> Option<Blocked> 
         from,
         swapped: 0,
         arrived: false,
+        left: false,
         before_previous: None,
         failed: None,
         tries: 0,
@@ -705,6 +717,14 @@ async fn resume(settings: &Settings, unsigned: &mut Option<Instant>) {
         return;
     }
     journal.starts += 1;
+    if journal.starts > MAX_TRIES && journal.arrived {
+        // It reached Bottleship: only tidying up was left.
+        if let Some(new) = &journal.new_image {
+            super::helper::point_at_new(&docker, &journal, new).await;
+        }
+        super::close(data, &journal, Ended::Updated, now());
+        return;
+    }
     if journal.starts > MAX_TRIES {
         // At whatever stage: a restart must not start a version nobody proved.
         super::helper::tag_back(&docker, &journal).await;

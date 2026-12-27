@@ -114,6 +114,10 @@ pub struct Journal {
     /// so that a helper starting again finishes and doesn't judge it anew.
     #[serde(default)]
     pub arrived: bool,
+    /// The old container couldn't be removed: tried again once the run is
+    /// closed, which makes room on a full disk.
+    #[serde(skip)]
+    pub left: bool,
     /// What `ghostship:previous` named before this run.
     #[serde(default)]
     pub before_previous: Option<String>,
@@ -293,6 +297,29 @@ pub fn refuse(data: &Path, image: &str) {
     if let Err(error) = put(&folder(data).join("refused"), image.as_bytes()) {
         eprintln!("The image that failed couldn't be noted: {error}");
     }
+}
+
+/// The ids of containers updates have set aside, newest last.
+const SET_ASIDE: &str = "set-aside";
+const SET_ASIDE_KEPT: usize = 8;
+
+pub fn set_aside(data: &Path) -> Vec<String> {
+    std::fs::read_to_string(folder(data).join(SET_ASIDE))
+        .map(|ids| ids.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Noted before the old container is renamed: one left behind is known as ours.
+pub fn note_aside(data: &Path, id: &str) -> Result<(), String> {
+    let mut ids = set_aside(data);
+    ids.retain(|one| one != id);
+    ids.push(id.to_string());
+    let kept = ids.len().saturating_sub(SET_ASIDE_KEPT);
+    put(
+        &folder(data).join(SET_ASIDE),
+        ids[kept..].join("\n").as_bytes(),
+    )
+    .map_err(|e| format!("the old container couldn't be noted down ({e})"))
 }
 
 /// Copies the state files, once the old Ghostship has stopped. The copy stays

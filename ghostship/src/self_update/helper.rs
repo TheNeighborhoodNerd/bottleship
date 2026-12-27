@@ -23,6 +23,8 @@ use super::{Found, Journal, Runs, Stage, WAIT_SECONDS};
 use crate::config::Settings;
 use crate::link::now;
 
+/// How often the tag is moved to an arrived image, 10 seconds apart.
+const TAG_TRIES: u32 = 4;
 /// How long the download may take.
 const PULL: Duration = Duration::from_secs(15 * 60);
 /// The name that keeps the old image from being cleaned up.
@@ -81,7 +83,8 @@ async fn go(settings: &Settings, docker: &Docker, journal: &mut Journal) {
     // host starts the new image before it was looked at.
     let strayed =
         journal.tries > 1 && journal.stage == Stage::Fetch && another_runs(docker, journal).await;
-    if journal.tries > super::MAX_TRIES {
+    // One that arrived is finished, however often the helper was cut off.
+    if journal.tries > super::MAX_TRIES && !journal.arrived {
         // Before the swap nothing was touched. After it the old one goes
         // back, and that is tried as often again.
         let over = if journal.stage == Stage::Fetch && !strayed {
@@ -119,6 +122,7 @@ async fn go(settings: &Settings, docker: &Docker, journal: &mut Journal) {
     // A restart of the host starts a quadlet's unit from the tag, which names
     // the old image while the new one is watched. The new one hasn't failed.
     if journal.tries > 1
+        && !journal.arrived
         && journal.stage == Stage::Watch
         && matches!(journal.runs, Runs::Quadlet { .. })
         && let Some(new) = &journal.new_image
@@ -158,6 +162,9 @@ async fn go(settings: &Settings, docker: &Docker, journal: &mut Journal) {
             Next::End(result) => {
                 eprintln!("The update of Ghostship ended: {result:?}.");
                 super::close(data, journal, result, now());
+                if journal.left {
+                    remove_old(docker, journal).await;
+                }
                 // A full disk can have refused the note; closing made room.
                 if matches!(result, Ended::DidntStart | Ended::DidntReach)
                     && let Some(new) = &journal.new_image
@@ -212,7 +219,7 @@ async fn one_start(docker: &Docker, journal: &Journal) {
         Runs::Quadlet { unit: name } => unit(journal, name, ContainerAction::Start).await,
         Runs::Container => {
             // Never two at once: the new one goes first.
-            if let Err(why) = new_gone(docker, journal).await {
+            if let Err(why) = new_gone(docker, journal, true).await {
                 Err(why)
             } else {
                 if let Err(why) = named_back(docker, journal).await {
@@ -334,11 +341,20 @@ fn old_name(journal: &Journal) -> String {
     format!("{}{}", journal.name, update::OLD_SUFFIX)
 }
 
-/// The container of exactly this name.
-async fn named(docker: &Docker, name: &str) -> Option<ContainerInspectResponse> {
-    let found = docker.inspect_container(name, None).await.ok()?;
-    let is = found.name.as_deref().unwrap_or_default();
-    (is.trim_start_matches('/') == name).then_some(found)
+/// The container of exactly this name. `Ok(None)` only where the engine says
+/// there is none: an engine that can't answer says nothing about it.
+async fn named(docker: &Docker, name: &str) -> Result<Option<ContainerInspectResponse>, String> {
+    use bollard::errors::Error::DockerResponseServerError as Answered;
+    match docker.inspect_container(name, None).await {
+        Ok(found) => {
+            let is = found.name.as_deref().unwrap_or_default();
+            Ok((is.trim_start_matches('/') == name).then_some(found))
+        }
+        Err(Answered {
+            status_code: 404, ..
+        }) => Ok(None),
+        Err(error) => Err(format!("{name} couldn't be looked at: {error}")),
+    }
 }
 
 fn runs(found: &ContainerInspectResponse) -> bool {
@@ -347,7 +363,7 @@ fn runs(found: &ContainerInspectResponse) -> bool {
 
 /// Whether the container of this name runs `image`: its id.
 async fn running_on(docker: &Docker, name: &str, image: &str) -> Option<String> {
-    let found = named(docker, name).await?;
+    let found = named(docker, name).await.ok()??;
     (runs(&found) && found.image.as_deref() == Some(image))
         .then_some(found.id)
         .flatten()
@@ -406,6 +422,23 @@ async fn swap(data: &Path, docker: &Docker, journal: &mut Journal, tracker: &Tra
     tokio::time::sleep(Duration::from_secs(3)).await;
     // Said: the one that comes back must not say it again.
     let _ = std::fs::remove_file(super::folder(data).join("progress.json"));
+    // The name the old one is set aside under, free before anything stops.
+    if journal.runs == Runs::Container {
+        let room = match super::note_aside(data, &journal.old_id) {
+            Ok(()) => make_room(data, docker, journal).await,
+            Err(why) => Err(why),
+        };
+        if let Err(why) = room {
+            eprintln!("{why}");
+            if old_runs(docker, journal).await {
+                // A try cut off earlier may have set "no" already.
+                let _ = restart_policy(docker, &journal.old_id, policy(journal)).await;
+                return Next::End(Ended::Failed);
+            }
+            journal.failed = Some(Ended::Failed);
+            return Next::On(Stage::PutBack);
+        }
+    }
     // Not to be restarted by the engine while the new one is tried. Where
     // that can't be set, and nothing is touched yet, it ends here.
     if journal.runs == Runs::Container
@@ -437,6 +470,58 @@ async fn swap(data: &Path, docker: &Docker, journal: &mut Journal, tracker: &Tra
     }
     journal.swapped = now();
     Next::On(Stage::Start)
+}
+
+/// Whether a container under the name the old one is set aside as is one an
+/// earlier update left there: stopped, and set aside by us.
+pub(super) fn is_leftover(data: &Path, found: &ContainerInspectResponse) -> bool {
+    !runs(found)
+        && found
+            .id
+            .as_ref()
+            .is_some_and(|id| super::set_aside(data).contains(id))
+}
+
+/// Removes what an earlier update left under the name the old one is renamed
+/// to. Anything else there ends the run, with nothing stopped.
+async fn make_room(data: &Path, docker: &Docker, journal: &Journal) -> Result<(), String> {
+    use bollard::errors::Error::DockerResponseServerError as Answered;
+    let name = old_name(journal);
+    let found = match docker.inspect_container(&name, None).await {
+        Ok(found) => found,
+        Err(Answered {
+            status_code: 404, ..
+        }) => return Ok(()),
+        Err(error) => return Err(format!("{name} couldn't be looked at: {error}")),
+    };
+    // Renamed already, by a try that was cut off.
+    if found.id.as_deref() == Some(journal.old_id.as_str()) {
+        return Ok(());
+    }
+    if !is_leftover(data, &found) {
+        return Err(format!("another container is called {name}"));
+    }
+    let gently = RemoveContainerOptionsBuilder::new()
+        .v(false)
+        .force(false)
+        .build();
+    docker
+        .remove_container(&found.id.unwrap_or_default(), Some(gently))
+        .await
+        .map_err(|error| format!("{name} couldn't be removed: {error}"))
+}
+
+/// The old container, once the new one has taken over. Never by force.
+async fn remove_old(docker: &Docker, journal: &Journal) -> bool {
+    let gently = RemoveContainerOptionsBuilder::new()
+        .v(false)
+        .force(false)
+        .build();
+    docker
+        .remove_container(&journal.old_id, Some(gently))
+        .await
+        .inspect_err(|error| eprintln!("The old container couldn't be removed: {error}"))
+        .is_ok()
 }
 
 /// Docker and `podman run`: the old container stopped and renamed out of the
@@ -512,12 +597,15 @@ async fn start(data: &Path, docker: &Docker, journal: &mut Journal) -> Next {
     }
     journal.new_id = named(docker, &journal.name)
         .await
+        .ok()
+        .flatten()
         .and_then(|found| found.id);
     Next::On(Stage::Watch)
 }
 
 async fn make_new(docker: &Docker, journal: &Journal, new: &str) -> Result<(), String> {
-    let id = match named(docker, &journal.name).await {
+    // One that can't be looked at may be half made: cleared below.
+    let id = match named(docker, &journal.name).await.ok().flatten() {
         // Made before the helper was cut off.
         Some(found) if found.image.as_deref() == Some(new) => found.id.unwrap_or_default(),
         Some(_) => return Err(format!("another container is called {}", journal.name)),
@@ -603,19 +691,118 @@ fn seconds(n: i64) -> Duration {
     Duration::from_secs(n.unsigned_abs())
 }
 
-/// The tag moves to the new image, the old container goes, and so does the
-/// image before the old one: one earlier image stays on a host, never more.
-async fn arrived(docker: &Docker, journal: &Journal, new: &str) -> Next {
-    if let Err(why) = point(docker, journal, new).await {
-        eprintln!("{why}");
+/// Points the tag at the new image, trying again a few times: where it stays
+/// on the old one, the next restart of a quadlet runs the old version.
+pub(super) async fn point_at_new(docker: &Docker, journal: &Journal, new: &str) -> bool {
+    for left in (0..TAG_TRIES).rev() {
+        match point(docker, journal, new).await {
+            Ok(()) => return true,
+            Err(why) => eprintln!("{why}"),
+        }
+        if left > 0 {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
     }
-    if journal.runs == Runs::Container {
-        let gently = RemoveContainerOptionsBuilder::new()
-            .v(false)
-            .force(false)
-            .build();
-        if let Err(error) = docker.remove_container(&journal.old_id, Some(gently)).await {
-            eprintln!("The old container couldn't be removed: {error}");
+    false
+}
+
+/// Whether the container of this name is seen running `image` within about
+/// half a minute. Looks the engine can't answer aren't counted, for a minute.
+async fn seen_running(docker: &Docker, name: &str, image: &str) -> bool {
+    let (mut looks, mut silent) = (0, 0);
+    while looks < 10 && silent < 20 {
+        match named(docker, name).await {
+            Ok(Some(found)) if runs(&found) && found.image.as_deref() == Some(image) => {
+                return true;
+            }
+            Ok(_) => looks += 1,
+            Err(why) => {
+                eprintln!("{why}");
+                silent += 1;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    false
+}
+
+/// Whether the new one runs under the name, started here where it doesn't
+/// (after a restart of the host nothing else may start it).
+async fn new_runs(docker: &Docker, journal: &Journal, new: &str, id: &str) -> bool {
+    for _ in 0..10 {
+        if running_on(docker, &journal.name, new).await.is_some() {
+            return true;
+        }
+        if let Err(error) = docker.start_container(id, None).await {
+            eprintln!("The new Ghostship couldn't be started: {error}");
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+    running_on(docker, &journal.name, new).await.is_some()
+}
+
+/// The tag moves to the new image, the old container goes once the new one is
+/// seen running, and so does the image before the old one: one earlier image
+/// stays on a host, never more.
+async fn arrived(docker: &Docker, journal: &mut Journal, new: &str) -> Next {
+    let tagged = point_at_new(docker, journal, new).await;
+    match &journal.runs {
+        // Started by a restart of the host before the tag moved, the unit
+        // still runs the old image.
+        Runs::Quadlet { unit: name } => {
+            if !seen_running(docker, &journal.name, new).await {
+                // Only with the tag on the new one: else it starts the old.
+                if tagged {
+                    for action in [ContainerAction::Stop, ContainerAction::Start] {
+                        if let Err(why) = unit(journal, name, action).await {
+                            eprintln!("{why}");
+                        }
+                    }
+                }
+                if !(tagged && seen_running(docker, &journal.name, new).await) {
+                    eprintln!("The new Ghostship isn't running: the old one goes back.");
+                    journal.arrived = false;
+                    journal.failed = Some(Ended::Failed);
+                    return Next::On(Stage::PutBack);
+                }
+            }
+        }
+        Runs::Container => {
+            // An engine that is restarting passes.
+            let mut found = named(docker, &journal.name).await;
+            for _ in 0..6 {
+                if found.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                found = named(docker, &journal.name).await;
+            }
+            let ours = match &found {
+                Ok(Some(one)) if one.image.as_deref() == Some(new) => {
+                    let id = one.id.clone().unwrap_or_default();
+                    new_runs(docker, journal, new, &id).await
+                }
+                _ => false,
+            };
+            match found {
+                _ if ours => journal.left = !remove_old(docker, journal).await,
+                Ok(Some(one)) if one.image.as_deref() != Some(new) => {
+                    eprintln!("Another container has the name, so the old one is kept.");
+                }
+                // Gone, not starting or not to be looked at since it
+                // arrived: back to the old one, while there is one.
+                _ if !old_is_gone(docker, journal).await => {
+                    eprintln!("The new Ghostship isn't running: the old one goes back.");
+                    journal.arrived = false;
+                    journal.failed = Some(Ended::Failed);
+                    return Next::On(Stage::PutBack);
+                }
+                // Nothing runs and there is nothing to go back to.
+                _ => {
+                    eprintln!("The old container is gone, so the new one stays.");
+                    return Next::End(Ended::Stuck);
+                }
+            }
         }
     }
     if let Some(before) = &journal.before_previous
@@ -631,6 +818,8 @@ async fn arrived(docker: &Docker, journal: &Journal, new: &str) -> Next {
 async fn another_runs(docker: &Docker, journal: &Journal) -> bool {
     named(docker, &journal.name)
         .await
+        .ok()
+        .flatten()
         .is_some_and(|found| runs(&found) && found.image.as_deref() != Some(&journal.old_image))
 }
 
@@ -686,7 +875,7 @@ async fn old_again(
                 eprintln!("{error}");
             }
         }
-        Runs::Container => new_gone(docker, journal).await?,
+        Runs::Container => new_gone(docker, journal, last).await?,
     }
     // Only a new one that was started can have changed the state.
     if journal.swapped > 0 {
@@ -750,14 +939,28 @@ async fn old_is_gone(docker: &Docker, journal: &Journal) -> bool {
 
 /// The one made from the new image goes. One that can't be removed must at
 /// least not run beside the old one. Never where there is no old one: that
-/// would leave the host without Ghostship.
-pub(super) async fn new_gone(docker: &Docker, journal: &Journal) -> Result<(), String> {
-    if old_is_gone(docker, journal).await {
-        return Err("the old container is gone, so the new one stays".to_string());
+/// would leave the host without Ghostship. With `last`, a new one the engine
+/// can't describe (the old one it can) no longer holds up the old one.
+pub(super) async fn new_gone(docker: &Docker, journal: &Journal, last: bool) -> Result<(), String> {
+    if journal.runs == Runs::Container
+        && let Err(error) = docker.inspect_container(&journal.old_id, None).await
+    {
+        return Err(format!(
+            "the old container can't be looked at, so the new one stays: {error}"
+        ));
     }
+    super::host::clear_wreck(docker, &journal.name).await;
     // Only that one: another container that took the name meanwhile is not
     // ours to remove.
-    let Some(found) = named(docker, &journal.name).await else {
+    let found = match named(docker, &journal.name).await {
+        Ok(found) => found,
+        Err(why) if last => {
+            eprintln!("{why}");
+            None
+        }
+        Err(why) => return Err(why),
+    };
+    let Some(found) = found else {
         return Ok(());
     };
     if found.image != journal.new_image {
