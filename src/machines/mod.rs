@@ -1204,6 +1204,17 @@ fn record_update(
             (machine, &container),
         )?;
     }
+    let remade = update
+        .request
+        .is_some_and(|request| was_remake(machine, request));
+    updates::note_outcome(
+        &transaction,
+        machine,
+        &container,
+        outcome,
+        remade,
+        keeps_mark,
+    )?;
     let alert = match outcome {
         ghostship_proto::UpdateOutcome::PutBack => Some(crate::events::EventKind::UpdatePutBack),
         ghostship_proto::UpdateOutcome::Broken => Some(crate::events::EventKind::UpdateBroken),
@@ -1223,6 +1234,29 @@ fn record_update(
     transaction.commit()?;
     recorded(db, machine, update.request);
     Ok(true)
+}
+
+/// The requests lately sent that make a container again rather than update
+/// it (a Recreate, an Edit), by machine.
+static REMAKES: std::sync::LazyLock<Mutex<VecDeque<(String, u64)>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn note_remake(machine: &str, request: u64) {
+    let mut remakes = REMAKES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    remakes.push_back((machine.to_string(), request));
+    while remakes.len() > 200 {
+        remakes.pop_front();
+    }
+}
+
+fn was_remake(machine: &str, request: u64) -> bool {
+    REMAKES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|(of, id)| of == machine && *id == request)
 }
 
 /// The request ids of the update results lately written down, by database

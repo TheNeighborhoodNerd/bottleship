@@ -799,7 +799,12 @@ fn details_drawn(d: &ContainerDetails, reveal: Option<&str>) -> Markup {
                 (fact(words::DETAILS_EXIT, html! { (d.exit_code) }))
                 (fact(words::DETAILS_RESTART, text_or_none(&d.restart_policy)))
                 (fact(words::DETAILS_RESTARTS, html! { (d.restart_count) }))
-                @if let Some(pod) = &d.pod { (fact(words::DETAILS_POD, html! { (pod) })) }
+                @if let Some(pod) = &d.pod {
+                    (fact(words::DETAILS_POD, html! {
+                        (pod)
+                        @if d.quadlet_unit.is_none() { br; span.muted { (words::DETAILS_POD_LEFT) } }
+                    }))
+                }
                 @if let Some(unit) = &d.quadlet_unit { (fact(words::DETAILS_QUADLET, html! { code { (unit) } })) }
                 @if let Some(auto) = &d.auto_update { (fact(words::DETAILS_AUTO_UPDATE, html! { (auto) })) }
             }

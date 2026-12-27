@@ -80,6 +80,9 @@ fn checked_change(change: Option<&Change>) -> Change {
     }
 }
 
+/// The most of a newer image's digest that is kept.
+const MAX_DIGEST: usize = 80;
+
 pub fn state_word(state: UpdateState) -> &'static str {
     match state {
         UpdateState::Newer => "newer",
@@ -165,8 +168,8 @@ pub fn store(
         let mut insert = transaction.prepare(
             "INSERT OR REPLACE INTO container_updates
              (machine_id, container, image, state, source, can_update, why_not, quadlet, volumes, checked_at,
-              version_here, version_new, built, project)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+              version_here, version_new, built, project, digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         )?;
         for item in report
             .items
@@ -208,6 +211,10 @@ pub fn store(
                 change.will,
                 change.built,
                 change.project,
+                item.version
+                    .as_deref()
+                    .filter(|version| version.bytes().all(|b| b.is_ascii_alphanumeric()))
+                    .map(|version| cut(version, MAX_DIGEST)),
             ])?;
         }
     }
@@ -238,6 +245,47 @@ pub fn held_now(row: &UpdateRow, connected: bool) -> Option<String> {
     held_reason(row).or_else(|| {
         (row.state == UpdateState::Newer && !connected).then(|| words::STATE_OFFLINE.to_string())
     })
+}
+
+/// Keeps what the update window is to leave alone: a newer image whose
+/// update was put back, or went wrong, isn't tried again by itself. An update
+/// that worked ends that. `remade`: the outcome is a Recreate's or an Edit's,
+/// which says nothing about a newer image. `same_image`: it was made again on
+/// the image it had.
+pub fn note_outcome(
+    db: &Connection,
+    machine: &str,
+    container: &str,
+    outcome: ghostship_proto::UpdateOutcome,
+    remade: bool,
+    same_image: bool,
+) -> rusqlite::Result<()> {
+    use ghostship_proto::UpdateOutcome as Kind;
+    match outcome {
+        Kind::PutBack | Kind::Broken if !remade => db.execute(
+            "INSERT OR REPLACE INTO update_held_back (machine_id, container, version)
+             SELECT machine_id, container, digest FROM container_updates
+             WHERE machine_id = ?1 AND container = ?2 AND digest <> ''",
+            (machine, container),
+        )?,
+        Kind::Updated | Kind::UpToDate if !same_image => db.execute(
+            "DELETE FROM update_held_back WHERE machine_id = ?1 AND container = ?2",
+            (machine, container),
+        )?,
+        _ => 0,
+    };
+    Ok(())
+}
+
+/// A machine's containers whose newer image is the one that was put back.
+pub fn held_back(db: &Connection, machine: &str) -> rusqlite::Result<Vec<String>> {
+    db.prepare(
+        "SELECT h.container FROM update_held_back h
+         JOIN container_updates u USING (machine_id, container)
+         WHERE h.machine_id = ?1 AND h.version = u.digest",
+    )?
+    .query_map([machine], |row| row.get(0))?
+    .collect()
 }
 
 /// Every kept row with its machine's name, by machine then container.

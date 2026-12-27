@@ -180,14 +180,30 @@ pub fn note_run(
 }
 
 /// The containers on a machine the update job queues: those with a newer
-/// image that C2 says can be updated.
+/// image that C2 says can be updated, and that wasn't put back before.
 pub fn updatable(db: &Connection, machine: &str) -> rusqlite::Result<Vec<String>> {
+    let held = crate::machines::updates::held_back(db, machine)?;
+    Ok(crate::machines::updates::all(db)?
+        .into_iter()
+        .filter(|row| {
+            row.machine_id == machine && row.can_update && row.state == UpdateState::Newer
+        })
+        .filter(|row| !held.contains(&row.container))
+        .map(|row| row.container)
+        .collect())
+}
+
+/// The containers that would be queued but for having been put back, so the
+/// job's result can say so.
+fn left_out(db: &Connection, machine: &str) -> rusqlite::Result<Vec<String>> {
+    let held = crate::machines::updates::held_back(db, machine)?;
     Ok(crate::machines::updates::all(db)?
         .into_iter()
         .filter(|row| {
             row.machine_id == machine && row.can_update && row.state == UpdateState::Newer
         })
         .map(|row| row.container)
+        .filter(|name| held.contains(name))
         .collect())
 }
 
@@ -259,10 +275,16 @@ pub async fn run(db: &Db, hub: &Hub, job: &Job) {
                         queued += 1;
                     }
                 }
-                Ok(queued)
+                Ok((queued, left_out(db, &machine)?))
             })
             .await
-            .map(super::words::job_queued)
+            .map(|(queued, held)| {
+                let mut said = super::words::job_queued(queued);
+                if !held.is_empty() {
+                    said.push_str(&super::words::job_held(&held));
+                }
+                said
+            })
             .map_err(|error| error.to_string())
         }
     };

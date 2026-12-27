@@ -86,8 +86,31 @@
   which words went on or off in what the host allows, with the host's code or a passkey. These lines
   give names only, never a value or a file's text. With Docker's usual log, updating Ghostship starts
   an empty one; the guide says how to keep older lines. Update Ghostship on your hosts to get this.
-- **Edit and Duplicate of a container are off for now (fix).** Edit comes back where the host's
-  Ghostship keeps the settings the form doesn't show; Duplicate stays off. Each says so.
+- **Edit of a container is back, and keeps its settings (fix).** Edit, **Update**, updating
+  several, the update window and **Recreate** keep the settings the form doesn't show. What can't
+  be kept is refused by name before anything is stopped, and the container is left as it is; the
+  guide ([Containers](docs/CONTAINERS.md)) lists which. If something is still missing once the new
+  container is made, the old one is put back. Duplicate stays off. Update Ghostship on
+  your hosts to get this: until then Edit says it is off there. One limit: Podman doesn't tell the
+  sysctls, fixed addresses and device settings of a container made over its interface (docker
+  compose on the Podman socket, or Add container in an older Ghostship); an update can't carry
+  those over, Bottleship says so when it's done, and they need setting again. On Docker, a MAC
+  address set on a second or further network isn't kept.
+- **Podman: Update and Recreate take a container out of its pod, and say so (change).** The result
+  and the log name the pod. A pod with limits of its own, or one sharing something the container
+  would lose, is refused instead. Edit refuses a pod's member. Update Ghostship on your hosts to
+  get this.
+- **Podman: an image's own health check comes with the new image (fix).** Update and Recreate
+  could keep the old image's check, or split the words of a check written as a list. Update
+  Ghostship on your hosts to get this.
+- **Podman: names from the machine's hosts file (known limit).** A container made again by Edit,
+  Update or Recreate doesn't get the names in the machine's own hosts file, unless systemd runs it
+  from a quadlet file. If it needs one, add it as an extra host.
+- **Containers that share an image tag can all be updated on Docker's newer image store (fix).**
+  Once the first had been updated, the others could be refused as built on that machine. Update
+  Ghostship on your hosts to get this.
+- **The update window doesn't try a version again that had to be put back (change).** It waits for
+  a newer one, or until you press **Update**.
 - **Landing page and homepage are one screen, in two parts.** Settings → Landing and homepage: what
   people see before signing in (off, or a page you choose or make in one click), and where each
   rank arrives afterwards. A new site's admin arrives on the homepage and is asked there to choose

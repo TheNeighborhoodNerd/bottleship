@@ -72,6 +72,11 @@ pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),
         ToGhostship::Reveal(_) => Some(ghostship_proto::reveal::FEATURE_REVEAL),
         ToGhostship::PodCreate(_) => Some(ghostship_proto::podman::FEATURE_POD_CREATE),
+        // One that replaces a container needs a Ghostship that keeps what
+        // the form doesn't show.
+        ToGhostship::ContainerCreate(asked) if asked.replace || asked.from.is_some() => {
+            Some(ghostship_proto::create::FEATURE_EDIT_KEEPS)
+        }
         ToGhostship::ContainerCreate(_) | ToGhostship::Recreate(_) => {
             Some(ghostship_proto::create::FEATURE_CREATE)
         }
@@ -150,24 +155,50 @@ fn shown_value(name: &str, value: &str) -> Option<String> {
 /// health output through the hiding rules and the redaction Bottleship uses
 /// for log lines, then cut to fit as Ghostship would have.
 pub fn cleaned(mut details: ContainerDetails) -> ContainerDetails {
+    // What is altered here isn't shown exactly either: marked like what
+    // Ghostship marks, so that no form sends it back.
+    let mut not_whole: std::collections::BTreeSet<String> = details
+        .not_whole
+        .iter()
+        .map(|what| super::clean(what, 220))
+        .collect();
     for variable in &mut details.env {
-        variable.name = super::clean(&variable.name, 200);
-        variable.value = variable
-            .value
-            .as_deref()
-            .and_then(|value| shown_value(&variable.name, value));
+        let name = super::clean(&variable.name, 200);
+        let value = variable.value.take();
+        variable.value = value.as_deref().and_then(|value| shown_value(&name, value));
+        if name != variable.name || variable.value != value {
+            not_whole.insert(format!("env:{name}"));
+        }
+        variable.name = name;
     }
     for (name, value) in &mut details.labels {
-        *name = super::clean(name, 200);
-        *value = value.as_deref().and_then(|value| shown_value(name, value));
+        let clean = super::clean(name, 200);
+        let had = value.take();
+        *value = had.as_deref().and_then(|value| shown_value(&clean, value));
+        if clean != *name || *value != had {
+            not_whole.insert(format!("label:{clean}"));
+        }
+        *name = clean;
     }
-    details.command = hide_args(&details.command)
+    for (field, words) in [
+        ("command", &mut details.command),
+        ("entrypoint", &mut details.entrypoint),
+    ] {
+        let safe: Vec<String> = hide_args(words)
+            .iter()
+            .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
+            .collect();
+        if safe != *words {
+            not_whole.insert(field.to_string());
+        }
+        *words = safe;
+    }
+    details.not_whole = not_whole.into_iter().collect();
+    details.retype = details
+        .retype
         .iter()
-        .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
-        .collect();
-    details.entrypoint = hide_args(&details.entrypoint)
-        .iter()
-        .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
+        .take(ghostship_proto::inspect::MAX_ENV)
+        .map(|what| super::clean(what, 220))
         .collect();
     if let Some(health) = &mut details.health {
         health.last_output = health

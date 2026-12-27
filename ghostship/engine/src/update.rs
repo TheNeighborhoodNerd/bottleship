@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::{
-    ContainerConfig, ContainerCreateBody, EndpointSettings, HealthStatusEnum, HostConfig,
-    ImageConfig, NetworkConnectRequest, NetworkingConfig,
+    ContainerConfig, ContainerCreateBody, ContainerInspectResponse, ContainerStateStatusEnum,
+    EndpointSettings, HealthStatusEnum, HostConfig, ImageConfig, NetworkConnectRequest,
+    NetworkingConfig,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, RemoveContainerOptionsBuilder,
@@ -40,6 +41,8 @@ pub enum Outcome {
     UpToDate,
     /// Running the new image.
     Updated,
+    /// Updated, and made without something it had: what, to be said.
+    UpdatedWith(String),
     /// The new one failed; the old one is back. Why.
     PutBack(String),
     /// Nothing changed (refused, or the download failed). Why.
@@ -57,6 +60,7 @@ impl Outcome {
         match self {
             Self::UpToDate => (Kind::UpToDate, format!("{name} is already up to date")),
             Self::Updated => (Kind::Updated, format!("updated {name}")),
+            Self::UpdatedWith(left) => (Kind::Updated, format!("updated {name}; {left}")),
             Self::PutBack(why) => (
                 Kind::PutBack,
                 format!("{name}'s update was put back: {why}"),
@@ -180,10 +184,15 @@ pub fn settings_for_new(
     });
     // Docker names a container's host after its short id unless told
     // otherwise: the new one gets its own.
-    let hostname = config
+    let auto = |name: &String| name.len() >= 12 && id.starts_with(name.as_str());
+    let hostname = config.hostname.clone().filter(|name| !auto(name));
+    // Podman writes the host name into the variables as well: the old id
+    // isn't the new container's name.
+    let stale = config
         .hostname
-        .clone()
-        .filter(|name| !(name.len() >= 12 && id.starts_with(name.as_str())));
+        .as_ref()
+        .filter(|name| auto(name))
+        .map(|name| format!("HOSTNAME={name}"));
     // When the container's entrypoint was set by the image but its command by
     // the container, both are kept (Docker clears the command otherwise).
     // Both unset counts as the image's too. Unknown old image: kept as is.
@@ -191,6 +200,12 @@ pub fn settings_for_new(
         image.is_some_and(|image| empty_is_none(image) == empty_is_none(own))
     };
     let entrypoint_from_image = from_image(&config.entrypoint, image_entry);
+    // None while the image has one: somebody cleared it, and saying nothing
+    // would bring the image's back. `[""]` says cleared; without a command of
+    // its own an empty list does, which keeps the image's command. Only a
+    // newer Podman's interface takes that, and only it makes such a container.
+    let cleared = empty_is_none(&config.entrypoint).is_none()
+        && image_entry.and_then(empty_is_none).is_some();
     let cmd_from_image = from_image(&config.cmd, image_cmd);
     ContainerCreateBody {
         hostname,
@@ -204,7 +219,10 @@ pub fn settings_for_new(
         tty: config.tty,
         open_stdin: config.open_stdin,
         stdin_once: config.stdin_once,
-        env: minus(&config.env, image_env),
+        env: minus(&config.env, image_env).map(|mut env| {
+            env.retain(|line| Some(line) != stale.as_ref());
+            env
+        }),
         cmd: if cmd_from_image && entrypoint_from_image {
             None
         } else {
@@ -221,7 +239,10 @@ pub fn settings_for_new(
             .working_dir
             .clone()
             .filter(|_| !same_string(&config.working_dir, old_image.map(|i| &i.working_dir))),
-        entrypoint: if entrypoint_from_image {
+        entrypoint: if cleared {
+            let own_command = empty_is_none(&config.cmd).is_some();
+            Some(own_command.then(String::new).into_iter().collect())
+        } else if entrypoint_from_image {
             None
         } else {
             config.entrypoint.clone()
@@ -412,13 +433,40 @@ pub fn is_loopback(registry: &str) -> bool {
 
 /// Whether the engine behind `docker` is Podman.
 pub async fn is_podman(docker: &Docker) -> bool {
-    docker.version().await.is_ok_and(|version| {
-        version
-            .components
-            .iter()
-            .flatten()
-            .any(|component| component.name.to_ascii_lowercase().contains("podman"))
-    })
+    docker
+        .version()
+        .await
+        .is_ok_and(|version| named_podman(&version))
+}
+
+fn named_podman(version: &bollard::models::SystemVersion) -> bool {
+    version
+        .components
+        .iter()
+        .flatten()
+        .any(|component| component.name.to_ascii_lowercase().contains("podman"))
+}
+
+/// Whether a version such as `5.4.2` is `major.minor` or later. `false` for
+/// one that can't be read.
+pub(crate) fn at_least(version: &str, major: u64, minor: u64) -> bool {
+    let mut parts = version
+        .split(['.', '-'])
+        .map(|part| part.parse::<u64>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(first), Some(second)) => (first, second) >= (major, minor),
+        _ => false,
+    }
+}
+
+/// Podman before 5.4 drops a card asked for by name, without a word.
+async fn drops_cards(docker: &Docker) -> bool {
+    !docker
+        .version()
+        .await
+        .ok()
+        .and_then(|version| version.version)
+        .is_some_and(|version| at_least(&version, 5, 4))
 }
 
 /// Why the image's origin can't be trusted for a download, or `None`.
@@ -466,20 +514,39 @@ async fn origin_refusal(
         return None;
     }
     let (repository, _) = split_reference(reference);
-    let digest = old_image.repo_digests.iter().flatten().find_map(|entry| {
+    let listed = old_image.repo_digests.iter().flatten().find_map(|entry| {
         let (repo, digest) = entry.split_once('@')?;
         (normal_repository(repo) == normal_repository(repository)).then(|| digest.to_string())
     });
-    let Some(digest) = digest else {
-        return Some(format!(
+    // Docker's containerd image store drops an image's digests once its tag
+    // moves on. There the image's descriptor still names its content and its
+    // id is that digest, so the registry is asked for it: nothing built here
+    // passes by its name. Elsewhere an id names the image's settings, which no
+    // registry has, and nothing is asked.
+    let not_downloaded = || {
+        format!(
             "{name}'s image was built or loaded on this machine, not downloaded from {repository}: there is nothing to download"
-        ));
+        )
+    };
+    let by_id = listed.is_none();
+    let own = old_image.id.clone().filter(|id| {
+        old_image
+            .descriptor
+            .as_ref()
+            .and_then(|descriptor| descriptor.digest.as_ref())
+            == Some(id)
+    });
+    let Some(digest) = listed.or(own) else {
+        return Some(not_downloaded());
     };
     match docker
         .inspect_registry_image(&format!("{repository}@{digest}"), login.cloned())
         .await
     {
         Ok(_) => None,
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) if by_id => Some(not_downloaded()),
         Err(error) => Some(format!(
             "{registry} couldn't confirm it has {name}'s image ({}), so nothing was downloaded",
             said(&error)
@@ -493,10 +560,15 @@ async fn origin_refusal(
 /// (Ghostship's registry logins, C2), used to confirm and to download.
 pub async fn refusal(
     docker: &Docker,
+    socket: &str,
+    data: &std::path::Path,
     target: &Target,
     login: Option<&bollard::auth::DockerCredentials>,
 ) -> Result<Option<String>, String> {
-    refusal_for(docker, target, login, true).await
+    if let Some(why) = refusal_for(docker, target, login, true).await? {
+        return Ok(Some(why));
+    }
+    Ok(unkept(docker, socket, data, target, false).await.err())
 }
 
 /// [`refusal`], for making it again without downloading when `!pull`
@@ -627,7 +699,7 @@ pub struct Journal {
 
 /// On a new container: the id of the one it takes the place of, so a
 /// put-back knows it also when Ghostship stopped before noting its id.
-const REPLACES: &str = "io.bottleship.replaces";
+pub(crate) const REPLACES: &str = "io.bottleship.replaces";
 
 /// Past its stop time the engine kills a container; this long after that.
 const STOP_MARGIN_SECONDS: u64 = 15;
@@ -940,10 +1012,18 @@ async fn put_back(docker: &Docker, journal: &Journal) -> Result<(), NotPutBack> 
                 status_code: 404, ..
             }) => {}
             Err(error) => {
-                return Err(NotPutBack::TryAgain(format!(
-                    "the new container couldn't be removed: {}",
-                    said(&error)
-                )));
+                // The same kind of answer as a stop's: gone all the same.
+                if still_there(docker, Some(new_id.as_str())).await? {
+                    return Err(NotPutBack::TryAgain(format!(
+                        "the new container couldn't be removed: {}",
+                        said(&error)
+                    )));
+                }
+                eprintln!(
+                    "{}: the engine answered the removal with an error, but the new container is gone: going on ({})",
+                    journal.name,
+                    one_line(&said(&error))
+                );
             }
         }
     }
@@ -1109,6 +1189,7 @@ pub async fn update(
         socket,
         target,
         systemd,
+        data,
         login,
         Remake::Update,
         progress,
@@ -1200,6 +1281,7 @@ pub async fn recreate(
         socket,
         target,
         None,
+        data,
         login,
         Remake::Recreate { pull },
         progress,
@@ -1214,15 +1296,21 @@ pub async fn recreate(
     }
 }
 
-/// Makes `target` again from `body` in its place (Edit, C5 Task 4): stop,
-/// set aside, make, start and watch, remove the old one; put back if the
-/// new one fails. `later`: networks joined after it is made.
-pub async fn replace_with(
+/// Makes `target` again in its place with `change` laid over it (Edit, C5
+/// Task 4): the container as it is, made again as Recreate makes it, so what
+/// wasn't changed stays. Stop, set aside, make, start and watch, remove the
+/// old one; put back if the new one fails.
+#[allow(clippy::too_many_arguments)]
+pub async fn edit(
     docker: &Docker,
+    socket: &str,
     target: &Target,
-    body: ContainerCreateBody,
-    later: Vec<(String, EndpointSettings)>,
     data: &std::path::Path,
+    image: &str,
+    changed: &[String],
+    change: impl FnOnce(&mut ContainerInspectResponse) -> Result<(), String>,
+    judge: impl FnOnce(&Judge<'_>) -> Result<(), String>,
+    under_way: &(dyn Fn() + Sync),
 ) -> Outcome {
     if crate::containers::is_quadlet(target) {
         return Outcome::NotUpdated(format!(
@@ -1243,47 +1331,163 @@ pub async fn replace_with(
     let Some(mut claim) = Claim::take(target) else {
         return Outcome::NotUpdated(format!("{} is busy with another action", target.name));
     };
-    let old = match docker.inspect_container(&target.id, None).await {
-        Ok(old) => old,
-        Err(error) => return Outcome::NotUpdated(said(&error)),
-    };
+    match edited(docker, socket, target, data, image, changed, change, judge).await {
+        Err(why) => Outcome::NotUpdated(why),
+        Ok(prepared) => {
+            under_way();
+            swap(docker, prepared, data, &mut claim, &Tracker::silent()).await
+        }
+    }
+}
+
+/// The container as it was, as it will be and what it is made from, for the
+/// checks of an Edit.
+pub struct Judge<'a> {
+    pub was: &'a ContainerInspectResponse,
+    pub will: &'a ContainerInspectResponse,
+    pub body: &'a ContainerCreateBody,
+    pub same_image: bool,
+    /// What the old image sets by itself.
+    pub image: &'a crate::edit_rules::ImageSets,
+}
+
+/// What the edited container is made from. Nothing is changed yet.
+#[allow(clippy::too_many_arguments)]
+async fn edited(
+    docker: &Docker,
+    socket: &str,
+    target: &Target,
+    data: &std::path::Path,
+    image: &str,
+    changed: &[String],
+    change: impl FnOnce(&mut ContainerInspectResponse) -> Result<(), String>,
+    judge: impl FnOnce(&Judge<'_>) -> Result<(), String>,
+) -> Result<Swap, String> {
+    // The same as for Recreate: nothing that would leave another container
+    // without what it shares with this one.
+    if let Some(why) = refusal_for(docker, target, None, false).await? {
+        return Err(why);
+    }
+    let mut old = docker
+        .inspect_container(&target.id, None)
+        .await
+        .map_err(|e| said(&e))?;
+    let old_id = old.id.clone().unwrap_or_else(|| target.id.clone());
+    let old_image_id = old.image.clone().unwrap_or_default();
     let host = old.host_config.clone().unwrap_or_default();
-    if host.auto_remove == Some(true) {
-        return Outcome::NotUpdated(format!(
-            "{} removes itself when stopped (--rm), so it couldn't be put back",
+    let podman = is_podman(docker).await;
+    let left = unkept(docker, socket, data, target, true).await?;
+    if !podman {
+        put_stopped_mac(socket, &old_id, &mut old).await?;
+    }
+    let new_image_id = docker
+        .inspect_image(image)
+        .await
+        .map_err(|e| said(&e))?
+        .id
+        .unwrap_or_default();
+    let stop_timeout = old.config.as_ref().and_then(|config| config.stop_timeout);
+    let was_running = old
+        .state
+        .as_ref()
+        .and_then(|state| state.running)
+        .unwrap_or(false);
+    // Podman's own inspect: what the Docker-style one leaves out.
+    let compare = if podman {
+        let own = own_inspect(socket, &old_id).await?;
+        let noted = crate::unreported::noted(data, &old_id)?;
+        let unreadable = |why| format!("{}: {why}. Change it where it was made", target.name);
+        crate::unreported::Unreported::of_inspect(&own, noted.as_ref())
+            .map_err(unreadable)?
+            .lay_on(old.host_config.get_or_insert_default());
+        let set = crate::unreported::Unreported::said(&own, noted.as_ref()).map_err(unreadable)?;
+        Some(Compare {
+            socket: socket.to_string(),
+            old: own,
+            changed: changed.to_vec(),
+            set,
+        })
+    } else {
+        None
+    };
+    let was = old.clone();
+    change(&mut old)?;
+    let by_name = old
+        .host_config
+        .iter()
+        .flat_map(|host| host.devices.iter().flatten())
+        .filter_map(|device| device.path_on_host.as_deref())
+        .any(|path| !path.starts_with('/'));
+    if podman && by_name && drops_cards(docker).await {
+        return Err(format!(
+            "{}: this version of Podman's interface drops a graphics card given by name: add it where the container was made",
             target.name
         ));
     }
-    let image = body.image.clone().unwrap_or_default();
-    let new_image_id = match docker.inspect_image(&image).await {
-        Ok(found) => found.id.unwrap_or_default(),
-        Err(error) => return Outcome::NotUpdated(said(&error)),
-    };
-    let config = old.config.clone().unwrap_or_default();
-    let swap_this = Swap {
+    if changed.iter().any(|field| field == "cap_add") {
+        keep_unlisted(&mut old, &was, host.cap_add.as_deref().unwrap_or_default());
+    }
+    let (mut body, later) = made_again(docker, socket, &old, &old_image_id, &old_id, image).await;
+    let defaults = docker
+        .inspect_image(&old_image_id)
+        .await
+        .map_err(|e| said(&e))?
+        .config
+        .unwrap_or_default();
+    asked_program(&mut body, &old, &defaults, changed)?;
+    let sets = crate::edit_rules::ImageSets::of(defaults);
+    judge(&Judge {
+        was: &was,
+        will: &old,
+        body: &body,
+        same_image: new_image_id == old_image_id,
+        image: &sets,
+    })?;
+    // The old one's own, for where it is put back.
+    let restart_policy = host.restart_policy.as_ref();
+    Ok(Swap {
         name: target.name.clone(),
-        old_id: old.id.clone().unwrap_or_else(|| target.id.clone()),
+        old_id,
         new_image_id,
         body,
         later,
-        was_running: old
-            .state
-            .as_ref()
-            .and_then(|state| state.running)
-            .unwrap_or(false),
-        stop_seconds: i32::try_from(config.stop_timeout.unwrap_or(10).clamp(1, 100)).unwrap_or(10),
-        restart_policy: host
-            .restart_policy
-            .as_ref()
+        was_running,
+        compare,
+        stop_seconds: i32::try_from(stop_timeout.unwrap_or(10).clamp(1, 100)).unwrap_or(10),
+        restart_policy: restart_policy
             .and_then(|policy| policy.name)
             .map(|name| name.to_string())
             .filter(|name| !name.is_empty()),
-        restart_retries: host
-            .restart_policy
-            .as_ref()
-            .and_then(|policy| policy.maximum_retry_count),
-    };
-    swap(docker, swap_this, data, &mut claim, &Tracker::silent()).await
+        restart_retries: restart_policy.and_then(|policy| policy.maximum_retry_count),
+        left,
+    })
+}
+
+/// Capabilities the engine's inspect doesn't list, and so no form showed,
+/// stay when the listed ones are changed.
+fn keep_unlisted(
+    will: &mut ContainerInspectResponse,
+    was: &ContainerInspectResponse,
+    listed: &[String],
+) {
+    use crate::unreported::capability;
+    let listed: Vec<String> = listed.iter().filter_map(|cap| capability(cap)).collect();
+    let all = was.host_config.iter().flat_map(|host| &host.cap_add);
+    let unlisted: Vec<String> = all
+        .flatten()
+        .filter(|cap| capability(cap).is_some_and(|cap| !listed.contains(&cap)))
+        .cloned()
+        .collect();
+    if unlisted.is_empty() {
+        return;
+    }
+    let host = will.host_config.get_or_insert_default();
+    let caps = host.cap_add.get_or_insert_default();
+    for cap in unlisted {
+        if !caps.iter().any(|had| capability(had) == capability(&cap)) {
+            caps.push(cap);
+        }
+    }
 }
 
 enum Prepared {
@@ -1308,6 +1512,357 @@ struct Swap {
     stop_seconds: i32,
     restart_policy: Option<String>,
     restart_retries: Option<i64>,
+    /// Podman: looked at again before the new one starts.
+    compare: Option<Compare>,
+    /// What the new one is made without, to be said.
+    left: Vec<String>,
+}
+
+/// A stopped Docker container's own MAC address is on no network: put there.
+async fn put_stopped_mac(
+    socket: &str,
+    id: &str,
+    old: &mut ContainerInspectResponse,
+) -> Result<(), String> {
+    if let Some((network, mac)) = crate::edit::stopped_mac(socket, id).await?
+        && let Some(endpoint) = old
+            .network_settings
+            .as_mut()
+            .and_then(|settings| settings.networks.as_mut())
+            .and_then(|networks| networks.get_mut(&network))
+    {
+        endpoint.mac_address = Some(mac);
+    }
+    Ok(())
+}
+
+/// Whether `mac` is the one older Docker makes from the address `ip`.
+fn made_from(mac: &str, ip: &str) -> bool {
+    ip.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+        let [a, b, c, d] = ip.octets();
+        mac.eq_ignore_ascii_case(&format!("02:42:{a:02x}:{b:02x}:{c:02x}:{d:02x}"))
+    })
+}
+
+/// A command or entrypoint a person changed is asked for as typed. Emptied
+/// where the image has one, the image's would come back: said instead.
+fn asked_program(
+    body: &mut ContainerCreateBody,
+    will: &ContainerInspectResponse,
+    image: &ImageConfig,
+    changed: &[String],
+) -> Result<(), String> {
+    let config = will.config.clone().unwrap_or_default();
+    let is = |field: &str| changed.iter().any(|changed| changed == field);
+    let empty = |list: &Option<Vec<String>>| list.as_ref().is_none_or(Vec::is_empty);
+    let from_image = |what: &str| {
+        Err(format!(
+            "the {what} comes from the image and can't be removed here, only changed"
+        ))
+    };
+    if is("entrypoint") {
+        if empty(&config.entrypoint) && !empty(&image.entrypoint) {
+            return from_image("entrypoint");
+        }
+        body.entrypoint = config.entrypoint.clone();
+        body.cmd = config.cmd.clone();
+    }
+    if is("command") {
+        // Beside an entrypoint of its own, no command means none.
+        let own_entrypoint = !empty(&config.entrypoint) && config.entrypoint != image.entrypoint;
+        if empty(&config.cmd) && !empty(&image.cmd) && !own_entrypoint {
+            return from_image("command");
+        }
+        body.cmd = config.cmd.clone();
+        if own_entrypoint {
+            body.entrypoint = config.entrypoint;
+        }
+    }
+    Ok(())
+}
+
+struct Compare {
+    socket: String,
+    /// Podman's own inspect of the old container.
+    old: serde_json::Value,
+    changed: Vec<String>,
+    /// What somebody set on it (its start command, or Ghostship's note).
+    set: crate::unreported::Unreported,
+}
+
+/// Podman's own inspect of a container.
+async fn own_inspect(socket: &str, id: &str) -> Result<serde_json::Value, String> {
+    let path = ["containers/", id, "/json"].concat();
+    let answer = crate::libpod::get(std::path::Path::new(socket), &path).await?;
+    serde_json::from_slice(&answer).map_err(|error| error.to_string())
+}
+
+/// Said of a container made over Podman's interface, which keeps no start
+/// command.
+const UNTOLD: &str = "it was made over Podman's interface, which doesn't tell sysctls, fixed addresses or devices: if it had any, set them again";
+
+/// What making a container again would lose, asked before anything is
+/// downloaded or stopped, the same for Edit, Update, the update window and
+/// Recreate. `Ok`: what is left out all the same, to be said. `edit`: an Edit
+/// also refuses a pod's member, which the others take out of its pod.
+///
+/// A quadlet is left to systemd, which makes it again from its file.
+async fn unkept(
+    docker: &Docker,
+    socket: &str,
+    data: &std::path::Path,
+    target: &Target,
+    edit: bool,
+) -> Result<Vec<String>, String> {
+    if crate::containers::is_quadlet(target) {
+        return Ok(Vec::new());
+    }
+    let version = docker.version().await.map_err(|e| said(&e))?;
+    let podman = named_podman(&version);
+    // Docker loses nothing when a container is made again from its own
+    // inspect, save a MAC address of its own before Docker 25. An Edit builds
+    // it from the form, and asks about everything.
+    if !podman && !edit {
+        if crate::edit::mac_lost(socket, &target.id).await? {
+            return Err(format!(
+                "{} has settings that would be lost (MacAddress): change it where it was made",
+                target.name
+            ));
+        }
+        return Ok(Vec::new());
+    }
+    let name = &target.name;
+    let old = docker
+        .inspect_container(&target.id, None)
+        .await
+        .map_err(|e| said(&e))?;
+    let old_id = old.id.clone().unwrap_or_else(|| target.id.clone());
+    let host = old.host_config.unwrap_or_default();
+    let check = old
+        .config
+        .and_then(|config| config.healthcheck)
+        .and_then(|check| check.test);
+    let image = old.image.unwrap_or_default();
+    if podman
+        && host.userns_mode.as_deref() == Some("private")
+        && keep_id_of(socket, &old_id).await.is_none()
+    {
+        return Err(format!(
+            "{name} has its own user ID mapping, which can't be set up again here: change it where it was made"
+        ));
+    }
+    let lost = crate::edit::not_carried(socket, &old_id, podman).await?;
+    if !lost.is_empty() {
+        let lost: String = lost.join(", ").chars().take(200).collect();
+        return Err(format!(
+            "{name} has settings that would be lost ({lost}): change it where it was made"
+        ));
+    }
+    if !podman {
+        return Ok(Vec::new());
+    }
+    if check.as_deref().is_some_and(split_again) {
+        let theirs = image_settings(docker, socket, &image)
+            .await
+            .and_then(|config| config.healthcheck)
+            .and_then(|check| check.test);
+        // The image's own comes with the image.
+        if check != theirs {
+            return Err(format!(
+                "{name} has a health check whose words Podman's interface would split apart: change it where it was made"
+            ));
+        }
+    }
+    let own = own_inspect(socket, &old_id).await?;
+    let mut left = Vec::new();
+    if let Some(pod) = own["Pod"].as_str().filter(|pod| !pod.is_empty()) {
+        let answer = crate::libpod::get(
+            std::path::Path::new(socket),
+            &["pods/", pod, "/json"].concat(),
+        )
+        .await?;
+        let pod: serde_json::Value =
+            serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
+        let called: String = pod["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(80)
+            .collect();
+        if edit {
+            return Err(format!(
+                "{name} is in the pod {called}, so it can't be made again by itself: change it where it was made"
+            ));
+        }
+        if let Some(what) = pod_limit(&pod) {
+            return Err(format!(
+                "{name} is in the pod {called}, whose {what} it would lose: change it where it was made"
+            ));
+        }
+        if let Some(what) = shared_and_lost(&pod) {
+            return Err(format!(
+                "{name} shares {what} with the pod {called}, which it would lose: change it where it was made"
+            ));
+        }
+        left.push(format!("it is no longer in the pod {called}"));
+    }
+    let noted = crate::unreported::noted(data, &old_id)?;
+    let why = |why| format!("{name}: {why}. Change it where it was made");
+    crate::unreported::Unreported::of_inspect(&own, noted.as_ref()).map_err(why)?;
+    let set = crate::unreported::Unreported::said(&own, noted.as_ref()).map_err(why)?;
+    if crate::unreported::untold(&own, noted.as_ref()) {
+        left.push(UNTOLD.to_string());
+    }
+    let cards_go = version
+        .version
+        .as_deref()
+        .is_some_and(|version| at_least(version, 5, 4));
+    if set.has_cards() && !cards_go {
+        return Err(format!(
+            "{name} has a graphics card given by name, which this version of Podman's interface drops: change it where it was made"
+        ));
+    }
+    if !set.ulimits.is_empty() && is_rootless(docker).await {
+        return Err(format!(
+            "{name} has process limits (--ulimit), which rootless Podman's interface drops: change it where it was made"
+        ));
+    }
+    // Podman removes no container another one requires: the old one would
+    // stay behind.
+    let others = docker
+        .list_containers(Some(
+            bollard::query_parameters::ListContainersOptionsBuilder::default()
+                .all(true)
+                .build(),
+        ))
+        .await
+        .map_err(|e| said(&e))?;
+    let mut needing = Vec::new();
+    for other in others {
+        let Some(id) = other.id.filter(|id| *id != old_id) else {
+            continue;
+        };
+        // One gone meanwhile needs nothing.
+        let Ok(theirs) = own_inspect(socket, &id).await else {
+            continue;
+        };
+        let needs = theirs["Dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|one| one.as_str() == Some(old_id.as_str()));
+        if needs {
+            let other: String = theirs["Name"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(80)
+                .collect();
+            needing.push(other);
+        }
+    }
+    if !needing.is_empty() {
+        needing.truncate(5);
+        return Err(format!(
+            "{name} is required by {}, so Podman wouldn't let the old one go: update those first, or change it where it was made",
+            needing.join(", ")
+        ));
+    }
+    let required = own["Config"]["CreateCommand"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .any(|word| word == "--requires" || word.starts_with("--requires="));
+    if required {
+        left.push(
+            "it was made without --requires, so Podman no longer starts what it needs first"
+                .to_string(),
+        );
+    }
+    Ok(left)
+}
+
+/// Whether Podman's interface would take this health check apart: it joins
+/// the words with spaces and splits them again, except after `CMD-SHELL`.
+fn split_again(test: &[String]) -> bool {
+    test.first().is_some_and(|form| form == "CMD")
+        && test
+            .iter()
+            .skip(1)
+            .any(|word| word.is_empty() || word.contains(char::is_whitespace))
+}
+
+/// The settings an image comes with, its health check among them: Podman's
+/// Docker-style inspect leaves that one out, so there it is read from Podman's
+/// own. Without it the image's check passes for the container's.
+async fn image_settings(docker: &Docker, socket: &str, image: &str) -> Option<ImageConfig> {
+    let mut config = docker.inspect_image(image).await.ok()?.config?;
+    if config.healthcheck.is_none() && is_podman(docker).await {
+        config.healthcheck = podman_image_check(socket, image).await;
+    }
+    Some(config)
+}
+
+/// The health check Podman's own inspect gives for an image.
+async fn podman_image_check(socket: &str, image: &str) -> Option<bollard::models::HealthConfig> {
+    let path = ["images/", image, "/json"].concat();
+    let answer = crate::libpod::get(std::path::Path::new(socket), &path)
+        .await
+        .ok()?;
+    let own: serde_json::Value = serde_json::from_slice(&answer).ok()?;
+    serde_json::from_value(own["Healthcheck"].clone()).ok()
+}
+
+async fn is_rootless(docker: &Docker) -> bool {
+    let options = docker
+        .info()
+        .await
+        .ok()
+        .and_then(|info| info.security_options)
+        .unwrap_or_default();
+    ghostship_proto::engine_info::rootless_from(&options)
+}
+
+/// A limit set on the pod as a whole: its members run under it, and have none
+/// of their own to take along.
+fn pod_limit(pod: &serde_json::Value) -> Option<&'static str> {
+    [
+        ("memory_limit", "memory limit"),
+        ("memory_swap", "swap limit"),
+        ("cpu_quota", "CPU limit"),
+        ("cpu_shares", "CPU share"),
+        ("cpuset_cpus", "set of CPUs"),
+        ("cpuset_mems", "set of memory nodes"),
+        ("blkio_weight", "disk weight"),
+        ("blkio_weight_device", "disk weight"),
+        ("device_read_bps", "disk speed limit"),
+        ("device_write_bps", "disk speed limit"),
+    ]
+    .into_iter()
+    .find_map(|(field, what)| (!crate::edit::empty(&pod[field])).then_some(what))
+}
+
+/// What a pod's members have from its infra container, and one made again
+/// outside the pod wouldn't: Podman lets no container from outside join it. A
+/// pod without an infra container shares nothing.
+fn shared_and_lost(pod: &serde_json::Value) -> Option<&'static str> {
+    pod["InfraContainerID"]
+        .as_str()
+        .filter(|infra| !infra.is_empty())?;
+    pod["SharedNamespaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .find_map(|shared| match shared {
+            "net" => Some("its network"),
+            "ipc" => Some("its shared memory"),
+            "uts" => Some("its host name"),
+            "pid" => Some("its processes"),
+            "cgroup" => Some("its control group"),
+            _ => None,
+        })
 }
 
 /// Why a container is made again.
@@ -1322,11 +1877,13 @@ enum Remake {
 
 /// Checks, downloads and works out the new container's settings. Nothing is
 /// changed yet. `None`: already up to date.
+#[allow(clippy::too_many_arguments)]
 async fn prepare(
     docker: &Docker,
     socket: &str,
     target: &Target,
     systemd: Option<&str>,
+    data: &std::path::Path,
     login: Option<&bollard::auth::DockerCredentials>,
     remake: Remake,
     progress: &Tracker,
@@ -1335,6 +1892,7 @@ async fn prepare(
     if let Some(why) = refusal_for(docker, target, login, pull).await? {
         return Err(why);
     }
+    let left = unkept(docker, socket, data, target, false).await?;
     // A quadlet: systemd makes the container again from its file, checked
     // before anything is downloaded.
     let quadlet = if crate::containers::is_quadlet(target) {
@@ -1431,6 +1989,31 @@ async fn prepare(
             old_id,
         }));
     }
+    // Podman: what it keeps and doesn't say is asked for too, and the new
+    // container is compared with the old one.
+    let mut old = old;
+    let compare = if is_podman(docker).await {
+        let own = own_inspect(socket, &old_id).await?;
+        // Leaving its pod: not to be put under the pod's control group.
+        if own["Pod"].as_str().is_some_and(|pod| !pod.is_empty()) {
+            old.host_config.get_or_insert_default().cgroup_parent = None;
+        }
+        let noted = crate::unreported::noted(data, &old_id)?;
+        let unreadable = |why| format!("{}: {why}. Change it where it was made", target.name);
+        crate::unreported::Unreported::of_inspect(&own, noted.as_ref())
+            .map_err(unreadable)?
+            .lay_on(old.host_config.get_or_insert_default());
+        let set = crate::unreported::Unreported::said(&own, noted.as_ref()).map_err(unreadable)?;
+        Some(Compare {
+            socket: socket.to_string(),
+            old: own,
+            changed: Vec::new(),
+            set,
+        })
+    } else {
+        put_stopped_mac(socket, &old_id, &mut old).await?;
+        None
+    };
     let (body, later) = made_again(docker, socket, &old, &old_image_id, &old_id, &reference).await;
     let restart_policy = old
         .host_config
@@ -1458,6 +2041,8 @@ async fn prepare(
         stop_seconds,
         restart_policy,
         restart_retries,
+        compare,
+        left,
     }))))
 }
 
@@ -1523,6 +2108,24 @@ pub async fn keep_id_of(socket: &str, id: &str) -> Option<String> {
     keep_id(rootless, &serde_json::from_slice(&inspect).ok()?)
 }
 
+/// Whether `own` is the image's health check with only what Podman fills in
+/// where the image says nothing (30 s apart, 30 s each, three tries).
+fn filled_in(own: &bollard::models::HealthConfig, image: &bollard::models::HealthConfig) -> bool {
+    const THIRTY_SECONDS: i64 = 30_000_000_000;
+    let same = |own: Option<i64>, image: Option<i64>, filled: i64| {
+        let own = own.unwrap_or(0);
+        match image.filter(|value| *value > 0) {
+            Some(image) => own == image,
+            None => own == 0 || own == filled,
+        }
+    };
+    own.test == image.test
+        && same(own.interval, image.interval, THIRTY_SECONDS)
+        && same(own.timeout, image.timeout, THIRTY_SECONDS)
+        && same(own.retries, image.retries, 3)
+        && same(own.start_period, image.start_period, 0)
+}
+
 /// The old container `old` again on `reference`: what to make it from, and
 /// the networks to join after that. Its settings, its volumes (also those
 /// without a name) and its addresses are kept.
@@ -1535,18 +2138,24 @@ pub async fn made_again(
     reference: &str,
 ) -> (ContainerCreateBody, Vec<(String, EndpointSettings)>) {
     let config = old.config.clone().unwrap_or_default();
-    let old_image = docker.inspect_image(old_image_id).await.ok();
-    let mut body = settings_for_new(
-        &config,
-        old_image.as_ref().and_then(|image| image.config.as_ref()),
-        old_id,
-        reference,
-    );
+    let podman = is_podman(docker).await;
+    let old_image = image_settings(docker, socket, old_image_id).await;
+    let mut body = settings_for_new(&config, old_image.as_ref(), old_id, reference);
+    // Sent back, the image's own check would be taken apart (a split `CMD`).
+    if podman
+        && let Some(own) = body.healthcheck.as_ref()
+        && let Some(image) = old_image
+            .as_ref()
+            .and_then(|config| config.healthcheck.as_ref())
+        && filled_in(own, image)
+    {
+        body.healthcheck = None;
+    }
     let mut host = old.host_config.clone().unwrap_or_default();
     leave_out_what_shared_spaces_refuse(&mut body, &mut host);
     // Podman says `private` for keep-id too, and won't take that word back.
     if host.userns_mode.as_deref() == Some("private")
-        && is_podman(docker).await
+        && podman
         && let Some(keep_id) = keep_id_of(socket, old_id).await
     {
         host.userns_mode = Some(keep_id);
@@ -1559,6 +2168,11 @@ pub async fn made_again(
             .and_then(|info| info.cgroup_version)
             .map(|version| version.to_string());
         host.memory_swappiness = swappiness_for_new(host.memory_swappiness, version.as_deref());
+    }
+    // Podman reports a CPU limit both ways and refuses the two together.
+    if podman && host.nano_cpus.is_some_and(|cpus| cpus > 0) {
+        host.cpu_period = None;
+        host.cpu_quota = None;
     }
     let mounts = old.mounts.clone().unwrap_or_default();
     let volume_at = |destination: &str| {
@@ -1654,7 +2268,25 @@ pub async fn made_again(
         .and_then(|settings| settings.networks.clone())
         .unwrap_or_default()
         .into_iter()
-        .map(|(network, endpoint)| (network, endpoint_for_new(&endpoint, old_id)))
+        .map(|(network, endpoint)| {
+            let mut new = endpoint_for_new(&endpoint, old_id);
+            // Podman adds the host name by itself, once more each time.
+            if podman && let Some(aliases) = new.aliases.as_mut() {
+                aliases.retain(|alias| Some(alias) != config.hostname.as_ref());
+            }
+            new.aliases = new.aliases.filter(|aliases| !aliases.is_empty());
+            // Docker doesn't say whether an address was fixed: the one it
+            // has stays.
+            if !podman {
+                // One made from the address would follow that address to
+                // the next container that gets it.
+                new.mac_address = endpoint.mac_address.filter(|mac| {
+                    !mac.is_empty()
+                        && !made_from(mac, endpoint.ip_address.as_deref().unwrap_or_default())
+                });
+            }
+            (network, new)
+        })
         .collect();
     networks.sort_by(|a, b| a.0.cmp(&b.0));
     if let Some(mode) = host.network_mode.as_deref()
@@ -1675,6 +2307,60 @@ pub async fn made_again(
         later = networks.collect();
     }
     (body, later)
+}
+
+/// Stops the old container for a swap. An engine can answer a stop with an
+/// error after it has done it (Podman, when a system rule keeps it from
+/// ending its own network helper), so the container is looked at: only one
+/// the engine says has exited counts as stopped.
+async fn stop_for_swap(
+    docker: &Docker,
+    id: &str,
+    name: &str,
+    seconds: i32,
+) -> Result<(), bollard::errors::Error> {
+    let slow = docker.clone().with_timeout(Duration::from_secs(180));
+    let options = StopContainerOptionsBuilder::new().t(seconds).build();
+    let Err(error) = slow.stop_container(id, Some(options)).await else {
+        return Ok(());
+    };
+    let answered = matches!(
+        error,
+        bollard::errors::Error::DockerResponseServerError { .. }
+    );
+    if !answered {
+        return Err(error);
+    }
+    if !has_exited(docker, id).await {
+        // One still ending is looked at once more: putting back would find it
+        // running, not start it, and it would end a moment later.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if !has_exited(docker, id).await {
+            return Err(error);
+        }
+    }
+    eprintln!(
+        "{name}: the engine answered the stop with an error, but the container has stopped: going on ({})",
+        one_line(&said(&error))
+    );
+    Ok(())
+}
+
+/// Whether the engine says `id` has exited. `false` where it can't say.
+async fn has_exited(docker: &Docker, id: &str) -> bool {
+    let state = docker
+        .inspect_container(id, None)
+        .await
+        .ok()
+        .and_then(|found| found.state);
+    state.is_some_and(|state| {
+        state.status == Some(ContainerStateStatusEnum::EXITED) && state.running == Some(false)
+    })
+}
+
+/// An engine's words on one line of the log.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The old container aside, the new one made and watched; put back if it
@@ -1713,17 +2399,7 @@ async fn swap(
     let tried = async {
         if swap.was_running {
             progress.step(Step::Stopping);
-            let slow = docker.clone().with_timeout(Duration::from_secs(180));
-            let stopped = slow
-                .stop_container(
-                    &swap.old_id,
-                    Some(
-                        StopContainerOptionsBuilder::new()
-                            .t(swap.stop_seconds)
-                            .build(),
-                    ),
-                )
-                .await;
+            let stopped = stop_for_swap(docker, &swap.old_id, &swap.name, swap.stop_seconds).await;
             // Answered, either way: nothing is still stopping.
             if matches!(
                 stopped,
@@ -1746,19 +2422,52 @@ async fn swap(
         body.labels
             .get_or_insert_default()
             .insert(REPLACES.to_string(), swap.old_id.clone());
-        let new_id = make(
-            docker,
-            &swap.name,
-            &swap.new_image_id,
-            body,
-            swap.later,
-            claim,
-        )
-        .await?;
+        let mut later = swap.later;
+        let addresses = swap.compare.as_ref().map(|compare| {
+            let moved = compare.changed.iter().any(|field| field == "networks");
+            compare.set.lay_addresses(&mut body, &mut later, moved)
+        });
+        let mut set = crate::unreported::Unreported::set_on(body.host_config.as_ref());
+        if let Some(compare) = &swap.compare {
+            set.ulimits = compare.set.ulimits.clone();
+            set.addresses = addresses.unwrap_or_default();
+        }
+        let asked = body.clone();
+        let new_id = make(docker, &swap.name, &swap.new_image_id, body, later, claim).await?;
         journal.new_id = Some(new_id.clone());
         write_journal(data, &journal)?;
+        if let Some(compare) = &swap.compare {
+            let new = own_inspect(&compare.socket, &new_id).await?;
+            if let Some(note) = crate::edit_rules::still_restricted(
+                &compare.old,
+                &new,
+                &compare.changed,
+                asked.labels.as_ref(),
+            )? {
+                eprintln!("{}: {note} (not refused)", swap.name);
+            }
+            crate::made_whole::made_whole(
+                &compare.old,
+                &new,
+                &asked,
+                &compare.changed,
+                &compare.set,
+            )?;
+        }
+        // Unkept, the next change would lose it without a word.
+        if swap.compare.is_some() {
+            crate::unreported::remember(docker, data, &new_id, &set).await?;
+        }
         if swap.was_running {
             watch(docker, &new_id, progress).await?;
+            // A card's devices are there only once it runs.
+            if let Some(compare) = &swap.compare
+                && compare.set.has_cards()
+                && !compare.changed.iter().any(|field| field == "privileged")
+            {
+                let running = own_inspect(&compare.socket, &new_id).await?;
+                crate::made_whole::devices_whole(&compare.old, &running)?;
+            }
         }
         Ok::<(), String>(())
     }
@@ -1788,7 +2497,12 @@ async fn swap(
         clear_journal(data);
     }
     let Err(why) = removed else {
-        return Outcome::Updated;
+        if swap.left.is_empty() {
+            return Outcome::Updated;
+        }
+        let left = swap.left.join("; ");
+        eprintln!("{}: {left}", swap.name);
+        return Outcome::UpdatedWith(left);
     };
     let said = format!(
         "the new version passed, but the old container {}{OLD_SUFFIX} is still there ({})",
@@ -2246,6 +2960,342 @@ mod tests {
         crate::containers::connect(socket.to_str().unwrap()).unwrap()
     }
 
+    /// A Docker whose registry answers `status` for any image asked about.
+    fn engine_whose_registry_says(
+        data: &std::path::Path,
+        status: &'static str,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> Docker {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = data.join("registry.sock");
+        let _ = std::fs::remove_file(&socket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..read]);
+                let line = text.lines().next().unwrap_or_default().to_string();
+                let (status, body) = if !line.contains("/distribution/") {
+                    ("200 OK", "{}")
+                } else {
+                    asked.lock().unwrap().push(line.clone());
+                    match status {
+                        "200 OK" => (status, r#"{"Descriptor":{},"Platforms":[]}"#),
+                        _ => (status, r#"{"message":"manifest unknown"}"#),
+                    }
+                };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                     connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        crate::containers::connect(socket.to_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_image_that_lost_its_digests_is_asked_for_by_its_id() {
+        let data = tempfile::tempdir().unwrap();
+        let old = bollard::models::ContainerInspectResponse::default();
+        // `described`: the engine shows the id is a digest (containerd store).
+        let image = |digests: Option<Vec<String>>, described: bool| bollard::models::ImageInspect {
+            id: Some("sha256:0123abc".to_string()),
+            repo_digests: digests,
+            descriptor: described.then(|| bollard::models::OciDescriptor {
+                digest: Some("sha256:0123abc".to_string()),
+                ..bollard::models::OciDescriptor::default()
+            }),
+            ..bollard::models::ImageInspect::default()
+        };
+        let refused = async |status: &'static str, digests: Option<Vec<String>>, described| {
+            let asked = std::sync::Arc::default();
+            let docker =
+                engine_whose_registry_says(data.path(), status, std::sync::Arc::clone(&asked));
+            let why = origin_refusal(
+                &docker,
+                "web",
+                "registry.example.com/web:1",
+                &old,
+                &image(digests, described),
+                None,
+            )
+            .await;
+            let asked: Vec<String> = asked.lock().unwrap().clone();
+            (why.unwrap_or_default(), asked.join(" ").replace("%3A", ":"))
+        };
+        // Its own id, which the registry has: what was downloaded.
+        let (why, asked) = refused("200 OK", None, true).await;
+        assert_eq!(why, "");
+        assert!(asked.contains("sha256:0123abc"), "{asked}");
+        // Which it hasn't: built here, as before.
+        let (why, _) = refused("404 Not Found", None, true).await;
+        assert!(why.contains("built or loaded"), "{why}");
+        // No word either way.
+        let (why, _) = refused("500 Internal Server Error", None, true).await;
+        assert!(why.contains("couldn't confirm"), "{why}");
+        // A digest of its own the registry doesn't have.
+        let listed = vec!["registry.example.com/web@sha256:feed".to_string()];
+        let (why, asked) = refused("404 Not Found", Some(listed), true).await;
+        assert!(why.contains("couldn't confirm"), "{why}");
+        assert!(asked.contains("sha256:feed"), "{asked}");
+        // An id that is no digest: built here, and no name leaves the machine.
+        let (why, asked) = refused("200 OK", None, false).await;
+        assert!(why.contains("built or loaded"), "{why}");
+        assert_eq!(asked, "");
+    }
+
+    #[test]
+    fn a_pod_member_leaves_only_a_pod_that_shares_nothing_it_would_lose() {
+        let pod = |infra: &str, shared: &[&str]| serde_json::json!({"InfraContainerID": infra, "SharedNamespaces": shared});
+        // As podman-compose makes them.
+        assert_eq!(shared_and_lost(&pod("", &[])), None);
+        assert_eq!(shared_and_lost(&pod("", &["net"])), None);
+        assert_eq!(shared_and_lost(&pod("abc", &[])), None);
+        // As `podman pod create` makes them: not even the network can be
+        // joined from outside.
+        assert_eq!(shared_and_lost(&pod("abc", &["net"])), Some("its network"));
+        assert_eq!(
+            shared_and_lost(&pod("abc", &["ipc", "uts"])),
+            Some("its shared memory")
+        );
+        // Shared only when asked to (`--share cgroup`).
+        assert_eq!(
+            shared_and_lost(&pod("abc", &["cgroup"])),
+            Some("its control group")
+        );
+    }
+
+    #[test]
+    fn a_pod_with_a_limit_keeps_its_members() {
+        let limited = serde_json::json!({"Name": "p", "memory_limit": 1_073_741_824_u64});
+        assert_eq!(pod_limit(&limited), Some("memory limit"));
+        assert_eq!(
+            pod_limit(&serde_json::json!({"cpu_period": 100_000, "cpu_quota": 200_000})),
+            Some("CPU limit")
+        );
+        assert_eq!(
+            pod_limit(&serde_json::json!({"cpu_quota": 0, "cpuset_cpus": ""})),
+            None
+        );
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(at_least("5.4.2", 5, 4));
+        assert!(at_least("5.10.0", 5, 4));
+        assert!(!at_least("4.9.3", 5, 4));
+        assert!(at_least("1.44", 1, 44));
+        assert!(!at_least("1.43", 1, 44));
+        assert!(!at_least("", 1, 44));
+    }
+
+    #[test]
+    fn an_image_health_check_podman_filled_in_is_still_the_images() {
+        use bollard::models::HealthConfig;
+        let image = HealthConfig {
+            test: Some(vec!["CMD".to_string(), "sh".to_string()]),
+            ..HealthConfig::default()
+        };
+        let mut own = HealthConfig {
+            interval: Some(30_000_000_000),
+            timeout: Some(30_000_000_000),
+            retries: Some(3),
+            ..image.clone()
+        };
+        assert!(filled_in(&own, &image));
+        own.interval = Some(5_000_000_000);
+        assert!(!filled_in(&own, &image));
+    }
+
+    #[test]
+    fn a_cleared_entrypoint_stays_cleared() {
+        let image = ImageConfig {
+            entrypoint: Some(vec!["/init".into()]),
+            cmd: Some(vec!["serve".into()]),
+            ..Default::default()
+        };
+        let made = |entrypoint: Option<Vec<String>>, cmd: Option<Vec<String>>| {
+            let config = ContainerConfig {
+                entrypoint,
+                cmd,
+                ..Default::default()
+            };
+            settings_for_new(&config, Some(&image), "x", "app:latest")
+        };
+        let sleep = Some(vec!["sleep".to_string()]);
+        // Docker reports none, Podman's `--entrypoint ""` an empty word.
+        let body = made(None, sleep.clone());
+        assert_eq!(body.entrypoint, Some(vec![String::new()]));
+        assert_eq!(body.cmd, sleep);
+        assert_eq!(
+            made(Some(vec![String::new()]), sleep.clone()).entrypoint,
+            Some(vec![String::new()])
+        );
+        // Podman's `entrypoint: []` without a command: the image's command
+        // runs, and an empty list keeps it so.
+        let body = made(Some(Vec::new()), Some(Vec::new()));
+        assert_eq!(body.entrypoint, Some(Vec::new()));
+        // The image's own comes with the image.
+        let body = made(image.entrypoint.clone(), image.cmd.clone());
+        assert_eq!((body.entrypoint, body.cmd), (None, None));
+        // An image without one has nothing to clear.
+        let none = ImageConfig::default();
+        let config = ContainerConfig {
+            cmd: sleep,
+            ..Default::default()
+        };
+        assert_eq!(
+            settings_for_new(&config, Some(&none), "x", "app:latest").entrypoint,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn what_was_made_over_the_interface_is_told_apart_once() {
+        let data = tempfile::tempdir().unwrap();
+        let docker = engine_without_them(data.path());
+        let own = serde_json::json!({"Config": {"CreateCommand": null}});
+        let noted = |id| crate::unreported::noted(data.path(), id).unwrap();
+        assert!(crate::unreported::untold(&own, noted("abc").as_ref()));
+        // Nothing was set: noted all the same, so it is known from then on.
+        crate::unreported::remember(&docker, data.path(), "abc", &Default::default())
+            .await
+            .unwrap();
+        assert!(!crate::unreported::untold(&own, noted("abc").as_ref()));
+        let started = serde_json::json!({"Config": {"CreateCommand": ["podman", "run", "x"]}});
+        assert!(!crate::unreported::untold(&started, None));
+    }
+
+    #[test]
+    fn only_a_health_check_with_a_space_in_a_word_is_split_again() {
+        let words = |test: &[&str]| test.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert!(split_again(&words(&["CMD", "sh", "-c", "a b"])));
+        assert!(!split_again(&words(&["CMD", "pg_isready", "-q"])));
+        assert!(!split_again(&words(&["CMD-SHELL", "a b"])));
+        // An empty word is lost the same way.
+        assert!(split_again(&words(&["CMD", "check", ""])));
+    }
+
+    /// What Podman 5.7.0 answered for one image, cut down: its own inspect,
+    /// then the Docker-style one, which has no health check.
+    const PODMAN_IMAGE: &str = r#"{"Id":"37cb72cb7261","Config":{"User":"1001","Env":["IMG_VAR=v1"],"Cmd":["sleep","9991"],"Labels":{"img.version":"1"}},"Healthcheck":{"Test":["CMD","sh","-c","test 1 -gt 0"],"Interval":5000000000}}"#;
+    const DOCKER_STYLE_IMAGE: &str = r#"{"Id":"sha256:37cb72cb7261","Config":{"Hostname":"","User":"1001","Env":["IMG_VAR=v1"],"Cmd":["sleep","9991"],"Volumes":{},"Entrypoint":[],"OnBuild":null,"Labels":{"img.version":"1"}}}"#;
+
+    /// A Podman with that image; `own`: whether its own inspect answers.
+    fn podman_with_a_checked_image(data: &std::path::Path, own: bool) -> (Docker, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = data.join(if own { "podman.sock" } else { "half.sock" });
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..read]);
+                let line = text.lines().next().unwrap_or_default().to_string();
+                let (status, body) = if line.contains("/libpod/images/") {
+                    match own {
+                        true => ("200 OK", PODMAN_IMAGE),
+                        false => ("500 Internal Server Error", "{}"),
+                    }
+                } else if line.contains("/images/") {
+                    ("200 OK", DOCKER_STYLE_IMAGE)
+                } else {
+                    let version = r#"{"Components":[{"Name":"Podman Engine","Version":"5.7.0"}]}"#;
+                    ("200 OK", version)
+                };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                     connection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        let socket = socket.to_str().unwrap().to_string();
+        (crate::containers::connect(&socket).unwrap(), socket)
+    }
+
+    #[tokio::test]
+    async fn on_podman_an_images_health_check_stays_the_images() {
+        let data = tempfile::tempdir().unwrap();
+        let (docker, socket) = podman_with_a_checked_image(data.path(), true);
+        // As Podman 5.7.0 showed a container of it: the image's check, filled in.
+        let checked = |test: &str| -> ContainerInspectResponse {
+            serde_json::from_value(serde_json::json!({"Config": {
+                "Image": "app", "User": "1001", "Env": ["IMG_VAR=v1"], "Cmd": ["sleep", "9991"],
+                "Healthcheck": {
+                    "Test": ["CMD", "sh", "-c", test],
+                    "Interval": 5_000_000_000_u64, "Timeout": 30_000_000_000_u64, "Retries": 3
+                }
+            }}))
+            .unwrap()
+        };
+        let old = checked("test 1 -gt 0");
+        let (body, _) = made_again(&docker, &socket, &old, "one", "abc", "app").await;
+        assert_eq!(body.healthcheck, None);
+        assert_eq!(body.cmd, None);
+        // The container's own: kept.
+        let own = checked("true");
+        let (body, _) = made_again(&docker, &socket, &own, "one", "abc", "app").await;
+        assert!(body.healthcheck.is_some());
+        // Podman's own inspect not answering: the image's other settings are
+        // still the image's.
+        let (docker, socket) = podman_with_a_checked_image(data.path(), false);
+        let (body, _) = made_again(&docker, &socket, &old, "one", "abc", "app").await;
+        assert!(body.healthcheck.is_some());
+        assert_eq!(body.cmd, None);
+        assert!(body.env.unwrap_or_default().is_empty());
+    }
+
+    #[tokio::test]
+    async fn graphics_cards_are_asked_of_docker_as_they_were() {
+        // As Docker shows `--gpus all` and `--device /dev/dri`.
+        let old: ContainerInspectResponse = serde_json::from_value(serde_json::json!({
+            "Config": {"Image": "app"},
+            "HostConfig": {
+                "DeviceRequests": [{"Driver": "", "Count": -1, "Capabilities": [["gpu"]]}],
+                "Devices": [{"PathOnHost": "/dev/dri", "PathInContainer": "/dev/dri",
+                             "CgroupPermissions": "rwm"}]
+            }
+        }))
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let docker = engine_with(data.path(), &[], std::sync::Arc::default());
+        let (body, _) = made_again(&docker, "", &old, "sha256:one", "abc", "app").await;
+        let (had, asked) = (old.host_config.unwrap(), body.host_config.unwrap());
+        assert_eq!(asked.device_requests, had.device_requests);
+        assert_eq!(asked.devices, had.devices);
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_failed_counts_only_for_a_container_that_has_exited() {
+        // The engine here answers 404 to the stop itself, an answer like any
+        // other error.
+        const HOLDS: &[(&str, &str)] = &[
+            (
+                "gone",
+                r#"{"Id":"gone","State":{"Status":"exited","Running":false}}"#,
+            ),
+            (
+                "up",
+                r#"{"Id":"up","State":{"Status":"running","Running":true}}"#,
+            ),
+            (
+                "half",
+                r#"{"Id":"half","State":{"Status":"removing","Running":false}}"#,
+            ),
+        ];
+        let data = tempfile::tempdir().unwrap();
+        let docker = engine_with(data.path(), HOLDS, std::sync::Arc::default());
+        assert!(stop_for_swap(&docker, "gone", "web", 1).await.is_ok());
+        for id in ["up", "half", "unknown"] {
+            assert!(stop_for_swap(&docker, id, "web", 1).await.is_err(), "{id}");
+        }
+    }
+
     #[tokio::test]
     async fn what_a_person_changed_since_is_not_touched() {
         const ASIDE: &str = r#"{"Id":"old","Name":"/web-ghostship-old","State":{"Running":false}}"#;
@@ -2376,6 +3426,26 @@ mod tests {
                 .any(|line| !line.starts_with("GET "))
         );
         assert!(!still_stopping(Some(unix_now() + 3600), unix_now()));
+    }
+
+    #[test]
+    fn capabilities_no_page_listed_stay_when_the_listed_ones_change() {
+        let with = |caps: &[&str]| -> ContainerInspectResponse {
+            let caps: Vec<String> = caps.iter().map(|cap| (*cap).to_string()).collect();
+            ContainerInspectResponse {
+                host_config: Some(bollard::models::HostConfig {
+                    cap_add: Some(caps),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        };
+        let was = with(&["CAP_NET_ADMIN", "CAP_SYS_TIME"]);
+        // NET_ADMIN was listed and is taken away; SYS_TIME never was.
+        let mut will = with(&["CHOWN"]);
+        keep_unlisted(&mut will, &was, &["NET_ADMIN".to_string()]);
+        let caps = will.host_config.unwrap().cap_add.unwrap();
+        assert_eq!(caps, ["CHOWN", "CAP_SYS_TIME"]);
     }
 
     fn journal_of(name: &str, new_id: Option<&str>, committed: bool) -> Journal {
@@ -2746,6 +3816,7 @@ mod tests {
             env: Some(vec![
                 "PATH=/usr/bin".into(),
                 "VERSION=1".into(),
+                "HOSTNAME=0123456789ab".into(),
                 "TZ=Europe/Berlin".into(),
             ]),
             cmd: Some(vec!["serve".into()]),

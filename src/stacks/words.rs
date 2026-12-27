@@ -481,6 +481,20 @@ pub fn job_queued(count: usize) -> String {
     }
 }
 
+/// Said after the count, so why a waiting update wasn't queued is there.
+pub fn job_held(names: &[String]) -> String {
+    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+    let more = if names.len() > shown.len() {
+        " and others"
+    } else {
+        ""
+    };
+    format!(
+        " Left out, as it was put back last time: {}{more}. Press Update to try again.",
+        shown.join(", ")
+    )
+}
+
 pub fn job_failed(why: &str) -> String {
     format!("Didn't work: {why}")
 }

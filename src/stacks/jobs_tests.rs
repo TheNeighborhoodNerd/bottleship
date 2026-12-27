@@ -94,3 +94,53 @@ fn the_window_start_is_its_end_less_its_hours() {
     assert_eq!(opened, now - 30 * 60);
     assert_eq!(opened_at(&window, now + 2 * HOUR, &zone), None);
 }
+
+#[test]
+fn a_put_back_image_is_left_alone_until_a_newer_one() {
+    use crate::machines::updates::{note_outcome, store};
+    use ghostship_proto::UpdateOutcome;
+    use ghostship_proto::updates::{UpdateItem, UpdateReport, UpdateSource};
+    let db = db();
+    let id = machine(&db);
+    let newer = |version: &str| UpdateReport {
+        at: 100,
+        checked_at: 100,
+        items: vec![UpdateItem {
+            change: None,
+            container: "web".into(),
+            image: "registry.example.com/web:1".into(),
+            state: UpdateState::Newer,
+            source: UpdateSource::Registry,
+            can_update: true,
+            why_not: None,
+            quadlet: false,
+            volumes: Vec::new(),
+            version: Some(version.into()),
+        }],
+        podman_error: None,
+    };
+    let note = |outcome, remade, same_image| {
+        note_outcome(&db, &id, "web", outcome, remade, same_image).unwrap();
+    };
+    let queued = || updatable(&db, &id).unwrap();
+    store(&db, &id, &newer("aaa"), 200).unwrap();
+    // Nothing was stopped, or it was a Recreate: neither says the image is bad.
+    note(UpdateOutcome::NotUpdated, false, false);
+    note(UpdateOutcome::PutBack, true, false);
+    assert_eq!(queued(), ["web"]);
+    note(UpdateOutcome::PutBack, false, false);
+    assert!(queued().is_empty());
+    assert_eq!(left_out(&db, &id).unwrap(), ["web"]);
+    // A Recreate that works on the image it had leaves the entry.
+    note(UpdateOutcome::Updated, true, true);
+    assert!(queued().is_empty());
+    // The same image at the next check, then a newer one.
+    store(&db, &id, &newer("aaa"), 200).unwrap();
+    assert!(queued().is_empty());
+    store(&db, &id, &newer("bbb"), 200).unwrap();
+    assert_eq!(queued(), ["web"]);
+    // An image the check can't name is never held for good.
+    store(&db, &id, &newer(""), 200).unwrap();
+    note(UpdateOutcome::PutBack, false, false);
+    assert_eq!(queued(), ["web"]);
+}

@@ -41,6 +41,42 @@ listed further down. Three differences matter:
 | Registries | a machine's registry logins (kept on the machine) | `registries` |
 | Pods (Podman) | the Pods section on the Containers tab | `pods` |
 
+## When a container is made again
+
+Edit, **Update**, updating several, the update window and **Recreate** put a new container in place
+of the old one, with its settings. A quadlet is made again by systemd from its file.
+
+A few settings can't be kept. Then nothing is stopped, and the reason names the setting. If something
+is still missing once the new container is made, the old one is put back. What can't be kept:
+
+- **Edit, on Docker or Podman:** a setting the engine reports that this version of Bottleship
+  doesn't know.
+- **Podman:** secrets, a time zone (`--tz`), a umask of its own, a start-up health check, an action
+  for a failing health check, control group settings, and other options it names.
+- **Podman:** process limits (`--ulimit`) on rootless Podman; a graphics card given by name on
+  Podman older than 5.4; a container others require (`--requires`), until those are updated; a
+  health check of the container's own written as a list of words with spaces in them; a user mapping
+  other than keep-id (and keep-id for a user number above about 65,000).
+- **Podman pods:** Edit refuses a pod's member. Update and Recreate take it out of the pod and say
+  so, but refuse where the pod has limits of its own or shares something the container would lose.
+- **Docker before 25:** a MAC address of the container's own.
+
+Change such a container where it was made.
+
+On Docker, a MAC address set on a second or further network isn't kept.
+
+Podman doesn't tell the sysctls, fixed addresses and device settings of a container made over its
+interface (docker compose on the Podman socket, or Add container in an older Ghostship). An update
+can't carry those over; Bottleship says so when it's done. Set them again if the container had any.
+
+At **Edit**, a label whose value is hidden keeps the other labels of the same program (such as
+`homepage.`) as they are: to change one of those, type the hidden value again too, or allow
+`console` on the machine. Other labels can be changed as usual.
+
+On Podman, a container made with `--requires` is made again without it by Edit, **Update**, the
+update window and Recreate, so Podman no longer starts what it needs first. The result and the log
+say so.
+
 ## What Bottleship leaves out, and why
 
 - **Building images from source.** Bottleship never builds images; use your own CI or registry.

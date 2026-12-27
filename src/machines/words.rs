@@ -2310,12 +2310,6 @@ pub fn logs_log(container: &str) -> String {
     format!("read {container}'s logs")
 }
 
-/// Hides the values of what look like secrets in web addresses in a log
-/// line, so a proxy's access log can't hand them to whoever reads it:
-/// `?code=abc` → `?code=…`. A name counts as secret if it contains token,
-/// key, secret, pass, code, sig, auth or session (X-Plex-Token,
-/// access_token, X-Amz-Signature…); encoded and HTML-escaped addresses are
-/// read too. Not every secret can be recognised.
 /// A container's log line, for the Logs tab, a search and the download:
 /// secrets in addresses hidden ([`redact`]), then Ghostship's own rule for
 /// log lines (names, Bearer and Basic, secret-looking words). Activity and
@@ -2324,65 +2318,8 @@ pub fn hide_log(line: &str) -> String {
     ghostship_proto::inspect::hide_log_line(&redact(line))
 }
 
-pub fn redact(line: &str) -> String {
-    const SECRET_PARTS: [&str; 8] = [
-        "token", "key", "secret", "pass", "code", "sig", "auth", "session",
-    ];
-    // Encoded separators read as plain ones (a redirect address inside an
-    // address), and HTML's &amp; as &.
-    let mut plain = String::with_capacity(line.len());
-    let mut rest = line;
-    while !rest.is_empty() {
-        let lower = rest
-            .get(..5)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        let (swap, skip) = if lower.starts_with("%3f") {
-            ("?", 3)
-        } else if lower.starts_with("%26") {
-            ("&", 3)
-        } else if lower.starts_with("%3d") {
-            ("=", 3)
-        } else if lower == "&amp;" {
-            ("&", 5)
-        } else {
-            let first = rest.chars().next().map_or(1, char::len_utf8);
-            plain.push_str(rest.get(..first).unwrap_or(""));
-            rest = rest.get(first..).unwrap_or("");
-            continue;
-        };
-        plain.push_str(swap);
-        rest = rest.get(skip..).unwrap_or("");
-    }
-    let mut out = String::with_capacity(plain.len());
-    let mut rest = plain.as_str();
-    while let Some(at) = rest.find(['?', '&', '#', ';']) {
-        let (before, from) = rest.split_at(at);
-        out.push_str(before);
-        let (mark, after) = from.split_at(1);
-        out.push_str(mark);
-        let name_end = after.find('=').unwrap_or(0);
-        let name = after.get(..name_end).unwrap_or("");
-        let lower = name.to_ascii_lowercase();
-        let is_secret = name_end > 0
-            && name.len() <= 64
-            && !name.contains(|c: char| c.is_whitespace() || "?&#;".contains(c))
-            && SECRET_PARTS.iter().any(|part| lower.contains(part));
-        if is_secret {
-            out.push_str(name);
-            out.push_str("=…");
-            let value = after.get(name_end + 1..).unwrap_or("");
-            let end = value
-                .find(|c: char| "&#;\"'<>".contains(c) || c.is_whitespace())
-                .unwrap_or(value.len());
-            rest = value.get(end..).unwrap_or("");
-        } else {
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
+/// Secrets in addresses hidden, the same on both sides.
+pub use ghostship_proto::inspect::redact;
 
 /// "Logs: sonarr on Media server".
 pub fn logs_heading(container: &str, machine: &str) -> String {
@@ -4107,10 +4044,32 @@ pub const FORM_OFF: &str = "This host doesn't let Bottleship make containers: al
 pub const FORM_QUADLET_SAYS: &str = "On this host it becomes a .container file in Stacks: you see the file and what it may do before anything is written, and systemd starts it again after a restart.";
 pub const FORM_PORT_ADDRESS_OLD: &str = "Update Ghostship on this host first: a port here names an address, which its Ghostship can't keep yet. Take the address out only if the port should be open on every address.";
 pub const FORM_STOPPED_OLD: &str = "Update Ghostship on this host first: it can't yet read the ports of a stopped container, and saving would leave them out.";
-pub const FORM_EDIT_OFF: &str = "Edit is off on this host for now: its Ghostship keeps only what the form shows, so saving would drop the container's other settings. To change this container, edit its compose file or make it again from its original command. A later Ghostship will turn Edit back on.";
+pub const FORM_EDIT_OFF: &str = "Edit is off on this host until its Ghostship is updated: the one it runs keeps only what the form shows, so saving would drop the container's other settings.";
 pub const FORM_COPY_OFF: &str = "Duplicate is off for now: the copy would be made from what the form shows, without the container's other settings. Make the new one with Add container, or where the first was made on the host.";
-pub const FORM_EDIT_SAYS: &str = "Saving makes it again with these settings in its place. If the new one doesn't start, the old one is put back.";
-pub const FORM_KEPT_SAYS: &str = "A variable written as its name alone keeps the value it has now: it is hidden here and copied on the host.";
+pub const FORM_EDIT_SAYS: &str = "Saving makes it again with what you change here; the rest stays as it is. Devices typed here are added to the ones it has. If the new one doesn't start, the old one is put back.";
+pub const FORM_EDIT_UNSEEN: &str = "Devices and kernel settings given where the container was first made may not be readable. Ones that can't be seen aren't kept.";
+pub const FORM_KEPT_SAYS: &str = "A variable or label written as its name alone isn't shown whole here, and keeps the value it has. Write name=value to replace it, or delete the line to remove it.";
+pub const FORM_WORDS_KEPT: &str =
+    "Not all of it can be shown, so it stays as it is unless you type a whole new one. It reads:";
+/// Before an Edit is saved: which hidden variables have to be typed again.
+pub fn retype_variables(names: &str) -> String {
+    format!(
+        "To change any other variable (except TZ, PUID, PGID, UMASK, LANG and LC_ALL) or a folder, type these again too: {names}."
+    )
+}
+/// And what is hidden where nothing can be typed.
+pub fn retype_elsewhere(places: &str) -> String {
+    format!(
+        "A value that isn't shown is kept in the {places}, so variables and folders can't change here until that is typed anew, or changed where the container was made."
+    )
+}
+/// The hint of a command that can't be filled in: how it reads now.
+pub fn words_kept(shown: &str) -> String {
+    format!("{FORM_WORDS_KEPT} {shown}")
+}
+pub const FORM_TWICE: &str = "A name is written twice.";
+pub const FORM_NAME_ALONE: &str = "A new variable or label needs a value: name=value.";
+pub const FORM_TOO_MANY: &str = "Too much changes at once: do it in two edits.";
 pub const FORM_TO_STACKS: &str = "Review the file";
 pub const FORM_MAKE: &str = "Make it";
 pub const FORM_WHAT: &str = "Image and command";
@@ -4296,6 +4255,9 @@ pub const DETAILS_WORKDIR: &str = "Working folder";
 pub const DETAILS_USER: &str = "User";
 pub const DETAILS_NETWORK_MODE: &str = "Network mode";
 pub const DETAILS_POD: &str = "Pod";
+/// Beside the pod of a container systemd doesn't run.
+pub const DETAILS_POD_LEFT: &str =
+    "Update and Recreate take it out of the pod, or say why they can't.";
 pub const DETAILS_QUADLET: &str = "Quadlet unit";
 pub const DETAILS_AUTO_UPDATE: &str = "Podman auto-update";
 pub const DETAILS_PRIVILEGED: &str = "Privileged";
