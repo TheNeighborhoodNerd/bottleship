@@ -4402,8 +4402,11 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
         )
         .await;
     assert_eq!(home.status, StatusCode::OK, "{}", home.body);
-    // Pages that aren't admin pages still open from outside.
-    let account = site
+    // Pages that aren't admin pages still open from outside. An admin's own
+    // look is set there then, as Settings doesn't open; at home it is a link.
+    let form = "action=\"/account/look\"";
+    let link = "href=\"/admin/settings#look-heading\"";
+    let away = site
         .raw(
             "127.0.0.1:40000",
             Method::GET,
@@ -4411,7 +4414,25 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
             &from_caddy(&key, &[("cookie", cookie.as_str())]),
         )
         .await;
-    assert_eq!(account.status, StatusCode::OK);
+    assert_eq!(away.status, StatusCode::OK);
+    assert!(away.body.contains(form), "{}", away.body);
+    assert!(!away.body.contains(link), "{}", away.body);
+    let home = site
+        .raw(
+            "127.0.0.1:40000",
+            Method::GET,
+            "/account",
+            &from_caddy(
+                &key,
+                &[
+                    ("cookie", cookie.as_str()),
+                    ("x-bottleship-client-ip", "192.168.1.5"),
+                ],
+            ),
+        )
+        .await;
+    assert!(home.body.contains(link), "{}", home.body);
+    assert!(!home.body.contains(form), "{}", home.body);
 }
 
 /// Bottleship's own script tags: `static/shell.js`, which only makes the top

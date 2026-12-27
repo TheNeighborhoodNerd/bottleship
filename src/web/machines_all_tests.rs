@@ -559,5 +559,16 @@ fn update_all_is_offered_only_when_something_can_be_updated() {
     let held = buttons(&extra);
     assert!(!held.contains(words::CT_UPDATE_ALL), "{held}");
     assert!(held.contains(words::CT_NEEDS_UPDATE), "{held}");
+    // A host that is away: no "Update all" either, but nothing that "Can't be
+    // updated" lists.
+    let host = &shown[0].0;
+    let key = (host.id.clone(), "web".to_string());
+    let lists = |extra: &TableExtra| Show::Cant.lists(host, &host.containers[0], extra);
+    assert!(lists(&extra));
+    extra.held.clear();
+    extra.away.insert(key);
+    let away = buttons(&extra);
+    assert!(!away.contains(words::CT_UPDATE_ALL), "{away}");
+    assert!(!lists(&extra));
     assert!(words::changes_intro(3, 0).contains("none can be updated here"));
 }

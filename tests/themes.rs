@@ -1914,8 +1914,8 @@ async fn a_press_while_a_page_comes_in_has_its_script() {
     assert!(!still.body.contains("arrive.js"), "{}", still.body);
 }
 
-/// A person's own rows a page, from the account page: every list starts with
-/// it, and a choice under a list changes only that view.
+/// A person's own rows a page: every list starts with it, and a choice under
+/// a list changes only that view.
 #[tokio::test]
 async fn each_person_sets_how_many_rows_their_lists_show() {
     let server = Server::new().await;
@@ -1924,11 +1924,11 @@ async fn each_person_sets_how_many_rows_their_lists_show() {
     let chosen =
         |body: &str, value: &str| body.contains(&format!("<option value=\"{value}\" selected>"));
 
-    let account = server.get(&mut admin, "/account").await;
-    assert!(chosen(&account.body, ""), "{}", account.body);
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(chosen(&general.body, ""), "{}", general.body);
     server.post(&mut admin, "/account/look", "rows=all").await;
-    let account = server.get(&mut admin, "/account").await;
-    assert!(chosen(&account.body, "all"), "{}", account.body);
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(chosen(&general.body, "all"), "{}", general.body);
     let users = server.get(&mut admin, "/admin/users").await;
     assert!(chosen(&users.body, "all"), "{}", users.body);
     let users = server.get(&mut admin, "/admin/users?per=10").await;
@@ -1937,8 +1937,8 @@ async fn each_person_sets_how_many_rows_their_lists_show() {
     let robins = server.get(&mut robin, "/account").await;
     assert!(chosen(&robins.body, ""), "{}", robins.body);
     server.post(&mut admin, "/account/look", "rows=7").await;
-    let account = server.get(&mut admin, "/account").await;
-    assert!(chosen(&account.body, ""), "{}", account.body);
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(chosen(&general.body, ""), "{}", general.body);
     let users = server.get(&mut admin, "/admin/users").await;
     assert!(chosen(&users.body, "25"), "{}", users.body);
 }
@@ -2022,6 +2022,104 @@ async fn each_person_sets_their_own_switches_on_the_account_page() {
         .post(&mut stranger, "/account/look", "look=high_contrast")
         .await;
     assert_ne!(refused.status, StatusCode::OK);
+}
+
+/// Admins set their own look in Settings, General, with the page's one Save;
+/// their account page links there.
+#[tokio::test]
+async fn admins_set_their_own_look_in_settings_general() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    let mut robin = server.member(&mut admin, "robin").await;
+    let ticked = |body: &str, value: &str| {
+        body.contains(&format!(
+            "value=\"{value}\" role=\"switch\" autocomplete=\"off\" checked"
+        ))
+    };
+    let rows =
+        |body: &str, value: &str| body.contains(&format!("<option value=\"{value}\" selected>"));
+
+    let account = server.get(&mut admin, "/account").await;
+    assert!(
+        account
+            .body
+            .contains("href=\"/admin/settings#look-heading\""),
+        "{}",
+        account.body
+    );
+    assert!(!account.body.contains("action=\"/account/look\""));
+    let robins = server.get(&mut robin, "/account").await;
+    assert!(!robins.body.contains("/admin/settings#look-heading"));
+
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(general.body.contains("Only for you, not the whole site"));
+    assert!(general.body.contains("name=\"shown\" value=\"own_look\""));
+
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "shown=own_look&look=larger_text&rows=all",
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/settings?notice=saved");
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(general.body.contains("class=\"a11y-large\""));
+    assert!(ticked(&general.body, "larger_text"), "{}", general.body);
+    assert!(rows(&general.body, "all"), "{}", general.body);
+    // Theirs alone.
+    let robins = server.get(&mut robin, "/account").await;
+    assert!(!robins.body.contains("a11y-"), "{}", robins.body);
+
+    // A form without the group (an older page) turns nothing off.
+    server
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "activity_days=30&time_zone=UTC",
+        )
+        .await;
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(ticked(&general.body, "larger_text"), "{}", general.body);
+    assert!(rows(&general.body, "all"), "{}", general.body);
+
+    // A problem elsewhere keeps what was chosen on the page and saves none of it.
+    let refused = server
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "shown=own_look&look=less_motion&rows=10&time_zone=Nowhere",
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::OK);
+    assert!(ticked(&refused.body, "less_motion"), "{}", refused.body);
+    assert!(rows(&refused.body, "10"), "{}", refused.body);
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(ticked(&general.body, "larger_text"), "{}", general.body);
+    assert!(!ticked(&general.body, "less_motion"), "{}", general.body);
+    assert!(rows(&general.body, "all"), "{}", general.body);
+
+    // Another theme was applied while the page was open: a colour set it
+    // hasn't got leaves the person's own as it is, and the rest is saved.
+    server
+        .db
+        .call(|db| db.execute("UPDATE accounts SET colour_set = 'fog'", []))
+        .await
+        .unwrap();
+    let saved = server
+        .post(
+            &mut admin,
+            "/admin/settings",
+            "shown=own_look&look=high_contrast&colour_set=night",
+        )
+        .await;
+    assert_eq!(saved.location(), "/admin/settings?notice=saved");
+    let general = server.get(&mut admin, "/admin/settings").await;
+    assert!(ticked(&general.body, "high_contrast"), "{}", general.body);
+    assert!(!ticked(&general.body, "larger_text"), "{}", general.body);
+    let sam = server.sam(&admin).await;
+    let own = server.auth.personal_colour_set(sam.account_id()).await;
+    assert_eq!(own.unwrap().as_deref(), Some("fog"));
 }
 
 // ----- the way out still works (task 11) ------------------------------------

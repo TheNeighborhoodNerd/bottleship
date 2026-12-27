@@ -70,5 +70,5 @@ Bottleship is online again: give it a password first.
   [Advanced server settings](HARDENING.md).
 - Signing in with a passkey for a username that doesn't exist (or has no passkeys) looks the same
   as one that does, so the sign-in page doesn't reveal which accounts exist or have passkeys.
-- Adding, removing and refused passkeys are in Settings → Activity.
+- Adding, removing and refused passkeys are in Activity.
 - Bottleship keeps only each passkey's public key, never anything that could sign in by itself.

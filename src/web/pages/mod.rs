@@ -172,6 +172,7 @@ pub mod other_logins;
 pub mod outside_panel;
 pub mod overview;
 pub mod own_data;
+mod own_look;
 pub mod pair_first;
 pub mod passkeys;
 pub mod places;

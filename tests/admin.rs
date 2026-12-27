@@ -3001,7 +3001,16 @@ async fn a_name_is_never_used_for_two_rows_on_the_general_page() {
         if shared {
             continue;
         }
-        assert!(seen.insert(name.to_owned()), "{name} is used twice");
+        // The admin's own look switches are one group under one name, told
+        // apart by their values.
+        let name = match tag.find(" value=\"") {
+            Some(at) if name == "look" => {
+                let value = tag[at + 8..].split('"').next().unwrap_or_default();
+                format!("look={value}")
+            }
+            _ => name.to_owned(),
+        };
+        assert!(seen.insert(name.clone()), "{name} is used twice");
     }
     assert!(seen.len() > 3, "the page has its controls: {seen:?}");
 }

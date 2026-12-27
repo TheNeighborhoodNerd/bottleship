@@ -1775,13 +1775,20 @@ pub const LOG_HELP_SUMMARY: &str = "What this means:";
 pub const LOG_HELP_TRY: &str = "Try:";
 pub const LOGS_REFRESH: &str = "Refresh";
 pub const LOGS_OFF: &str =
-    "This host doesn't allow reading logs (add \"logs\" in What this host allows).";
+    "This host doesn't allow reading logs. Tick “Read logs” under What this host allows.";
 
 pub const LOGS_STOPPED: &str = "New lines stopped: ";
 
-/// "This machine doesn't allow \"update\"."
+/// Why a host is sent nothing, after "Refused: " or a name: it doesn't allow
+/// this word. The ones only the host's own file sets have no tick to name.
 pub fn not_allowed(word: &str) -> String {
-    format!("this host doesn't allow \"{word}\" (add it in What this host allows).")
+    let name = allow_short(word);
+    if ghostship_proto::HOST_ONLY_WORDS.contains(&word) {
+        return format!(
+            "this host doesn't allow “{name}”. It can only be turned on there: add \"{word}\" to GHOSTSHIP_ALLOW and restart Ghostship."
+        );
+    }
+    format!("this host doesn't allow it. Tick “{name}” under What this host allows.")
 }
 
 /// A system service's state as a plain word.
@@ -2259,9 +2266,9 @@ pub const REACH_REFUSED: &str = "That isn't a name or number an address can star
 
 pub const WATCHER_HEADING: &str = "Watch Bottleship";
 pub const WATCHER_INTRO: &str = "When Bottleship itself stops answering, it can't send its own alerts. One host can do it instead: its Ghostship sends \"Bottleship isn't answering\" after 5 minutes, and \"answering again\" when it's back, to the notification services that ticked \"Bottleship itself stops answering\" (not email). Those services' addresses and tokens are copied to that host.";
-pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows \"watch\", so it has dropped its copy and won't send the alert. Add \"watch\" back, or choose another host.";
+pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows “Watch Bottleship”, so it has dropped its copy and won't send the alert. Tick it again under What this host allows, or choose another host.";
 pub const WATCHER_NOT_ALLOWED: &str =
-    "This host doesn't allow it: add \"watch\" to what it allows first.";
+    "This host doesn't allow it. Tick “Watch Bottleship” under What this host allows first.";
 
 /// The Co-Admin notice for the Admin.
 /// What the Admin is told when a Co-Admin makes a new pairing code (#125).
@@ -4179,7 +4186,7 @@ pub fn recreate_log(name: &str, pull: bool) -> String {
 
 // C5 Task 7: showing a hidden value.
 pub const REVEAL_BUTTON: &str = "Show";
-pub const REVEALED_SAYS: &str = "Shown once: this page isn't kept, and Settings → Activity names the variable, never its value. Going back or reloading doesn't show it again.";
+pub const REVEALED_SAYS: &str = "Shown once: this page isn't kept, and Activity names the variable, never its value. Going back or reloading doesn't show it again.";
 pub const REVEALED_BACK: &str = "Back to Details";
 
 /// "Show API_TOKEN" (the button's name for screen readers).
@@ -4272,8 +4279,7 @@ pub const DETAILS_NONE: &str = "None.";
 pub const DETAILS_HIDDEN_NOTE: &str = "Values that look like passwords, tokens or keys are hidden by Ghostship and never leave the host. To hide more, give the container the label ghostship.hide-env=NAME,NAME.";
 pub const DETAILS_CUT: &str =
     "This container has more settings than fit on one page; the rest were left out.";
-pub const DETAILS_OFF: &str =
-    "This host doesn't allow container details. Add inspect in What this host allows.";
+pub const DETAILS_OFF: &str = "This host doesn't allow container details. Tick “See settings (secrets hidden)” under What this host allows.";
 pub const DETAILS_UPDATE: &str = "Update Ghostship on this host to use container details.";
 pub const STATS_UPDATE: &str = "Update Ghostship on this host to use live container stats.";
 pub const DETAILS_ID: &str = "ID";
@@ -4522,8 +4528,7 @@ pub const STORAGE_UNTAGGED: &str = "untagged";
 pub const STORAGE_ANONYMOUS: &str = "no name";
 pub const STORAGE_NONE: &str = "Nothing here.";
 pub const STORAGE_TRUNCATED: &str = "This host has more than fit; the rest were left out.";
-pub const STORAGE_OFF: &str =
-    "This host doesn't allow the container list. Add containers in What this host allows.";
+pub const STORAGE_OFF: &str = "This host doesn't allow the container list. Tick “Container list” under What this host allows.";
 pub const STORAGE_UPDATE: &str =
     "Update Ghostship on this host to use the images, volumes and networks lists.";
 pub const STORAGE_TOTAL_IMAGES: &str = "Images";
@@ -4556,7 +4561,7 @@ pub const PRUNE_PICKED_BUTTON: &str = "Remove these volumes";
 pub const PRUNE_VOLUMES_WRONG_NAME: &str = "That isn't this host's name. Nothing was removed.";
 pub const PRUNE_VOLUMES_MACHINE_ONLY: &str =
     "Removing volumes needs prune_volumes in GHOSTSHIP_ALLOW on the host itself.";
-pub const PRUNE_OFF: &str = "Removing needs prune in What this host allows.";
+pub const PRUNE_OFF: &str = "This host doesn't allow removing unused images and networks. Tick “Remove unused images and networks” under What this host allows.";
 pub const PRUNE_NOTHING: &str = "Nothing unused to remove.";
 pub const PRUNE_KEPT_LIST: &str = "Kept:";
 /// "Removed 3 and freed 1.2 GB."
@@ -4651,7 +4656,7 @@ pub const REGISTRIES_ADD: &str = "Add login";
 pub const REGISTRIES_REMOVE: &str = "Remove";
 pub const REGISTRIES_NONE: &str = "No registry logins.";
 pub const REGISTRIES_OFF: &str =
-    "This host doesn't allow registry logins. Add registries in What this host allows.";
+    "This host doesn't allow registry logins. Tick “Registry logins” under What this host allows.";
 pub const REGISTRIES_OLDER: &str = "Update Ghostship on this host to use registry logins.";
 pub const REGISTRIES_NOT_SENT: &str =
     "The host hasn't sent its list yet. It sends it when it connects.";
@@ -4691,9 +4696,8 @@ pub const BULK_REFUSED: &str = "refused";
 pub const BULK_NO_ANSWER: &str = "no answer";
 pub const BULK_COL_STATE: &str = "State";
 pub const BULK_RUN_TITLE: &str = "Several containers";
-pub const BULK_RUN_GONE: &str =
-    "This run is no longer known. Each action is in Settings → Activity.";
-pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Settings → Activity.";
+pub const BULK_RUN_GONE: &str = "This run is no longer known. Each action is in Activity.";
+pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Activity.";
 pub const BULK_BACK: &str = "Back to Hosts";
 pub const UPDATES_NOW: &str = "Update now";
 

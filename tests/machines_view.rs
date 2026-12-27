@@ -1304,7 +1304,8 @@ async fn details_tab_says_update_ghostship_for_an_old_one() {
         )
         .await;
     assert!(
-        page.body.contains("Add inspect in What this host allows."),
+        page.body
+            .contains("Tick “See settings (secrets hidden)” under What this host allows."),
         "{}",
         page.body
     );

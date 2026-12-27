@@ -2855,11 +2855,18 @@ html.a11y-contrast main section.card.part:not(:has(.button-danger)) > h2 { borde
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
 }
 .set-choice {
-  display: flex; align-items: center; gap: var(--s2); padding: var(--s1);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding: var(--s1);
   border: 1px solid var(--hairline); border-radius: var(--radius-sm);
 }
 .set-choice.in-use { border-color: var(--text); }
-.set-choice .theme-preview { inline-size: 7rem; }
+/* In a narrow card the picture gives way, and failing that the button takes a second line. */
+.set-choice .theme-preview { flex: 999 1 4.5rem; max-inline-size: 7rem; min-inline-size: 0; }
+/* A person's own colour set: its swatch beside the name, sized as in the menu.
+   Without a size the drawing fills the whole card. */
+.set-choice label { display: inline-flex; align-items: center; gap: var(--s2); }
+.set-choice label > svg { flex: none; inline-size: 1.5rem; block-size: 1.5rem; }
+.set-choice label circle { stroke: var(--border); stroke-width: 1; }
+.set-choice label circle.swatch-dot { stroke: none; }
 /* The themes' screenshots (#469): the same size as the drawings, with an
    edge so a pale picture doesn't melt into the card. The one in use is
    shown large above the list. */
@@ -2868,7 +2875,7 @@ html.a11y-contrast main section.card.part:not(:has(.button-danger)) > h2 { borde
   display: block; inline-size: 100%; max-inline-size: 40rem; block-size: auto; aspect-ratio: 5 / 3;
   margin-block-end: var(--s3); border-radius: var(--radius);
 }
-.set-choice .set-name { flex: 1 1 auto; font-weight: 600; }
+.set-choice .set-name { flex: 1 1 0; min-inline-size: min-content; font-weight: 600; }
 /* The pictures on top, the words and Apply under them. Each picture takes
    half the card (at most 15rem), so a theme with one picture shows it the
    same size as one with two. */
@@ -4792,6 +4799,8 @@ main:has(:is(.diagram-workspace, .net-graph, .net-clients)) { container: net-mai
 .setting-rows { border-block-start: 1px solid var(--border, currentColor); }
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 1.5rem; align-items: center; padding-block: 0.75rem; border-block-end: 1px solid color-mix(in srgb, var(--border, currentColor) 50%, transparent); min-block-size: 2.75rem; }
 .setting-words .hint { margin-block: 0.15rem 0; }
+/* A note about the whole group, spaced like a row. */
+.setting-rows > p.hint { margin-block: 0.75rem 0; }
 .setting-control { justify-self: end; max-inline-size: 100%; }
 .setting-control .text-input, .setting-control select { min-inline-size: 14rem; max-inline-size: 100%; }
 /* A wide box sits under its words, so neither is squeezed. */
@@ -4800,6 +4809,9 @@ main:has(:is(.diagram-workspace, .net-graph, .net-clients)) { container: net-mai
 /* So do three or more choices side by side (#635). */
 .setting-row:has(> .setting-control > .pick > label ~ label ~ label) { grid-template-columns: minmax(0, 1fr); }
 .setting-row:has(> .setting-control > .pick > label ~ label ~ label) > .setting-control { justify-self: start; }
+/* And a person's colour sets, a grid of swatches. */
+.setting-row:has(> .setting-control > [role="radiogroup"] > .set-choices) { grid-template-columns: minmax(0, 1fr); }
+.setting-row:has(> .setting-control > [role="radiogroup"] > .set-choices) > .setting-control { justify-self: stretch; }
 .setting-control > :is(.text-input, textarea) { inline-size: 100%; max-inline-size: 40rem; }
 .setting-row.setting-wide { grid-template-columns: minmax(0, 1fr); }
 .setting-row.setting-wide .setting-control { justify-self: stretch; }
@@ -4820,6 +4832,8 @@ main:has(:is(.diagram-workspace, .net-graph, .net-clients)) { container: net-mai
 .save-bar { position: sticky; inset-block-end: 0; display: flex; gap: 0.75rem; align-items: center; justify-content: flex-end; padding: 0.75rem 1rem; margin-block-start: 1.5rem; background: var(--surface, Canvas); border-block-start: 1px solid var(--border, currentColor); max-inline-size: 60rem; }
 .save-bar-note { margin: 0; margin-inline-end: auto; font-weight: 600; }
 .save-bar [hidden] { display: none !important; }
+/* A field reached with Tab scrolls clear of the bar. The host page's own bar doesn't stick. */
+html:has(.save-bar:not(.host-allow .save-bar)) { scroll-padding-block-end: 5rem; }
 .setting-more > summary { padding-block: 0.6rem; cursor: pointer; min-block-size: 2.75rem; display: flex; align-items: center; gap: 0.6rem; }
 .setting-more > summary::-webkit-details-marker { display: none; }
 .setting-more > summary::before { content: "\25b8"; opacity: 0.7; }
@@ -6954,9 +6968,16 @@ body:not(.on-board, .in-settings) .lit:hover::before { opacity: 1; }
 }
 @media (pointer: coarse) { .monitor-group-tools .monitor-group-tool > summary { min-block-size: 2.75rem; } }
 .monitor-group-tool > summary::-webkit-details-marker { display: none; }
-/* An open one gets a row of its own under the buttons, which stay together. */
-.monitor-group-tools:has(details[open]) { flex-basis: 100%; }
-.monitor-group-tool[open] { flex-basis: 100%; order: 1; }
+/* An open one: the three buttons stay together and in order, its form on a row below them.
+   The empty ::before is that line break, whatever box the browser puts round a fold's content.
+   Its ::details-content has a rule to itself: a browser without it drops the whole rule. */
+.monitor-panel-head:where(:has(.monitor-group-tool[open])) { column-gap: var(--s1); }
+.monitor-panel-head:where(:has(.monitor-group-tool[open]))::before { content: ""; flex-basis: 100%; }
+.monitor-panel-head:where(:has(.monitor-group-tool[open])) > .monitor-group-head { order: -2; flex: 1 1 0; min-inline-size: 0; margin-inline-end: auto; }
+.monitor-panel-head:where(:has(.monitor-group-tool[open])) > .monitor-group-tools, .monitor-group-tool[open] { display: contents; }
+.monitor-group-tool, .monitor-group-tool[open] > summary { order: -1; }
+.monitor-group-tool[open] > :not(summary) { flex-basis: 100%; }
+.monitor-group-tool[open]::details-content { flex-basis: 100%; }
 .monitor-group-tools .monitor-group-tool[open] > summary { border-color: var(--link, var(--text)); }
 .monitor-group-tool form { display: grid; justify-items: start; gap: var(--s1); margin: var(--s2) 0; }
 .monitor-group-tool form .text-input, .monitor-group-tool form .button { margin: 0; }
@@ -7276,6 +7297,8 @@ main > section.quiet-hours, main > section.quiet-hours > form { max-inline-size:
 .quiet-hours:has(#quiet-on:not(:checked)) .quiet-off-note { display: block; }
 /* Off: quieter, and still readable and changeable. */
 .quiet-hours:has(#quiet-on:not(:checked)) .quiet-body { opacity: 0.6; }
+/* The hours are small and muted already: dimmed as well they need the full text colour to read. */
+.quiet-hours:has(#quiet-on:not(:checked)) .quiet-hour span { color: var(--text); }
 .quiet-now { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--night) 16%, transparent); border: 1px solid color-mix(in srgb, var(--night) 50%, transparent); }
 .quiet-now > svg, .quiet-end > svg { flex: none; }
@@ -7736,12 +7759,15 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
 .ct-back { color: var(--muted); text-decoration: none; font-size: 0.875rem; }
 .ct-back::before { content: "\2190\00a0"; }
 .ct-back:hover { color: var(--text); }
-.ct-title { flex: 1 1 20rem; min-inline-size: 0; }
-.ct-title h1 { margin: var(--s1) 0; }
+.ct-name-head { flex: 1 1 20rem; min-inline-size: 0; }
+.ct-name-head h1 { margin: var(--s1) 0; }
 .ct-meta code { overflow-wrap: anywhere; }
 .ct-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); color: var(--muted); }
 .ct-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .ct-actions form { margin: 0; }
+/* why Update is off, beside the button */
+:is(.ct-actions, .container-actions) form > .hint { margin-inline-start: var(--s2); }
+.ct-action-group > form:not(:last-child) > .hint { margin-inline-end: var(--s2); }
 .ct-action-group { display: inline-flex; }
 .ct-action-group .button { border-radius: 0; margin-inline-start: -1px; }
 .ct-action-group > :first-child .button { border-start-start-radius: var(--radius); border-end-start-radius: var(--radius); margin-inline-start: 0; }
@@ -7753,6 +7779,7 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
   list-style: none; margin: 0; padding: var(--s2); display: grid; gap: 2px; background: var(--layer-3); border: 1px solid var(--hairline); border-radius: var(--radius); }
 .ct-more-list a, .ct-more-list button { display: block; inline-size: 100%; padding: var(--s2) var(--s3); text-align: start; text-decoration: none; border: 0; background: none; color: var(--text); border-radius: var(--radius); font: inherit; cursor: pointer; }
 .ct-more-list a:hover, .ct-more-list button:hover { background: var(--layer-2); }
+.ct-more-list button:disabled:hover { background: none; }
 .ct-columns { display: grid; grid-template-columns: 21rem minmax(0, 1fr); gap: var(--s5); align-items: start; }
 .ct-left { display: grid; gap: var(--s4); min-inline-size: 0; }
 .ct-card, .ct-panel { background: var(--layer-2); border: 1px solid var(--hairline); border-radius: var(--radius); min-inline-size: 0; }
@@ -7762,6 +7789,7 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
 .ct-facts .fact { min-inline-size: 0; }
 .ct-facts dt { color: var(--muted); font-size: 0.8125rem; }
 .ct-facts dd { margin: 0; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+.ct-card > .ct-facts + .notice { margin-block-start: var(--s3); }
 .ct-card table { inline-size: 100%; font-size: 0.8125rem; }
 .ct-card th { white-space: nowrap; }
 .ct-card td:last-child { min-inline-size: 3rem; }
@@ -7890,7 +7918,10 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
     /* a plain settings form flows into columns; each field stays whole */
     /* (one setting group and its Save button stay together) */
     /* (a form that is one table stays whole: in two columns its table had half the page) */
-    & main > form:not(.undo, .users-search, .table-form):not(:has(.theme-grid, .import-preview, > section.setting-group:only-of-type)) { column-width: 30rem; column-gap: 2.25rem; }
+    /* (its Save bar saves every column, so it goes under all of them) */
+    & main > form:not(.undo, .users-search, .table-form):not(:has(.theme-grid, .import-preview, > section.setting-group:only-of-type)) { column-width: 30rem; column-gap: 2.25rem;
+      > .save-bar { column-span: all; max-inline-size: none; }
+    }
     & main > form:not(.undo, .users-search):not(:has(.theme-grid)) > * { break-inside: avoid; }
     /* Email and Cloudflare: one column, short labelled groups, folds for what is rarely changed */
     /* doubled class: beats the older multi-section column rule above (.settings-layout main:has(...)) */
@@ -7990,8 +8021,9 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
 .ct-boxhead h2 { margin: 0; font-size: 1.0625rem; }
 .ct-boxhead h2 span { margin-inline-start: var(--s2); }
 .ct-boxhead .ct-spacer { flex: 1; }
-.ct-boxhead .list-search { display: flex; margin: 0; }
-.ct-boxhead .list-search .text-input { inline-size: 11rem; min-block-size: 2rem; padding-block: var(--s1); margin: 0; }
+/* The search box gives way, so that the head stays one row where it can. */
+.ct-boxhead .list-search { display: flex; margin: 0; flex-basis: 4rem; min-inline-size: 4rem; }
+.ct-boxhead .list-search .text-input { inline-size: 11rem; min-inline-size: 0; min-block-size: 2rem; padding-block: var(--s1); margin: 0; }
 .ct-boxhead .list-search button { position: absolute; inset-inline-start: -999rem; }
 .ct-boxhead .button, .ct-btn { min-block-size: 2rem; padding: var(--s1) var(--s3); font-size: 0.875rem; margin: 0; }
 .ct-btn { display: inline-flex; align-items: center; background: var(--layer-2); color: var(--text); border: 1px solid var(--hairline); border-radius: var(--radius-sm); cursor: pointer; }
@@ -8011,6 +8043,9 @@ a.list-column:hover, a.list-column:focus-visible { background: var(--layer-2); }
 .ct-box:not(:has(.pick-box:checked)) .ct-bulk button { opacity: 0.45; pointer-events: none; }
 details.ct-drop, .ct-boxhead details.list-columns { position: relative; margin: 0; padding: 0; border: 0; }
 details.ct-drop > summary, .ct-boxhead details.list-columns > summary { list-style: none; margin: 0; }
+/* Columns ends the head's row, also when it wraps alone, so its list opens inwards. */
+.ct-boxhead details.list-columns { margin-inline-start: auto; }
+.ct-boxhead details.list-columns > ul { inset-inline: auto 0; }
 details.ct-drop > summary::-webkit-details-marker { display: none; }
 details.ct-drop > summary::before, details.ct-drop > summary::after { content: none; }
 details.ct-drop > ul { position: absolute; inset-inline-end: 0; z-index: 20; min-inline-size: 13rem; margin: var(--s1) 0 0; padding: var(--s2); list-style: none; background: var(--layer-2); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--lift); max-block-size: 70vh; overflow: auto; }
@@ -8036,7 +8071,12 @@ table.ct-list a.ct-newer .icon { inline-size: 1rem; block-size: 1rem; stroke-wid
 /* "Needs update" and "Update all", in the pause button's row. */
 .ct-updates { display: contents; }
 .ct-count { margin-inline-start: var(--s2); padding: 0 var(--s2); border: 1px solid currentColor; border-radius: 999px; }
-.ct-needs-update[aria-current="true"] { background: color-mix(in srgb, currentColor 28%, transparent); box-shadow: inset 0 0 0 1px currentColor; }
+/* Chosen, it looks like the chosen host. :not(#bt) outweighs a theme's own see-through button. */
+a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible), a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible):hover { background: var(--button); color: var(--button-text); border-color: var(--button); font-weight: 600; }
+@media (forced-colors: active) {
+  /* !important: the standard theme's own tint for the chosen button is the more specific rule. */
+  a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible), a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible):hover { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
+}
 /* "What is changing". */
 .changes-page { max-inline-size: 70rem; }
 .change-card { margin-block-end: var(--s3); padding: var(--s3) var(--s4); }
@@ -8095,13 +8135,33 @@ table.ct-list :is(th.ct-name, td.ct-host, td.ports) { max-inline-size: 14rem; ov
   table.ct-list .ct-port, table.ct-list td.mono {
     font-size: 0.75rem; }
 }
+/* A 1440 window with the menus open, in a theme with wide letters: the head closes up, and a
+   table that doesn't fit takes a second line for headings and states before it scrolls. */
+@container ct-main (max-width: 60rem) {
+  /* Only the Containers list's head, the one with the search box: no other head is this full. */
+  .ct-boxhead:has(> .list-search) { column-gap: var(--s1); padding-inline: var(--s2); }
+  .ct-boxhead:has(> .list-search) .ct-bulk button { padding-inline: var(--s1); }
+  .ct-boxhead:has(> .list-search) .ct-bulk button.ct-kill { margin-inline-start: var(--s2); }
+  /* Kill stands before Columns (or Add, where there is one): 8px against a wrong click, gap and all. */
+  .ct-boxhead:has(> .list-search) .ct-bulk { margin-inline-end: var(--s1); }
+  table.container-table.ct-list.ct-rows thead th, table.container-table.ct-list.ct-rows td.ct-state, table.container-table.ct-list.ct-rows td.ct-state .chip { white-space: normal; }
+}
+/* One button more in the head than other lists have, so it wraps from a wider list on. */
+@container ct-main (max-width: 72rem) {
+  /* With "Update in the window" the actions can't share the first row: they take the second,
+     Columns at its end. The spacer is the break, a row of no height between two half gaps. */
+  .ct-boxhead:has(.ct-bulk button[value="update-window"]) { row-gap: var(--s1); }
+  .ct-boxhead:has(.ct-bulk button[value="update-window"]) .ct-spacer { flex: 0 0 100%; block-size: 0; }
+  .ct-boxhead:has(.ct-bulk button[value="update-window"]) .list-search { flex: 0 1 11rem; }
+}
 /* Pods: a row for the pod, its containers under it. The script opens and closes
    them; without it (no can-pick-all) every pod is open and its name is plain text. */
-.pod-toggle { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--s1); max-inline-size: 100%; margin-inline-start: -0.2rem; cursor: pointer; color: var(--text); font-weight: 700; border-radius: var(--radius-sm); }
-.pod-toggle:hover { color: var(--accent); }
+.pod-toggle { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--s1); max-inline-size: 100%; margin-inline-start: -0.2rem; cursor: pointer; color: var(--link); font-weight: 700; border-radius: var(--radius-sm); }
 .pod-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pod-toggle .icon { flex: none; inline-size: 1.125rem; block-size: 1.125rem; color: var(--accent); transition: rotate 140ms ease-out; }
 .pod-toggle[aria-expanded="true"] .icon { rotate: 90deg; }
+/* The name is in the links' colour, like every other name in the list. */
+.pod-name { color: var(--link); }
 .pod-row small { display: block; padding-inline-start: 1.2rem; color: var(--muted); font-weight: 400; white-space: normal; }
 .can-pick-all .pod-name, html:not(.can-pick-all) :is(.pod-toggle, .pod-newer, [data-pod-pick]), .can-pick-all table.container-table.ct-list tr.pod-shut { display: none; }
 /* Until the script has run, the rows of pods wait out of sight, so shut pods don't show open
@@ -8486,7 +8546,7 @@ table.subdomain-rows td.pick-cell { inline-size: 2.5rem; }
 .log-line-copy:hover, .log-line-copy:focus-visible { color: var(--text); }
 
 /* The pane menu's note on whether a newer image waits (plain text, not a control). */
-.ct-more-list .lr-note { padding: var(--s1) var(--s3); color: var(--muted); font-size: 0.875em; }
+.ct-more-list .lr-note, .ct-more-list form > .hint { display: block; margin: 0; padding: var(--s1) var(--s3); color: var(--muted); font-size: 0.875em; }
 
 /* "Copied", for a moment, after a copy on the Logs screen. */
 .lr-toast {

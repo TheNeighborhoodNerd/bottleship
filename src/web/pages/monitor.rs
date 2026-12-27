@@ -78,8 +78,8 @@ impl Showing {
     fn text(self) -> Text {
         match self {
             Self::All => Text::MonitorAllFilter,
-            Self::Up => Text::MonitorUpCount,
-            Self::Down => Text::MonitorDownCount,
+            Self::Up => Text::UptimeUp,
+            Self::Down => Text::UptimeDown,
             Self::Paused => Text::MonitorPausedFilter,
         }
     }

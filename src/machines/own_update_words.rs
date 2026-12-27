@@ -88,6 +88,24 @@ pub fn button_for(hosts: usize) -> String {
     }
 }
 
+/// Over the list of several hosts. The ones a stopped run never got to aren't
+/// finished (2026-12-26).
+pub fn count(list: &[OwnUpdate]) -> String {
+    let ran = list
+        .iter()
+        .filter(|one| matches!(one.state, State::Ended(_)))
+        .count();
+    let not_started = list
+        .iter()
+        .filter(|one| one.state == State::NotStarted)
+        .count();
+    let count = super::words::run_count(ran, list.len());
+    match not_started {
+        0 => count,
+        _ => format!("{count}, {not_started} not started"),
+    }
+}
+
 /// The short word beside a host's name.
 pub fn state_word(one: &OwnUpdate) -> &'static str {
     match one.state {

@@ -121,5 +121,5 @@ fn update_word_removed_refuses_the_queued_item() {
     queue(&db, &id, "web", None, 10).unwrap();
     let item = waiting(&db, &id).unwrap().remove(0);
     let why = refusal(&db, &id, &item).unwrap().unwrap();
-    assert!(why.contains("update"), "{why}");
+    assert!(why.contains("“Update to the newest image”"), "{why}");
 }

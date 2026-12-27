@@ -648,14 +648,13 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     // Online, the admin may keep Bottleship's admin pages to the home network or
     // VPN (f71). Admins away from home see a page saying so; the way back
     // is to connect from home, or `bottleship offline` on the server.
-    if exposure == Exposure::Online
+    let admin_shut = exposure == Exposure::Online
         && gate_settings.admin_home_only
         // Only ever switched on while trusted; if trust went, it can't lock
         // the admins out of the page that restores it.
         && gate_settings.home_trust.trusts(arrived.proxy)
-        && is_admin_path(request.uri().path())
-        && !arrived.at_home(&state.home_networks)
-    {
+        && !arrived.at_home(&state.home_networks);
+    if admin_shut && is_admin_path(request.uri().path()) {
         return (
             StatusCode::FORBIDDEN,
             "Bottleship's admin pages only open from the home network (or its VPN). Connect from home and try again.",
@@ -805,6 +804,7 @@ async fn gate(State(state): State<AppState>, mut request: Request, next: Next) -
     };
     // The Containers menu is folded in this browser: only its cookie says so.
     let shell = shell::Shell {
+        admin_shut,
         section_folded: hosted::cookie_value(
             request.headers(),
             shell::section_cookie_name(exposure),

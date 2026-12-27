@@ -106,6 +106,9 @@ pub struct Shell {
     /// Someone is signed in, but this page is drawn without the frame (the
     /// invite pages): the top bar must not offer them "Sign in".
     pub signed_in_plain: bool,
+    /// The admin pages don't open from here: they are kept to the home
+    /// network, and this visitor is away from it.
+    pub admin_shut: bool,
 }
 
 /// One item of a person's own menu, with where it leads for them.
@@ -477,6 +480,8 @@ pub async fn build(
         menu: menu.into(),
         items: assemble(&found, &rows, &viewer).into(),
         signed_in_plain: false,
+        // The caller knows where the visitor is.
+        admin_shut: false,
         section_folded: false,
         beside: None,
         logs_view: crate::web::logs_view::LogsView::default(),

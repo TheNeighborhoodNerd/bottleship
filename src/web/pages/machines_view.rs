@@ -472,6 +472,7 @@ pub(crate) async fn table_extra(
         })
         .await;
     let newer = context.state.db.read(machines::updates::all).await;
+    let hub = machines::Hub::new(context.state.db.clone());
     if let Ok(rows) = newer {
         // Only where updating is still allowed, as on "What is changing".
         for row in rows.into_iter().filter(|row| {
@@ -479,10 +480,15 @@ pub(crate) async fn table_extra(
                 machine.id == row.machine_id && machine.allowed.iter().any(|word| word == "update")
             })
         }) {
-            let why = machines::updates::held_reason(&row);
+            let held = machines::updates::held_reason(&row);
+            let away = held.is_none()
+                && machines::updates::held_now(&row, hub.is_connected(&row.machine_id)).is_some();
             let key = (row.machine_id, row.container);
-            if let Some(why) = why {
+            if let Some(why) = held {
                 extra.held.insert(key.clone(), why);
+            }
+            if away {
+                extra.away.insert(key.clone());
             }
             if row.state == ghostship_proto::updates::UpdateState::Newer {
                 if !row.volumes.is_empty() {

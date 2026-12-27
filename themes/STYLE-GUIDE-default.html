@@ -477,7 +477,12 @@ html.a11y-contrast .chart-card { --chart-2: var(--text); --chart-3: var(--done);
 
 /* --- Status: the checks as glass cards, the traces glowing --- */
 :root .monitor-count strong { font-family: var(--font-body); font-size: 1.75rem; font-weight: 500; letter-spacing: -0.04em; }
-:root .monitor-row > .monitor-row-link { border-color: color-mix(in srgb, var(--beat-up) 24%, transparent); border-radius: var(--radius); background: radial-gradient(120% 80% at 50% 115%, color-mix(in srgb, var(--beat-up) calc(var(--punch) * 30%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+/* A row's edge and light say how its check is, as on the light side: green up, red down, grey otherwise. */
+:root .monitor-row > .monitor-row-link { --check-light: var(--lit-slate); border-color: color-mix(in srgb, var(--check-light) 24%, transparent); border-radius: var(--radius); background: radial-gradient(120% 80% at 50% 115%, color-mix(in srgb, var(--check-light) calc(var(--punch) * 30%), transparent), transparent), var(--surface); box-shadow: var(--shine); }
+:root .monitor-row > .monitor-row-link:has(.status-up) { --check-light: var(--beat-up); }
+:root .monitor-row.monitor-down > .monitor-row-link { --check-light: var(--beat-down); }
+/* --punch is 0 under more contrast, where the edge stays the plain one. */
+:root .monitor-row.monitor-down:not(:where(.is-open)) > .monitor-row-link { border-color: color-mix(in srgb, var(--beat-down) calc(var(--punch) * 24%), var(--hairline)); }
 :root .monitor-row > .monitor-row-link:hover { border-color: color-mix(in srgb, var(--link) 60%, transparent); }
 :root .status-light.status-up { border-color: color-mix(in srgb, var(--done) 55%, transparent); background: color-mix(in srgb, var(--done) 10%, var(--surface)); }
 :root .uptime-strip li.day-good { background: color-mix(in srgb, var(--done) 60%, var(--surface)); }
@@ -717,6 +722,8 @@ html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.st
   background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); font-weight: 600;
 }
 :root .machine-tabs a:hover { background: color-mix(in srgb, var(--here) 10%, transparent); }
+/* "Needs update" is a button, not a choice, and is tinted like one while chosen. */
+:root a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible), :root a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible):hover { background: color-mix(in srgb, var(--here) 20%, transparent); border-color: var(--here); color: var(--text); font-weight: 600; }
 :root .list-pages a:hover, :root .list-pages a:focus-visible { background: color-mix(in srgb, var(--here) 12%, transparent); }
 :root .list-pages a[aria-current="page"] { background: color-mix(in srgb, var(--here) 20%, transparent); box-shadow: inset 0 0 0 1px var(--here); }
 :root .tab-count, :root .section-tabs .tab-count { border-radius: 0.375rem; background: color-mix(in srgb, var(--here) 16%, transparent); color: var(--text); }
@@ -793,10 +800,10 @@ html.a11y-contrast :is(.sidebar a[aria-current]:not(.icon-button), .sidebar a.st
    so every control's edge goes back to the strong border colour (the text colour for the chosen
    and the hovered one). The corners stay small. */
 html.a11y-contrast .text-input, html.a11y-contrast select, html.a11y-contrast textarea, html.a11y-contrast .button:not(.button-danger), html.a11y-contrast .choice a, html.a11y-contrast .machine-tabs a, html.a11y-contrast .net-filters a, html.a11y-contrast .monitor-tools .net-filters a, html.a11y-contrast .uptime-shows .chip, html.a11y-contrast .board-pills a, html.a11y-contrast .view-switch a, html.a11y-contrast .view-switch strong, html.a11y-contrast .net-pill-btn, html.a11y-contrast .local-badge, html.a11y-contrast .status-light, html.a11y-contrast .net-side-toggle, html.a11y-contrast .net-ib, html.a11y-contrast .theme-in-use, html.a11y-contrast .choice > label, html.a11y-contrast .bell-tabs a, html.a11y-contrast input[type="checkbox"]:not(.switch *), html.a11y-contrast input[type="radio"] { border-color: var(--border) !important; }
-html.a11y-contrast .choice a[aria-current], html.a11y-contrast .machine-tabs a[aria-current], html.a11y-contrast .net-filters a[aria-current], html.a11y-contrast .monitor-tools .net-filters a[aria-current], html.a11y-contrast .uptime-shows .chip[aria-current], html.a11y-contrast .board-pills a[aria-current], html.a11y-contrast .view-switch strong[aria-current], html.a11y-contrast .text-input:hover, html.a11y-contrast select:hover, html.a11y-contrast textarea:hover, html.a11y-contrast .button-secondary:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .machine-tabs a:hover, html.a11y-contrast .net-filters a:hover, html.a11y-contrast .uptime-shows .chip:hover, html.a11y-contrast .board-pills a:hover { border-color: var(--text) !important; }
+html.a11y-contrast .choice a[aria-current], html.a11y-contrast .machine-tabs a[aria-current], html.a11y-contrast .net-filters a[aria-current], html.a11y-contrast .monitor-tools .net-filters a[aria-current], html.a11y-contrast .uptime-shows .chip[aria-current], html.a11y-contrast .board-pills a[aria-current], html.a11y-contrast .view-switch strong[aria-current], html.a11y-contrast .text-input:hover, html.a11y-contrast select:hover, html.a11y-contrast textarea:hover, html.a11y-contrast .button-secondary:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .choice a:hover, html.a11y-contrast .machine-tabs a:hover, html.a11y-contrast .net-filters a:hover, html.a11y-contrast .uptime-shows .chip:hover, html.a11y-contrast .board-pills a:hover, html.a11y-contrast .ct-needs-update[aria-current] { border-color: var(--text) !important; }
 @media (prefers-contrast: more) {
   :root .text-input, :root select, :root textarea, :root .button:not(.button-danger), :root .choice a, :root .machine-tabs a, :root .net-filters a, :root .monitor-tools .net-filters a, :root .uptime-shows .chip, :root .board-pills a, :root .view-switch a, :root .view-switch strong, :root .net-pill-btn, :root .local-badge, :root .status-light, :root .net-side-toggle, :root .net-ib, :root .theme-in-use, :root .choice > label, :root .bell-tabs a, :root input[type="checkbox"]:not(.switch *), :root input[type="radio"] { border-color: var(--border) !important; }
-  :root .choice a[aria-current], :root .machine-tabs a[aria-current], :root .net-filters a[aria-current], :root .monitor-tools .net-filters a[aria-current], :root .uptime-shows .chip[aria-current], :root .board-pills a[aria-current], :root .view-switch strong[aria-current], :root .text-input:hover, :root select:hover, :root textarea:hover, :root .button-secondary:hover, :root .choice a:hover, :root .choice a:hover, :root .machine-tabs a:hover, :root .net-filters a:hover, :root .uptime-shows .chip:hover, :root .board-pills a:hover { border-color: var(--text) !important; }
+  :root .choice a[aria-current], :root .machine-tabs a[aria-current], :root .net-filters a[aria-current], :root .monitor-tools .net-filters a[aria-current], :root .uptime-shows .chip[aria-current], :root .board-pills a[aria-current], :root .view-switch strong[aria-current], :root .text-input:hover, :root select:hover, :root textarea:hover, :root .button-secondary:hover, :root .choice a:hover, :root .choice a:hover, :root .machine-tabs a:hover, :root .net-filters a:hover, :root .uptime-shows .chip:hover, :root .board-pills a:hover, :root .ct-needs-update[aria-current] { border-color: var(--text) !important; }
 }
 /* Light: the map's ground is mid grey, where Default's light teal and amber (#0b7a73, #94610a) are about as
    faint as the old blue and violet (2.0:1 and 2.0:1, against 2.0:1 and 2.2:1). A quarter darker keeps the
@@ -979,6 +986,8 @@ LIGHT body main :is(.monitor-row > .monitor-row-link, .machine-card) { border-bl
 LIGHT body main .monitor-row > .monitor-row-link { border-block-start-color: var(--lit-slate); }
 LIGHT body main .monitor-row:has(.status-up) > .monitor-row-link { border-block-start-color: var(--lit-green); }
 LIGHT body main .monitor-row.monitor-down > .monitor-row-link { border-block-start-color: #ff6b6b; }
+/* The tick sits under that edge, level with the row's words. */
+LIGHT body main .monitor-tick { inset-block-start: 10px; }
 LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form)) { background: #ffffff; border: 0; border-block-start: 10px solid var(--here); padding: var(--s3) var(--s4) var(--s4); box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
 LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form))::before { content: none; }
 LIGHT body.in-settings .save-bar { border-block-start: 2px solid #000000; }
@@ -1005,6 +1014,7 @@ LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .c
 LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover { background: var(--here); }
 LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] { background: #000000; color: #ffffff; }
 LIGHT body main .choice a[aria-current] * { color: #ffffff; }
+LIGHT body main a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible), LIGHT body main a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible):hover { background: #000000; border-color: #000000; color: #ffffff; }
 LIGHT body .tabs a { color: #000000; }
 LIGHT body .tabs a[aria-current] { background: #000000; color: #ffffff; border-color: #000000; }
 LIGHT body main p a:not([class]) { text-decoration: underline; }

@@ -114,6 +114,22 @@ pub fn anchor(machine: &str, container: &str) -> String {
     ["c-", machine, "-", container].concat()
 }
 
+/// Why a listed container gets no tick: it isn't this admin's to update, it
+/// can't be updated from here, or its host isn't connected.
+fn why_no_tick(row: &UpdateRow, locked: bool, connected: bool) -> Option<String> {
+    if locked {
+        Some(words::LOGS_OWNER_ONLY.to_string())
+    } else if row.can_update && words::container_name_ok(&row.container) {
+        updates::held_now(row, connected)
+    } else {
+        Some(
+            row.why_not
+                .clone()
+                .unwrap_or_else(|| words::CHANGES_NOT_CHECKED.to_string()),
+        )
+    }
+}
+
 /// The containers with a newer image on machines that still allow updating,
 /// or on the one host named.
 async fn items(
@@ -129,6 +145,7 @@ async fn items(
         .map_err(AuthError::Db)?;
     let mut owners: Vec<(String, bool)> = Vec::new();
     let mut found = Vec::new();
+    let hub = machines::Hub::new(context.state.db.clone());
     for row in rows {
         let allowed = list.iter().any(|machine| {
             machine.id == row.machine_id
@@ -151,17 +168,7 @@ async fn items(
                 locked
             }
         };
-        let why = if locked {
-            Some(words::LOGS_OWNER_ONLY.to_string())
-        } else if row.can_update && words::container_name_ok(&row.container) {
-            None
-        } else {
-            Some(
-                row.why_not
-                    .clone()
-                    .unwrap_or_else(|| words::CHANGES_NOT_CHECKED.to_string()),
-            )
-        };
+        let why = why_no_tick(&row, locked, hub.is_connected(&row.machine_id));
         found.push(Item { row, why });
     }
     Ok(found)
