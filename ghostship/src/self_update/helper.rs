@@ -527,8 +527,11 @@ async fn make_new(docker: &Docker, journal: &Journal, new: &str) -> Result<(), S
                 .inspect_container(&journal.old_id, None)
                 .await
                 .map_err(|error| error.to_string())?;
+            // Its own user-namespace words are set from the journal below, so
+            // no socket is asked here.
             let (mut body, networks) = update::made_again(
                 docker,
+                "",
                 &old,
                 &journal.old_image,
                 &journal.old_id,

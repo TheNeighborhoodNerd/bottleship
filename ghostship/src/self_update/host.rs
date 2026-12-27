@@ -13,6 +13,7 @@ use bollard::models::{
     MountType, RestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder};
+use ghostship_engine::update::keep_id_of;
 use ghostship_engine::{containers, libpod, systemd, update};
 use ghostship_proto::progress::UpdateProgress;
 use ghostship_proto::self_update::{
@@ -263,14 +264,11 @@ async fn look(settings: &Settings, seen: &mut Seen) -> Result<Here, No> {
         .and_then(|host| host.userns_mode.clone())
         .filter(|mode| !mode.is_empty());
     let userns = match said.as_deref() {
-        Some("private") if podman => {
-            let path = ["containers/", own_id.as_str(), "/json"].concat();
-            let answer = libpod::get(Path::new(&settings.socket), &path)
+        Some("private") if podman => Some(
+            keep_id_of(&settings.socket, &own_id)
                 .await
-                .map_err(|_| Blocked::Other)?;
-            let answer = serde_json::from_slice(&answer).map_err(|_| Blocked::Other)?;
-            Some(keep_id(&answer).ok_or(Blocked::Other)?)
-        }
+                .ok_or(Blocked::Other)?,
+        ),
         _ => said,
     };
     // The helper finds its journal in the same data folder.
@@ -285,22 +283,6 @@ async fn look(settings: &Settings, seen: &mut Seen) -> Result<Here, No> {
         runs,
         userns,
     })
-}
-
-/// Keep-id as words, from the mappings in Podman's own inspect: the account
-/// (0 to the engine) is one ID inside. `None`: mapped some other way.
-fn keep_id(inspect: &serde_json::Value) -> Option<String> {
-    let own = |map: &str| {
-        inspect["HostConfig"]["IDMappings"][map]
-            .as_array()?
-            .iter()
-            .find_map(|entry| entry.as_str()?.strip_suffix(":0:1")?.parse::<u32>().ok())
-    };
-    Some(format!(
-        "keep-id:uid={},gid={}",
-        own("UidMap")?,
-        own("GidMap")?
-    ))
 }
 
 /// `podman update --restart` came in Podman 5.1.
@@ -957,18 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn keep_id_is_read_from_the_mappings_and_old_podman_is_told_apart() {
-        let said = |uid: &str, gid: &str| {
-            serde_json::json!({"HostConfig": {"IDMappings": {
-                "UidMap": ["0:1:1001", uid], "GidMap": ["0:1:1001", gid]}}})
-        };
-        assert_eq!(
-            keep_id(&said("1001:0:1", "61000:0:1")).as_deref(),
-            Some("keep-id:uid=1001,gid=61000")
-        );
-        // `nomap`, `auto` and hand-made maps give the account no ID inside.
-        assert_eq!(keep_id(&said("0:1:65536", "1001:0:1")), None);
-        assert_eq!(keep_id(&serde_json::json!({"HostConfig": {}})), None);
+    fn old_podman_is_told_apart() {
         for (version, takes) in [
             ("5.1.0", true),
             ("5.7.0-rc1", true),
