@@ -37,6 +37,27 @@ LIGHT body .sidebar a.status-down > .count, LIGHT body .bell-count { background:
 LIGHT body :is(.site-header, .top-tabs) { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
 LIGHT body .day { background: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff); border: 0; }
 LIGHT body .globe-stage canvas, LIGHT body .globe-stage svg { filter: brightness(0); opacity: 0.35; }
+/* A dashboard's globe (2026-12-27, picked by the owner from a mock-up): its band goes behind the
+   planet, which is a deep shade of the band with lighter land. globe.js draws with these. */
+LIGHT body.on-board.has-globe {
+  --band: color-mix(in srgb, var(--here) var(--band-share, 100%), #ffffff);
+  --globe-sea: color-mix(in srgb, var(--band) 60%, #000000); --globe-sea-edge: color-mix(in srgb, var(--band) 75%, #000000);
+}
+@supports (color: oklch(from red l c h)) {
+  LIGHT body.on-board.has-globe { --globe-sea: oklch(from var(--band) calc(l - 0.27) calc(c * 1.15) h); --globe-sea-edge: oklch(from var(--band) calc(l - 0.17) calc(c * 1.15) h); }
+}
+/* A globe colour the owner picked is a deep one already (globe.js), and its band pale. */
+LIGHT body.on-board.has-globe[style*="--here"] { --globe-sea: var(--here); --globe-sea-edge: color-mix(in srgb, var(--here) 70%, var(--band)); }
+LIGHT body.on-board.has-globe .day { background: none; }
+/* Narrow: the words are as wide as the page (colour.css), so the band stays over the planet. */
+@media (max-width: 75rem) { LIGHT body.on-board.has-globe .day { background: var(--band); } }
+LIGHT body.on-board.has-globe .day::before { background: var(--band); }
+/* Plain as far as the words go (26rem and the page's edge). */
+LIGHT body.on-board.has-globe .globe-stage .globe-fade { --globe-ground: var(--band); --globe-aside: linear-gradient(to right, var(--band) max(36%, 29rem), transparent max(68%, 45rem)); }
+LIGHT body.on-board.has-globe .globe-stage canvas { filter: none; opacity: 1; }
+/* The globe in dots: white ones, as light on the planet under them. */
+LIGHT body.on-board.has-globe .globe-stage { background: var(--band); }
+LIGHT body.on-board.has-globe .globe-stage > div:not(.globe-fade) { mix-blend-mode: screen; opacity: 0.6; }
 
 /* --- Black icons; inside a button or a filter they follow its words --- */
 LIGHT body :is(.sidebar, .site-header, .settings-menu, .top-tabs, .board-head, main) svg.icon:has(> use) { color: #000000; }

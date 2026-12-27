@@ -29,6 +29,10 @@
   above the large picture names the theme, with its colour set when one is chosen, and the picture
   is the light or dark side you see, or your device's while you follow it. A theme refused on Apply
   is no longer shown there as if it were in use.
+- **The Default theme's light dashboards show the globe (fix).** The solid strip at the top covered
+  it. The globe is now a deep shade of the strip's colour with lighter land, in every style, place
+  and colour you can pick for it. On a window narrower than 1200 pixels the strip stays plain, so
+  the words over it can be read.
 - **The Save bar in Settings → General goes across the whole page (fix).** It saves every card
   there, and stood under the last column only. A field reached with Tab is no longer left behind
   a Save bar.
