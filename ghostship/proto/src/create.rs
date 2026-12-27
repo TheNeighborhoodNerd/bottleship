@@ -21,6 +21,9 @@ pub const FEATURE_CREATE: &str = "container_create";
 pub const WORD: &str = "create";
 /// Ghostship publishes each port on the address the request names.
 pub const FEATURE_PORT_ADDRESSES: &str = "port_addresses";
+/// A container made from another one's form (Edit, Duplicate) keeps the
+/// settings the form doesn't show. Bottleship saves neither without it.
+pub const FEATURE_EDIT_KEEPS: &str = "edit_keeps_settings";
 pub const MAX_ITEMS: usize = 64;
 pub const MAX_TEXT: usize = 4096;
 

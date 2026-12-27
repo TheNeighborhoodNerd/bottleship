@@ -12,8 +12,8 @@
 
 use axum::response::Response;
 use ghostship_proto::create::{
-    ContainerSpec, FEATURE_CREATE, FEATURE_PORT_ADDRESSES, WORD, more_power, quadlet_text,
-    spec_problem,
+    ContainerSpec, FEATURE_CREATE, FEATURE_EDIT_KEEPS, FEATURE_PORT_ADDRESSES, WORD, more_power,
+    quadlet_text, spec_problem,
 };
 use ghostship_proto::stacks::Engine;
 use ghostship_proto::stacks::powers::{Limits, writes_stacks};
@@ -317,6 +317,12 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
             why,
         );
     }
+    if let Some(why) = copying_off(mode, from.as_deref(), &loaded.machine.features) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            why,
+        );
+    }
     let form = match (&from, mode) {
         (Some(from), Mode::Duplicate | Mode::Edit) => {
             let hub = machines::Hub::new(context.state.db.clone());
@@ -410,6 +416,19 @@ pub(super) async fn log(
     }
 }
 
+/// Why saving from an existing container is off here, or `None` where it is
+/// on. A copy is made from the form alone (by Ghostship, or as a `.container`
+/// file written here), so Duplicate is off everywhere. Edit is on where the
+/// host's Ghostship keeps the settings the form doesn't show.
+fn copying_off(mode: Mode, from: Option<&str>, features: &[String]) -> Option<&'static str> {
+    match mode {
+        Mode::Add if from.is_none() => None,
+        Mode::Edit if features.iter().any(|word| word == FEATURE_EDIT_KEEPS) => None,
+        Mode::Edit => Some(words::FORM_EDIT_OFF),
+        Mode::Add | Mode::Duplicate => Some(words::FORM_COPY_OFF),
+    }
+}
+
 /// Whether the form would be filled without this container's ports: an older
 /// Ghostship lists none for a stopped container on Docker.
 fn ports_unread(state: &str, podman: bool, features: &[String]) -> bool {
@@ -445,6 +464,13 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
+    // Also for a form that was already open, or a request made by hand.
+    if let Some(why) = copying_off(mode, from.as_deref(), &loaded.machine.features) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            why,
+        );
+    }
     if mode != Mode::Add && !from_this_form(&answers) {
         return crate::web::pages::admin_stack_edit::problem_page(
             &heading(mode, &loaded.machine.name),
