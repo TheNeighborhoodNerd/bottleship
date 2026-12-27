@@ -2,6 +2,13 @@
 
 ## Unreleased (0.0.7)
 
+- **A taken container or pod name is refused (fix).** Podman starts a quadlet with `--replace`, so a
+  new or changed stack took over a container or pod that already had its name, running or not. Now a
+  write, deploy, start, restart or undo is refused and says which name: pick another, or remove the
+  old one first. So are two files asking for one name. A file that leaves `ContainerName=` out gets
+  `systemd-<unit>`, checked the same. A converted stack still takes over its own compose project's
+  containers. If Podman can't be asked, nothing is written or started; Stop and Remove work as
+  before. Update Ghostship on your hosts to get this.
 - **A compose stack can have a file named `.env` (fix).** Writing one was refused, so Import
   couldn't bring a stack's variables over, and a stack with a `.env` on its host couldn't be
   changed, deployed or removed. Of names starting `COMPOSE_`, only `COMPOSE_PROJECT_NAME` and

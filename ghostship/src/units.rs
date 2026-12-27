@@ -12,6 +12,8 @@
 
 use std::time::Duration;
 
+use ghostship_engine::taken::{self, Claim, Podman};
+use ghostship_proto::stacks::files::project_in;
 use ghostship_proto::units::{MAX_DESCRIPTION, MAX_UNITS, Unit, UnitAction, unit_allowed};
 use zbus::Connection;
 
@@ -236,6 +238,36 @@ pub async fn read_within(settings: &Settings) -> Option<Vec<Unit>> {
     }
 }
 
+/// Why a quadlet's unit mustn't start: it would take a name over from
+/// something that isn't its own.
+async fn name_taken(
+    settings: &Settings,
+    bus: &Connection,
+    found: &Raw,
+) -> Result<Option<String>, String> {
+    if !crate::systemd::made_by_quadlet(bus, &found.id).await? {
+        return Ok(None);
+    }
+    let claims: Vec<Claim> = crate::systemd::replaced_names(bus, &found.id)
+        .await?
+        .into_iter()
+        .map(|(pod, name)| Claim {
+            by: found.id.clone(),
+            pod,
+            name,
+            units: vec![found.id.clone()],
+            project: project_in(&found.description).map(str::to_string),
+        })
+        .collect();
+    let podman = Podman {
+        socket: &settings.socket,
+    };
+    if claims.is_empty() || podman.is_another_engine().await {
+        return Ok(None);
+    }
+    Ok(taken::refusal(&podman, &claims).await)
+}
+
 /// Starts, stops or restarts one named unit, after every check, again here
 /// (the alias check included).
 pub async fn act(
@@ -255,6 +287,11 @@ pub async fn act(
         return Err(format!("{unit} isn't there to {}", action.word()));
     }
     to_unit(unit, &found)?;
+    if action != UnitAction::Stop
+        && let Some(why) = name_taken(settings, &bus, &found).await?
+    {
+        return Err(format!("{unit} wasn't started: {why}"));
+    }
     // The checked real name, not the one typed (which may be an alias).
     crate::systemd::act(&bus, &found.id, as_container_action(action))
         .await

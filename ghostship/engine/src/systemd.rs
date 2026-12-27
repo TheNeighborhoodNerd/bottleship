@@ -98,6 +98,67 @@ pub fn creates_pod(commands: &[ExecCommand], name: &str) -> bool {
     })
 }
 
+/// The name a command takes over from whatever has it: `podman run
+/// --replace --name X` (a container) or `podman pod create --replace --name
+/// P`. `argv`: program first. The first `--name` after the command is
+/// quadlet's own.
+pub fn replaced_name(argv: &[String]) -> Option<(bool, String)> {
+    let program = argv.first()?;
+    if program.rsplit('/').next() != Some("podman") {
+        return None;
+    }
+    let (pod, after) = argv.iter().enumerate().find_map(|(at, arg)| {
+        let next = argv.get(at + 1).map(String::as_str);
+        match (arg.as_str(), next) {
+            ("run", _) => Some((false, at + 1)),
+            ("pod", Some("create")) => Some((true, at + 2)),
+            _ => None,
+        }
+    })?;
+    let rest = argv.get(after..)?;
+    if !rest
+        .iter()
+        .any(|arg| arg == "--replace" || arg == "--replace=true")
+    {
+        return None;
+    }
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        if word == "--name" {
+            return words.next().map(|name| (pod, name.clone()));
+        }
+        if let Some(name) = word.strip_prefix("--name=") {
+            return Some((pod, name.to_string()));
+        }
+    }
+    None
+}
+
+/// The names a unit's commands would take over, as systemd has them (with
+/// drop-ins and specifiers filled in).
+pub async fn replaced_names(bus: &Connection, unit: &str) -> Result<Vec<(bool, String)>, String> {
+    let path = unit_path(bus, unit).await?;
+    let service = proxy(bus, &path, SERVICE).await?;
+    let mut found = Vec::new();
+    for property in ["ExecStartPre", "ExecStart"] {
+        let commands: Vec<ExecCommand> =
+            service.get_property(property).await.map_err(|e| said(&e))?;
+        found.extend(
+            commands
+                .iter()
+                .filter_map(|(_, argv, ..)| replaced_name(argv)),
+        );
+    }
+    Ok(found)
+}
+
+/// Where systemd says the unit comes from: a quadlet `.container` or `.pod`
+/// file, whose names are checked before a start.
+pub async fn made_by_quadlet(bus: &Connection, unit: &str) -> Result<bool, String> {
+    let (_, source) = load_state(bus, unit).await?;
+    Ok(quadlet_source(&source, ".container") || quadlet_source(&source, ".pod"))
+}
+
 /// The unit that runs this quadlet pod, checked as for containers: made
 /// from a `.pod` quadlet file, and its `pod create` names this very pod.
 pub async fn pod_unit_for(bus: &Connection, pod: &str, unit: &str) -> Result<String, String> {
@@ -609,6 +670,38 @@ mod tests {
             0,
             0,
         )
+    }
+
+    #[test]
+    fn the_name_a_command_takes_over_is_quadlets_own() {
+        let named =
+            |line: &str| replaced_name(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        let container = |name: &str| Some((false, name.to_string()));
+        assert_eq!(
+            named(
+                "/usr/bin/podman run --name systemd-web --cidfile=/run/web.cid --replace --rm -d x"
+            ),
+            container("systemd-web")
+        );
+        assert_eq!(
+            named("/usr/bin/podman --log-level=info run --replace --name=db img server --name x"),
+            container("db")
+        );
+        assert_eq!(
+            named("/usr/bin/podman pod create --infra-name media-infra --replace --name media"),
+            Some((true, "media".to_string()))
+        );
+        // Nothing is taken over without --replace, and only Podman's words count.
+        assert_eq!(named("/usr/bin/podman run --name web img"), None);
+        assert_eq!(
+            named("/usr/bin/podman rm -f -i --cidfile=/run/web.cid"),
+            None
+        );
+        assert_eq!(
+            named("/usr/bin/podman pod start --pod-id-file=/run/x"),
+            None
+        );
+        assert_eq!(named("/usr/bin/docker run --replace --name web img"), None);
     }
 
     #[test]

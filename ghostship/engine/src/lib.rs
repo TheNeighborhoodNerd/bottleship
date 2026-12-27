@@ -36,6 +36,7 @@ pub mod still;
 pub mod storage;
 pub mod storage_create;
 pub mod systemd;
+pub mod taken;
 pub mod terminal;
 pub mod trouble;
 pub mod unreported;
