@@ -30,8 +30,8 @@ Your logo and site name are on the **Branding** tab of **Settings → Appearance
 
 ### The pictures of each theme
 
-Default on the Appearance page shows real screenshots of Bottleship in it, a light and a dark one. The theme in use is shown large
-above the list. Uploaded theme packages show their own `preview.png` or `preview.webp`, or a small
+Default on the Appearance page shows real screenshots of Bottleship in it, a light and a dark one. The theme in use is named and shown
+large above the list, in your light or dark. Uploaded theme packages show their own `preview.png` or `preview.webp`, or a small
 drawing in their colours.
 
 The screenshots live in `themes/<theme>/previews/` and are made by a script, never by hand. After
@@ -41,10 +41,20 @@ changing a theme's colours or fonts, take them again on a computer with Chromium
 cargo build && scripts/theme-previews.sh
 ```
 
-It starts a throwaway Bottleship on port 8599, photographs the sign-in screen in
-each mode with motion off, saves small WebP files (about 25 KB each, 3 MB in all at most) and writes
-the list Bottleship builds them in from (`src/theme/previews_list.rs`). A test fails when a theme
-has no picture or the pictures grow past that size, so CI catches a forgotten one.
+It needs Chromium, Node with the `playwright` package on `NODE_PATH`, Python 3 with Pillow, and the
+internet: the app icons are fetched from the icon library, at the version Bottleship pins. Without
+the internet, give a database that has them in an `icons` table (`slug`, `content_type`, `data`),
+such as a Bottleship database where they were picked: `ICONS_DB=<path>`.
+
+It starts a throwaway Bottleship on port 8599, makes its first account, fills a dashboard with
+invented apps and data (`scripts/theme-previews-demo.py`) and photographs it at 1500x900 in each
+mode with motion off. The pictures are kept at 1000x600 as small WebP files (48 KB each and 3 MB
+in all at most), and the list Bottleship builds them in from is written (`src/theme/previews_list.rs`).
+The script says which picture needed a quality under 50, or was too large and kept the old one. A test
+fails when a theme has no picture or the pictures grow past that size, so CI catches a forgotten one.
+
+The data counts from the day and time the script runs, so the calendar and the clock differ from
+one run to the next. The downloadable themes show the same dashboard: change the data for them too.
 
 ### Apply, and Undo
 
