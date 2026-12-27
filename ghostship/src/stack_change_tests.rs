@@ -4,6 +4,7 @@ use super::*;
 use std::cell::RefCell;
 
 use ghostship_engine::systemd::Acted;
+use ghostship_engine::taken::{Holder, Holders};
 use ghostship_proto::stacks::{StackFileMark, StackKind};
 
 #[derive(Default)]
@@ -13,6 +14,26 @@ struct Fake {
     failing: Vec<String>,
     /// Units loaded from these source paths instead of this stack's files.
     elsewhere: RefCell<Vec<(String, String)>>,
+    /// Containers and pods on the machine: `(pod, name, holder)`.
+    taken: RefCell<Vec<(bool, String, Holder)>>,
+    /// The engine gives no answer.
+    silent: std::cell::Cell<bool>,
+    /// What a unit's commands take over beyond its file: `(unit, name)`.
+    drop_ins: RefCell<Vec<(String, String)>>,
+}
+
+impl Holders for Fake {
+    async fn holder(&self, pod: bool, name: &str) -> Result<Option<Holder>, String> {
+        if self.silent.get() {
+            return Err("Podman didn't answer".into());
+        }
+        Ok(self
+            .taken
+            .borrow()
+            .iter()
+            .find(|(kind, held, _)| *kind == pod && held == name)
+            .map(|(.., holder)| holder.clone()))
+    }
 }
 
 /// Where systemd says a stack unit comes from, as on a rootless machine.
@@ -52,6 +73,15 @@ impl Systemd for Fake {
     }
     async fn reset_failed(&self, unit: &str) {
         self.log.borrow_mut().push(format!("reset-failed {unit}"));
+    }
+    async fn replaced_names(&self, unit: &str) -> Result<Vec<(bool, String)>, String> {
+        Ok(self
+            .drop_ins
+            .borrow()
+            .iter()
+            .filter(|(of, _)| of == unit)
+            .map(|(_, name)| (false, name.clone()))
+            .collect())
     }
 }
 
@@ -170,6 +200,7 @@ fn write_with(
             rootless: false,
             key: &KEY,
             docker: None,
+            names: fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         asked,
@@ -476,6 +507,7 @@ fn remove_then_undo_through_actions() {
                 rootless: false,
                 key: &KEY,
                 docker: None,
+                names: &fake,
                 progress: ghostship_engine::progress::Tracker::silent(),
             },
             StackActRequest {
@@ -551,6 +583,7 @@ fn act_on(at: &Machine, fake: &Fake, action: StackAction, expect: Vec<StackFileM
             rootless: false,
             key: &KEY,
             docker: None,
+            names: fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
@@ -805,6 +838,7 @@ fn a_bad_stack_name_is_refused_for_actions() {
             rootless: false,
             key: &KEY,
             docker: None,
+            names: &fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
@@ -1086,6 +1120,7 @@ fn undo_stops_the_units_of_files_it_takes_away() {
             rootless: false,
             key: &KEY,
             docker: None,
+            names: &fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
@@ -1204,6 +1239,7 @@ fn undo_refuses_an_earlier_version_that_no_longer_passes() {
             rootless: false,
             key: &KEY,
             docker: None,
+            names: &fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
@@ -1263,6 +1299,7 @@ fn remove_stops_the_volume_and_network_units_too() {
             rootless: false,
             key: &KEY,
             docker: None,
+            names: &fake,
             progress: ghostship_engine::progress::Tracker::silent(),
         },
         StackActRequest {
@@ -1321,4 +1358,477 @@ fn both_runs_lines_are_kept_within_the_limit() {
         assert_eq!(both.iter().filter(|l| l.starts_with('a')).count(), of_first);
         assert_eq!(both.last(), Some(&format!("b{}", second - 1)));
     }
+}
+
+// A name that is taken is refused (quadlet starts with `--replace`).
+
+impl Fake {
+    /// A container by this name, made by this unit or compose project.
+    fn has(&self, name: &str, unit: Option<&str>, project: Option<&str>) {
+        self.taken.borrow_mut().push((
+            false,
+            name.to_string(),
+            Holder {
+                unit: unit.map(str::to_string),
+                project: project.map(str::to_string),
+            },
+        ));
+    }
+}
+
+fn named_container(file: &str, name: &str) -> StackFile {
+    StackFile {
+        name: file.into(),
+        text: format!("[Container]\nImage=example.com/web:1\nContainerName={name}\n"),
+    }
+}
+
+/// Writes these files as a new stack.
+fn new_stack(at: &Machine, fake: &Fake, files: Vec<StackFile>, deploy: bool) -> StackDone {
+    write_with(
+        at,
+        fake,
+        &allowed(),
+        request(files, Vec::new(), Vec::new(), deploy),
+    )
+}
+
+fn stack_file(at: &Machine, stack: &str, name: &str, text: &str) {
+    let folder = at.settings.stacks[0].join(stack);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name), text).unwrap();
+}
+
+#[test]
+fn a_taken_container_name_is_refused_before_anything_is_written() {
+    for deploy in [true, false] {
+        let at = machine();
+        let fake = Fake::default();
+        fake.has("web", None, None);
+        let answer = new_stack(
+            &at,
+            &fake,
+            vec![named_container("web.container", "web")],
+            deploy,
+        );
+        assert!(!answer.ok);
+        assert!(
+            answer.message.contains("a container named \"web\""),
+            "{}",
+            answer.message
+        );
+        assert!(on_disk(&at, "web.container").is_none());
+        assert!(fake.log.borrow().is_empty(), "{:?}", fake.log.borrow());
+    }
+    // Without ContainerName= it is systemd-<unit>.
+    let at = machine();
+    let fake = Fake::default();
+    fake.has("systemd-web", Some("other.service"), None);
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![container("web.container", "example.com/web:1")],
+        true,
+    );
+    assert!(!answer.ok);
+    assert!(answer.message.contains("systemd-web"), "{}", answer.message);
+}
+
+#[test]
+fn a_units_own_container_is_deployed_again_as_ever() {
+    let at = machine();
+    let fake = Fake::default();
+    let first = named_container("web.container", "web");
+    assert!(new_stack(&at, &fake, vec![first.clone()], true).ok);
+    fake.has("web", Some("web.service"), None);
+    let mut next = first.clone();
+    next.text = next.text.replace("web:1", "web:2");
+    let answer = write_with(
+        &at,
+        &fake,
+        &allowed(),
+        request(
+            vec![next.clone()],
+            Vec::new(),
+            vec![mark_of(&first.text, "web.container")],
+            true,
+        ),
+    );
+    assert!(answer.ok, "{}", answer.message);
+    for action in [
+        StackAction::Deploy,
+        StackAction::Start,
+        StackAction::Restart,
+    ] {
+        let answer = act_on(&at, &fake, action, Vec::new());
+        assert!(answer.ok, "{action:?}: {}", answer.message);
+    }
+    // The file renamed: the old unit stops first, its container is the
+    // stack's to take over.
+    let answer = write_with(
+        &at,
+        &fake,
+        &allowed(),
+        request(
+            vec![named_container("site.container", "web")],
+            vec!["web.container".to_string()],
+            vec![mark_of(&next.text, "web.container")],
+            true,
+        ),
+    );
+    assert!(answer.ok, "{}", answer.message);
+}
+
+#[test]
+fn a_name_taken_since_stops_start_and_restart_but_never_stop() {
+    let at = machine();
+    let fake = Fake::default();
+    assert!(
+        new_stack(
+            &at,
+            &fake,
+            vec![named_container("web.container", "web")],
+            false
+        )
+        .ok
+    );
+    fake.has("web", None, None);
+    for action in [
+        StackAction::Deploy,
+        StackAction::Start,
+        StackAction::Restart,
+    ] {
+        fake.log.borrow_mut().clear();
+        let answer = act_on(&at, &fake, action, Vec::new());
+        assert!(!answer.ok, "{action:?}");
+        assert!(answer.message.contains("\"web\""), "{}", answer.message);
+        assert!(
+            !fake
+                .log
+                .borrow()
+                .iter()
+                .any(|line| line.starts_with("start ") || line.starts_with("restart ")),
+            "{action:?}: {:?}",
+            fake.log.borrow()
+        );
+    }
+    let stopped = act_on(&at, &fake, StackAction::Stop, Vec::new());
+    assert!(stopped.ok, "{}", stopped.message);
+}
+
+#[test]
+fn an_engine_that_cant_be_asked_starts_nothing_but_stops_and_removes() {
+    let at = machine();
+    let fake = Fake::default();
+    let web = named_container("web.container", "web");
+    assert!(new_stack(&at, &fake, vec![web.clone()], false).ok);
+    fake.silent.set(true);
+    let answer = act_on(&at, &fake, StackAction::Start, Vec::new());
+    assert!(!answer.ok);
+    assert!(
+        answer.message.contains("couldn't ask"),
+        "{}",
+        answer.message
+    );
+    let answer = write_with(
+        &at,
+        &fake,
+        &allowed(),
+        request(
+            vec![named_container("db.container", "db")],
+            Vec::new(),
+            Vec::new(),
+            false,
+        ),
+    );
+    assert!(!answer.ok);
+    assert!(on_disk(&at, "db.container").is_none());
+    assert!(act_on(&at, &fake, StackAction::Stop, Vec::new()).ok);
+    let removed = act_on(
+        &at,
+        &fake,
+        StackAction::Remove,
+        vec![mark_of(&web.text, "web.container")],
+    );
+    assert!(removed.ok, "{}", removed.message);
+}
+
+#[test]
+fn two_files_never_ask_for_one_name() {
+    // In one write.
+    let at = machine();
+    let fake = Fake::default();
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![
+            named_container("a.container", "web"),
+            named_container("b.container", "web"),
+        ],
+        false,
+    );
+    assert!(!answer.ok);
+    assert!(
+        answer.message.contains("a.container and b.container"),
+        "{}",
+        answer.message
+    );
+    assert!(on_disk(&at, "a.container").is_none());
+    // With another stack of this machine, running or not.
+    stack_file(
+        &at,
+        "blog",
+        "blog.container",
+        &named_container("blog.container", "web").text,
+    );
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![named_container("a.container", "web")],
+        false,
+    );
+    assert!(!answer.ok);
+    assert!(
+        answer.message.contains("blog.container"),
+        "{}",
+        answer.message
+    );
+    // A pod and a container may be called the same.
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![StackFile {
+            name: "web.pod".into(),
+            text: "[Pod]\nPodName=web\n".into(),
+        }],
+        false,
+    );
+    assert!(answer.ok, "{}", answer.message);
+}
+
+#[test]
+fn a_name_two_stacks_already_share_doesnt_block_other_edits() {
+    let at = machine();
+    let fake = Fake::default();
+    let web = named_container("web.container", "web");
+    stack_file(&at, "media", "web.container", &web.text);
+    stack_file(
+        &at,
+        "blog",
+        "blog.container",
+        &web.text.replace("web:1", "blog:1"),
+    );
+    let next = web.text.replace("web:1", "web:2");
+    let answer = write_with(
+        &at,
+        &fake,
+        &allowed(),
+        request(
+            vec![StackFile {
+                name: "web.container".into(),
+                text: next,
+            }],
+            Vec::new(),
+            vec![mark_of(&web.text, "web.container")],
+            false,
+        ),
+    );
+    assert!(answer.ok, "{}", answer.message);
+}
+
+#[test]
+fn a_taken_pod_name_is_refused() {
+    let at = machine();
+    let fake = Fake::default();
+    fake.taken
+        .borrow_mut()
+        .push((true, "systemd-media".into(), Holder::default()));
+    let pod = StackFile {
+        name: "media.pod".into(),
+        text: "[Pod]\n".into(),
+    };
+    let answer = new_stack(&at, &fake, vec![pod], false);
+    assert!(!answer.ok);
+    assert!(
+        answer.message.contains("a pod named \"systemd-media\""),
+        "{}",
+        answer.message
+    );
+}
+
+#[test]
+fn a_converted_stack_takes_over_the_compose_projects_containers() {
+    let text = "[Unit]\nDescription=db (from blog)\n\n[Container]\nImage=example.com/db:1\nContainerName=blog-db\n";
+    let db = StackFile {
+        name: "db.container".into(),
+        text: text.into(),
+    };
+    // podman-compose names its containers `<project>_<service>_1` and puts
+    // the same project label on them.
+    for (project, container, taken_over) in [
+        ("blog", "blog-db", true),
+        ("blog", "blog_db_1", true),
+        ("shop", "blog-db", false),
+    ] {
+        let at = machine();
+        let fake = Fake::default();
+        let db = StackFile {
+            name: db.name.clone(),
+            text: db.text.replace("blog-db", container),
+        };
+        fake.has(container, None, Some(project));
+        let answer = new_stack(&at, &fake, vec![db.clone()], false);
+        assert_eq!(answer.ok, taken_over, "{project}: {}", answer.message);
+        // And a later deploy, the file saying the same.
+        if taken_over {
+            let answer = act_on(&at, &fake, StackAction::Deploy, Vec::new());
+            assert!(answer.ok, "{}", answer.message);
+        }
+    }
+}
+
+#[test]
+fn a_running_pod_stack_is_deployed_again() {
+    let at = machine();
+    let fake = Fake::default();
+    fake.elsewhere.borrow_mut().push((
+        "media-pod.service".into(),
+        format!("{HOST}/media/media.pod"),
+    ));
+    let files = vec![
+        StackFile {
+            name: "media.pod".into(),
+            text: "[Pod]\nPodName=media\n".into(),
+        },
+        StackFile {
+            name: "web.container".into(),
+            text: "[Container]\nImage=example.com/web:1\nPod=media.pod\n".into(),
+        },
+        StackFile {
+            name: "backup.container".into(),
+            text: "[Container]\nImage=example.com/backup:1\nContainerName=backup\nPod=media.pod\n"
+                .into(),
+        },
+    ];
+    let first = new_stack(&at, &fake, files, true);
+    assert!(first.ok, "{}", first.message);
+    fake.taken.borrow_mut().push((
+        true,
+        "media".into(),
+        Holder {
+            unit: Some("media-pod.service".into()),
+            project: None,
+        },
+    ));
+    fake.has("systemd-web", Some("web.service"), None);
+    fake.has("backup", Some("backup.service"), None);
+    for action in [StackAction::Deploy, StackAction::Restart] {
+        let answer = act_on(&at, &fake, action, Vec::new());
+        assert!(answer.ok, "{action:?}: {}", answer.message);
+    }
+}
+
+#[test]
+fn stacks_of_files_without_names_ask_the_engine_nothing() {
+    let at = machine();
+    let fake = Fake::default();
+    fake.silent.set(true);
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![StackFile {
+            name: "data.volume".into(),
+            text: "[Volume]\n".into(),
+        }],
+        true,
+    );
+    assert!(answer.ok, "{}", answer.message);
+}
+
+#[test]
+fn undo_to_a_taken_name_stops_and_swaps_nothing() {
+    let at = machine();
+    let fake = Fake::default();
+    let old = named_container("web.container", "web");
+    assert!(new_stack(&at, &fake, vec![old.clone()], false).ok);
+    let new = named_container("web.container", "web2");
+    let changed = write_with(
+        &at,
+        &fake,
+        &allowed(),
+        request(
+            vec![new.clone()],
+            Vec::new(),
+            vec![mark_of(&old.text, "web.container")],
+            false,
+        ),
+    );
+    assert!(changed.ok, "{}", changed.message);
+    fake.has("web", None, None);
+    fake.log.borrow_mut().clear();
+    let answer = act_on(
+        &at,
+        &fake,
+        StackAction::Undo,
+        vec![mark_of(&new.text, "web.container")],
+    );
+    assert!(!answer.ok);
+    assert!(
+        answer.message.starts_with("Nothing was undone:"),
+        "{}",
+        answer.message
+    );
+    assert_eq!(on_disk(&at, "web.container"), Some(new.text));
+    assert!(fake.log.borrow().is_empty(), "{:?}", fake.log.borrow());
+}
+
+#[test]
+fn a_name_only_systemd_knows_is_asked_about_before_a_start() {
+    let at = machine();
+    let fake = Fake::default();
+    // As a drop-in on the machine would.
+    fake.drop_ins
+        .borrow_mut()
+        .push(("web.service".into(), "db".into()));
+    fake.has("db", None, None);
+    let answer = new_stack(
+        &at,
+        &fake,
+        vec![named_container("web.container", "web")],
+        true,
+    );
+    assert!(!answer.ok);
+    assert!(answer.message.contains("\"db\""), "{}", answer.message);
+    assert!(
+        !fake
+            .log
+            .borrow()
+            .iter()
+            .any(|line| line == "restart web.service"),
+        "{:?}",
+        fake.log.borrow()
+    );
+    assert!(on_disk(&at, "web.container").is_none());
+}
+
+#[test]
+fn a_name_only_systemd_fills_in_is_not_written_without_a_start() {
+    let at = machine();
+    let fake = Fake::default();
+    let mut words = allowed();
+    words.push("stack_powers".into());
+    let answer = write_with(
+        &at,
+        &fake,
+        &words,
+        request(
+            vec![named_container("web.container", "web-%H")],
+            Vec::new(),
+            Vec::new(),
+            false,
+        ),
+    );
+    assert!(!answer.ok);
+    assert!(answer.message.contains("web-%H"), "{}", answer.message);
+    assert!(on_disk(&at, "web.container").is_none());
 }

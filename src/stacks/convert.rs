@@ -589,9 +589,10 @@ fn service(project: &Project<'_>, out: &mut Out, name: &str, yaml: &Yaml) {
         }
     }
     let sections = out.containers.entry(name.to_string()).or_default();
-    sections
-        .unit
-        .push(format!("Description={name} (from {})", project.project));
+    sections.unit.push(format!(
+        "Description={}",
+        ghostship_proto::stacks::files::converted_description(name, project.project)
+    ));
     // Image and name.
     match get("image").as_str() {
         Some(image) => {

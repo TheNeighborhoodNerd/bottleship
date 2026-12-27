@@ -276,6 +276,20 @@ async fn as_listed(
     crate::systemd::add_stopped(containers, &settings.data, pods);
 }
 
+/// Why the container name of a stopped quadlet isn't free for its unit, or
+/// can't be asked about.
+async fn name_taken(socket: &str, name: &str, unit: &str) -> Option<String> {
+    use ghostship_engine::taken::{Claim, Podman, refusal};
+    let claim = Claim {
+        by: unit.to_string(),
+        pod: false,
+        name: name.to_string(),
+        units: vec![unit.to_string()],
+        project: None,
+    };
+    refusal(&Podman { socket }, &[claim]).await
+}
+
 /// The containers as an action or a change left them, sent ahead of its
 /// answer: the page that shows the answer then has them, and a quadlet just
 /// stopped is on it as stopped, not missing until the next round.
@@ -2031,6 +2045,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 if by_systemd && crate::containers::is_quadlet(&target) {
                                     let bus = crate::systemd::for_quadlet(systemd.as_deref(), &target.name).await?;
                                     let unit = crate::systemd::unit_for(&bus, &target.name, &target.labels).await?.unit;
+                                    // A stopped one has no container: its unit would
+                                    // replace whatever has the name by now.
+                                    if target.id.is_empty()
+                                        && matches!(asked.action, ContainerAction::Start | ContainerAction::Restart)
+                                        && let Some(why) = name_taken(&socket.to_string_lossy(), &target.name, &unit).await
+                                    {
+                                        return Err(why);
+                                    }
                                     crate::systemd::act(&bus, &unit, asked.action).await.map_err(|e| e.to_string())?;
                                     if matches!(asked.action, ContainerAction::Stop | ContainerAction::Kill) {
                                         crate::systemd::remember_stopped(&data, &target, &unit);

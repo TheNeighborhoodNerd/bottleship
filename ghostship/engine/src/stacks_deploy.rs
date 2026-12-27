@@ -76,6 +76,11 @@ pub trait Systemd {
     /// Clears a stopped unit's `failed` state, so a removed file's unit
     /// doesn't stay listed as `not-found failed`. Best effort.
     async fn reset_failed(&self, _unit: &str) {}
+    /// The container and pod names the unit would take over as it starts
+    /// ([`crate::systemd::replaced_names`]): `(pod, name)`.
+    async fn replaced_names(&self, _unit: &str) -> Result<Vec<(bool, String)>, String> {
+        Ok(Vec::new())
+    }
 }
 
 impl Systemd for Connection {
@@ -90,6 +95,9 @@ impl Systemd for Connection {
     }
     async fn reset_failed(&self, unit: &str) {
         crate::systemd::reset_failed(self, unit).await;
+    }
+    async fn replaced_names(&self, unit: &str) -> Result<Vec<(bool, String)>, String> {
+        crate::systemd::replaced_names(self, unit).await
     }
 }
 

@@ -644,6 +644,19 @@ Every write, deploy, undo and remove asks for your two-factor code or a passkey 
 Undo and Remove go ahead only if the stack's files are still as Bottleship last saw them.
 Ghostship checks the whole stack as it will be on disk, not only the files you changed.
 
+**A name that is taken is refused.** systemd starts a quadlet container with `podman run
+--replace`, and a `.pod` or `.kube` unit replaces pods the same way, so a file asking for the name
+of something that exists would remove it. Before it writes, deploys, starts, restarts or undoes,
+Ghostship asks Podman who has each name (`ContainerName=`, `PodName=`, `--name` in `PodmanArgs=`,
+the pods in a `.kube` file's YAML, or `systemd-<name>` when a file names none). It goes on only
+when the name is free or the container or pod is that unit's own; a stack made by **Convert to
+quadlets** may also take over the containers of the compose project it came from. Two files asking
+for one name are refused too, also from two stacks. The same goes for starting a quadlet's unit
+under **System services** or a stopped quadlet in the containers list. If Podman can't be asked,
+nothing is written or started. **Stop** and **Remove** don't ask. A container made later, by hand
+or by another program, under a quadlet's name is still replaced if systemd starts that unit by
+itself (at boot, or with `systemctl`): Ghostship isn't asked then.
+
 **Writing stacks gives Bottleship's admins root on this machine, the same as Portainer. Only
 turn it on where you'd give them root.** For now Ghostship writes, deploys, starts, restarts,
 undoes and removes stacks only when `GHOSTSHIP_ALLOW` has both `stack_write` and

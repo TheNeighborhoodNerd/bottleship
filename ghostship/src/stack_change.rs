@@ -7,16 +7,18 @@
 
 use ghostship_engine::progress::Tracker;
 use ghostship_proto::progress::Step;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use ghostship_engine::stacks::{StackFolder, find_files, read_files};
+use ghostship_engine::stacks::{FoundFile, StackFolder, find_files, read_files};
 use ghostship_engine::stacks_deploy::{
     ReloadLimit, Systemd, act_on_units, foreign_unit, refused_files, refused_words, reload,
-    systemd_clash, top_units, units_of_removed,
+    systemd_clash, top_units, units_of, units_of_removed,
 };
 use ghostship_engine::stacks_write::{
     Files, NOT_KEPT, previous_dir, remove_stack_files, same_as_seen, undo_stack, write_stack,
 };
+use ghostship_engine::taken::{self, Claim, Holders, Podman, kind_word};
 use ghostship_proto::ContainerAction;
 use ghostship_proto::hostwatch::WatchedFile;
 use ghostship_proto::protected::is_protected_image;
@@ -25,7 +27,8 @@ use ghostship_proto::stacks::check::{
     stack_name_ok, stack_name_reserved,
 };
 use ghostship_proto::stacks::files::{
-    fetched_at_start, file_kind, images, marked_protected, stem, unit_names,
+    Named, converted_from, fetched_at_start, file_kind, images, marked_protected, named, stem,
+    unit_names,
 };
 use ghostship_proto::stacks::powers::{Limits, bind_sources, normalise};
 use ghostship_proto::stacks::{
@@ -36,7 +39,7 @@ use ghostship_proto::stacks::{
 use crate::config::Settings;
 
 /// What a change needs besides the request.
-pub struct Ways<'a, S: Systemd> {
+pub struct Ways<'a, S: Systemd, N: Holders> {
     pub settings: &'a Settings,
     pub allowed: &'a [String],
     /// systemd's bus, when `GHOSTSHIP_SYSTEMD` is set and answered.
@@ -47,11 +50,14 @@ pub struct Ways<'a, S: Systemd> {
     pub key: &'a [u8],
     /// The engine, for compose stacks (run through the Docker helper).
     pub docker: Option<&'a bollard::Docker>,
+    /// Who holds a container or pod name: asked before a quadlet file is
+    /// written or started.
+    pub names: &'a N,
     /// Where a deploy says what it is doing (#686).
     pub progress: Tracker,
 }
 
-impl<S: Systemd> Ways<'_, S> {
+impl<S: Systemd, N: Holders> Ways<'_, S, N> {
     /// What this machine allows a stack's files, as it is now.
     fn limits(&self, place: &StackPlace) -> Limits {
         Limits::new(self.allowed, &self.settings.stack_bind_roots).for_stack(&place.name)
@@ -280,6 +286,16 @@ fn overlapping_stack(settings: &Settings, place: &StackPlace) -> Option<String> 
 }
 
 fn other_quadlets(settings: &Settings, place: &StackPlace) -> Vec<(String, String)> {
+    other_files(settings, place)
+        .into_iter()
+        .map(|file| {
+            let shown = shown_place(&file);
+            (file.name, shown)
+        })
+        .collect()
+}
+
+fn other_files(settings: &Settings, place: &StackPlace) -> Vec<FoundFile> {
     let folders: Vec<StackFolder> = crate::stacks::folders(settings)
         .into_iter()
         .filter(|folder| matches!(folder.role, FolderRole::Quadlets | FolderRole::Stacks))
@@ -292,28 +308,189 @@ fn other_quadlets(settings: &Settings, place: &StackPlace) -> Vec<(String, Strin
                 && file.folder == place.folder
                 && file.dir.as_deref() == Some(place.name.as_str()))
         })
-        .map(|file| {
-            let role = match file.role {
-                FolderRole::Stacks => "stacks folder",
-                _ => "quadlet folder",
-            };
-            let shown = match &file.dir {
-                Some(dir) => format!("{role} {}, {dir}", file.folder),
-                None => format!("{role} {}", file.folder),
-            };
-            (file.name, shown)
+        .collect()
+}
+
+fn shown_place(file: &FoundFile) -> String {
+    let role = match file.role {
+        FolderRole::Stacks => "stacks folder",
+        _ => "quadlet folder",
+    };
+    match &file.dir {
+        Some(dir) => format!("{role} {}, {dir}", file.folder),
+        None => format!("{role} {}", file.folder),
+    }
+}
+
+/// The names every other stack's files ask for, each with where its file is.
+fn other_names(settings: &Settings, place: &StackPlace) -> Vec<(Named, String)> {
+    let mut folders: BTreeMap<String, Vec<StackFile>> = BTreeMap::new();
+    for file in other_files(settings, place) {
+        folders
+            .entry(shown_place(&file))
+            .or_default()
+            .push(StackFile {
+                name: file.name,
+                text: file.text,
+            });
+    }
+    folders
+        .into_iter()
+        .flat_map(|(shown, files)| {
+            named(&files)
+                .into_iter()
+                .map(move |name| (name, shown.clone()))
         })
         .collect()
 }
 
+/// Why two files would ask for one name: two of this stack as it will be,
+/// or one this request brings in and a file of another stack.
+fn shared_name(
+    settings: &Settings,
+    place: &StackPlace,
+    was: &[Named],
+    after: &[Named],
+) -> Option<String> {
+    let same = |one: &Named, other: &Named| one.pod == other.pod && one.name == other.name;
+    for (index, asked) in after.iter().enumerate() {
+        if let Some(other) = after
+            .iter()
+            .take(index)
+            .find(|other| other.file != asked.file && asked.known() && same(other, asked))
+        {
+            let kind = kind_word(asked.pod);
+            return Some(format!(
+                "{} and {} both ask for the {kind} name \"{}\", and each would replace the other's {kind}. Pick another name for one of them.",
+                other.file, asked.file, asked.name
+            ));
+        }
+    }
+    let others = other_names(settings, place);
+    after
+        .iter()
+        .filter(|asked| asked.known() && !was.contains(asked))
+        .find_map(|asked| {
+            let (other, shown) = others.iter().find(|(other, _)| same(other, asked))?;
+            let kind = kind_word(asked.pod);
+            Some(format!(
+                "{}: {} ({shown}) asks for the {kind} name \"{}\" too, and each would replace the other's {kind}. Pick another name.",
+                asked.file, other.file, asked.name
+            ))
+        })
+}
+
+/// Why the names of the stack as it will be (`after`) aren't free for it: two
+/// files ask for one, or something on the machine has one. `written`: the
+/// only files this request writes, when it starts nothing; `None` when it
+/// starts them all. A name new to the stack is asked about either way.
+async fn names_refused<S: Systemd, N: Holders>(
+    ways: &Ways<'_, S, N>,
+    place: &StackPlace,
+    was: &[StackFile],
+    after: &[StackFile],
+    written: Option<&[StackFile]>,
+) -> Option<String> {
+    let had = named(was);
+    if let Some(why) = shared_name(ways.settings, place, &had, &named(after)) {
+        return Some(why);
+    }
+    let asked: Vec<Claim> = claims(was, after)
+        .into_iter()
+        .filter(|claim| {
+            written.is_none_or(|files| files.iter().any(|file| file.name == claim.by))
+                || !had.iter().any(|name| {
+                    name.file == claim.by && name.pod == claim.pod && name.name == claim.name
+                })
+        })
+        .collect();
+    taken::refusal(ways.names, &asked).await
+}
+
+/// What `files` ask of the engine.
+fn claims(was: &[StackFile], files: &[StackFile]) -> Vec<Claim> {
+    named(files)
+        .into_iter()
+        .filter(Named::known)
+        .map(|asked| claim(was, files, asked))
+        .collect()
+}
+
+/// One name a file of `files` asks for. `was`: the stack's files before
+/// this request, whose units' containers and pods are the stack's to
+/// replace: the file's own, and those of files that go.
+fn claim(was: &[StackFile], files: &[StackFile], asked: Named) -> Claim {
+    let mut units = vec![asked.unit];
+    units.extend(
+        units_of(was)
+            .into_iter()
+            .filter(|(file, _)| *file == asked.file || !files.iter().any(|kept| kept.name == *file))
+            .map(|(_, unit)| unit),
+    );
+    let project = files
+        .iter()
+        .find(|file| file.name == asked.file)
+        .and_then(|file| converted_from(&file.text));
+    Claim {
+        by: asked.file,
+        pod: asked.pod,
+        name: asked.name,
+        units,
+        project,
+    }
+}
+
+/// Why the loaded units of `files` mustn't start: a name their files ask
+/// for, or one their commands take over as systemd has them (drop-ins,
+/// specifiers), is held by something else.
+async fn held<S: Systemd, N: Holders>(
+    names: &N,
+    sd: &S,
+    was: &[StackFile],
+    files: &[StackFile],
+) -> Option<String> {
+    let mut asked = claims(was, files);
+    for (file, unit) in units_of(files) {
+        if !matches!(file_kind(&file), Some("container" | "pod")) {
+            continue;
+        }
+        let taken = match sd.replaced_names(&unit).await {
+            Ok(taken) => taken,
+            Err(why) => {
+                return Some(format!(
+                    "{file}: Ghostship couldn't ask systemd which names {unit} takes ({why})."
+                ));
+            }
+        };
+        for (pod, name) in taken {
+            if asked
+                .iter()
+                .any(|claim| claim.by == file && claim.pod == pod && claim.name == name)
+            {
+                continue;
+            }
+            let named = Named {
+                file: file.clone(),
+                unit: unit.clone(),
+                pod,
+                name,
+            };
+            asked.push(claim(was, files, named));
+        }
+    }
+    taken::refusal(names, &asked).await
+}
+
 /// Deploys what is on disk now: reload, check every unit loaded (else put
-/// the last version back), start the top units. A failed start puts back
-/// only with `put_back`.
-async fn deploy_now<S: Systemd>(
-    ways: &mut Ways<'_, S>,
+/// the last version back) and every name free, start the top units. A failed
+/// start puts back only with `put_back`. `was`: the files before this
+/// request.
+async fn deploy_now<S: Systemd, N: Holders>(
+    ways: &mut Ways<'_, S, N>,
     folder: &std::path::Path,
     place: &StackPlace,
     put_back: bool,
+    was: &[StackFile],
 ) -> (bool, String, Vec<String>) {
     let Some(sd) = ways.sd else {
         return (
@@ -345,6 +522,20 @@ async fn deploy_now<S: Systemd>(
             Vec::new(),
         );
     }
+    // Again, now that systemd has the units: a name may have been taken
+    // since the write was checked.
+    if let Some(why) = held(ways.names, sd, was, &files).await {
+        if files == was {
+            return (false, format!("Nothing was started: {why}"), Vec::new());
+        }
+        let _ = undo_stack(folder, place, &previous, None, &hash);
+        let _ = reload(sd, ways.limit).await;
+        return (
+            false,
+            format!("Nothing was started, and the last version was put back: {why}"),
+            Vec::new(),
+        );
+    }
     ways.progress.then(Step::Starting);
     ways.progress.step(Step::Starting);
     match act_on_units(sd, &top_units(&files), ContainerAction::Restart).await {
@@ -354,12 +545,15 @@ async fn deploy_now<S: Systemd>(
             let _ = undo_stack(folder, place, &previous, None, &hash);
             let _ = reload(sd, ways.limit).await;
             let restored = current(ways.settings, place);
-            let _ = act_on_units(sd, &top_units(&restored), ContainerAction::Restart).await;
-            (
-                false,
-                format!("{unit} didn't start ({why}), so the last version was put back."),
-                Vec::new(),
-            )
+            let mut said =
+                format!("{unit} didn't start ({why}), so the last version was put back.");
+            match held(ways.names, sd, &files, &restored).await {
+                Some(taken) => said = format!("{said} It wasn't started: {taken}"),
+                None => {
+                    let _ = act_on_units(sd, &top_units(&restored), ContainerAction::Restart).await;
+                }
+            }
+            (false, said, Vec::new())
         }
         Err((unit, why)) => (
             false,
@@ -640,7 +834,10 @@ fn changing_units(now: &[StackFile], writing: &[StackFile]) -> Vec<StackFile> {
 }
 
 /// Writes a stack, and deploys it when asked.
-pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) -> StackDone {
+pub async fn write<S: Systemd, N: Holders>(
+    mut ways: Ways<'_, S, N>,
+    asked: StackWriteRequest,
+) -> StackDone {
     let id = asked.id;
     if !ways.allowed.iter().any(|word| word == "stack_write") {
         return done(id, false, NO_STACK_WRITE);
@@ -696,6 +893,28 @@ pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) 
             .collect();
         if let Some(refusal) = clashes(&new, &other_quadlets(ways.settings, &asked.place)) {
             return done(id, false, refusal.words());
+        }
+        let after = final_set(&now, &files, &asked.remove);
+        let written = (!asked.deploy).then_some(files.as_slice());
+        if let Some(why) = names_refused(&ways, &asked.place, &now, &after, written).await {
+            return done(id, false, format!("Nothing was written: {why}"));
+        }
+        // Without a start nothing asks systemd what a specifier becomes.
+        if !asked.deploy
+            && let Some(unknown) = named(&after)
+                .into_iter()
+                .find(|name| !name.known() && files.iter().any(|sent| sent.name == name.file))
+        {
+            return done(
+                id,
+                false,
+                format!(
+                    "Nothing was written: {}: Ghostship can't tell which {} name \"{}\" will be, so can't check it is free. Write the name out.",
+                    unknown.file,
+                    kind_word(unknown.pod),
+                    unknown.name
+                ),
+            );
         }
         let Some(sd) = ways.sd else {
             return done(id, false, "systemd can't be reached on this machine");
@@ -791,8 +1010,14 @@ pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) 
             answer.output = output;
             return answer;
         }
-        let (ok, message, output) =
-            deploy_now(&mut ways, &folder, &asked.place, asked.put_back_on_failure).await;
+        let (ok, message, output) = deploy_now(
+            &mut ways,
+            &folder,
+            &asked.place,
+            asked.put_back_on_failure,
+            &now,
+        )
+        .await;
         answer.ok = ok;
         answer.message = if ok && !kept {
             format!("{message} {NOT_KEPT}")
@@ -805,7 +1030,10 @@ pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) 
 }
 
 /// Acts on a whole stack.
-pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> StackDone {
+pub async fn act<S: Systemd, N: Holders>(
+    mut ways: Ways<'_, S, N>,
+    asked: StackActRequest,
+) -> StackDone {
     let id = asked.id;
     if !ways.allowed.iter().any(|word| word == "stack_write") {
         return done(id, false, NO_STACK_WRITE);
@@ -827,10 +1055,18 @@ pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> S
     }
     // Undo puts back only an earlier version that passes the checks as they
     // are now (it may have been kept before they got stricter).
-    if asked.action == StackAction::Undo
-        && let Err(why) = earlier_passes(ways.settings, &ways.limits(&asked.place), &asked.place)
-    {
-        return done(id, false, why);
+    if asked.action == StackAction::Undo {
+        let earlier = match earlier_passes(ways.settings, &ways.limits(&asked.place), &asked.place)
+        {
+            Ok(earlier) => earlier,
+            Err(why) => return done(id, false, why),
+        };
+        // Its names too, before anything is stopped or swapped.
+        if asked.place.kind == StackKind::Quadlet
+            && let Some(why) = names_refused(&ways, &asked.place, &now, &earlier, None).await
+        {
+            return done(id, false, format!("Nothing was undone: {why}"));
+        }
     }
     if asked.place.kind == StackKind::Compose {
         return compose_act(&ways, &folder, asked).await;
@@ -872,8 +1108,18 @@ pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> S
             );
         }
     }
+    // Before the stop of a Restart too: what it stops must be able to start.
+    if matches!(asked.action, StackAction::Start | StackAction::Restart) {
+        let why = match shared_name(ways.settings, &asked.place, &named(&now), &named(&now)) {
+            Some(why) => Some(why),
+            None => held(ways.names, sd, &now, &now).await,
+        };
+        if let Some(why) = why {
+            return done(id, false, format!("Nothing was started: {why}"));
+        }
+    }
     let (ok, message, output) = match asked.action {
-        StackAction::Deploy => deploy_now(&mut ways, &folder, &asked.place, false).await,
+        StackAction::Deploy => deploy_now(&mut ways, &folder, &asked.place, false, &now).await,
         StackAction::Start | StackAction::Stop | StackAction::Restart => {
             let action = match asked.action {
                 StackAction::Start => ContainerAction::Start,
@@ -920,7 +1166,7 @@ pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> S
             match undo_stack(&folder, &asked.place, &previous, Some(&asked.expect), &hash) {
                 Ok(undone) => {
                     let (ok, message, output) =
-                        deploy_now(&mut ways, &folder, &asked.place, false).await;
+                        deploy_now(&mut ways, &folder, &asked.place, false, &now).await;
                     if undone.kept {
                         (ok, message, output)
                     } else {
@@ -970,8 +1216,8 @@ pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> S
 /// project down (never its volumes), then keeps the files as the previous
 /// version and removes them; Undo puts the previous version back and
 /// brings it up.
-async fn compose_act<S: Systemd>(
-    ways: &Ways<'_, S>,
+async fn compose_act<S: Systemd, N: Holders>(
+    ways: &Ways<'_, S, N>,
     folder: &std::path::Path,
     asked: StackActRequest,
 ) -> StackDone {
@@ -1104,6 +1350,9 @@ pub async fn handle(
         progress,
     )
     .await;
+    let names = Podman {
+        socket: &settings.socket,
+    };
     let mut limit = reloads.lock().await;
     let (mut answer, place) = match request {
         ghostship_proto::ToGhostship::StackWrite(asked) => {
@@ -1116,6 +1365,7 @@ pub async fn handle(
                 rootless,
                 key: &key,
                 docker,
+                names: &names,
                 progress: progress.clone(),
             };
             (write(ways, asked).await, place)
@@ -1130,6 +1380,7 @@ pub async fn handle(
                 rootless,
                 key: &key,
                 docker,
+                names: &names,
                 progress: progress.clone(),
             };
             (act(ways, asked).await, place)
