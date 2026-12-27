@@ -16,22 +16,28 @@
 //! A registry keeps that file elsewhere, so this one read follows one
 //! redirect, to a public address over HTTPS, with no login or token.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, Once};
 use std::time::Duration;
 
 use bollard::Docker;
 use bollard::query_parameters::ListImagesOptionsBuilder;
+use ghostship_engine::storage::same_image;
 use ghostship_proto::updates::{Change, MAX_LABEL, MAX_PROJECT};
 
 /// Checked this often, at most this many tags, this many at once.
 const EVERY_SECONDS: u64 = 24 * 60 * 60;
 const FIRST_SECONDS: u64 = 15 * 60;
-const MAX_TAGS: usize = 50;
+const MAX_TAGS: usize = 500;
 const AT_ONCE: usize = 4;
 const REQUEST_SECONDS: u64 = 10;
+/// A registry that doesn't answer this many times in a row is left until the
+/// next check.
+const GIVE_UP_AFTER: usize = 3;
+/// The most newer images whose labels are kept.
+const MAX_LABELS: usize = 200;
 /// The most of an answer read (a token, a manifest, an image's config).
 const MAX_BODY: usize = 512 * 1024;
 /// The longest a redirect's address may be (signed storage links are long).
@@ -72,7 +78,7 @@ fn spellings(image: &str) -> impl Iterator<Item = String> {
     [
         Some(image.to_string()),
         crate::update::reference(image),
-        Some(ghostship_engine::storage::same_image(image)),
+        Some(same_image(image)),
     ]
     .into_iter()
     .flatten()
@@ -434,17 +440,27 @@ async fn https(
 
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
+/// A status that says "not now", whatever was asked.
+fn busy(status: u16) -> bool {
+    status == 429 || status >= 500
+}
+
 /// One request to the registry, answering its challenge with a token or the
-/// login. Gives the answer and the `Authorization` that got it.
+/// login. Gives the answer and the `Authorization` that got it. `silent` is
+/// set when the registry (or its token service) didn't answer.
 async fn asked(
     host: &str,
     method: &str,
     path: &str,
     login: Option<&(String, String)>,
     named: &[String],
+    silent: &mut bool,
 ) -> Result<(Answer, Option<String>), String> {
     let accept = ("Accept", MANIFESTS.to_string());
-    let first = https(host, method, path, std::slice::from_ref(&accept), named).await?;
+    let first = https(host, method, path, std::slice::from_ref(&accept), named)
+        .await
+        .inspect_err(|_| *silent = true)?;
+    *silent |= busy(first.status);
     if first.status != 401 {
         return Ok((first, None));
     }
@@ -472,7 +488,10 @@ async fn asked(
             .map(|login| ("Authorization", basic(login)))
             .into_iter()
             .collect();
-        let token = https(&token_host, "GET", &token_path, &token_headers, named).await?;
+        let token = https(&token_host, "GET", &token_path, &token_headers, named)
+            .await
+            .inspect_err(|_| *silent = true)?;
+        *silent |= busy(token.status);
         let json: serde_json::Value =
             serde_json::from_slice(&token.body).map_err(|_| "no token")?;
         let token = json
@@ -490,7 +509,9 @@ async fn asked(
         &[accept, ("Authorization", authorization.clone())],
         named,
     )
-    .await?;
+    .await
+    .inspect_err(|_| *silent = true)?;
+    *silent |= busy(again.status);
     Ok((again, Some(authorization)))
 }
 
@@ -501,15 +522,17 @@ fn digest_ok(digest: &str) -> bool {
         && digest[7..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// The digest a tag points to now, or why not.
+/// The digest a tag points to now, or why not. `silent` is set when the
+/// registry didn't answer.
 pub async fn remote_digest(
     reference: &str,
     login: Option<&(String, String)>,
     named: &[String],
+    silent: &mut bool,
 ) -> Result<String, String> {
     let (host, path, tag) = place(reference).ok_or("not an image a registry can be asked about")?;
     let manifest = format!("/v2/{path}/manifests/{tag}");
-    let (answer, _) = asked(&host, "HEAD", &manifest, login, named).await?;
+    let (answer, _) = asked(&host, "HEAD", &manifest, login, named, silent).await?;
     if answer.status != 200 {
         return Err(format!("the registry answered {}", answer.status));
     }
@@ -597,11 +620,15 @@ pub async fn newest_labels(
 ) -> Result<Change, String> {
     let (host, path, tag) = place(reference).ok_or("not an image a registry can be asked about")?;
     let manifest = |name: &str| format!("/v2/{path}/manifests/{name}");
-    let (first, mut authorization) = asked(&host, "GET", &manifest(&tag), login, named).await?;
+    // Read once for a report: a registry that is silent here is simply not read.
+    let mut silent = false;
+    let (first, mut authorization) =
+        asked(&host, "GET", &manifest(&tag), login, named, &mut silent).await?;
     let mut found = document(&first)?;
     if found.get("manifests").is_some() {
         let digest = for_platform(&found, architecture).ok_or("no image for this machine")?;
-        let (one, auth) = asked(&host, "GET", &manifest(&digest), login, named).await?;
+        let (one, auth) =
+            asked(&host, "GET", &manifest(&digest), login, named, &mut silent).await?;
         authorization = auth.or(authorization);
         found = document(&one)?;
     }
@@ -680,7 +707,7 @@ pub async fn labels_kept(
     if let Ok(mut labels) = LABELS.lock() {
         let labels = labels.get_or_insert_with(HashMap::new);
         // Old versions are never asked for again: start over when full.
-        if labels.len() >= 4 * MAX_TAGS {
+        if labels.len() >= MAX_LABELS {
             labels.clear();
         }
         labels.insert(key, (read.clone(), now));
@@ -688,7 +715,24 @@ pub async fn labels_kept(
     read
 }
 
-/// Each tag in use with the digests its local image has for its repository.
+/// The tags containers run first, then the rest, at most [`MAX_TAGS`]; and
+/// how many didn't fit. `used`: each container's image.
+fn in_order(
+    mut tags: Vec<(String, Vec<String>)>,
+    used: &[String],
+) -> (Vec<(String, Vec<String>)>, usize) {
+    let used: HashSet<String> = used.iter().map(|image| same_image(image)).collect();
+    tags.sort_by_cached_key(|(tag, _)| !used.contains(&same_image(tag)));
+    let left_out = tags.len().saturating_sub(MAX_TAGS);
+    tags.truncate(MAX_TAGS);
+    (tags, left_out)
+}
+
+/// Said once: there are more tags than a check asks about.
+static LEFT_OUT: Once = Once::new();
+
+/// Each local tag with the digests its image has for its repository, in the
+/// order of [`in_order`].
 async fn local_tags(docker: &Docker) -> Vec<(String, Vec<String>)> {
     let Ok(images) = docker
         .list_images(Some(ListImagesOptionsBuilder::default().all(false).build()))
@@ -709,12 +753,23 @@ async fn local_tags(docker: &Docker) -> Vec<(String, Vec<String>)> {
                 .filter_map(|d| d.split_once('@').map(|(_, digest)| digest.to_string()))
                 .collect();
             out.push((tag.clone(), digests));
-            if out.len() >= MAX_TAGS {
-                return out;
-            }
         }
     }
-    out
+    let used: Vec<String> = crate::containers::list(docker)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|container| container.image)
+        .collect();
+    let (tags, left_out) = in_order(out, &used);
+    if left_out > 0 {
+        LEFT_OUT.call_once(|| {
+            eprintln!(
+                "This machine has more image tags than one update check asks about ({MAX_TAGS}): {left_out} left out, images no container runs before any other."
+            );
+        });
+    }
+    tags
 }
 
 /// Asks every registry, a few at once: tag → newer available, and the digest
@@ -724,27 +779,58 @@ pub async fn check(
     logins: &HashMap<String, (String, String)>,
     named: &[String],
 ) -> HashMap<String, (bool, String)> {
+    in_turn(tags, |tag| async move {
+        let login = place(&tag)
+            .and_then(|(host, _, _)| ghostship_proto::registries::normal_registry(&host))
+            .and_then(|registry| logins.get(&registry));
+        let mut silent = false;
+        let remote = remote_digest(&tag, login, named, &mut silent).await;
+        (remote, silent)
+    })
+    .await
+}
+
+/// Asks `ask` about each tag, a few at once; it says the digest the tag has
+/// now, and whether the registry didn't answer. One that doesn't answer
+/// [`GIVE_UP_AFTER`] times in a row isn't asked again in this check.
+async fn in_turn<F, A>(tags: Vec<(String, Vec<String>)>, ask: F) -> HashMap<String, (bool, String)>
+where
+    F: Fn(String) -> A,
+    A: Future<Output = (Result<String, String>, bool)>,
+{
+    let registry = |tag: &str| place(tag).map(|(host, _, _)| host);
+    let mut silences: HashMap<String, usize> = HashMap::new();
+    let mut waiting = tags.into_iter();
     let mut out = HashMap::new();
-    for chunk in tags.chunks(AT_ONCE) {
-        let asked = futures_util::future::join_all(chunk.iter().map(|(tag, local)| async move {
-            let login = place(tag)
-                .and_then(|(host, _, _)| ghostship_proto::registries::normal_registry(&host))
-                .and_then(|registry| logins.get(&registry));
-            (
-                tag.clone(),
-                local.clone(),
-                remote_digest(tag, login, named).await,
-            )
+    loop {
+        let next: Vec<_> = waiting
+            .by_ref()
+            .filter(|(tag, _)| {
+                registry(tag)
+                    .and_then(|host| silences.get(&host))
+                    .is_none_or(|times| *times < GIVE_UP_AFTER)
+            })
+            .take(AT_ONCE)
+            .collect();
+        if next.is_empty() {
+            return out;
+        }
+        let asked = futures_util::future::join_all(next.into_iter().map(|(tag, local)| {
+            let answer = ask(tag.clone());
+            async move { (tag, local, answer.await) }
         }))
         .await;
-        for (tag, local, remote) in asked {
+        for (tag, local, (remote, silent)) in asked {
+            if let Some(host) = registry(&tag) {
+                let times = silences.entry(host).or_default();
+                *times = if silent { *times + 1 } else { 0 };
+            }
             // An image built here has no digest: not known.
             if let (Ok(remote), false) = (remote, local.is_empty()) {
                 out.insert(tag, (!local.contains(&remote), remote));
             }
         }
     }
-    out
 }
 
 /// Whether a tag has a newer image, from the last check (`None`: not known).
@@ -967,6 +1053,82 @@ mod tests {
         assert_eq!(asked, ["nginx:1"]);
         // Past the gap, both are asked.
         assert_eq!(due(tags, &answered, 2_000, 600).len(), 2);
+    }
+
+    fn tagged(tags: &[&str]) -> Vec<(String, Vec<String>)> {
+        tags.iter()
+            .map(|tag| (tag.to_string(), vec!["sha256:a".to_string()]))
+            .collect()
+    }
+
+    #[test]
+    fn tags_containers_run_come_first() {
+        let tags = tagged(&[
+            "docker.io/library/unused:1",
+            "docker.io/library/nginx:latest",
+            "example.com/spare:2",
+            "ghcr.io/home/app:1",
+        ]);
+        // As containers name their images.
+        let used = ["ghcr.io/home/app:1".to_string(), "nginx".to_string()];
+        let (ordered, left_out) = in_order(tags, &used);
+        let names: Vec<&str> = ordered.iter().map(|(tag, _)| tag.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "docker.io/library/nginx:latest",
+                "ghcr.io/home/app:1",
+                "docker.io/library/unused:1",
+                "example.com/spare:2",
+            ]
+        );
+        assert_eq!(left_out, 0);
+    }
+
+    #[test]
+    fn past_the_limit_the_unused_are_left_out() {
+        let mut names: Vec<String> = (0..MAX_TAGS + 7).map(|n| format!("app{n}:1")).collect();
+        names.push("used:1".to_string());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (ordered, left_out) = in_order(tagged(&names), &["used:1".to_string()]);
+        assert_eq!(ordered.len(), MAX_TAGS);
+        assert_eq!(ordered[0].0, "used:1");
+        assert_eq!(left_out, 8);
+    }
+
+    /// The tags asked about, when the registry `dead.example.com` is silent
+    /// every time `silent` says so.
+    async fn asked_of(tags: &[String], silent: impl Fn(&str) -> bool) -> Vec<String> {
+        let asked = Mutex::new(Vec::new());
+        let names: Vec<&str> = tags.iter().map(String::as_str).collect();
+        in_turn(tagged(&names), |tag| {
+            asked.lock().unwrap().push(tag.clone());
+            let silent = tag.starts_with("dead.") && silent(&tag);
+            async move { (Err("the registry answered 404".to_string()), silent) }
+        })
+        .await;
+        asked.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_silent_registry_is_left_and_the_others_are_asked() {
+        let tags: Vec<String> = (0..8)
+            .flat_map(|n| {
+                [
+                    format!("dead.example.com/a{n}:1"),
+                    format!("ok.example.com/b{n}:1"),
+                ]
+            })
+            .collect();
+        let asked = asked_of(&tags, |_| true).await;
+        let of = |registry: &str| asked.iter().filter(|tag| tag.starts_with(registry)).count();
+        // Two at a time of each, until three in a row were seen.
+        assert_eq!((of("dead."), of("ok.")), (4, 8));
+        // A "no" about one tag is an answer: nothing is left out.
+        assert_eq!(asked_of(&tags, |_| false).await.len(), 16);
+        // Silences that an answer breaks up don't count as in a row.
+        let third = |tag: &str| !["a2:", "a5:"].iter().any(|one| tag.contains(one));
+        assert_eq!(asked_of(&tags, third).await.len(), 16);
     }
 
     #[test]
