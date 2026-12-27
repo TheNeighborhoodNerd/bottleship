@@ -21,6 +21,8 @@
   A choice made before this update can't be told from an app that never got one: such an app gets
   an icon once, and choosing the standard icon again keeps it off. For an app that is both on a
   subdomain and on a dashboard, choose it on its tile and in the menu.
+- **The picture of the theme in use on Appearance is twice as large (change).** The dashboard in it
+  can be made out now, and it no longer touches the themes below it.
 - **Appearance shows the Default theme on a filled dashboard (change).** Its pictures were of the
   sign-in screen; they are now of a made-up dashboard with apps, a calendar and downloads.
 - **Appearance names the theme in use and shows its picture in your light or dark (fix).** A line
