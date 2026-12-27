@@ -1969,6 +1969,62 @@ speeds (closer to 0 is stronger). It is part of `stats`, only reads, and needs n
 Ghostship sees the card only on the host's network (`network_mode: host`); otherwise, or with no
 Wi-Fi, nothing is shown. There is no history of it.
 
+## Ghostship's own log
+
+Ghostship writes what it does in its own log on the machine, where you can read it without
+Bottleship: `podman logs ghostship` or `docker logs ghostship`. A line that starts with "Bottleship
+asked to" says what Bottleship asked for and, at its end, how that went.
+
+**Stacks.** A write or an action gets two lines: one when Ghostship starts on it and one with how
+it ended, also when it is refused. One turned away before that, because the machine is busy,
+Ghostship is stopping or being updated, or the request was too old, gets only one line:
+
+```
+Bottleship asked to write and deploy the stack web (files: web.container, web.env; removed: old.volume): started
+Bottleship asked to write and deploy the stack web (files: web.container, web.env; removed: old.volume): done
+Bottleship asked to restart the stack web: refused (this machine is busy; try again in a moment)
+```
+
+A `started` line that never gets its end line means Ghostship was stopped or died in between: look
+at the stack.
+
+At most five written and five removed files are named; the rest are counted. A `refused (…)` line
+gives one of Ghostship's fixed reasons, and then nothing was changed. Otherwise the line says
+`refused or failed, and may be part done`, or `written, but the deploy failed`, and the reason is
+shown in Bottleship only, because it can quote a file. `not finished` and `cut short` mean the
+change may be done, part done or still going. After any of these, look at the stack.
+
+**Hidden values.** Each time Bottleship asks to see one:
+
+```
+Bottleship asked to show the hidden value of the variable API_TOKEN in web: done
+```
+
+`done` means Ghostship read the value to give it to Bottleship.
+
+**What the machine allows.** Each change Bottleship asks for, and whether it came with the
+machine's own code or a passkey:
+
+```
+Bottleship asked to change what this host allows, with the host's code: on: logs; off: update; now allowed: stats, containers, logs
+Bottleship asked to change what this host allows, with a passkey: refused (only this host's own Ghostship code turns "update_ghostship" on or off, not a passkey)
+```
+
+These three kinds of line hold names only: never a value, a file's text, a code, a key or a
+program's output. A stack, file, container or variable name that couldn't be a real one is not
+printed as it came. A word for the allow list that Ghostship doesn't know is quoted in its refusal,
+cut to 20 characters.
+
+The log has other lines too, such as starting, stopping and updating containers and system
+services, changes to disks, the network and accounts, files copied for an import, and wrong codes.
+Not everything Bottleship asks for is logged, and some things only when they went through. The log
+is on the machine, so it is no proof against someone who already has root there, and
+`stack_write` with `stack_powers` gives Bottleship's admins just that.
+
+Docker keeps a container's log only as long as the container: when Ghostship is made again, for
+example by an update, its log starts empty. To keep the older lines, send the engine's logs to the
+machine's journal or another place.
+
 ## History
 
 Bottleship keeps every reading for 7 days, hourly figures (averages and highs) for 30 days and a

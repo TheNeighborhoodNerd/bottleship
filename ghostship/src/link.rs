@@ -12,6 +12,7 @@ use ghostship_proto::{
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::config::{Paired, Settings, base32};
+use crate::host_log::{self, Approved, shown};
 
 /// How long to wait for Bottleship's answer to a handshake.
 const ANSWER_SECONDS: u64 = 15;
@@ -125,18 +126,6 @@ async fn next_binary(socket: &mut Socket) -> Result<Vec<u8>, NoAnswer> {
     })
     .await
     .map_err(|_| NoAnswer::Lost("Bottleship didn't answer in time".to_string()))?
-}
-
-/// Text from the other side made safe to print: no control characters and
-/// no invisible formatting ones (right-to-left overrides and the like).
-fn shown(text: &str) -> String {
-    text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(u32::from(*c), 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF | 0x061C)
-        })
-        .take(300)
-        .collect()
 }
 
 pub fn hostname(settings: &Settings) -> String {
@@ -583,10 +572,6 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
             if docker.is_none() && wants_docker(&current) {
                 docker = crate::containers::connect(&settings.socket).ok();
             }
-            eprintln!(
-                "Bottleship changed what this machine allows: {}",
-                current.allowed.join(", ")
-            );
             // Open consoles were opened under the old list.
             crate::consoles::close_all();
             // The alert rules start again under the new allow list.
@@ -853,8 +838,12 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     // Held back, or Bottleship's clock jumped: a new session
                     // learns its time again.
                     eprintln!("A request from Bottleship was refused: it was held back more than 2 minutes.");
+                    let why = "the request was too old";
+                    if let Some(line) = host_log::refused_early(&request, why) {
+                        eprintln!("{line}");
+                    }
                     if let Some(id) = request.id() {
-                        answer!(id, Err::<String, String>("the request was too old".to_string()));
+                        answer!(id, Err::<String, String>(why.to_string()));
                     }
                     let _ = socket.close(None).await;
                     return lost("Bottleship's requests were out of time".to_string());
@@ -867,7 +856,11 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                     && crate::self_update::open(&settings.data)
                     && let Some(id) = request.id()
                 {
-                    answer!(id, Err::<String, String>("Ghostship is being updated: try again in a moment".to_string()));
+                    let why = "Ghostship is being updated: try again in a moment";
+                    if let Some(line) = host_log::refused_early(&request, why) {
+                        eprintln!("{line}");
+                    }
+                    answer!(id, Err::<String, String>(why.to_string()));
                     continue;
                 }
                 match request {
@@ -1198,11 +1191,19 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             docker = crate::containers::connect(&settings.socket).ok();
                         }
                         let Some(docker) = docker.clone() else {
-                            answer!(id, Err::<String, String>("this machine's container socket isn't available".to_string()));
+                            let why = "this machine's container socket isn't available";
+                            if let Some(line) = host_log::refused_early(&asked, why) {
+                                eprintln!("{line}");
+                            }
+                            answer!(id, Err::<String, String>(why.to_string()));
                             continue;
                         };
                         let Ok(place) = std::sync::Arc::clone(&reading).try_acquire_owned() else {
-                            answer!(id, Err::<String, String>("this machine is busy reading its containers: try again shortly".to_string()));
+                            let why = "this machine is busy reading its containers: try again shortly";
+                            if let Some(line) = host_log::refused_early(&asked, why) {
+                                eprintln!("{line}");
+                            }
+                            answer!(id, Err::<String, String>(why.to_string()));
                             continue;
                         };
                         let (finished_tx, own_id, settings) = (finished_tx.clone(), own_id.clone(), current.clone());
@@ -1210,10 +1211,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         tokio::spawn(async move {
                             let _changing = changing;
                             let _place = place;
+                            let showing = host_log::reveal_asked(&asked);
                             let work = crate::engine_answers::answer(&docker, &settings, &allowed, &own_id, asked);
                             let answers = tokio::time::timeout(Duration::from_secs(crate::engine_answers::TIME_LIMIT_SECONDS), work)
                                 .await
                                 .unwrap_or_else(|_| vec![FromGhostship::Result { id, ok: false, message: "the container engine didn't answer in time".to_string() }]);
+                            if let Some(what) = &showing {
+                                eprintln!("{}", host_log::reveal_done(what, &answers));
+                            }
                             if changes && let Some(list) = list_after_change(&docker).await {
                                 let _ = finished_tx.send(list).await;
                             }
@@ -1325,8 +1330,11 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             let why = if crate::winding_down::GATE.closed() {
                                 crate::winding_down::STOPPING
                             } else {
-                                "this machine is busy; try again in a moment"
+                                crate::stack_change::BUSY
                             };
+                            if let Some(line) = host_log::refused_early(&asked, why) {
+                                eprintln!("{line}");
+                            }
                             send!(FromGhostship::StackDone(ghostship_proto::stacks::StackDone {
                                 id,
                                 ok: false,
@@ -1352,6 +1360,8 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 _ => String::new(),
                             };
                             let telling = crate::progress::Telling::start(&name, true);
+                            // For the host's own log, taken before the request is used up.
+                            let what = host_log::stack_asked(&asked).unwrap_or_default();
                             // A deploy may first download what the host lacks.
                             let fetching = match &asked {
                                 ToGhostship::StackWrite(write) if write.deploy => ghostship_proto::stacks::PRE_PULL_SECONDS,
@@ -1370,18 +1380,22 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 Duration::from_secs(crate::stack_change::STACK_SECONDS + fetching),
                                 crate::stack_change::handle(&settings, &allowed, rootless, &reloads, docker.as_ref(), asked, &telling.tracker),
                             );
+                            eprintln!("{}", host_log::stack_started(&what));
                             let answer = tokio::select! {
-                                answer = changing => Some(answer.unwrap_or_else(|_| failed("the stack change took too long; check the machine"))),
+                                answer = changing => Some(answer.unwrap_or_else(|_| failed(crate::stack_change::TOOK_TOO_LONG))),
                                 () = crate::winding_down::GATE.late() => None,
                             };
                             match answer {
                                 Some(answer) => {
+                                    eprintln!("{}", host_log::stack_done(&what, &answer));
                                     telling.end().await;
                                     let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
                                 }
                                 // Cut short: the answer goes first, there is little time left.
                                 None => {
-                                    let _ = finished_tx.send(FromGhostship::StackDone(failed(crate::winding_down::CUT_SHORT))).await;
+                                    let answer = failed(crate::winding_down::CUT_SHORT);
+                                    eprintln!("{}", host_log::stack_done(&what, &answer));
+                                    let _ = finished_tx.send(FromGhostship::StackDone(answer)).await;
                                     telling.end().await;
                                 }
                             }
@@ -2060,11 +2074,15 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let before = current.allowed.clone();
                         if result.is_ok() {
                             if let Err(error) = state.save(&settings.state_file()) {
+                                eprintln!("{}", host_log::allowed_change(Approved::Code, &before, Err("the state couldn't be saved")));
                                 return lost(format!("the state couldn't be saved: {error}"));
                             }
                             current.allowed = state.allowed(settings);
+                        }
+                        let after = result.as_ref().map(|()| current.allowed.as_slice()).map_err(String::as_str);
+                        eprintln!("{}", host_log::allowed_change(Approved::Code, &before, after));
+                        if result.is_ok() {
                             apply_allowed!();
-                            say_update_word(&before, &current.allowed);
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
                         send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
@@ -2083,11 +2101,15 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                         let before = current.allowed.clone();
                         if result.is_ok() {
                             if let Err(error) = state.save(&settings.state_file()) {
+                                eprintln!("{}", host_log::allowed_change(Approved::Passkey, &before, Err("the state couldn't be saved")));
                                 return lost(format!("the state couldn't be saved: {error}"));
                             }
                             current.allowed = state.allowed(settings);
+                        }
+                        let after = result.as_ref().map(|()| current.allowed.as_slice()).map_err(String::as_str);
+                        eprintln!("{}", host_log::allowed_change(Approved::Passkey, &before, after));
+                        if result.is_ok() {
                             apply_allowed!();
-                            say_update_word(&before, &current.allowed);
                         }
                         answer!(asked.id, result.map(|()| "saved".to_string()));
                         send!(allowed_now(settings, &current.allowed, unlocked_until, &by_code));
@@ -2105,16 +2127,6 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                 }
             }
         }
-    }
-}
-
-/// The host's own log says when Bottleship turned the button on or off.
-fn say_update_word(before: &[String], after: &[String]) {
-    let word = ghostship_proto::self_update::WORD_UPDATE_GHOSTSHIP;
-    let has = |list: &[String]| list.iter().any(|one| one == word);
-    if has(before) != has(after) {
-        let now = if has(after) { "on" } else { "off" };
-        eprintln!("Update Ghostship was turned {now} from Bottleship.");
     }
 }
 

@@ -616,7 +616,7 @@ fn changing_units(now: &[StackFile], writing: &[StackFile]) -> Vec<StackFile> {
 pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) -> StackDone {
     let id = asked.id;
     if !ways.allowed.iter().any(|word| word == "stack_write") {
-        return done(id, false, "this machine doesn't allow \"stack_write\"");
+        return done(id, false, NO_STACK_WRITE);
     }
     let folder = match own_folder(ways.settings, &asked.place) {
         Ok(folder) => folder,
@@ -781,7 +781,7 @@ pub async fn write<S: Systemd>(mut ways: Ways<'_, S>, asked: StackWriteRequest) 
 pub async fn act<S: Systemd>(mut ways: Ways<'_, S>, asked: StackActRequest) -> StackDone {
     let id = asked.id;
     if !ways.allowed.iter().any(|word| word == "stack_write") {
-        return done(id, false, "this machine doesn't allow \"stack_write\"");
+        return done(id, false, NO_STACK_WRITE);
     }
     let folder = match own_folder(ways.settings, &asked.place) {
         Ok(folder) => folder,
@@ -1031,6 +1031,12 @@ pub fn gate(allowed: &[String], request: &ghostship_proto::ToGhostship) -> Optio
 
 /// The longest a stack request may take.
 pub const STACK_SECONDS: u64 = 5 * 60;
+
+// Why a stack request is refused, where Ghostship's own log says the reason
+// too (`host_log`): only words that hold nothing of the request or the host.
+pub const NO_STACK_WRITE: &str = "this machine doesn't allow \"stack_write\"";
+pub const BUSY: &str = "this machine is busy; try again in a moment";
+pub const TOOK_TOO_LONG: &str = "the stack change took too long; check the machine";
 
 /// A write or an action from Bottleship, answered: systemd reached when
 /// the host named it, the inventory's key for the hashes, and the stack as
