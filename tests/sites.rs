@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -16154,4 +16155,224 @@ async fn with_icon_downloads_off_a_new_app_is_not_looked_up() {
     downloads("on").await;
     server.give_icons().await;
     assert_eq!(dashboard_app_icon(&server, "india").await, None);
+}
+
+/// Forgets the apps waiting for an icon, as a restart does.
+async fn forget_wanted(server: &Server) {
+    server
+        .db
+        .call(|db| db.execute("DELETE FROM icons_wanted", []))
+        .await
+        .unwrap();
+}
+
+/// Waits for what `keep_giving` does behind the pages.
+async fn wait_until(mut done: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !done().await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// An app added before icons were looked for, or whose search a restart cut
+/// short, gets its icon after the start (#673).
+#[tokio::test]
+async fn an_app_from_before_gets_its_icon_after_the_start() {
+    let server = Server::with_fetch(icon_library(&["qbittorrent", "tracearr", "cliparr"])).await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO board_apps (name, address, created_at) VALUES
+                     ('qBittorrent', 'http://one.lan', 1), ('Tracearr', 'http://two.lan', 1);
+                 INSERT INTO apps (name, address, upstream, created_at)
+                     VALUES ('Cliparr', 'clips.example.com', 'localhost:1', 1);",
+            )
+        })
+        .await
+        .unwrap();
+    forget_wanted(&server).await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "qBittorrent").await, None);
+
+    let icons = server.icons.clone();
+    let running =
+        tokio::spawn(icons.keep_giving_every(Duration::from_millis(50), Duration::from_secs(3600)));
+    wait_until(async || {
+        dashboard_app_icon(&server, "qBittorrent").await.is_some()
+            && dashboard_app_icon(&server, "Tracearr").await.is_some()
+            && menu_icon(&server, "clips.example.com").await.is_some()
+    })
+    .await;
+    running.abort();
+}
+
+/// A search that failed is tried again with the next day's round (#673).
+#[tokio::test]
+async fn a_failed_icon_search_is_tried_again_the_next_day() {
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (reachable, count) = (up.clone(), asked.clone());
+    let library = icon_library(&["kilo"]);
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !reachable.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        library(path)
+    }))
+    .await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO board_apps (name, address, created_at)
+                 VALUES ('kilo', 'http://kilo.lan', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "kilo").await, None);
+    let failed = asked.load(std::sync::atomic::Ordering::SeqCst);
+
+    // A "day" short enough to wait for.
+    let icons = server.icons.clone();
+    let running = tokio::spawn(
+        icons.keep_giving_every(Duration::from_millis(10), Duration::from_millis(100)),
+    );
+    wait_until(async || asked.load(std::sync::atomic::Ordering::SeqCst) > failed).await;
+    assert_eq!(dashboard_app_icon(&server, "kilo").await, None);
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    wait_until(async || dashboard_app_icon(&server, "kilo").await.is_some()).await;
+    running.abort();
+}
+
+/// An app someone chose the letter for, on its tile or in the menu, keeps it
+/// through every round and a rename, on the dashboard and on its subdomain.
+#[tokio::test]
+async fn a_chosen_letter_stays() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike", "november"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=lima&address=https%3A%2F%2Flima.example.com&width=1&height=1&access=same",
+    )
+    .await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO apps (name, address, upstream, created_at) VALUES
+                     ('lima', 'lima.example.com', 'localhost:1', 1),
+                     ('mike', 'mike.example.com', 'localhost:2', 1);
+                 INSERT INTO board_apps (name, address, created_at)
+                     VALUES ('mike', 'https://mike.example.com/', 1);
+                 INSERT INTO sidebar_items (kind, target, position, shown, hub_site_id)
+                 SELECT 'app', id, 1, 1, hub_site_id FROM apps WHERE name = 'mike';",
+            )
+        })
+        .await
+        .unwrap();
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'lima'").await;
+    let row = number(&server, "SELECT id FROM sidebar_items WHERE kind = 'app'").await;
+    for (form, id) in [
+        ("/admin/dashboard/tile/icon/pick", tile),
+        ("/admin/pages/menu/icon/pick", row),
+    ] {
+        let chosen = server.post(&mut sam, form, &format!("id={id}&icon=")).await;
+        assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
+    }
+    // Renaming puts it on the list too.
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE board_apps SET name = 'november' WHERE name = 'mike'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    for name in ["lima", "november"] {
+        assert_eq!(dashboard_app_icon(&server, name).await, None);
+    }
+    for address in ["lima.example.com", "mike.example.com"] {
+        assert_eq!(menu_icon(&server, address).await, None);
+    }
+}
+
+/// With "Download app icons" off a round asks nothing; switching them on again
+/// looks for every app without one.
+#[tokio::test]
+async fn switching_icon_downloads_on_looks_for_the_apps_without_one() {
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let library = icon_library(&["oscar"]);
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        library(path)
+    }))
+    .await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server.post(&mut sam, "/admin/settings/icons", "").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=oscar&app_address=http%3A%2F%2Foscar.lan",
+        )
+        .await;
+    server.give_icons().await;
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    server
+        .post(&mut sam, "/admin/settings/icons", "icon_downloads=on")
+        .await;
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "oscar").await.as_deref(),
+        Some("selfhst:oscar")
+    );
+}
+
+/// An icon left unticked in an import stays off.
+#[tokio::test]
+async fn an_imports_unticked_icon_stays_off() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let services = b"- Media:\n    - Lima:\n        href: http://lima.lan\n    - Mike:\n        href: http://mike.lan\n";
+    let read = server
+        .upload(
+            &mut sam,
+            "/admin/dashboards/import",
+            &[Part::File("services", "services.yaml", services)],
+        )
+        .await;
+    let ticket = ticket_in(&read.body);
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/confirm",
+            &format!("ticket={ticket}&add=0&add=1&icon=0&dashboard=new"),
+        )
+        .await;
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Lima").await.as_deref(),
+        Some("selfhst:lima")
+    );
+    assert_eq!(dashboard_app_icon(&server, "Mike").await, None);
 }

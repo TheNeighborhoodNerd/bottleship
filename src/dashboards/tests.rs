@@ -280,6 +280,7 @@ async fn import_tile(heading: Option<&str>, title: &str) -> ImportTile {
         heading,
         tile: checked(&app(title, "http://192.168.1.5")).await,
         icon: None,
+        letter: false,
     }
 }
 

@@ -512,6 +512,15 @@ impl Sidebar {
                     "UPDATE sidebar_items SET icon = ?1 WHERE id = ?2 AND hub_site_id = ?3",
                     (&icon, id, site),
                 )?;
+                // The standard icon chosen for an app: none is looked for.
+                if icon.is_none() {
+                    db.execute(
+                        "UPDATE apps SET letter_chosen = 1
+                          WHERE hub_site_id = ?2 AND id = (SELECT target FROM sidebar_items
+                                WHERE id = ?1 AND hub_site_id = ?2 AND kind = 'app')",
+                        (id, site),
+                    )?;
+                }
                 Ok(if changed == 0 {
                     Err(Refused::Missing)
                 } else {

@@ -14,6 +14,13 @@
   container of the stack is left. Update Ghostship on your hosts to get this.
 - **Compose's `$` names are matched more closely (fix).** A `$` followed by any letter counts as a
   name to fill in. Update Ghostship on your hosts to get this.
+- **Apps you already had get their icons too (fix).** About a minute after Bottleship starts, then
+  once a day, and when **Download app icons** is switched back on, every dashboard app and
+  subdomain app with no icon is looked for, so a search that failed is tried again. An app whose
+  letter you choose (**Use the standard icon**, or an icon left unticked in an import) keeps it.
+  A choice made before this update can't be told from an app that never got one: such an app gets
+  an icon once, and choosing the standard icon again keeps it off. For an app that is both on a
+  subdomain and on a dashboard, choose it on its tile and in the menu.
 - **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
   deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
   which words went on or off in what the host allows, with the host's code or a passkey. These lines
@@ -127,7 +134,7 @@
 - **A new dashboard widget uses the app you already connected.** Leave the address and key empty: if one of that app is connected, it reads through the one saved under Settings, Apps. With several, it takes the one at the item's own Address, or asks you to choose.
 - **A host no longer reports an old warning again after Bottleship restarts.** The alert about the time a host couldn't reach Bottleship now leaves out disks, sensors and containers you were already told about, unless they got worse. New ones and worse ones are still in it; a warning that came and went meanwhile is, as before, only in the activity log. Disks and sensors are judged by the limits set for that host, and a new one isn't alerted a second time by the next reading.
 - **Jellyfin's newest films and series come quicker (fix).** On a big library the read could take longer than Bottleship waits for an answer; it now asks Jellyfin for less.
-- **Apps get their icon, and keep it (fix).** Every way of adding an app now looks for its icon, and so does renaming or moving one that has none: in the icon library by the app's name, then the app's own favicon. That includes **Add a tile** and sites found in Caddy, which never looked. Saving a tile's form no longer throws away an icon that was found. If there is none, the first letter stays, and **Get its icon** on the app tries again and says why. An app that has an icon keeps it, and an import's unticked icons stay off. An app on a subdomain and the same app on a dashboard share one icon. The search runs behind the page, so saving an app never waits for it. With **Download app icons** off (Settings, General), nothing is asked. If you chose no icon for an app and later rename or move it, one is looked for again. (#673)
+- **Apps get their icon, and keep it (fix).** Every way of adding an app now looks for its icon, and so does renaming or moving one that has none: in the icon library by the app's name, then the app's own favicon. That includes **Add a tile** and sites found in Caddy, which never looked. Saving a tile's form no longer throws away an icon that was found. If there is none, the first letter stays, and **Get its icon** on the app tries again and says why. An app that has an icon keeps it, and an import's unticked icons stay off. An app on a subdomain and the same app on a dashboard share one icon. The search runs behind the page, so saving an app never waits for it. With **Download app icons** off (Settings, General), nothing is asked. An app you chose the standard icon for keeps its letter when you rename or move it. (#673)
 - **The pairing page lists `docker ps` too (fix).** "How do your apps run?" offers Docker, but its commands only asked Podman.
 - **Imports say at the start that they need two-factor (fix).** Signed in with a password alone, the Uptime Kuma and Homarr imports took the file first and said so afterwards, so you had to upload it again. Import and the Uptime Kuma page now say it before you choose a file, for every choice that needs it.
 - **Clicks right after a page opens are no longer lost in LibreWolf (fix).** They landed on the animation from page to page, for up to a second. The animation is the same.

@@ -397,14 +397,15 @@ fn sort_rows<'a>(
                     if tile.unchecked() {
                         sorted.unchecked.push(name);
                     }
-                    let icon = listing.icons[index]
-                        .as_ref()
-                        .filter(|_| icons_ticked.contains(&index))
-                        .map(|matched| matched.icon().word());
+                    let matched = listing.icons[index].as_ref();
+                    let wanted = icons_ticked.contains(&index);
                     sorted.tiles.push(ImportTile {
                         heading,
                         tile,
-                        icon,
+                        icon: matched
+                            .filter(|_| wanted)
+                            .map(|matched| matched.icon().word()),
+                        letter: matched.is_some() && !wanted,
                     });
                     continue;
                 }

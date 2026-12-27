@@ -128,10 +128,11 @@ pub fn tile_app_has_icon(db: &Connection, tile: i64) -> rusqlite::Result<bool> {
     )
 }
 
-/// "No icon" was chosen on a tile: its app loses the icon too.
+/// "No icon" was chosen on a tile: its app loses the icon too, and none is
+/// looked for by itself again.
 pub fn clear_icon(db: &Connection, tile: i64) -> rusqlite::Result<()> {
     db.execute(
-        "UPDATE board_apps SET icon = NULL
+        "UPDATE board_apps SET icon = NULL, letter_chosen = 1
           WHERE id = (SELECT board_app_id FROM tiles WHERE id = ?1 AND kind = 'app')",
         [tile],
     )?;

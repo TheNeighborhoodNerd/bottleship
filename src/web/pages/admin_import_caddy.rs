@@ -778,6 +778,7 @@ async fn onto_dashboard(
                 heading: None,
                 tile: vetted(form, &looked).ok()?,
                 icon,
+                letter: false,
             })
         })
         .collect();
