@@ -71,6 +71,38 @@ fn down_never_removes_volumes() {
 }
 
 #[test]
+fn stop_and_down_reach_every_profile() {
+    for (verb, word) in [(ComposeVerb::Stop, "stop"), (ComposeVerb::Down, "down")] {
+        let words = command(Path::new("/srv/a"), "a", verb);
+        assert_eq!(words[words.len() - 3..], ["--profile", "*", word]);
+    }
+    for verb in [ComposeVerb::Up, ComposeVerb::Restart] {
+        let words = command(Path::new("/srv/a"), "a", verb);
+        assert!(!words.iter().any(|word| word == "--profile"));
+    }
+}
+
+#[test]
+fn a_failed_stop_or_down_can_leave_the_other_profiles() {
+    let made = |verb| {
+        helper_config(
+            Path::new("/srv/a"),
+            "a",
+            verb,
+            Path::new("/var/run/docker.sock"),
+            None,
+        )
+    };
+    for (verb, word) in [(ComposeVerb::Stop, "stop"), (ComposeVerb::Down, "down")] {
+        let plain = without_every_profile(&made(verb)).unwrap();
+        let words = plain.cmd.unwrap();
+        assert_eq!(words.last().map(String::as_str), Some(word));
+        assert!(!words.iter().any(|word| word == "--profile" || word == "*"));
+    }
+    assert!(without_every_profile(&made(ComposeVerb::Up)).is_none());
+}
+
+#[test]
 fn output_is_cut() {
     let lines: Vec<String> = (0..100)
         .map(|n| format!("{n:03}{}", "x".repeat(497)))

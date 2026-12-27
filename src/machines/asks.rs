@@ -23,7 +23,7 @@ use ghostship_proto::storage::{
 
 use ghostship_proto::stacks::{
     FEATURE_STACK_FILES, FEATURE_STACKS, StackAction, StackDone, StackFile, StackFileMark,
-    StackPlace,
+    StackKind, StackPlace,
 };
 
 use super::live::{Answer, Hub, Reply};
@@ -211,6 +211,19 @@ pub fn cleaned_pods(pods: &[Pod]) -> Vec<Pod> {
 }
 
 // ------------------------------------------------------------ pages
+
+/// A Ghostship from before 2026-12-26 refuses a compose stack's `.env` as a
+/// bad name: said as what to do about it instead. (A newer one never does.)
+pub fn older_dot_env(kind: StackKind, done: &mut StackDone) {
+    if kind == StackKind::Compose
+        && !done.ok
+        && done
+            .message
+            .contains("\".env\" isn't a name Bottleship writes")
+    {
+        done.message = words::STACK_DOT_ENV_OLD.to_string();
+    }
+}
 
 /// A stack write's or action's answer, cleaned: words short, output capped
 /// and redacted, the summary made safe as the stored list's are.
@@ -1509,7 +1522,8 @@ impl Hub {
         let Reply::StackDone(done) = reply else {
             return Err(unexpected(reply));
         };
-        let done = *done;
+        let mut done = *done;
+        older_dot_env(place.kind, &mut done);
         let (id, place, kept) = (machine.to_string(), place.clone(), done.clone());
         let now = crate::web::now();
         let stored = self

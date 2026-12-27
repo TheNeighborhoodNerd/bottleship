@@ -2,6 +2,18 @@
 
 ## Unreleased (0.0.7)
 
+- **A compose stack can have a file named `.env` (fix).** Writing one was refused, so Import
+  couldn't bring a stack's variables over, and a stack with a `.env` on its host couldn't be
+  changed, deployed or removed. Of names starting `COMPOSE_`, only `COMPOSE_PROJECT_NAME` and
+  `COMPOSE_PROFILES` are allowed in it. A `.env` on the host that is a link or too big is left as it
+  is, and the stack's page says it can't be shown. Deploy from Git still doesn't use a repository's
+  `.env`. Update Ghostship on your hosts to get this.
+- **Stop and Remove reach every profile of a compose stack (fix).** Containers of a profile that
+  isn't on are stopped and removed too. If Compose fails that way, the profiles that are on are
+  still stopped or removed, and you're told the others may run. Remove keeps the files while any
+  container of the stack is left. Update Ghostship on your hosts to get this.
+- **Compose's `$` names are matched more closely (fix).** A `$` followed by any letter counts as a
+  name to fill in. Update Ghostship on your hosts to get this.
 - **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
   deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
   which words went on or off in what the host allows, with the host's code or a passkey. These lines

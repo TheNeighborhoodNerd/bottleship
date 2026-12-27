@@ -1599,6 +1599,9 @@ pub fn container_name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
+/// An older Ghostship's refusal of a compose stack's `.env`.
+pub const STACK_DOT_ENV_OLD: &str = "Update Ghostship on this host first: it can't take a file named .env yet, so nothing was done.";
+
 /// What a request to Ghostship came to, in words.
 pub fn answer(answer: &super::Answer) -> (bool, String) {
     match answer {

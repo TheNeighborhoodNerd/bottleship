@@ -159,6 +159,14 @@ fn variables_come_from_env() {
 }
 
 #[test]
+fn a_name_may_have_the_long_s_as_in_compose() {
+    let env = BTreeMap::from([("a\u{17f}".to_string(), "x".to_string())]);
+    let mut unset = Vec::new();
+    assert_eq!(fill("$a\u{17f} $a\u{e9}", &env, &mut unset), "x \u{e9}");
+    assert_eq!(unset, ["a"]);
+}
+
+#[test]
 fn dot_env_is_carried_into_the_stack() {
     let converted = convert(
         "media",

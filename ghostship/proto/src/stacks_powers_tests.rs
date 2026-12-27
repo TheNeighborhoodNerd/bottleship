@@ -224,6 +224,9 @@ fn interpolation_in_deciding_keys_is_refused() {
     assert!(!interpolates("price: $$5"));
     assert!(interpolates("${A}"));
     assert!(interpolates("$HOME/x"));
+    // The long s and the kelvin sign are letters of a name to compose.
+    assert!(interpolates("$\u{17f}ECRET"));
+    assert!(interpolates("$\u{212a}EY"));
 }
 
 #[test]

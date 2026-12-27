@@ -82,6 +82,8 @@ const COMPOSE_TOP_KEYS: [&str; 4] = ["services", "networks", "volumes", "name"];
 pub enum Refusal {
     BadName(String),
     BadKind(String),
+    /// A `COMPOSE_…` name a compose stack's `.env` may not set.
+    ComposeSetting(String),
     TooBig(String),
     NotText(String),
     Denied(String),
@@ -133,6 +135,9 @@ impl Refusal {
             ),
             Self::BadKind(name) => format!(
                 "{name} isn't a file a stack can have: .container, .pod, .network, .volume, .kube, .image, .env, or the .yaml a .kube names"
+            ),
+            Self::ComposeSetting(name) => format!(
+                ".env sets {name}: of Compose's own COMPOSE_… settings, a stack's .env may set only COMPOSE_PROJECT_NAME and COMPOSE_PROFILES. Remove that line."
             ),
             Self::TooBig(name) if name.is_empty() => format!(
                 "This stack is too big to send in one go: at most {} KiB of text.",
@@ -244,9 +249,13 @@ pub fn names_overlap(one: &str, other: &str) -> bool {
 }
 
 /// `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, no `..`, and a kind the stack may
-/// have: quadlet files, `.env` and `.yaml`/`.yml` for quadlet stacks;
-/// `compose.yaml` and `.env` for compose stacks.
+/// have: quadlet files, `*.env` and `.yaml`/`.yml` for quadlet stacks;
+/// `compose.yaml` and `*.env` for compose stacks. The one hidden name is a
+/// compose stack's `.env`, which Compose reads by itself.
 pub fn file_name_ok(name: &str, kind: StackKind) -> bool {
+    if name == ".env" {
+        return kind == StackKind::Compose;
+    }
     let mut letters = name.chars();
     let plain = letters
         .next()
@@ -608,9 +617,46 @@ pub fn compose_env_files(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Compose's own settings a `.env` may set: the command line's `-p`
+/// overrides the first, and the second only turns on services of a file
+/// that is checked whole.
+const DOT_ENV_SETTINGS: [&str; 2] = ["COMPOSE_PROJECT_NAME", "COMPOSE_PROFILES"];
+
+/// The first other `COMPOSE_…` name a `.env` gives a value. Compose takes
+/// those from that file as settings for itself (2026-12-26). The whole text
+/// is searched: Compose doesn't read the file strictly line by line.
+fn compose_setting(text: &str) -> Option<&str> {
+    let part_of_name = |c: char| c.is_alphanumeric() || c == '_';
+    for line in text.lines() {
+        // A comment. One with a quote in it may instead be the end of a
+        // value over several lines, so it is still searched.
+        if line.trim_start().starts_with('#') && !line.contains(['"', '\'']) {
+            continue;
+        }
+        for (at, _) in line.match_indices("COMPOSE_") {
+            if line[..at].chars().next_back().is_some_and(part_of_name) {
+                continue;
+            }
+            let rest = &line[at..];
+            let end = rest
+                .find(|c: char| !(part_of_name(c) || matches!(c, '.' | '-' | '[' | ']')))
+                .unwrap_or(rest.len());
+            let name = &rest[..end];
+            if !DOT_ENV_SETTINGS.contains(&name) && rest[end..].trim_start().starts_with(['=', ':'])
+            {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 /// The checks for a compose stack's files (Docker): `compose.yaml` and
-/// `.env` only; no `build`, `include` or `extends`; no `file:` or
-/// `env_file` that is absolute or has `..`; no protected image.
+/// `.env` files only; in `.env` no `COMPOSE_…` but [`DOT_ENV_SETTINGS`];
+/// no `build`, `include` or
+/// `extends`; no `file:` or `env_file` that is absolute or has `..`; no
+/// protected image. What decides power over the host takes no `${…}`
+/// ([`compose_service_power`]), so a `.env` can't change what is checked.
 pub fn check_compose_files(
     files: &[StackFile],
     limits: &Limits,
@@ -625,6 +671,13 @@ pub fn check_compose_files(
         }
     }
     let files = plain_text(files)?;
+    if let Some(name) = files
+        .iter()
+        .find(|file| file.name == ".env")
+        .and_then(|file| compose_setting(&file.text))
+    {
+        return Err(Refusal::ComposeSetting(name.to_string()));
+    }
     let Some(compose) = files.iter().find(|file| file.name == "compose.yaml") else {
         return Err(Refusal::ComposeKey {
             file: "compose.yaml".to_string(),

@@ -133,6 +133,12 @@ pub async fn edit(who: crate::auth::TwoStepAdminSession, context: Context) -> Re
     );
     let main = html! {
         h1 { (title) }
+        // A file the host has and couldn't hand over.
+        @for warning in loaded.summary.iter().flat_map(|summary| &summary.warnings) {
+            @if warning.kind == WarningKind::Unsupported && warning.file == ".env" {
+                p.notice role="note" { (machines::words::about(&warning.file, &warning.detail)) }
+            }
+        }
         (editor_form(&loaded.machine.id, &loaded.place, &files, &marks, html! {}))
         (editor_script())
     };

@@ -80,9 +80,13 @@ fn cstring(name: &str) -> Result<std::ffi::CString, String> {
     std::ffi::CString::new(name).map_err(|_| format!("\"{name}\" isn't a file name"))
 }
 
+/// The stack's own variables, which Compose reads by itself.
+const DOT_ENV: &str = ".env";
+
 /// The stack's files now. A file that is a link (or anything but a regular
 /// file) with a stack file's name is refused; leftover `.bottleship-new`
-/// files are removed.
+/// files are removed. A `.env` that can't be read is passed over instead,
+/// and nothing is written over it ([`unread_dot_env_stays`]).
 pub fn current_files(dir: &OwnedFd, kind: StackKind) -> Result<Files, String> {
     let most = u64::try_from(MAX_FILE_BYTES).unwrap_or(u64::MAX);
     let mut out = Files::new();
@@ -101,12 +105,16 @@ pub fn current_files(dir: &OwnedFd, kind: StackKind) -> Result<Files, String> {
             FileType::RegularFile => {}
             // A folder in the way is not a file of the stack.
             FileType::Directory => continue,
+            _ if shown == DOT_ENV => continue,
             _ => return Err(format!("{shown} is a link or a device, not a file")),
         }
-        let bytes = open_in(dir, &name, false)
-            .and_then(|fd| read_at_most(fd, most))
-            .ok_or_else(|| format!("{shown} can't be read (or is over 32 KiB)"))?;
-        out.insert(shown, bytes);
+        match open_in(dir, &name, false).and_then(|fd| read_at_most(fd, most)) {
+            Some(bytes) => {
+                out.insert(shown, bytes);
+            }
+            None if shown == DOT_ENV => {}
+            None => return Err(format!("{shown} can't be read (or is over 32 KiB)")),
+        }
     }
     Ok(out)
 }
@@ -303,6 +311,37 @@ fn names_ok(
     Ok(())
 }
 
+/// A `.env` on the machine that [`current_files`] couldn't read is never
+/// written over: Undo couldn't bring it back.
+fn unread_dot_env_stays(
+    dir: &OwnedFd,
+    before: &Files,
+    writing: &[(String, Vec<u8>)],
+) -> Result<(), String> {
+    let wanted = writing.iter().any(|(name, _)| name == DOT_ENV);
+    if !wanted || before.contains_key(DOT_ENV) {
+        return Ok(());
+    }
+    match rustix::fs::statat(dir, DOT_ENV, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(rustix::io::Errno::NOENT) => Ok(()),
+        _ => Err(".env on this machine is a link or can't be read (or is over 32 KiB), so it isn't written over. Change it on the machine.".to_string()),
+    }
+}
+
+/// What of `before` is kept for Undo. `.env` holds the host's own values,
+/// so it is kept only when the change wrote or removed it: Undo of a change
+/// that left it alone (a Git deploy always does) leaves it alone too. One the
+/// change made is kept as empty, so Undo empties it.
+fn kept_for_undo(before: &Files, writing: &[(String, Vec<u8>)], remove: &[String]) -> Files {
+    let mut kept = before.clone();
+    if writing.iter().any(|(name, _)| name == DOT_ENV) {
+        kept.entry(DOT_ENV.to_string()).or_default();
+    } else if !remove.iter().any(|name| name == DOT_ENV) {
+        kept.remove(DOT_ENV);
+    }
+    kept
+}
+
 /// Writes a stack: checks `expect`, applies, then keeps what was there as
 /// the previous version. The names and hashes of the files written.
 #[allow(clippy::too_many_arguments)]
@@ -336,8 +375,9 @@ pub fn write_in(
     names_ok(kind, writing, remove)?;
     let before = current_files(dir, kind)?;
     expected(&before, writing, remove, expect, hash)?;
+    unread_dot_env_stays(dir, &before, writing)?;
     let marks = apply(dir, &before, writing, remove, hash)?;
-    let kept = keep_previous(previous, &before).is_ok();
+    let kept = keep_previous(previous, &kept_for_undo(&before, writing, remove)).is_ok();
     Ok(Written { marks, kept })
 }
 
@@ -362,13 +402,16 @@ pub fn undo_stack(
         same_as_seen(&now, expect, hash)?;
     }
     let writing: Vec<(String, Vec<u8>)> = earlier.into_iter().collect();
+    unread_dot_env_stays(&dir, &now, &writing)?;
+    // A `.env` the earlier version doesn't hold stays as it is.
     let remove: Vec<String> = now
         .keys()
+        .filter(|name| *name != DOT_ENV)
         .filter(|name| !writing.iter().any(|(written, _)| written == *name))
         .cloned()
         .collect();
     let marks = apply(&dir, &now, &writing, &remove, hash)?;
-    let kept = keep_previous(previous, &now).is_ok();
+    let kept = keep_previous(previous, &kept_for_undo(&now, &writing, &remove)).is_ok();
     Ok(Written { marks, kept })
 }
 
