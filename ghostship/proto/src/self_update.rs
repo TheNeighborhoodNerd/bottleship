@@ -59,6 +59,9 @@ pub enum Blocked {
     /// Plain `podman run` on a Podman before 5.1, which can't change a
     /// container's restart policy.
     OldPodman,
+    /// Docker and `podman run`: the name the old one is set aside under is
+    /// taken by a container that isn't an earlier update's.
+    InTheWay,
     #[default]
     Other,
 }
@@ -79,6 +82,7 @@ impl From<String> for Blocked {
             "no_bus" => Self::NoBus,
             "too_soon" => Self::TooSoon,
             "old_podman" => Self::OldPodman,
+            "in_the_way" => Self::InTheWay,
             _ => Self::Other,
         }
     }
@@ -312,6 +316,7 @@ mod tests {
             Blocked::NoBus,
             Blocked::TooSoon,
             Blocked::OldPodman,
+            Blocked::InTheWay,
             Blocked::Other,
         ] {
             let read = serde_json::to_string(&why)

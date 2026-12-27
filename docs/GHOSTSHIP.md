@@ -415,9 +415,13 @@ podman start ghostship
 podman update --restart=always ghostship
 ```
 
+If an update has worked since, that container is an old one and these steps would bring back an
+older version: remove it instead (`podman rm ghostship-ghostship-old`).
+
 **Where the button isn't offered:** a version or digest in the file or command (change that line on
 the host); an image built or loaded on the host; the label `update=off`; `Pull=always` or `newer`;
-a registry on the host itself; no engine socket; a quadlet without systemd's bus; `podman run`
+a registry on the host itself; with Docker or `podman run`, a container of yours, or a running one,
+under Ghostship's name with `-ghostship-old` added; no engine socket; a quadlet without systemd's bus; `podman run`
 without `systemctl enable podman-restart.service` (a restart midway would leave nothing running; with
 Podman in your own account it is `systemctl --user enable` with `loginctl enable-linger`, and Ghostship also needs
 `GHOSTSHIP_SYSTEMD` with that account's bus, as the quadlet file has it), or
