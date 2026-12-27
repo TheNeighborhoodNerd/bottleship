@@ -1697,7 +1697,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let image = target.images.first();
                                             let held = held(&docker, image.filter(|_| again.pull)).await;
                                             let telling = crate::progress::Telling::start(&target.name, false);
-                                            let making = crate::update::recreate(&docker, &target, &data, again.pull, login.as_ref(), &telling.tracker);
+                                            let making = crate::update::recreate(&docker, &current_settings.socket, &target, &data, again.pull, login.as_ref(), &telling.tracker);
                                             let done = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making).await;
                                             telling.end().await;
                                             match done {
@@ -1928,7 +1928,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let image = target.images.first();
                                 let held = held(&docker, image).await;
                                 let telling = crate::progress::Telling::start(&target.name, false);
-                                let updating = crate::update::update(&docker, &target, systemd.as_deref(), &data, login.as_ref(), &telling.tracker);
+                                let updating = crate::update::update(&docker, &login_settings.socket, &target, systemd.as_deref(), &data, login.as_ref(), &telling.tracker);
                                 let done = crate::update::CHANGING.scope(crate::away::changing_of(&data, asked.id), updating).await;
                                 telling.end().await;
                                 let (outcome, message) = done.report(&target.name);

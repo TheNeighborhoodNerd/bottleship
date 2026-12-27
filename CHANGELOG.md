@@ -119,6 +119,10 @@
   ended, Podman can call it "stopped" for a while, or for good if tidying up after it failed. A host
   then showed "could not read the containers". It now lists as exited. Update Ghostship on your hosts
   to get this.
+- **Updating an app that uses keep-id works (fix).** In Podman in your own account, a container made
+  with `--userns=keep-id` couldn't be updated or recreated: Podman refused the new one and the old one
+  came back. A container with its own user ID mapping (`--uidmap`) still can't be made again here: it
+  now says so before anything stops. Update Ghostship on your hosts to get this.
 - **An update is no longer undone when the link to Bottleship drops (fix).** In 0.0.6 too: if the link dropped during an update, the old version could be put back although the new one was fine. Ghostship now leaves a running update to end by itself, and a result that may have gone into the dead link is sent again when the link is back. Update Ghostship on your hosts to get this.
 - **The end of an update reaches the page that asked for it (fix).** After a Ghostship restart in the middle of an update, Recreate or Edit, the page stayed at "Working" and no alert was sent; Bottleship is now told whether the old version was put back. A result can no longer end a later update of the same container, and one sent twice is written down once. Update Ghostship on your hosts to get this.
 - **On Podman, an update that is put back says why in plain words (fix).** When the new version stopped right away, the reason could be an unreadable engine error.

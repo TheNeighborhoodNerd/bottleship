@@ -1082,6 +1082,7 @@ pub async fn recover(docker: &Docker, data: &std::path::Path) -> Option<Recovere
 /// never makes it wait.
 pub async fn update(
     docker: &Docker,
+    socket: &str,
     target: &Target,
     systemd: Option<&str>,
     data: &std::path::Path,
@@ -1103,7 +1104,17 @@ pub async fn update(
         return Outcome::NotUpdated(format!("{} is busy with another action", target.name));
     };
     progress.plan(plan_of(crate::containers::is_quadlet(target), true));
-    match prepare(docker, target, systemd, login, Remake::Update, progress).await {
+    match prepare(
+        docker,
+        socket,
+        target,
+        systemd,
+        login,
+        Remake::Update,
+        progress,
+    )
+    .await
+    {
         Err(why) => Outcome::NotUpdated(why),
         Ok(None) => Outcome::UpToDate,
         Ok(Some(Prepared::Quadlet {
@@ -1157,6 +1168,7 @@ fn plan_of(quadlet: bool, pull: bool) -> &'static [Step] {
 /// it.
 pub async fn recreate(
     docker: &Docker,
+    socket: &str,
     target: &Target,
     data: &std::path::Path,
     pull: bool,
@@ -1185,6 +1197,7 @@ pub async fn recreate(
     progress.plan(plan_of(false, pull));
     match prepare(
         docker,
+        socket,
         target,
         None,
         login,
@@ -1311,6 +1324,7 @@ enum Remake {
 /// changed yet. `None`: already up to date.
 async fn prepare(
     docker: &Docker,
+    socket: &str,
     target: &Target,
     systemd: Option<&str>,
     login: Option<&bollard::auth::DockerCredentials>,
@@ -1355,6 +1369,22 @@ async fn prepare(
         .unwrap_or_else(|| target.name.clone())
         .trim_start_matches('/')
         .to_string();
+    // Said now, before anything is downloaded or stopped. A quadlet's file
+    // says its mapping again by itself.
+    let mapped = old
+        .host_config
+        .as_ref()
+        .and_then(|host| host.userns_mode.as_deref())
+        == Some("private");
+    if quadlet.is_none()
+        && mapped
+        && is_podman(docker).await
+        && keep_id_of(socket, &old_id).await.is_none()
+    {
+        return Err(format!(
+            "{name} has its own user ID mapping, which can't be set up again here: update it the way it was made"
+        ));
+    }
 
     // The newest image for the same tag.
     if pull {
@@ -1401,7 +1431,7 @@ async fn prepare(
             old_id,
         }));
     }
-    let (body, later) = made_again(docker, &old, &old_image_id, &old_id, &reference).await;
+    let (body, later) = made_again(docker, socket, &old, &old_image_id, &old_id, &reference).await;
     let restart_policy = old
         .host_config
         .as_ref()
@@ -1431,11 +1461,74 @@ async fn prepare(
     }))))
 }
 
+/// Keep-id in words, where Podman's inspect shows what keep-id makes and
+/// nothing else: rootless Podman, a user named in the container's settings and
+/// both maps in keep-id's shape. `None`: mapped some other way, which can't be
+/// asked for again (Podman calls that `private` too).
+pub fn keep_id(rootless: bool, inspect: &serde_json::Value) -> Option<String> {
+    let user = inspect["Config"]["User"].as_str().unwrap_or_default();
+    if !rootless || user.is_empty() {
+        return None;
+    }
+    let own = |map: &str| keep_id_account(inspect["HostConfig"]["IDMappings"][map].as_array()?);
+    Some(format!(
+        "keep-id:uid={},gid={}",
+        own("UidMap")?,
+        own("GidMap")?
+    ))
+}
+
+/// The account's ID inside, from a map as keep-id makes it: `0:1:N`, `N:0:1`
+/// and then `N+1:N+1:rest` (for `N` = 0: `0:0:1` and then `1:1:rest`).
+fn keep_id_account(map: &[serde_json::Value]) -> Option<u32> {
+    let mut entries = map
+        .iter()
+        .map(|entry| {
+            let mut parts = entry.as_str()?.split(':').map(|part| part.parse().ok());
+            let found: (u32, u32, u32) = (parts.next()??, parts.next()??, parts.next()??);
+            parts.next().is_none().then_some(found)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    entries.sort_unstable();
+    let account = entries
+        .iter()
+        .find(|(_, engine, size)| *engine == 0 && *size == 1)?
+        .0;
+    let from_account = match entries.as_slice() {
+        [(0, 1, below), rest @ ..] if account > 0 && *below == account => rest,
+        all if account == 0 => all,
+        _ => return None,
+    };
+    let [own, above @ ..] = from_account else {
+        return None;
+    };
+    if *own != (account, 0, 1) {
+        return None;
+    }
+    let next = account.checked_add(1)?;
+    match above {
+        [] => Some(account),
+        [(inside, engine, _)] if *inside == next && *engine == next => Some(account),
+        _ => None,
+    }
+}
+
+/// [`keep_id`] for the container `id`; `None` also where Podman can't be asked.
+pub async fn keep_id_of(socket: &str, id: &str) -> Option<String> {
+    let socket = std::path::Path::new(socket);
+    let info = crate::libpod::get(socket, "info").await.ok()?;
+    let rootless = crate::libpod::parse_info(&info).ok()?.rootless;
+    let path = ["containers/", id, "/json"].concat();
+    let inspect = crate::libpod::get(socket, &path).await.ok()?;
+    keep_id(rootless, &serde_json::from_slice(&inspect).ok()?)
+}
+
 /// The old container `old` again on `reference`: what to make it from, and
 /// the networks to join after that. Its settings, its volumes (also those
 /// without a name) and its addresses are kept.
 pub async fn made_again(
     docker: &Docker,
+    socket: &str,
     old: &bollard::models::ContainerInspectResponse,
     old_image_id: &str,
     old_id: &str,
@@ -1451,6 +1544,13 @@ pub async fn made_again(
     );
     let mut host = old.host_config.clone().unwrap_or_default();
     leave_out_what_shared_spaces_refuse(&mut body, &mut host);
+    // Podman says `private` for keep-id too, and won't take that word back.
+    if host.userns_mode.as_deref() == Some("private")
+        && is_podman(docker).await
+        && let Some(keep_id) = keep_id_of(socket, old_id).await
+    {
+        host.userns_mode = Some(keep_id);
+    }
     if host.memory_swappiness.is_some() {
         let version = docker
             .info()
@@ -1988,6 +2088,45 @@ async fn watch(docker: &Docker, new_id: &str, progress: &Tracker) -> Result<(), 
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn mapped(user: &str, map: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "Config": {"User": user},
+            "HostConfig": {"IDMappings": {"UidMap": map, "GidMap": map}},
+        })
+    }
+
+    /// The maps of keep-id are what Podman 5.4.2 reported.
+    #[test]
+    fn keep_id_is_read_only_from_what_keep_id_makes() {
+        let keep = ["0:1:1000", "1000:0:1", "1001:1001:64536"];
+        assert_eq!(
+            keep_id(true, &mapped("1000:1000", &keep)).as_deref(),
+            Some("keep-id:uid=1000,gid=1000")
+        );
+        assert_eq!(
+            keep_id(true, &mapped("0:0", &["0:0:1", "1:1:65536"])).as_deref(),
+            Some("keep-id:uid=0,gid=0")
+        );
+        // Root Podman has no keep-id: a map there is the owner's own.
+        assert_eq!(keep_id(false, &mapped("1000:1000", &keep)), None);
+        // A map by hand with keep-id's first two lines and no user: keep-id
+        // would change who it runs as.
+        assert_eq!(keep_id(true, &mapped("", &["0:1:1000", "1000:0:1"])), None);
+        for other in [
+            &["0:5000:1000", "1000:0:1"][..],
+            &["0:1:500", "1000:0:1"],
+            &["0:1:1000", "1000:0:1", "2000:2000:10"],
+            &["0:1:1000", "1000:0:1", "1001:1001:5", "2000:2000:10"],
+            &["0:1:65536"],
+            &["1000:0:1"],
+            &["0:0:1", "1:5000:10"],
+            &["0:1:1000:9", "1000:0:1"],
+        ] {
+            assert_eq!(keep_id(true, &mapped("1000", other)), None, "{other:?}");
+        }
+        assert_eq!(keep_id(true, &serde_json::json!({"HostConfig": {}})), None);
+    }
 
     #[tokio::test]
     async fn a_running_updates_journal_is_left_alone() {
