@@ -115,6 +115,10 @@
 - **"Less motion" on the account page also stops the animation from page to page (fix).** It hid the movement, but clicks were still held back for about half a second.
 - **In Chrome, Edge and other Chromium browsers, a click right after a page opens reaches links, tabs and menus (fix).** It was lost on the animation from page to page; now a press ends that. A button that does something, a list or a text field needs a second click.
 - **App tiles too small for a name show the picture alone, larger, in every theme (change).** Only Default did; other themes cut the name to a few letters. The name is still read out and shows when you point at the tile.
+- **One container Podman hasn't tidied up no longer hides the whole list (fix).** After a container
+  ended, Podman can call it "stopped" for a while, or for good if tidying up after it failed. A host
+  then showed "could not read the containers". It now lists as exited. Update Ghostship on your hosts
+  to get this.
 - **An update is no longer undone when the link to Bottleship drops (fix).** In 0.0.6 too: if the link dropped during an update, the old version could be put back although the new one was fine. Ghostship now leaves a running update to end by itself, and a result that may have gone into the dead link is sent again when the link is back. Update Ghostship on your hosts to get this.
 - **The end of an update reaches the page that asked for it (fix).** After a Ghostship restart in the middle of an update, Recreate or Edit, the page stayed at "Working" and no alert was sent; Bottleship is now told whether the old version was put back. A result can no longer end a later update of the same container, and one sent twice is written down once. Update Ghostship on your hosts to get this.
 - **On Podman, an update that is put back says why in plain words (fix).** When the new version stopped right away, the reason could be an unreadable engine error.
