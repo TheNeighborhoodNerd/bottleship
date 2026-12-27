@@ -1,11 +1,14 @@
 //! Apps waiting for an icon (#673). The writing connection itself notes each
 //! app that is new, renamed or moved and has none, so no way in can forget to
-//! ask. The list is kept in memory: a restart drops it, and "Get its icon"
-//! asks again.
+//! ask. The list is kept in memory. Soon after the start and then once a day,
+//! every app with no icon goes on it again: those older than the list, those a
+//! restart dropped and those a search failed for. An app someone chose the
+//! letter for is never asked about.
 
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
+use tokio::time::Instant;
 
 use super::{Icons, names_for};
 use crate::db::DbError;
@@ -17,6 +20,10 @@ const AT_ONCE: i64 = 3;
 const WAIT: Duration = Duration::from_secs(10);
 /// How often the list is looked at while it is empty.
 const IDLE: Duration = Duration::from_secs(2);
+/// When every app with no icon goes on the list: this long after the start,
+/// so the network is up, and then this often.
+const FIRST_ROUND: Duration = Duration::from_secs(60);
+const ROUND: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A list of at most 5000, and the triggers that fill it. Temporary ones:
 /// they live as long as the writing connection, and a change that is rolled
@@ -64,6 +71,24 @@ pub(crate) fn watch(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(WATCH)
 }
 
+/// Puts every app with no icon on the list, within its limit. Nothing while
+/// downloads are off.
+pub(crate) fn want_bare(db: &Connection) -> rusqlite::Result<()> {
+    if !crate::auth::icon_downloads_on_in(db)? {
+        return Ok(());
+    }
+    // A subdomain app's icon is in the menu or borrowed: [`asked`] looks.
+    db.execute(
+        "INSERT OR IGNORE INTO icons_wanted (subdomain, app)
+         SELECT 0, id FROM board_apps WHERE icon IS NULL AND NOT letter_chosen
+         UNION ALL
+         SELECT 1, id FROM apps WHERE NOT letter_chosen
+         LIMIT MAX(0, 5000 - (SELECT COUNT(*) FROM icons_wanted))",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Takes a dashboard app off the list, for an import that chooses its icons
 /// itself. Called in the import's own transaction.
 pub(crate) fn skip(db: &Connection, board_app: i64) -> rusqlite::Result<()> {
@@ -109,8 +134,29 @@ struct Asked {
     addresses: [String; 2],
 }
 
-/// The app, if it is still there and still has no icon.
+/// Whether someone chose the letter for this app. An app set up on a
+/// subdomain and on a dashboard is one app (#673): either choice counts.
+fn letter_chosen(db: &Connection, subdomain: bool, app: i64) -> rusqlite::Result<bool> {
+    db.prepare(
+        "SELECT EXISTS (
+             SELECT 1 FROM apps WHERE ?1 AND id = ?2 AND letter_chosen
+             UNION ALL
+             SELECT 1 FROM board_apps WHERE NOT ?1 AND id = ?2 AND letter_chosen
+             UNION ALL
+             SELECT 1 FROM apps p JOIN board_apps b ON b.hub_site_id = p.hub_site_id
+                AND rtrim(replace(replace(lower(b.address), 'https://', ''), 'http://', ''), '/')
+                    = p.address
+              WHERE CASE WHEN ?1 THEN p.id ELSE b.id END = ?2
+                AND (p.letter_chosen OR b.letter_chosen))",
+    )?
+    .query_row((subdomain, app), |row| row.get(0))
+}
+
+/// The app, if it is still there, still has no icon and may be given one.
 fn asked(db: &Connection, subdomain: bool, app: i64) -> rusqlite::Result<Option<Asked>> {
+    if letter_chosen(db, subdomain, app)? {
+        return Ok(None);
+    }
     if subdomain {
         let row: Option<(HubSiteId, String, String, String)> = db
             .prepare("SELECT hub_site_id, name, address, upstream FROM apps WHERE id = ?1")?
@@ -156,10 +202,10 @@ fn asked(db: &Connection, subdomain: bool, app: i64) -> rusqlite::Result<Option<
     }))
 }
 
-/// Gives the app the icon found for it, unless it was given one or changed
-/// meanwhile (a change puts it on the list again).
+/// Gives the app the icon found for it, unless it was given one, its letter
+/// was chosen or it changed meanwhile (a change puts it on the list again).
 fn give(db: &Connection, asked: &Asked, word: &str) -> rusqlite::Result<bool> {
-    if !crate::sidebar::icon_exists(db, word)? {
+    if !crate::sidebar::icon_exists(db, word)? || letter_chosen(db, asked.subdomain, asked.app)? {
         return Ok(false);
     }
     if asked.subdomain {
@@ -229,10 +275,30 @@ impl Icons {
         }
     }
 
+    /// Puts every app with no icon on the list, as each day's round does.
+    pub async fn want_missing(&self) -> Result<(), DbError> {
+        self.db.call(|db| want_bare(db)).await
+    }
+
     /// Looks for the icons of apps on the list, for as long as Bottleship
     /// does.
     pub async fn keep_giving(self) {
+        self.keep_giving_every(FIRST_ROUND, ROUND).await;
+    }
+
+    /// [`Icons::keep_giving`] with the first round after `first` and the next
+    /// ones `every` so often, so tests needn't wait a day.
+    pub async fn keep_giving_every(self, first: Duration, every: Duration) {
+        let mut round = Instant::now() + first;
         loop {
+            if Instant::now() >= round {
+                round = Instant::now() + every;
+                match self.want_missing().await {
+                    Ok(()) => {}
+                    Err(DbError::Closed) => return,
+                    Err(error) => eprintln!("The apps with no icon couldn't be read: {error}"),
+                }
+            }
             match self.give_wanted().await {
                 Ok(true) => {}
                 Ok(false) => tokio::time::sleep(IDLE).await,

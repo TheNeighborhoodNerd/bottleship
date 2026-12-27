@@ -1226,6 +1226,9 @@ pub struct ImportTile {
     /// The icon word (`selfhst:sonarr`) for the tile, already kept. Left off
     /// if no such icon is kept by the time the tile is saved.
     pub icon: Option<String>,
+    /// An icon was matched and the admin left it out: the app keeps its
+    /// letter.
+    pub letter: bool,
 }
 
 /// What an import saved.
@@ -2763,6 +2766,9 @@ impl Dashboards {
                 let tile = insert_tile(db, &by, &new)?;
                 // The review chose its icon, or none.
                 crate::icons::queue::skip_tile(db, tile.get())?;
+                if item.letter {
+                    crate::boards::apps::clear_icon(db, tile.get())?;
+                }
                 if let Some(word) = &item.icon
                     && crate::sidebar::icon_exists(db, word)?
                 {

@@ -150,7 +150,9 @@ list does the same):
   becomes a heading on the dashboard, with its apps under it as app tiles.
 
 **Icons.** Adding an app by hand looks the same way: the library by the app's name, then the
-app's own favicon, and the app's page offers another try if neither worked. A menu entry or
+app's own favicon, and the app's page offers another try if neither worked. Bottleship also looks
+for every app without an icon a minute after it starts and once a day. An app you chose the
+standard icon for, or whose icon you left unticked in an import, keeps its letter. A menu entry or
 dashboard item with no icon of its own shows the one the same app (the same address) has in the
 other place. Nothing is downloaded while **Download app icons** is off.
 

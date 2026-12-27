@@ -279,6 +279,10 @@ impl Auth {
                         .subject(ICON_DOWNLOADS_KEY)
                         .change(before.as_deref().unwrap_or("on"), word),
                 )?;
+                // Back on: the apps added meanwhile are looked for now.
+                if on {
+                    crate::icons::queue::want_bare(db)?;
+                }
             }
             Ok(())
         })

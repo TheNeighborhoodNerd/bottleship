@@ -1464,6 +1464,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "ghostship_updates",
         sql: include_str!("../migrations/0255_ghostship_updates.sql"),
     },
+    // Apps an admin chose the letter for, so no icon is looked for.
+    Migration {
+        version: 256,
+        name: "letter_chosen",
+        sql: include_str!("../migrations/0256_letter_chosen.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so

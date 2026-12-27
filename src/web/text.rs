@@ -7623,7 +7623,7 @@ fn english(text: Text) -> Cow<'static, str> {
         GeneralUpdateSwitchHint => "Asks once a day. Bottleship never updates itself.",
         GeneralWhatsNewSwitch => "Show what's new after an update",
         GeneralIconsSwitch => "Download app icons",
-        GeneralIconsHint => "From selfh.st or the app itself, for apps you add, import or pick.",
+        GeneralIconsHint => "From selfh.st or the app itself, for apps with no icon and for icons you pick.",
         GeneralActivityLabel => "Keep the activity log",
         GeneralActivityHint => "Older entries are deleted.",
         GeneralDescriptionHint => "Shown in link previews and searches.",
