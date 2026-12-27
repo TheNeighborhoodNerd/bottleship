@@ -8970,7 +8970,7 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
     let none = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?q=nothing-like-it")
         .await;
-    assert!(none.body.contains("No monitor matches that."));
+    assert!(none.body.contains("No check matches that."));
     let down = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?show=down")
         .await;

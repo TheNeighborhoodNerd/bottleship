@@ -334,7 +334,7 @@ pub fn words_for(kind: EventKind) -> (&'static str, &'static str) {
         ),
         EventKind::CoAdminAction => (
             "A Co-Admin changed something of yours",
-            "A Co-Admin acted on something the Admin made. Co-Admins may do this; if you didn't expect it, ask them, or see Settings, Activity.",
+            "A Co-Admin acted on something the Admin made. Co-Admins may do this; if you didn't expect it, ask them, or see Activity.",
         ),
         EventKind::UpdatePutBack => (
             "App update put back",

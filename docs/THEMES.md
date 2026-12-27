@@ -22,7 +22,7 @@ On the Appearance page, choose:
 | **Accent colour** | Optional: pick a ready-made colour, use the colour picker, or write one like `#1a4fbf`. Links, buttons and "important" notices use it. Bottleship tells you as you type whether it can be read on the theme ("Readable." or "Too faint"), and refuses a colour that can't, suggesting the nearest one that can. On a theme with a light and a dark side, a colour that reads on either side is taken, and on the other side Bottleship picks a readable shade of it by itself. |
 | **Font** | The theme's own, your device's usual font, or one of the fonts that come with Bottleship: **Atkinson Hyperlegible** (made to be easy to read), **Literata** (like a book), **Nunito** (rounded), **Geist** (plain, the Default theme's own) and **OpenDyslexic** (heavier at the bottom, for readers with dyslexia). |
 | **Corners** | The theme's own, square, small, or round (Default is round). |
-| **Motion** | How pages move: the theme's own, none, or **Sharpen**, **Glide**, **Drift**, **Bounce**, **Fade**, **Sweep**, **Iris**, **Turn**, **Tide**, **Warp**, **Glitch**, **Stamp**, **Melt**, **Downpour**, **Crumble**, **Pixelate** or **Dissolve**. Page to page needs Chrome, Edge or Safari. Nothing moves for a device that asks for less motion or with **Less motion** on the account page. |
+| **Motion** | How pages move: the theme's own, none, or **Sharpen**, **Glide**, **Drift**, **Bounce**, **Fade**, **Sweep**, **Iris**, **Turn**, **Tide**, **Warp**, **Glitch**, **Stamp**, **Melt**, **Downpour**, **Crumble**, **Pixelate** or **Dissolve**. Page to page needs Chrome, Edge or Safari. Nothing moves for a device that asks for less motion or with **Less motion** under [How Bottleship looks for me](#each-persons-own-look). |
 | **Background picture** | Optional, PNG, JPEG or WebP, up to 4 MB. Shown behind the sign-in screen and pages open to everyone, with the words on a plain box so they stay readable. Never on the pages people use once signed in, and not for people who turned on high contrast. |
 | **Top bar: pages and subdomains** | Default only, on the strip under the top bar (the one a person turns on from their account page). **A letter and the name** (the default), **a letter** (the name slides out on hover or focus) or **the name only**. An item with no picture of its own gets its first letter on a colour. When the names do not fit, long ones are shortened, then the last items go under **More**; the page you are on always stays in the strip. With a letter and the name, fewer than four names left means letters only. Without JavaScript the strip is drawn as before: six items, then More. |
 
@@ -308,12 +308,16 @@ Removing (or switching off) the plugin of a theme that's in use puts the site ba
 
 ## Each person's own look
 
-On their account page, under **How Bottleship looks for me**, everyone can turn on:
+Everyone can set this for themselves under **How Bottleship looks for me**: admins in **Settings → General**,
+members on their account page. An admin who is away from home while admin pages are kept to the
+home network finds it on their account page too. They can turn on:
 
 - **High contrast:** white and yellow on black, with no background picture. It wins over any
   theme.
 - **Larger text:** a quarter bigger everywhere.
 - **Less motion:** nothing slides or fades.
+
+Below those are their colour set, for a theme that has several, and **Rows a page in lists**.
 
 These only change what that person sees, on every device they sign in on. People who aren't
 signed in get their device's own settings (more contrast, less motion) automatically.

@@ -56,6 +56,8 @@ LIGHT body main :is(.monitor-row > .monitor-row-link, .machine-card) { border-bl
 LIGHT body main .monitor-row > .monitor-row-link { border-block-start-color: var(--lit-slate); }
 LIGHT body main .monitor-row:has(.status-up) > .monitor-row-link { border-block-start-color: var(--lit-green); }
 LIGHT body main .monitor-row.monitor-down > .monitor-row-link { border-block-start-color: #ff6b6b; }
+/* The tick sits under that edge, level with the row's words. */
+LIGHT body main .monitor-tick { inset-block-start: 10px; }
 LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form)) { background: #ffffff; border: 0; border-block-start: 10px solid var(--here); padding: var(--s3) var(--s4) var(--s4); box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
 LIGHT body.in-settings main :is(section.card.part, > form:not(:has(> .button:only-child), .table-form))::before { content: none; }
 LIGHT body.in-settings .save-bar { border-block-start: 2px solid #000000; }
@@ -82,6 +84,7 @@ LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .c
 LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch a, .net-pill-btn):hover { background: var(--here); }
 LIGHT body main :is(.choice a, .machine-tabs a, .net-filters a, .uptime-shows .chip, .board-pills a, .view-switch strong)[aria-current] { background: #000000; color: #ffffff; }
 LIGHT body main .choice a[aria-current] * { color: #ffffff; }
+LIGHT body main a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible), LIGHT body main a.button.ct-needs-update[aria-current]:not(#bt, :focus-visible):hover { background: #000000; border-color: #000000; color: #ffffff; }
 LIGHT body .tabs a { color: #000000; }
 LIGHT body .tabs a[aria-current] { background: #000000; color: #ffffff; border-color: #000000; }
 LIGHT body main p a:not([class]) { text-decoration: underline; }

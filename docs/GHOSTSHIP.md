@@ -281,7 +281,7 @@ On a machine's page, each container has **Start**, **Stop** or **Restart** butto
 what that machine allows. Ghostship decides, not Bottleship: it checks the machine's own list
 before every action and answers done or refused (and why). If it doesn't answer within 30
 seconds, the page says so; it never claims something happened that it can't confirm. Every
-action goes in Settings → Activity.
+action goes in Activity.
 
 **Note:** with start, stop or restart allowed but not the container list, Bottleship can still learn whether a container name exists (from the answer). **Never touched from Bottleship:** Ghostship itself, Bottleship and Caddy, and any container with
 the label `ghostship.protected=true`. A container labelled `ghostship.deny=stop,restart` refuses
@@ -316,7 +316,7 @@ With **update** allowed, each container on a machine's page has an **Update** bu
 
 One update runs at a time per machine, and while a container is being updated every other action
 on it waits. The button opens a page that shows [how far it is](#watching-an-update); the outcome
-also goes in Settings → Activity. If something goes wrong that can't be put back, the alert
+also goes in Activity. If something goes wrong that can't be put back, the alert
 "App update went wrong" says to check it by hand.
 
 If Bottleship loses the connection while an update runs, the update still finishes, but its
@@ -376,7 +376,7 @@ Ghostship takes no other action. A host keeps one earlier Ghostship image, under
 `ghostship:previous`. The next update may be 10 minutes later.
 
 **On the page:** each step shows as it happens (download, restart, come back, done). Bottleship keeps how
-it went for 30 days, so you can reload the page, open it later or restart Bottleship. Settings →
+it went for 30 days, so you can reload the page, open it later or restart Bottleship.
 Activity has who asked and how it ended. Where a person is needed, the page has the commands to run on
 the host.
 
@@ -614,7 +614,7 @@ Two allow words, both **machine only** (Bottleship can never add them, not even 
 authenticator code):
 
 - `stack_read`: an admin can read a stack's files in full. **That includes any passwords
-  written in them.** Every look is in Settings → Activity.
+  written in them.** Every look is in Activity.
 - `stack_write`: writing, changing, deploying and removing stacks, **only in Bottleship's own
   folder**. Your own quadlet and compose files elsewhere are shown, never changed.
   It also keeps an admin's own app templates (C5) as files in the data folder's `templates/` (`<key>.json`, owner-only, at most 64, 48 KiB each); Bottleship reads one for the page that shows it and never keeps it.
@@ -889,7 +889,7 @@ deployed until you press **Approve and deploy**.
   however it is written. After updating Bottleship, such a stack's next version waits once.
 - A `compose.yaml` in the folder of a quadlet stack is converted on each deploy, with the same
   rules as **Convert to quadlets**.
-- Each check and deploy is in Settings → Activity as the admin who set it up. If they are no
+- Each check and deploy is in Activity as the admin who set it up. If they are no
   longer an admin, nothing deploys on its own until someone sets it up again.
 - It is off when Git is switched off in Settings → General → Optional features.
 
@@ -903,7 +903,7 @@ week" at most once in 6.5 days. **Update in the window** puts every container wi
 available in the machine's queue, which updates them one at a time and puts back one that
 doesn't start. A job is only offered where the machine allows `prune` or `update`. Jobs run in
 Bottleship, not on the machine; if Bottleship or the machine is down in the window, the job
-waits for the next one. Each run is in Settings → Activity as "Scheduled job" and on the page;
+waits for the next one. Each run is in Activity as "Scheduled job" and on the page;
 one that fails raises **A scheduled job failed**.
 
 ### Taking it away
@@ -1253,7 +1253,7 @@ and tiles, Settings → Container settings) to open its own page. It has three t
 
 The page also has **Open in Dozzle** when a Dozzle app is set up on the same machine, and
 **Open in Grafana** when Settings → Container settings has a Grafana link template (it must start with
-your Grafana app's address). Opening a container's details or logs goes in Settings → Activity.
+your Grafana app's address). Opening a container's details or logs goes in Activity.
 
 ## Reading a container's logs
 
@@ -1293,7 +1293,7 @@ Logs can hold secrets, so:
   the container has the label `ghostship.allow=logs`: a proxy's access log holds the addresses
   people opened, password-reset links among them.
 - `ghostship.deny=logs` on a container refuses its logs.
-- Every time someone opens or downloads a container's logs, it goes in Settings → Activity.
+- Every time someone opens or downloads a container's logs, it goes in Activity.
 
 ## Labels Bottleship reads
 
@@ -1342,7 +1342,7 @@ unused networks**, and **Remove** on each unused row nothing keeps. **Remove unu
 deletes the data in them for good, so it needs `prune_volumes`, which only `GHOSTSHIP_ALLOW` on the
 machine can turn on, and the machine's name typed to confirm. Ghostship removes things one by
 one with these rules, the same on Docker and Podman, and never forces. What was removed, freed
-and kept shows after each removal, and goes in Settings → Activity.
+and kept shows after each removal, and goes in Activity.
 
 ## Updates across machines
 
@@ -1403,7 +1403,7 @@ the filter shows. At most 50 at a time. Machines work side by side; on one machi
 after another, and each update waits for the last to finish. The run's page shows each one as
 waiting, working, done, refused (with Ghostship's words) or no answer; for updates it also shows
 [how far each one is](#watching-an-update). The run goes on if you close
-the page, and every action is in Settings → Activity. A container Ghostship protects has no tick
+the page, and every action is in Activity. A container Ghostship protects has no tick
 box.
 
 ### Pods in the list
@@ -1440,7 +1440,7 @@ Adding or removing one needs the authenticator code, like changing what the mach
 Ghostship tries the login on the registry first and keeps it only if the registry accepts it, in
 `registries.json` in its data folder, readable only by Ghostship (at most 20). The password is
 never sent back, never written in a log, and never kept by Bottleship: not in its database, not in
-Settings → Activity ("added a registry login for ghcr.io as robot").
+Activity ("added a registry login for ghcr.io as robot").
 
 A login is used for that registry's update checks and for downloading its images when updating.
 It is only ever sent to the registry's own host, or its own login service (`auth.docker.io` for

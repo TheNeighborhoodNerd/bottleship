@@ -139,3 +139,18 @@ fn a_press_for_the_most_hosts_leaves_room_for_the_confirmation() {
     // The password, the code and where Cancel goes, with some to spare.
     const { assert!(MOST_HOSTS + 6 <= crate::web::form::MAX_FIELDS) };
 }
+
+#[test]
+fn hosts_a_stopped_run_never_got_to_are_not_counted_as_finished() {
+    let done = ended(End::Host(Ended::DidntStart));
+    let with = |state| OwnUpdate {
+        state,
+        ..done.clone()
+    };
+    let (never, waiting) = (with(State::NotStarted), with(State::Waiting));
+    let stopped = own::count(&[done.clone(), never.clone(), never]);
+    assert_eq!(stopped, "1 of 3 finished, 2 not started");
+    let going = own::count(&[done.clone(), waiting]);
+    assert_eq!(going, "1 of 2 finished");
+    assert_eq!(own::count(&[done.clone(), done]), "2 of 2 finished");
+}

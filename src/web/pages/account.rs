@@ -15,11 +15,12 @@ use crate::auth::{
 use crate::web::clock::Moment;
 use crate::web::pages::common::{
     ACCOUNT, ACCOUNT_DATA, ACCOUNT_DELETE, ACCOUNT_EMAIL, ACCOUNT_LOOK, ACCOUNT_MENU, ADMIN_MENU,
-    CHANGE_PASSWORD, SIGN_IN, SIGN_OUT_EVERYWHERE, TWO_FACTOR_REMOVE, TWO_FACTOR_START, answer,
-    button_with_value, end_session_cookie, next_page, problem_for, redirect, server_error,
-    with_cookie,
+    ADMIN_SETTINGS, CHANGE_PASSWORD, SIGN_IN, SIGN_OUT_EVERYWHERE, TWO_FACTOR_REMOVE,
+    TWO_FACTOR_START, answer, button_with_value, end_session_cookie, next_page, problem_for,
+    redirect, server_error, with_cookie,
 };
 use crate::web::pages::email_links::{LinkSent, send_confirm};
+use crate::web::pages::own_look;
 use crate::web::pages::setup::password_problem;
 use crate::web::pages::two_factor::wait_text;
 use crate::web::text::Text;
@@ -292,64 +293,44 @@ pub async fn render(
             }
         }
 
+        // Their own look. Admins set it in Settings, General; members here, and
+        // admins too where Settings doesn't open (admin pages from home only).
         h2 #look-heading { (ui.t(Text::AccountLookHeading)) }
-        p { (ui.t(Text::AccountLookIntro)) }
-        form method="post" action=(ACCOUNT_LOOK) {
-            fieldset.field {
-                legend.label { (ui.t(Text::AccountLookLegend)) }
-                div.choices {
-                    @for (value, text, on) in [
-                        ("high_contrast", Text::AccountLookHighContrast, personal.high_contrast),
-                        ("larger_text", Text::AccountLookLargerText, personal.larger_text),
-                        ("less_motion", Text::AccountLookLessMotion, personal.less_motion),
-                    ] {
-                        @let id = format!("look-{value}");
-                        div.choice {
-                            input type="checkbox" id=(id) name="look" value=(value)
-                                autocomplete="off" checked[on];
-                            label.label for=(id) { (ui.t(text)) }
-                        }
-                    }
-                }
-            }
-            @if !scene_sets.is_empty() {
-                fieldset.field aria-describedby="colour-set-hint" {
-                    legend.label { (ui.t(Text::AccountColourSetLegend)) }
-                    p.hint #colour-set-hint { (ui.t(Text::AccountColourSetHint)) }
-                    // The same swatches as the Look page and the menu.
-                    div.set-choices {
-                        div.set-choice {
-                            input type="radio" id="colour-set-site" name="colour_set" value="site"
-                                autocomplete="off" checked[own_set.is_none()];
-                            label for="colour-set-site" { span { (ui.t(Text::AccountColourSetSite)) } }
-                        }
-                        @for set in scene_sets {
-                            @let id = format!("colour-set-{}", set.key);
-                            div.set-choice {
-                                input type="radio" id=(id) name="colour_set" value=(set.key)
-                                    autocomplete="off" checked[own_set.as_deref() == Some(set.key.as_str())];
-                                label for=(id) {
-                                    (crate::web::shell::set_swatch(set))
-                                    span { (set.name) }
+        @if ui.shell.who == crate::web::shell::Who::Admin && !ui.shell.admin_shut {
+            p { a href=([ADMIN_SETTINGS, "#look-heading"].concat()) { (ui.t(Text::AccountLookInSettings)) } }
+        } @else {
+            p { (ui.t(Text::AccountLookIntro)) }
+            form method="post" action=(ACCOUNT_LOOK) {
+                fieldset.field {
+                    legend.label { (ui.t(Text::AccountLookLegend)) }
+                    div.choices {
+                        @for choice in own_look::choices(&personal) {
+                            @let hint_id = format!("{}-hint", choice.id);
+                            div.choice {
+                                input type="checkbox" id=(choice.id) name="look" value=(choice.value)
+                                    autocomplete="off" checked[choice.on] aria-describedby=(hint_id);
+                                div {
+                                    label.label for=(choice.id) { (ui.t(choice.text)) }
+                                    p.hint id=(hint_id) { (ui.t(choice.hint)) }
                                 }
                             }
                         }
                     }
                 }
-            }
-            div.field {
-                label.label for="rows" { (ui.t(Text::AccountRowsLabel)) }
-                p.hint #rows-hint { (ui.t(Text::AccountRowsHint)) }
-                select.text-input #rows name="rows" aria-describedby="rows-hint" autocomplete="off" {
-                    option value="" selected[personal.rows.is_none()] { (ui.t(Text::AccountRowsUsual)) }
-                    @for size in crate::web::user_table::PAGE_SIZES.into_iter().chain([crate::web::user_table::ALL]) {
-                        option value=(crate::web::user_table::size_word(size)) selected[personal.rows == Some(size)] {
-                            (crate::web::pieces::words::size_label(size))
-                        }
+                @if !scene_sets.is_empty() {
+                    fieldset.field aria-describedby="colour-set-hint" {
+                        legend.label { (ui.t(Text::AccountColourSetLegend)) }
+                        p.hint #colour-set-hint { (ui.t(Text::AccountColourSetHint)) }
+                        (own_look::colour_sets(&ui, scene_sets, own_set.as_deref()))
                     }
                 }
+                div.field {
+                    label.label for="rows" { (ui.t(Text::AccountRowsLabel)) }
+                    p.hint #rows-hint { (ui.t(Text::AccountRowsHint)) }
+                    (own_look::rows_select(&ui, personal.rows))
+                }
+                (submit_button(&ui, Text::AccountLookSave))
             }
-            (submit_button(&ui, Text::AccountLookSave))
         }
 
         (super::whats_new::personal_switch(&ui, whats_new_wanted, whats_new_on))
@@ -742,25 +723,17 @@ async fn signed_out(context: &Context, to: &str) -> Response {
     }
 }
 
-/// `POST /account/look`: this person's own switches (high contrast, larger
-/// text, less motion). They change nothing for anyone else, so no "Confirm
-/// it's you"; the usual sign-in and form checks apply.
-/// Saves a person's own colour set (step 26): `site`, or one of the live
-/// theme's own sets. Anything else is refused, so nothing but a known key
-/// is stored. `None` when saved; otherwise the answer to send instead.
+/// Saves a person's own colour set (step 26). `None` when saved; otherwise
+/// the answer to send instead.
 async fn save_colour_set(context: &Context, who: &UserSession, wanted: &str) -> Option<Response> {
-    let auth = &context.state.auth;
-    let live = Ui::current();
-    let set = match wanted {
-        "site" => None,
-        key if live.sets().iter().any(|set| set.key == key) => Some(key.to_string()),
-        _ => {
-            return Some(axum::response::IntoResponse::into_response(
-                axum::http::StatusCode::BAD_REQUEST,
-            ));
-        }
+    let set = match own_look::colour_set_of(wanted) {
+        Ok(set) => set,
+        Err(refused) => return Some(axum::response::IntoResponse::into_response(refused)),
     };
-    auth.set_personal_colour_set(who, set)
+    context
+        .state
+        .auth
+        .set_personal_colour_set(who, set)
         .await
         .err()
         .map(server_error)
@@ -780,18 +753,12 @@ pub async fn save_colours(who: UserSession, posted: Posted) -> Response {
     redirect(&next_page(answer(&answers, "back")).unwrap_or_else(|| ACCOUNT.to_string()))
 }
 
+/// `POST /account/look`: this person's own switches (high contrast, larger
+/// text, less motion) and rows a page. They change nothing for anyone else,
+/// so no "Confirm it's you"; the usual sign-in and form checks apply.
 pub async fn save_look(who: UserSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
-    let ticked = |word: &str| answers.all("look").any(|value| value == word);
-    let look = crate::auth::PersonalLook {
-        high_contrast: ticked("high_contrast"),
-        larger_text: ticked("larger_text"),
-        less_motion: ticked("less_motion"),
-        // Anything else, the empty choice included, is each list's own.
-        rows: answers
-            .get("rows")
-            .and_then(crate::web::user_table::size_from),
-    };
+    let look = own_look::read(&answers);
     // The colour set (step 26), only when the form had the choice: "site",
     // or one of the live theme's own sets. Anything else is refused.
     if let Some(wanted) = answers.get("colour_set")

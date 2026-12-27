@@ -232,6 +232,14 @@ pub fn held_reason(row: &UpdateRow) -> Option<String> {
     }
 }
 
+/// The same for what would be updated now: a host that isn't connected can be
+/// sent nothing. Not for the update window, which waits until the host is back.
+pub fn held_now(row: &UpdateRow, connected: bool) -> Option<String> {
+    held_reason(row).or_else(|| {
+        (row.state == UpdateState::Newer && !connected).then(|| words::STATE_OFFLINE.to_string())
+    })
+}
+
 /// Every kept row with its machine's name, by machine then container.
 pub fn all(db: &Connection) -> rusqlite::Result<Vec<UpdateRow>> {
     let mut statement = db.prepare(

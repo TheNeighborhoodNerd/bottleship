@@ -282,7 +282,8 @@ pub fn search_form(view: &View, search: &Search<'_>) -> Markup {
 pub fn columns_menu(view: &View, columns: &[Column<'_>], own: &[&str]) -> Markup {
     let shown = view.shown(own);
     html! {
-        details.list-columns {
+        // The same name as the containers' State menu: opening one closes the other.
+        details.list-columns name="ct-head-menu" {
             summary.button.button-secondary { (words::COLUMNS) }
             ul {
                 @for column in columns {

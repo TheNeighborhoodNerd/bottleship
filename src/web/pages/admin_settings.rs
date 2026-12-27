@@ -7,8 +7,8 @@ use axum::response::Response;
 use maud::html;
 
 use crate::auth::{
-    ACTIVITY_DAY_CHOICES, AdminSession, MAX_SIGN_IN_MESSAGE_CHARS, SITE_DESCRIPTION_MAX,
-    SITE_NAME_MAX, SettingsRefused, SiteSettings, time_zones,
+    ACTIVITY_DAY_CHOICES, AdminSession, MAX_SIGN_IN_MESSAGE_CHARS, PersonalLook,
+    SITE_DESCRIPTION_MAX, SITE_NAME_MAX, SettingsRefused, SiteSettings, time_zones,
 };
 use crate::updates::{AddressRefused, Settings as UpdateSettings, Status as UpdateStatus};
 use crate::web::clock::Moment;
@@ -16,6 +16,7 @@ use crate::web::pages::common::{
     ADMIN_SETTINGS, ADMIN_SETTINGS_UPDATES_CHECK, ADMIN_VISITS, answer, problem_for, redirect,
     server_error,
 };
+use crate::web::pages::own_look;
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Problem, Ui, notice, page, problem_list, secondary_button};
 use crate::web::{Context, Posted, now};
@@ -35,10 +36,23 @@ struct View {
     /// need a second step, as before).
     features: crate::features::Features,
     two_step: bool,
+    /// The signed-in admin's own look: theirs alone, not a site setting.
+    own: Own,
 }
 
+/// A person's own look, as saved or as typed.
+struct Own {
+    look: PersonalLook,
+    /// `None`: the site's colour set.
+    set: Option<String>,
+}
+
+/// What the form says in `shown` when it has the group for [`Own`], so a form
+/// without it never turns a person's choices off.
+const OWN_SHOWN: &str = "own_look";
+
 async fn view_of(
-    _who: &AdminSession,
+    who: &AdminSession,
     context: &Context,
     settings: Option<SiteSettings>,
     sign_in_message: Option<String>,
@@ -60,6 +74,10 @@ async fn view_of(
             .await
             .map_err(crate::auth::AuthError::Db)?,
         two_step: matches!(context.session, Some(crate::auth::Session::TwoStepAdmin(_))),
+        own: Own {
+            look: auth.personal_look(who.account_id()).await?,
+            set: auth.personal_colour_set(who.account_id()).await?,
+        },
     })
 }
 
@@ -273,6 +291,23 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
     let check_on =
         switch_value(&answers, "update_check").unwrap_or(current.updates.settings.enabled);
     let address = text_or("update_address", &current.updates.settings.address);
+    let own_shown = answers.all("shown").any(|shown| shown == OWN_SHOWN);
+    let own_look = if own_shown {
+        own_look::read(&answers)
+    } else {
+        current.own.look
+    };
+    // A set the live theme hasn't got (another theme was applied while this
+    // page was open) leaves the choice as it is; the rest is saved.
+    let own_set = answers
+        .get("colour_set")
+        .filter(|_| own_shown)
+        .and_then(|wanted| own_look::colour_set_of(wanted).ok())
+        .unwrap_or_else(|| current.own.set.clone());
+    let own = Own {
+        look: own_look,
+        set: own_set,
+    };
 
     let mut problems: Vec<Problem> = Vec::new();
     if wanted.site_name.trim().is_empty() {
@@ -327,6 +362,7 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         view.features = extras;
         view.updates.settings.enabled = check_on;
         view.updates.typed = typed_address.or(Some(address));
+        view.own = own;
         return form(&Ui::current(), &view, None, &problems);
     }
 
@@ -384,6 +420,13 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
         {
             super::admin_features::store(&context, two_step, extras).await?;
         }
+        if own.look != current.own.look {
+            auth.set_personal_look(&who.as_member(), own.look).await?;
+        }
+        if own.set != current.own.set {
+            auth.set_personal_colour_set(&who.as_member(), own.set.clone())
+                .await?;
+        }
         Ok(Ok(()))
     }
     .await;
@@ -400,13 +443,14 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
             view.whats_new = whats_new;
             view.features = extras;
             view.updates.settings.enabled = check_on;
+            view.own = own;
             form(&Ui::current(), &view, None, &problems)
         }
     }
 }
 
 fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Response {
-    use crate::web::settings_rows::{Row, group, pick, row, save_bar, switch};
+    use crate::web::settings_rows::{Row, group, pick, row, save_bar, switch, switch_of};
     let settings = &view.settings;
     let part = &view.updates;
     let address = part.typed.as_deref().unwrap_or(&part.settings.address);
@@ -501,6 +545,23 @@ fn form(ui: &Ui, view: &View, saved: Option<Text>, problems: &[Problem]) -> Resp
                 }
             }))
             }
+            // The admin's own look, last: the one group that isn't the site's.
+            (group(ui, "look-heading", Text::AccountLookHeading, html! {
+                p.hint { (ui.t(Text::GeneralOwnLookNote)) }
+                (crate::web::ui::hidden_field("shown", OWN_SHOWN))
+                @for choice in own_look::choices(&view.own.look) {
+                    (row(ui, &Row { id: choice.id, label: choice.text, hint: Some(choice.hint), problem: None },
+                        &switch_of(ui, choice.id, "look", choice.value, choice.on)))
+                }
+                @if !ui.sets().is_empty() {
+                    (row(ui, &Row { id: "colour_set", label: Text::AccountColourSetLegend, hint: Some(Text::AccountColourSetHint), problem: None },
+                        &html! { div #colour_set role="radiogroup" aria-label=(ui.t(Text::AccountColourSetLegend)) aria-describedby="colour_set-hint" {
+                            (own_look::colour_sets(ui, ui.sets(), view.own.set.as_deref()))
+                        } }))
+                }
+                (row(ui, &Row { id: "rows", label: Text::AccountRowsLabel, hint: Some(Text::AccountRowsHint), problem: None },
+                    &own_look::rows_select(ui, view.own.look.rows)))
+            }))
             (save_bar(ui, Text::SaveSettingsButton))
         }
     };

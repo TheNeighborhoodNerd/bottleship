@@ -351,6 +351,9 @@ pub struct TableExtra {
     pub newer: std::collections::HashSet<(String, String)>,
     /// Why a container can't be updated from here.
     pub held: std::collections::HashMap<(String, String), String>,
+    /// Those with nothing against them but their host not being connected:
+    /// no update is offered now, and "Can't be updated" leaves them out.
+    pub away: std::collections::HashSet<(String, String)>,
     /// The named volumes of a container with a newer image waiting.
     pub volumes: std::collections::HashMap<(String, String), String>,
     /// Whether rows say the two above, on a line of their own.
@@ -725,7 +728,7 @@ fn state_menu(
             .count()
     };
     html! {
-        details.ct-drop {
+        details.ct-drop name="ct-head-menu" {
             summary.ct-btn { (words::ct_state_filter(show.label())) }
             ul {
                 @for choice in Show::ALL.into_iter().filter(|choice| *choice != Show::Cant || show == Show::Cant || count(Show::Cant) > 0) {
@@ -759,9 +762,8 @@ pub fn update_buttons(
     let count = newer.len();
     // "Update all" only where there is something it can do.
     let any_can = newer.iter().any(|(machine, c)| {
-        !extra
-            .held
-            .contains_key(&(machine.id.clone(), c.name.clone()))
+        let key = (machine.id.clone(), c.name.clone());
+        !extra.held.contains_key(&key) && !extra.away.contains(&key)
     });
     let on = show == Show::Updates;
     let updatable = machines
@@ -981,7 +983,9 @@ fn note_row(
         return html! {};
     }
     let key = (machine.id.clone(), name.to_string());
-    let (held, volumes) = (extra.held.get(&key), extra.volumes.get(&key));
+    let away = extra.away.contains(&key).then_some(words::STATE_OFFLINE);
+    let held = extra.held.get(&key).map(String::as_str).or(away);
+    let volumes = extra.volumes.get(&key);
     if held.is_none() && volumes.is_none() {
         return html! {};
     }

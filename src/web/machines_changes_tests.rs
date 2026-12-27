@@ -58,3 +58,23 @@ fn a_project_link_says_which_host_it_leads_to() {
     assert_eq!(host_of("https://example.org/a/b"), "example.org");
     assert_eq!(host_of("https://example.org?x"), "example.org");
 }
+
+#[test]
+fn a_container_on_a_host_that_is_not_connected_gets_no_tick() {
+    let mut one = item("nas", "web", "docker.io/library/nginx:1", Some("2"));
+    assert_eq!(why_no_tick(&one.row, false, true), None);
+    one.why = why_no_tick(&one.row, false, false);
+    assert_eq!(one.why.as_deref(), Some(words::STATE_OFFLINE));
+    // What stands in the way anyway is said instead.
+    one.row.can_update = false;
+    one.row.why_not = Some("pinned".to_string());
+    assert_eq!(
+        why_no_tick(&one.row, false, false).as_deref(),
+        Some("pinned")
+    );
+    let mut left = MAX_PICKS;
+    let drawn = card(&group(vec![one]).remove(0), None, &mut left).into_string();
+    assert!(!drawn.contains("name=\"pick\""), "{drawn}");
+    assert!(drawn.contains(words::STATE_OFFLINE), "{drawn}");
+    assert_eq!(left, MAX_PICKS);
+}

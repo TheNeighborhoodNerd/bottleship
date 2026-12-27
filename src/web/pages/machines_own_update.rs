@@ -526,7 +526,6 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
     let ui = Ui::current();
     let hub = Hub::new(context.state.db.clone());
     let finished = !list.iter().any(OwnUpdate::is_open);
-    let over = list.iter().filter(|one| !one.is_open()).count();
     let first_open = list
         .iter()
         .position(|one| one.state == State::Going)
@@ -551,7 +550,7 @@ pub async fn show(_who: TwoStepAdminSession, context: Context) -> Response {
             }
             div data-run data-finished[finished]
                 data-pause=(words::RUN_PAUSE) data-resume=(words::RUN_RESUME) data-failed=(words::RUN_FAILED) {
-                @if list.len() > 1 { p.run-count role="status" { (words::run_count(over, list.len())) } }
+                @if list.len() > 1 { p.run-count role="status" { (own::count(&list)) } }
                 div.run-list {
                     @for (at, one) in list.iter().enumerate() { (card(&hub, at, one, first_open == Some(at))) }
                 }

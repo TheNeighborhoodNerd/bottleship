@@ -22,8 +22,7 @@ use crate::web::pages::container_logs_lines::{entries, search_marker};
 use crate::web::pages::containers_section as section;
 use crate::web::pieces::chart::spark;
 use crate::web::shell::icon;
-use crate::web::text::Text;
-use crate::web::ui::{Ui, hidden_field, page_titled, secondary_button};
+use crate::web::ui::{Ui, hidden_field, page_titled};
 use ghostship_proto::ContainerAction;
 
 /// The levels the toolbar offers: the address's word, and the list's class.
@@ -217,6 +216,8 @@ struct Host {
     label_groups: std::collections::HashSet<String>,
     /// Container name to whether a newer image waits for it, where the last inventory says.
     newer: BTreeMap<String, bool>,
+    /// Whether the host is connected now: Update is off when it isn't.
+    connected: bool,
 }
 
 /// The containers of one host by stack; those in none come last.
@@ -591,7 +592,7 @@ fn figures(host: &Host, name: &str, past: &[(f64, f64)]) -> Markup {
 
 /// The pane's ⋯ menu: how the log looks, saving it, and the container.
 fn menu(ui: &Ui, asked: &Asked, host: &Host, container: &ghostship_proto::Container) -> Markup {
-    use crate::web::pages::container_page::{actions_for, container_address};
+    use crate::web::pages::container_page::{action_submit, actions_for, container_address};
     let machine = &host.machine;
     let name = container.name.as_str();
     let download = download_address(
@@ -639,7 +640,7 @@ fn menu(ui: &Ui, asked: &Asked, host: &Host, container: &ghostship_proto::Contai
                             (hidden_field("container", name))
                             (hidden_field("action", action.word()))
                             (hidden_field("back", "container"))
-                            (secondary_button(ui, crate::web::pages::admin_machines::action_button(action), Some((Text::ForName, name))))
+                            (action_submit(ui, action, name, host.connected))
                         }
                     }
                 }
@@ -1085,7 +1086,9 @@ async fn readable(context: &Context, who: &TwoStepAdminSession) -> Vec<Host> {
             .unwrap_or_default();
         let mut stacks = stacks;
         let label_groups = add_label_groups(&machine.containers, &mut stacks);
+        let connected = machines::Hub::new(context.state.db.clone()).is_connected(&machine.id);
         hosts.push(Host {
+            connected,
             machine,
             latest,
             stacks,

@@ -395,7 +395,7 @@ pub fn all_stacks(ui: &Ui, rows: &[Row], search: &str, host: Option<&str>) -> Ma
             button.button type="submit" { (ui.t(Text::StacksSearchButton)) }
         }
         @if !any && !searching {
-            p { (ui.t(Text::StacksNone)) }
+            p { (ui.t(if narrowed.is_some() { Text::StacksNone } else { Text::StacksNoneAnyHost })) }
             (crate::web::ui::import_link(crate::imports::words::LINK_STACKS, &[crate::web::pages::common::ADMIN_IMPORT, "?from=portainer"].concat()))
         }
         @if shows_hosts {

@@ -22,7 +22,7 @@ use crate::web::pages::machines_shared::range_links;
 use crate::web::pages::machines_tabs::tab_address;
 use crate::web::pages::not_found;
 use crate::web::text::Text;
-use crate::web::ui::{Ui, hidden_field, page_titled, secondary_button};
+use crate::web::ui::{Ui, hidden_field, page_titled, screen_reader_context, secondary_button};
 use crate::web::{Context, now};
 use ghostship_proto::ContainerAction;
 use ghostship_proto::inspect::{ContainerDetails, ContainerLive};
@@ -420,6 +420,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let answer = context.query.get("answer").and_then(machines::take_answer);
 
     let heading = words::container_heading(&name, &machine.name);
+    let connected = hub.is_connected(&machine.id);
     if !full {
         // The menu's numbers are what the host reported: its container list, and its
         // images, volumes and networks from the last storage answer. That answer is only
@@ -457,6 +458,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             grafana: grafana.as_deref(),
             answer: answer.as_ref(),
             counts,
+            connected,
         };
         let body = if let Some(why) = console_off {
             console_why(machine, why)
@@ -529,7 +531,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                                 (hidden_field("container", &name))
                                 (hidden_field("action", action.word()))
                                 (hidden_field("back", "container"))
-                                (secondary_button(&ui, crate::web::pages::admin_machines::action_button(action), Some((Text::ForName, name.as_str()))))
+                                (action_submit(&ui, action, &name, connected))
                             }
                         }
                     }
@@ -584,6 +586,34 @@ pub fn app_link(reach: Option<&crate::web::shell::Reach>, address: &str) -> Stri
         || format!("https://{address}/"),
         |reach| crate::web::shell::site_link(reach, address),
     )
+}
+
+/// The button that sends one action on a container. Update is off while the
+/// host isn't connected.
+pub(super) fn action_submit(
+    ui: &Ui,
+    action: ContainerAction,
+    name: &str,
+    connected: bool,
+) -> Markup {
+    if action == ContainerAction::Update && !connected {
+        update_off(ui, name)
+    } else {
+        let text = crate::web::pages::admin_machines::action_button(action);
+        secondary_button(ui, text, Some((Text::ForName, name)))
+    }
+}
+
+/// A container's Update button while its host isn't connected: off, and why
+/// beside it.
+fn update_off(ui: &Ui, name: &str) -> Markup {
+    html! {
+        button.button.button-secondary type="button" disabled {
+            (ui.t(Text::MachineUpdateButton))
+            (screen_reader_context(ui, Text::ForName, name))
+        }
+        span.hint { (words::STATE_OFFLINE) }
+    }
 }
 
 /// The actions the machine allows that fit the container's state
@@ -1161,3 +1191,7 @@ fn logs_tab(
         None => html! {},
     }
 }
+
+#[cfg(test)]
+#[path = "../container_page_tests.rs"]
+mod tests;

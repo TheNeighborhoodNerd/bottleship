@@ -27,6 +27,54 @@
   above the large picture names the theme, with its colour set when one is chosen, and the picture
   is the light or dark side you see, or your device's while you follow it. A theme refused on Apply
   is no longer shown there as if it were in use.
+- **The Save bar in Settings → General goes across the whole page (fix).** It saves every card
+  there, and stood under the last column only. A field reached with Tab is no longer left behind
+  a Save bar.
+- **What is changing, Update all, a container's page and the Logs menu offer no update for a host
+  that isn't connected (fix).** Its containers have no tick and say **Not connected**, **Update** on
+  their page and in the Logs menu is off, and they stay under **Needs update**.
+- **Status says "check" everywhere (fix).** Its search box and a few messages said "monitor",
+  and the **Up** and **Down** filters now start with a capital like **All** and **Paused**.
+- **A host that doesn't allow something says so the same way in more places (fix).** The notices now
+  name the box to tick under **What this host allows**, by the words beside it.
+- **Pages that point you to Activity name it where it is (fix).** The run pages, a shown value,
+  an alert and the guides said **Settings → Activity**; **Activity** is in the main menu.
+- **Containers → Stacks with All hosts chosen says there are no stacks on any host (fix).** It
+  spoke of "this host" when none was chosen.
+- **Update Ghostship on several hosts counts right when it stops early (fix).** It said all of
+  them had finished while some said **Not started**. It now counts the ones that ran and says how
+  many weren't started.
+- **The notice on a container's page no longer touches the state above it (fix).**
+- **Host settings says a host's state once (fix).** It stood behind the name and again in the
+  **State** column.
+- **A colour set's Apply button stays inside its box on Appearance (fix).** With a long name, such
+  as Genderqueer, it stuck out a little.
+- **The hours under the quiet-hours bar are easier to read while quiet hours are off (fix).**
+- **The Containers list fits better at 1440 wide (fix).** The search box gives way, so **Columns**
+  no longer drops onto a line of its own, and in themes with wide letters headings and states take
+  a second line before columns are cut off. Opening **State** closes **Columns**, and the other way
+  round.
+- **Needs update looks chosen when it is (fix).** Under Containers it turned whitish in Default's
+  dark mode and hardly changed in the other themes; it now looks like the chosen host.
+- **A Status group's Rename, Move and Delete stay together (fix).** The one you pressed dropped
+  under the other two; its form now opens below all three.
+- **The tick boxes on Status are level with their rows in light mode (fix).** In Default they sat
+  a little high.
+- **A check that is down no longer glows green on Status (fix).** In Default's dark mode a row's
+  light and edge are red when its check is down, green when it is up, and grey when it is paused,
+  not checked yet or in maintenance.
+- **A container's page has its heading together again (fix).** The name had moved to the middle,
+  away from the way back and the state line. They are one column on the left, with the buttons on
+  the right, and can be read in Pirate's light colours.
+- **Admins set how Bottleship looks for them in Settings → General.** High contrast, larger text,
+  less motion, the colour set and rows a page moved there from the account page, which links to it.
+  They are still yours alone, not the site's, and what you chose before stays. Members have them on
+  their account page as before, and so does an admin away from home when the admin pages open from
+  home only.
+- **A pod's name has the same colour as the other names in the Containers list (fix).** It was
+  white.
+- **The dots beside a theme's colour sets are one small size (fix).** Where you choose your own
+  colours they were drawn at odd sizes, some filling the card.
 - **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
   deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
   which words went on or off in what the host allows, with the host's code or a passkey. These lines
@@ -71,7 +119,7 @@
 - **The Podman steps need Podman 4.6 or newer (fix).** The guides and the setup script said 4.4, but
   the quadlet has a line that only 4.6 and newer understand.
 - **Get more themes is up to date by itself.** Opening Settings → Appearance, any tab, asks the themes' site for its list behind the page, so a new theme shows without a Bottleship update (before, a list was used for 5 minutes). When the site can't be reached or its list is refused, **Get more themes** says so and shows the list from before. Bottleship asks only then, and when you press a button under **Get more themes**.
-- **Choose how many rows your lists show, "All" included.** On your account page, under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.
+- **Choose how many rows your lists show, "All" included.** Under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.
 - **The delete question names your own web page check (fix).** Where a site, app or connection has the same address as a web page check of yours, the question now says that yours goes too.
 - **Importing again makes no doubles (fix).** After you deleted a check, the same Uptime Kuma file made a second app. An app that is here already is now left as it is, and the Kuma, Beszel and Homarr imports name the addresses that stay unchecked because their check was removed or their app is on no dashboard, with the way to **Removed checks**.
 - **Status shows 100 checks a page; a bigger group stays whole.** That is so also for someone who chose All: with hundreds of heartbeat lines the page took many seconds to open. Every other list keeps All.

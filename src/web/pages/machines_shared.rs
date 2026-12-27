@@ -415,11 +415,14 @@ pub(crate) fn machines_table(
                                     th scope="row" {
                                         span.lr-dot.lr-up[row.state == State::Connected] title=(state_word(row.state)) {}
                                         a href=(link(row.machine)) { (row.machine.name) }
-                                        // Never by the dot's colour alone.
-                                        @if row.state == State::Connected {
-                                            span.visually-hidden { (words::SPACE) (state_word(row.state)) }
-                                        } @else {
-                                            (words::SPACE) span.hint { (state_word(row.state)) }
+                                        // Never by the dot's colour alone: said here unless
+                                        // a State column says it.
+                                        @if !columns.contains(&Column::State) {
+                                            @if row.state == State::Connected {
+                                                span.visually-hidden { (words::SPACE) (state_word(row.state)) }
+                                            } @else {
+                                                (words::SPACE) span.hint { (state_word(row.state)) }
+                                            }
                                         }
                                     }
                                     @for column in columns.iter().copied().filter(|column| *column != Column::Name) {
@@ -636,3 +639,7 @@ pub(crate) fn zoom_attributes(readings: &[Reading], base: &str) -> (String, Stri
         base.to_string(),
     )
 }
+
+#[cfg(test)]
+#[path = "../machines_shared_tests.rs"]
+mod tests;
