@@ -31,6 +31,10 @@ pub fn refusal(target: &Target, allowed: &[String], own_id: &str, name: &str) ->
     None
 }
 
+/// How the failure of reading a container starts. What follows holds the
+/// engine's own words, which can quote its answer, so no log prints it.
+pub const UNREADABLE: &str = "can't read ";
+
 /// The value, read now from the engine.
 pub async fn reveal(
     docker: &Docker,
@@ -44,7 +48,7 @@ pub async fn reveal(
             None::<bollard::query_parameters::InspectContainerOptions>,
         )
         .await
-        .map_err(|error| format!("can't read {}'s details: {error}", target.name))?;
+        .map_err(|error| format!("{UNREADABLE}{}'s details: {error}", target.name))?;
     let config = found.config.unwrap_or_default();
     let value = match kind {
         RevealKind::Env => env_value(&config.env.unwrap_or_default(), name).map(str::to_owned),

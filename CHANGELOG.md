@@ -2,6 +2,11 @@
 
 ## Unreleased (0.0.7)
 
+- **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
+  deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
+  which words went on or off in what the host allows, with the host's code or a passkey. These lines
+  give names only, never a value or a file's text. With Docker's usual log, updating Ghostship starts
+  an empty one; the guide says how to keep older lines. Update Ghostship on your hosts to get this.
 - **Edit and Duplicate of a container are off for now (fix).** Edit comes back where the host's
   Ghostship keeps the settings the form doesn't show; Duplicate stays off. Each says so.
 - **Landing page and homepage are one screen, in two parts.** Settings → Landing and homepage: what

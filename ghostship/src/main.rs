@@ -25,6 +25,7 @@ mod host_accounts;
 mod host_change;
 mod host_disks;
 mod host_live;
+mod host_log;
 mod host_network;
 mod host_trial;
 mod hostwatch;
