@@ -2,6 +2,8 @@
 
 ## Unreleased (0.0.7)
 
+- **Edit and Duplicate of a container are off for now (fix).** Edit comes back where the host's
+  Ghostship keeps the settings the form doesn't show; Duplicate stays off. Each says so.
 - **Landing page and homepage are one screen, in two parts.** Settings → Landing and homepage: what
   people see before signing in (off, or a page you choose or make in one click), and where each
   rank arrives afterwards. A new site's admin arrives on the homepage and is asked there to choose

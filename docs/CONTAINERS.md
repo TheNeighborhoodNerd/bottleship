@@ -22,7 +22,7 @@ listed further down. Three differences matter:
 | Container list, start, stop, restart | Hosts → a host → Containers | `containers`, `start`, `stop`, `restart` |
 | Kill, pause, resume, remove, rename | the container's Details tab | `kill`, `pause`, `remove`, `rename` |
 | Quick actions (logs, inspect, stats, console) | quick links on each container card | `logs`, `stats`, `console` |
-| Add container, duplicate/edit, recreate | **Add container** on the Containers tab; **Edit**, **Duplicate**, **Recreate** on a container | `create` |
+| Add container, duplicate/edit, recreate | **Add container** on the Containers tab; **Edit**, **Duplicate**, **Recreate** on a container. Edit needs a Ghostship that keeps the settings the form doesn't show; Duplicate is off for now | `create` |
 | Restart policy, connect/disconnect networks | the container's Details tab | `reconfigure` |
 | Inspect | the container's Inspect tab, with secret values hidden at every depth | `inspect` |
 | Processes (top) | the container's Stats tab | `processes` |
