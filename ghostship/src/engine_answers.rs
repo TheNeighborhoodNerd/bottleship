@@ -92,7 +92,10 @@ async fn work(
                 return Err(why);
             }
             let unit = quadlet_unit(settings, &target).await;
-            let details = inspect::inspect(docker, &target, own_id, unit).await?;
+            let console = allowed
+                .iter()
+                .any(|word| word == ghostship_proto::reveal::WORD);
+            let details = inspect::inspect(docker, &target, own_id, unit, console).await?;
             Ok(vec![FromGhostship::Inspected {
                 id: asked.id,
                 details: Box::new(details),

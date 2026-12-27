@@ -512,7 +512,8 @@ impl Hub {
         self.send(machine, message)
     }
 
-    /// Make a container, or make one again with new settings (C5 Task 4).
+    /// Make a container, or make one again with new settings (C5 Task 4):
+    /// `changed` names the settings an Edit changes, `None` for a new one.
     /// Answered when it starts; the outcome follows like an update's (in
     /// the activity log, alerts if put back or broken).
     pub async fn create(
@@ -520,14 +521,25 @@ impl Hub {
         machine: &str,
         spec: ghostship_proto::create::ContainerSpec,
         from: Option<String>,
-        replace: bool,
+        edit: Option<(Vec<String>, ghostship_proto::create::Removed)>,
         start: bool,
     ) -> Answer {
         let name = spec.name.clone();
         expect_update(machine, &name);
+        let replace = edit.is_some();
+        let (changed, removed) = match edit {
+            Some((changed, removed)) => (Some(changed), removed),
+            None => (None, ghostship_proto::create::Removed::default()),
+        };
+        let request = next_request();
+        if replace {
+            super::note_remake(machine, request);
+        }
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::ContainerCreate(Box::new(ghostship_proto::create::CreateRequest {
+                    changed,
+                    removed,
                     id,
                     at: crate::web::now(),
                     spec,
@@ -558,6 +570,7 @@ impl Hub {
         pull: bool,
     ) -> Answer {
         expect_update(machine, container);
+        super::note_remake(machine, request);
         let asked_for = container.to_string();
         let container = container.to_string();
         let answer = self

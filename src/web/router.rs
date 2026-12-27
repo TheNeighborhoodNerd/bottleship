@@ -1553,9 +1553,11 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MACHINES_CONTAINER_NEW,
             pages::container_new::new_form,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MACHINES_CONTAINER_NEW,
             pages::container_new::new_post,
+            // An Edit sends every box twice: as typed, and as it was.
+            MAX_EDIT_FORM_BYTES,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_RECREATE,
@@ -2076,6 +2078,9 @@ pub(super) const LOGO_REQUEST_BYTES: usize = crate::auth::MAX_LOGO_BYTES + 64 * 
 pub(super) const PLUGIN_REQUEST_BYTES: usize = crate::plugins::MAX_UPLOAD_BYTES + 64 * 1024;
 /// The longest Look form: a background picture and room for the rest.
 pub(super) const LOOK_REQUEST_BYTES: usize = crate::theme::look::MAX_BACKGROUND_BYTES + 64 * 1024;
+/// The most the container form may send.
+const MAX_EDIT_FORM_BYTES: usize = 512 * 1024;
+
 /// The longest edit-mode save request: the board's JSON and the form around it.
 pub(super) const BOARD_SAVE_REQUEST_BYTES: usize = crate::boards::save::MAX_SAVE_BYTES + 16 * 1024;
 

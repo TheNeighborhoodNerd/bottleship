@@ -593,7 +593,15 @@ async fn explain(
             continue;
         }
         let login = crate::registries::docker_login(settings, &target);
-        match crate::update::refusal(docker, &target, login.as_ref()).await {
+        match crate::update::refusal(
+            docker,
+            &settings.socket,
+            &settings.data,
+            &target,
+            login.as_ref(),
+        )
+        .await
+        {
             Ok(None) => item.can_update = true,
             Ok(Some(why)) | Err(why) => item.why_not = Some(why),
         }

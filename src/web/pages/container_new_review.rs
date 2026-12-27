@@ -27,7 +27,13 @@ pub(super) struct Asked<'a> {
     pub back: &'a str,
 }
 
-pub(super) fn page(asked: &Asked<'_>, form: &Fields, power: &[String], allowed: bool) -> Response {
+pub(super) fn page(
+    asked: &Asked<'_>,
+    form: &Fields,
+    was: Option<&Fields>,
+    power: &[String],
+    allowed: bool,
+) -> Response {
     let ui = Ui::current();
     let title = words::FORM_POWER_TITLE;
     let main = html! {
@@ -41,6 +47,7 @@ pub(super) fn page(asked: &Asked<'_>, form: &Fields, power: &[String], allowed: 
                 (hidden_field("mode", asked.mode))
                 @if let Some(from) = asked.from { (hidden_field("from", from)) }
                 (form.hidden())
+                @if let Some(was) = was { (was.was_hidden()) }
                 (hidden_field("sure", "yes"))
                 button.button.button-danger type="submit" { (words::FORM_POWER_GO) }
             }

@@ -255,3 +255,18 @@ fn a_container_on_the_hosts_network_publishes_nothing() {
     .unwrap();
     assert!(ports(&found).is_empty());
 }
+
+#[test]
+fn what_has_to_be_typed_again_is_named() {
+    let target = target("web", "nginx", &[]);
+    let found = found(serde_json::json!({}));
+    let names = retype(&found, &ImageSets::default(), &target, "");
+    assert_eq!(names, ["env:DATABASE_URL", "env:DB_PASSWORD", "command"]);
+    // What the image sets by itself is nobody's secret.
+    let image = ImageSets {
+        env: vec!["DB_PASSWORD=invented-pass".into()],
+        words: vec![vec!["nginx".into(), "--token".into(), "abc".into()]],
+        ..ImageSets::default()
+    };
+    assert_eq!(retype(&found, &image, &target, ""), ["env:DATABASE_URL"]);
+}

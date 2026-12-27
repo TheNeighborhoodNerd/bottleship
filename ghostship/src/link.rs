@@ -1641,9 +1641,14 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                             let (name, started) = match &asked {
                                 ToGhostship::ContainerCreate(made) => (
                                     made.spec.name.clone(),
-                                    ghostship_proto::create::refusal(&made.spec, &allowed, &current_settings.stack_bind_roots)
-                                        // No folder it mounts is reached through a link.
-                                        .or_else(|| crate::stack_change::folder_link(made.spec.binds.iter().map(|bind| bind.source.as_str()), &allowed, &current_settings.stack_bind_roots)),
+                                    if made.replace {
+                                        // Judged on the finished container.
+                                        ghostship_proto::create::shape_refusal(&made.spec, &allowed)
+                                    } else {
+                                        ghostship_proto::create::refusal(&made.spec, &allowed, &current_settings.stack_bind_roots)
+                                            // No folder it mounts is reached through a link.
+                                            .or_else(|| crate::stack_change::folder_link(made.spec.binds.iter().map(|bind| bind.source.as_str()), &allowed, &current_settings.stack_bind_roots))
+                                    },
                                 ),
                                 ToGhostship::Recreate(again) => (again.container.clone(), None),
                                 _ => return,
@@ -1652,26 +1657,62 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                 let _ = finished_tx.send(FromGhostship::Result { id, ok: false, message: why }).await;
                                 return;
                             }
+                            // An Edit that downloads nothing is judged before it
+                            // is called under way, so that a refusal comes
+                            // back to the filled-in form.
+                            let judged_first = matches!(&asked, ToGhostship::ContainerCreate(made) if made.replace && !made.spec.pull);
                             // One that replaces a container is told of even if a
                             // restart cuts it short.
-                            if !matches!(&asked, ToGhostship::ContainerCreate(made) if !made.replace) {
-                                crate::away::note_running(&data, id, &name);
+                            let replaces = !matches!(&asked, ToGhostship::ContainerCreate(made) if !made.replace);
+                            let making_said = format!("making {name}: this can take a few minutes; the outcome goes in the activity log");
+                            if !judged_first {
+                                if replaces {
+                                    crate::away::note_running(&data, id, &name);
+                                }
+                                let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: making_said.clone() }).await;
                             }
-                            let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: format!("making {name}: this can take a few minutes; the outcome goes in the activity log") }).await;
                             // Set by a "Recreate" or Edit that left the container behind.
                             let mut keeps_mark = false;
                             let (outcome, message) = match asked {
                                 ToGhostship::ContainerCreate(made) => {
-                                    let login = crate::registries::docker_login_for(&current_settings, &made.spec.image);
+                                    let login = |image: &str| crate::registries::docker_login_for(&current_settings, image);
                                     let before = running_image(&docker, &made.spec.name).await;
                                     let held = held(&docker, made.spec.pull.then_some(&made.spec.image)).await;
-                                    let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, login.as_ref());
+                                    let walk = |folder: &str| crate::stack_change::folder_link(std::iter::once(folder), &allowed, &current_settings.stack_bind_roots);
+                                    let (ready, mut waiting) = tokio::sync::oneshot::channel::<()>();
+                                    let ready = std::sync::Mutex::new(Some(ready));
+                                    let passed = || {
+                                        if let Some(ready) = ready.lock().ok().and_then(|mut ready| ready.take()) {
+                                            let _ = ready.send(());
+                                        }
+                                    };
+                                    let making = ghostship_engine::create::create(&docker, &made, &allowed, &current_settings.stack_bind_roots, &own_id, &data, &login, &current_settings.socket, &walk, &passed);
                                     let making = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making);
                                     // Adding one has no journal: a stop that can't wait says so now or never. An Edit has one and is told at the next start.
-                                    let ended = tokio::select! {
-                                        ended = making => Some(ended),
-                                        () = crate::winding_down::GATE.late(), if !made.replace => None,
+                                    tokio::pin!(making);
+                                    let mut under_way = !judged_first;
+                                    let ended = loop {
+                                        tokio::select! {
+                                            biased;
+                                            Ok(()) = &mut waiting, if !under_way => {
+                                                under_way = true;
+                                                crate::away::note_running(&data, id, &name);
+                                                let _ = finished_tx.send(FromGhostship::Result { id, ok: true, message: making_said.clone() }).await;
+                                            }
+                                            ended = &mut making => break Some(ended),
+                                            () = crate::winding_down::GATE.late(), if !made.replace => break None,
+                                        }
                                     };
+                                    // Refused before anything changed: said to the
+                                    // form, and no update is told of.
+                                    if !under_way && let Some(ended) = &ended && waiting.try_recv().is_err() {
+                                        let (ok, message) = match ended {
+                                            Ok(said) => (true, said.clone()),
+                                            Err(why) => (false, why.clone()),
+                                        };
+                                        let _ = finished_tx.send(FromGhostship::Result { id, ok, message }).await;
+                                        return;
+                                    }
                                     match ended {
                                         // Not "Broken": its alert speaks of an old version, and there was none.
                                         None => (ghostship_proto::UpdateOutcome::NotUpdated, format!("{name}: {}", crate::winding_down::CUT_SHORT)),
@@ -1715,9 +1756,13 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                             let done = crate::update::CHANGING.scope(crate::away::changing_of(&data, id), making).await;
                                             telling.end().await;
                                             match done {
-                                                crate::update::Outcome::Updated | crate::update::Outcome::UpToDate => {
+                                                done @ (crate::update::Outcome::Updated | crate::update::Outcome::UpdatedWith(_) | crate::update::Outcome::UpToDate) => {
                                                     keeps_mark = after_made(&docker, &data, &target.name, target.images.first().map(String::as_str), again.pull, before).await;
-                                                    (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again"))
+                                                    let left = match done {
+                                                        crate::update::Outcome::UpdatedWith(left) => format!("; {left}"),
+                                                        _ => String::new(),
+                                                    };
+                                                    (ghostship_proto::UpdateOutcome::Updated, format!("made {name} again{left}"))
                                                 }
                                                 other => {
                                                     after_failed(&docker, image, held).await;
@@ -1917,7 +1962,7 @@ pub async fn connect(settings: &Settings, paired: &Paired) -> Ended {
                                         crate::systemd::unit_for(&bus, &target.name, &target.labels).await?;
                                     }
                                     let login = crate::registries::docker_login(&login_settings, &target);
-                                    if let Some(why) = crate::update::refusal(&docker, &target, login.as_ref()).await? {
+                                    if let Some(why) = crate::update::refusal(&docker, &login_settings.socket, &login_settings.data, &target, login.as_ref()).await? {
                                         return Err(why);
                                     }
                                     Ok(target)
@@ -2315,6 +2360,7 @@ fn feature_words(old_file: bool, bus_blocked: bool) -> Vec<String> {
             ghostship_proto::reveal::FEATURE_REVEAL,
             ghostship_proto::podman::FEATURE_POD_CREATE,
             ghostship_proto::create::FEATURE_CREATE,
+            ghostship_proto::create::FEATURE_EDIT_KEEPS,
             ghostship_proto::create::FEATURE_PORT_ADDRESSES,
             ghostship_proto::terminal::FEATURE_CONSOLE,
             ghostship_proto::engine_info::FEATURE_ENGINE_INFO,

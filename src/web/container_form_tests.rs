@@ -183,3 +183,193 @@ fn the_form_says_that_it_shows_addresses() {
     assert!(from_this_form(&FormAnswers::parse("addresses=shown")));
     assert!(!from_this_form(&FormAnswers::parse("ports=8080%3A80")));
 }
+
+#[test]
+fn only_what_was_typed_over_counts_as_changed() {
+    let was = Fields {
+        image: "nginx:1".into(),
+        command: "sh -c \"a\nb\"".into(),
+        env: "A=1\nTOKEN".into(),
+        restart_policy: String::new(),
+        ..Fields::default()
+    };
+    // As a browser sends the same text back.
+    let mut now = was.clone();
+    now.command = "sh -c \"ab\"".into();
+    now.env = "A=1\r\nTOKEN\r\n".into();
+    now.restart_policy = "no".into();
+    assert!(
+        now.changed_from(&was).is_empty(),
+        "{:?}",
+        now.changed_from(&was)
+    );
+    now.image = "nginx:2".into();
+    now.privileged = true;
+    now.hostname = "web".into();
+    assert_eq!(now.changed_from(&was), ["image", "hostname", "privileged"]);
+    // Every name is one Ghostship knows.
+    let all = Fields {
+        image: "x".into(),
+        command: "x".into(),
+        entrypoint: "x".into(),
+        ports: "x".into(),
+        binds: "x".into(),
+        env: "x".into(),
+        labels: "x".into(),
+        restart_policy: "always".into(),
+        networks: "x".into(),
+        hostname: "x".into(),
+        memory: "x".into(),
+        cpus: "x".into(),
+        devices: "x".into(),
+        cap_add: "x".into(),
+        privileged: true,
+        ..Fields::default()
+    };
+    assert_eq!(all.changed_from(&Fields::default()).len(), 15);
+}
+
+#[test]
+fn a_value_of_several_lines_is_left_to_be_kept() {
+    let several = "one\ntwo".to_string();
+    let found = ContainerDetails {
+        env: vec![EnvVar {
+            name: "KEY".into(),
+            value: Some(several.clone()),
+        }],
+        labels: vec![("note".into(), Some(several))],
+        ..details()
+    };
+    let fields = Fields::from_details(&found, false);
+    assert_eq!(fields.env, "KEY");
+    assert_eq!(fields.labels, "");
+}
+
+#[test]
+fn a_cut_value_is_left_to_be_kept() {
+    let cut = "a".repeat(ghostship_proto::inspect::MAX_VALUE);
+    let found = ContainerDetails {
+        env: vec![EnvVar {
+            name: "LONG".into(),
+            value: Some(cut.clone()),
+        }],
+        labels: vec![("note".into(), Some(cut))],
+        ..details()
+    };
+    let fields = Fields::from_details(&found, false);
+    assert_eq!(fields.env, "LONG");
+    assert_eq!(fields.labels, "");
+}
+
+/// What the website gets: Ghostship's details through its own cleaning.
+fn as_shown() -> ContainerDetails {
+    let var = |name: &str, value: &str| EnvVar {
+        name: name.into(),
+        value: Some(value.into()),
+    };
+    crate::machines::asks::cleaned(ContainerDetails {
+        command: vec!["run".into(), "postgres://u:secretword@db.example/x".into()],
+        env: vec![
+            var("TZ", "UTC"),
+            var("LINK", "Server=db;password=secretword"),
+            var("LONG", &"a".repeat(400)),
+        ],
+        labels: vec![
+            ("app".into(), Some("web".into())),
+            ("rule".into(), Some("b".repeat(400))),
+        ],
+        ports: vec![PortLine {
+            container_port: 90,
+            protocol: "tcp".into(),
+            host_ip: "127.0.0.1".into(),
+            host_port: Some(0),
+        }],
+        ..details()
+    })
+}
+
+fn edit_form() -> Fields {
+    Fields::for_edit(&as_shown(), false)
+}
+
+#[test]
+fn what_is_not_shown_whole_is_named_and_never_filled_in() {
+    let form = edit_form();
+    assert_eq!(form.env, "TZ=UTC\nLINK\nLONG");
+    assert_eq!(form.labels, "app=web\nrule");
+    assert_eq!(form.command, "");
+    assert!(form.command_shown.starts_with("run postgres://"));
+    assert!(!form.command_shown.contains("secretword"));
+    let edit = form.edit(&form).unwrap();
+    assert!(edit.changed.is_empty(), "{:?}", edit.changed);
+    assert!(edit.removed.is_empty());
+    assert!(edit.spec.env.is_empty() && edit.spec.labels.is_empty());
+}
+
+#[test]
+fn only_the_items_that_changed_are_sent() {
+    let was = edit_form();
+    let mut now = was.clone();
+    now.env = "TZ=Europe/Paris\nLINK\nLONG\nNEW=1".into();
+    now.labels = "rule\nmine=yes".into();
+    let edit = now.edit(&was).unwrap();
+    assert_eq!(edit.changed, ["env", "labels"]);
+    let sent: Vec<_> = edit
+        .spec
+        .env
+        .iter()
+        .map(|setting| setting.name.as_str())
+        .collect();
+    assert_eq!(sent, ["TZ", "NEW"]);
+    assert!(edit.removed.env.is_empty());
+    assert_eq!(edit.spec.labels, [("mine".to_string(), "yes".to_string())]);
+    assert_eq!(edit.removed.labels, ["app"]);
+}
+
+#[test]
+fn a_port_or_folder_left_alone_is_not_sent() {
+    let was = edit_form();
+    assert_eq!(was.ports, "127.0.0.1:0:90/tcp");
+    let mut now = was.clone();
+    now.ports = "127.0.0.1:0:90/tcp\n8080:80".into();
+    now.binds = "/srv/b:/b".into();
+    let edit = now.edit(&was).unwrap();
+    assert_eq!(edit.changed, ["ports", "binds"]);
+    assert_eq!(edit.spec.ports.len(), 1);
+    assert_eq!(edit.spec.ports[0].host_port, 8080);
+    assert!(edit.removed.ports.is_empty());
+    assert_eq!(edit.removed.binds[0].target, "/data");
+    // Taking the unnumbered one away names it.
+    now.ports = String::new();
+    assert_eq!(now.edit(&was).unwrap().removed.ports[0].host_port, 0);
+}
+
+#[test]
+fn a_typed_program_is_sent_as_it_is() {
+    let was = edit_form();
+    let mut now = was.clone();
+    now.command = "serve --port 80".into();
+    let edit = now.edit(&was).unwrap();
+    assert_eq!(edit.changed, ["command"]);
+    assert_eq!(edit.spec.command, ["serve", "--port", "80"]);
+}
+
+#[test]
+fn a_name_alone_or_twice_is_said() {
+    let was = edit_form();
+    let mut now = was.clone();
+    now.env = "TZ=UTC\nLINK\nLONG\nNEW".into();
+    assert_eq!(now.edit(&was).unwrap_err(), words::FORM_NAME_ALONE);
+    now.env = "TZ=UTC\nTZ=1\nLINK\nLONG".into();
+    assert_eq!(now.edit(&was).unwrap_err(), words::FORM_TWICE);
+}
+
+#[test]
+fn what_has_to_be_typed_again_goes_with_the_form() {
+    let mut shown = as_shown();
+    shown.retype = vec!["env:DB_PASSWORD".into(), "health check".into()];
+    let form = Fields::for_edit(&shown, false);
+    assert_eq!(form.retype, "env:DB_PASSWORD\nhealth check");
+    let hidden = form.was_hidden().into_string();
+    assert!(hidden.contains("name=\"was.retype\""), "{hidden}");
+}

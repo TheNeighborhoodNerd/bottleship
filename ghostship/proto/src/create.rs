@@ -23,7 +23,7 @@ pub const WORD: &str = "create";
 pub const FEATURE_PORT_ADDRESSES: &str = "port_addresses";
 /// A container made from another one's form (Edit, Duplicate) keeps the
 /// settings the form doesn't show. Bottleship saves neither without it.
-pub const FEATURE_EDIT_KEEPS: &str = "edit_keeps_settings";
+pub const FEATURE_EDIT_KEEPS: &str = "edit_by_item";
 pub const MAX_ITEMS: usize = 64;
 pub const MAX_TEXT: usize = 4096;
 
@@ -86,6 +86,48 @@ pub struct CreateRequest {
     pub from: Option<String>,
     pub replace: bool,
     pub start: bool,
+    /// With `replace`: the form's settings the person changed, by the form's
+    /// names. Only these are laid over the container. Sent to a Ghostship that
+    /// lists [`FEATURE_EDIT_KEEPS`], which edits nothing without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Vec<String>>,
+    /// With `changed`: what the person took away. `spec`'s variables, labels,
+    /// ports and folders are then only those added or changed; everything
+    /// else stays as the container has it.
+    #[serde(default, skip_serializing_if = "Removed::is_empty")]
+    pub removed: Removed,
+}
+
+/// What an Edit takes away, by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Removed {
+    #[serde(default)]
+    pub env: Vec<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub ports: Vec<PodPort>,
+    #[serde(default)]
+    pub binds: Vec<Bind>,
+}
+
+impl Removed {
+    pub fn is_empty(&self) -> bool {
+        self.env.is_empty()
+            && self.labels.is_empty()
+            && self.ports.is_empty()
+            && self.binds.is_empty()
+    }
+
+    /// Why this is too much for one Edit, or `None`.
+    pub fn refusal(&self) -> Option<String> {
+        (self.env.len() > MAX_ITEMS
+            || self.labels.len() > MAX_ITEMS
+            || self.binds.len() > MAX_ITEMS
+            || self.ports.len() > MAX_ITEMS)
+            .then(|| "too much is taken away at once: do it in two edits".to_string())
+    }
 }
 
 /// Make a container again from its own settings (Recreate), after
@@ -180,6 +222,25 @@ pub fn more_power(spec: &ContainerSpec, limits: &Limits) -> Vec<String> {
 /// Why the machine refuses `spec`, or `None`: `create`, and `stack_powers`
 /// for [`more_power`]; a named volume's name must be plain.
 pub fn refusal(spec: &ContainerSpec, allowed: &[String], bind_roots: &[String]) -> Option<String> {
+    if let Some(why) = shape_refusal(spec, allowed) {
+        return Some(why);
+    }
+    let limits = Limits::new(allowed, bind_roots);
+    let power = more_power(spec, &limits);
+    if !limits.powers && !power.is_empty() {
+        return Some(format!(
+            "this needs \"stack_powers\" on the machine: {}",
+            power.join(", ")
+        ));
+    }
+    None
+}
+
+/// What refuses `spec` whatever it asks for: no `create`, a bad shape or a
+/// volume name that isn't plain. An Edit is judged on powers and folders by
+/// Ghostship, on the finished container: what it already has isn't asked for
+/// again.
+pub fn shape_refusal(spec: &ContainerSpec, allowed: &[String]) -> Option<String> {
     if !allowed.iter().any(|word| word == WORD) {
         return Some(format!("this machine doesn't allow \"{WORD}\""));
     }
@@ -195,14 +256,6 @@ pub fn refusal(spec: &ContainerSpec, allowed: &[String], bind_roots: &[String]) 
             "a volume's name starts with a letter or digit, then letters, digits, _ . or -"
                 .to_string(),
         );
-    }
-    let limits = Limits::new(allowed, bind_roots);
-    let power = more_power(spec, &limits);
-    if !limits.powers && !power.is_empty() {
-        return Some(format!(
-            "this needs \"stack_powers\" on the machine: {}",
-            power.join(", ")
-        ));
     }
     None
 }

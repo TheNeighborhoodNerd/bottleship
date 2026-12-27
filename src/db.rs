@@ -1470,6 +1470,12 @@ const MIGRATIONS: &[Migration] = &[
         name: "letter_chosen",
         sql: include_str!("../migrations/0256_letter_chosen.sql"),
     },
+    // What the update window leaves alone after a put-back.
+    Migration {
+        version: 257,
+        name: "update_held_back",
+        sql: include_str!("../migrations/0257_update_held_back.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -3651,6 +3657,7 @@ mod tests {
         "stack_notes",
         "stack_git",
         "container_jobs",
+        "update_held_back",
         "machines",
         "mail_settings",
         "maintenance",
