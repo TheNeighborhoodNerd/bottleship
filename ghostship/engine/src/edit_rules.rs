@@ -13,7 +13,10 @@ use ghostship_proto::inspect::{
     MAX_VALUE, hide_log_line, hide_value, shown_in_full, words_shown_in_full,
 };
 use ghostship_proto::stacks::powers::{ALLOW_STACK_POWERS, Limits, bind_ok};
+use ghostship_proto::stacks::reach::Reach;
 use serde_json::Value;
+
+use crate::own_data::OwnData;
 
 /// Labels only the machine's owner gives a container.
 pub fn host_label(name: &str) -> bool {
@@ -43,10 +46,8 @@ pub struct Judged<'a> {
     pub bind_roots: &'a [String],
     /// Why a folder of the machine can't be trusted (a link on the way).
     pub walk: &'a (dyn Fn(&str) -> Option<String> + Sync),
-    /// Ghostship runs in a container and can't tell which one.
-    pub own_unknown: bool,
-    /// Ghostship's own volumes.
-    pub own_volumes: &'a BTreeSet<String>,
+    /// Ghostship's own volumes and data folder.
+    pub own: &'a OwnData,
     /// Volumes the containers it borrows folders from have now.
     pub borrowed: &'a BTreeSet<String>,
     /// What its old image sets by itself.
@@ -216,15 +217,16 @@ pub fn finished_folders(body: &ContainerCreateBody) -> BTreeSet<String> {
 fn volumes(judged: &Judged<'_>) -> Result<(), String> {
     let mut finished = finished_volumes(judged.body, judged.was);
     finished.extend(judged.borrowed.iter().cloned());
-    if let Some(volume) = finished.iter().find(|v| judged.own_volumes.contains(*v)) {
+    if let Some(volume) = finished.iter().find(|v| judged.own.volumes.contains(*v)) {
         return Err(format!(
             "{} has the volume {volume}, which is Ghostship's own: it can't be edited from here",
             judged.name
         ));
     }
-    if judged.own_unknown && !finished.is_empty() {
+    if judged.own.unknown && !finished.is_empty() {
         return Err(format!(
-            "Ghostship can't tell which volumes are its own, so {} can't be edited from here: it has a volume",
+            "Ghostship can't tell which volumes are its own ({}), so {} can't be edited from here: it has a volume",
+            judged.own.why_unknown(),
             judged.name
         ));
     }
@@ -420,10 +422,20 @@ fn reaches_further(judged: &Judged<'_>) -> bool {
         || reached(judged.was) != reached(judged.will)
 }
 
-/// The machine's folders the new container has, without `stack_powers`.
-/// Those outside the bind roots are its own as long as it runs the same and
+/// The machine's folders the new container has. Ghostship's own data is
+/// given to none ([`OwnData`]). The rest, a folder above that data too, is
+/// judged without `stack_powers`:
+/// those outside the bind roots are its own as long as it runs the same and
 /// is reached the same way; those inside are walked for a link every time.
 fn folders(judged: &Judged<'_>) -> Result<(), String> {
+    // A folder above the data folder that it has stays its own while the edit
+    // reaches no further, as the others do below.
+    let above_too = judged.powers || !reaches_further(judged);
+    for folder in finished_folders(judged.body) {
+        if let Some(why) = judged.own.refusal(&Reach::Path(folder), above_too) {
+            return Err(format!("{}: {why}", judged.name));
+        }
+    }
     if judged.powers {
         return Ok(());
     }

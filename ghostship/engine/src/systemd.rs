@@ -100,8 +100,9 @@ pub fn creates_pod(commands: &[ExecCommand], name: &str) -> bool {
 
 /// The name a command takes over from whatever has it: `podman run
 /// --replace --name X` (a container) or `podman pod create --replace --name
-/// P`. `argv`: program first. The first `--name` after the command is
-/// quadlet's own.
+/// P`. `argv`: program first. The first `--name` after `run` is quadlet's
+/// own (the image's own words follow); `pod create` takes the last `--name`
+/// or `-n`.
 pub fn replaced_name(argv: &[String]) -> Option<(bool, String)> {
     let program = argv.first()?;
     if program.rsplit('/').next() != Some("podman") {
@@ -123,15 +124,20 @@ pub fn replaced_name(argv: &[String]) -> Option<(bool, String)> {
         return None;
     }
     let mut words = rest.iter();
+    let mut given = None;
     while let Some(word) = words.next() {
-        if word == "--name" {
-            return words.next().map(|name| (pod, name.clone()));
+        if word == "--name" || (pod && word == "-n") {
+            given = words.next().cloned();
+        } else if let Some(name) = word.strip_prefix("--name=") {
+            given = Some(name.to_string());
+        } else if pod && let Some(name) = word.strip_prefix("-n") {
+            given = Some(name.strip_prefix('=').unwrap_or(name).to_string());
         }
-        if let Some(name) = word.strip_prefix("--name=") {
-            return Some((pod, name.to_string()));
+        if !pod && given.is_some() {
+            break;
         }
     }
-    None
+    given.map(|name| (pod, name))
 }
 
 /// The names a unit's commands would take over, as systemd has them (with
@@ -418,6 +424,16 @@ async fn unit_state(bus: &Connection, path: &str) -> Result<(String, Vec<u8>), S
     Ok((state, run))
 }
 
+/// Whether the unit runs now, or is on its way to.
+pub async fn runs(bus: &Connection, unit: &str) -> Result<bool, String> {
+    let path = unit_path(bus, unit).await?;
+    let (state, _) = unit_state(bus, &path).await?;
+    Ok(matches!(
+        state.as_str(),
+        "active" | "activating" | "reloading"
+    ))
+}
+
 /// Whether a new run of a unit has settled: `Some(true)` once it is up, or
 /// has run and finished (a one-shot service goes `activating`, then
 /// `inactive`, #188), `Some(false)` if it failed, `None` while it is still
@@ -690,6 +706,14 @@ mod tests {
         assert_eq!(
             named("/usr/bin/podman pod create --infra-name media-infra --replace --name media"),
             Some((true, "media".to_string()))
+        );
+        assert_eq!(
+            named("/usr/bin/podman pod create --replace --name systemd-media -n web"),
+            Some((true, "web".to_string()))
+        );
+        assert_eq!(
+            named("/usr/bin/podman pod create --replace --name a --name=b -nc"),
+            Some((true, "c".to_string()))
         );
         // Nothing is taken over without --replace, and only Podman's words count.
         assert_eq!(named("/usr/bin/podman run --name web img"), None);

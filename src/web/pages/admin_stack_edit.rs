@@ -466,6 +466,11 @@ pub async fn review_page(who: crate::auth::TwoStepAdminSession, context: Context
                 .map(|power| words::power(&file.name, power))
                 .collect::<Vec<_>>()
         })
+        .chain(
+            review::over_engine_data(draft.place.kind, &draft.place.name, &draft.files)
+                .iter()
+                .map(|(file, folder)| words::over_engine_data(file, folder)),
+        )
         .collect();
     let selinux: Vec<String> = if loaded.selinux == Some(true) {
         draft

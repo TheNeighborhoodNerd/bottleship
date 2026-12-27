@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use ghostship_engine::stacks::{FoundFile, StackFolder, find_files, read_files};
 use ghostship_engine::stacks_deploy::{
     ReloadLimit, Systemd, act_on_units, foreign_unit, refused_files, refused_words, reload,
-    systemd_clash, top_units, units_of, units_of_removed,
+    support_units, systemd_clash, top_units, units_of, units_of_removed,
 };
 use ghostship_engine::stacks_write::{
     Files, NOT_KEPT, previous_dir, remove_stack_files, same_as_seen, undo_stack, write_stack,
@@ -37,6 +37,7 @@ use ghostship_proto::stacks::{
 };
 
 use crate::config::Settings;
+use crate::own_data::OwnData;
 
 /// What a change needs besides the request.
 pub struct Ways<'a, S: Systemd, N: Holders> {
@@ -53,6 +54,8 @@ pub struct Ways<'a, S: Systemd, N: Holders> {
     /// Who holds a container or pod name: asked before a quadlet file is
     /// written or started.
     pub names: &'a N,
+    /// Ghostship's own volumes and data folder, given to no stack.
+    pub own: &'a OwnData,
     /// Where a deploy says what it is doing (#686).
     pub progress: Tracker,
 }
@@ -407,11 +410,12 @@ async fn names_refused<S: Systemd, N: Holders>(
     taken::refusal(ways.names, &asked).await
 }
 
-/// What `files` ask of the engine.
+/// What `files` ask of the engine. A name systemd fills in (`%`) is asked
+/// as systemd has it once loaded; one only known as the unit runs is refused.
 fn claims(was: &[StackFile], files: &[StackFile]) -> Vec<Claim> {
     named(files)
         .into_iter()
-        .filter(Named::known)
+        .filter(|asked| !asked.name.contains('%'))
         .map(|asked| claim(was, files, asked))
         .collect()
 }
@@ -481,16 +485,150 @@ async fn held<S: Systemd, N: Holders>(
     taken::refusal(names, &asked).await
 }
 
+/// What a change that stops units may have to start again.
+#[derive(Debug, Default)]
+struct Ran {
+    /// The stack's units that ran before the change.
+    units: Vec<String>,
+    /// Those systemd couldn't say that of: never started again.
+    unknown: Vec<String>,
+}
+
+impl Ran {
+    /// What to add where these can't be started again.
+    fn still_stopped(&self) -> String {
+        let all: Vec<&str> = self
+            .units
+            .iter()
+            .chain(&self.unknown)
+            .map(String::as_str)
+            .collect();
+        if all.is_empty() {
+            return String::new();
+        }
+        format!(
+            " Stopped for this change and still stopped: {}.",
+            all.join(", ")
+        )
+    }
+}
+
+/// Which of the stack's units run now, asked before any is stopped: all of
+/// them, as a stop takes those that require the unit along.
+async fn running<S: Systemd>(sd: &S, files: &[StackFile]) -> Ran {
+    let mut units = support_units(files);
+    units.extend(top_units(files));
+    for (_, unit) in units_of(files) {
+        if !units.contains(&unit) {
+            units.push(unit);
+        }
+    }
+    let mut ran = Ran::default();
+    for unit in units {
+        match sd.runs(&unit).await {
+            Ok(true) => ran.units.push(unit),
+            Ok(false) => {}
+            Err(_) => ran.unknown.push(unit),
+        }
+    }
+    ran
+}
+
+/// Starts `units` of the files now on disk, after a change that was put
+/// back or refused, unless those files may no longer be started. `was`: the
+/// files their names were held by. `Err`: the units not started, and why.
+async fn start_again<S: Systemd, N: Holders>(
+    ways: &Ways<'_, S, N>,
+    folder: &std::path::Path,
+    place: &StackPlace,
+    was: &[StackFile],
+    units: &[String],
+    action: ContainerAction,
+) -> Result<(), (Vec<String>, String)> {
+    let all = |why: String| (units.to_vec(), why);
+    let Some(sd) = ways.sd else {
+        return Err(all("systemd can't be reached on this machine".to_string()));
+    };
+    let files = current(ways.settings, place);
+    let limits = ways.limits(place);
+    let why = match reaches_own(ways.own, &limits, folder, place, &files) {
+        Some(why) => Some(why),
+        None => held(ways.names, sd, was, &files).await,
+    };
+    if let Some(why) = why {
+        return Err(all(why));
+    }
+    let mut not = Vec::new();
+    let mut said = Vec::new();
+    // Each by itself: one that fails doesn't keep the rest down.
+    for unit in units {
+        if let Err((unit, why)) = act_on_units(sd, std::slice::from_ref(unit), action).await {
+            said.push(format!("{unit}: {why}"));
+            not.push(unit);
+        }
+    }
+    if not.is_empty() {
+        Ok(())
+    } else {
+        Err((not, said.join("; ")))
+    }
+}
+
+/// Starts again what a change stopped before it was refused, its files being
+/// as they were. What to add to the answer when that couldn't be done.
+async fn resume<S: Systemd, N: Holders>(
+    ways: &Ways<'_, S, N>,
+    folder: &std::path::Path,
+    place: &StackPlace,
+    ran: &Ran,
+) -> String {
+    let mut said = String::new();
+    if !ran.units.is_empty() {
+        let was = current(ways.settings, place);
+        let action = ContainerAction::Start;
+        if let Err((not, why)) = start_again(ways, folder, place, &was, &ran.units, action).await {
+            said = format!(
+                " Stopped for this change and not started again: {}. {why}",
+                not.join(", ")
+            );
+        }
+    }
+    if !ran.unknown.is_empty() {
+        said = format!(
+            "{said} systemd couldn't say whether these ran, so they weren't started: {}.",
+            ran.unknown.join(", ")
+        );
+    }
+    said
+}
+
+/// The last version back on disk and read by systemd, after a refusal.
+/// `Err`: why not.
+async fn put_back<S: Systemd>(
+    sd: &S,
+    limit: &mut ReloadLimit,
+    folder: &std::path::Path,
+    place: &StackPlace,
+    previous: &std::path::Path,
+    key: &[u8],
+) -> Result<(), String> {
+    let undone = undo_stack(folder, place, previous, None, &hash_with(key)).map(drop);
+    let read = reload(sd, limit).await;
+    undone.and(read)
+}
+
 /// Deploys what is on disk now: reload, check every unit loaded (else put
 /// the last version back) and every name free, start the top units. A failed
 /// start puts back only with `put_back`. `was`: the files before this
-/// request.
+/// request; `ran`: what ran before it stopped anything, started again when
+/// it is put back before anything started.
 async fn deploy_now<S: Systemd, N: Holders>(
     ways: &mut Ways<'_, S, N>,
     folder: &std::path::Path,
     place: &StackPlace,
-    put_back: bool,
+    keep_running: bool,
     was: &[StackFile],
+    ran: &Ran,
 ) -> (bool, String, Vec<String>) {
     let Some(sd) = ways.sd else {
         return (
@@ -499,7 +637,7 @@ async fn deploy_now<S: Systemd, N: Holders>(
             Vec::new(),
         );
     };
-    if let Err(why) = ready_to_run(ways.settings, &ways.limits(place), folder, place) {
+    if let Err(why) = ready_to_run(ways.settings, &ways.limits(place), ways.own, folder, place) {
         return (false, why, Vec::new());
     }
     if let Err(why) = reload(sd, ways.limit).await {
@@ -507,12 +645,19 @@ async fn deploy_now<S: Systemd, N: Holders>(
     }
     let files = current(ways.settings, place);
     let previous = previous_dir(&ways.settings.data, place);
-    let hash = hash_with(ways.key);
     let refused = refused_files(sd, &files).await;
     if let Some(file) = refused.first() {
-        let _ = undo_stack(folder, place, &previous, None, &hash);
-        let _ = reload(sd, ways.limit).await;
-        return (false, refused_words(file, ways.rootless), Vec::new());
+        let said = match put_back(sd, ways.limit, folder, place, &previous, ways.key).await {
+            Ok(()) => {
+                let after = resume(ways, folder, place, ran).await;
+                format!("{}{after}", refused_words(file, ways.rootless))
+            }
+            Err(not) => format!(
+                "Podman didn't accept {file}, and the last version couldn't be put back ({not}).{}",
+                ran.still_stopped()
+            ),
+        };
+        return (false, said, Vec::new());
     }
     let ours = |source: &str| stack_source(ways.settings, place, source);
     if let Some(unit) = foreign_unit(sd, &top_units(&files), &ours).await {
@@ -528,30 +673,43 @@ async fn deploy_now<S: Systemd, N: Holders>(
         if files == was {
             return (false, format!("Nothing was started: {why}"), Vec::new());
         }
-        let _ = undo_stack(folder, place, &previous, None, &hash);
-        let _ = reload(sd, ways.limit).await;
-        return (
-            false,
-            format!("Nothing was started, and the last version was put back: {why}"),
-            Vec::new(),
-        );
+        let what = if ran.units.is_empty() {
+            "Nothing was started"
+        } else {
+            "The change wasn't made"
+        };
+        let said = match put_back(sd, ways.limit, folder, place, &previous, ways.key).await {
+            Ok(()) => {
+                let after = resume(ways, folder, place, ran).await;
+                format!("{what}, and the last version was put back: {why}{after}")
+            }
+            Err(not) => format!(
+                "Nothing was started, and the last version couldn't be put back ({not}): {why}{}",
+                ran.still_stopped()
+            ),
+        };
+        return (false, said, Vec::new());
     }
     ways.progress.then(Step::Starting);
     ways.progress.step(Step::Starting);
     match act_on_units(sd, &top_units(&files), ContainerAction::Restart).await {
         Ok(said) => (true, "Deployed.".to_string(), said),
-        Err((unit, why)) if put_back => {
+        Err((unit, why)) if keep_running => {
             ways.progress.step(Step::PuttingBack);
-            let _ = undo_stack(folder, place, &previous, None, &hash);
-            let _ = reload(sd, ways.limit).await;
-            let restored = current(ways.settings, place);
+            if let Err(not) = put_back(sd, ways.limit, folder, place, &previous, ways.key).await {
+                let said = format!(
+                    "{unit} didn't start ({why}), and the last version couldn't be put back ({not}).{}",
+                    ran.still_stopped()
+                );
+                return (false, said, Vec::new());
+            }
+            let restored = top_units(&current(ways.settings, place));
             let mut said =
                 format!("{unit} didn't start ({why}), so the last version was put back.");
-            match held(ways.names, sd, &files, &restored).await {
-                Some(taken) => said = format!("{said} It wasn't started: {taken}"),
-                None => {
-                    let _ = act_on_units(sd, &top_units(&restored), ContainerAction::Restart).await;
-                }
+            let action = ContainerAction::Restart;
+            if let Err((_, not)) = start_again(ways, folder, place, &files, &restored, action).await
+            {
+                said = format!("{said} It wasn't started: {not}");
             }
             (false, said, Vec::new())
         }
@@ -574,12 +732,34 @@ fn checked(
     }
 }
 
+/// Why the files of a stack mustn't have something they ask for: it is
+/// Ghostship's own ([`OwnData`]). `folder`: the stacks folder. A compose
+/// stack's is at the machine's own path, so its relative folders are known.
+fn reaches_own(
+    own: &OwnData,
+    limits: &Limits,
+    folder: &std::path::Path,
+    place: &StackPlace,
+    files: &[StackFile],
+) -> Option<String> {
+    let stack = (place.kind == StackKind::Compose).then(|| folder.join(&place.name));
+    own.stack_refusal(
+        place.kind,
+        &place.name,
+        files,
+        stack.as_deref(),
+        limits.powers,
+    )
+}
+
 /// Whether the kept earlier version of a stack passes the checks:
 /// `Err(words)` when it doesn't (or can't be read). None kept passes: Undo
 /// itself says there is nothing to put back.
 fn earlier_passes(
     settings: &Settings,
     limits: &Limits,
+    own: &OwnData,
+    folder: &std::path::Path,
     place: &StackPlace,
 ) -> Result<Vec<StackFile>, String> {
     let previous = previous_dir(&settings.data, place);
@@ -594,12 +774,15 @@ fn earlier_passes(
             text: String::from_utf8_lossy(&bytes).into_owned(),
         })
         .collect();
-    match checked(place.kind, &files, limits) {
-        Ok(_) => Ok(files),
-        Err(refusal) => Err(format!(
+    if let Err(refusal) = checked(place.kind, &files, limits) {
+        return Err(format!(
             "The earlier version no longer passes Ghostship's checks, so nothing was undone: {}",
             refusal.words()
-        )),
+        ));
+    }
+    match reaches_own(own, limits, folder, place, &files) {
+        Some(why) => Err(format!("Nothing was undone: {why}")),
+        None => Ok(files),
     }
 }
 
@@ -609,6 +792,7 @@ fn earlier_passes(
 fn to_be_started(
     settings: &Settings,
     allowed: &[String],
+    own: &OwnData,
     key: &[u8],
     request: &ghostship_proto::ToGhostship,
 ) -> Option<Vec<StackFile>> {
@@ -635,14 +819,16 @@ fn to_be_started(
         ToGhostship::StackWrite(asked) => {
             let whole = final_set(&now, &asked.files, &asked.remove);
             checked(place.kind, &whole, &limits).ok()?;
-            Some(whole)
+            reaches_own(own, &limits, &folder, place, &whole)
+                .is_none()
+                .then_some(whole)
         }
         ToGhostship::StackAct(asked) if asked.action == StackAction::Undo => {
             same_as_seen(&as_files(&now), &asked.expect, &hash_with(key)).ok()?;
-            earlier_passes(settings, &limits, place).ok()
+            earlier_passes(settings, &limits, own, &folder, place).ok()
         }
         _ => {
-            ready_to_run(settings, &limits, &folder, place).ok()?;
+            ready_to_run(settings, &limits, own, &folder, place).ok()?;
             Some(now)
         }
     }
@@ -690,6 +876,7 @@ async fn fetch_ahead(
 fn ready_to_run(
     settings: &Settings,
     limits: &Limits,
+    own: &OwnData,
     folder: &std::path::Path,
     place: &StackPlace,
 ) -> Result<(), String> {
@@ -703,6 +890,9 @@ fn ready_to_run(
             "The stack's files on the machine don't pass Ghostship's checks (they were changed, or the checks are stricter now), so nothing was run: {}",
             refusal.words()
         ));
+    }
+    if let Some(why) = reaches_own(own, limits, folder, place, &files) {
+        return Err(format!("Nothing was run: {why}"));
     }
     let stack = folder.join(&place.name);
     // The env files are read when the stack starts: walked as well.
@@ -885,6 +1075,12 @@ pub async fn write<S: Systemd, N: Holders>(
             .collect(),
         Err(refusal) => return done(id, false, refusal.words()),
     };
+    let limits = ways.limits(&asked.place);
+    if let Some(why) = reaches_own(ways.own, &limits, &folder, &asked.place, &whole) {
+        return done(id, false, format!("Nothing was written: {why}"));
+    }
+    // What ran before this change stopped anything.
+    let mut ran = Ran::default();
     if asked.place.kind == StackKind::Quadlet {
         let new: Vec<StackFile> = files
             .iter()
@@ -901,6 +1097,7 @@ pub async fn write<S: Systemd, N: Holders>(
         }
         // Without a start nothing asks systemd what a specifier becomes.
         if !asked.deploy
+            && !ways.names.is_another_engine().await
             && let Some(unknown) = named(&after)
                 .into_iter()
                 .find(|name| !name.known() && files.iter().any(|sent| sent.name == name.file))
@@ -940,11 +1137,15 @@ pub async fn write<S: Systemd, N: Holders>(
                 format!("{unit} is made by a file outside this stack, so nothing was written."),
             );
         }
+        if !stopping.is_empty() {
+            ran = running(sd, &now).await;
+        }
         if let Err((unit, why)) = act_on_units(sd, &stopping, ContainerAction::Stop).await {
+            let after = resume(&ways, &folder, &asked.place, &ran).await;
             return done(
                 id,
                 false,
-                format!("{unit} couldn't be stopped ({why}), so nothing was written."),
+                format!("{unit} couldn't be stopped ({why}), so nothing was written.{after}"),
             );
         }
         // A container that exits non-zero on stop leaves its unit failed:
@@ -969,7 +1170,10 @@ pub async fn write<S: Systemd, N: Holders>(
         &hash,
     ) {
         Ok(written) => (written.marks, written.kept),
-        Err(why) => return done(id, false, why),
+        Err(why) => {
+            let after = resume(&ways, &folder, &asked.place, &ran).await;
+            return done(id, false, format!("{why}{after}"));
+        }
     };
     let watched: Vec<WatchedFile> = marks
         .into_iter()
@@ -985,6 +1189,7 @@ pub async fn write<S: Systemd, N: Holders>(
             if let Err(why) = ready_to_run(
                 ways.settings,
                 &ways.limits(&asked.place),
+                ways.own,
                 &folder,
                 &asked.place,
             ) {
@@ -1016,6 +1221,7 @@ pub async fn write<S: Systemd, N: Holders>(
             &asked.place,
             asked.put_back_on_failure,
             &now,
+            &ran,
         )
         .await;
         answer.ok = ok;
@@ -1056,7 +1262,8 @@ pub async fn act<S: Systemd, N: Holders>(
     // Undo puts back only an earlier version that passes the checks as they
     // are now (it may have been kept before they got stricter).
     if asked.action == StackAction::Undo {
-        let earlier = match earlier_passes(ways.settings, &ways.limits(&asked.place), &asked.place)
+        let limits = ways.limits(&asked.place);
+        let earlier = match earlier_passes(ways.settings, &limits, ways.own, &folder, &asked.place)
         {
             Ok(earlier) => earlier,
             Err(why) => return done(id, false, why),
@@ -1081,6 +1288,7 @@ pub async fn act<S: Systemd, N: Holders>(
         && let Err(why) = ready_to_run(
             ways.settings,
             &ways.limits(&asked.place),
+            ways.own,
             &folder,
             &asked.place,
         )
@@ -1094,7 +1302,7 @@ pub async fn act<S: Systemd, N: Holders>(
     let units = top_units(&now);
     // The volumes and networks first, then the containers that use them:
     // stopping goes in reverse, so the containers stop first.
-    let all_units: Vec<String> = ghostship_engine::stacks_deploy::support_units(&now)
+    let all_units: Vec<String> = support_units(&now)
         .into_iter()
         .chain(units.iter().cloned())
         .collect();
@@ -1119,7 +1327,10 @@ pub async fn act<S: Systemd, N: Holders>(
         }
     }
     let (ok, message, output) = match asked.action {
-        StackAction::Deploy => deploy_now(&mut ways, &folder, &asked.place, false, &now).await,
+        StackAction::Deploy => {
+            let ran = Ran::default();
+            deploy_now(&mut ways, &folder, &asked.place, false, &now, &ran).await
+        }
         StackAction::Start | StackAction::Stop | StackAction::Restart => {
             let action = match asked.action {
                 StackAction::Start => ContainerAction::Start,
@@ -1153,11 +1364,17 @@ pub async fn act<S: Systemd, N: Holders>(
                     format!("{unit} is made by a file outside this stack, so nothing was undone."),
                 );
             }
+            let ran = if stopping.is_empty() {
+                Ran::default()
+            } else {
+                running(sd, &now).await
+            };
             if let Err((unit, why)) = act_on_units(sd, &stopping, ContainerAction::Stop).await {
+                let after = resume(&ways, &folder, &asked.place, &ran).await;
                 return done(
                     id,
                     false,
-                    format!("{unit} couldn't be stopped ({why}), so nothing was undone."),
+                    format!("{unit} couldn't be stopped ({why}), so nothing was undone.{after}"),
                 );
             }
             for unit in &stopping {
@@ -1166,14 +1383,17 @@ pub async fn act<S: Systemd, N: Holders>(
             match undo_stack(&folder, &asked.place, &previous, Some(&asked.expect), &hash) {
                 Ok(undone) => {
                     let (ok, message, output) =
-                        deploy_now(&mut ways, &folder, &asked.place, false, &now).await;
+                        deploy_now(&mut ways, &folder, &asked.place, false, &now, &ran).await;
                     if undone.kept {
                         (ok, message, output)
                     } else {
                         (ok, format!("{message} {NOT_KEPT}"), output)
                     }
                 }
-                Err(why) => (false, why, Vec::new()),
+                Err(why) => {
+                    let after = resume(&ways, &folder, &asked.place, &ran).await;
+                    (false, format!("{why}{after}"), Vec::new())
+                }
             }
         }
         StackAction::Remove => match act_on_units(sd, &all_units, ContainerAction::Stop).await {
@@ -1232,7 +1452,7 @@ async fn compose_act<S: Systemd, N: Holders>(
     }
     let hash = hash_with(ways.key);
     let limits = ways.limits(&asked.place);
-    let ready = || ready_to_run(ways.settings, &limits, folder, &asked.place);
+    let ready = || ready_to_run(ways.settings, &limits, ways.own, folder, &asked.place);
     let run = |verb| {
         compose_run(
             ways.docker,
@@ -1344,9 +1564,22 @@ pub async fn handle(
     if let Some(why) = gate(allowed, &request) {
         return done(id, false, why);
     }
+    // Stop and Remove hand nothing over: an engine that hangs mustn't hold
+    // them up with a question about Ghostship's own container.
+    let hands_nothing = matches!(
+        &request,
+        ghostship_proto::ToGhostship::StackAct(asked)
+            if matches!(asked.action, StackAction::Stop | StackAction::Remove)
+    );
+    let own = if hands_nothing {
+        OwnData::default()
+    } else {
+        let own_id = ghostship_engine::containers::own_id();
+        crate::own_data::read(settings, docker, &own_id).await
+    };
     fetch_ahead(
         docker,
-        to_be_started(settings, allowed, &key, &request),
+        to_be_started(settings, allowed, &own, &key, &request),
         progress,
     )
     .await;
@@ -1366,6 +1599,7 @@ pub async fn handle(
                 key: &key,
                 docker,
                 names: &names,
+                own: &own,
                 progress: progress.clone(),
             };
             (write(ways, asked).await, place)
@@ -1381,6 +1615,7 @@ pub async fn handle(
                 key: &key,
                 docker,
                 names: &names,
+                own: &own,
                 progress: progress.clone(),
             };
             (act(ways, asked).await, place)

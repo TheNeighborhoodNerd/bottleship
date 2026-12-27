@@ -33,14 +33,14 @@ fn claim(name: &str) -> Claim {
 fn unit(name: &str) -> Holder {
     Holder {
         unit: Some(name.into()),
-        project: None,
+        ..Holder::default()
     }
 }
 
 fn project(name: &str) -> Holder {
     Holder {
-        unit: None,
         project: Some(name.into()),
+        ..Holder::default()
     }
 }
 
@@ -182,4 +182,51 @@ async fn what_cannot_be_a_name_is_never_put_in_a_request() {
         assert_eq!(podman.holder(false, name).await, Ok(None), "{name}");
     }
     assert_eq!(asked.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_name_only_filled_in_as_the_unit_runs_is_not_taken_for_free() {
+    let free = Has(Vec::new(), false);
+    for name in ["${N}", "web-$N", "w\\x65b"] {
+        let said = refusal(&free, &[claim(name)]).await.unwrap();
+        assert!(said.contains("Write the name out"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_that_starts_with_the_name_is_said_so() {
+    let (_folder, socket, _) = engine(&[
+        (
+            "/containers/db/json",
+            200,
+            r#"{"Name":"films","Config":{"Labels":null}}"#,
+        ),
+        ("/version", 200, "{}"),
+    ]);
+    let podman = Podman { socket: &socket };
+    let said = refusal(&podman, &[claim("db")]).await.unwrap();
+    assert!(said.contains("starts with \"db\""), "{said}");
+}
+
+#[tokio::test]
+async fn a_conversion_takes_over_no_protected_container() {
+    let (_folder, socket, _) = engine(&[
+        (
+            "/containers/proxy/json",
+            200,
+            r#"{"Name":"proxy","ImageName":"docker.io/library/caddy:2","Config":{"Labels":{"com.docker.compose.project":"blog"}}}"#,
+        ),
+        (
+            "/containers/kept/json",
+            200,
+            r#"{"Name":"kept","ImageName":"docker.io/library/nginx:1","Config":{"Labels":{"com.docker.compose.project":"blog","ghostship.protected":"true"}}}"#,
+        ),
+        ("/version", 200, "{}"),
+    ]);
+    let podman = Podman { socket: &socket };
+    for name in ["proxy", "kept"] {
+        let mut from = claim(name);
+        from.project = Some("blog".into());
+        assert!(refusal(&podman, &[from]).await.is_some(), "{name}");
+    }
 }

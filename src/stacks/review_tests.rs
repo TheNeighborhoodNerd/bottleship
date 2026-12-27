@@ -275,3 +275,15 @@ fn a_project_known_by_its_containers_is_shown_and_never_changed() {
     let shown = place_to_show(asked).map(|(_, place)| place.folder);
     assert_eq!(shown, Some(CONTAINERS_ONLY));
 }
+
+#[test]
+fn folders_that_may_hold_ghostships_data_are_said_in_the_review() {
+    let files = [file(
+        "backup.container",
+        "[Container]\nImage=x\nVolume=/:/host:ro\nVolume=/srv/media:/media\n",
+    )];
+    assert_eq!(
+        over_engine_data(StackKind::Quadlet, "backup", &files),
+        [("backup.container".to_string(), "/".to_string())]
+    );
+}

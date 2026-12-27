@@ -262,9 +262,6 @@ async fn name_taken(
     let podman = Podman {
         socket: &settings.socket,
     };
-    if claims.is_empty() || podman.is_another_engine().await {
-        return Ok(None);
-    }
     Ok(taken::refusal(&podman, &claims).await)
 }
 

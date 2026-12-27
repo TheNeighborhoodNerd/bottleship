@@ -135,6 +135,14 @@ pub fn quadlet_values(text: &str, section: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The value Podman takes for a key that has one: the last line's, without
+/// the quotes around it (`Lookup`, Podman 5.4.2).
+pub fn quadlet_value(text: &str, section: &str, key: &str) -> Option<String> {
+    quadlet_values(text, section, key)
+        .pop()
+        .map(|value| value.trim_matches('"').to_string())
+}
+
 /// The section of a quadlet file's kind (`[Container]` for `.container`).
 fn section_of(kind: &str) -> &'static str {
     match kind {
@@ -158,7 +166,7 @@ pub fn unit_names(kind: &str, stem: &str, text: &str) -> Vec<String> {
     if section.is_empty() {
         return Vec::new();
     }
-    if let Some(name) = quadlet_values(text, section, "ServiceName").pop()
+    if let Some(name) = quadlet_value(text, section, "ServiceName")
         && !name.is_empty()
     {
         return vec![format!("{name}.service")];
@@ -547,7 +555,7 @@ pub fn named(files: &[super::StackFile]) -> Vec<Named> {
                 add(true, filled(&name, &unit));
             }
             "kube" => {
-                let Some(yaml) = quadlet_values(&file.text, "Kube", "Yaml").pop() else {
+                let Some(yaml) = quadlet_value(&file.text, "Kube", "Yaml") else {
                     continue;
                 };
                 let yaml = yaml.trim_start_matches("./");
@@ -564,22 +572,31 @@ pub fn named(files: &[super::StackFile]) -> Vec<Named> {
 }
 
 /// The name a file asks for itself: a `--name` in `PodmanArgs=` comes after
-/// quadlet's own, so it wins; else `key=`.
+/// quadlet's own, so it wins (`-n` too for a pod); else `key=`. An option
+/// written with escapes is given as the name, which no check can then tell.
 fn own_name(text: &str, section: &str, key: &str) -> Option<String> {
     let arguments = quadlet_values(text, section, "PodmanArgs").join(" ");
     let mut words = arguments
         .split_whitespace()
         .map(|word| word.trim_matches(['"', '\'']));
+    let pod = section == "Pod";
+    let plain = |name: &str| name.trim_matches(['"', '\'']).to_string();
     let mut given = None;
     while let Some(word) = words.next() {
-        if word == "--name" {
+        let option = word.split_once('=').map_or(word, |(option, _)| option);
+        if option.starts_with('-') && option.contains('\\') {
+            return Some(option.to_string());
+        }
+        if word == "--name" || (pod && word == "-n") {
             given = words.next().map(str::to_string);
         } else if let Some(name) = word.strip_prefix("--name=") {
-            given = Some(name.trim_matches(['"', '\'']).to_string());
+            given = Some(plain(name));
+        } else if pod && let Some(name) = word.strip_prefix("-n") {
+            given = Some(plain(name.strip_prefix('=').unwrap_or(name)));
         }
     }
     given
-        .or_else(|| quadlet_values(text, section, key).pop())
+        .or_else(|| quadlet_value(text, section, key))
         .filter(|name| !name.is_empty())
 }
 

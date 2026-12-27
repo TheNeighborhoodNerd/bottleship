@@ -37,6 +37,7 @@ mod names;
 mod neighbours;
 mod neighbours6;
 mod own_addresses;
+mod own_data;
 mod own_file;
 mod progress;
 mod registries;
@@ -342,6 +343,7 @@ async fn run(settings: config::Settings) {
     tokio::spawn(keep_settling(settings.clone()));
     // A stop in the middle of a stack change leaves its compose helper.
     tokio::spawn(sweep_helpers(settings.clone()));
+    tokio::spawn(say_roots_over_data(settings.clone()));
     let mut wait = 1;
     let mut said_unpaired = false;
     loop {
@@ -391,6 +393,20 @@ async fn run(settings: config::Settings) {
                 wait = (wait * 2).min(60);
             }
         }
+    }
+}
+
+/// A bind root that holds Ghostship's own data is said in the log, once. It
+/// still starts: a stack or container can't have the data folder itself.
+async fn say_roots_over_data(settings: config::Settings) {
+    if settings.stack_bind_roots.is_empty() {
+        return;
+    }
+    let own = own_data::read(&settings, None, &containers::own_id()).await;
+    for root in own.roots_over_data(&settings.stack_bind_roots) {
+        eprintln!(
+            "The bind root {root} holds Ghostship's own data folder, or is in it. That folder is given to no stack or container, and one above it only with \"stack_powers\": better keep them apart."
+        );
     }
 }
 

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::own_data::OwnData;
 use serde_json::json;
 
 fn inspect(value: Value) -> ContainerInspectResponse {
@@ -35,6 +36,8 @@ struct Case {
     powers: bool,
     console: bool,
     own: BTreeSet<String>,
+    /// Ghostship's data folder on the machine.
+    own_folders: Vec<String>,
     guarded: BTreeMap<String, String>,
     typed: Vec<(String, Option<String>)>,
     image_env: Vec<String>,
@@ -50,6 +53,7 @@ impl Case {
             powers: false,
             console: false,
             own: BTreeSet::new(),
+            own_folders: Vec::new(),
             guarded: BTreeMap::new(),
             typed: Vec::new(),
             image_env: Vec::new(),
@@ -84,6 +88,9 @@ impl Case {
             images: Vec::new(),
             labels: std::collections::HashMap::new(),
         };
+        let mut own = OwnData::default();
+        own.volumes.extend(self.own.iter().cloned());
+        own.folders.extend(self.own_folders.iter().cloned());
         check(&Judged {
             name: "app",
             was: &was,
@@ -96,8 +103,7 @@ impl Case {
             console: self.console,
             bind_roots: &["/srv".to_string()],
             walk: &|folder| folder.contains("link").then(|| "a link".to_string()),
-            own_unknown: false,
-            own_volumes: &self.own,
+            own: &own,
             borrowed: &BTreeSet::new(),
             image: &image,
             guarded: &self.guarded,
@@ -695,4 +701,49 @@ fn a_health_check_that_names_a_variable_holds_nothing() {
     let mut case = Case::new(was, &["env"]);
     case.will["Config"]["Env"] = json!(["A=2"]);
     assert!(case.check().unwrap_err().contains("health check"));
+}
+
+#[test]
+fn ghostships_data_folder_is_given_to_no_edit() {
+    // The folder itself, also with `stack_powers` and with nothing changed.
+    for powers in [false, true] {
+        let mut case = Case::new(ordinary(), &["labels"]);
+        case.own_folders = vec!["/srv/ghost".to_string()];
+        case.powers = powers;
+        case.will["HostConfig"]["Binds"] = json!(["/srv/ghost:/g"]);
+        case.was = case.will.clone();
+        let why = case.check().unwrap_err();
+        assert!(why.contains("own data folder"), "{why}");
+    }
+}
+
+/// As cAdvisor runs: the whole machine, read only.
+#[test]
+fn a_folder_above_the_data_that_it_has_holds_no_edit_back() {
+    let mut was = ordinary();
+    was["HostConfig"]["Binds"] = json!(["/:/rootfs:ro"]);
+    was["Mounts"] = json!([{"Type": "bind", "Source": "/", "Destination": "/rootfs", "RW": false}]);
+    let mut case = Case::new(was, &["restart_policy"]);
+    case.own_folders = vec!["/srv/ghost".to_string()];
+    case.will["HostConfig"]["RestartPolicy"] = json!({"Name": "always"});
+    assert_eq!(case.check(), Ok(()));
+    // Running another image, it reaches further.
+    case.changed.push("image".to_string());
+    case.same_image = false;
+    case.will["Config"]["Image"] = json!("example.com/app:2");
+    let why = case.check().unwrap_err();
+    assert!(why.contains("holds Ghostship's own data folder"), "{why}");
+}
+
+#[test]
+fn an_edit_adds_no_folder_above_the_data_without_stack_powers() {
+    let mut case = Case::new(ordinary(), &["restart_policy", "binds"]);
+    case.console = true;
+    case.own_folders = vec!["/srv/ghost".to_string()];
+    case.will["HostConfig"]["RestartPolicy"] = json!({"Name": "always"});
+    case.will["HostConfig"]["Binds"] = json!(["appdata:/data:rw", "/:/rootfs:ro"]);
+    let why = case.check().unwrap_err();
+    assert!(why.contains("holds Ghostship's own data folder"), "{why}");
+    case.powers = true;
+    assert_eq!(case.check(), Ok(()));
 }

@@ -2,13 +2,21 @@
 
 ## Unreleased (0.0.7)
 
+- **Ghostship's own data is given to no stack, container or volume (fix).** The folder or volume
+  with its keys and what the host allows is refused by name, as a folder or anything in it and
+  through a link, also with `stack_powers`. A folder above it is refused without `stack_powers`
+  (an Edit keeps one the container has while it runs the same and is reached the same way);
+  with it, the review says when `/` or an engine's folder is mounted. What runs keeps running, and
+  Stop and Remove work; the guide lists what this doesn't cover. Update Ghostship on your hosts to
+  get this.
 - **A taken container or pod name is refused (fix).** Podman starts a quadlet with `--replace`, so a
   new or changed stack took over a container or pod that already had its name, running or not. Now a
   write, deploy, start, restart or undo is refused and says which name: pick another, or remove the
   old one first. So are two files asking for one name. A file that leaves `ContainerName=` out gets
   `systemd-<unit>`, checked the same. A converted stack still takes over its own compose project's
-  containers. If Podman can't be asked, nothing is written or started; Stop and Remove work as
-  before. Update Ghostship on your hosts to get this.
+  containers. If Podman can't be asked, nothing is written or started; where Ghostship's socket is
+  Docker's, names aren't checked. Stop and Remove work as before. What a refused change stopped is
+  started again. Update Ghostship on your hosts to get this.
 - **A compose stack can have a file named `.env` (fix).** Writing one was refused, so Import
   couldn't bring a stack's variables over, and a stack with a `.env` on its host couldn't be
   changed, deployed or removed. Of names starting `COMPOSE_`, only `COMPOSE_PROJECT_NAME` and
@@ -234,7 +242,6 @@
 - **One container Podman hasn't tidied up no longer hides the whole list (fix).** After a container
   ended, Podman can call it "stopped" for a while, or for good if tidying up after it failed. A host
   then showed "could not read the containers". It now lists as exited. Update Ghostship on your hosts
-  to get this.
 - **Updating an app that uses keep-id works (fix).** In Podman in your own account, a container made
   with `--userns=keep-id` couldn't be updated or recreated: Podman refused the new one and the old one
   came back. A container with its own user ID mapping (`--uidmap`) still can't be made again here: it

@@ -729,6 +729,13 @@ pub fn quadlet_volume_power(entries: &[(&str, &str)], limits: &Limits) -> Option
     device_power(device, kind, options, limits).then(|| format!("Device={device}"))
 }
 
+/// Whether a volume is a share on another machine or a `tmpfs`, mounted as
+/// such: its device names no folder of this one.
+pub fn device_elsewhere(device: &str, kind: &str, options: &str) -> bool {
+    // With no bind root, only these pass.
+    !device_power(device, kind, options, &Limits::new(&[], &[]))
+}
+
 /// Whether a volume's device reaches the host: `true` when refused.
 fn device_power(device: &str, kind: &str, options: &str, limits: &Limits) -> bool {
     let binds = matches!(kind, "none" | "bind" | "rbind")
