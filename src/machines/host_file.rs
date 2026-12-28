@@ -16,6 +16,7 @@
 //! What each word needs is what `ghostship/src/config.rs` checks when it
 //! starts, and what docs/GHOSTSHIP.md says.
 
+use ghostship_proto::own_file::OwnFile;
 use std::net::Ipv4Addr;
 
 use super::live::HostPasskeys;
@@ -48,6 +49,243 @@ pub struct Wanted {
     pub units: Vec<String>,
     /// Folders of the host's other disks ([`disks_known`]), a line each.
     pub disks: Vec<String>,
+    /// What a paired host's Ghostship was started with (#685), where it
+    /// could say: the new file keeps it.
+    pub own: Option<OwnFile>,
+}
+
+/// The volume every new file keeps the data in.
+const DATA_VOLUME: &str = "ghostship-data";
+
+/// Where the host keeps Ghostship's data, if it may stand in a file and a
+/// command an admin copies to the host. It came from the host, and what is
+/// written there is given to Ghostship (`:U` changes its owner), so only a
+/// place named for Ghostship goes in.
+#[must_use]
+pub fn data_source(own: &OwnFile) -> Option<&str> {
+    let text = own.data.as_deref()?;
+    // A longer one was cut on the way, and a cut path is another path.
+    if text.chars().count() >= ghostship_proto::own_file::MAX_LINE {
+        return None;
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+    let named = |part: &str| part.to_ascii_lowercase().contains("ghostship");
+    let fits = if let Some(rest) = text.strip_prefix('/') {
+        rest.chars().all(|c| plain(c) || "/@+".contains(c)) && data_folder(rest)
+    } else {
+        text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && text.chars().all(plain)
+            && named(text)
+    };
+    fits.then_some(text)
+}
+
+/// Whether the folder `/rest` is one made for Ghostship: its own name or the
+/// one above says so, and it isn't among the system's. A home's account name
+/// never counts.
+fn data_folder(rest: &str) -> bool {
+    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    if parts
+        .iter()
+        .any(|part| matches!(*part, "" | "." | ".." | "systemd" | ".ssh"))
+    {
+        return false;
+    }
+    let system = match parts.as_slice() {
+        ["var", "lib", "containers" | "docker", ..] => true,
+        ["var", "lib", ..] => false,
+        [first, ..] => {
+            first.starts_with("lib")
+                || [
+                    "etc", "usr", "bin", "sbin", "boot", "dev", "proc", "sys", "run", "nix", "var",
+                ]
+                .contains(first)
+        }
+        [] => true,
+    };
+    let account = (parts.first() == Some(&"home")).then_some(1);
+    !system
+        && parts.iter().enumerate().rev().take(2).any(|(at, part)| {
+            Some(at) != account
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+                && part.to_ascii_lowercase().contains("ghostship")
+        })
+}
+
+/// Whether `place` is `/data`, however it is written: the engine evens out a
+/// path before it mounts there.
+fn at_data(place: &str) -> bool {
+    let mut parts = Vec::new();
+    for part in place.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    place.starts_with('/') && parts == ["data"]
+}
+
+/// Whether `place` in the host's file may be `/data`: it is, or it begins
+/// with a systemd specifier (`%h/../data`), which only that host can read.
+fn may_be_data(place: &str) -> bool {
+    place.starts_with('%') || at_data(place)
+}
+
+/// Whether a line of the host's file says what holds `/data`.
+fn holds_data(line: &str) -> bool {
+    if let Some(volume) = line.strip_prefix("Volume=") {
+        // With no colon it is the place itself, and the volume has no name.
+        let mut parts = volume.split(':');
+        let first = parts.next();
+        return parts.next().or(first).is_some_and(may_be_data);
+    }
+    line.strip_prefix("Mount=").is_some_and(|mount| {
+        mount.split(',').any(|part| {
+            part.split_once('=').is_some_and(|(name, place)| {
+                matches!(name, "dst" | "destination" | "target") && may_be_data(place)
+            })
+        })
+    })
+}
+
+/// The `AutoUpdate=` to keep, if the host had one Podman knows.
+#[must_use]
+pub fn auto_update(own: &OwnFile) -> Option<&'static str> {
+    ["registry", "local"]
+        .into_iter()
+        .find(|how| own.auto_update.as_deref() == Some(*how))
+}
+
+/// Puts what the host has into the new file and the commands before it.
+fn keep(kind: Kind, own: &OwnFile, file: &mut String, prepare: &mut String) {
+    if let Some(source) = data_source(own) {
+        *file = file.replace(
+            &[DATA_VOLUME, ":/data"].concat(),
+            &[source, ":/data"].concat(),
+        );
+        *prepare = if source.starts_with('/') {
+            // A folder is no volume: it is given to the user itself.
+            prepare
+                .replace(
+                    &["docker volume create ", DATA_VOLUME, " >/dev/null\n"].concat(),
+                    "",
+                )
+                .replace(
+                    &[
+                        "\"$(docker volume inspect -f '{{.Mountpoint}}' ",
+                        DATA_VOLUME,
+                        ")\"",
+                    ]
+                    .concat(),
+                    source,
+                )
+        } else {
+            prepare.replace(DATA_VOLUME, source)
+        };
+    }
+    if kind != Kind::Docker
+        && let Some(how) = auto_update(own)
+        && let Some(image) = file.find("\nImage=")
+        && let Some(end) = file[image + 1..].find('\n')
+    {
+        file.insert_str(image + 1 + end, &["\nAutoUpdate=", how].concat());
+    }
+    // #683: where the host has AppArmor's limit off, it stays off.
+    if own.unconfined && !file.contains("apparmor=unconfined") {
+        let (after, line) = match kind {
+            Kind::Docker => (
+                "--security-opt no-new-privileges:true \\",
+                ["\n  ", words::APPARMOR_DOCKER, " \\"].concat(),
+            ),
+            _ => (
+                "\nNoNewPrivileges=true",
+                ["\n", words::APPARMOR_PODMAN].concat(),
+            ),
+        };
+        if let Some(at) = file.find(after) {
+            file.insert_str(at + after.len(), &line);
+        }
+    }
+}
+
+/// The tag after our own image's name in `image`, if it is ours.
+fn our_tag(image: &str) -> Option<&str> {
+    let ours = words::IMAGE.rsplit_once(':').map(|(name, _)| name);
+    let (name, tag) = image.rsplit_once(':')?;
+    (Some(name) == ours).then_some(tag)
+}
+
+/// Whether what a tag names changes over time. `nightly-<commit>` and a
+/// version don't: a file that keeps one updates nothing.
+fn moves(tag: &str) -> bool {
+    matches!(tag, "latest" | "nightly")
+}
+
+/// Whether `line` only pins our own image to what the new file is meant to
+/// replace.
+fn older_release(line: &str) -> bool {
+    line.strip_prefix("Image=")
+        .and_then(our_tag)
+        .is_some_and(|tag| !moves(tag))
+}
+
+/// The image a paired host's own file follows, when it is ours under a tag
+/// that moves: the new file keeps it.
+fn followed_image(own: &OwnFile) -> Option<&str> {
+    own.lines.iter().find_map(|line| {
+        line.strip_prefix("Image=")
+            .filter(|image| our_tag(image).is_some_and(moves))
+    })
+}
+
+/// The variables both files set. The host's values aren't seen, so whether
+/// they differ can't be told: the page names them to be compared.
+#[must_use]
+pub fn yours_to_compare(own: &OwnFile, file: &str) -> Vec<String> {
+    let new = ghostship_proto::own_file::settings(file);
+    let mut names: Vec<String> = Vec::new();
+    for line in &own.lines {
+        if new.contains(line)
+            && let Some(name) = line
+                .strip_prefix("Environment=")
+                .and_then(|rest| rest.strip_suffix("=…"))
+            && name != "GHOSTSHIP_PAIR_CODE"
+            && !names.iter().any(|had| had == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// The settings of the host's own file that the new one doesn't have.
+#[must_use]
+pub fn yours_left_out(own: &OwnFile, file: &str) -> Vec<String> {
+    let new = ghostship_proto::own_file::settings(file);
+    let mut left: Vec<String> = Vec::new();
+    for line in &own.lines {
+        // A hidden value can't be compared: the line is listed, unless it
+        // is a variable, which [`yours_to_compare`] names.
+        let spelled = line.replace("apparmor:unconfined", "apparmor=unconfined");
+        let same =
+            new.contains(&spelled) && (line.starts_with("Environment=") || !line.ends_with("=…"));
+        if same
+            || left.contains(line)
+            || holds_data(line)
+            || (line.starts_with("AutoUpdate=") && auto_update(own).is_some())
+            || line.starts_with("Environment=GHOSTSHIP_PAIR_CODE=")
+            || older_release(line)
+        {
+            continue;
+        }
+        left.push(line.clone());
+    }
+    left
 }
 
 /// The file and the commands around it.
@@ -105,6 +343,7 @@ pub fn words_asked<S: AsRef<str>>(asked: &[S]) -> (Vec<String>, Vec<&'static str
     }
     let list = ghostship_proto::ALLOW_WORDS
         .iter()
+        .filter(|word| **word != ghostship_proto::import_files::WORD)
         .filter(|word| has(word) || added.contains(word))
         .map(|word| (*word).to_string())
         .collect();
@@ -292,17 +531,17 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
     let list = allow.join(",");
     let more = Lines::of(kind, &allow, wanted);
     let own_user = own_user(kind, &allow);
+    // A paired host stays on the tag it has; a new one goes with Bottleship.
+    // (A match: `words::image` as a fallback would ask for a longer borrow.)
+    let image = match wanted.own.as_ref().and_then(followed_image) {
+        Some(theirs) => theirs,
+        None => words::image(),
+    };
     let made = match kind {
         Kind::RootPodman => words::rootful_quadlet,
         Kind::OwnPodman => words::podman_quadlet,
         Kind::Docker => words::snippet,
-    }(
-        &wanted.address,
-        words::IMAGE,
-        &wanted.code,
-        &list,
-        &wanted.keys,
-    );
+    }(&wanted.address, image, &wanted.code, &list, &wanted.keys);
     let mut file = String::new();
     for line in made.lines() {
         // A paired host needs no code.
@@ -310,7 +549,7 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
             continue;
         }
         let last = match kind {
-            Kind::Docker => line.trim() == words::IMAGE,
+            Kind::Docker => line.trim() == image,
             _ => line.starts_with("HealthCmd="),
         };
         if last {
@@ -326,8 +565,12 @@ pub fn steps(kind: Kind, wanted: &Wanted) -> Steps {
         file.push('\n');
     }
     let again = wanted.code.is_empty();
+    let mut prepare = prepare(kind, &allow, wanted, own_user);
+    if let Some(own) = &wanted.own {
+        keep(kind, own, &mut file, &mut prepare);
+    }
     Steps {
-        prepare: prepare(kind, &allow, wanted, own_user),
+        prepare,
         file: match (kind, again) {
             // The name is taken by the one that runs now; its data stays.
             (Kind::Docker, true) => format!("docker rm -f ghostship\n{}", file.trim_end()),
@@ -364,6 +607,8 @@ enum Line {
     Group(&'static str, &'static str),
     /// Rootless Podman: the groups the account itself is in.
     KeepGroups,
+    /// Docker with the system bus: AppArmor's limit off (#683).
+    Unconfined,
 }
 
 impl Line {
@@ -378,6 +623,7 @@ impl Line {
                 Self::Setting(text) => format!("  -e {text} \\"),
                 Self::Group(_, command) => format!("  --group-add \"$({command})\" \\"),
                 Self::KeepGroups => String::new(),
+                Self::Unconfined => format!("  {} \\", words::APPARMOR_DOCKER),
                 Self::If(path, lines) => {
                     let inner: Vec<String> = lines
                         .iter()
@@ -403,6 +649,7 @@ impl Line {
             // file for a line it doesn't know.
             Self::Group(name, _) => format!("PodmanArgs=--group-add={name}"),
             Self::KeepGroups => "PodmanArgs=--group-add=keep-groups".to_string(),
+            Self::Unconfined => words::APPARMOR_PODMAN.to_string(),
             // Taken out again by the commands after the file.
             Self::If(_, lines) => lines
                 .iter()
@@ -517,6 +764,10 @@ impl Lines {
                 }
                 _ => vec![Line::Mount(format!("{path}:{path}"))],
             };
+            // Rootless Podman confines nothing, so only Docker needs it here.
+            if kind == Kind::Docker && path == BUS {
+                lines.push(Line::Unconfined);
+            }
             if kind != Kind::OwnPodman {
                 lines.extend(
                     GROUPS

@@ -122,5 +122,5 @@ count.
 - **Admin pages from home only.** Once Bottleship is online, Settings → Proxy can open the admin pages
   from the home network only. When you are away, reach them through WireGuard or Tailscale. Bottleship
   suggests it while it is off.
-- **Failed second steps.** Settings → Activity can show only the failed second-step events (wrong
+- **Failed second steps.** Activity can show only the failed second-step events (wrong
   codes, refused passkeys, a reached code limit).

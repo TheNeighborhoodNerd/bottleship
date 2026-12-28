@@ -683,6 +683,8 @@ pub fn save_with(
             secure,
         ),
     )?;
+    // Added again after it was removed: checked again.
+    super::removed::restore(db, &probe.address())?;
     Ok(Ok(probe))
 }
 

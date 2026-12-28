@@ -276,6 +276,17 @@ impl Default for Ui {
     }
 }
 
+/// The `media` of a picture's dark side for someone who chose `mode`: the
+/// device decides until a person picks light or dark. static/shell.js says the
+/// same when the switch is pressed.
+pub fn dark_side_media(mode: crate::auth::ViewMode) -> &'static str {
+    match mode {
+        crate::auth::ViewMode::Auto => "(prefers-color-scheme: dark)",
+        crate::auth::ViewMode::Light => "not all",
+        crate::auth::ViewMode::Dark => "all",
+    }
+}
+
 /// Whether a page at `path` is drawn without custom or plugin CSS (#213):
 /// Settings, sign-in, account, "Confirm it's you", set-up and invite pages.
 pub fn own_styles_only(path: &str) -> bool {
@@ -372,6 +383,10 @@ pub fn page_with_meta(
         }
         None => main,
     };
+    let main = match &ui.shell.beside {
+        Some(side) => crate::web::pages::containers_section::beside(side, main),
+        None => main,
+    };
     let full_title = browser_title(ui, &title, has_problems, here_path == "/");
     let mode = match ui.shell.mode {
         crate::auth::ViewMode::Auto => None,
@@ -382,9 +397,13 @@ pub fn page_with_meta(
     // Bottleship's own rules only: custom and plugin CSS could hide the
     // Co-Admin notices or dress one button up as another there (#213).
     let own_styles_only = own_styles_only(here_path);
-    let settings_area = ui.shell.who == crate::web::shell::Who::Admin
+    let admin_page = ui.shell.who == crate::web::shell::Who::Admin
         && crate::web::shell::is_in(ui, crate::web::pages::common::ADMIN_HOME)
         && !crate::web::shell::own_admin_page(ui);
+    // A stack's pages and the container forms sit under `/admin` without
+    // being settings: they are Containers'.
+    let container_page = crate::web::pages::containers_section::part_of(here_path).is_some();
+    let settings_area = admin_page && !container_page;
     // Email and Cloudflare are drawn compact in one column of short groups and folds,
     // not two columns of sections (bottleship.css, "Every Settings page, compact").
     let one_column = settings_area
@@ -426,6 +445,9 @@ pub fn page_with_meta(
                 // CSS last so it can change anything.
                 link rel="stylesheet" href=(ui.theme_link());
                 link rel="stylesheet" href=(STYLESHEET_PATH);
+                @if ui.personal.less_motion {
+                    link rel="stylesheet" href=(crate::web::assets::CALM_STYLE_PATH);
+                }
                 // Each plugin's own stylesheet, then the admin's.
                 @if !ui.plain_look && !own_styles_only {
                     @for (key, version) in ui.plugin_css.iter() {
@@ -440,6 +462,9 @@ pub fn page_with_meta(
                 // Not deferred: it must be listening before the first frame.
                 @if ui.motion_script {
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
+                }
+                @if !ui.personal.less_motion {
+                    script src=(crate::web::assets::ARRIVE_SCRIPT_PATH) {}
                 }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
                 // Futurism's line work: the shapes first, then the script that
@@ -524,6 +549,9 @@ pub fn page_with_meta(
                             (crate::web::shell::settings_menu(ui))
                             (content)
                         }
+                    } @else if admin_page {
+                        // Still asks before what was typed there is lost.
+                        div data-unsaved=(ui.t(Text::SettingsUnsavedAsk)) { (content) }
                     } @else {
                         (content)
                     }
@@ -571,9 +599,15 @@ pub fn bare_page(ui: &Ui, title: &str, body_class: &str, body: Markup) -> Respon
                 title { (browser_title(ui, title, false, ui.here.split('?').next() == Some("/"))) }
                 link rel="stylesheet" href=(ui.theme_link());
                 link rel="stylesheet" href=(STYLESHEET_PATH);
+                @if ui.personal.less_motion {
+                    link rel="stylesheet" href=(crate::web::assets::CALM_STYLE_PATH);
+                }
                 link rel="icon" href=(favicon);
                 @if ui.motion_script {
                     script src=(crate::web::assets::MOTION_SCRIPT_PATH) {}
+                }
+                @if !ui.personal.less_motion {
+                    script src=(crate::web::assets::ARRIVE_SCRIPT_PATH) {}
                 }
                 script src=(crate::web::assets::SHELL_SCRIPT_PATH) defer {}
                 // Futurism's line work: the shapes first, then the script that
@@ -1372,16 +1406,23 @@ pub fn linked(ui: &Ui, text: Text, href: &str) -> Markup {
 /// page reads as "start here", not as a bare sentence (design review
 /// 2026-11-23, #201).
 pub fn empty_state(ui: &Ui, what: Text, how: Text, start: Option<&str>) -> Markup {
+    let how = html! {
+        @if let Some(start) = start {
+            (linked(ui, how, start))
+        } @else {
+            (ui.t(how))
+        }
+    };
+    empty_box(ui, what, how)
+}
+
+/// The same box, where how to add the first one is more than one sentence
+/// with one link.
+pub fn empty_box(ui: &Ui, what: Text, how: Markup) -> Markup {
     html! {
         div.empty-state {
             p { strong { (ui.t(what)) } }
-            p {
-                @if let Some(start) = start {
-                    (linked(ui, how, start))
-                } @else {
-                    (ui.t(how))
-                }
-            }
+            p { (how) }
         }
     }
 }
@@ -1741,6 +1782,15 @@ mod tests {
     fn token(css: &str, name: &str) -> String {
         let at = css.find(&format!("--{name}: ")).expect(name) + name.len() + 4;
         css[at..at + 7].to_owned()
+    }
+
+    /// A click while a page comes in reaches the page, not the browser's
+    /// picture of it. For every motion, a downloaded theme's too: a theme names
+    /// one of Bottleship's and has no such rule of its own.
+    #[test]
+    fn clicks_go_through_a_page_to_page_animation() {
+        let css = include_str!("../../static/bottleship.css");
+        assert!(css.contains("\n::view-transition { pointer-events: none; }\n"));
     }
 
     /// #479: Jellyfin's and Plex's buttons read in every state, keep the

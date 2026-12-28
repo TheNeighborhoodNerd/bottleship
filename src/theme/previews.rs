@@ -1,7 +1,7 @@
 //! Screenshots of the built-in themes for the Look page (#469). Each is a
-//! real picture of Bottleship in that theme (and colour set, light or
-//! dark), taken by `scripts/theme-previews.sh` and kept in
-//! `themes/<key>/previews/`. The list itself is written by that script
+//! real picture of a dashboard with invented apps and data in that theme
+//! (and colour set, light or dark), taken by `scripts/theme-previews.sh`
+//! and kept in `themes/<key>/previews/`. The list itself is written by that script
 //! (`previews_list.rs`); run it again after changing a theme.
 
 /// One screenshot.
@@ -17,7 +17,7 @@ pub struct Preview {
 /// Every built-in preview, written by `scripts/theme-previews.sh`.
 pub const ALL: &[Preview] = include!("previews_list.rs");
 
-/// Most bytes one preview and all of them may take (#469: about 25 KB each,
+/// Most bytes one preview and all of them may take (#469: up to 48 KB each,
 /// under 3 MB in all).
 pub const MAX_ONE: usize = 48 * 1024;
 pub const MAX_ALL: usize = 3 * 1024 * 1024;

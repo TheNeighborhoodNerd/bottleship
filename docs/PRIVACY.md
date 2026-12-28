@@ -309,8 +309,9 @@ and which version. Nothing about people or your setup is sent. It is on to start
 
 ## Getting more themes
 
-Only when an admin opens **Get more themes** (Settings → Appearance), or presses a button there,
-Bottleship asks `bottleship.tech` for its list of themes, their pictures and the theme they pick.
+Only when an admin opens Settings → Appearance (any of its tabs), or presses a button under
+**Get more themes**, Bottleship asks `bottleship.tech` for its list of themes, their pictures and
+the theme they pick.
 That site sees your server's internet address, that it is Bottleship asking (not which version)
 and which files were asked for. Nothing about people or your setup is sent, and visitors' browsers
 never go there.

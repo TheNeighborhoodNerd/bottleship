@@ -38,13 +38,62 @@ what is in it. You don't have to find the file or copy it to your computer.
 - **Only these apps, and only that file.** Bottleship names the app, never a path: Ghostship has
   its own list of where each app keeps its file. A container labelled `ghostship.deny=app_files`
   refuses.
-- It takes an admin who signed in with two-factor, and each one is written in Activity. A
-  Co-Admin can't read files from the owner's hosts.
+- It takes an admin who signed in with two-factor, and each one is written in Activity and in
+  Ghostship's own log on the host. A Co-Admin can't read files from the owner's hosts.
 - Files of up to 512 MB; a long Uptime Kuma history takes a while to copy.
 
 **Not from a host:** Organizr has no fixed place for its file, and Scanopy keeps its list in
 a database server, so those two are uploaded. So is an app that isn't in a container, one whose
 image has another name, Uptime Kuma on MariaDB, and Portainer's stacks made from Git.
+
+## Choose from a host
+
+Beside each file box is **Choose from a host**, for a file that is on one of your hosts and not
+in a container Bottleship knows. It lists the files that import knows by name, in one folder you
+give Ghostship on that host. You pick one, confirm it's you, and see what is in it as with an
+upload.
+
+| For | It knows |
+|---|---|
+| Uptime Kuma | `kuma.db` |
+| Homepage | `services.yaml` in a folder named `homepage`, or in the folder you gave or its `config` |
+| Homarr 1.0 or later | `appdata/db/db.sqlite` |
+| Caddy | `Caddyfile` |
+| Portainer | `compose.yaml`, `compose.yml`, `docker-compose.yaml` and `docker-compose.yml` |
+| Dozzle | `notifications.yml` in a folder named `dozzle`, or in the folder you gave or its `data` |
+| Homelable | `homelab.db` |
+| Beszel | `data.db` in a folder named `beszel_data` or `beszel` |
+
+A file with another name isn't found, so upload it. That goes for what you save yourself too:
+Organizr's page, Scanopy's list, Portainer's backup, the board of a Homarr before 1.0.
+
+**It is off until you allow it on the host**, in the command or file that starts Ghostship there:
+
+1. Add `import_files` to the words in `GHOSTSHIP_ALLOW`.
+2. Give Ghostship the folder, read only:
+   `--mount type=bind,src=/opt,dst=/import/opt,readonly,bind-recursive=disabled`. On Podman,
+   and on Docker before version 25, write `bind-nonrecursive` in place of
+   `bind-recursive=disabled`; in a quadlet:
+   `Mount=type=bind,src=/opt,dst=/import/opt,ro=true,bind-nonrecursive=true`. Where that is
+   enough, give it only the app's own folder, such as `src=/opt/caddy`.
+3. Start Ghostship again.
+
+- **It opens more than the one file you pick.** While it is allowed, every file in the table can be
+  read from that folder, and compose files often have passwords in them.
+- **It ends by itself** 24 hours after Ghostship started. Stopping and starting Ghostship on the host
+  begins the 24 hours anew. An update made with **Update Ghostship** doesn't, and neither does a
+  start after a crash or a power cut. Take the word and the folder out again when you are done.
+- **Only those files, and only to read.** Bottleship gets a list, and asks for a file by a number
+  Ghostship made up, never by a path. Ghostship doesn't follow links, doesn't look on other disks
+  mounted inside the folder, and leaves out hidden files and folders and files with a second name
+  (hard links). It refuses a folder it could write to.
+- **It looks four folders deep**, for ten seconds at most, and says when the list may not be
+  complete. At most 30 files and 120 lists an hour.
+- Ghostship can't read a file its own account may not read. Upload that one.
+- It takes an admin who signed in with two-factor. Each file is written in Activity, and each search
+  and file in Ghostship's own log on the host. A Co-Admin can't read files from the owner's hosts.
+- Copies are deleted straight after, on both sides. For databases it also takes the newest changes,
+  which apps keep in a second file while they run.
 
 ## Your Caddyfile
 
@@ -100,7 +149,14 @@ list does the same):
 - **A dashboard** (where Homepage's and Homarr's apps start), new or one you have. Each group
   becomes a heading on the dashboard, with its apps under it as app tiles.
 
-**Icons.** Bottleship looks for each app's icon in the icon library it already uses (selfh.st),
+**Icons.** Adding an app by hand looks the same way: the library by the app's name, then the
+app's own favicon, and the app's page offers another try if neither worked. Bottleship also looks
+for every app without an icon a minute after it starts and once a day. An app you chose the
+standard icon for, or whose icon you left unticked in an import, keeps its letter. A menu entry or
+dashboard item with no icon of its own shows the one the same app (the same address) has in the
+other place. Nothing is downloaded while **Download app icons** is off.
+
+In an import, Bottleship looks for each app's icon in the icon library it already uses (selfh.st),
 using the icon name in the file with its `.png` or `.svg` ending taken off, or else the app's
 name. For an app the library has no icon for, an `mdi-…` name in the file (Homepage's simple
 symbols, with or without a colour such as `mdi-home-#ff8800`) gives the same symbol on a coloured

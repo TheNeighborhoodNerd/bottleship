@@ -84,6 +84,7 @@ pub(super) fn file_form(problem: Option<&str>) -> Markup {
                 input.file-input #beszel-file type="file" name="file" accept=".db,.sqlite" autocomplete="off"
                     aria-describedby=(said) aria-invalid=[problem.map(|_| "true")];
             }
+            (super::admin_import_known::button("beszel"))
             button.button type="submit" { (words::OPEN) }
         }
     }
@@ -537,6 +538,10 @@ pub async fn confirm(who: TwoStepAdminSession, posted: PostedList) -> Response {
             let Some(done) = beszel_save::save(&transaction, &chosen, &with)? else {
                 return Ok(None);
             };
+            // The import looks for these itself, as soon as they are saved.
+            for (app, _, _) in &done.made.apps {
+                crate::icons::queue::skip(&transaction, *app)?;
+            }
             if done.changed() {
                 let said = words::beszel_log(&done);
                 record_admin_change(
@@ -583,6 +588,7 @@ fn done_page(done: &Done) -> Response {
             }
             @if !done.refused.is_empty() { p { (words::beszel_refused(&done.refused)) } }
             @if !done.made.refused_now.is_empty() { p { (words::beszel_checks_refused(&done.made.refused_now)) } }
+            (admin_kuma::stays_off_markup(&ui, &done.made.stays_off))
             @if done.checks() + done.places > 0 {
                 p.import-go {
                     @if done.checks() > 0 { a href=(ADMIN_UPTIME) { (words::BESZEL_TO_CHECKS) } }

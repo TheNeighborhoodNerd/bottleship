@@ -10,14 +10,13 @@ use crate::machines::{self, Machine, Reading, words};
 use crate::web::pages::common::{ADMIN_MACHINES_ACTION, ADMIN_MACHINES_CHANGE};
 use crate::web::pages::container_new;
 use crate::web::pages::container_page::{
-    Tab, actions_for, allows, container_address, fact, has_feature, pairs_table, text_or_none,
-    usage_points, yes_no,
+    Tab, action_submit, actions_for, allows, container_address, fact, has_feature, pairs_table,
+    text_or_none, usage_points, yes_no,
 };
 use crate::web::pages::containers_section::{self, Part};
 
 use crate::web::pieces::tabs;
-use crate::web::text::Text;
-use crate::web::ui::{Ui, hidden_field, secondary_button};
+use crate::web::ui::{Ui, hidden_field};
 pub use containers_section::Counts;
 use ghostship_proto::inspect::{ContainerDetails, ContainerLive};
 use ghostship_proto::{Container, ContainerAction};
@@ -93,6 +92,8 @@ pub struct Page<'a> {
     pub grafana: Option<&'a str>,
     pub answer: Option<&'a (bool, String)>,
     pub counts: Counts,
+    /// Whether its host is connected now: Update is off when it isn't.
+    pub connected: bool,
 }
 
 pub fn page(page: &Page<'_>, ui: &Ui, body: Markup) -> Markup {
@@ -112,6 +113,7 @@ pub fn page(page: &Page<'_>, ui: &Ui, body: Markup) -> Markup {
                             p.notice.notice-important role="status" { (said) }
                         }
                     }
+                    (crate::web::pages::machines_cards::apparmor_before_update(machine))
                     div.ct-columns {
                         div.ct-left { (cards(page)) }
                         section.ct-panel aria-label=(container.name) {
@@ -134,7 +136,7 @@ fn action_form(page: &Page<'_>, ui: &Ui, action: ContainerAction) -> Markup {
             (hidden_field("container", &page.container.name))
             (hidden_field("action", action.word()))
             (hidden_field("back", "container"))
-            (secondary_button(ui, crate::web::pages::admin_machines::action_button(action), Some((Text::ForName, page.container.name.as_str()))))
+            (action_submit(ui, action, &page.container.name, page.connected))
         }
     }
 }
@@ -189,7 +191,7 @@ fn head(page: &Page<'_>, ui: &Ui) -> Markup {
     html! {
         div.ct-head-live data-live="container-head" data-live-fast[moving] {
         header.ct-head {
-            div.ct-title {
+            div.ct-name-head {
                 a.ct-back href=(containers_section::address(Part::Containers, Some(&machine.id))) { (words::CT_BACK) }
                 h1 { (container.name) }
                 p.ct-meta {

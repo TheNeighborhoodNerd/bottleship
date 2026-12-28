@@ -38,7 +38,9 @@ pub fn health_in_status(status: &str) -> Option<String> {
 }
 
 pub async fn list(docker: &Docker) -> Result<Vec<Container>, String> {
-    list_seen(docker).await.map(|listed| listed.containers)
+    let mut containers = list_seen(docker).await?.containers;
+    containers.retain(|container| !crate::pods::is_infra(&container.name));
+    Ok(containers)
 }
 
 /// Whether a list's `image` is only the running image's id, as Docker says
@@ -81,9 +83,8 @@ async fn name_images(
             && tokio::time::Instant::now() < until
         {
             asked += 1;
-            let details = docker.inspect_container(container, None);
             // One made from an id has no other name: that is kept too.
-            if let Ok(Ok(details)) = tokio::time::timeout_at(until, details).await
+            if let Some(details) = details_by(docker, container, until).await
                 && let Some(named) = details.config.and_then(|config| config.image)
             {
                 names.insert(container.clone(), named);
@@ -99,6 +100,59 @@ async fn name_images(
         *kept = names;
     }
     unknown
+}
+
+/// The time the details asked about containers get in one round of a list, and
+/// one container's share of it: the list is read in the loop that answers
+/// Bottleship, and every page waits behind it.
+pub(crate) const DETAILS_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+const DETAILS_EACH: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a container that gave no answer in its share is left alone.
+const SILENT_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+static SILENT: std::sync::Mutex<BTreeMap<String, tokio::time::Instant>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// A container's details, or `None` where they weren't read: the engine
+/// refused, there is no time left before `until`, or this container gave no
+/// answer lately.
+pub(crate) async fn details_by(
+    docker: &Docker,
+    id: &str,
+    until: tokio::time::Instant,
+) -> Option<bollard::models::ContainerInspectResponse> {
+    let silent = || {
+        SILENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let now = tokio::time::Instant::now();
+    let lately = silent()
+        .get(id)
+        .is_some_and(|since| now.duration_since(*since) < SILENT_FOR);
+    if lately || now >= until {
+        return None;
+    }
+    let own = now + DETAILS_EACH;
+    let asked = docker.inspect_container(
+        id,
+        None::<bollard::query_parameters::InspectContainerOptions>,
+    );
+    match tokio::time::timeout_at(own.min(until), asked).await {
+        Ok(found) => {
+            silent().remove(id);
+            found.ok()
+        }
+        Err(_) => {
+            // Only one that had its whole share is left alone: one asked
+            // with little time left may well be fine.
+            if own <= until {
+                let mut silent = silent();
+                silent.retain(|_, since| now.duration_since(*since) < SILENT_FOR);
+                silent.insert(id.to_owned(), now);
+            }
+            None
+        }
+    }
 }
 
 /// A container list and what Ghostship remembers from it.
@@ -169,6 +223,7 @@ pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
             let id = target.id.clone();
             let container = Container {
                 oom_killed: false,
+                pod: None,
                 protected,
                 labels: ghostship_proto::labels::picked(&target.labels),
                 name,
@@ -195,12 +250,13 @@ pub async fn list_seen(docker: &Docker) -> Result<Listed, String> {
     // shortcut: at most MAX_OOM_LOOKUPS a list (the rest read as stopped on
     // purpose); raise it, or keep the answer between lists, if one host has more.
     let mut looked = 0;
+    let until = tokio::time::Instant::now() + DETAILS_LIMIT;
     for (container, id) in &mut containers {
         let killed = container.state == "exited"
             && ghostship_proto::conditions::exit_code(&container.status) == Some(137);
         if killed && looked < MAX_OOM_LOOKUPS {
             looked += 1;
-            container.oom_killed = was_oom_killed(docker, id).await;
+            container.oom_killed = was_oom_killed(docker, id, until).await;
         }
     }
     let named = |protected: bool| -> Vec<(String, String)> {
@@ -230,19 +286,10 @@ const MAX_OOM_LOOKUPS: usize = 20;
 
 /// Whether the engine says the kernel killed this container for memory
 /// (`State.OOMKilled`). A read that fails or is too slow says no: the list is
-/// not held up for it.
-async fn was_oom_killed(docker: &Docker, id: &str) -> bool {
-    let found = crate::trouble::within(
-        "a container's details",
-        crate::trouble::READ_LIMIT,
-        docker.inspect_container(
-            id,
-            None::<bollard::query_parameters::InspectContainerOptions>,
-        ),
-    )
-    .await;
-    found
-        .ok()
+/// not held up for it ([`details_by`]).
+async fn was_oom_killed(docker: &Docker, id: &str, until: tokio::time::Instant) -> bool {
+    details_by(docker, id, until)
+        .await
         .and_then(|details| details.state)
         .and_then(|state| state.oom_killed)
         .unwrap_or(false)
@@ -560,6 +607,54 @@ mod tests {
             crate::create::note_protected(&docker, data.path(), &listed.protected, &listed.others);
         let limit = std::time::Duration::from_secs(5);
         assert!(tokio::time::timeout(limit, noted).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn one_that_never_answers_does_not_hold_up_what_is_remembered() {
+        let (_folder, docker) = engine(|path| {
+            if path.contains("/containers/quiet-one/") {
+                None
+            } else {
+                Some((200, r#"{"Mounts":[{"Name":"held_data"}]}"#.to_string()))
+            }
+        });
+        let data = tempfile::tempdir().unwrap();
+        // The one that never answers comes first.
+        let protected = [("quiet-one", "quiet"), ("held-one", "caddy")]
+            .map(|(id, name)| (id.to_string(), name.to_string()));
+        let started = tokio::time::Instant::now();
+        crate::create::note_protected(&docker, data.path(), &protected, &[]).await;
+        assert!(started.elapsed() < DETAILS_LIMIT);
+        let kept = crate::create::kept_volumes(data.path()).unwrap();
+        assert!(kept["held_data"].contains("caddy"));
+        // And it is left alone for a while, not waited for at every list.
+        let started = tokio::time::Instant::now();
+        crate::create::note_protected(&docker, data.path(), &protected, &[]).await;
+        assert!(started.elapsed() < DETAILS_EACH);
+    }
+
+    #[tokio::test]
+    async fn one_that_never_answers_does_not_cost_the_others_their_name() {
+        let (_folder, docker) = engine(|path| {
+            if path.contains("/containers/json") {
+                let all = ["mute-name", "named-after"].map(listed_by_id).join(",");
+                Some((200, format!("[{all}]")))
+            } else if path.contains("/containers/named-after/") {
+                made_from("web:1")
+            } else {
+                // Never answers, and is asked first.
+                None
+            }
+        });
+        for _ in 0..2 {
+            let listed = list_seen(&docker).await.unwrap();
+            let images: Vec<_> = listed
+                .containers
+                .iter()
+                .map(|one| (one.name.as_str(), one.image.as_str()))
+                .collect();
+            assert_eq!(images, [("mute-name", BY_ID), ("named-after", "web:1")]);
+        }
     }
 
     #[test]

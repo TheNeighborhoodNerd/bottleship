@@ -17,19 +17,22 @@ themes = os.path.join(top, "themes")
 entries = []
 pictures = {}
 kept = []
+# Below this a dashboard's small words smear: said at the end, to be looked at.
+POOR = 50
+poor = []
 total = 0
 # Every picture is made before a file changes, so a stop leaves the old ones.
 for key in sorted(os.listdir(shots)):
     for shot in sorted(os.listdir(os.path.join(shots, key))):
         name = shot.removesuffix(".png")
-        picture = Image.open(os.path.join(shots, key, shot)).convert("RGB").resize(SIZE)
+        picture = Image.open(os.path.join(shots, key, shot)).convert("RGB").resize(SIZE, Image.Resampling.LANCZOS)
         target = os.path.join(themes, key, "previews", name + ".webp")
         # The best quality that keeps to the budget.
-        for quality in (70, 60, 50, 40, 30):
+        for quality in range(80, 25, -5):
             encoded = io.BytesIO()
             picture.save(encoded, "WEBP", quality=quality, method=6)
             data = encoded.getvalue()
-            if len(data) <= MAX_ONE * 3 // 4:
+            if len(data) <= MAX_ONE:
                 break
         if len(data) > MAX_ONE:
             problem = f"{key}/{name}: {len(data)} bytes, more than {MAX_ONE}"
@@ -40,10 +43,13 @@ for key in sorted(os.listdir(shots)):
             if len(data) > MAX_ONE:
                 sys.exit(f"{problem}, and so is the old picture. Nothing was changed.")
             kept.append(problem)
+        elif quality < POOR:
+            poor.append(f"{key}/{name}: quality {quality}, under {POOR}")
         total += len(data)
         pictures[target] = data
         entries.append((key, name))
-        print(f"{key}/{name}.webp {len(data) // 1024} KB")
+        made = "the old one" if len(encoded.getvalue()) > MAX_ONE else f"quality {quality}"
+        print(f"{key}/{name}.webp {len(data) // 1024} KB, {made}")
 if total > MAX_ALL:
     sys.exit(f"{total} bytes in all, more than {MAX_ALL}. Nothing was changed.")
 
@@ -70,3 +76,5 @@ with open(os.path.join(top, "src", "theme", "previews_list.rs"), "w") as out:
 print(f"{len(entries)} pictures, {total // 1024} KB in all")
 for problem in kept:
     print(f"Kept the old picture. {problem}", file=sys.stderr)
+for problem in poor:
+    print(f"Look at this one. {problem}", file=sys.stderr)

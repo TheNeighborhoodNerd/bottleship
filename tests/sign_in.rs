@@ -127,7 +127,11 @@ impl Site {
             oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
             visits: visits.clone(),
             updates: bottleship::updates::Updates::new(db.clone()),
-            icons: bottleship::icons::Icons::new(db.clone()),
+            // No network: adding an app looks for its icon.
+            icons: bottleship::icons::Icons::for_tests(
+                db.clone(),
+                std::sync::Arc::new(|_: &str| None),
+            ),
             caddy: caddy.clone(),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
@@ -470,7 +474,7 @@ async fn making_the_admin_signs_them_straight_in() {
     );
     let made = site.post(&mut browser, "/setup", &form).await;
     assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
-    assert_eq!(made.location(), "/admin");
+    assert_eq!(made.location(), "/");
 
     // The login cookie is locked down as far as a plain-HTTP home network
     // allows: unreadable by scripts, and not sent along with other sites'
@@ -747,7 +751,7 @@ async fn right_code_makes_the_admin() {
         .post(&mut browser, "/setup", &setup_form(SETUP_CODE))
         .await;
     assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
-    assert_eq!(made.location(), "/admin");
+    assert_eq!(made.location(), "/");
     assert!(!site.auth.needs_first_admin().await.unwrap());
 }
 
@@ -796,7 +800,7 @@ async fn racing_setups_make_one_admin() {
     let mut locations = [a.location().to_string(), b.location().to_string()];
     locations.sort();
     // One signed straight in; the other is told it is already set up.
-    assert_eq!(locations, ["/admin".to_string(), "/login".to_string()]);
+    assert_eq!(locations, ["/".to_string(), "/login".to_string()]);
     let admins: i64 = site
         .db
         .read(|db| {
@@ -4398,8 +4402,11 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
         )
         .await;
     assert_eq!(home.status, StatusCode::OK, "{}", home.body);
-    // Pages that aren't admin pages still open from outside.
-    let account = site
+    // Pages that aren't admin pages still open from outside. An admin's own
+    // look is set there then, as Settings doesn't open; at home it is a link.
+    let form = "action=\"/account/look\"";
+    let link = "href=\"/admin/settings#look-heading\"";
+    let away = site
         .raw(
             "127.0.0.1:40000",
             Method::GET,
@@ -4407,16 +4414,36 @@ async fn admin_pages_can_be_kept_to_the_home_network() {
             &from_caddy(&key, &[("cookie", cookie.as_str())]),
         )
         .await;
-    assert_eq!(account.status, StatusCode::OK);
+    assert_eq!(away.status, StatusCode::OK);
+    assert!(away.body.contains(form), "{}", away.body);
+    assert!(!away.body.contains(link), "{}", away.body);
+    let home = site
+        .raw(
+            "127.0.0.1:40000",
+            Method::GET,
+            "/account",
+            &from_caddy(
+                &key,
+                &[
+                    ("cookie", cookie.as_str()),
+                    ("x-bottleship-client-ip", "192.168.1.5"),
+                ],
+            ),
+        )
+        .await;
+    assert!(home.body.contains(link), "{}", home.body);
+    assert!(!home.body.contains(form), "{}", home.body);
 }
 
 /// Bottleship's own script tags: `static/shell.js`, which only makes the top
-/// bar's buttons instant, and the files of Default's globe behind a signed-in
-/// page. Tests that look for scripts written by a visitor take exactly these
-/// out first, once each. Any other `<script` still fails them.
+/// bar's buttons instant, `static/arrive.js`, which passes a press on while a
+/// page comes in, and the files of Default's globe behind a signed-in page.
+/// Tests that look for scripts written by a visitor take exactly these out
+/// first, once each. Any other `<script` still fails them.
 fn without_shell_script(html: &str) -> String {
     let own = std::iter::once("/static/shell.js").chain(bottleship::web::assets::GLOBE_SCRIPTS);
-    own.fold(html.to_string(), |left, script| {
+    let html = html.replacen("<script src=\"/static/arrive.js\"></script>", "", 1);
+    own.fold(html, |left, script| {
         left.replacen(&format!("<script src=\"{script}\" defer></script>"), "", 1)
     })
 }
@@ -5871,6 +5898,11 @@ async fn sites_in_caddy_are_added_once_for_admins_only() {
         alone.add_found(now()).await.unwrap(),
         ["jellyfin.example.com"]
     );
+    // It waits for its icon like any app (0.0.7).
+    let icons =
+        bottleship::icons::Icons::for_tests(site.db.clone(), std::sync::Arc::new(|_: &str| None));
+    assert!(icons.give_wanted().await.unwrap());
+    assert!(!icons.give_wanted().await.unwrap());
     let page = site.get(&mut browser, "/admin/pages/subdomains").await;
     assert!(page.body.contains("Jellyfin"), "{}", page.body);
     let (shown_to, found): (String, bool) = site

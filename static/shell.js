@@ -154,6 +154,11 @@
       } else {
         root.setAttribute("data-mode", chosen);
       }
+      // A picture with a light and a dark side (Appearance) follows too.
+      var media = chosen === "dark" ? "all" : chosen === "light" ? "not all" : "(prefers-color-scheme: dark)";
+      Array.prototype.forEach.call(document.querySelectorAll("source[data-dark-side]"), function (side) {
+        side.media = media;
+      });
       var after = order[(order.indexOf(chosen) + 1) % order.length];
       input.value = after;
       useIcon(button, icons[chosen]);
@@ -321,6 +326,33 @@
   if (bellMenu) {
     pickIn(bellMenu, function (on) { if (soundForm) soundForm.hidden = on; });
   }
+  // A line's "Whole message" fold stays only where the line is cut (#616), in
+  // the bell and in a dashboard's Alerts item. That depends on the width and
+  // the text size, so it is measured, and again when either changes. A closed
+  // bell has no sizes: it is seen on opening.
+  if (window.ResizeObserver) {
+    var cut = new ResizeObserver(function (seen) {
+      seen.forEach(function (one) {
+        var line = one.target;
+        // A line the item has drawn again since.
+        if (!line.isConnected) return cut.unobserve(line);
+        var whole = line.closest("li").querySelector(".bell-whole");
+        if (line.clientHeight) whole.hidden = line.scrollHeight <= line.clientHeight + 1;
+      });
+    });
+    var measure = function (list) {
+      list.querySelectorAll(".bell-whole[data-if-cut]").forEach(function (whole) {
+        var line = whole.closest("li").querySelector(".bell-body");
+        if (line) cut.observe(line);
+      });
+    };
+    if (bellMenu) measure(bellMenu);
+    document.querySelectorAll("[data-own-alerts]").forEach(function (list) {
+      measure(list);
+      list.addEventListener("alerts-drawn", function () { measure(list); });
+    });
+  }
+
   document.querySelectorAll("[data-own-alerts]").forEach(function (list) {
     pickIn(list.parentNode);
   });
@@ -772,7 +804,7 @@
 // another is saved or the page is left. Remember which forms were changed,
 // and ask first. Without scripts nothing is asked, as before.
 (function () {
-  var layout = document.querySelector(".settings-layout[data-unsaved]");
+  var layout = document.querySelector("[data-unsaved]");
   if (!layout) return;
   var ask = layout.getAttribute("data-unsaved");
   var main = layout.querySelector("main");
@@ -1547,15 +1579,12 @@ setTimeout(function () {
   }, true);
 })();
 
-// Settings, Apps: where the chosen app keeps its key, under the key's box.
+// Settings, Apps: boxes only some apps use (#633). Off as well as hidden, so
+// nothing typed for another app is sent along.
 (function () {
   "use strict";
   var kind = document.getElementById("kind");
-  var hint = document.querySelector("[data-key-hints]");
-  if (!kind || !hint) return;
-  var hints = JSON.parse(hint.getAttribute("data-key-hints"));
-  // Boxes only some apps use (#633). Off as well as hidden, so nothing typed
-  // for another app is sent along.
+  if (!kind) return;
   var some = document.querySelectorAll("[data-for-kinds]");
   function show() {
     some.forEach(function (box) {
@@ -1565,8 +1594,69 @@ setTimeout(function () {
     });
   }
   show();
-  kind.addEventListener("change", function () {
-    hint.textContent = hints[kind.value] || "";
+  kind.addEventListener("change", show);
+})();
+
+// The boxes for signing in to the app picked: as many as it takes, under the
+// app's own names (`sign_in_boxes.rs`). Without this script the server draws
+// them when the form is sent.
+(function () {
+  "use strict";
+  var data = document.querySelector("[data-signin-apps]");
+  if (!data) return;
+  var apps = JSON.parse(data.getAttribute("data-signin-apps"));
+  document.querySelectorAll("[data-signin-from]").forEach(function (box) {
+    var pick = document.getElementById(box.getAttribute("data-signin-from"));
+    if (!pick) return;
+    var main = box.querySelector("[data-signin-main]");
+    var more = box.querySelector("details");
+    var one = box.querySelector("[data-signin-one]");
+    var two = box.querySelector("[data-signin-two]");
+    var keep = box.getAttribute("data-signin-keep") || "";
+    // Off as well as hidden, so a box the app doesn't have sends nothing.
+    function use(part, used, folded) {
+      part.hidden = !used;
+      part.querySelectorAll("input").forEach(function (input) { input.disabled = !used; });
+      (used && folded ? more : main).appendChild(part);
+    }
+    // A field's label and hint; a screen reader hears the hint with the box.
+    function say(field, name, own) {
+      var label = field.querySelector("label");
+      var line = field.querySelector("p.hint");
+      var input = field.querySelector("input");
+      label.textContent = name;
+      if (!line) return;
+      var words = [own, keep].filter(Boolean).join(" ");
+      line.textContent = words;
+      line.hidden = !words;
+      if (words) input.setAttribute("aria-describedby", line.id);
+      else input.removeAttribute("aria-describedby");
+    }
+    function show() {
+      var app = Object.prototype.hasOwnProperty.call(apps, pick.value) ? apps[pick.value] : {};
+      use(one, !!app.one, app.more === "one");
+      use(two, !!app.two, app.more === "two");
+      more.hidden = !app.more;
+      more.querySelector("summary").textContent = app.words || "";
+      if (app.one) {
+        say(one, app.one.label, app.one.hint);
+        one.querySelector("input").type = app.one.plain ? "text" : "password";
+      }
+      if (app.two) {
+        var fields = two.querySelectorAll(".field");
+        say(fields[0], app.two.first, app.two.hint);
+        fields[1].querySelector("label").textContent = app.two.second;
+      }
+    }
+    pick.addEventListener("change", function () {
+      // What was typed for one app isn't sent to the next.
+      box.querySelectorAll("input").forEach(function (input) { input.value = ""; });
+      box.querySelectorAll(".field-problem").forEach(function (line) { line.remove(); });
+      box.querySelectorAll(".field-has-problem").forEach(function (field) { field.classList.remove("field-has-problem"); });
+      box.querySelectorAll("[aria-invalid]").forEach(function (input) { input.removeAttribute("aria-invalid"); });
+      more.open = false;
+      show();
+    });
     show();
   });
 })();

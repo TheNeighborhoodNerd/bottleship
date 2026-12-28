@@ -3,10 +3,10 @@
   "key": "dockhand",
   "name": "Dockhand",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": ["fnsys/dockhand"],
-    "port": 3000,
-    "key_hint": "No key needed: its metrics page, see docs/INTEGRATIONS.md"
+    "port": 3000
   },
   "needs_key": false,
   "private": true,

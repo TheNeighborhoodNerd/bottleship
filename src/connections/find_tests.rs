@@ -4,6 +4,7 @@ use super::*;
 fn container(image: &str, state: &str, ports: &[&str]) -> Container {
     Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: "c".into(),

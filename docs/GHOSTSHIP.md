@@ -206,7 +206,7 @@ For a host that only gives readings, leave out these lines before you start Ghos
 
 | How it runs | Leave out |
 |---|---|
-| Podman as root | Every line with `podman.socket`, `/run/podman`, `system_bus_socket`, `/quadlets`, `journal`, `suricata` or `_GROUP` |
+| Podman as root | Every line with `podman.socket`, `/run/podman`, `system_bus_socket`, `/quadlets`, `journal`, `suricata`, `apparmor` or `_GROUP` |
 | Podman in your own account | Every line with `/run/podman`, `/run/user-bus`, `/quadlets`, `journal`, `suricata` or `keep-groups` |
 | Docker | Every line with `docker.sock`, `journal`, `suricata` or `system_bus_socket` |
 
@@ -224,7 +224,7 @@ from the start, before you turn anything on.** The words decide what Ghostship r
 | Line | For |
 |---|---|
 | `/var/log/journal`, read-only, and its group | `system_logs` |
-| `/run/dbus/system_bus_socket`, with Docker and with Podman as root | `disks_read`, `network_read`, `accounts_read` |
+| `/run/dbus/system_bus_socket`, with Docker and with Podman as root | `disks_read`, `network_read`, `accounts_read`; with `podman run` as root, `update_ghostship` asks whether `podman-restart.service` is on |
 | `/srv/suricata/log`, read-only, its group, and `GHOSTSHIP_SURICATA_EVE` | `suricata` |
 
 Three things aren't there until you tick a word that needs them under **Set on the host only** and put
@@ -281,7 +281,7 @@ On a machine's page, each container has **Start**, **Stop** or **Restart** butto
 what that machine allows. Ghostship decides, not Bottleship: it checks the machine's own list
 before every action and answers done or refused (and why). If it doesn't answer within 30
 seconds, the page says so; it never claims something happened that it can't confirm. Every
-action goes in Settings → Activity.
+action goes in Activity.
 
 **Note:** with start, stop or restart allowed but not the container list, Bottleship can still learn whether a container name exists (from the answer). **Never touched from Bottleship:** Ghostship itself, Bottleship and Caddy, and any container with
 the label `ghostship.protected=true`. A container labelled `ghostship.deny=stop,restart` refuses
@@ -304,9 +304,9 @@ With **update** allowed, each container on a machine's page has an **Update** bu
    - Bottleship, Caddy, Ghostship itself, and containers labelled `ghostship.deny=update`;
 2. downloads the newest image for the container's tag (`:latest` or `:1.4` can move);
 3. if it is new, notes what it is about to do (so it can undo it if Ghostship stops halfway),
-   stops the container and keeps it aside, and makes it again on the new image with all its own
-   settings: environment, ports, volumes and their data, networks and aliases, restart policy,
-   user, labels (so compose still recognises it). What the old image set by default (its command,
+   stops the container and keeps it aside, and makes it again on the new image with its
+   environment, ports, volumes and their data, networks and aliases, restart policy, user and
+   labels (so compose still recognises it). What the old image set by default (its command,
    its version) comes from the new image instead. No compose files are read;
 4. watches the new one for 2 minutes. One whose health check is still starting then gets the time
    that check asks for (its start period, then its retries), up to 10 minutes. If it stops,
@@ -315,14 +315,129 @@ With **update** allowed, each container on a machine's page has an **Update** bu
 5. otherwise removes the old container. The old image is kept, and volumes are never removed.
 
 One update runs at a time per machine, and while a container is being updated every other action
-on it waits. The button answers straight away ("updating…"); the outcome goes in
-Settings → Activity a few minutes later. If something goes wrong that can't be put back, the alert
+on it waits. The button opens a page that shows [how far it is](#watching-an-update); the outcome
+also goes in Activity. If something goes wrong that can't be put back, the alert
 "App update went wrong" says to check it by hand.
 
 If Bottleship loses the connection while an update runs, the update still finishes, but its
 outcome only shows in Ghostship's own log (`docker logs ghostship`) until warnings kept while
 Bottleship is away arrive (step 44e). If Ghostship itself stops halfway, it puts the old container
 back when it starts again.
+
+### Watching an update
+
+**Update**, **Recreate**, a stack's **Deploy** (also the editor's "save and deploy") and **With
+selected, Update** each open a page with a block for every container. The one being worked on opens by itself: a square for every part of
+the image, a bar for each part being downloaded (with its size, and a speed and time left worked
+out from the bytes reported), and the steps (download, stopping, making new, starting, stays
+up, and putting back when it comes to that). **Show details** has each part in the engine's
+words and Ghostship's message, and stays after a failure.
+
+- Only what the engine says is shown. **Docker** names every part at once and says the bytes,
+  also while unpacking. **Podman** names a part when it gets to it, says bytes about once a
+  second (nothing for a part done within one) and doesn't say when it unpacks.
+- For a **compose** stack, compose's output says the parts.
+- A **quadlet** container's update downloads the new image first, so its parts show. So does a
+  quadlet stack's Deploy (and Undo), for each image the host doesn't have yet (up to 10 minutes,
+  before the units start, so systemd's limit on a start doesn't cut a long download off; other
+  changes on that host don't wait for it, unless two are downloading at once). A **Stop** sent
+  during the download is done, but the deploy asked before it then starts the stack again: stop
+  it once more when the deploy has finished. Podman downloads the rest itself as a unit starts,
+  saying nothing, so only the step shows: an `.image` or `.build` unit, a name without its
+  registry or with a variable, a unit with `Pull=` other than `missing`, with its own pull or
+  platform arguments or with a condition, and a stack with drop-ins.
+- The page keeps the newest state, so reloading it or opening it later (for an hour) shows where
+  things are. It moves by itself; **Pause** stops that. Without JavaScript, reload it.
+- A machine needs a Ghostship of this version or newer; until then its block says to update it.
+- Bottleship keeps this in memory only. Ghostship sends at most about one message a second for
+  an update, and never waits for Bottleship: a slow link can't slow an update down.
+
+## Updating Ghostship
+
+With **update_ghostship** allowed, a host's page has an **Update Ghostship** button. It asks you to
+confirm it's you. Bottleship only says "now": it can't choose an image, a tag or a setting.
+
+1. Ghostship starts a short-lived helper from its own image, named `ghostship-update`. The helper
+   has the data folder, the engine's socket and, for a quadlet, systemd's bus; no network and no
+   capabilities.
+2. The helper downloads the newest image for the tag your file or command already names. It changes
+   nothing if the download fails, if that image is older than what runs or has no version label, if
+   it is newer than Bottleship (update Bottleship first), or if it is the one that was put back last.
+3. It stops Ghostship, copies its keys inside the data folder, starts the new one and waits up to
+   5 minutes for it to reach Bottleship.
+4. If it doesn't, the helper puts the old version back, and keeps trying for some minutes if
+   something is in the way, such as a full disk or an engine that is restarting. Changes are then
+   locked, and 6-digit codes used up to that moment stay refused. What you take away meanwhile
+   (`ghostship unpair`, `ghostship allow reset`, `ghostship passkey forget`, or removing the host in
+   Bottleship) stays taken away.
+
+The button is refused while something else on the host is being changed, and while the update runs
+Ghostship takes no other action. A host keeps one earlier Ghostship image, under
+`ghostship:previous`. The next update may be 10 minutes later.
+
+**On the page:** each step shows as it happens (download, restart, come back, done). Bottleship keeps how
+it went for 30 days, so you can reload the page, open it later or restart Bottleship.
+Activity has who asked and how it ended. Where a person is needed, the page has the commands to run on
+the host.
+
+**Several hosts:** when hosts have an older Ghostship than Bottleship, the Hosts page has one button for
+all that allow it. They go one at a time, and it stops at the first one that fails; the rest say **Not
+started**. One press takes up to 50 hosts.
+
+**Turning it on:** hosts you pair from now on with **Look after my containers** have it. A host that was
+already paired stays as it is until you type **its own Ghostship code** in the box on its page, or add the
+word to `GHOSTSHIP_ALLOW` on the host. A passkey can't turn it on. **The first time is by hand**, because
+the Ghostship that runs there now doesn't have this yet; the host's page has the commands. Don't add
+`update_ghostship` to `GHOSTSHIP_ALLOW` before that: an older Ghostship doesn't start with a word it
+doesn't know.
+
+**If Ghostship stays down** after the power went out in the first seconds of a new version that can't
+start: the file's tag still names that version. Find the earlier image in `podman images`, give it
+the name in Ghostship's `Image=` line with `podman tag <its id> <that name>`, and restart
+`ghostship.service`.
+
+**With `podman run` as root**, Ghostship asks systemd over the system bus whether
+`podman-restart.service` is on. The command needs the line for that bus (on Ubuntu with
+`--security-opt apparmor=unconfined`), and the host an account with Ghostship's number, because the bus
+hangs up on one it doesn't know. The account has no rights and no way to sign in:
+
+```sh
+getent passwd 65532 >/dev/null || sudo useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin ghostship-container
+```
+
+**With `podman run`, if Ghostship stays down** after a power cut during an update, the old one may
+still be set aside. **Only if `podman ps -a` lists `ghostship-ghostship-old`**, put it back:
+
+```sh
+podman rm --force ghostship
+podman rename ghostship-ghostship-old ghostship
+podman start ghostship
+podman update --restart=always ghostship
+```
+
+If an update has worked since, that container is an old one and these steps would bring back an
+older version: remove it instead (`podman rm ghostship-ghostship-old`).
+
+**Where the button isn't offered:** a version or digest in the file or command (change that line on
+the host); an image built or loaded on the host; the label `update=off`; `Pull=always` or `newer`;
+a registry on the host itself; with Docker or `podman run`, a container of yours, or a running one,
+under Ghostship's name with `-ghostship-old` added; no engine socket; a quadlet without systemd's bus; `podman run`
+without `systemctl enable podman-restart.service` (a restart midway would leave nothing running; with
+Podman in your own account it is `systemctl --user enable` with `loginctl enable-linger`, and Ghostship also needs
+`GHOSTSHIP_SYSTEMD` with that account's bus, as the quadlet file has it), or
+on a Podman older than 5.1 (it can't change a container's restart policy); a user namespace other
+than keep-id mapped by hand.
+
+A registry login given only in `GHOSTSHIP_REGISTRY_AUTH` isn't passed to the update's helper. Versions
+are compared by their numbers only (0.0.7 and 0.0.7-nightly count as the same against Bottleship's).
+
+**With `AutoUpdate=registry`:** after a put-back, Podman's own timer may fetch the same version
+again, and it undoes only a failed start, not a lost connection. To stop that until a newer one is
+out, take `AutoUpdate=registry` out of Ghostship's file, then `systemctl daemon-reload`.
+
+**What this adds:** whoever controls Bottleship can choose *when* a host that allows this runs the
+registry's current image for its tag, and by not answering can have every update put back. Images
+aren't signed.
 
 ## Quadlets (Podman run by systemd)
 
@@ -346,9 +461,44 @@ file to use, and the host needs nothing else: no user, no change to Podman's soc
   that run from a quadlet file. As root this too can do anything on the machine.
 - `Volume=…:/data:U`: Podman gives the data folder to Ghostship's user, so there is no `chown`.
 - `SecurityLabelDisable=true`: for SELinux, as for rootless Podman below.
+- `PodmanArgs=--security-opt=apparmor=unconfined`: for AppArmor, see
+  [AppArmor](#apparmor-ubuntu-and-the-system-bus) below.
 
 Tried on Podman 5.4 (Debian 13, 2026-12-22): pairing, the container list and leave to restart a
 service. Not yet tried with SELinux.
+
+### AppArmor (Ubuntu) and the system bus
+
+Ubuntu's system bus refuses a program that AppArmor confines, and Docker and root Podman confine
+every container unless told not to. `SecurityLabelDisable=true` doesn't change that: it is for
+SELinux. Without one more line, a Ghostship given the bus can't start, stop, restart or update
+quadlet containers, and with Docker it can't read disks, network settings or accounts. The files
+and commands Bottleship shows have the line. A host set up before needs only this added, and
+its page in Bottleship says so:
+
+- **Root Podman:** in `/etc/containers/systemd/ghostship.container`, under `NoNewPrivileges=true`:
+
+  ```ini
+  PodmanArgs=--security-opt=apparmor=unconfined
+  ```
+
+  Then `systemctl daemon-reload && systemctl restart ghostship`.
+
+- **Docker:** make the container again with `--security-opt apparmor=unconfined`, or in compose
+  add `- apparmor=unconfined` under `security_opt:` and run `docker compose up -d`.
+
+**What it takes away:** AppArmor no longer limits Ghostship at all, not only on the bus. Ghostship
+holds the container socket there, which already amounts to root on the machine. Everything else in
+its file stays: no capabilities, a read-only filesystem, no new privileges. Rootless Podman isn't
+affected and needs nothing. Fedora has no AppArmor, so there the line does nothing. Debian 13 does
+have AppArmor, and it confines containers, but its bus doesn't ask it: there the line takes that
+protection off Ghostship and gains nothing, so leave it out.
+
+**To leave it out** and keep AppArmor's limits: take the `PodmanArgs` line out of the file, or
+`--security-opt apparmor=unconfined` out of the command or compose file, and restart Ghostship. On
+Ubuntu it then can't start, stop, restart or update quadlet containers, and with Docker it can't
+read disks, network settings or accounts; everything else works, and its page says it is blocked.
+A new file or command from Bottleship has the line again, so take it out there too.
 
 ### A user of its own (rootful Podman, only for some words)
 
@@ -402,6 +552,7 @@ podman run -d --name ghostship --read-only --cap-drop ALL --security-opt no-new-
   -v /run/podman:/run/podman -e GHOSTSHIP_SOCKET=/run/podman/podman.sock \
   -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
   -e GHOSTSHIP_SYSTEMD=unix:path=/run/dbus/system_bus_socket \
+  --security-opt apparmor=unconfined \
   -v ghostship-data:/data:U \
   … (the rest of the snippet Bottleship shows)
 ```
@@ -463,7 +614,7 @@ Two allow words, both **machine only** (Bottleship can never add them, not even 
 authenticator code):
 
 - `stack_read`: an admin can read a stack's files in full. **That includes any passwords
-  written in them.** Every look is in Settings → Activity.
+  written in them.** Every look is in Activity.
 - `stack_write`: writing, changing, deploying and removing stacks, **only in Bottleship's own
   folder**. Your own quadlet and compose files elsewhere are shown, never changed.
   It also keeps an admin's own app templates (C5) as files in the data folder's `templates/` (`<key>.json`, owner-only, at most 64, 48 KiB each); Bottleship reads one for the page that shows it and never keeps it.
@@ -492,6 +643,20 @@ A protected stack (one that runs Ghostship or Bottleship, or a file labelled
 Every write, deploy, undo and remove asks for your two-factor code or a passkey each time.
 Undo and Remove go ahead only if the stack's files are still as Bottleship last saw them.
 Ghostship checks the whole stack as it will be on disk, not only the files you changed.
+
+**A name that is taken is refused.** systemd starts a quadlet container with `podman run
+--replace`, and a `.pod` or `.kube` unit replaces pods the same way, so a file asking for the name
+of something that exists would remove it. Before it writes, deploys, starts, restarts or undoes,
+Ghostship asks Podman who has each name (`ContainerName=`, `PodName=`, `--name` in `PodmanArgs=`,
+the pods in a `.kube` file's YAML, or `systemd-<name>` when a file names none). It goes on only
+when the name is free or the container or pod is that unit's own; a stack made by **Convert to
+quadlets** may also take over the containers of the compose project it came from. Two files asking
+for one name are refused too, also from two stacks. The same goes for starting a quadlet's unit
+under **System services** or a stopped quadlet in the containers list. If Podman can't be asked,
+nothing is written or started. Where Ghostship's socket is Docker's, quadlet names can't be checked
+and aren't. **Stop** and **Remove** don't ask. A container made later, by hand
+or by another program, under a quadlet's name is still replaced if systemd starts that unit by
+itself (at boot, or with `systemctl`): Ghostship isn't asked then.
 
 **Writing stacks gives Bottleship's admins root on this machine, the same as Portainer. Only
 turn it on where you'd give them root.** For now Ghostship writes, deploys, starts, restarts,
@@ -578,6 +743,36 @@ above off, for stacks that really need it (a VPN, a device, the host's network).
 aliases, tags, merge keys and `${...}` in those keys stay refused, so the review always shows
 what will run. **With it, anyone
 who can write a stack in Bottleship is root on that machine.** Bottleship can never add it.
+
+**Ghostship's own data is given to nothing.** The folder or volume that holds its keys and what
+the machine allows (`/data` in its container) can't be had by a stack, a container made or edited
+from Bottleship, or a volume made from it, also with `stack_powers`: not by the volume's name, not
+as a folder or anything in it, not through a link, and not by borrowing Ghostship's volumes. A
+folder *above* it is refused without `stack_powers` (an Edit keeps one the container has already,
+as long as it runs the same and is reached the same way). With it, such a folder (`/`, Docker's
+volumes folder) is given, so that backup and monitoring stacks work, and the review says so for
+`/` and the engines' folders. On Unraid, `/mnt/user`, `/mnt/cache` and `/mnt/disk…` count as one
+place. If Ghostship can't find its own container to see what is its own, it gives no folder or
+volume away. What this doesn't cover:
+
+- a container that mounts a folder above the data folder can read it, keys included;
+- links in folders Ghostship doesn't see at the machine's own path (only bind roots and the
+  compose stacks folder are), and paths that systemd or Compose fill in (`%h`, `~`, `${…}`);
+- another volume already on the host whose `device` is the data folder, or in it;
+- Podman's own annotations on a Kubernetes volume claim (`volume.podman.io/device`);
+- relative paths in a rootless quadlet, and a `device` without a leading `/`;
+- Unraid pools with other names than `cache` (`/mnt/nvme/…`);
+- Update and Recreate don't check: they give a container nothing it doesn't have;
+- the folder behind Ghostship's own data volume, where its socket doesn't allow asking about
+  volumes (a socket proxy);
+- what already runs keeps running, also after a restart of the machine. What is refused is
+  writing, deploying, starting, restarting and undoing a stack from Bottleship; Stop and Remove
+  always work, and starting a single container or service that is on the machine already isn't
+  looked at;
+- a stack with `stack_powers` can run commands on the machine, so this is no wall against someone
+  who means to get at it.
+
+Keep bind roots away from the data folder; Ghostship says in its log when one holds it.
 
 **`GHOSTSHIP_STACKS_HOST`** (optional): where each `GHOSTSHIP_STACKS` folder is on the host,
 in the same order. Ghostship acts only on units systemd says come from that stack's own files;
@@ -678,6 +873,20 @@ with no network, a read-only root, no extra powers, and the stack's folder read-
 downloads it the first time. It never builds images (a compose file with `build:` is refused)
 and **Remove** never deletes volumes.
 
+A compose stack's files are `compose.yaml`, a `.env` with your own variables (Compose reads it by
+itself) and other files ending `.env`. Of Compose's own settings (names starting `COMPOSE_`) the
+`.env` may set only `COMPOSE_PROJECT_NAME` (the stack's name still counts) and `COMPOSE_PROFILES`.
+A Ghostship from before 0.0.7 doesn't take a file named `.env`. A `.env` on the machine that is a
+link or over 32 KiB isn't shown or changed from Bottleship (the stack's page says so), and is never
+written over. Compose follows a link only while it stays inside the stack's folder, which is all of
+the machine's folders it is given: a `.env` that leads outside is missing to it, without an error,
+so its variables are empty. Ghostship doesn't check a `.env` over 32 KiB or one that links to a
+file inside the stack's folder, though Compose reads it. **Stop** and **Remove** also reach the
+services of a profile that isn't on. If Compose fails that way, they are tried again for the
+profiles that are on, and **Stop** then says the others may still run. **Remove** keeps the files
+while any container of the stack is left. Undo leaves a `.env` as it is when the change being undone
+didn't touch it.
+
 ### Converting a compose project to quadlets (Podman)
 
 On a Podman machine, a compose stack's page offers **Convert to quadlets**. Bottleship turns the
@@ -712,7 +921,8 @@ deployed until you press **Approve and deploy**.
 
 - Bottleship takes only the files directly in that folder whose names a stack may have (at most
   16, from a branch archive of at most 16 MiB). It never runs anything from the repository and
-  never builds images. Files that are only on the machine stay (a template's `.env`, say).
+  never builds images. Files that are only on the machine stay. A `.env` in the repository isn't
+  used; the stack's own `.env` is made and changed in its editor.
 - Later versions deploy on their own, and are put back if they don't start (alert: **Stack
   update put back**). A version that asks for more power than the approved one (a new system
   folder, the host's network, privileged, a socket, devices…), fails the checks or can't be
@@ -723,7 +933,7 @@ deployed until you press **Approve and deploy**.
   however it is written. After updating Bottleship, such a stack's next version waits once.
 - A `compose.yaml` in the folder of a quadlet stack is converted on each deploy, with the same
   rules as **Convert to quadlets**.
-- Each check and deploy is in Settings → Activity as the admin who set it up. If they are no
+- Each check and deploy is in Activity as the admin who set it up. If they are no
   longer an admin, nothing deploys on its own until someone sets it up again.
 - It is off when Git is switched off in Settings → General → Optional features.
 
@@ -737,7 +947,7 @@ week" at most once in 6.5 days. **Update in the window** puts every container wi
 available in the machine's queue, which updates them one at a time and puts back one that
 doesn't start. A job is only offered where the machine allows `prune` or `update`. Jobs run in
 Bottleship, not on the machine; if Bottleship or the machine is down in the window, the job
-waits for the next one. Each run is in Settings → Activity as "Scheduled job" and on the page;
+waits for the next one. Each run is in Activity as "Scheduled job" and on the page;
 one that fails raises **A scheduled job failed**.
 
 ### Taking it away
@@ -902,6 +1112,7 @@ made for services aren't listed.
 
    ```ini
    Volume=/run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+   PodmanArgs=--security-opt=apparmor=unconfined
    ```
 
    In compose:
@@ -909,9 +1120,13 @@ made for services aren't listed.
    ```yaml
        volumes:
          - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+       security_opt:
+         - no-new-privileges:true
+         - apparmor=unconfined
    ```
 
-   You may have this line already, for quadlets or system services. With SELinux, add
+   The second line is for [AppArmor](#apparmor-ubuntu-and-the-system-bus); rootless Podman
+   doesn't need it. You may have these lines already, for quadlets or system services. With SELinux, add
    `SecurityLabelDisable=true`.
 2. With Docker only: the bus answers no account the machine doesn't know, and the image's is 65532.
    Give the machine one, once, as root. It has no rights and can't sign in:
@@ -1082,7 +1297,7 @@ and tiles, Settings → Container settings) to open its own page. It has three t
 
 The page also has **Open in Dozzle** when a Dozzle app is set up on the same machine, and
 **Open in Grafana** when Settings → Container settings has a Grafana link template (it must start with
-your Grafana app's address). Opening a container's details or logs goes in Settings → Activity.
+your Grafana app's address). Opening a container's details or logs goes in Activity.
 
 ## Reading a container's logs
 
@@ -1122,7 +1337,7 @@ Logs can hold secrets, so:
   the container has the label `ghostship.allow=logs`: a proxy's access log holds the addresses
   people opened, password-reset links among them.
 - `ghostship.deny=logs` on a container refuses its logs.
-- Every time someone opens or downloads a container's logs, it goes in Settings → Activity.
+- Every time someone opens or downloads a container's logs, it goes in Activity.
 
 ## Labels Bottleship reads
 
@@ -1171,7 +1386,7 @@ unused networks**, and **Remove** on each unused row nothing keeps. **Remove unu
 deletes the data in them for good, so it needs `prune_volumes`, which only `GHOSTSHIP_ALLOW` on the
 machine can turn on, and the machine's name typed to confirm. Ghostship removes things one by
 one with these rules, the same on Docker and Podman, and never forces. What was removed, freed
-and kept shows after each removal, and goes in Settings → Activity.
+and kept shows after each removal, and goes in Activity.
 
 ## Updates across machines
 
@@ -1185,8 +1400,14 @@ it.
 
 The Containers list marks each of these with a blue arrow before the image's name. While there
 is one, two buttons stand beside **Pause updates** (which only pauses the page's own refreshing):
-**Needs update** lists just those containers, and **Update all** opens **What is changing**, as the
-arrow does. Updating a container clears its mark.
+**Needs update** lists just those containers, and **Update all** (when at least one of them can be
+updated from here) opens **What is changing**, as the arrow does. Updating a container clears its mark.
+
+**Needs update** has the same tools as Hosts → Updates. **Update checks**, one line above the list,
+opens to each host's last check, update window and **Check now**. A row says underneath what named
+volumes a newer image may change, or why the container can't be updated; **State → Can't be
+updated** lists only those. With containers ticked, **Update in the window** stands beside
+**Update**.
 
 **What is changing** (for an admin who has passed the second step) has one card for each image:
 the version now and the newer one, the day it was built, the release notes, the named volumes
@@ -1224,15 +1445,30 @@ On the Containers table, a machine's Containers tab and the Updates tab, tick th
 **With selected** (Start, Stop, Restart, Update) and **Apply**; **Select all shown** ticks what
 the filter shows. At most 50 at a time. Machines work side by side; on one machine, one container
 after another, and each update waits for the last to finish. The run's page shows each one as
-waiting, working, done, refused (with Ghostship's words) or no answer. The run goes on if you close
-the page, and every action is in Settings → Activity. A container Ghostship protects has no tick
+waiting, working, done, refused (with Ghostship's words) or no answer; for updates it also shows
+[how far each one is](#watching-an-update). The run goes on if you close
+the page, and every action is in Activity. A container Ghostship protects has no tick
 box.
+
+### Pods in the list
+
+On Podman, the Containers list shows each pod as a row with its containers under it. The arrow opens
+and closes it. The pod's row says how many containers it has, the worst state among them ("1 of 3
+failed") and the ports and address they share. Ticking the pod ticks its containers that are listed;
+protected ones stay as they are. If some of the ticked containers are in a closed pod, Stop, Kill,
+Restart, Pause and Update first name every container they go to and ask. The pod itself is started,
+stopped or removed under **Pods**, below the list when one host is picked.
+
+This needs Ghostship 0.0.7 on the host. With an older one the containers are listed one by one.
+
+Pods missing, or an unhealthy container not marked? Podman may be slow to answer: when it takes more
+than 3 seconds, Ghostship's own log says so (`podman logs ghostship`).
 
 ### The update window
 
 A machine's Settings page has an **Update window**: the days, the time it starts (in the site's
 time zone, Settings → General) and how many hours it lasts (1 to 12). **Update in the window**
-on the Updates tab puts the ticked containers in that machine's queue; they run in the window, one
+(under Containers → Needs update, or on the Updates tab) puts the ticked containers in that machine's queue; they run in the window, one
 at a time, until the window ends. A start time that doesn't exist on the night the clocks go
 forward starts at the first minute after; one that happens twice when they go back starts at the
 first. If the machine is offline in its window, its updates wait for the next one and the Updates
@@ -1248,7 +1484,7 @@ Adding or removing one needs the authenticator code, like changing what the mach
 Ghostship tries the login on the registry first and keeps it only if the registry accepts it, in
 `registries.json` in its data folder, readable only by Ghostship (at most 20). The password is
 never sent back, never written in a log, and never kept by Bottleship: not in its database, not in
-Settings → Activity ("added a registry login for ghcr.io as robot").
+Activity ("added a registry login for ghcr.io as robot").
 
 A login is used for that registry's update checks and for downloading its images when updating.
 It is only ever sent to the registry's own host, or its own login service (`auth.docker.io` for
@@ -1685,7 +1921,7 @@ nothing about themselves and are not listed.
 Each power is off until the machine allows it. The words marked **machine only** can be turned on
 only in `GHOSTSHIP_ALLOW` on the machine itself: Bottleship can never add or remove them.
 
-The words marked **code only** only look at things. `GHOSTSHIP_ALLOW` can have them, and the **6-digit
+The words marked **code only** only look at things, except `update_ghostship`. `GHOSTSHIP_ALLOW` can have them, and the **6-digit
 code of the machine's own Ghostship** turns them on and off from the machine's page. A passkey can't,
 because a taken-over Bottleship could ask for one during a sign-in. They stay off until you turn
 them on. The files and commands Bottleship shows already give Ghostship what these words read, where
@@ -1697,8 +1933,16 @@ can turn them on too, `system_logs` included, and logs can hold passwords.
 **You don't have to write that file by hand.** On the host's page, under **Set on the host only**, tick
 what you want and press **Show the file to copy**. Bottleship shows Ghostship's whole file for the way it
 runs there (root Podman, your own account's Podman, or Docker) with every line each word needs, what the
-host must have first, and the commands. It changes nothing itself. The file replaces the one you have,
-so copy over lines you added yourself, such as more disks or a graphics card. `unit_control`,
+host must have first, and the commands. It changes nothing itself. The file replaces the one you have.
+For a host that has paired, its Ghostship says where its data is, whether Podman updates it and which
+settings its own file has: the new file keeps the data's place and `AutoUpdate=`, and the page lists
+the lines it leaves out. The data's place goes in only where it is a volume or folder named for
+Ghostship (such as `/srv/ghostship`); otherwise put your own `:/data` line in, copied from your file.
+Compare a folder with your file before you use the new one. Values of `Environment=` lines never leave the host. Where that can't be
+read (an older Ghostship, one that isn't connected, or Docker's, which has no file of its own), the
+page says what would change: copy over lines you added yourself, such as your own `:/data` line, more
+disks or a graphics card, before you replace yours. **A new file that keeps the data somewhere else
+than before loses the pairing.** `unit_control`,
 `disks_change`, `network_change` and `accounts_change` are left out for Podman in your own account: there,
 the polkit rule would give every program you run the same power.
 
@@ -1714,6 +1958,7 @@ the polkit rule would give every program you run the same power.
 | `stop` | Stopping a container from Bottleship | |
 | `restart` | Restarting a container from Bottleship | |
 | `update` | Updating a container to a newer image ([Updating a container](#updating-a-container)) | |
+| `update_ghostship` | Updating Ghostship itself when an admin presses the button ([Updating Ghostship](#updating-ghostship)) | **code only** |
 | `logs` | Reading a container's logs, live or searched, and downloading them, admins only ([Reading a container's logs](#reading-a-containers-logs)) | |
 | `inspect` | A container's details: image, command, ports, mounts, environment with secrets hidden, and on the Inspect tab the engine's own answer hidden by the same rules at every depth ([A container's page](#a-containers-page)) | |
 | `prune` | Removing unused images and networks ([Images, volumes and networks](#images-volumes-and-networks)) | |
@@ -1729,7 +1974,8 @@ the polkit rule would give every program you run the same power.
 | `events` | The engine's events on the machine's Events part: the last hour, then new ones every 5 seconds while the page is open; filter by kind and search by action or name. Only each event's time, kind, action, name and image are sent, never its other attributes | |
 | `console` | Machine only. Showing a container's hidden values one at a time (Details tab, **Show**, with the two-step code; logged by name, never the value, never kept), and a **Console** in a running container: a command (a shell, or another) as a chosen user, or attaching to its own process. Two-step and the password; one per admin per container, at most 4 on a machine; closed after 15 minutes without typing, after an hour at most, when the sign-in ends, or when what the machine allows changes; opening and closing logged, never what was typed or shown. Whoever can open a shell can read the hidden values anyway, so only someone on the machine can allow it. A protected container has neither, unless its label `ghostship.allow` lists `console` | |
 | `app_files` | Copying the one file Bottleship imports from a known app (Uptime Kuma, Homarr, Homepage, Portainer, Dozzle, Caddy, Homelable, Beszel), when an admin with two-factor presses **Import** ([Moving from another app](IMPORT.md#found-on-your-hosts)). Such a file can hold the app's passwords. Which file is on Ghostship's own list; Bottleship only names the app. The app isn't stopped or changed, and the copy is deleted once it is read. A container labelled `ghostship.deny=app_files` refuses | **machine only** |
-| `create` | Making containers and pods through the engine: **Add container**, **Duplicate**, **Edit** (made again in its place, the old one put back if the new one fails) and **Recreate**. Privileged, devices, extra capabilities, the machine's network and folders outside the bind roots also need `stack_powers` and a second press. A volume of a protected container isn't given to another container (Ghostship's own never; the others only with `stack_powers`; if the machine's containers can't be read, no volume is given). **Edit** keeps the volumes its container already has, also one it shares with a protected container, but never turns a read-only one into a writable one; **Duplicate** makes another container, so it is refused. A volume stays its protected container's while that container is stopped, removed or being made again: Ghostship remembers the volumes it has seen protected containers with (the data folder's `protected-volumes.json`, at most 300 volumes and 8 containers for each). A volume leaves the list when the engine says it is gone, or when you take the protection off on the machine: once Ghostship sees a container by the remembered name, with that volume and no longer protected, the volume is free again (unless another protected container was seen with it). So that this can't be arranged from Bottleship, a container can't be renamed to a name the list holds. If that list can't be read, no named volume is given until the file is moved away on the machine, which starts the list again. Any other volume on the machine can be given to a new container, so with `create` Bottleship can read and change the data of apps that aren't protected: give a container the label `ghostship.protected=true` to keep its volumes its own (Bottleship then never touches that container either). A folder of the machine is walked from its bind root first, as for stacks: one reached through a symbolic link is refused, and so is one in a bind root Ghostship can't see (mount each bind root into Ghostship's container at the same path, read-only). A link made after that check and before the engine mounts the folder is still followed, so keep the bind roots folders that containers you don't trust can't write to. Without `console`, hidden values are kept only in a container with the same image, the same program and no folder the first one doesn't have; otherwise write them out. On Podman with `stack_write` and `stack_powers`, Add container and Add pod write a `.container` or `.pod` file through Stacks' review instead | |
+| `import_files` | Finding the files Import knows by name (`compose.yaml`, `Caddyfile` and others) in one folder you give Ghostship for it, and copying the one an admin with two-factor picks ([Choose from a host](IMPORT.md#choose-from-a-host)). Such files can hold passwords. Needs that folder, read only, at `/import/opt`, and ends by itself 24 hours after Ghostship started | **machine only** |
+| `create` | Making containers and pods through the engine: **Add container**, **Duplicate**, **Edit** (made again in its place, the old one put back if the new one fails) and **Recreate**. Edit needs a Ghostship that keeps the settings the form doesn't show; Duplicate is off for now. Privileged, devices, extra capabilities, the machine's network and folders outside the bind roots also need `stack_powers` and a second press. A volume of a protected container isn't given to another container (Ghostship's own never; the others only with `stack_powers`; if the machine's containers can't be read, no volume is given). **Edit** keeps the volumes its container already has, also one it shares with a protected container, but never turns a read-only one into a writable one; **Duplicate** makes another container, so it is refused. A volume stays its protected container's while that container is stopped, removed or being made again: Ghostship remembers the volumes it has seen protected containers with (the data folder's `protected-volumes.json`, at most 300 volumes and 8 containers for each). A volume leaves the list when the engine says it is gone, or when you take the protection off on the machine: once Ghostship sees a container by the remembered name, with that volume and no longer protected, the volume is free again (unless another protected container was seen with it). So that this can't be arranged from Bottleship, a container can't be renamed to a name the list holds. If that list can't be read, no named volume is given until the file is moved away on the machine, which starts the list again. Any other volume on the machine can be given to a new container, so with `create` Bottleship can read and change the data of apps that aren't protected: give a container the label `ghostship.protected=true` to keep its volumes its own (Bottleship then never touches that container either). A folder of the machine is walked from its bind root first, as for stacks: one reached through a symbolic link is refused, and so is one in a bind root Ghostship can't see (mount each bind root into Ghostship's container at the same path, read-only). A link made after that check and before the engine mounts the folder is still followed, so keep the bind roots folders that containers you don't trust can't write to. Without `console`, hidden values are kept only in a container with the same image, the same program and no folder the first one doesn't have; otherwise write them out. On Podman with `stack_write` and `stack_powers`, Add container and Add pod write a `.container` or `.pod` file through Stacks' review instead | |
 | `processes` | The processes inside a container (the engine's `top`), on its Stats tab, sortable and searchable; command lines hidden like log lines | |
 | `reconfigure` | Changing a running container's restart policy, and connecting it to or disconnecting it from a network (not a quadlet: change its file in Stacks; disconnecting its only network asks first) | |
 | `registries` | Registry logins kept on the machine, for update checks and updates ([Private registries](#private-registries)) | |
@@ -1758,10 +2004,10 @@ the polkit rule would give every program you run the same power.
 
 
 The list starts as `GHOSTSHIP_ALLOW` (it knows `stats`, `temperatures`, `disks`, `gpus`, `drives`, `containers`,
-`start`, `stop`, `restart`, `kill`, `pause`, `healthcheck`, `rename`, `reconfigure`, `processes`, `create`, `storage_create`, `events`, `images`, `console` and `app_files` (both machine only), `logs`, `inspect`, `prune`, `prune_volumes`, `pods`, `remove`, `registries`, `update`, `watch`, `devices`, `sweep`, `hostwatch`,
+`start`, `stop`, `restart`, `kill`, `pause`, `healthcheck`, `rename`, `reconfigure`, `processes`, `create`, `storage_create`, `events`, `images`, `console`, `app_files` and `import_files` (all three machine only), `logs`, `inspect`, `prune`, `prune_volumes`, `pods`, `remove`, `registries`, `update`, `watch`, `devices`, `sweep`, `hostwatch`,
 `suricata`, `services`, `wake`, `units`, `unit_control`, `lldp`, `identify`, `snmp`, `vms`, `system_logs`, `disks_read`, `network_read`, `accounts_read`, `disks_change`, `network_change`, `accounts_change`, `stack_read`, `stack_write` and `stack_powers`; see [SECURITY_ALERTS.md](SECURITY_ALERTS.md) for `suricata`, and
 [the network map guide](NETWORK.md#which-devices-answer-and-waking-one) for the service check and
-waking devices, and for `lldp` and `identify`). `unit_control`, `prune_volumes`, `console`, `app_files`, `disks_change`, `network_change`, `accounts_change`, `stack_read`, `stack_write` and `stack_powers` are set only by `GHOSTSHIP_ALLOW`
+waking devices, and for `lldp` and `identify`). `unit_control`, `prune_volumes`, `console`, `app_files`, `import_files`, `disks_change`, `network_change`, `accounts_change`, `stack_read`, `stack_write` and `stack_powers` are set only by `GHOSTSHIP_ALLOW`
 on the machine. To change the rest from Bottleship, go to the machine's page, **What
 this machine allows**, tick what you want, and give the **6-digit code from the authenticator
 app** you scanned when pairing. Ghostship checks the code itself; a right one lets Bottleship
@@ -1781,6 +2027,62 @@ The changed list is kept in Ghostship's `/data`, so it survives restarts.
 speeds (closer to 0 is stronger). It is part of `stats`, only reads, and needs no extra right.
 Ghostship sees the card only on the host's network (`network_mode: host`); otherwise, or with no
 Wi-Fi, nothing is shown. There is no history of it.
+
+## Ghostship's own log
+
+Ghostship writes what it does in its own log on the machine, where you can read it without
+Bottleship: `podman logs ghostship` or `docker logs ghostship`. A line that starts with "Bottleship
+asked to" says what Bottleship asked for and, at its end, how that went.
+
+**Stacks.** A write or an action gets two lines: one when Ghostship starts on it and one with how
+it ended, also when it is refused. One turned away before that, because the machine is busy,
+Ghostship is stopping or being updated, or the request was too old, gets only one line:
+
+```
+Bottleship asked to write and deploy the stack web (files: web.container, web.env; removed: old.volume): started
+Bottleship asked to write and deploy the stack web (files: web.container, web.env; removed: old.volume): done
+Bottleship asked to restart the stack web: refused (this machine is busy; try again in a moment)
+```
+
+A `started` line that never gets its end line means Ghostship was stopped or died in between: look
+at the stack.
+
+At most five written and five removed files are named; the rest are counted. A `refused (…)` line
+gives one of Ghostship's fixed reasons, and then nothing was changed. Otherwise the line says
+`refused or failed, and may be part done`, or `written, but the deploy failed`, and the reason is
+shown in Bottleship only, because it can quote a file. `not finished` and `cut short` mean the
+change may be done, part done or still going. After any of these, look at the stack.
+
+**Hidden values.** Each time Bottleship asks to see one:
+
+```
+Bottleship asked to show the hidden value of the variable API_TOKEN in web: done
+```
+
+`done` means Ghostship read the value to give it to Bottleship.
+
+**What the machine allows.** Each change Bottleship asks for, and whether it came with the
+machine's own code or a passkey:
+
+```
+Bottleship asked to change what this host allows, with the host's code: on: logs; off: update; now allowed: stats, containers, logs
+Bottleship asked to change what this host allows, with a passkey: refused (only this host's own Ghostship code turns "update_ghostship" on or off, not a passkey)
+```
+
+These three kinds of line hold names only: never a value, a file's text, a code, a key or a
+program's output. A stack, file, container or variable name that couldn't be a real one is not
+printed as it came. A word for the allow list that Ghostship doesn't know is quoted in its refusal,
+cut to 20 characters.
+
+The log has other lines too, such as starting, stopping and updating containers and system
+services, changes to disks, the network and accounts, files copied for an import, and wrong codes.
+Not everything Bottleship asks for is logged, and some things only when they went through. The log
+is on the machine, so it is no proof against someone who already has root there, and
+`stack_write` with `stack_powers` gives Bottleship's admins just that.
+
+Docker keeps a container's log only as long as the container: when Ghostship is made again, for
+example by an update, its log starts empty. To keep the older lines, send the engine's logs to the
+machine's journal or another place.
 
 ## History
 

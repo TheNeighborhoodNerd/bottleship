@@ -3,9 +3,9 @@
   "key": "grimoire",
   "name": "Grimoire",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
-    "images": ["goniszewski/grimoire"],
-    "key_hint": "No key needed"
+    "images": ["goniszewski/grimoire"]
   },
   "needs_key": false,
   "private": true,

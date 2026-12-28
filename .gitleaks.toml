@@ -18,6 +18,9 @@ regexes = [
   '''paste-the-[a-z\-]+-here''',
   '''replace-with-''',
   '''xxxx''',
+  # Generated setters in vendor/bollard-stubs: a field handed its argument, both named
+  # rotate_manager_token or rotate_manager_unlock_key.
+  '''= rotate_manager_(token|unlock_key)''',
 ]
 
 [[rules]]

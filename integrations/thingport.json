@@ -3,6 +3,7 @@
   "key": "thingport",
   "name": "Thingport",
   "version": "1.0.0",
+  "ask": {"boxes": ["API token"], "hint": "In Thingport: your avatar menu, Profile, Generate next to API token."},
   "needs_key": true,
   "private": true,
   "sign_in": {

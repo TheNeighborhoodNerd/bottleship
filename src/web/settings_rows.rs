@@ -64,10 +64,30 @@ pub fn switch(ui: &Ui, name: &str, on: bool, locked: bool) -> Markup {
             }
             input type="checkbox" id=(name) name=(name) value="on" role="switch"
                 checked[on] disabled[locked];
-            label.switch-words for=(name) {
-                span.switch-on { (ui.t(Text::SwitchOn)) }
-                span.switch-off { (ui.t(Text::SwitchOff)) }
-            }
+            (switch_words(ui, name))
+        }
+    }
+}
+
+/// A switch that is one of several ticks sent under one `name`, each with its
+/// own `value`, in a [`row`] that has a hint. The form says in `shown` that
+/// the set was on it.
+pub fn switch_of(ui: &Ui, id: &str, name: &str, value: &str, on: bool) -> Markup {
+    html! {
+        span.switch {
+            input type="checkbox" id=(id) name=(name) value=(value) role="switch"
+                autocomplete="off" checked[on] aria-describedby={ (id) "-hint" };
+            (switch_words(ui, id))
+        }
+    }
+}
+
+/// On or Off beside a switch, whichever its checkbox says.
+fn switch_words(ui: &Ui, id: &str) -> Markup {
+    html! {
+        label.switch-words for=(id) {
+            span.switch-on { (ui.t(Text::SwitchOn)) }
+            span.switch-off { (ui.t(Text::SwitchOff)) }
         }
     }
 }

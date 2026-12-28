@@ -15,6 +15,8 @@ pub const SPRITE_PATH: &str = "/static/icons/ui.svg";
 pub const SHELL_SCRIPT_PATH: &str = "/static/shell.js";
 /// The pixel motions (#547); does nothing unless the motion's sheet names it.
 pub const MOTION_SCRIPT_PATH: &str = "/static/motion.js";
+/// Passes a press on while a page comes in with an animation.
+pub const ARRIVE_SCRIPT_PATH: &str = "/static/arrive.js";
 /// Futurism's line work (`static/futurism.js`) and the shapes it draws
 /// (`static/futurism-lib.js`), loaded on Futurism's pages only: a downloaded
 /// theme holds no programs, so they stay in Bottleship.
@@ -43,6 +45,8 @@ pub const MACHINE_USAGE_SCRIPT_PATH: &str = "/static/machine-usage.js";
 /// The shared chart piece's hover and shared marker (src/web/pieces/chart.rs).
 pub const CHART_SCRIPT_PATH: &str = crate::web::pieces::chart::SCRIPT_PATH;
 pub const MACHINES_LIVE_SCRIPT_PATH: &str = "/static/machines.js";
+/// An update's progress, asked for again as it runs (#686).
+pub const UPDATE_RUN_SCRIPT_PATH: &str = "/static/update-run.js";
 /// "What is changing": the Update button counts the ticked boxes.
 pub const CHANGES_SCRIPT_PATH: &str = "/static/changes.js";
 /// Status: live heartbeats, a monitor opening in place, changes said (UI overhaul S2-S6).
@@ -63,6 +67,8 @@ pub const TILE_FORM_SCRIPT_PATH: &str = "/static/tile-form.js";
 pub const BADGE_FORM_SCRIPT_PATH: &str = "/static/badge-form.js";
 /// Quiet hours' line of the night (2026-12-23).
 pub const QUIET_HOURS_SCRIPT_PATH: &str = "/static/quiet-hours.js";
+/// "Choose from a host" on Import (2026-12-25).
+pub const IMPORT_KNOWN_SCRIPT_PATH: &str = "/static/import-known.js";
 /// The settings pages' save bar (#524).
 pub const SETTINGS_BAR_SCRIPT_PATH: &str = "/static/settings-bar.js";
 /// The Network page's drawn map: layout, zoom, fold, traffic (2026-12-12).
@@ -105,6 +111,8 @@ pub const HOST_SYSTEM_SCRIPT_PATH: &str = "/static/host-system.js";
 pub const MACHINE_EVENTS_SCRIPT_PATH: &str = "/static/machine-events.js";
 pub const XTERM_SCRIPT_PATH: &str = "/static/vendor/xterm/xterm-5.5.0.js";
 pub const XTERM_FIT_SCRIPT_PATH: &str = "/static/vendor/xterm/addon-fit-0.10.0.js";
+/// Linked only for a person with "Less motion" on.
+pub const CALM_STYLE_PATH: &str = "/static/calm.css";
 pub const XTERM_STYLE_PATH: &str = "/static/vendor/xterm/xterm-5.5.0.css";
 /// The built-in logo, used until an admin sets their own.
 pub const BRAND_ICON_PATH: &str = "/static/brand/logo.svg";
@@ -142,6 +150,11 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../static/futurism.js"),
     },
     Asset {
+        path: ARRIVE_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/arrive.js"),
+    },
+    Asset {
         path: MOTION_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/motion.js"),
@@ -160,6 +173,11 @@ const ASSETS: &[Asset] = &[
         path: MACHINES_LIVE_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/machines.js"),
+    },
+    Asset {
+        path: UPDATE_RUN_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/update-run.js"),
     },
     Asset {
         path: CHANGES_SCRIPT_PATH,
@@ -232,6 +250,11 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../static/quiet-hours.js"),
     },
     Asset {
+        path: IMPORT_KNOWN_SCRIPT_PATH,
+        mime: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../static/import-known.js"),
+    },
+    Asset {
         path: TILE_FORM_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/tile-form.js"),
@@ -290,6 +313,11 @@ const ASSETS: &[Asset] = &[
         path: XTERM_FIT_SCRIPT_PATH,
         mime: "text/javascript; charset=utf-8",
         bytes: include_bytes!("../../static/vendor/xterm/addon-fit-0.10.0.js"),
+    },
+    Asset {
+        path: CALM_STYLE_PATH,
+        mime: "text/css; charset=utf-8",
+        bytes: include_bytes!("../../static/calm.css"),
     },
     Asset {
         path: XTERM_STYLE_PATH,

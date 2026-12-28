@@ -3,13 +3,13 @@
   "key": "frigate",
   "name": "Frigate",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A Frigate user from Settings, Users (the viewer role is enough). Use port 8971."},
   "find": {
     "images": [
       "ghcr.io/blakeblackshear/frigate",
       "blakeblackshear/frigate"
     ],
-    "port": 8971,
-    "key_hint": "username:password of a Frigate user with the viewer role (Frigate: Settings, Users). Nothing for port 5000, which has no sign-in"
+    "port": 8971
   },
   "needs_key": false,
   "private": true,

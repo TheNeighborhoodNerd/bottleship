@@ -104,6 +104,7 @@ pub fn add(data: &Path, line: &str) -> Result<(), String> {
 
 /// `ghostship passkey forget`: the added keys go; `GHOSTSHIP_PASSKEY` stays.
 pub fn forget(data: &Path) -> Result<(), String> {
+    crate::self_update::drop_copy(data, KEYS_FILE);
     match std::fs::remove_file(data.join(KEYS_FILE)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => Ok(()),

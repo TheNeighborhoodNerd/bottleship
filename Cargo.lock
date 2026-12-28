@@ -440,8 +440,6 @@ dependencies = [
 [[package]]
 name = "bollard-stubs"
 version = "1.53.1-rc.29.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce412eb6f7096743011dc3cb5c674caeb24ced61d8c498fe07cf7998a4fea889"
 dependencies = [
  "serde",
  "serde_json",
@@ -450,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "bottleship"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2 0.6.0",
  "axum",
@@ -1934,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "bollard",
  "data-encoding",
@@ -1956,6 +1954,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-native-certs",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1971,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship-engine"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "bollard",
  "futures-util",
@@ -1990,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "ghostship-proto"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "argon2 0.6.0",
  "curve25519-dalek 4.1.3",

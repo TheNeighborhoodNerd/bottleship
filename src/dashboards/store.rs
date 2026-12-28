@@ -106,6 +106,27 @@ pub(super) type TileRow = (
     String,
 );
 
+/// Icons for app tiles with none of their own: the shared dashboard app's,
+/// else that of Bottleship's app at the same address, as its menu entry has it
+/// (#673).
+fn borrowed_icons(db: &Connection, dashboard: DashboardId) -> rusqlite::Result<Vec<(i64, String)>> {
+    db.prepare(
+        "SELECT t.id, COALESCE(b.icon, s.icon) AS found
+           FROM tiles t
+           JOIN dashboards d ON d.id = t.dashboard_id
+           LEFT JOIN board_apps b ON b.id = t.board_app_id
+           LEFT JOIN apps p ON p.hub_site_id = d.hub_site_id
+            AND p.address = rtrim(replace(replace(lower(COALESCE(b.address, t.address)),
+                                                  'https://', ''), 'http://', ''), '/')
+           LEFT JOIN sidebar_items s ON s.kind = 'app' AND s.target = p.id
+            AND s.hub_site_id = p.hub_site_id
+          WHERE t.dashboard_id = ?1 AND t.kind = 'app' AND t.icon IS NULL
+            AND found IS NOT NULL",
+    )?
+    .query_map([dashboard.get()], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
 pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::Result<Vec<Tile>> {
     let rows: Vec<TileRow> = db
         .prepare(
@@ -143,10 +164,13 @@ pub(super) fn read_tiles(db: &Connection, dashboard: DashboardId) -> rusqlite::R
         )?
         .query_map([dashboard.get()], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let icons: std::collections::HashMap<i64, String> = db
+    let mut icons: std::collections::HashMap<i64, String> = db
         .prepare("SELECT id, icon FROM tiles WHERE dashboard_id = ?1 AND icon IS NOT NULL")?
         .query_map([dashboard.get()], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    for (tile, icon) in borrowed_icons(db, dashboard)? {
+        icons.entry(tile).or_insert(icon);
+    }
     let options: std::collections::HashMap<i64, serde_json::Map<String, serde_json::Value>> = db
         .prepare("SELECT id, options FROM tiles WHERE dashboard_id = ?1 AND options != '{}'")?
         .query_map([dashboard.get()], |row| {

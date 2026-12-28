@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use super::widgets::{self, Definition, OptionKind, OptionRefused};
 use crate::auth::WidgetSealer;
+use crate::integrations::Login;
 use crate::widgets::{Line, Look, Problem, Service};
 
 /// The option that names an item's connections.
@@ -224,6 +225,9 @@ pub struct Read {
     /// `None` until the first answer.
     pub lines: Option<Vec<Line>>,
     pub problem: Option<Problem>,
+    /// The app turned Bottleship away for want of a login and none is saved:
+    /// what it needs.
+    pub missing: Option<Login>,
     /// When it was last tried (`None` until the first try).
     pub fetched_at: Option<i64>,
 }
@@ -242,7 +246,8 @@ pub fn of_item(
     let mut read = db.prepare(
         // An answer from before the connection was pointed elsewhere isn't
         // shown as the new app's.
-        "SELECT c.name, c.kind, r.result, r.problem, c.address, r.fetched_at FROM app_connections c
+        "SELECT c.name, c.kind, r.result, r.problem, c.address, r.fetched_at, c.secret IS NULL
+         FROM app_connections c
          LEFT JOIN connection_reads r
            ON r.connection_id = c.id AND r.view = ?2 AND r.kind = c.kind
               AND r.address = c.address
@@ -257,6 +262,7 @@ pub fn of_item(
                 Option<String>,
                 String,
                 Option<i64>,
+                bool,
             );
             let row: Option<Row> = read
                 .query_row((id, view), |row| {
@@ -267,10 +273,11 @@ pub fn of_item(
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(6)?,
                     ))
                 })
                 .optional()?;
-            if let Some((name, app, result, problem, address, fetched_at)) = row
+            if let Some((name, app, result, problem, address, fetched_at, keyless)) = row
                 && definition.shows(&app)
             {
                 let lines = result.as_deref().map(|stored| {
@@ -289,13 +296,20 @@ pub fn of_item(
                     }
                     lines
                 });
+                let problem = problem.as_deref().map(Problem::from_stored);
+                let missing = if keyless && problem == Some(Problem::NoKey) {
+                    crate::integrations::registry::find(db, &app)?.and_then(|found| found.login())
+                } else {
+                    None
+                };
                 found.push(Read {
                     connection: id,
                     address,
                     name,
                     view,
                     lines,
-                    problem: problem.as_deref().map(Problem::from_stored),
+                    problem,
+                    missing,
                     fetched_at,
                 });
             }
@@ -763,6 +777,7 @@ mod tests {
             view: "",
             lines: Some(lines),
             problem: None,
+            missing: None,
             fetched_at: None,
         }
     }
@@ -921,6 +936,7 @@ mod tests {
                     .collect(),
             ),
             problem: None,
+            missing: None,
             fetched_at: None,
         };
         let counted = |lines: Vec<Line>| {

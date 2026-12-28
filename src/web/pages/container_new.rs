@@ -12,22 +12,23 @@
 
 use axum::response::Response;
 use ghostship_proto::create::{
-    ContainerSpec, FEATURE_CREATE, FEATURE_PORT_ADDRESSES, WORD, more_power, quadlet_text,
-    spec_problem,
+    ContainerSpec, FEATURE_CREATE, FEATURE_EDIT_KEEPS, FEATURE_PORT_ADDRESSES, WORD, more_power,
+    quadlet_text, spec_problem,
 };
 use ghostship_proto::stacks::Engine;
 use ghostship_proto::stacks::powers::{Limits, writes_stacks};
+use ghostship_proto::stacks::reach::holds_engine_data;
 use maud::{Markup, html};
 
 use crate::auth::{Event, TwoStepAdminSession, record_admin_change};
-use crate::machines::{self, Machine, words};
+use crate::machines::{self, Answer, Machine, words};
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
 use crate::web::pages::common::{
     ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, ADMIN_MACHINES_RECREATE, answer, redirect,
 };
 use crate::web::pages::container_form::{Fields, fields, from_this_form, shows_addresses};
-use crate::web::pages::machines_tabs::{Tab, tab_address};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::request::Context;
 use crate::web::ui::{Ui, hidden_field, page_titled};
 use crate::web::{Posted, now};
@@ -169,13 +170,31 @@ pub(super) struct Loaded {
     pub(super) machine: Machine,
     ways: Ways,
     bind_roots: Vec<String>,
+    /// The engine wasn't known, and the host was asked and didn't answer.
+    engine_silent: bool,
 }
+
+/// How long to wait for the engine: `limit` for a form that would be there
+/// without the answer, and the full time where only a Podman host has one.
+fn engine_wait(
+    limit: Option<std::time::Duration>,
+    machine: &Machine,
+) -> Option<std::time::Duration> {
+    let without = ways(machine, Engine::Unknown);
+    limit.filter(|_| without.engine || !writes_stacks(&machine.allowed))
+}
+
+/// How long the blank Add form waits to hear which engine a host runs. It
+/// fills nothing from the host; every other step waits for the answer. So
+/// does the form on a host where only the answer says whether there is one.
+const ENGINE_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[allow(clippy::result_large_err)]
 pub(super) async fn load(
     context: &Context,
     who: &TwoStepAdminSession,
     id: &str,
+    wait: Option<std::time::Duration>,
 ) -> Result<Loaded, Response> {
     if owners_machine_for_co_admin(context, who.account_id(), id)
         .await
@@ -200,10 +219,34 @@ pub(super) async fn load(
         .as_ref()
         .map_or(Engine::Unknown, |stored| stored.engine);
     let bind_roots = stored.map(|stored| stored.bind_roots).unwrap_or_default();
+    let mut how = ways(&machine, engine);
+    // Before the first stacks report, or after one that took too long, the
+    // engine isn't known: it is asked. A Podman host taken for Docker has an
+    // ordinary port written as 0.0.0.0, and saving would close it to IPv6.
+    let mut engine_silent = false;
+    if engine == Engine::Unknown {
+        let hub = machines::Hub::new(context.state.db.clone());
+        let asking = hub.engine_info(&machine.id);
+        let asked = match engine_wait(wait, &machine) {
+            // Past the limit the page goes on without an answer.
+            Some(limit) => tokio::time::timeout(limit, asking).await.ok(),
+            None => Some(asking.await),
+        };
+        match asked {
+            Some(Ok(info)) if info.engine.eq_ignore_ascii_case("podman") => {
+                how = ways(&machine, Engine::Podman);
+            }
+            // Only an answer that didn't come may come another time. A
+            // refusal (not allowed, too old, not connected) is not "silent".
+            None | Some(Err(machines::Answer::NoAnswer)) => engine_silent = true,
+            Some(_) => {}
+        }
+    }
     Ok(Loaded {
-        ways: ways(&machine, engine),
+        ways: how,
         machine,
         bind_roots,
+        engine_silent,
     })
 }
 
@@ -216,11 +259,33 @@ fn heading(mode: Mode, machine: &str) -> String {
     words::titled(what, machine)
 }
 
+/// Which hidden values an Edit needs typed again, said before it is saved.
+fn retype_note(retype: &str) -> Markup {
+    let variables: Vec<&str> = retype
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("env:"))
+        .collect();
+    let places: Vec<&str> = retype
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("env:"))
+        .collect();
+    html! {
+        @if !variables.is_empty() {
+            p.hint { (words::retype_variables(&variables.join(words::COMMA))) }
+        }
+        @if !places.is_empty() {
+            p.hint { (words::retype_elsewhere(&places.join(words::COMMA))) }
+        }
+    }
+}
+
 fn form_page(
     loaded: &Loaded,
     mode: Mode,
     from: Option<&str>,
     form: &Fields,
+    was: Option<&Fields>,
     said: Option<&str>,
 ) -> Response {
     let ui = Ui::current();
@@ -231,14 +296,17 @@ fn form_page(
         @if let Some(said) = said { p.notice.notice-important role="alert" { (said) } }
         @if to_stacks { p.hint { (words::FORM_QUADLET_SAYS) } }
         @if mode == Mode::Edit { p.hint { (words::FORM_EDIT_SAYS) } }
-        @if form.env.lines().any(|line| !line.contains('=') && !line.trim().is_empty()) {
+        @if mode == Mode::Edit && loaded.ways.podman { p.hint { (words::FORM_EDIT_UNSEEN) } }
+        @if form.env.lines().chain(form.labels.lines()).any(|line| !line.contains('=') && !line.trim().is_empty()) {
             p.hint { (words::FORM_KEPT_SAYS) }
         }
+        @if mode == Mode::Edit { (retype_note(&form.retype)) }
         form method="post" action=(ADMIN_MACHINES_CONTAINER_NEW) {
             (hidden_field("id", &loaded.machine.id))
             (hidden_field("mode", mode.key()))
             (shows_addresses())
             @if let Some(from) = from { (hidden_field("from", from)) }
+            @if let Some(was) = was { (was.was_hidden()) }
             (fields(form, loaded.ways.podman))
             button.button type="submit" {
                 @if to_stacks { (words::FORM_TO_STACKS) } @else { (words::FORM_MAKE) }
@@ -258,14 +326,27 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
         .get("from")
         .filter(|name| words::container_name_ok(name))
         .map(str::to_string);
-    let loaded = match load(&context, &who, &id).await {
+    let blank = mode == Mode::Add || from.is_none();
+    let loaded = match load(&context, &who, &id, blank.then_some(ENGINE_WAIT)).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
     if !loaded.ways.quadlet && !loaded.ways.engine || (mode == Mode::Edit && !loaded.ways.engine) {
+        // Not "off" where the host only didn't say which engine it runs.
+        let why = if loaded.engine_silent && writes_stacks(&loaded.machine.allowed) {
+            words::FORM_ENGINE_SILENT
+        } else {
+            words::FORM_OFF
+        };
         return crate::web::pages::admin_stack_edit::problem_page(
             &heading(mode, &loaded.machine.name),
-            words::FORM_OFF,
+            why,
+        );
+    }
+    if let Some(why) = copying_off(mode, from.as_deref(), &loaded.machine.features) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            why,
         );
     }
     let form = match (&from, mode) {
@@ -285,7 +366,11 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
                     );
                 }
                 Ok(details) => {
-                    let mut form = Fields::from_details(&details, loaded.ways.podman);
+                    let mut form = if mode == Mode::Edit {
+                        Fields::for_edit(&details, loaded.ways.podman)
+                    } else {
+                        Fields::from_details(&details, loaded.ways.podman)
+                    };
                     if mode == Mode::Duplicate {
                         form.name = words::copy_name(from);
                     }
@@ -305,7 +390,8 @@ pub async fn new_form(who: TwoStepAdminSession, context: Context) -> Response {
         },
     };
     let said = unnumbered(&form).then_some(words::FORM_PORT_UNNUMBERED);
-    form_page(&loaded, mode, from.as_deref(), &form, said)
+    let was = (mode == Mode::Edit).then_some(&form);
+    form_page(&loaded, mode, from.as_deref(), &form, was, said)
 }
 
 /// Whether a port is written with 0: one that had no fixed number.
@@ -321,6 +407,7 @@ fn review(
     mode: Mode,
     from: Option<&str>,
     form: &Fields,
+    was: Option<&Fields>,
     power: &[String],
     allowed: bool,
 ) -> Response {
@@ -331,7 +418,7 @@ fn review(
         from,
         back: &back,
     };
-    super::container_new_review::page(&asked, form, power, allowed)
+    super::container_new_review::page(&asked, form, was, power, allowed)
 }
 
 pub(super) async fn log(
@@ -358,6 +445,19 @@ pub(super) async fn log(
         .await;
     if let Err(error) = logged {
         crate::web::log_problem(&crate::auth::AuthError::Db(error));
+    }
+}
+
+/// Why saving from an existing container is off here, or `None` where it is
+/// on. A copy is made from the form alone (by Ghostship, or as a `.container`
+/// file written here), so Duplicate is off everywhere. Edit is on where the
+/// host's Ghostship keeps the settings the form doesn't show.
+fn copying_off(mode: Mode, from: Option<&str>, features: &[String]) -> Option<&'static str> {
+    match mode {
+        Mode::Add if from.is_none() => None,
+        Mode::Edit if features.iter().any(|word| word == FEATURE_EDIT_KEEPS) => None,
+        Mode::Edit => Some(words::FORM_EDIT_OFF),
+        Mode::Add | Mode::Duplicate => Some(words::FORM_COPY_OFF),
     }
 }
 
@@ -392,10 +492,17 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     let from = Some(answer(&answers, "from"))
         .filter(|name| words::container_name_ok(name))
         .map(str::to_string);
-    let loaded = match load(&context, &who, &id).await {
+    let loaded = match load(&context, &who, &id, None).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
+    // Also for a form that was already open, or a request made by hand.
+    if let Some(why) = copying_off(mode, from.as_deref(), &loaded.machine.features) {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            why,
+        );
+    }
     if mode != Mode::Add && !from_this_form(&answers) {
         return crate::web::pages::admin_stack_edit::problem_page(
             &heading(mode, &loaded.machine.name),
@@ -403,12 +510,30 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         );
     }
     let form = Fields::from_answers(&answers);
-    let mut spec = match form.spec() {
-        Ok(spec) => spec,
-        Err(said) => return form_page(&loaded, mode, from.as_deref(), &form, Some(said)),
+    // An Edit says what was changed, so that nothing else is touched.
+    let was = (mode == Mode::Edit)
+        .then(|| Fields::was_from(&answers))
+        .flatten();
+    if mode == Mode::Edit && was.is_none() {
+        return crate::web::pages::admin_stack_edit::problem_page(
+            &heading(mode, &loaded.machine.name),
+            words::FORM_REOPEN,
+        );
+    }
+    let was = was.as_ref();
+    let again = |said: &str| form_page(&loaded, mode, from.as_deref(), &form, was, Some(said));
+    let (mut spec, edit) = match was {
+        Some(was) => match form.edit(was) {
+            Ok(edit) => (edit.spec, Some((edit.changed, edit.removed))),
+            Err(said) => return again(said),
+        },
+        None => match form.spec() {
+            Ok(spec) => (spec, None),
+            Err(said) => return again(said),
+        },
     };
     if let Some(problem) = spec_problem(&spec) {
-        return form_page(&loaded, mode, from.as_deref(), &form, Some(&problem));
+        return again(&problem);
     }
     if loaded.ways.quadlet && mode != Mode::Edit {
         let file = [spec.name.as_str(), ".container"].concat();
@@ -422,21 +547,43 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
         .await;
     }
     if !loaded.ways.engine {
-        return form_page(&loaded, mode, from.as_deref(), &form, Some(words::FORM_OFF));
+        return again(words::FORM_OFF);
     }
     let limits = Limits::new(&loaded.machine.allowed, &loaded.bind_roots);
-    let power = more_power(&spec, &limits);
+    let mut power = more_power(&spec, &limits);
+    // What the container already has isn't asked for again.
+    if let Some(had) = was.and_then(|was| was.unlisted().spec().ok()) {
+        let had = more_power(&had, &limits);
+        power.retain(|one| !had.contains(one));
+    }
+    // A folder new to it that may hold Ghostship's own data is said so.
+    let over: Vec<String> = spec
+        .binds
+        .iter()
+        .map(|bind| bind.source.as_str())
+        .filter(|folder| {
+            holds_engine_data(folder) && power.iter().any(|one| one.ends_with(*folder))
+        })
+        .map(words::over_engine_data)
+        .collect();
+    power.extend(over);
     if !power.is_empty() && (answer(&answers, "sure") != "yes" || !limits.powers) {
-        return review(&loaded, mode, from.as_deref(), &form, &power, limits.powers);
+        return review(
+            &loaded,
+            mode,
+            from.as_deref(),
+            &form,
+            was,
+            &power,
+            limits.powers,
+        );
     }
     if let Some(said) = say_addresses(&mut spec, &loaded.machine.features) {
-        return form_page(&loaded, mode, from.as_deref(), &form, Some(said));
+        return again(said);
     }
     let hub = machines::Hub::new(context.state.db.clone());
     let name = spec.name.clone();
-    let came = hub
-        .create(&id, spec, from.clone(), mode == Mode::Edit, form.start)
-        .await;
+    let came = hub.create(&id, spec, from.clone(), edit, form.start).await;
     log(
         &context,
         &who,
@@ -445,10 +592,14 @@ pub async fn new_post(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     )
     .await;
     let (ok, said) = words::answer(&came);
+    // A refused Edit changed nothing: the boxes keep what was typed.
+    if mode == Mode::Edit && matches!(came, Answer::Refused(_) | Answer::NotConnected) {
+        return again(&said);
+    }
     let token = machines::keep_answer(ok, said);
     redirect(
         &[
-            tab_address(&id, Tab::Containers).as_str(),
+            containers_section::address(Part::Containers, Some(&id)).as_str(),
             "&answer=",
             &token,
         ]

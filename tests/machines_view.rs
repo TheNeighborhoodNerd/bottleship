@@ -1023,7 +1023,9 @@ async fn containers_and_usage_look_across_all_machines() {
         .get(&mut admin, "/containers?part=containers&view=table")
         .await;
     assert!(
-        table.body.contains("class=\"container-table ct-list\""),
+        table
+            .body
+            .contains("class=\"container-table ct-list ct-rows\""),
         "{}",
         table.body
     );
@@ -1302,7 +1304,8 @@ async fn details_tab_says_update_ghostship_for_an_old_one() {
         )
         .await;
     assert!(
-        page.body.contains("Add inspect in What this host allows."),
+        page.body
+            .contains("Tick “See settings (secrets hidden)” under What this host allows."),
         "{}",
         page.body
     );
@@ -2354,8 +2357,16 @@ async fn dozzles_alerts_come_over_when_ticked() {
     assert!(rules[0].0.contains("Disk errors") && rules[0].1 == 0);
 }
 
+/// What waits for Confirm is kept by the whole program, by account number:
+/// the tests that import Beszel take turns.
+static BESZEL_IMPORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A Beszel database with made-up rows, as 0.21.2 lays its tables out.
 fn beszel_file() -> Vec<u8> {
+    beszel_file_with("")
+}
+
+fn beszel_file_with(more: &str) -> Vec<u8> {
     let folder = TempDir::new().unwrap();
     let path = folder.path().join("data.db");
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -2375,14 +2386,68 @@ fn beszel_file() -> Vec<u8> {
            INSERT INTO user_settings (id, settings) VALUES ('u', '{"emails":["sam@example.com"],"webhooks":["ntfy://:tk_hunter2@ntfy.example.com/alerts","telegram://1:hunter2@telegram"]}');"#,
     )
     .unwrap();
+    db.execute_batch(more).unwrap();
     drop(db);
     std::fs::read(&path).unwrap()
+}
+
+/// The Beszel import brings its apps' icons (0.0.7).
+#[tokio::test]
+async fn a_beszel_import_brings_icons() {
+    let _turn = BESZEL_IMPORTS.lock().await;
+    let server = Server::with_fetch(std::sync::Arc::new(|path: &str| {
+        if path.ends_with("/index.json") {
+            return Some(br#"[{"Name":"november","Reference":"november","WebP":"Yes"}]"#.to_vec());
+        }
+        Some(b"RIFF\x1a\0\0\0WEBPVP8 pretend".to_vec())
+    }))
+    .await;
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    two_step(&server).await;
+    let file = beszel_file_with(
+        "INSERT INTO network_monitors VALUES
+             (1, '5', 60, 0, 'http', 's1', 'http://november/', '', 0);",
+    );
+    let read = server
+        .upload(
+            &mut admin,
+            "/admin/import/beszel",
+            &[Part::File("file", "data.db", &file)],
+        )
+        .await;
+    let ticket = read
+        .body
+        .split("name=\"ticket\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    let done = server
+        .post(
+            &mut admin,
+            "/admin/import/beszel/confirm",
+            &format!("ticket={ticket}&host-0=leave&host-1=leave&check=0&check=1&check=2&check=3"),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let icon: Option<String> = server
+        .db
+        .read(|db| {
+            db.query_row(
+                "SELECT icon FROM board_apps WHERE name = 'november'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(icon.as_deref(), Some("selfhst:november"));
 }
 
 /// The Import page (2026-12-23): Beszel's setup is shown first, without a
 /// secret, and only what is ticked is saved, once.
 #[tokio::test]
 async fn beszels_setup_comes_over_when_ticked() {
+    let _turn = BESZEL_IMPORTS.lock().await;
     let server = Server::new().await;
     let mut admin = server.signed_in("Sam", PASSWORD).await;
     two_step(&server).await;
@@ -2567,6 +2632,10 @@ async fn old_hosts_list_tabs_forward_to_their_new_sections() {
             "/containers?part=containers&q=web&view=table",
         ),
         ("/machines?tab=stacks", "/containers?part=stacks"),
+        (
+            "/machines?tab=stacks&q=web",
+            "/containers?part=stacks&q=web",
+        ),
         ("/machines?tab=logs", "/containers?part=logs"),
         ("/machines?tab=network", "/admin/network-map?tab=clients"),
         ("/machines?tab=hardware", "/admin/network-map?tab=diagram"),

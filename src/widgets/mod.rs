@@ -187,6 +187,23 @@ pub const MAX_CELLS: usize = 8;
 /// The most numbers a line's graph keeps.
 pub const MAX_GRAPH: usize = 48;
 
+/// The longest name a file may give a graph.
+pub const MAX_GRAPH_NAME_CHARS: usize = 60;
+
+/// The highest a file may set the least top of a graph's scale: a graph's
+/// numbers stay under it.
+pub const MAX_GRAPH_TOP: u64 = 1_000_000_000_000;
+
+/// A graph's name from a file: fixed words, so nothing an app answers can get
+/// into it.
+pub fn graph_name_ok(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= MAX_GRAPH_NAME_CHARS
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '{' | '}'))
+}
+
 /// One line on a widget.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -222,6 +239,8 @@ pub struct Line {
     pub graph: Vec<i64>,
     /// The graph's name, when it isn't the last day's.
     pub graph_label: Option<String>,
+    /// The least the top of the graph's scale may be; `None` for the usual.
+    pub graph_top: Option<u64>,
     /// A heading the line stands under (#588), drawn once over the lines
     /// that share it. A line with no `main` is only its heading.
     pub heading: Option<String>,
@@ -251,6 +270,17 @@ impl Line {
     pub fn with_graph(mut self, mut numbers: Vec<i64>) -> Self {
         numbers.drain(..numbers.len().saturating_sub(MAX_GRAPH));
         self.graph = numbers;
+        self
+    }
+
+    /// Names the graph and sets the least top of its scale; what is empty or
+    /// out of range is left as usual.
+    #[must_use]
+    pub fn graph_shown_as(mut self, name: Option<&str>, least_top: Option<u64>) -> Self {
+        self.graph_label = name
+            .map(|name| name.trim().chars().take(MAX_TEXT_CHARS).collect::<String>())
+            .filter(|name| !name.is_empty());
+        self.graph_top = least_top.filter(|top| (1..=MAX_GRAPH_TOP).contains(top));
         self
     }
 
@@ -285,6 +315,7 @@ impl Line {
             code: None,
             graph: Vec::new(),
             graph_label: None,
+            graph_top: None,
             heading: None,
             from: None,
             source: String::new(),
@@ -536,7 +567,8 @@ pub fn to_stored_up_to(lines: &[Line], most: usize) -> String {
                     "look": line.look.key(), "bar": bar,
                     "cells": cells, "total": line.total, "picture": line.picture, "link": line.link,
                     "code": line.code, "graph": line.graph, "from": line.from,
-                    "graph_label": line.graph_label, "heading": line.heading,
+                    "graph_label": line.graph_label, "graph_top": line.graph_top,
+                    "heading": line.heading,
                     "shared": line.shared.as_ref().map(|shared| json!({
                         "main": shared.main, "sub": shared.sub, "hidden_cells": shared.hidden_cells })) })
         })
@@ -591,7 +623,7 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
                 })
                 .collect();
             let text = |name: &str| line.get(name).and_then(Value::as_str).map(str::to_string);
-            let mut read = Some(
+            Some(
                 Line::new(
                     line.get("main")?.as_str()?,
                     line.get("sub").and_then(Value::as_str).unwrap_or(""),
@@ -616,10 +648,12 @@ pub fn from_stored_up_to(stored: &str, most: usize) -> Vec<Line> {
                 )
                 .named_from(line.get("from").and_then(Value::as_str).map(str::to_string))
                 .headed(text("heading"))
+                .graph_shown_as(
+                    text("graph_label").as_deref(),
+                    line.get("graph_top").and_then(Value::as_u64),
+                )
                 .shared_as_stored(line.get("shared")),
-            )?;
-            read.graph_label = text("graph_label");
-            Some(read)
+            )
         })
         .take(most)
         .collect()

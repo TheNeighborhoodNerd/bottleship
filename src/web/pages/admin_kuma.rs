@@ -21,10 +21,11 @@ use crate::auth::{AdminSession, TwoStepAdminSession};
 use crate::dashboards::check::{LookedUp, look_up_all};
 use crate::uptime::kuma::{self, Becomes, KumaCheck, Note, Planned, Refused, Why};
 use crate::uptime::probes::Probe;
+use crate::uptime::removed::Removed;
 use crate::web::confirm::Confirmed;
 use crate::web::pages::common::{
-    ADMIN_UPTIME, ADMIN_UPTIME_IMPORT, ADMIN_UPTIME_IMPORT_CONFIRM, answer, redirect, server_error,
-    tell_admin_after,
+    ADMIN_MONITOR, ADMIN_UPTIME, ADMIN_UPTIME_IMPORT, ADMIN_UPTIME_IMPORT_CONFIRM, answer,
+    redirect, server_error, tell_admin_after,
 };
 use crate::web::text::Text;
 use crate::web::ui::{
@@ -90,7 +91,8 @@ pub async fn show(_: AdminSession, context: Context) -> Response {
         _ => None,
     };
     let host = on_hosts(&context).await;
-    upload_page(&ui, &host, None, message)
+    let two_step = super::common::two_step(&context);
+    upload_page(&ui, two_step, &host, None, message)
 }
 
 async fn on_hosts(context: &Context) -> maud::Markup {
@@ -101,6 +103,7 @@ async fn on_hosts(context: &Context) -> maud::Markup {
 /// `host`: the hosts Kuma was found on, to bring it from.
 fn upload_page(
     ui: &Ui,
+    two_step: bool,
     host: &maud::Markup,
     problem: Option<Text>,
     message: Option<Text>,
@@ -112,6 +115,10 @@ fn upload_page(
             (notice(ui, NoticeKind::Important, message))
         }
         p { (ui.t(Text::KumaImportIntro)) }
+        // Said before a file is chosen, not after it has gone up.
+        @if !two_step {
+            (crate::web::ui::two_factor_gate(ui, Text::ImportNeedsTwoStep))
+        }
         (host)
         @if !host.0.is_empty() { h2 { (crate::imports::words::FROM_HERE) } }
         ul {
@@ -126,8 +133,10 @@ fn upload_page(
                 problem,
                 accept: ".db,.json,.sqlite,application/json",
             }))
+            (super::admin_import_known::button("kuma"))
             (submit_button(ui, Text::KumaImportReadButton))
         }
+        script src=(crate::web::assets::IMPORT_KNOWN_SCRIPT_PATH) defer {}
     };
     page(ui, Text::KumaImportTitle, false, main)
 }
@@ -190,19 +199,21 @@ pub async fn read(who: AdminSession, uploaded: Result<UploadedSite, Response>) -
     let UploadedSite { context, file, .. } = match uploaded {
         Ok(uploaded) => uploaded,
         Err(refused) if refused.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE => {
-            return upload_page(&ui, &html! {}, Some(Text::KumaTooBig), None);
+            return upload_page(&ui, true, &html! {}, Some(Text::KumaTooBig), None);
         }
         Err(refused) => return refused,
     };
     let Some(upload) = file else {
         let host = on_hosts(&context).await;
-        return upload_page(&ui, &host, Some(Text::KumaNoFile), None);
+        let two_step = super::common::two_step(&context);
+        return upload_page(&ui, two_step, &host, Some(Text::KumaNoFile), None);
     };
     let checks = match tokio::task::spawn_blocking(move || read_upload(upload)).await {
         Ok(Ok(checks)) => checks,
         Ok(Err(refused)) => {
             let host = on_hosts(&context).await;
-            return upload_page(&ui, &host, Some(refused_text(refused)), None);
+            let two_step = super::common::two_step(&context);
+            return upload_page(&ui, two_step, &host, Some(refused_text(refused)), None);
         }
         Err(_) => return server_error(crate::auth::AuthError::Interrupted),
     };
@@ -329,6 +340,8 @@ async fn review(who: &AdminSession, context: &Context, checks: Vec<KumaCheck>) -
                 }))
             }
         }
+        // Here, as the same file again may bring nothing and have no last page.
+        (stays_off_markup(&ui, &kuma::stays_off(&shown)))
         @if two_step && !coming.is_empty() {
             form method="post" action=(ADMIN_UPTIME_IMPORT_CONFIRM) {
                 (hidden_field("ticket", &ticket))
@@ -420,6 +433,9 @@ pub(super) fn why_markup(ui: &Ui, why: &Why) -> Markup {
         Why::DnsType(kind) => html! { (ui.t(Text::KumaWhyDnsType)) (' ') code { (kind) } },
         Why::DnsConditions => html! { (ui.t(Text::KumaWhyDnsConditions)) },
         Why::AlreadyChecked(name) => html! { (ui.t(Text::KumaWhyAlready)) (' ') strong { (name) } },
+        Why::CheckRemoved(gone) => {
+            html! { (ui.t(Text::KumaWhyRemoved)) (' ') strong { (gone.name) } }
+        }
         Why::SameAs(name) => html! { (ui.t(Text::KumaWhySameAs)) (' ') strong { (name) } },
         Why::TooMany => {
             html! { (ui.t(Text::KumaWhyTooMany { most: crate::uptime::probes::MOST })) }
@@ -428,9 +444,26 @@ pub(super) fn why_markup(ui: &Ui, why: &Why) -> Markup {
     }
 }
 
-/// Gives the new apps icons from the library, by their address and name,
-/// as the Homarr import does (only downloaded while that is switched on).
-/// Nothing is fetched from Kuma's addresses. One not found, or not in time,
+/// The addresses an import left unchecked because their check is off, and
+/// where to turn one on. Nothing when there are none.
+pub(super) fn stays_off_markup(ui: &Ui, off: &[Removed]) -> Markup {
+    html! {
+        @if !off.is_empty() {
+            (crate::web::ui::section(ui, "stays-off-heading", Text::ImportStaysOffHeading, Some(html! { (ui.t(Text::ImportStaysOffHint)) }), html! {
+                ul {
+                    @for one in off {
+                        li { strong { (one.name) } (' ') code { (one.address) } }
+                    }
+                }
+                p { a href=([ADMIN_MONITOR, "#monitor-removed"].concat()) { (ui.t(Text::ImportStaysOffLink)) } }
+            }))
+        }
+    }
+}
+
+/// Gives the new apps icons, as the Homarr import does: the library's, by
+/// their address and name, else the app's own favicon (only downloaded while
+/// icon downloads are switched on). An app with neither, or not done in time,
 /// is left without.
 pub(super) async fn fetch_icons(
     who: &TwoStepAdminSession,
@@ -443,28 +476,29 @@ pub(super) async fn fetch_icons(
         return given;
     };
     let until = tokio::time::Instant::now() + ICONS;
-    for (id, name, address) in apps {
-        for slug in crate::icons::names_for(address, name) {
-            let picking = context.state.icons.pick(&who, &slug, on, now());
-            match tokio::time::timeout_at(until, picking).await {
-                Ok(Ok(Ok(()))) => {
-                    let icon = crate::sidebar::Icon::Selfhst(slug).word();
-                    match context
-                        .dashboards()
-                        .set_board_app_icon(&who, *id, &icon)
-                        .await
-                    {
-                        Ok(true) => given += 1,
-                        Ok(false) => {}
-                        Err(error) => {
-                            crate::web::log_problem(&error);
-                            return given;
-                        }
-                    }
-                    break;
-                }
-                Ok(_) => {}
-                Err(_) => return given,
+    let asked: Vec<(Vec<String>, String)> = apps
+        .iter()
+        .map(|(_, name, address)| (crate::icons::names_for(address, name), address.clone()))
+        .collect();
+    let icons = context
+        .state
+        .icons
+        .find_all(&who, &asked, on, until, now())
+        .await;
+    for ((id, _, _), icon) in apps.iter().zip(icons) {
+        let Some(icon) = icon else {
+            continue;
+        };
+        match context
+            .dashboards()
+            .set_board_app_icon(&who, *id, &icon)
+            .await
+        {
+            Ok(true) => given += 1,
+            Ok(false) => {}
+            Err(error) => {
+                crate::web::log_problem(&error);
+                return given;
             }
         }
     }
@@ -512,6 +546,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
             p { (ui.t(Text::KumaRefusedNow)) }
             ul { @for name in &made.refused_now { li { (name) } } }
         }
+        (stays_off_markup(&ui, &made.stays_off))
         p { a href=(ADMIN_UPTIME) { (ui.t(Text::UptimeBackToChecks)) } }
     };
     page(&ui, Text::KumaDoneTitle, false, main)

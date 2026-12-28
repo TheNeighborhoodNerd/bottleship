@@ -3,12 +3,12 @@
   "key": "immich",
   "name": "Immich",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Immich: Account Settings, API Keys. An admin's key with server.statistics and server.storage."},
   "find": {
     "images": [
       "ghcr.io/immich-app/immich-server"
     ],
-    "port": 2283,
-    "key_hint": "In Immich: Account Settings, API Keys"
+    "port": 2283
   },
   "needs_key": true,
   "sign_in": {

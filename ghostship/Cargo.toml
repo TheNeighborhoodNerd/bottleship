@@ -1,15 +1,15 @@
 [package]
 name = "ghostship"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 description = "Ghostship, the Bottleship agent: one per machine, no open port, signed requests only (step 44)."
 
 [dependencies]
-ghostship-proto = { version = "=0.0.6", path = "proto" }
+ghostship-proto = { version = "=0.0.7", path = "proto" }
 # All container engine work (C5 task 1): one library Ghostship imports.
-ghostship-engine = { version = "=0.0.6", path = "engine" }
+ghostship-engine = { version = "=0.0.7", path = "engine" }
 tokio = { version = "=1.54.1", default-features = false, features = ["fs", "io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # The outgoing WebSocket to Bottleship (the same version axum uses there). TLS through rustls
 # with the system's certificate authorities, for a Bottleship behind Caddy's https.
@@ -78,6 +78,9 @@ libvirt-pure = { version = "=0.1.1", default-features = false }
 # Reading the one XML document each machine gives (its network cards' hardware addresses). Already
 # in the tree (Bottleship uses it); parsing only, no network.
 roxmltree = { version = "=0.21.2", default-features = false, features = ["std"] }
+# Version labels of Ghostship's own images, for the never-older rule of "Update Ghostship".
+# Already in the tree (Bottleship uses it).
+semver = { version = "=1.0.28", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

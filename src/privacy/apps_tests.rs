@@ -51,6 +51,7 @@ fn run_container(db: &Connection, images: &[&str]) {
         .iter()
         .map(|image| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "c".into(),

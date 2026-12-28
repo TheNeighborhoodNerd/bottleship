@@ -1125,14 +1125,14 @@ look_for_bottleship() {
     IMAGE=${IMAGE:-$DEFAULT_IMAGE}
     if [ "$TRAEFIK_MODE" = rootful ] && [ "$PROXY_NAME" = Traefik ]; then
         refuse "your Traefik runs in Podman as root, and this script installs Bottleship only as your own account. Install it as root first: https://github.com/TheNeighborhoodNerd/bottleship/blob/main/docs/INSTALL.md"
-    elif [ "$TRAEFIK_MODE:$PROXY_NAME" != docker:Traefik ] && command -v podman > /dev/null && version_at_least "$(podman_version)" 4.4; then
+    elif [ "$TRAEFIK_MODE:$PROXY_NAME" != docker:Traefik ] && command -v podman > /dev/null && version_at_least "$(podman_version)" 4.6; then
         MODE=rootless
         UNIT_FILE=$USER_UNITS/bottleship.container
     elif command -v docker > /dev/null && $DOCKER compose version > /dev/null 2>&1; then
         MODE=docker
         COMPOSE_DIR=$COMPOSE_NEW
     else
-        refuse "it needs Podman 4.4 or newer. Install it (sudo apt install podman), then run this again."
+        refuse "it needs Podman 4.6 or newer. Install it (sudo apt install podman), then run this again."
     fi
     using=$(sudo ss -Hltn "sport = :$PORT" 2> /dev/null)
     [ -z "$using" ] || refuse "something already uses port $PORT. If that is Bottleship, its container must be named \"bottleship\"."

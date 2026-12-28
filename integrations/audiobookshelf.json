@@ -3,9 +3,9 @@
   "key": "audiobookshelf",
   "name": "Audiobookshelf",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Audiobookshelf: Settings, API Keys, Add API Key, for an admin user."},
   "find": {
-    "images": ["ghcr.io/advplyr/audiobookshelf"],
-    "key_hint": "In Audiobookshelf: Settings, API Keys"
+    "images": ["ghcr.io/advplyr/audiobookshelf"]
   },
   "needs_key": true,
   "private": true,

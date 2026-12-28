@@ -317,7 +317,7 @@ async fn measure_one_shot(docker: &Docker) -> (usize, Vec<(String, Sample)>) {
         .into_iter()
         .filter_map(|summary| summary.names?.into_iter().next())
         .map(|name| name.trim_start_matches('/').to_string())
-        .filter(|name| crate::containers::name_ok(name))
+        .filter(|name| crate::containers::name_ok(name) && !crate::pods::is_infra(name))
         .take(MAX_USAGE)
         .collect();
     let count = names.len();
@@ -380,7 +380,7 @@ async fn measure(docker: &Docker) -> Vec<(String, Sample)> {
         .into_iter()
         .filter_map(|summary| summary.names?.into_iter().next())
         .map(|name| name.trim_start_matches('/').to_string())
-        .filter(|name| crate::containers::name_ok(name))
+        .filter(|name| crate::containers::name_ok(name) && !crate::pods::is_infra(name))
         .take(MAX_USAGE)
         .collect();
     let podman = engine_is_podman(docker).await;

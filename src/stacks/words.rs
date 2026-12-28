@@ -67,6 +67,9 @@ pub const SETTINGS_GUIDE: &str =
     "How to turn them on: the Stacks part of the Ghostship guide (docs/GHOSTSHIP.md).";
 pub const OUTPUT: &str = "What the host said";
 pub const NO_UNITS: &str = "No services yet: deploy to start them.";
+// Only looking: "nothing was done" here reads as if said of the change just asked for.
+pub const FILES_NOT_CONNECTED: &str = "The host isn't connected, so its files can't be shown now.";
+pub const FILES_NO_ANSWER: &str = "No answer came from the host, so its files can't be shown now.";
 
 pub fn source(how: &str) -> String {
     let how = match how {
@@ -141,6 +144,12 @@ pub fn power(file: &str, power: &super::review::Power) -> String {
         Power::Devices(list) => format!("{file} gets devices: {}.", list.join(", ")),
         Power::Caps(list) => format!("{file} adds capabilities: {}.", list.join(", ")),
     }
+}
+
+pub fn over_engine_data(file: &str, folder: &str) -> String {
+    format!(
+        "{file} mounts {folder}, which can hold Ghostship's own data: the host's key and what it allows could be read there."
+    )
 }
 
 /// For the activity log.
@@ -297,6 +306,8 @@ pub fn template_folder_hint(limits: &ghostship_proto::stacks::powers::Limits) ->
 
 pub const GIT_HEADING: &str = "Deploy from Git";
 pub const GIT_INTRO: &str = "Bottleship takes only the stack's files from the repository. It never runs anything from it and never builds images.";
+pub const GIT_DOT_ENV: &str =
+    "A .env in the repository isn't used; the stack's own .env is made and changed in its editor.";
 pub const GIT_KIND_LABEL: &str = "Git host";
 pub const GIT_KIND_FORGEJO: &str = "Forgejo or Gitea";
 pub const GIT_KIND_GITHUB: &str = "GitHub";
@@ -474,6 +485,20 @@ pub fn job_queued(count: usize) -> String {
         1 => "Queued 1 update.".to_string(),
         _ => format!("Queued {count} updates."),
     }
+}
+
+/// Said after the count, so why a waiting update wasn't queued is there.
+pub fn job_held(names: &[String]) -> String {
+    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+    let more = if names.len() > shown.len() {
+        " and others"
+    } else {
+        ""
+    };
+    format!(
+        " Left out, as it was put back last time: {}{more}. Press Update to try again.",
+        shown.join(", ")
+    )
 }
 
 pub fn job_failed(why: &str) -> String {

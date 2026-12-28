@@ -3,6 +3,7 @@
   "key": "jellystat",
   "name": "Jellystat",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": [
       "cyfershepard/jellystat"

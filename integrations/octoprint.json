@@ -3,9 +3,9 @@
   "key": "octoprint",
   "name": "OctoPrint",
   "version": "1.0.0",
+  "ask": {"boxes": ["Application key"], "hint": "In OctoPrint: Settings, Application Keys."},
   "find": {
-    "images": ["octoprint/octoprint"],
-    "key_hint": "In OctoPrint: Settings, Application Keys"
+    "images": ["octoprint/octoprint"]
   },
   "needs_key": true,
   "private": true,

@@ -3,6 +3,7 @@
   "key": "mastodon-admin",
   "name": "Mastodon (with admin reads)",
   "version": "1.0.1",
+  "ask": {"boxes": ["Access token"], "hint": "In Mastodon: Preferences, Development, New application, with admin:read:reports and admin:read:accounts."},
   "needs_key": true,
   "health": {
     "path": "/api/v2/instance"

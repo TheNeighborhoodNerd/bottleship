@@ -757,9 +757,23 @@ async fn a_form_sign_in_without_a_cookie_or_with_401_is_refused() {
     let refused =
         bottleship::integrations::run(&integration, &target(&address), Some("a:b"), 0).await;
     assert_eq!(refused, Err(Problem::Refused));
-    // No colon: not a username and password.
+    // No colon: an API key, sent as one and never to the sign-in page.
+    let (address, seen) = pretend_app(|_| ("403 Forbidden".into(), String::new())).await;
     let refused =
         bottleship::integrations::run(&integration, &target(&address), Some("nocolon"), 0).await;
+    assert_eq!(refused, Err(Problem::Refused));
+    {
+        let seen = seen.lock().unwrap();
+        assert!(!seen.is_empty());
+        for request in seen.iter() {
+            assert_ne!(request.1, "/api/v2/auth/login");
+            assert_eq!(header(request, "authorization"), Some("Bearer nocolon"));
+        }
+    }
+    // An app with only this way to sign in: not a username and password.
+    let only_form = built_in("freshrss").unwrap();
+    let refused =
+        bottleship::integrations::run(&only_form, &target(&address), Some("nocolon"), 0).await;
     assert_eq!(refused, Err(Problem::NoKey));
 }
 
@@ -6149,4 +6163,64 @@ fn prometheus_and_grafana_say_what_is_up_and_firing() {
         shown_read("grafana", 1, &serde_json::json!([])),
         [pair("0", "Alerts firing")]
     );
+}
+
+/// A made-up file whose line has a graph, with `extra` settings and `name` as
+/// the word that may name it.
+fn graphed(extra: &str, name: &str) -> Result<bottleship::integrations::Integration, String> {
+    let name = serde_json::to_string(name).unwrap();
+    let file = format!(
+        r#"{{"format": 1, "key": "birds", "name": "Birds", "version": "1.0.0", "needs_key": false,
+            "reads": [{{"path": "/q", "rows": "", "lines": [{{"main": ["bird"], "graph": "hours"{extra}}}]}}],
+            "words": {{"bird": "{{name}}", "by_hour": {name}}}}}"#
+    );
+    bottleship::integrations::read(file.as_bytes()).map_err(|refused| format!("{refused:?}"))
+}
+
+#[test]
+fn a_file_may_name_a_graph_and_set_its_scale() {
+    let answer = serde_json::json!([{"name": "Wren", "hours": [0, 2, 5]}]);
+    let drawn = |file: &bottleship::integrations::Integration| {
+        lines_from(file, &file.reads[0], &answer, RECORDED_AT).unwrap()
+    };
+    // Without the settings: no name of its own, the usual scale.
+    let plain = drawn(&graphed("", "Today, by hour").unwrap());
+    assert_eq!(plain[0].graph, [0, 2, 5]);
+    assert_eq!(
+        (plain[0].graph_label.clone(), plain[0].graph_top),
+        (None, None)
+    );
+
+    let set = drawn(
+        &graphed(
+            r#", "graph_name": "by_hour", "graph_least_top": 1"#,
+            "Today, by hour",
+        )
+        .unwrap(),
+    );
+    assert_eq!(set[0].graph_label.as_deref(), Some("Today, by hour"));
+    assert_eq!(set[0].graph_top, Some(1));
+    // Both are kept with the line, and checked again as they are read.
+    let kept = bottleship::widgets::to_stored(&set);
+    assert_eq!(bottleship::widgets::from_stored(&kept), set);
+    let odd = kept.replace(r#""graph_top":1"#, r#""graph_top":0"#);
+    assert_eq!(bottleship::widgets::from_stored(&odd)[0].graph_top, None);
+
+    // Refused: a name from the answer, too long, empty or missing; a scale
+    // out of range; either one without a graph.
+    let named = r#", "graph_name": "by_hour""#;
+    assert!(graphed(named, &"n".repeat(60)).is_ok());
+    for name in ["{name} today", "", "  ", "a\nb", &"n".repeat(61)] {
+        assert!(graphed(named, name).is_err(), "{name:?}");
+    }
+    assert!(graphed(r#", "graph_name": "nowhere""#, "Hours").is_err());
+    assert!(graphed(r#", "graph_least_top": 1000000000000"#, "Hours").is_ok());
+    for top in ["0", "-1", "1.5", "1000000000001", "\"5\""] {
+        let extra = format!(r#", "graph_least_top": {top}"#);
+        assert!(graphed(&extra, "Hours").is_err(), "{top}");
+    }
+    let bare = r#"{"format": 1, "key": "birds", "name": "Birds", "version": "1.0.0", "needs_key": false,
+        "reads": [{"path": "/q", "lines": [{"main": ["n"], "graph_least_top": 1}]}],
+        "words": {"n": "Birds"}}"#;
+    assert!(bottleship::integrations::read(bare.as_bytes()).is_err());
 }

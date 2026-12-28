@@ -24,6 +24,7 @@ pub mod host_live;
 pub mod host_sheets;
 pub mod hostwatch;
 pub mod images;
+pub mod import_files;
 pub mod inspect;
 pub mod inventory;
 pub mod kinds;
@@ -31,14 +32,17 @@ pub mod labels;
 pub mod lldp;
 pub mod logs;
 pub mod net;
+pub mod own_file;
 pub mod passkey;
 pub mod podman;
 pub mod processes;
+pub mod progress;
 pub mod protected;
 pub mod raw_inspect;
 pub mod registries;
 pub mod reveal;
 pub mod scan;
+pub mod self_update;
 pub mod services;
 pub mod snmp;
 pub mod stacks;
@@ -158,12 +162,18 @@ pub const ALLOW_WORDS: &[&str] = &[
     "disks_change",
     "network_change",
     "accounts_change",
+    // Copying the files an import knows by name out of one folder the host
+    // gives for it, for a day (2026-12-25). Machine only: they can hold
+    // passwords.
+    "import_files",
+    // The "Update Ghostship" button.
+    "update_ghostship",
 ];
 
 /// Words only the host's own `GHOSTSHIP_ALLOW` can give: with these a
 /// Bottleship that is broken into could change the host, or read secrets
 /// from it.
-pub const HOST_ONLY_WORDS: [&str; 10] = [
+pub const HOST_ONLY_WORDS: [&str; 11] = [
     "unit_control",
     "prune_volumes",
     "stack_read",
@@ -174,14 +184,16 @@ pub const HOST_ONLY_WORDS: [&str; 10] = [
     "disks_change",
     "network_change",
     "accounts_change",
+    "import_files",
 ];
 
-/// Words that only look (#628): the host's own Ghostship code turns them on
-/// and off from Bottleship, where the host has what they need. A passkey
+/// Words the host's own Ghostship code turns on and off from Bottleship
+/// (#628), where the host has what they need: those that only look, and
+/// updating Ghostship itself. A passkey
 /// can't: a Bottleship that is broken into could ask for one during a
 /// sign-in. The host says which ones it can do
 /// ([`FromGhostship::Allowed`], `by_code`).
-pub const CODE_ONLY_WORDS: [&str; 12] = [
+pub const CODE_ONLY_WORDS: [&str; 13] = [
     "sweep",
     "suricata",
     "hostwatch",
@@ -194,6 +206,7 @@ pub const CODE_ONLY_WORDS: [&str; 12] = [
     "disks_read",
     "network_read",
     "accounts_read",
+    "update_ghostship",
 ];
 
 /// Why something on the channel was refused.
@@ -742,7 +755,24 @@ pub enum FromGhostship {
             skip_serializing_if = "updates::is_false"
         )]
         keeps_mark: bool,
+        /// The id of the request this ends, so it can't end another one.
+        /// Older ends leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<u64>,
     },
+    /// What an update is doing now (#686), after
+    /// [`ToGhostship::ProgressAsk`].
+    UpdateProgress(progress::UpdateProgress),
+    /// Whether the button works here ([`self_update`]).
+    SelfUpdateStatus(self_update::Status),
+    /// The answer to [`ToGhostship::SelfUpdate`]: started, or why not.
+    SelfUpdateAnswer {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<self_update::Blocked>,
+    },
+    /// What the last run did.
+    SelfUpdateDone(self_update::Outcome),
     /// What happened while Ghostship couldn't reach Bottleship (step 44e):
     /// sent once, after Hello, on the first connection back.
     Away(AwaySummary),
@@ -810,6 +840,12 @@ pub enum FromGhostship {
         id: u64,
         done: app_files::AppFilesDone,
     },
+    /// Files an import knows, found or copied, answering
+    /// [`ToGhostship::ImportFiles`].
+    ImportFiles {
+        id: u64,
+        done: import_files::Done,
+    },
     /// The machine's own templates listed, or one's text, answering
     /// [`ToGhostship::Templates`].
     Templates {
@@ -822,6 +858,11 @@ pub enum FromGhostship {
         id: u64,
         events: Vec<events::EngineEvent>,
         cut: bool,
+    },
+    /// What Ghostship was started with, answering [`ToGhostship::OwnFile`].
+    OwnFile {
+        id: u64,
+        file: Box<own_file::OwnFile>,
     },
     /// The machine's engine, answering [`ToGhostship::EngineInfo`].
     EngineInfo {
@@ -1078,10 +1119,23 @@ pub const MAX_NEIGHBOURS: usize = 1000;
 /// is never shown as something it isn't.
 pub const MAX_DEVICE_NAME: usize = 64;
 
+/// The most feature words Bottleship reads from one Hello. Bottleship 0.0.6
+/// and older read the first 64, so a newer word goes at the end of the list.
+pub const MAX_FEATURES: usize = 96;
+
+/// The most characters those words take, joined by commas: the room they are
+/// kept in.
+pub const MAX_FEATURES_LENGTH: usize = 1000;
+
 /// In a Hello: this Ghostship runs with an older file, to be replaced by the
 /// one Bottleship shows. Not a thing it can do, but this list is stored for
 /// each machine already.
 pub const FEATURE_OLD_FILE: &str = "old_file";
+
+/// In a Hello: AppArmor keeps this Ghostship off a system bus it was given
+/// (#683), so what goes through systemd is refused until its file has one
+/// more line. Not a thing it can do, like [`FEATURE_OLD_FILE`].
+pub const FEATURE_BUS_BLOCKED: &str = "apparmor_bus";
 
 /// In a Hello: this Ghostship can send device names (step 52), once
 /// Bottleship asks with [`ToGhostship::NamesWanted`].
@@ -1199,7 +1253,15 @@ pub struct AwayUpdate {
     pub outcome: UpdateOutcome,
     /// Ghostship's words for it (as in a live `Updated`).
     pub message: String,
+    /// As in a live `Updated`. Sent only after [`ToGhostship::UpdateIds`]:
+    /// an older Bottleship refuses a summary with a field it doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
 }
+
+/// The feature word of a Ghostship that says which request an update's
+/// outcome ends.
+pub const FEATURE_UPDATE_IDS: &str = "update_ids";
 
 /// The most things and updates one summary carries.
 pub const MAX_AWAY_ITEMS: usize = 50;
@@ -1264,6 +1326,13 @@ pub enum ToGhostship {
     /// The summary with this id is stored: Ghostship may forget it (step
     /// 44e).
     AwayKept(AwayKept),
+    /// Say whether the button works here, and what the last run did: only
+    /// to a Ghostship listing [`self_update::FEATURE_SELF_UPDATE`].
+    SelfUpdateAsk(Ping),
+    /// Update Ghostship now.
+    SelfUpdate(self_update::Request),
+    /// The run's outcome is stored.
+    SelfUpdateKept(self_update::Kept),
     /// This machine watches Bottleship (step 44f): the alerts to send if
     /// Bottleship stops answering, and when it answers again, prepared by
     /// Bottleship (empty lists: it no longer watches).
@@ -1365,6 +1434,10 @@ pub enum ToGhostship {
     /// Copy one known app's file to import it, only to a Ghostship whose
     /// Hello lists [`app_files::FEATURE_APP_FILES`]; needs `app_files`.
     AppFiles(app_files::AppFilesRequest),
+    /// Find or copy a file an import knows by name, only to a Ghostship
+    /// whose Hello lists [`import_files::FEATURE`]; needs `import_files`
+    /// and the folder for it.
+    ImportFiles(import_files::Request),
     /// An admin's own app templates on the machine (C5 Task 14), only to a
     /// Ghostship whose Hello lists
     /// [`custom_templates::FEATURE_CUSTOM_TEMPLATES`]; needs `stack_write`.
@@ -1414,10 +1487,20 @@ pub enum ToGhostship {
     /// The log and event alert rules to apply (C6), only to a Ghostship whose Hello lists
     /// [`alerts::FEATURE_ALERT_RULES`].
     WatchRules(alerts::WatchRules),
+    /// What it was started with, for a new file that keeps it (#685). Only to
+    /// a Ghostship whose Hello lists [`own_file::FEATURE_OWN_FILE`].
+    OwnFile(own_file::OwnFileRequest),
     /// Bottleship keeps update reports (C2): sent once per session, only to
     /// a Ghostship whose Hello lists [`updates::FEATURE_UPDATE_CHECK`].
     /// Until it comes, Ghostship sends no [`FromGhostship::UpdateReport`].
     UpdatesWanted(Ping),
+    /// This Bottleship shows what an update is doing (#686): to a Ghostship
+    /// whose Hello lists [`progress::FEATURE_UPDATE_PROGRESS`], once a
+    /// session. Until then Ghostship sends no progress.
+    ProgressAsk(Ping),
+    /// Bottleship reads [`AwayUpdate::request`] (sent to a Ghostship that
+    /// lists [`FEATURE_UPDATE_IDS`], before anything that brings a summary).
+    UpdateIds(Ping),
     /// "Check now": check for newer images, at most every
     /// [`updates::CHECK_GAP_SECONDS`]; answered with a `Result`, then a
     /// report. Needs `update`.
@@ -1818,6 +1901,9 @@ impl ToGhostship {
             | Self::IdentifyWanted(ping)
             | Self::UnitsWanted(ping)
             | Self::UpdatesWanted(ping)
+            | Self::ProgressAsk(ping)
+            | Self::UpdateIds(ping)
+            | Self::SelfUpdateAsk(ping)
             | Self::RegistriesWanted(ping) => ping.at,
             Self::Action(request) => request.at,
             Self::Unlock(request) => request.at,
@@ -1825,6 +1911,8 @@ impl ToGhostship {
             Self::ApproveAllowed(request) => request.at,
             Self::Logs(request) => request.at,
             Self::AwayKept(kept) => kept.at,
+            Self::SelfUpdate(request) => request.at,
+            Self::SelfUpdateKept(kept) => kept.at,
             Self::Watch(watch) => watch.at,
             Self::Inventory(request) => request.at,
             Self::SecurityWanted(ping) => ping.at,
@@ -1854,6 +1942,7 @@ impl ToGhostship {
             Self::Pods(request) => request.at,
             Self::PodAction(request) => request.at,
             Self::WatchRules(rules) => rules.at,
+            Self::OwnFile(request) => request.at,
             Self::CheckUpdates(request) => request.at,
             Self::ContainersNow(request) => request.at,
             Self::RegistryLogin(request) => request.at,
@@ -1869,6 +1958,7 @@ impl ToGhostship {
             Self::Events(request) => request.at,
             Self::Images(request) => request.at,
             Self::AppFiles(request) => request.at,
+            Self::ImportFiles(request) => request.at,
             Self::Templates(request) => request.at,
             Self::TerminalInput(input) => input.at,
             Self::TerminalResize(resize) => resize.at,
@@ -1892,16 +1982,22 @@ impl ToGhostship {
             | Self::UnitsWanted(_)
             | Self::WatchRules(_)
             | Self::UpdatesWanted(_)
+            | Self::ProgressAsk(_)
+            | Self::UpdateIds(_)
+            | Self::SelfUpdateAsk(_)
+            | Self::SelfUpdateKept(_)
             | Self::RegistriesWanted(_)
             | Self::TerminalInput(_)
             | Self::TerminalResize(_)
             | Self::TerminalClose(_) => None,
             Self::TerminalOpen(request) => Some(request.id),
+            Self::SelfUpdate(request) => Some(request.id),
             Self::EngineInfo(request) => Some(request.id),
             Self::StorageCreate(request) => Some(request.id),
             Self::Events(request) => Some(request.id),
             Self::Images(request) => Some(request.id),
             Self::AppFiles(request) => Some(request.id),
+            Self::ImportFiles(request) => Some(request.id),
             Self::Templates(request) => Some(request.id),
             Self::Action(request) => Some(request.id),
             Self::Unlock(request) => Some(request.id),
@@ -1934,6 +2030,7 @@ impl ToGhostship {
             Self::LogsRange(request) => Some(request.id),
             Self::Pods(request) => Some(request.id),
             Self::PodAction(request) => Some(request.id),
+            Self::OwnFile(request) => Some(request.id),
             Self::CheckUpdates(request) => Some(request.id),
             Self::ContainersNow(request) => Some(request.id),
             Self::RegistryLogin(request) => Some(request.id),
@@ -2370,6 +2467,11 @@ pub struct Container {
     /// 137; left out when false, so an older Bottleship reads the list as before.
     #[serde(default, skip_serializing_if = "updates::is_false")]
     pub oom_killed: bool,
+    /// The Podman pod it is in, by name. Left out when it is in none, on
+    /// Docker, and while Podman hasn't said, so an older Bottleship reads the
+    /// list as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod: Option<String>,
 }
 
 impl Container {

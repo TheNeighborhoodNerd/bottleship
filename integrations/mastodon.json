@@ -3,7 +3,8 @@
   "key": "mastodon",
   "name": "Mastodon",
   "version": "1.0.0",
-  "needs_key": true,
+  "ask": {"boxes": ["Access token"], "hint": "Only for a server that shows its numbers to signed-in people: Preferences, Development.", "optional": true},
+  "needs_key": false,
   "health": {
     "path": "/api/v2/instance"
   },

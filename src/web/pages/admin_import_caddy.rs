@@ -164,6 +164,7 @@ fn body(problem: Option<&str>, on_hosts: Markup) -> Markup {
                         label.label for="import-caddy-file" { (words::CADDY_FILE) }
                         input.file-input #import-caddy-file type="file" name="file" autocomplete="off" aria-describedby=[said];
                     }
+                    (super::admin_import_known::button("caddy"))
                     button.button.button-secondary type="submit" { (words::OPEN) }
                 }
                 form method="post" action=(ADMIN_IMPORT_CADDY_TEXT) novalidate {
@@ -777,6 +778,7 @@ async fn onto_dashboard(
                 heading: None,
                 tile: vetted(form, &looked).ok()?,
                 icon,
+                letter: false,
             })
         })
         .collect();

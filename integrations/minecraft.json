@@ -3,6 +3,7 @@
   "key": "minecraft",
   "name": "Minecraft server (mcsrvstat.us)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Server address"], "hint": "The Minecraft server's address, like play.example.org.", "plain": true},
   "needs_key": true,
   "sign_in": {
     "style": "path"

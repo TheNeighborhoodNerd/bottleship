@@ -3,10 +3,10 @@
   "key": "prometheus",
   "name": "Prometheus",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A user from basic_auth_users in Prometheus's web config file.", "optional": true},
   "find": {
     "images": ["prom/prometheus", "quay.io/prometheus/prometheus"],
-    "port": 9090,
-    "key_hint": "No key needed, or user:password if it asks for one"
+    "port": 9090
   },
   "needs_key": false,
   "private": true,

@@ -520,6 +520,7 @@ fn containers_and_hello_are_cleaned() {
     let many: Vec<Container> = (0..300)
         .map(|n| Container {
             oom_killed: false,
+            pod: (n == 0).then(|| "web\u{7}log".to_string()),
             protected: false,
             labels: Vec::new(),
             name: format!("c{n}"),
@@ -540,6 +541,25 @@ fn containers_and_hello_are_cleaned() {
     );
     assert_eq!(machine.containers.len(), 200);
     assert_eq!(machine.last_seen, Some(10));
+    // The pod a Ghostship names is kept, cleaned; without one there is none.
+    assert_eq!(machine.containers[0].pod.as_deref(), Some("weblog"));
+    assert_eq!(machine.containers[1].pod, None);
+}
+
+#[test]
+fn a_refusal_in_apparmors_words_flags_the_host_once_until_its_next_hello() {
+    let db = db();
+    let (id, _) = paired_machine(&db, "nas");
+    assert!(!get(&db, &id).unwrap().unwrap().bus_blocked());
+    note_bus_blocked(&db, &id).unwrap();
+    note_bus_blocked(&db, &id).unwrap();
+    let machine = get(&db, &id).unwrap().unwrap();
+    assert!(machine.bus_blocked());
+    let flag = ghostship_proto::FEATURE_BUS_BLOCKED;
+    assert_eq!(
+        machine.features.iter().filter(|one| *one == flag).count(),
+        1
+    );
 }
 
 #[test]
@@ -582,11 +602,19 @@ fn a_finished_update_stops_saying_a_newer_image_waits() {
         ("done", ghostship_proto::UpdateOutcome::Updated),
         ("failed", ghostship_proto::UpdateOutcome::PutBack),
     ] {
-        record_update(&db, &machine, &key, name, outcome, "said", false, 100).unwrap();
+        record_update(&db, &machine, &key, &came(name, outcome, None), false, 100).unwrap();
     }
     // Made again, but not brought up to date: the newer image still waits.
     let outcome = ghostship_proto::UpdateOutcome::Updated;
-    record_update(&db, &machine, &key, "remade", outcome, "said", true, 100).unwrap();
+    record_update(
+        &db,
+        &machine,
+        &key,
+        &came("remade", outcome, None),
+        true,
+        100,
+    )
+    .unwrap();
     let still: Vec<String> = db
         .prepare("SELECT container FROM container_updates WHERE state = 'newer' ORDER BY container")
         .unwrap()
@@ -595,6 +623,42 @@ fn a_finished_update_stops_saying_a_newer_image_waits() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert_eq!(still, ["failed", "remade"]);
+}
+
+/// An update's result as a Ghostship says it.
+fn came(
+    container: &str,
+    outcome: ghostship_proto::UpdateOutcome,
+    request: Option<u64>,
+) -> ghostship_proto::AwayUpdate {
+    ghostship_proto::AwayUpdate {
+        container: container.to_string(),
+        outcome,
+        message: "said".to_string(),
+        request,
+    }
+}
+
+#[test]
+fn a_result_sent_again_is_written_down_once() {
+    use ghostship_proto::UpdateOutcome::PutBack;
+    let db = db();
+    let (machine, key) = paired_machine(&db, "Pi");
+    let update = came("web", PutBack, Some(41));
+    for _ in 0..2 {
+        assert!(record_update(&db, &machine, &key, &update, false, 100).unwrap());
+    }
+    let summary = ghostship_proto::AwaySummary {
+        id: 1,
+        seconds: 30,
+        items: Vec::new(),
+        updates: vec![update],
+    };
+    assert!(record_away(&db, &machine, &key, &summary, 200).unwrap());
+    let alerts: i64 = db
+        .query_row("SELECT COUNT(*) FROM event_outbox", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(alerts, 1);
 }
 
 #[test]
@@ -607,9 +671,11 @@ fn a_machines_update_alerts_stop_at_its_share_of_the_hour() {
                 &db,
                 &machine,
                 &key,
-                &format!("app{n}"),
-                ghostship_proto::UpdateOutcome::PutBack,
-                "put back",
+                &came(
+                    &format!("app{n}"),
+                    ghostship_proto::UpdateOutcome::PutBack,
+                    None
+                ),
                 false,
                 100,
             )
@@ -1000,11 +1066,13 @@ fn a_summary_from_while_away_is_one_entry_and_one_alert() {
                 container: "sonarr".into(),
                 outcome: UpdateOutcome::PutBack,
                 message: "sonarr's update was put back: it stopped".into(),
+                request: None,
             },
             AwayUpdate {
                 container: "radarr".into(),
                 outcome: UpdateOutcome::Broken,
                 message: "radarr: never asked".into(),
+                request: None,
             },
         ],
     };
@@ -1031,8 +1099,8 @@ fn summaries_are_stored_once_and_not_too_often() {
     let machine = "gate-test";
     assert!(matches!(away_gate(machine, 1), AwayGate::Store));
     assert!(
-        matches!(away_gate(machine, 9), AwayGate::TooSoon),
-        "the place is taken at once"
+        matches!(away_gate(machine, 1), AwayGate::TooSoon),
+        "the same one while it is being stored"
     );
     away_stored(machine, 1);
     assert!(
@@ -1040,8 +1108,13 @@ fn summaries_are_stored_once_and_not_too_often() {
         "the same one again: only confirmed"
     );
     assert!(
-        matches!(away_gate(machine, 2), AwayGate::TooSoon),
-        "another one right away: later"
+        matches!(away_gate(machine, 2), AwayGate::Store),
+        "what settled just after is shown too"
+    );
+    assert!(matches!(away_gate(machine, 3), AwayGate::Store));
+    assert!(
+        matches!(away_gate(machine, 4), AwayGate::TooSoon),
+        "only so many in ten minutes"
     );
 }
 
@@ -1062,6 +1135,7 @@ fn the_watchdog_warns_online_about_what_skips_the_gate() {
     .unwrap();
     let c = |name: &str, image: &str, port: &str| Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: name.into(),
@@ -2059,6 +2133,7 @@ mod host_watch {
         let (id, key) = watched(&db);
         let containers = vec![Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "jellyfin".into(),
@@ -3530,6 +3605,7 @@ fn a_stored_container_keeps_its_labels_protection_and_memory_kill() {
     let (id, key) = paired_machine(&db, "Box");
     let list = vec![Container {
         oom_killed: true,
+        pod: None,
         protected: true,
         labels: vec![
             ("group".into(), "media".into()),
@@ -3560,6 +3636,7 @@ fn a_container_problem_keeps_the_last_good_list_and_a_good_read_clears_it() {
     let (id, key) = paired_machine(&db, "Box");
     let list = vec![Container {
         oom_killed: false,
+        pod: None,
         protected: false,
         labels: Vec::new(),
         name: "jellyfin".into(),
@@ -3704,12 +3781,12 @@ fn hello_without_features_stores_none() {
 fn hello_feature_words_are_cleaned() {
     let db = db();
     let (id, key) = paired_machine(&db, "Box");
-    let mut words: Vec<String> = (0..64).map(|n| format!("word{n}")).collect();
+    let mut words: Vec<String> = (0..MAX_FEATURES).map(|n| format!("word{n}")).collect();
     words.insert(0, "con,tainers".into());
-    assert_eq!(words.len(), 65);
+    assert_eq!(words.len(), MAX_FEATURES + 1);
     assert!(hello(&db, &id, &key, &hello_with(words), 9).unwrap());
     let kept = get(&db, &id).unwrap().unwrap().features;
-    assert_eq!(kept.len(), MAX_WORDS);
+    assert_eq!(kept.len(), MAX_FEATURES);
     assert_eq!(kept[0], "containers");
     assert!(kept.iter().all(|word| !word.contains(',')));
 }
@@ -4545,4 +4622,303 @@ fn the_map_counts_repeats_and_never_the_hosts_own_address() {
             times: 41,
         }]
     );
+}
+
+/// A paired machine, what its alerts said, and an away summary of items.
+mod away_told {
+    use super::*;
+    use ghostship_proto::conditions::{Level, Trouble};
+    use ghostship_proto::{AwayItem, AwayKind, AwaySummary, AwayUpdate, UpdateOutcome};
+
+    const KEY: [u8; KEY_LEN] = [0; KEY_LEN];
+
+    fn paired() -> (Connection, String) {
+        let db = db();
+        let (machine, _) = add(&db, "Media server", 1).unwrap().unwrap();
+        db.execute(
+            "UPDATE machines SET ghostship_key = zeroblob(32) WHERE id = ?1",
+            [&machine],
+        )
+        .unwrap();
+        (db, machine)
+    }
+
+    fn disk(name: &str, percent: f64, worst: Level, still: bool) -> AwayItem {
+        AwayItem {
+            subject: name.into(),
+            kind: AwayKind::Disk { percent },
+            worst,
+            first_ago: 40,
+            last_ago: 0,
+            times: 1,
+            still,
+        }
+    }
+
+    fn away(db: &Connection, machine: &str, items: Vec<AwayItem>, now: i64) {
+        let summary = AwaySummary {
+            id: 1,
+            seconds: 30,
+            items,
+            updates: Vec::new(),
+        };
+        assert!(record_away(db, machine, &KEY, &summary, now).unwrap());
+    }
+
+    /// What a live reading found, told as it happened.
+    fn live(db: &Connection, machine: &str, name: &str, level: Level, now: i64) {
+        let found = conditions::Found {
+            subject: name.into(),
+            level,
+            detail: words::condition_disk(name, 92.0),
+        };
+        conditions::apply(
+            db,
+            machine,
+            "Media server",
+            conditions::Kind::Disk,
+            &[found],
+            None,
+            now,
+        )
+        .unwrap();
+    }
+
+    fn alerts(db: &Connection) -> Vec<String> {
+        let mut statement = db
+            .prepare("SELECT subject FROM event_outbox ORDER BY id")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// A disk, a sensor and a container in trouble, from reports as a
+    /// Ghostship sends them. The names are longer than what is kept, so the
+    /// two paths must cut them alike.
+    fn read_live(db: &Connection, machine: &str, from: i64) {
+        for step in 0..6 {
+            let mut reading = stats(10.0, 200, 92, 82.0);
+            reading.disks[0].name = "d".repeat(70);
+            reading.temperatures[0].name = "s".repeat(70);
+            record_stats(db, machine, &KEY, &reading, from + step * 60).unwrap();
+        }
+        let restarting = Container {
+            oom_killed: false,
+            pod: None,
+            protected: false,
+            labels: Vec::new(),
+            name: "c".repeat(120),
+            image: "img".into(),
+            state: "restarting".into(),
+            status: "Restarting (1)".into(),
+            health: None,
+            ports: Vec::new(),
+        };
+        assert!(record_containers(db, machine, &KEY, &[restarting], from + 300).unwrap());
+    }
+
+    /// The same three, as the away summary says them.
+    fn three_while_away() -> Vec<AwayItem> {
+        let sensor = AwayItem {
+            kind: AwayKind::Temperature { celsius: 82.0 },
+            ..disk(&"s".repeat(70), 0.0, Level::Warning, true)
+        };
+        let container = AwayItem {
+            kind: AwayKind::Container {
+                trouble: Trouble::Restarting,
+            },
+            ..disk(&"c".repeat(120), 0.0, Level::Warning, true)
+        };
+        let full = disk(&"d".repeat(70), 92.0, Level::Warning, true);
+        vec![full, sensor, container]
+    }
+
+    #[test]
+    fn what_live_reports_told_is_known_to_the_away_summary() {
+        let (db, machine) = paired();
+        read_live(&db, &machine, 100);
+        assert_eq!(alerts(&db).len(), 3);
+        away(&db, &machine, three_while_away(), 9000);
+        assert_eq!(alerts(&db).len(), 3);
+        assert_eq!(conditions::list(&db, &machine).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_the_away_summary_told_is_known_to_live_reports() {
+        let (db, machine) = paired();
+        away(&db, &machine, three_while_away(), 9000);
+        assert_eq!(alerts(&db).len(), 1);
+        read_live(&db, &machine, 9002);
+        assert_eq!(alerts(&db).len(), 1);
+        assert_eq!(conditions::list(&db, &machine).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_warning_already_told_is_not_told_again() {
+        let (db, machine) = paired();
+        live(&db, &machine, "tank", Level::Warning, 100);
+        away(
+            &db,
+            &machine,
+            vec![disk("tank", 92.0, Level::Warning, true)],
+            9000,
+        );
+        // Nor when it came and went as the host saw it.
+        away(
+            &db,
+            &machine,
+            vec![disk("tank", 92.0, Level::Warning, false)],
+            9500,
+        );
+        assert_eq!(alerts(&db).len(), 1, "only the live one");
+        // The activity log still has the whole time.
+        let logged: i64 = db
+            .query_row(
+                "SELECT count(*) FROM activity WHERE after LIKE '%Disk tank reached 92 % full%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(logged >= 1);
+    }
+
+    #[test]
+    fn one_that_got_worse_is_told_once() {
+        let (db, machine) = paired();
+        live(&db, &machine, "tank", Level::Warning, 100);
+        let critical = disk("tank", 97.0, Level::Critical, true);
+        away(&db, &machine, vec![critical.clone()], 9000);
+        let said = alerts(&db);
+        assert_eq!(said.len(), 2);
+        assert!(
+            said[1].contains("Disk tank reached 97 % full (critical), still so"),
+            "{}",
+            said[1]
+        );
+        // Neither the next reading nor the next summary says it again.
+        live(&db, &machine, "tank", Level::Critical, 9002);
+        away(&db, &machine, vec![critical], 9500);
+        assert_eq!(alerts(&db).len(), 2);
+        // A critical one seen as a warning later is no news.
+        away(
+            &db,
+            &machine,
+            vec![disk("tank", 92.0, Level::Warning, true)],
+            9900,
+        );
+        assert_eq!(alerts(&db).len(), 2);
+    }
+
+    #[test]
+    fn a_new_one_is_told_once_and_not_again_by_the_next_reading() {
+        let (db, machine) = paired();
+        away(
+            &db,
+            &machine,
+            vec![disk("tank", 92.0, Level::Warning, true)],
+            9000,
+        );
+        assert_eq!(alerts(&db).len(), 1);
+        live(&db, &machine, "tank", Level::Warning, 9002);
+        assert_eq!(alerts(&db).len(), 1);
+        let kept = conditions::list(&db, &machine).unwrap();
+        assert_eq!((kept.len(), kept[0].first_seen), (1, 8960));
+    }
+
+    #[test]
+    fn one_that_began_and_ended_while_away_is_told_only_if_critical() {
+        let (db, machine) = paired();
+        let over = |percent, level| vec![disk("tank", percent, level, false)];
+        away(&db, &machine, over(92.0, Level::Warning), 9000);
+        assert!(alerts(&db).is_empty());
+        away(&db, &machine, over(97.0, Level::Critical), 9500);
+        let said = alerts(&db);
+        assert_eq!(said.len(), 1);
+        assert!(!said[0].contains("still so"), "{}", said[0]);
+        assert!(conditions::list(&db, &machine).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_alert_names_only_what_is_news() {
+        let (db, machine) = paired();
+        live(&db, &machine, "tank", Level::Warning, 100);
+        away(
+            &db,
+            &machine,
+            vec![
+                disk("tank", 92.0, Level::Warning, true),
+                disk("spare", 93.0, Level::Warning, true),
+            ],
+            9000,
+        );
+        let said = alerts(&db);
+        assert_eq!(said.len(), 2);
+        assert!(
+            said[1].contains("spare") && !said[1].contains("tank"),
+            "{}",
+            said[1]
+        );
+    }
+
+    #[test]
+    fn a_container_already_told_is_not_told_again() {
+        let (db, machine) = paired();
+        let restarting = AwayItem {
+            subject: "sonarr".into(),
+            kind: AwayKind::Container {
+                trouble: Trouble::Restarting,
+            },
+            ..disk("sonarr", 0.0, Level::Warning, true)
+        };
+        away(&db, &machine, vec![restarting.clone()], 9000);
+        away(&db, &machine, vec![restarting], 9500);
+        assert_eq!(alerts(&db).len(), 1);
+    }
+
+    #[test]
+    fn a_disk_under_the_machines_own_limit_is_not_told() {
+        let (db, machine) = paired();
+        db.execute(
+            "INSERT INTO machine_limits (machine_id, kind, warning, critical, minutes)
+             VALUES (?1, 'disk', 95, 99, 0)",
+            [&machine],
+        )
+        .unwrap();
+        away(
+            &db,
+            &machine,
+            vec![disk("tank", 92.0, Level::Warning, true)],
+            9000,
+        );
+        assert!(alerts(&db).is_empty());
+        assert!(conditions::list(&db, &machine).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_update_put_back_is_told_beside_an_old_warning() {
+        let (db, machine) = paired();
+        live(&db, &machine, "tank", Level::Warning, 100);
+        let summary = AwaySummary {
+            id: 2,
+            seconds: 30,
+            items: vec![disk("tank", 92.0, Level::Warning, true)],
+            updates: vec![AwayUpdate {
+                container: "sonarr".into(),
+                outcome: UpdateOutcome::PutBack,
+                message: String::new(),
+                request: None,
+            }],
+        };
+        assert!(record_away(&db, &machine, &KEY, &summary, 9000).unwrap());
+        let said = alerts(&db);
+        assert_eq!(said.len(), 2);
+        assert!(
+            said[1].contains("sonarr") && !said[1].contains("tank"),
+            "{}",
+            said[1]
+        );
+    }
 }

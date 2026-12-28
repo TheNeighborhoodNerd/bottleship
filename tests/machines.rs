@@ -202,6 +202,7 @@ async fn a_ghostship_pairs_connects_reports_and_is_removed() {
         problem: None,
         containers: vec![Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "jellyfin".into(),
@@ -1192,6 +1193,8 @@ async fn an_update_in_a_run_waits_for_its_outcome() {
         outcome: ghostship_proto::UpdateOutcome::PutBack,
         message: "the new version didn't start; the old one is back".into(),
         keeps_mark: false,
+        // As an older Ghostship says it.
+        request: None,
     };
     socket
         .send(Message::Binary(channel.seal(&ended).unwrap().into()))
@@ -1802,4 +1805,235 @@ async fn a_hosts_passkeys_are_known_only_once_it_has_said_them() {
     }
     // The last one also said its own code is set up (#622).
     assert_eq!(hub.code_ready(&id), Some(true));
+}
+
+/// Answers for a host that has one known file, until its copy is ended: what
+/// was asked, in order. `page`: what it sends for the file.
+async fn host_with_a_file(
+    mut socket: Socket,
+    mut channel: ghostship_proto::Channel,
+    page: &'static [u8],
+) -> Vec<ghostship_proto::import_files::Act> {
+    use ghostship_proto::import_files::{Act, Done};
+    let mut asked = Vec::new();
+    loop {
+        let ToGhostship::ImportFiles(request) = next_request(&mut socket, &mut channel).await
+        else {
+            continue;
+        };
+        let done = match &request.act {
+            Act::Copy { .. } => Done::Copied {
+                copy: "c".repeat(32),
+                size: 13,
+                log: None,
+            },
+            Act::Page { .. } => Done::Page {
+                data: ghostship_proto::terminal::encode(page),
+                last: true,
+            },
+            _ => Done::Ended,
+        };
+        let answer = FromGhostship::ImportFiles {
+            id: request.id,
+            done,
+        };
+        send(&mut socket, &mut channel, &answer).await;
+        let ended = matches!(request.act, Act::End { .. });
+        asked.push(request.act);
+        if ended {
+            return asked;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_known_file_is_asked_for_by_number_and_its_copy_always_ended() {
+    use bottleship::imports::{from_host::Problem, from_known::fetch};
+    use ghostship_proto::import_files::{Act, FEATURE, List, WORD};
+    use std::os::unix::fs::PermissionsExt;
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let number = "a".repeat(32);
+    let path = "media/compose.yaml";
+    for (name, page, whole, stays) in [
+        ("whole", &b"services: {}\n"[..], true, true),
+        ("short", &b"serv"[..], false, true),
+        ("left", &b"services: {}\n"[..], false, false),
+    ] {
+        let (id, socket, channel) = connected_with(&site, name, &[WORD], &[FEATURE]).await;
+        let host = tokio::spawn(host_with_a_file(socket, channel, page));
+        let left = async {
+            if stays {
+                std::future::pending::<()>().await;
+            }
+        };
+        let folder = site.db.data_dir();
+        let got = fetch(&hub, folder, &id, List::Stacks, &number, path, left).await;
+        let asked = host.await.unwrap();
+        assert_eq!(
+            asked[0],
+            Act::Copy {
+                number: number.clone()
+            }
+        );
+        assert!(matches!(asked.last(), Some(Act::End { .. })), "{asked:?}");
+        if whole {
+            let copied = got.ok().unwrap();
+            let file = copied.path();
+            assert_eq!(std::fs::read(&file).unwrap(), page);
+            let mode =
+                |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&file), 0o600);
+            assert_eq!(mode(file.parent().unwrap()), 0o700);
+            // Deleted with it.
+            drop(copied);
+            assert!(!file.parent().unwrap().exists());
+        } else if stays {
+            assert!(matches!(got.err(), Some(Problem::Odd)));
+        } else {
+            // Nobody waited any more: not a page of it was read.
+            assert!(matches!(got.err(), Some(Problem::Left)));
+            assert_eq!(asked.len(), 2);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_older_ghostship_is_never_asked_for_known_files() {
+    use ghostship_proto::import_files::{List, WORD};
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    // With the word, but not the feature: then nothing is sent.
+    let (id, mut socket, mut channel) = connected_with(&site, "old", &[WORD], &[]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    let number = "a".repeat(32);
+    assert!(matches!(
+        hub.import_file_copy(&id, &number).await,
+        Err(bottleship::machines::Answer::Refused(_))
+    ));
+    let asking = tokio::spawn(async move { hub.import_files_look(&id, List::Stacks).await });
+    let sent = request_within(&mut socket, &mut channel, Duration::from_secs(1)).await;
+    assert!(
+        !matches!(sent, Some(ToGhostship::ImportFiles(_))),
+        "{sent:?}"
+    );
+    asking.abort();
+}
+
+/// "Update Ghostship" from the press to the host's report: the next host is
+/// asked only once the one before it is back, a report sent twice counts
+/// once, and a host that says no is not asked again.
+#[tokio::test]
+async fn ghostships_are_updated_one_after_the_other_and_a_report_counts_once() {
+    use bottleship::machines::own_update::{self, End, State};
+    use bottleship::machines::own_update_run::{Offer, carry_on};
+    use ghostship_proto::self_update::{Blocked, Ended, Outcome, Status};
+    let _turn = TURN.lock().await;
+    let site = site().await;
+    let allowed = &["stats", "update_ghostship"];
+    let (a, mut a_socket, mut a_channel) =
+        connected_with(&site, "A", allowed, &["self_update"]).await;
+    let (b, mut b_socket, mut b_channel) =
+        connected_with(&site, "B", allowed, &["self_update"]).await;
+    let hub = bottleship::machines::Hub::new(site.db.clone());
+    for (id, socket, channel) in [
+        (&a, &mut a_socket, &mut a_channel),
+        (&b, &mut b_socket, &mut b_channel),
+    ] {
+        let asked = next_request(socket, channel).await;
+        assert!(matches!(asked, ToGhostship::SelfUpdateAsk(_)), "{asked:?}");
+        let found = machine(&site, id).await;
+        assert_eq!(hub.own_update_offer(&found), Offer::Unknown);
+        let status = FromGhostship::SelfUpdateStatus(Status::default());
+        send(socket, channel, &status).await;
+        for _ in 0..50 {
+            if hub.own_update_offer(&found) != Offer::Unknown {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            hub.own_update_offer(&found),
+            Offer::Ready(Status::default())
+        );
+    }
+
+    let hosts = [
+        (a.clone(), Status::default()),
+        (b.clone(), Status::default()),
+    ];
+    site.db
+        .call(move |db| {
+            db.execute(
+                "INSERT INTO accounts (id, username, username_key, password_hash, role, created_at)
+                 VALUES (77, 'Sam', 'sam', 'x', 'admin', 1)",
+                [],
+            )?;
+            own_update::begin(db, "run", &hosts, Some(77), bottleship::web::now())
+        })
+        .await
+        .unwrap();
+    let states = || async {
+        site.db
+            .read(|db| own_update::of_run(db, "run"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|one| one.state)
+            .collect::<Vec<_>>()
+    };
+    tokio::spawn(carry_on(site.db.clone(), "run".to_string()));
+    let ToGhostship::SelfUpdate(asked) = next_request(&mut a_socket, &mut a_channel).await else {
+        panic!("A was not asked")
+    };
+    assert_eq!(asked.version, bottleship::VERSION);
+    assert_eq!(states().await, [State::Going, State::Waiting]);
+    let started = FromGhostship::SelfUpdateAnswer {
+        id: asked.id,
+        refused: None,
+    };
+    send(&mut a_socket, &mut a_channel, &started).await;
+
+    // B can't report for A's run; A's own report, sent twice, is kept once.
+    let done = FromGhostship::SelfUpdateDone(Outcome {
+        run: asked.run,
+        started: 1,
+        ended: 2,
+        from: "1".into(),
+        to: Some("2".into()),
+        result: Ended::Updated,
+    });
+    send(&mut b_socket, &mut b_channel, &done).await;
+    let kept = next_request(&mut b_socket, &mut b_channel).await;
+    assert!(matches!(kept, ToGhostship::SelfUpdateKept(_)), "{kept:?}");
+    assert_eq!(states().await, [State::Going, State::Waiting]);
+    send(&mut a_socket, &mut a_channel, &done).await;
+    send(&mut a_socket, &mut a_channel, &done).await;
+    let ToGhostship::SelfUpdateKept(kept) = next_request(&mut a_socket, &mut a_channel).await
+    else {
+        panic!("A may not forget its report yet")
+    };
+    assert_eq!(kept.run, asked.run);
+
+    // Only now is it B's turn, and B says no.
+    let ToGhostship::SelfUpdate(asked) = next_request(&mut b_socket, &mut b_channel).await else {
+        panic!("B was not asked")
+    };
+    let refused = FromGhostship::SelfUpdateAnswer {
+        id: asked.id,
+        refused: Some(Blocked::Busy),
+    };
+    send(&mut b_socket, &mut b_channel, &refused).await;
+    let expected = [
+        State::Ended(End::Host(Ended::Updated)),
+        State::Ended(End::Refused(Blocked::Busy)),
+    ];
+    for _ in 0..50 {
+        if states().await == expected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(states().await, expected);
 }

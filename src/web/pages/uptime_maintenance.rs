@@ -100,7 +100,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                         p {
                             @for address in addresses { (name_of(address)) (uptime::words::LIST_JOIN) }
                             @for id in group_ids {
-                                @if let Some(group) = groups.iter().find(|g| g.id == *id) { (group.name) (uptime::words::LIST_JOIN) }
+                                @if groups.iter().any(|g| g.id == *id) { (uptime::groups::path(&groups, *id)) (uptime::words::LIST_JOIN) }
                             }
                         }
                         form method="post" action=(ADMIN_MONITOR_MAINTENANCE_DELETE) {
@@ -177,7 +177,7 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                                 @let id = format!("maintenance-group-{}", group.id);
                                 div.choice {
                                     input type="checkbox" id=(id) name="group" value=(group.id);
-                                    label for=(id) { (group.name) }
+                                    label for=(id) { (uptime::groups::path(&groups, group.id)) }
                                 }
                             }
                         }

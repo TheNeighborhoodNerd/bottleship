@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -73,6 +74,7 @@ struct Server {
     app: Router,
     auth: Auth,
     db: bottleship::db::Db,
+    icons: bottleship::icons::Icons,
     _folder: TempDir,
 }
 
@@ -172,6 +174,7 @@ impl Server {
             .await
             .unwrap();
         let auth = Auth::new(db.clone(), SecretKey::random().unwrap());
+        let icons = bottleship::icons::Icons::for_tests(db.clone(), fetch);
         let app = router(AppState {
             traefik: bottleship::traefik::Traefik::for_tests(db.clone(), &auth),
             backups: bottleship::backup::Backups::new(db.clone(), auth.backup_sealer(), None),
@@ -185,7 +188,7 @@ impl Server {
             oidc: bottleship::oidc::Oidc::new(db.clone(), auth.provider_sealer()),
             visits: bottleship::visits::Visits::new(),
             updates: bottleship::updates::Updates::new(db.clone()),
-            icons: bottleship::icons::Icons::for_tests(db.clone(), fetch),
+            icons: icons.clone(),
             caddy: bottleship::caddy::Caddy::new(db.clone(), Default::default()),
             events: bottleship::events::Events::new(db.clone()),
             library: None,
@@ -202,8 +205,15 @@ impl Server {
             app,
             auth,
             db,
+            icons,
             _folder: folder,
         }
+    }
+
+    /// Looks for the icons of every app waiting for one, as Bottleship does
+    /// behind the pages.
+    async fn give_icons(&self) {
+        while self.icons.give_wanted().await.unwrap() {}
     }
 
     async fn send(
@@ -2097,6 +2107,9 @@ async fn app_actions_are_for_two_factor_admins_and_are_logged() {
             action.as_object_mut().unwrap().remove(key);
         }
     }
+    // Two ways to sign in are for built-in files only.
+    assert!(bottleship::integrations::read(copy.to_string().as_bytes()).is_err());
+    copy["ask"].as_object_mut().unwrap().remove("other");
     let copy = copy.to_string();
     assert!(bottleship::integrations::read(copy.as_bytes()).is_ok());
     server
@@ -2358,7 +2371,7 @@ async fn home_boards_follow_the_person_then_the_group_then_the_rank() {
         let saved = server
             .post(&mut admin, groups, &set(group, board, order))
             .await;
-        assert_eq!(saved.location(), "/admin/landing?notice=saved");
+        assert_eq!(saved.location(), "/admin/landing?notice=group#group-homes");
     }
     assert_eq!(
         server.get(&mut robin, BOTTLESHIP, "/").await.location(),
@@ -2620,7 +2633,11 @@ async fn app_widgets_show_an_apps_news_and_never_its_key() {
         )
         .await;
     assert!(!editor.body.contains(KEY));
-    assert!(editor.body.contains("A key is saved"));
+    assert!(
+        editor
+            .body
+            .contains("One is saved: leave empty to keep it.")
+    );
     // An admins-only widget, which Robin must never see.
     add_tile(
         &server,
@@ -2857,6 +2874,95 @@ async fn a_tile_gets_the_connection_picked_on_the_form() {
         .await
         .unwrap();
     assert_eq!(on_second, 0);
+}
+
+/// Typed once (0.0.7): only a key typed while saving sign-in reaches Apps, so an app removed
+/// there stays removed when sign-in is saved as it was.
+#[tokio::test]
+async fn only_a_typed_sign_in_key_is_set_up_under_apps() {
+    let server = Server::new().await;
+    server
+        .db
+        .call(|db| db.execute("UPDATE accounts SET owner = 1 WHERE username = 'Sam'", []))
+        .await
+        .unwrap();
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    server.proves_it().await;
+    let address = encoded("http://127.0.0.1:8096");
+    for (typed, apps) in [("made-up-key", 1), ("", 0), ("made-up-key", 1)] {
+        let form = format!("address={address}&api_key={typed}");
+        let sent = server.post(&mut admin, "/admin/jellyfin", &form).await;
+        assert!(sent.location().contains("jellyfin_saved"), "{}", sent.body);
+        let found: i64 = server
+            .db
+            .call(|db| db.query_row("SELECT COUNT(*) FROM app_connections", [], |row| row.get(0)))
+            .await
+            .unwrap();
+        assert_eq!(found, apps, "after saving with {typed:?}");
+        server
+            .db
+            .call(|db| db.execute("DELETE FROM app_connections", []))
+            .await
+            .unwrap();
+    }
+}
+
+/// With two of one app connected, an item with no app picked and nothing typed never guesses:
+/// it takes the one at its own Address, or asks.
+#[tokio::test]
+async fn a_tile_never_guesses_between_two_connected_apps() {
+    const KEY: &str = "d722ed44963a4b48acae7034e5e1beff";
+    let (first, _) = fake_sonarr(KEY).await;
+    let (second, _) = fake_sonarr(KEY).await;
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut admin, "Home").await;
+    for (name, address) in [("First", &first), ("Second", &second)] {
+        let added = server
+            .post(
+                &mut admin,
+                "/admin/connections",
+                &format!(
+                    "name={name}&kind=sonarr&address={}&secret={KEY}",
+                    encoded(address)
+                ),
+            )
+            .await;
+        assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    }
+    for form in [
+        "kind=widget&title=Two&service=sonarr&access=same",
+        "kind=widget&title=Two&service=sonarr&access=same&address=https%3A%2F%2Ftv.example.org",
+    ] {
+        let asked = add_tile(&server, &mut admin, &board, form).await;
+        assert!(
+            asked.body.contains("Choose one under Connected app"),
+            "{}",
+            asked.body
+        );
+    }
+    let form = format!(
+        "kind=widget&title=Two&service=sonarr&access=same&address={}",
+        encoded(&second)
+    );
+    let added = add_tile(&server, &mut admin, &board, &form).await;
+    assert!(
+        added.location().ends_with("notice=tile_added"),
+        "{}",
+        added.body
+    );
+    let reads: Vec<String> = server
+        .db
+        .call(|db| {
+            db.prepare(
+                "SELECT c.name FROM widgets w JOIN app_connections c ON c.id = w.connection_id",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+        .await
+        .unwrap();
+    assert_eq!(reads, ["Second"]);
 }
 
 #[tokio::test]
@@ -8864,7 +8970,7 @@ async fn apps_are_checked_go_down_after_two_misses_and_show_on_the_status_page()
     let none = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?q=nothing-like-it")
         .await;
-    assert!(none.body.contains("No monitor matches that."));
+    assert!(none.body.contains("No check matches that."));
     let down = server
         .get(&mut admin, BOTTLESHIP, "/admin/monitor?show=down")
         .await;
@@ -9266,6 +9372,16 @@ async fn homepage_apps_are_reviewed_then_added_under_their_groups() {
             &format!("ticket={ticket}&add=0&add=2&dashboard=new"),
         )
         .await;
+    // No icon was ticked, so none is looked for afterwards either (0.0.7).
+    server.give_icons().await;
+    assert_eq!(
+        number(
+            &server,
+            "SELECT COUNT(*) FROM board_apps WHERE icon IS NOT NULL"
+        )
+        .await,
+        0
+    );
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     for words in [
         "Added 2 apps to From Homepage.",
@@ -9490,6 +9606,29 @@ async fn menu_links(server: &Server) -> Vec<(String, String, String)> {
         })
         .await
         .unwrap()
+}
+
+/// An import that needs two-factor says so before a file is chosen, not
+/// after it has gone up (0.0.7).
+#[tokio::test]
+async fn imports_say_they_need_two_factor_before_a_file_is_chosen() {
+    const SAID: &str = "This import needs a sign-in with two-factor.";
+    let server = Server::new().await;
+    let pages = ["/admin/import", "/admin/uptime/import"];
+
+    let mut admin = server.signed_in("Sam", PASSWORD).await;
+    for path in pages {
+        let page = server.get(&mut admin, BOTTLESHIP, path).await;
+        let said = page.body.find(SAID).expect(path);
+        let file = page.body.find("type=\"file\"").expect(path);
+        assert!(said < file, "{path}: {}", page.body);
+    }
+
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    for path in pages {
+        let page = server.get(&mut admin, BOTTLESHIP, path).await;
+        assert!(!page.body.contains(SAID), "{path}: {}", page.body);
+    }
 }
 
 // #481 (2026-12-06): Organizr has no dashboard, so there is
@@ -11642,6 +11781,7 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         for part in [
             "How do your apps run?",
             "sudo podman ps",
+            "docker ps",
             "GHOSTSHIP_QUADLETS=/quadlets",
             "With Docker",
         ] {
@@ -11687,6 +11827,8 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
             "/admin/machines/allow",
             format!("id={vault}&allow=stats&code=123456"),
         ),
+        // Updating its Ghostship, alone or among other hosts.
+        ("/admin/machines/update-ghostship", format!("id={vault}")),
         // Words that would be signed with a passkey (#610) change nothing
         // either: the form itself is the same route.
         (
@@ -11753,6 +11895,31 @@ async fn a_co_admin_cannot_repair_or_remove_the_admins_machine() {
         logs.body.contains("Only the Admin can read the logs"),
         "{}",
         logs.body
+    );
+    // "Choose from a host" on Import (2026-12-25): neither in its list, nor a
+    // file from it.
+    let hosts = server
+        .get(&mut robin, BOTTLESHIP, "/admin/import/known?for=stacks")
+        .await;
+    let (_, shown) = hosts.body.split_once("<main").unwrap();
+    assert!(
+        shown.contains("Files found on your hosts") && !shown.contains("Vault"),
+        "{shown}"
+    );
+    let number = "0".repeat(32);
+    let refused = server
+        .post(
+            &mut robin,
+            "/admin/import/known",
+            &format!("for=stacks&machine={vault}&file={number}"),
+        )
+        .await;
+    assert!(
+        refused
+            .body
+            .contains(bottleship::imports::words::HOST_NOT_YOURS),
+        "{}",
+        refused.body
     );
     // Back to unpaired, as the rest of this test expects.
     let unpaired = vault.clone();
@@ -13736,6 +13903,71 @@ async fn a_co_admins_kuma_import_is_told_to_the_admin() {
     assert!(done.body.contains("Added 0 apps"), "{}", done.body);
 }
 
+/// A web check and an app can share one check, spelled with and without the
+/// port. Deleting it takes the web check too, so the address is free again.
+#[tokio::test]
+async fn a_deleted_check_shared_with_an_app_can_be_added_again() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let add = "name=Page&address=https%3A%2F%2Fm.example";
+    let added = server.post(&mut admin, "/admin/uptime/web/add", add).await;
+    assert_eq!(added.location(), "/admin/uptime?notice=check-added#checks");
+    let row = "INSERT INTO monitors (address, name, seen_at)
+               VALUES ('https://m.example:443', 'App', 1)";
+    for sql in [
+        "INSERT INTO board_apps (name, address, created_at)
+         VALUES ('App', 'https://m.example:443', 1)",
+        row,
+    ] {
+        server.db.call(move |db| db.execute(sql, [])).await.unwrap();
+    }
+    let delete = "address=https%3A%2F%2Fm.example%3A443";
+    // The question says that the web check goes too, one or ticked.
+    let says = "Your own web page check at the same address goes too";
+    let one = ["/admin/monitor/delete?", delete].concat();
+    let asked = server.get(&mut admin, BOTTLESHIP, &one).await;
+    assert!(asked.body.contains(says), "{}", asked.body);
+    let ticked = ["do=delete&", delete].concat();
+    let asked = server
+        .post(&mut admin, "/admin/monitor/bulk", &ticked)
+        .await;
+    assert!(asked.body.contains(says), "{}", asked.body);
+    let gone = server
+        .post(&mut admin, "/admin/monitor/delete", delete)
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=deleted-kept");
+    let again = server.post(&mut admin, "/admin/uptime/web/add", add).await;
+    assert_eq!(again.location(), "/admin/uptime?notice=check-added#checks");
+
+    // Another web check can be moved there after the next delete, too.
+    let other = "name=Other&address=https%3A%2F%2Fo.example";
+    server
+        .post(&mut admin, "/admin/uptime/web/add", other)
+        .await;
+    server.db.call(move |db| db.execute(row, [])).await.unwrap();
+    server
+        .post(&mut admin, "/admin/monitor/delete", delete)
+        .await;
+    let id: i64 = server
+        .db
+        .call(|db| {
+            db.query_row(
+                "SELECT id FROM web_checks WHERE name = 'Other'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap();
+    let form = format!("id={id}&address=https%3A%2F%2Fm.example&from=https%3A%2F%2Fo.example");
+    let moved = server.post(&mut admin, "/admin/uptime/edit", &form).await;
+    assert!(
+        moved.location().ends_with("notice=address-changed"),
+        "{}",
+        moved.location()
+    );
+}
+
 /// #521 task 2: the Web page kind of Add a check is a real form, with Test.
 #[tokio::test]
 async fn a_web_page_check_is_added_from_one_form_and_can_be_tried_first() {
@@ -13955,7 +14187,7 @@ async fn a_check_can_be_paused_resumed_cloned_and_deleted() {
     let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     // By its address: "Status page" is also the name of one of Status's tabs.
     assert!(!after.body.contains(&address), "{}", after.body);
-    // An address nobody made here can't be deleted this way.
+    // An address with no check says so.
     let kept = server
         .post(
             &mut admin,
@@ -13963,7 +14195,12 @@ async fn a_check_can_be_paused_resumed_cloned_and_deleted() {
             "address=http%3A%2F%2Fapp.lan",
         )
         .await;
-    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+    assert_eq!(
+        kept.location(),
+        "/admin/monitor?notice=gone",
+        "{}",
+        kept.body
+    );
     // A visitor can do none of it.
     let mut visitor = Browser::default();
     for path in ["/admin/monitor/pause", "/admin/monitor/delete"] {
@@ -14058,7 +14295,10 @@ async fn several_checks_can_be_paused_resumed_and_deleted_at_once() {
             ),
         )
         .await;
-    assert_eq!(gone.location(), "/admin/monitor?notice=bulk-deleted");
+    assert_eq!(
+        gone.location(),
+        "/admin/monitor?notice=bulk-deleted&gone=2&kept=0&missing=0"
+    );
     let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     assert!(after.body.contains("Gamma"), "{}", after.body);
     assert!(!after.body.contains(">Alpha<") && !after.body.contains(">Beta<"));
@@ -14120,6 +14360,13 @@ async fn checks_can_be_grouped_and_tagged() {
     );
     let list = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
     assert!(list.body.contains("monitor-group-head"), "{}", list.body);
+    // The check left out of it has a heading of its own.
+    assert_eq!(list.body.matches("monitor-group-head").count(), 2);
+    assert!(
+        list.body.contains("<strong>No group</strong>") && list.body.contains("1 of 1 up"),
+        "{}",
+        list.body
+    );
     assert!(
         list.body.contains("class=\"monitor-tag tag-teal\""),
         "{}",
@@ -14163,6 +14410,88 @@ async fn checks_can_be_grouped_and_tagged() {
     let mut member = server.member(&mut admin, "kim", None).await;
     let no = server
         .post(&mut member, "/admin/monitor/organise", "tag=1")
+        .await;
+    assert_ne!(no.status, StatusCode::SEE_OTHER);
+}
+
+/// The Status board: groups are added, renamed, ordered and put inside each
+/// other from the page, ticked checks move between them, and deleting one
+/// moves what was in it up. Members can do none of it.
+#[tokio::test]
+async fn groups_are_managed_on_the_board() {
+    let server = Server::new().await;
+    let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
+    let address = "http://127.0.0.1:9/one";
+    server
+        .post(
+            &mut admin,
+            "/admin/uptime/web/add",
+            &format!("name=One&address={}", encoded(address)),
+        )
+        .await;
+    bottleship::uptime::check_all(&server.db, false, bottleship::web::now()).await;
+    for body in [
+        "do=add&name=House&inside=",
+        "do=add&name=Cellar&inside=1",
+        "do=add&name=Shed&inside=",
+        "do=add&name=Cellar&inside=3",
+        "do=rename&group=3&name=Barn",
+        "do=up&group=3",
+    ] {
+        let saved = server.post(&mut admin, "/admin/monitor/groups", body).await;
+        assert_eq!(
+            saved.location(),
+            "/admin/monitor?notice=group-saved",
+            "{body}"
+        );
+    }
+    // A name taken beside it, and a group inside itself, are refused.
+    for body in [
+        "do=add&name=barn&inside=",
+        "do=into&group=1&inside=2",
+        "do=into&group=2&inside=3",
+        "do=rename&group=99&name=Gone",
+    ] {
+        let refused = server.post(&mut admin, "/admin/monitor/groups", body).await;
+        assert_eq!(
+            refused.location(),
+            "/admin/monitor?notice=group-refused",
+            "{body}"
+        );
+    }
+    let moved = server
+        .post(
+            &mut admin,
+            "/admin/monitor/bulk",
+            &format!("do=move&into=2&address={}", encoded(address)),
+        )
+        .await;
+    assert_eq!(moved.location(), "/admin/monitor?notice=moved");
+    let board = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    let at = |text: &str| board.body.find(text).expect(text);
+    assert!(at("<strong>Barn</strong>") < at("<strong>House</strong>"));
+    // House's own Cellar follows it (Barn's comes earlier on the page).
+    assert!(board.body[at("<strong>House</strong>")..].contains("<strong>Cellar</strong>"));
+    assert!(at("class=\"monitor-board-inner\"") > 0);
+    // Its checks and the group inside it move up.
+    let gone = server
+        .post(&mut admin, "/admin/monitor/organise", "group=1")
+        .await;
+    assert_eq!(gone.location(), "/admin/monitor?notice=label-deleted");
+    let after = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(!after.body.contains("<strong>House</strong>"));
+    assert!(
+        after.body.contains("<strong>Cellar</strong>"),
+        "{}",
+        after.body
+    );
+    let mut member = server.member(&mut admin, "kim", None).await;
+    let no = server
+        .post(
+            &mut member,
+            "/admin/monitor/groups",
+            "do=add&name=Mine&inside=",
+        )
         .await;
     assert_ne!(no.status, StatusCode::SEE_OTHER);
 }
@@ -14547,10 +14876,10 @@ async fn the_add_page_opens_on_web_page_and_each_kind_is_a_plain_link() {
     assert!(!ping.body.contains("action=\"/admin/uptime/web/add\""));
 }
 
-/// #521 audit, review focus 4: a check that comes from an app is paused,
-/// never cloned or deleted, and its page says where it comes from.
+/// A check that comes from an app is deleted like any other: the app stays,
+/// the check stays away, and it can be turned on again.
 #[tokio::test]
-async fn a_check_from_an_app_offers_pause_not_delete() {
+async fn a_check_from_an_app_can_be_deleted_and_turned_on_again() {
     let server = Server::new().await;
     let mut admin = server.signed_in_two_step("Sam", PASSWORD).await;
     let address = "http://app.example.com:8080";
@@ -14559,6 +14888,10 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         .call(move |db| {
             db.execute(
                 "INSERT INTO monitors (address, name, seen_at) VALUES (?1, 'Sonarr', 1)",
+                [address],
+            )?;
+            db.execute(
+                "INSERT INTO board_apps (name, address, created_at) VALUES ('Sonarr', ?1, 1)",
                 [address],
             )?;
             Ok(())
@@ -14573,12 +14906,10 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         )
         .await;
     assert_eq!(open.status, StatusCode::OK, "{}", open.body);
-    for word in [">Pause<", ">Edit<"] {
+    for word in [">Pause<", ">Edit<", ">Delete<"] {
         assert!(open.body.contains(word), "{word}");
     }
-    for word in [">Clone<", ">Delete<"] {
-        assert!(!open.body.contains(word), "{word} must not be offered");
-    }
+    assert!(!open.body.contains(">Clone<"), "nothing to clone");
     let edit = server
         .get(
             &mut admin,
@@ -14592,15 +14923,55 @@ async fn a_check_from_an_app_offers_pause_not_delete() {
         edit.body
     );
     assert!(!edit.body.contains("name=\"from\""), "no address box");
-    // Delete is refused whatever is posted.
-    let kept = server
+    let ask = server
+        .get(
+            &mut admin,
+            BOTTLESHIP,
+            &format!("/admin/monitor/delete?address={}", encoded(address)),
+        )
+        .await;
+    assert!(ask.body.contains("it belongs to stays"), "{}", ask.body);
+    let gone = server
         .post(
             &mut admin,
             "/admin/monitor/delete",
             &format!("address={}", encoded(address)),
         )
         .await;
-    assert!(kept.location().ends_with("&notice=keep"), "{}", kept.body);
+    assert_eq!(gone.location(), "/admin/monitor?notice=deleted-kept");
+    // The next round leaves the address alone; the app is still there.
+    let db = &server.db;
+    let asked = db
+        .read(|db| bottleship::uptime::targets(db, true))
+        .await
+        .unwrap();
+    assert!(
+        asked.iter().all(|target| target.address != address),
+        "{asked:?}"
+    );
+    let apps: i64 = db
+        .read(|db| db.query_row("SELECT count(*) FROM board_apps", [], |row| row.get(0)))
+        .await
+        .unwrap();
+    assert_eq!(apps, 1);
+    let listed = server.get(&mut admin, BOTTLESHIP, "/admin/monitor").await;
+    assert!(listed.body.contains("Removed checks"), "{}", listed.body);
+    let back = server
+        .post(
+            &mut admin,
+            "/admin/monitor/restore",
+            &format!("address={}", encoded(address)),
+        )
+        .await;
+    assert_eq!(back.location(), "/admin/monitor?notice=restored");
+    let again = db
+        .read(|db| bottleship::uptime::targets(db, true))
+        .await
+        .unwrap();
+    assert!(
+        again.iter().any(|target| target.address == address),
+        "{again:?}"
+    );
 }
 
 /// #521 audit, review focus 3: editing a web check's address keeps its
@@ -14631,7 +15002,7 @@ async fn editing_a_web_checks_address_keeps_its_history_and_group() {
                 "INSERT INTO uptime_checks (address, at, up, ms) VALUES (?1, 5, 1, 7)",
                 [old],
             )?;
-            let group = bottleship::uptime::groups::add_group(db, "Core")?;
+            let group = bottleship::uptime::groups::add_group(db, "Core", None)?;
             if let Ok(group) = group {
                 bottleship::uptime::groups::assign(db, old, Some(group), &[])?;
             }
@@ -15287,4 +15658,721 @@ async fn a_database_checks_account_and_password_change_without_losing_its_histor
         )
         .await;
     assert_eq!(sealed(&server).await.1, None);
+}
+
+/// #673: an app that has an icon shows it in the menu however it got it, and
+/// an icon that couldn't be had is said, with another try.
+#[tokio::test]
+async fn an_apps_icon_is_looked_for_retried_and_shared_with_its_dashboard_app() {
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reachable = up.clone();
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        if !reachable.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        if path.ends_with("/index.json") {
+            let index = r#"[{"Name":"Sonarr","Reference":"sonarr","WebP":"Yes"}]"#;
+            return Some(index.as_bytes().to_vec());
+        }
+        Some(b"RIFF\x1a\0\0\0WEBPVP8 pretend".to_vec())
+    }))
+    .await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+
+    // Added while the library can't be reached.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=Sonarr&address=sonarr.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let page = server.get(&mut sam, BOTTLESHIP, added.location()).await;
+    assert!(page.body.contains("looking for this app"), "{}", page.body);
+    assert!(page.body.contains("Get its icon"), "{}", page.body);
+    let id = added
+        .location()
+        .split("id=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .unwrap()
+        .to_string();
+
+    // A dashboard app at the same address gets an icon later: the menu has it.
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO icons (source, slug, content_type, data, added_at)
+                 VALUES ('selfhst', 'plex', 'image/webp', x'00', 1);
+                 INSERT INTO board_apps (name, address, icon, created_at)
+                 VALUES ('Sonarr', 'https://sonarr.example.com/', 'selfhst:plex', 1);
+                 -- The menu gets an app's entry once Bottleship is online.
+                 INSERT INTO sidebar_items (kind, target, position, shown, hub_site_id)
+                 SELECT 'app', id, 1, 1, hub_site_id FROM apps;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let menu = server.get(&mut sam, BOTTLESHIP, "/admin/pages/menu").await;
+    assert!(menu.body.contains("/icon/selfhst/plex"), "{}", menu.body);
+    server
+        .db
+        .call(|db| {
+            db.execute("DELETE FROM board_apps", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // The library is back: another try gets the app's own.
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let tried = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/icon",
+            &format!("id={id}"),
+        )
+        .await;
+    let page = server.get(&mut sam, BOTTLESHIP, tried.location()).await;
+    assert!(page.body.contains("Icon added."), "{}", page.body);
+    assert!(!page.body.contains("Get its icon"), "{}", page.body);
+    let menu = server.get(&mut sam, BOTTLESHIP, "/admin/pages/menu").await;
+    assert!(menu.body.contains("/icon/selfhst/sonarr"), "{}", menu.body);
+
+    // Adding one more: the page answers first and the icon follows.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=Sonarr&address=shows.example.com&upstream=localhost%3A2&access=signed_in",
+        )
+        .await;
+    server.give_icons().await;
+    let body = server
+        .get(&mut sam, BOTTLESHIP, added.location())
+        .await
+        .body;
+    assert!(!body.contains("Get its icon"), "{body}");
+}
+
+/// A pretend icon library with an icon by each of these names.
+fn icon_library(names: &'static [&'static str]) -> std::sync::Arc<bottleship::icons::FakeFetch> {
+    std::sync::Arc::new(move |path: &str| {
+        if path.ends_with("/index.json") {
+            let listed: Vec<String> = names
+                .iter()
+                .map(|name| format!(r#"{{"Name":"{name}","Reference":"{name}","WebP":"Yes"}}"#))
+                .collect();
+            return Some(format!("[{}]", listed.join(",")).into_bytes());
+        }
+        Some(b"RIFF\x1a\0\0\0WEBPVP8 pretend".to_vec())
+    })
+}
+
+/// The icon the dashboard app of this name has.
+async fn dashboard_app_icon(server: &Server, name: &'static str) -> Option<String> {
+    server
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT icon FROM board_apps WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The icon in the menu of the app at this address.
+async fn menu_icon(server: &Server, address: &'static str) -> Option<String> {
+    server
+        .db
+        .call(move |db| {
+            db.query_row(
+                "SELECT (SELECT s.icon FROM sidebar_items s
+                          WHERE s.kind = 'app' AND s.target = a.id)
+                   FROM apps a WHERE a.address = ?1",
+                [address],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The number of the one row `sql` finds.
+async fn number(server: &Server, sql: &'static str) -> i64 {
+    server
+        .db
+        .call(move |db| db.query_row(sql, [], |row| row.get(0)))
+        .await
+        .unwrap()
+}
+
+/// 0.0.7: every way an app comes in ends with the library's icon (#673).
+#[tokio::test]
+async fn every_way_an_app_comes_in_gets_its_icon() {
+    let server = Server::with_fetch(icon_library(&["alpha", "bravo", "charlie", "delta"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+
+    // The Apps list.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=alpha&app_address=http%3A%2F%2Falpha.lan",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // Add a tile.
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    let added = add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=bravo&address=http%3A%2F%2Fbravo.lan&width=1&height=1&access=same",
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // The board's card editor.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/board/card",
+            &format!("board={board}&kind=app&typed=1&add=1&card_app=new&card_title=charlie&card_address=http%3A%2F%2Fcharlie.lan%2F&o_openIn=newTab&o_descriptionDisplayMode=hidden&o_layout=column"),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    // Subdomains.
+    let added = server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=delta&address=delta.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+
+    server.give_icons().await;
+    for name in ["alpha", "bravo", "charlie"] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await,
+            Some(format!("selfhst:{name}"))
+        );
+    }
+    assert_eq!(
+        menu_icon(&server, "delta.example.com").await.as_deref(),
+        Some("selfhst:delta")
+    );
+}
+
+/// An app renamed to something with an icon gets it, however it was renamed.
+/// Saving its tile then keeps it, and "no icon" takes it away (0.0.7).
+#[tokio::test]
+async fn a_renamed_app_gets_an_icon_and_saving_its_tile_keeps_it() {
+    let server = Server::with_fetch(icon_library(&["echo", "foxtrot", "golf", "hotel"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=one&app_address=http%3A%2F%2Fone.lan",
+        )
+        .await;
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=two&address=http%3A%2F%2Ftwo.lan&width=1&height=1&access=same",
+    )
+    .await;
+    server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app/add",
+            "name=three&address=three.example.com&upstream=localhost%3A1&access=signed_in",
+        )
+        .await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "one").await, None);
+    assert_eq!(dashboard_app_icon(&server, "two").await, None);
+    assert_eq!(menu_icon(&server, "three.example.com").await, None);
+
+    // The Apps list.
+    let app = number(&server, "SELECT id FROM board_apps WHERE name = 'one'").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            &format!("app_id={app}&app_name=echo&app_address=http%3A%2F%2Fone.lan"),
+        )
+        .await;
+    // The tile's form.
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'two'").await;
+    let save = |title: &str| {
+        format!("id={tile}&title={title}&address=http%3A%2F%2Ftwo.lan&width=1&height=1&access=same")
+    };
+    server
+        .post(&mut sam, "/admin/dashboard/tile", &save("foxtrot"))
+        .await;
+    // Subdomains.
+    let app = number(&server, "SELECT id FROM apps").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/pages/subdomains/app",
+            &format!("id={app}&name=golf&address=three.example.com&upstream=localhost%3A1&access=signed_in"),
+        )
+        .await;
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "echo").await.as_deref(),
+        Some("selfhst:echo")
+    );
+    assert_eq!(
+        dashboard_app_icon(&server, "foxtrot").await.as_deref(),
+        Some("selfhst:foxtrot")
+    );
+    assert_eq!(
+        menu_icon(&server, "three.example.com").await.as_deref(),
+        Some("selfhst:golf")
+    );
+
+    // Saved again, and renamed again: the icon it has stays.
+    for title in ["foxtrot", "hotel"] {
+        let saved = server
+            .post(&mut sam, "/admin/dashboard/tile", &save(title))
+            .await;
+        assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+        server.give_icons().await;
+    }
+    assert_eq!(
+        dashboard_app_icon(&server, "hotel").await.as_deref(),
+        Some("selfhst:foxtrot")
+    );
+
+    // "No icon" takes it away, and saving the tile doesn't bring it back.
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboard/tile/icon/pick",
+            &format!("id={tile}&icon="),
+        )
+        .await;
+    assert_eq!(dashboard_app_icon(&server, "hotel").await, None);
+    server
+        .post(&mut sam, "/admin/dashboard/tile", &save("hotel"))
+        .await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "hotel").await, None);
+}
+
+/// An import with the icon boxes ticked brings the icons itself, and saving a
+/// tile afterwards keeps them (0.0.7).
+#[tokio::test]
+async fn an_import_with_icons_ticked_brings_them() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let services = b"- Media:\n    - Lima:\n        href: http://lima.lan\n    - Mike:\n        href: http://mike.lan\n";
+    let read = server
+        .upload(
+            &mut sam,
+            "/admin/dashboards/import",
+            &[Part::File("services", "services.yaml", services)],
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let ticket = ticket_in(&read.body);
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/confirm",
+            &format!("ticket={ticket}&add=0&add=1&icon=0&icon=1&dashboard=new"),
+        )
+        .await;
+    for (name, icon) in [("Lima", "selfhst:lima"), ("Mike", "selfhst:mike")] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await.as_deref(),
+            Some(icon)
+        );
+    }
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'Lima'").await;
+    let saved = server
+        .post(
+            &mut sam,
+            "/admin/dashboard/tile",
+            &format!(
+                "id={tile}&title=Lima&address=http%3A%2F%2Flima.lan&width=1&height=1&access=same"
+            ),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Lima").await.as_deref(),
+        Some("selfhst:lima")
+    );
+}
+
+/// A Homarr app with an item gets its icon from the import; one that sits only
+/// in a widget gets it behind the page (0.0.7).
+#[tokio::test]
+async fn homarr_apps_get_icons_also_those_only_in_a_widget() {
+    let _turn = HOMARR_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin", "kilo"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let bytes = homarr_database(
+        r#"INSERT INTO app VALUES ('a3', 'Kilo', NULL, 'x', 'https://kilo.example', NULL);
+           INSERT INTO item (id, board_id, kind, options) VALUES
+               ('i7', 'b1', 'bookmarks', '{"json": {"items": ["a3"]}}');
+           INSERT INTO item_layout VALUES
+               ('i7', 's2', 'l2', 0, 5, 1, 1), ('i7', 's2', 'l1', 0, 5, 1, 1);"#,
+    );
+    let page = upload_homarr(&server, &mut sam, &bytes).await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/homarr",
+            &format!("ticket={}&board=0", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(
+        dashboard_app_icon(&server, "Jellyfin").await.as_deref(),
+        Some("selfhst:jellyfin")
+    );
+    assert_eq!(dashboard_app_icon(&server, "Kilo").await, None);
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Kilo").await.as_deref(),
+        Some("selfhst:kilo")
+    );
+}
+
+/// An app that is here already keeps the icon chosen for it when a Homarr
+/// import puts it on another board (0.0.7).
+#[tokio::test]
+async fn a_homarr_import_keeps_a_chosen_icon() {
+    let _turn = HOMARR_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO board_apps (name, address, icon, created_at)
+                 VALUES ('Jellyfin', 'https://jf.example', 'ui:bell', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    let page = upload_homarr(&server, &mut sam, &homarr_database("")).await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/homarr",
+            &format!("ticket={}&board=0", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    // The same app, with its own icon, and no other one on the new tile.
+    assert_eq!(
+        dashboard_app_icon(&server, "Jellyfin").await.as_deref(),
+        Some("ui:bell")
+    );
+    assert_eq!(number(&server, "SELECT COUNT(*) FROM board_apps").await, 1);
+    assert_eq!(
+        number(&server, "SELECT COUNT(*) FROM tiles WHERE icon IS NOT NULL").await,
+        0
+    );
+}
+
+/// The Uptime Kuma import brings its apps' icons (0.0.7).
+#[tokio::test]
+async fn an_uptime_kuma_import_brings_icons() {
+    let _turn = KUMA_IMPORTS.lock().await;
+    let server = Server::with_fetch(icon_library(&["jellyfin", "radarr"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let page = upload_kuma(
+        &server,
+        &mut sam,
+        "backup.json",
+        &kuma_file("kuma1-backup.json"),
+    )
+    .await;
+    let done = server
+        .post(
+            &mut sam,
+            "/admin/uptime/import/confirm",
+            &format!("ticket={}", ticket(&page.body)),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    for (name, icon) in [
+        ("Jellyfin", "selfhst:jellyfin"),
+        ("Radarr", "selfhst:radarr"),
+    ] {
+        assert_eq!(
+            dashboard_app_icon(&server, name).await.as_deref(),
+            Some(icon)
+        );
+    }
+}
+
+/// With "Download app icons" off nothing is asked, then or later (0.0.7).
+#[tokio::test]
+async fn with_icon_downloads_off_a_new_app_is_not_looked_up() {
+    let server = Server::with_fetch(icon_library(&["india"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let downloads = |word: &'static str| {
+        let db = server.db.clone();
+        async move {
+            db.call(move |db| {
+                db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('icon_downloads', ?1)",
+                    [word],
+                )
+            })
+            .await
+            .unwrap();
+        }
+    };
+    downloads("off").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=india&app_address=http%3A%2F%2Findia.lan",
+        )
+        .await;
+    server.give_icons().await;
+    downloads("on").await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "india").await, None);
+}
+
+/// Forgets the apps waiting for an icon, as a restart does.
+async fn forget_wanted(server: &Server) {
+    server
+        .db
+        .call(|db| db.execute("DELETE FROM icons_wanted", []))
+        .await
+        .unwrap();
+}
+
+/// Waits for what `keep_giving` does behind the pages.
+async fn wait_until(mut done: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !done().await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// An app added before icons were looked for, or whose search a restart cut
+/// short, gets its icon after the start (#673).
+#[tokio::test]
+async fn an_app_from_before_gets_its_icon_after_the_start() {
+    let server = Server::with_fetch(icon_library(&["qbittorrent", "tracearr", "cliparr"])).await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO board_apps (name, address, created_at) VALUES
+                     ('qBittorrent', 'http://one.lan', 1), ('Tracearr', 'http://two.lan', 1);
+                 INSERT INTO apps (name, address, upstream, created_at)
+                     VALUES ('Cliparr', 'clips.example.com', 'localhost:1', 1);",
+            )
+        })
+        .await
+        .unwrap();
+    forget_wanted(&server).await;
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "qBittorrent").await, None);
+
+    let icons = server.icons.clone();
+    let running =
+        tokio::spawn(icons.keep_giving_every(Duration::from_millis(50), Duration::from_secs(3600)));
+    wait_until(async || {
+        dashboard_app_icon(&server, "qBittorrent").await.is_some()
+            && dashboard_app_icon(&server, "Tracearr").await.is_some()
+            && menu_icon(&server, "clips.example.com").await.is_some()
+    })
+    .await;
+    running.abort();
+}
+
+/// A search that failed is tried again with the next day's round (#673).
+#[tokio::test]
+async fn a_failed_icon_search_is_tried_again_the_next_day() {
+    let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (reachable, count) = (up.clone(), asked.clone());
+    let library = icon_library(&["kilo"]);
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !reachable.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        library(path)
+    }))
+    .await;
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "INSERT INTO board_apps (name, address, created_at)
+                 VALUES ('kilo', 'http://kilo.lan', 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    server.give_icons().await;
+    assert_eq!(dashboard_app_icon(&server, "kilo").await, None);
+    let failed = asked.load(std::sync::atomic::Ordering::SeqCst);
+
+    // A "day" short enough to wait for.
+    let icons = server.icons.clone();
+    let running = tokio::spawn(
+        icons.keep_giving_every(Duration::from_millis(10), Duration::from_millis(100)),
+    );
+    wait_until(async || asked.load(std::sync::atomic::Ordering::SeqCst) > failed).await;
+    assert_eq!(dashboard_app_icon(&server, "kilo").await, None);
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    wait_until(async || dashboard_app_icon(&server, "kilo").await.is_some()).await;
+    running.abort();
+}
+
+/// An app someone chose the letter for, on its tile or in the menu, keeps it
+/// through every round and a rename, on the dashboard and on its subdomain.
+#[tokio::test]
+async fn a_chosen_letter_stays() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike", "november"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let board = add_dashboard(&server, &mut sam, "Family").await;
+    add_tile(
+        &server,
+        &mut sam,
+        &board,
+        "kind=app&title=lima&address=https%3A%2F%2Flima.example.com&width=1&height=1&access=same",
+    )
+    .await;
+    server
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO apps (name, address, upstream, created_at) VALUES
+                     ('lima', 'lima.example.com', 'localhost:1', 1),
+                     ('mike', 'mike.example.com', 'localhost:2', 1);
+                 INSERT INTO board_apps (name, address, created_at)
+                     VALUES ('mike', 'https://mike.example.com/', 1);
+                 INSERT INTO sidebar_items (kind, target, position, shown, hub_site_id)
+                 SELECT 'app', id, 1, 1, hub_site_id FROM apps WHERE name = 'mike';",
+            )
+        })
+        .await
+        .unwrap();
+    let tile = number(&server, "SELECT id FROM tiles WHERE title = 'lima'").await;
+    let row = number(&server, "SELECT id FROM sidebar_items WHERE kind = 'app'").await;
+    for (form, id) in [
+        ("/admin/dashboard/tile/icon/pick", tile),
+        ("/admin/pages/menu/icon/pick", row),
+    ] {
+        let chosen = server.post(&mut sam, form, &format!("id={id}&icon=")).await;
+        assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
+    }
+    // Renaming puts it on the list too.
+    server
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE board_apps SET name = 'november' WHERE name = 'mike'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    for name in ["lima", "november"] {
+        assert_eq!(dashboard_app_icon(&server, name).await, None);
+    }
+    for address in ["lima.example.com", "mike.example.com"] {
+        assert_eq!(menu_icon(&server, address).await, None);
+    }
+}
+
+/// With "Download app icons" off a round asks nothing; switching them on again
+/// looks for every app without one.
+#[tokio::test]
+async fn switching_icon_downloads_on_looks_for_the_apps_without_one() {
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let library = icon_library(&["oscar"]);
+    let server = Server::with_fetch(std::sync::Arc::new(move |path: &str| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        library(path)
+    }))
+    .await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    server.post(&mut sam, "/admin/settings/icons", "").await;
+    server
+        .post(
+            &mut sam,
+            "/admin/board-apps",
+            "app_name=oscar&app_address=http%3A%2F%2Foscar.lan",
+        )
+        .await;
+    server.give_icons().await;
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    server
+        .post(&mut sam, "/admin/settings/icons", "icon_downloads=on")
+        .await;
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "oscar").await.as_deref(),
+        Some("selfhst:oscar")
+    );
+}
+
+/// An icon left unticked in an import stays off.
+#[tokio::test]
+async fn an_imports_unticked_icon_stays_off() {
+    let server = Server::with_fetch(icon_library(&["lima", "mike"])).await;
+    let mut sam = server.signed_in_two_step("Sam", PASSWORD).await;
+    let services = b"- Media:\n    - Lima:\n        href: http://lima.lan\n    - Mike:\n        href: http://mike.lan\n";
+    let read = server
+        .upload(
+            &mut sam,
+            "/admin/dashboards/import",
+            &[Part::File("services", "services.yaml", services)],
+        )
+        .await;
+    let ticket = ticket_in(&read.body);
+    server
+        .post(
+            &mut sam,
+            "/admin/dashboards/import/confirm",
+            &format!("ticket={ticket}&add=0&add=1&icon=0&dashboard=new"),
+        )
+        .await;
+    server.icons.want_missing().await.unwrap();
+    server.give_icons().await;
+    assert_eq!(
+        dashboard_app_icon(&server, "Lima").await.as_deref(),
+        Some("selfhst:lima")
+    );
+    assert_eq!(dashboard_app_icon(&server, "Mike").await, None);
 }

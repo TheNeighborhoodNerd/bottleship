@@ -20,7 +20,7 @@ pub const MAX_VOLUMES: usize = 8;
 pub const MAX_VOLUME_NAME: usize = 64;
 /// The longest Podman error, reason, container or image name kept.
 pub const MAX_PODMAN_ERROR: usize = 300;
-pub const MAX_WHY_NOT: usize = 200;
+pub const MAX_WHY_NOT: usize = 300;
 pub const MAX_NAME: usize = 256;
 /// The characters kept of a newer image's digest.
 pub const VERSION_CHARS: usize = 16;

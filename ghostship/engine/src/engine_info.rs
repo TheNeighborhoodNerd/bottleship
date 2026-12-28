@@ -56,13 +56,51 @@ pub async fn read(docker: &Docker) -> Result<EngineInfo, String> {
         .version()
         .await
         .map_err(|error| format!("can't read the engine's version: {error}"))?;
-    Ok(from_parts(info, version))
+    let mut read = from_parts(info, version);
+    without(&mut read, &crate::pods::infra_states());
+    Ok(read)
+}
+
+/// Podman counts its pods' infra containers too; no list has them, so the
+/// counts leave them out as well.
+fn without(info: &mut EngineInfo, infra: &[String]) {
+    for state in infra {
+        let of_state = match state.as_str() {
+            "running" => &mut info.running,
+            "paused" => &mut info.paused,
+            _ => &mut info.stopped,
+        };
+        *of_state = of_state.saturating_sub(1);
+        info.containers = info.containers.saturating_sub(1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bollard::models::SystemVersionComponents;
+
+    #[test]
+    fn the_counts_leave_infra_containers_out() {
+        let mut info = from_parts(
+            SystemInfo {
+                containers: Some(6),
+                containers_running: Some(3),
+                containers_paused: Some(0),
+                containers_stopped: Some(3),
+                ..SystemInfo::default()
+            },
+            SystemVersion::default(),
+        );
+        without(&mut info, &["running".to_owned(), "exited".to_owned()]);
+        assert_eq!(
+            (info.containers, info.running, info.paused, info.stopped),
+            (4, 2, 0, 2)
+        );
+        // More of them than the engine counted, for a moment: never below 0.
+        without(&mut info, &["paused".to_owned()]);
+        assert_eq!((info.containers, info.paused), (3, 0));
+    }
 
     #[test]
     fn engine_page_shows_rootless_podman() {

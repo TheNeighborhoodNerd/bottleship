@@ -22,7 +22,7 @@ use crate::web::pages::machines_shared::range_links;
 use crate::web::pages::machines_tabs::tab_address;
 use crate::web::pages::not_found;
 use crate::web::text::Text;
-use crate::web::ui::{Ui, hidden_field, page_titled, secondary_button};
+use crate::web::ui::{Ui, hidden_field, page_titled, screen_reader_context, secondary_button};
 use crate::web::{Context, now};
 use ghostship_proto::ContainerAction;
 use ghostship_proto::inspect::{ContainerDetails, ContainerLive};
@@ -67,6 +67,10 @@ impl Tab {
     }
 }
 
+/// Marks a visit that comes back from an action, so a container the host's
+/// list doesn't have is explained and not "Page not found".
+pub const AFTER_ACTION: &str = "&after=1";
+
 /// `/containers/one?id=…&name=…` (the old `/machines/container` opens it too), with `&tab=…` for another tab than
 /// Details. Names are checked by `words::container_name_ok` (letters,
 /// digits and `_.-`), so they need no escaping.
@@ -77,6 +81,46 @@ pub fn container_address(machine: &str, container: &str, tab: Option<&str>) -> S
         address.push_str(tab);
     }
     address
+}
+
+/// Where an action leaves a container the host's list doesn't have: a
+/// quadlet's is removed while it is stopped or restarting. What the action
+/// answered is kept on it.
+fn not_listed(context: &Context, machine: &Machine, name: &str) -> Response {
+    let ui = Ui::current();
+    let heading = words::container_heading(name, &machine.name);
+    let answer = context.query.get("answer").and_then(machines::take_answer);
+    let again = [
+        container_address(&machine.id, name, None).as_str(),
+        AFTER_ACTION,
+    ]
+    .concat();
+    let back = crate::web::pages::containers_section::address(
+        crate::web::pages::containers_section::Part::Containers,
+        Some(&machine.id),
+    );
+    let main = html! {
+        h1 { (heading) }
+        @if let Some((ok, said)) = &answer {
+            @if *ok {
+                p.notice role="status" { (said) }
+            } @else {
+                p.notice.notice-important role="status" { (said) }
+            }
+        }
+        (crate::web::pages::machines_cards::apparmor_before_update(machine))
+        p { (words::container_not_listed(name, &machine.name)) }
+        p { (words::CONTAINER_NOT_LISTED_WHY) }
+        p { a href=(again) { (words::CONTAINER_LOOK_AGAIN) } }
+        p { a href=(back) { (words::CONTAINER_BACK) } }
+    };
+    page_titled(&ui, &heading, false, main)
+}
+
+/// A quadlet that is stopped: systemd removed its container, so there is no
+/// log to ask the engine for. Ghostship lists it as "Stopped (its unit)".
+fn removed_by_systemd(container: &ghostship_proto::Container) -> bool {
+    container.state == "exited" && container.status.starts_with(words::STOPPED_UNIT)
 }
 
 pub(super) fn allows(machine: &Machine, word: &str) -> bool {
@@ -210,6 +254,9 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     };
     let machine = &found.machine;
     let Some(container) = machine.containers.iter().find(|c| c.name == name) else {
+        if context.query.get("after") == Some("1") {
+            return not_listed(&context, machine, &name);
+        }
         return not_found::missing(&context).await;
     };
     // The Console tab: on the two-column page it holds the start form; the full-width page
@@ -305,6 +352,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         crate::web::pages::container_raw::View::from_query(context.query.get("view").unwrap_or(""));
     let logs_ask = crate::web::pages::container_logs::LogsAsk::parse(&context.query);
     let logs_shown = if tab == Tab::Logs
+        && !removed_by_systemd(container)
         && !figures_only
         && !console_asked
         && !locked
@@ -372,6 +420,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let answer = context.query.get("answer").and_then(machines::take_answer);
 
     let heading = words::container_heading(&name, &machine.name);
+    let connected = hub.is_connected(&machine.id);
     if !full {
         // The menu's numbers are what the host reported: its container list, and its
         // images, volumes and networks from the last storage answer. That answer is only
@@ -409,6 +458,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             grafana: grafana.as_deref(),
             answer: answer.as_ref(),
             counts,
+            connected,
         };
         let body = if let Some(why) = console_off {
             console_why(machine, why)
@@ -424,6 +474,8 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                         p.notice { (words::LOGS_OWNER_ONLY) }
                     } @else if !allows(machine, "logs") {
                         p.notice { (words::LOGS_OFF) }
+                    } @else if removed_by_systemd(container) {
+                        p.hint { (words::CONTAINER_REMOVED_NO_LOG) }
                     } @else {
                         (container_two::figures(machine, container, live.as_ref(), &found.readings))
                         (crate::web::pages::container_logs::compact_bar(machine, &name, &logs_ask))
@@ -479,7 +531,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                                 (hidden_field("container", &name))
                                 (hidden_field("action", action.word()))
                                 (hidden_field("back", "container"))
-                                (secondary_button(&ui, crate::web::pages::admin_machines::action_button(action), Some((Text::ForName, name.as_str()))))
+                                (action_submit(&ui, action, &name, connected))
                             }
                         }
                     }
@@ -498,6 +550,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                     p.notice.notice-important role="status" { (said) }
                 }
             }
+            (crate::web::pages::machines_cards::apparmor_before_update(machine))
             @if !locked && tab == Tab::Details && !console_asked {
                 (crate::web::pages::container_changes::forms(machine, container))
                 (crate::web::pages::machine_images::save_form(machine, container))
@@ -533,6 +586,34 @@ pub fn app_link(reach: Option<&crate::web::shell::Reach>, address: &str) -> Stri
         || format!("https://{address}/"),
         |reach| crate::web::shell::site_link(reach, address),
     )
+}
+
+/// The button that sends one action on a container. Update is off while the
+/// host isn't connected.
+pub(super) fn action_submit(
+    ui: &Ui,
+    action: ContainerAction,
+    name: &str,
+    connected: bool,
+) -> Markup {
+    if action == ContainerAction::Update && !connected {
+        update_off(ui, name)
+    } else {
+        let text = crate::web::pages::admin_machines::action_button(action);
+        secondary_button(ui, text, Some((Text::ForName, name)))
+    }
+}
+
+/// A container's Update button while its host isn't connected: off, and why
+/// beside it.
+fn update_off(ui: &Ui, name: &str) -> Markup {
+    html! {
+        button.button.button-secondary type="button" disabled {
+            (ui.t(Text::MachineUpdateButton))
+            (screen_reader_context(ui, Text::ForName, name))
+        }
+        span.hint { (words::STATE_OFFLINE) }
+    }
 }
 
 /// The actions the machine allows that fit the container's state
@@ -718,7 +799,12 @@ fn details_drawn(d: &ContainerDetails, reveal: Option<&str>) -> Markup {
                 (fact(words::DETAILS_EXIT, html! { (d.exit_code) }))
                 (fact(words::DETAILS_RESTART, text_or_none(&d.restart_policy)))
                 (fact(words::DETAILS_RESTARTS, html! { (d.restart_count) }))
-                @if let Some(pod) = &d.pod { (fact(words::DETAILS_POD, html! { (pod) })) }
+                @if let Some(pod) = &d.pod {
+                    (fact(words::DETAILS_POD, html! {
+                        (pod)
+                        @if d.quadlet_unit.is_none() { br; span.muted { (words::DETAILS_POD_LEFT) } }
+                    }))
+                }
                 @if let Some(unit) = &d.quadlet_unit { (fact(words::DETAILS_QUADLET, html! { code { (unit) } })) }
                 @if let Some(auto) = &d.auto_update { (fact(words::DETAILS_AUTO_UPDATE, html! { (auto) })) }
             }
@@ -1110,3 +1196,7 @@ fn logs_tab(
         None => html! {},
     }
 }
+
+#[cfg(test)]
+#[path = "../container_page_tests.rs"]
+mod tests;

@@ -3,9 +3,9 @@
   "key": "matomo",
   "name": "Matomo",
   "version": "1.0.0",
+  "ask": {"boxes": ["Auth token"], "hint": "In Matomo: Personal, Security, Auth tokens, Create new token."},
   "find": {
-    "images": ["matomo"],
-    "key_hint": "In Matomo: Personal, Security, Create new token"
+    "images": ["matomo"]
   },
   "needs_key": true,
   "private": true,

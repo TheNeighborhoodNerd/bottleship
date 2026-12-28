@@ -426,3 +426,218 @@ fn file_pages_keep_every_file() {
     assert_eq!(total, 6);
     assert!(pages.iter().all(|page| page.pages as usize == pages.len()));
 }
+
+#[test]
+fn a_deploy_fetches_first_only_what_a_unit_would() {
+    let file = |name: &str, text: &str| StackFile {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let files = [
+        file("web.container", "[Container]\nImage=ghcr.io/x/web\n"),
+        file(
+            "db.container",
+            "[Container]\nImage=docker://docker.io/library/postgres:16\nPull=missing\n",
+        ),
+        file("lan.container", "[Container]\nImage=192.0.2.2:5000/app:1\n"),
+        // Left to Podman: it pulls, or must not, or the name isn't settled.
+        file(
+            "new.container",
+            "[Container]\nImage=ghcr.io/x/new\nPull=newer\n",
+        ),
+        file(
+            "args.container",
+            "[Container]\nImage=ghcr.io/x/args\nPodmanArgs=--pull=never\n",
+        ),
+        file("unit.container", "[Container]\nImage=app.image\n"),
+        file("short.container", "[Container]\nImage=nginx:latest\n"),
+        file("own.container", "[Container]\nImage=localhost/mine:1\n"),
+        file("var.container", "[Container]\nImage=ghcr.io/x/web:${TAG}\n"),
+        file("data.volume", "[Volume]\nImage=ghcr.io/x/vol\n"),
+        file("dir.container", "[Container]\nImage=dir:./x/y\n"),
+        file(
+            "daemon.container",
+            "[Container]\nImage=docker-daemon:host.example/x:1\n",
+        ),
+        file(
+            "arch.container",
+            "[Container]\nImage=ghcr.io/x/arch\nPodmanArgs=--platform linux/arm64\n",
+        ),
+        file(
+            "if.container",
+            "[Unit]\nConditionPathExists=/x\n\n[Container]\nImage=ghcr.io/x/if\n",
+        ),
+    ];
+    assert_eq!(
+        files::fetched_at_start(&files),
+        [
+            "192.0.2.2:5000/app:1",
+            "docker.io/library/postgres:16",
+            "ghcr.io/x/web:latest",
+        ]
+    );
+}
+
+#[test]
+fn what_may_download_first_is_given_the_time() {
+    assert!(StackAction::Deploy.may_download());
+    assert!(StackAction::Undo.may_download());
+    for quick in [
+        StackAction::Start,
+        StackAction::Stop,
+        StackAction::Restart,
+        StackAction::Remove,
+    ] {
+        assert!(!quick.may_download());
+    }
+}
+
+fn quadlet(name: &str, text: &str) -> StackFile {
+    StackFile {
+        name: name.to_string(),
+        text: text.to_string(),
+    }
+}
+
+fn asked(files: &[StackFile]) -> Vec<(String, bool, String)> {
+    files::named(files)
+        .into_iter()
+        .map(|named| (named.unit, named.pod, named.name))
+        .collect()
+}
+
+#[test]
+fn a_quadlet_file_asks_for_the_name_podman_would_be_given() {
+    let one = |name: &str, text: &str| asked(&[quadlet(name, text)]);
+    let container = |unit: &str, name: &str| vec![(unit.to_string(), false, name.to_string())];
+    let pod = |unit: &str, name: &str| vec![(unit.to_string(), true, name.to_string())];
+    assert_eq!(
+        one("web.container", "[Container]\nImage=x\n"),
+        container("web.service", "systemd-web")
+    );
+    // Without ContainerName= it is the unit's name, so ServiceName= counts.
+    assert_eq!(
+        one("web.container", "[Container]\nImage=x\nServiceName=site\n"),
+        container("site.service", "systemd-site")
+    );
+    assert_eq!(
+        one(
+            "web.container",
+            "[Container]\nContainerName=a\nContainerName=%N-app\n"
+        ),
+        container("web.service", "web-app")
+    );
+    assert_eq!(
+        one(
+            "web.container",
+            "[Container]\nContainerName=a\nContainerName=\n"
+        ),
+        container("web.service", "systemd-web")
+    );
+    for args in ["--name other", "--memory 1g --name=other"] {
+        let text = format!("[Container]\nContainerName=a\nPodmanArgs={args}\n");
+        assert_eq!(
+            one("web.container", &text),
+            container("web.service", "other"),
+            "{args}"
+        );
+    }
+    // A pod's name may be given as `-n`, and the last one wins.
+    for args in ["-n web", "--name a -n=web", "-nweb"] {
+        let text = format!("[Pod]\nPodName=media\nPodmanArgs={args}\n");
+        assert_eq!(
+            one("media.pod", &text),
+            pod("media-pod.service", "web"),
+            "{args}"
+        );
+    }
+    // An option written with escapes: which name it gives isn't known.
+    assert_eq!(
+        one(
+            "web.container",
+            "[Container]\nPodmanArgs=--na\\x6de=other\n"
+        ),
+        container("web.service", "--na\\x6de")
+    );
+    // A pod without PodName= is named for its file, not its unit.
+    assert_eq!(
+        one("media.pod", "[Pod]\nServiceName=m\n"),
+        pod("m.service", "systemd-media")
+    );
+    assert_eq!(
+        one("media.pod", "[Pod]\nPodName=media\n"),
+        pod("media-pod.service", "media")
+    );
+    // A compose file is Compose's: it fails by itself on a taken name.
+    for quiet in ["a.volume", "a.network", "a.image", "a.env", "compose.yaml"] {
+        assert_eq!(one(quiet, ""), Vec::new(), "{quiet}");
+    }
+}
+
+#[test]
+fn a_quoted_value_is_read_as_podman_reads_it() {
+    let one = |name: &str, text: &str| asked(&[quadlet(name, text)]);
+    let container = |unit: &str, name: &str| vec![(unit.to_string(), false, name.to_string())];
+    let pod = |unit: &str, name: &str| vec![(unit.to_string(), true, name.to_string())];
+    assert_eq!(
+        one("web.container", "[Container]\nContainerName=\"web\"\n"),
+        container("web.service", "web")
+    );
+    assert_eq!(
+        one("web.container", "[Container]\nContainerName=\"\"\n"),
+        container("web.service", "systemd-web")
+    );
+    assert_eq!(
+        one("media.pod", "[Pod]\nPodName=\"media\"\nServiceName=\"m\"\n"),
+        pod("m.service", "media")
+    );
+    let files = [
+        quadlet("shop.kube", "[Kube]\nYaml=\"shop.yaml\"\n"),
+        quadlet("shop.yaml", "kind: Pod\nmetadata:\n  name: till\n"),
+    ];
+    assert_eq!(
+        asked(&files),
+        [("shop.service".to_string(), true, "till".to_string())]
+    );
+}
+
+#[test]
+fn a_name_systemd_fills_in_is_not_known() {
+    let named = files::named(&[quadlet(
+        "web.container",
+        "[Container]\nContainerName=a-%H\n",
+    )]);
+    assert_eq!(named[0].name, "a-%H");
+    assert!(!named[0].known());
+}
+
+#[test]
+fn a_kube_file_asks_for_the_pods_of_its_yaml() {
+    let files = [
+        quadlet("shop.kube", "[Kube]\nYaml=./shop.yaml\n"),
+        quadlet(
+            "shop.yaml",
+            "kind: Pod\nmetadata:\n  name: till\n---\nkind: Deployment\nmetadata:\n  name: web\n---\nkind: ConfigMap\nmetadata:\n  name: cfg\n",
+        ),
+    ];
+    assert_eq!(
+        asked(&files),
+        [
+            ("shop.service".to_string(), true, "till".to_string()),
+            ("shop.service".to_string(), true, "web-pod".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_converted_file_says_which_project_it_came_from() {
+    let text = format!(
+        "[Unit]\nDescription={}\n\n[Container]\nImage=x\n",
+        files::converted_description("db", "blog")
+    );
+    assert_eq!(files::converted_from(&text).as_deref(), Some("blog"));
+    for other in ["My app", "App (beta)", "x (from )", ""] {
+        let text = format!("[Unit]\nDescription={other}\n");
+        assert_eq!(files::converted_from(&text), None, "{other}");
+    }
+}

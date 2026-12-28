@@ -332,6 +332,41 @@ pub const HOST_MISSING: &str = "The app has no such file yet, or keeps it somewh
 pub const HOST_BUSY: &str =
     "The app kept writing to its file while it was being copied. Try again in a moment.";
 pub const HOST_ODD: &str = "The copy wasn't whole. Try again.";
+/// After [`too_big`], for a file from a host.
+pub const TOO_BIG_UPLOAD: &str = "Uploading it doesn't help: the limit is the same.";
+pub const TOO_BIG_KUMA: &str = "To make it smaller, open Settings in Kuma, then Monitor History, choose Clear all statistics and then Shrink database. Then import it again.";
+pub const TOO_BIG_PORTAINER: &str =
+    "Upload Portainer's backup, or one stack's compose file, instead.";
+
+pub const ALERTS_FROM: &str = "Dozzle";
+pub const DEVICES_FROM: &str = "Scanopy";
+pub const STACKS_FROM: &str = "Portainer";
+pub const HOMELABLE_APP: &str = "Homelable";
+
+/// [`too_big`] for an app's file on a host, and what helps.
+pub fn app_too_big(app: ghostship_proto::app_files::App, size: Option<u64>) -> String {
+    use ghostship_proto::app_files::App;
+    let help = match app {
+        App::UptimeKuma => TOO_BIG_KUMA,
+        App::Portainer => TOO_BIG_PORTAINER,
+        _ => TOO_BIG_UPLOAD,
+    };
+    let what = too_big(host_app(app), size, super::from_host::most(app));
+    format!("{what} {help}")
+}
+
+/// A file over the limit of its import. `from`: whose import; `size`, if known.
+pub fn too_big(from: &str, size: Option<u64>, most: u64) -> String {
+    let shown = |size: u64| crate::web::pieces::words::bytes(size as f64).replace(".0 ", " ");
+    let most = shown(most);
+    // Only just over, both would read the same.
+    let file = match size.map(shown).filter(|size| *size != most) {
+        Some(size) => format!("This file is {size}, which is too big."),
+        None => "This file is too big.".to_string(),
+    };
+    format!("{file} The import from {from} takes at most {most}, so this file can't be imported.")
+}
+
 pub const FROM_HERE: &str = "Or choose a file from your computer";
 
 pub fn host_app(app: ghostship_proto::app_files::App) -> &'static str {
@@ -502,6 +537,9 @@ pub const FROM: &str = "Import from";
 /// The choices that share a part of the page.
 pub const FROM_APPS: &str = "homarr homepage organizr";
 pub const FROM_USERS: &str = "jellyfin plex";
+/// The choices of "Import from" that need two-factor to bring anything in.
+pub const FROM_TWO_STEP: &str =
+    "beszel caddy dozzle homarr jellyfin plex portainer traefik uptime-kuma";
 pub const FROM_BESZEL: &str = "Beszel";
 pub const FROM_CADDY: &str = "Caddy";
 pub const FROM_DOZZLE: &str = "Dozzle";
@@ -813,5 +851,30 @@ mod tests {
             caddy_done(0, 1, "the menu"),
             "Nothing new: the app was in Bottleship already"
         );
+    }
+
+    #[test]
+    fn a_file_over_the_limit_says_so_with_both_sizes() {
+        use super::{TOO_BIG_KUMA, TOO_BIG_UPLOAD, app_too_big};
+        use ghostship_proto::app_files::App;
+        let mb = 1024 * 1024;
+        assert_eq!(
+            app_too_big(App::Homelable, Some(300 * mb)),
+            format!(
+                "This file is 300 MB, which is too big. The import from Homelable takes at most 16 MB, so this file can't be imported. {TOO_BIG_UPLOAD}"
+            )
+        );
+        // Only just over, or not known.
+        for size in [Some(16 * mb + 1), None] {
+            assert!(app_too_big(App::Homelable, size).starts_with("This file is too big. "));
+        }
+        for app in App::ALL {
+            let said = app_too_big(app, Some(9_000 * mb));
+            assert!(
+                !said.contains("Try again") && said.contains("8.8 GB"),
+                "{said}"
+            );
+        }
+        assert!(app_too_big(App::UptimeKuma, None).ends_with(TOO_BIG_KUMA));
     }
 }

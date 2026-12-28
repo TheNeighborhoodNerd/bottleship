@@ -21,6 +21,29 @@ pub fn check_address(address: &str, ping_address: &str) -> Option<String> {
     crate::uptime::front_page(address)
 }
 
+/// The first app of `site` whose check is at `address`.
+pub fn checked_at(
+    db: &Connection,
+    site: HubSiteId,
+    address: &str,
+) -> rusqlite::Result<Option<i64>> {
+    let apps: Vec<(i64, String, String)> = db
+        .prepare(
+            "SELECT id, address, ping_address FROM board_apps
+              WHERE hub_site_id = ?1 ORDER BY id",
+        )?
+        .query_map([site], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let key = crate::uptime::same_check(address);
+    Ok(apps
+        .into_iter()
+        .find(|(_, app, ping)| {
+            check_address(app, ping)
+                .is_some_and(|checked| crate::uptime::same_check(&checked) == key)
+        })
+        .map(|(id, ..)| id))
+}
+
 /// Makes or updates the app behind an app tile from the tile's title,
 /// address and icon. Call after step 9's admin form adds or saves an app
 /// tile, or sets its icon. Other kinds are left alone.
@@ -54,8 +77,10 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
         Some(app) => {
             // The tile's one-line description (#528) is kept only when it
             // has one: an empty body never wipes what the Apps page wrote.
+            // A tile with no icon of its own shows the app's, so saving it
+            // leaves that one alone.
             db.execute(
-                "UPDATE board_apps SET name = ?1, address = ?2, icon = ?3,
+                "UPDATE board_apps SET name = ?1, address = ?2, icon = COALESCE(?3, icon),
                      description = CASE WHEN ?5 = '' THEN description ELSE ?5 END
                  WHERE id = ?4",
                 params![name, address, icon, app, description],
@@ -82,10 +107,35 @@ pub fn sync_from_tile(db: &Connection, tile: i64) -> rusqlite::Result<()> {
                 "UPDATE tiles SET board_app_id = ?1 WHERE id = ?2",
                 params![db.last_insert_rowid(), tile],
             )?;
+            // A new app is checked, whatever was removed at its address before.
+            if let Some(checked) = check_address(&address, "") {
+                crate::uptime::removed::restore(db, &checked)?;
+            }
             // Its light at once, not at the next minute (#289).
             crate::uptime::check_soon();
         }
     }
+    Ok(())
+}
+
+/// The app behind a tile has an icon of its own.
+pub fn tile_app_has_icon(db: &Connection, tile: i64) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tiles t JOIN board_apps b ON b.id = t.board_app_id
+          WHERE t.id = ?1 AND b.icon IS NOT NULL)",
+        [tile],
+        |row| row.get(0),
+    )
+}
+
+/// "No icon" was chosen on a tile: its app loses the icon too, and none is
+/// looked for by itself again.
+pub fn clear_icon(db: &Connection, tile: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE board_apps SET icon = NULL, letter_chosen = 1
+          WHERE id = (SELECT board_app_id FROM tiles WHERE id = ?1 AND kind = 'app')",
+        [tile],
+    )?;
     Ok(())
 }
 
@@ -158,6 +208,7 @@ pub fn lights(db: &Connection, now: i64) -> rusqlite::Result<()> {
         .prepare("SELECT id, address, ping_address FROM board_apps")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let kept = crate::uptime::kept_addresses(db)?;
     for (id, address, ping_address) in apps {
         let found: Option<(Option<i64>, Option<i64>)> = match check_address(&address, &ping_address)
         {
@@ -165,7 +216,7 @@ pub fn lights(db: &Connection, now: i64) -> rusqlite::Result<()> {
             Some(checked) => db
                 .query_row(
                     "SELECT up, last_ms FROM monitors WHERE address = ?1 AND skip = 0",
-                    [&checked],
+                    [&crate::uptime::kept_as(&kept, checked)],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?,
@@ -255,6 +306,9 @@ pub struct BoardApp {
     pub ms: Option<i64>,
     /// How many items on boards show it.
     pub items: i64,
+    /// Whether its items show a picture: its own, or that of Bottleship's
+    /// app at the same address.
+    pub has_icon: bool,
 }
 
 /// What an admin typed for an app.
@@ -348,7 +402,14 @@ pub fn check_form(form: &AppForm) -> Result<AppForm, Vec<AppRefused>> {
 pub fn list(db: &Connection, site: HubSiteId) -> rusqlite::Result<Vec<BoardApp>> {
     db.prepare(
         "SELECT a.id, a.name, a.description, a.address, a.ping_address, a.home_address, a.up, a.ms,
-                (SELECT COUNT(*) FROM tiles t WHERE t.board_app_id = a.id)
+                (SELECT COUNT(*) FROM tiles t WHERE t.board_app_id = a.id),
+                a.icon IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM apps p
+                      JOIN sidebar_items s ON s.kind = 'app' AND s.target = p.id
+                       AND s.hub_site_id = p.hub_site_id
+                     WHERE p.hub_site_id = a.hub_site_id AND s.icon IS NOT NULL
+                       AND p.address = rtrim(replace(replace(lower(a.address),
+                               'https://', ''), 'http://', ''), '/'))
          FROM board_apps a WHERE a.hub_site_id = ?1 ORDER BY a.name COLLATE NOCASE, a.id",
     )?
     .query_map([site], |row| {
@@ -363,6 +424,7 @@ pub fn list(db: &Connection, site: HubSiteId) -> rusqlite::Result<Vec<BoardApp>>
             up: up.map(|up| up == 1),
             ms: row.get(7)?,
             items: row.get(8)?,
+            has_icon: row.get(9)?,
         })
     })?
     .collect()
@@ -392,10 +454,23 @@ pub fn save(
                     form.home_address
                 ],
             )?;
+            let id = db.last_insert_rowid();
+            // A new app is checked, whatever was removed at its address before.
+            if let Some(checked) = check_address(&form.address, &form.ping_address) {
+                crate::uptime::removed::restore(db, &checked)?;
+            }
             crate::uptime::check_soon();
-            Ok(Some(db.last_insert_rowid()))
+            Ok(Some(id))
         }
         Some(id) => {
+            let before: Option<(String, String)> = db
+                .query_row(
+                    "SELECT address, ping_address FROM board_apps
+                      WHERE id = ?1 AND hub_site_id = ?2",
+                    params![id, site],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
             let changed = db.execute(
                 "UPDATE board_apps SET name = ?1, description = ?2,
                      up = CASE WHEN address = ?3 AND ping_address = ?4 THEN up ELSE NULL END,
@@ -420,6 +495,15 @@ pub fn save(
                     params![form.name, form.address, id],
                 )?;
             }
+            // Moved to another address: that one is checked.
+            let new = check_address(&form.address, &form.ping_address);
+            if let Some((address, ping)) = before
+                && changed == 1
+                && check_address(&address, &ping) != new
+                && let Some(new) = new
+            {
+                crate::uptime::removed::restore(db, &new)?;
+            }
             Ok((changed == 1).then_some(id))
         }
     }
@@ -428,15 +512,36 @@ pub fn save(
 /// Removes an app. Items that showed it keep their own last name and
 /// address (Homarr shows "app not found"; a working link is kinder).
 pub fn remove(db: &Connection, site: HubSiteId, id: i64) -> rusqlite::Result<Option<String>> {
-    let name: Option<String> = db
+    let found: Option<(String, String, String)> = db
         .query_row(
-            "SELECT name FROM board_apps WHERE id = ?1 AND hub_site_id = ?2",
+            "SELECT name, address, ping_address FROM board_apps
+              WHERE id = ?1 AND hub_site_id = ?2",
             params![id, site],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
+    let checked = found
+        .as_ref()
+        .and_then(|(_, address, ping)| check_address(address, ping));
+    // With an address to check, the address a click opens may still have the
+    // row it had before the two became one.
+    let clicked = found
+        .as_ref()
+        .filter(|(_, _, ping)| !ping.is_empty())
+        .and_then(|(_, address, _)| crate::uptime::front_page(address));
+    let name = found.map(|(name, ..)| name);
     if name.is_some() {
         db.execute("DELETE FROM board_apps WHERE id = ?1", [id])?;
+        // Its check leaves the lists now, unless something else (a tile,
+        // another app) still points there. The history waits its usual 30
+        // days.
+        let now = jiff::Timestamp::now().as_second();
+        for address in checked.iter().chain(clicked.iter()) {
+            crate::uptime::removed::put_away(db, address, now)?;
+        }
+        // Its note of a removed check goes, unless something else still
+        // points at the address.
+        crate::uptime::removed::tidy(db)?;
     }
     Ok(name)
 }

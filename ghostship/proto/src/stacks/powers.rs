@@ -729,6 +729,13 @@ pub fn quadlet_volume_power(entries: &[(&str, &str)], limits: &Limits) -> Option
     device_power(device, kind, options, limits).then(|| format!("Device={device}"))
 }
 
+/// Whether a volume is a share on another machine or a `tmpfs`, mounted as
+/// such: its device names no folder of this one.
+pub fn device_elsewhere(device: &str, kind: &str, options: &str) -> bool {
+    // With no bind root, only these pass.
+    !device_power(device, kind, options, &Limits::new(&[], &[]))
+}
+
 /// Whether a volume's device reaches the host: `true` when refused.
 fn device_power(device: &str, kind: &str, options: &str, limits: &Limits) -> bool {
     let binds = matches!(kind, "none" | "bind" | "rbind")
@@ -944,7 +951,8 @@ pub fn yaml_trick(text: &str) -> Option<&'static str> {
 }
 
 /// Whether text has a `${...}` or `$NAME` compose would fill in (`$$` is a
-/// plain `$`).
+/// plain `$`). A name may start with more than the ASCII letters: compose
+/// matches names whatever the case, so any letter counts.
 pub fn interpolates(text: &str) -> bool {
     let mut letters = text.chars().peekable();
     while let Some(letter) = letters.next() {
@@ -955,7 +963,7 @@ pub fn interpolates(text: &str) -> bool {
             Some('$') => {
                 letters.next();
             }
-            Some(next) if *next == '{' || *next == '_' || next.is_ascii_alphabetic() => {
+            Some(next) if *next == '{' || *next == '_' || next.is_alphabetic() => {
                 return true;
             }
             _ => {}

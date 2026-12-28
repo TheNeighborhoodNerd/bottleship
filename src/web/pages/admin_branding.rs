@@ -53,6 +53,7 @@ fn mb(bytes: usize) -> usize {
 
 /// `GET /admin/branding`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    crate::web::pages::admin_look_more::ask_behind(&context);
     let view = match view_of(&context, None).await {
         Err(error) => return server_error(error),
         Ok(view) => view,

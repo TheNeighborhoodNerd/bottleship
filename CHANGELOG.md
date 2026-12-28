@@ -1,5 +1,298 @@
 # Changes
 
+## 0.0.7 (2026-12-27)
+
+- On a host with more than 50 images, some containers were never checked for updates. Now up to 500 images a host are checked, the ones containers run first.
+  Update Ghostship on your hosts to get this.
+- **Ghostship's own data is given to no stack, container or volume (fix).** The folder or volume
+  with its keys and what the host allows is refused by name, as a folder or anything in it and
+  through a link, also with `stack_powers`. A folder above it is refused without `stack_powers`
+  (an Edit keeps one the container has while it runs the same and is reached the same way);
+  with it, the review says when `/` or an engine's folder is mounted. What runs keeps running, and
+  Stop and Remove work; the guide lists what this doesn't cover. Update Ghostship on your hosts to
+  get this.
+- **A taken container or pod name is refused (fix).** Podman starts a quadlet with `--replace`, so a
+  new or changed stack took over a container or pod that already had its name, running or not. Now a
+  write, deploy, start, restart or undo is refused and says which name: pick another, or remove the
+  old one first. So are two files asking for one name. A file that leaves `ContainerName=` out gets
+  `systemd-<unit>`, checked the same. A converted stack still takes over its own compose project's
+  containers. If Podman can't be asked, nothing is written or started; where Ghostship's socket is
+  Docker's, names aren't checked. Stop and Remove work as before. What a refused change stopped is
+  started again. Update Ghostship on your hosts to get this.
+- **A compose stack can have a file named `.env` (fix).** Writing one was refused, so Import
+  couldn't bring a stack's variables over, and a stack with a `.env` on its host couldn't be
+  changed, deployed or removed. Of names starting `COMPOSE_`, only `COMPOSE_PROJECT_NAME` and
+  `COMPOSE_PROFILES` are allowed in it. A `.env` on the host that is a link or too big is left as it
+  is, and the stack's page says it can't be shown. Deploy from Git still doesn't use a repository's
+  `.env`. Update Ghostship on your hosts to get this.
+- **Stop and Remove reach every profile of a compose stack (fix).** Containers of a profile that
+  isn't on are stopped and removed too. If Compose fails that way, the profiles that are on are
+  still stopped or removed, and you're told the others may run. Remove keeps the files while any
+  container of the stack is left. Update Ghostship on your hosts to get this.
+- **Compose's `$` names are matched more closely (fix).** A `$` followed by any letter counts as a
+  name to fill in. Update Ghostship on your hosts to get this.
+- **Apps you already had get their icons too (fix).** About a minute after Bottleship starts, then
+  once a day, and when **Download app icons** is switched back on, every dashboard app and
+  subdomain app with no icon is looked for, so a search that failed is tried again. An app whose
+  letter you choose (**Use the standard icon**, or an icon left unticked in an import) keeps it.
+  A choice made before this update can't be told from an app that never got one: such an app gets
+  an icon once, and choosing the standard icon again keeps it off. For an app that is both on a
+  subdomain and on a dashboard, choose it on its tile and in the menu.
+- **The picture of the theme in use on Appearance is twice as large (change).** The dashboard in it
+  can be made out now, and it no longer touches the themes below it.
+- **Appearance shows the Default theme on a filled dashboard (change).** Its pictures were of the
+  sign-in screen; they are now of a made-up dashboard with apps, a calendar and downloads.
+- **Appearance names the theme in use and shows its picture in your light or dark (fix).** A line
+  above the large picture names the theme, with its colour set when one is chosen, and the picture
+  is the light or dark side you see, or your device's while you follow it. A theme refused on Apply
+  is no longer shown there as if it were in use.
+- **The Default theme's light dashboards show the globe (fix).** The solid strip at the top covered
+  it. The globe is now a deep shade of the strip's colour with lighter land, in every style, place
+  and colour you can pick for it. On a window narrower than 1200 pixels the strip stays plain, so
+  the words over it can be read.
+- **The Save bar in Settings → General goes across the whole page (fix).** It saves every card
+  there, and stood under the last column only. A field reached with Tab is no longer left behind
+  a Save bar.
+- **What is changing, Update all, a container's page and the Logs menu offer no update for a host
+  that isn't connected (fix).** Its containers have no tick and say **Not connected**, **Update** on
+  their page and in the Logs menu is off, and they stay under **Needs update**.
+- **Status says "check" everywhere (fix).** Its search box and a few messages said "monitor",
+  and the **Up** and **Down** filters now start with a capital like **All** and **Paused**.
+- **A host that doesn't allow something says so the same way in more places (fix).** The notices now
+  name the box to tick under **What this host allows**, by the words beside it.
+- **Pages that point you to Activity name it where it is (fix).** The run pages, a shown value,
+  an alert and the guides said **Settings → Activity**; **Activity** is in the main menu.
+- **Containers → Stacks with All hosts chosen says there are no stacks on any host (fix).** It
+  spoke of "this host" when none was chosen.
+- **Update Ghostship on several hosts counts right when it stops early (fix).** It said all of
+  them had finished while some said **Not started**. It now counts the ones that ran and says how
+  many weren't started.
+- **The notice on a container's page no longer touches the state above it (fix).**
+- **Host settings says a host's state once (fix).** It stood behind the name and again in the
+  **State** column.
+- **A colour set's Apply button stays inside its box on Appearance (fix).** With a long name, such
+  as Genderqueer, it stuck out a little.
+- **The hours under the quiet-hours bar are easier to read while quiet hours are off (fix).**
+- **The Containers list fits better at 1440 wide (fix).** The search box gives way, so **Columns**
+  no longer drops onto a line of its own, and in themes with wide letters headings and states take
+  a second line before columns are cut off. Opening **State** closes **Columns**, and the other way
+  round.
+- **Needs update looks chosen when it is (fix).** Under Containers it turned whitish in Default's
+  dark mode and hardly changed in the other themes; it now looks like the chosen host.
+- **A Status group's Rename, Move and Delete stay together (fix).** The one you pressed dropped
+  under the other two; its form now opens below all three.
+- **The tick boxes on Status are level with their rows in light mode (fix).** In Default they sat
+  a little high.
+- **A check that is down no longer glows green on Status (fix).** In Default's dark mode a row's
+  light and edge are red when its check is down, green when it is up, and grey when it is paused,
+  not checked yet or in maintenance.
+- **A container's page has its heading together again (fix).** The name had moved to the middle,
+  away from the way back and the state line. They are one column on the left, with the buttons on
+  the right, and can be read in Pirate's light colours.
+- **Admins set how Bottleship looks for them in Settings → General.** High contrast, larger text,
+  less motion, the colour set and rows a page moved there from the account page, which links to it.
+  They are still yours alone, not the site's, and what you chose before stays. Members have them on
+  their account page as before, and so does an admin away from home when the admin pages open from
+  home only.
+- **A pod's name has the same colour as the other names in the Containers list (fix).** It was
+  white.
+- **The dots beside a theme's colour sets are one small size (fix).** Where you choose your own
+  colours they were drawn at odd sizes, some filling the card.
+- **Ghostship's own log on the host says more of what Bottleship asked.** A stack written,
+  deployed, started, stopped, restarted, undone or removed; a container's hidden value shown; and
+  which words went on or off in what the host allows, with the host's code or a passkey. These lines
+  give names only, never a value or a file's text. With Docker's usual log, updating Ghostship starts
+  an empty one; the guide says how to keep older lines. Update Ghostship on your hosts to get this.
+- **Edit of a container keeps its settings (fix).** Edit, **Update**, updating
+  several, the update window and **Recreate** keep the settings the form doesn't show. What can't
+  be kept is refused by name before anything is stopped, and the container is left as it is; the
+  guide ([Containers](docs/CONTAINERS.md)) lists which. On Podman, if something is still missing once the new
+  container is made, the old one is put back. Duplicate stays off. Update Ghostship on
+  your hosts to get this: until then Edit says it is off there, while Update, Recreate and the update window still work the old way. One limit: Podman doesn't tell the
+  sysctls, fixed addresses and device settings of a container made over its interface (docker
+  compose on the Podman socket, or Add container in an older Ghostship); an update can't carry
+  those over, Bottleship says so when it's done, and they need setting again. On Docker, a MAC
+  address set on a second or further network isn't kept.
+- **Podman: Update and Recreate take a container out of its pod, and say so (change).** The result
+  and the log name the pod. A pod with limits of its own, or one sharing something the container
+  would lose, is refused instead. Edit refuses a pod's member. Update Ghostship on your hosts to
+  get this.
+- **Podman: an image's own health check comes with the new image (fix).** Update and Recreate
+  could keep the old image's check, or split the words of a check written as a list. Update
+  Ghostship on your hosts to get this.
+- **Podman: names from the machine's hosts file (known limit).** A container made again by Edit,
+  Update or Recreate doesn't get the names in the machine's own hosts file. If it needs one, add
+  it as an extra host.
+- **Containers that share an image tag can all be updated on Docker's newer image store (fix).**
+  Once the first had been updated, the others could be refused as built on that machine. Update
+  Ghostship on your hosts to get this.
+- **The update window doesn't try a version again that had to be put back (change).** It waits for
+  a newer one, or until you press **Update**.
+- **Landing page and homepage are one screen, in two parts.** Settings → Landing and homepage: what
+  people see before signing in (off, or a page you choose or make in one click), and where each
+  rank arrives afterwards. A new site's admin arrives on the homepage and is asked there to choose
+  one. Choices already made stay as they are; a site that had kept every default is asked once.
+- **A Welcome page no longer lists itself (fix)** under "Help and information".
+- **A half-done update is put back without a restart (fix).** When the engine stopped answering
+  during an update, the old version could stay set aside until Ghostship reconnected. Ghostship now
+  keeps trying, and leaves alone a container you have renamed or replaced since, or started by hand
+  while it was set aside. A second report from a host soon after another is shown too.
+- **Ghostship stops when told to (fix).** It ignored the stop signal, so every restart, update and
+  shutdown of its host waited 10 seconds and then killed it. It now stops at once. While it is
+  adding a container, loading an image, or changing a stack, a disk, a network card or an account, it
+  starts nothing new and gives that a few seconds to end first.
+  What doesn't end in time is said to be cut short. Ghostship removes the helper a cut-off Compose
+  stack change leaves: it looks when it starts, a minute later and ten minutes after that.
+- **A homepage you upload is open to the people you pick it for.** Pages you already have keep
+  their access; change it under Pages.
+- **Images, Volumes and Networks fit the window (fix).** A long image name or digest no longer
+  runs over the columns beside it, and the page no longer scrolls sideways.
+- **Updates that can't be made from here say so properly (fix).** The reason under a container is no
+  longer cut off mid-word (the host needs the new Ghostship for this), and **Update all** is offered
+  only when something waiting can be updated from here.
+- **Container updates can all be done under Containers.** **Needs update** now has each host's last
+  check, update window and **Check now**, folded into one line; **Update in the window** beside
+  **Update**; and under a row the volume warning or why it can't be updated from here. The State
+  menu can list only those that can't. Hosts → Updates still works as before.
+- **A nightly Bottleship gives new hosts the nightly Ghostship (fix).** The start file and commands
+  on the pairing page named `ghostship:latest`, the last release, so a new host was told to update
+  right after pairing. A host that is already paired keeps the `latest` or `nightly` its own file names; where Bottleship
+  can't read that file (with Docker, for one), the command follows Bottleship's own.
+- **Updating containers stays in Containers (fix).** The progress page, merged logs, images,
+  volumes, stacks and the container forms were marked as Hosts or Settings in the menu. They now
+  keep the Containers menu, and the way back leads to the list you came from, with its host and
+  filters. The Containers tab on the Hosts page takes you to Containers itself.
+- **The Podman steps need Podman 4.6 or newer (fix).** The guides and the setup script said 4.4, but
+  the quadlet has a line that only 4.6 and newer understand.
+- **Get more themes is up to date by itself.** Opening Settings → Appearance, any tab, asks the themes' site for its list behind the page, so a new theme shows without a Bottleship update (before, a list was used for 5 minutes). When the site can't be reached or its list is refused, **Get more themes** says so and shows the list from before. Bottleship asks only then, and when you press a button under **Get more themes**.
+- **Choose how many rows your lists show, "All" included.** Under "How Bottleship looks for me", "Rows a page in lists" sets where every list with rows a page starts: 10, 25, 50, 100 or All, or each list's usual. "All" is also a choice under the lists, where it changes only that view.
+- **The delete question names your own web page check (fix).** Where a site, app or connection has the same address as a web page check of yours, the question now says that yours goes too.
+- **Importing again makes no doubles (fix).** After you deleted a check, the same Uptime Kuma file made a second app. An app that is here already is now left as it is, and the Kuma, Beszel and Homarr imports name the addresses that stay unchecked because their check was removed or their app is on no dashboard, with the way to **Removed checks**.
+- **Status shows 100 checks a page; a bigger group stays whole.** That is so also for someone who chose All: with hundreds of heartbeat lines the page took many seconds to open. Every other list keeps All.
+- **Pages keep answering while the database is busy with a long write (fix).** Everything waiting to
+  be saved is still saved, in the order it came.
+- **New stack and Add app are back (fix).** Under Containers → Stacks, each host that lets
+  Bottleship write stacks has the two buttons again, also before it has any stack. They went
+  missing when the host's Stacks tab moved there.
+- **The search box on Containers → Stacks searches (fix).** It opened the list again without the
+  words typed. A search on one host now stays on that host.
+- **Name boxes check what you type again (fix).** Current browsers rejected the rule on the stack
+  name and template key boxes and so checked nothing before sending. The server refused bad names
+  all along.
+- **Each app's form shows just the boxes it takes**, under the app's own names (API key, token,
+  user name and password), with where to find them. Where an app asks for nothing unless set to,
+  they stay folded under "It asks for a sign-in". Connections you have saved keep working.
+- **A second way to sign in for seven apps.** qBittorrent, Gluetun and WUD take an API key as well
+  as a name and password; Grafana, Komga, Paperless-ngx and pfSense take a name and password as
+  well as their key, under "Use a name and password instead". Tried against the real app:
+  qBittorrent 5.3.2, WUD 9.11.0 and Grafana. Gluetun, Komga, Paperless-ngx and pfSense follow
+  their documentation or source and are not tried against the real app yet.
+- **Update Ghostship from Bottleship.** A host's page has an **Update Ghostship** button, and the Hosts
+  page one for every host with an older version, one at a time. The host downloads the newest version for
+  the tag it already uses, never an older one, and restarts Ghostship; if that can't reach Bottleship
+  within 5 minutes, the old one is put back. The page shows each step and how it ended, also after a
+  reload or a restart. New hosts have it with "Look after my containers"; one you paired earlier needs
+  one last update by hand, then its own Ghostship code. Tried on throwaway test machines: Podman on
+  Ubuntu (root and rootless quadlet, and `podman run` as root), Fedora with SELinux (root and rootless
+  quadlet), and Docker (with and without Compose). Not tried: `podman run` or Docker in your own
+  account, or a host in everyday use.
+- **A missing login is named.** A Homarr import brings no keys: its last page now links each app to
+  its own form, and a dashboard item tells an admin which app needs what.
+- **An update shows its progress.** Update, Recreate, a compose or quadlet stack's Deploy (also
+  the editor's "save and deploy") and updating several containers open a page with a block for each
+  one: every part of the image being downloaded, the step it is on, and the engine's words under
+  "Show details", kept after a failure. A quadlet stack's Deploy now downloads the images the host
+  lacks before it starts the units. It takes a Ghostship of this version on the host.
+- **A number an app leaves out is missing, not 0 (fix).** A dashboard graph (Pi-hole, qBittorrent) fell to 0 when the app answered without the number; now nothing is kept for that moment, and a longer stretch shows as a gap. The same goes for the totals on app tiles, their history and alerts: a tile whose main total is missing now says the app can't be read, where it showed 0. Zeros already saved stay as they are.
+- **The bell says which app or host an alert is about, and opens it.** Several under one title are
+  all named, each a link, and deleting them together asks first. Today's alerts show only the time.
+- **A cut alert can be read in full in the bell (fix).** Where a line doesn't show the whole message, "Whole message" opens it there and on a dashboard's Alerts item, for members too. The item waits with new alerts while a message is open.
+- **A narrow Alerts item on a dashboard offers "Whole message" for shorter alerts too (fix).** One cell wide, it could cut an alert of under 60 characters with no way to read the rest.
+- **Dark logos on dashboards show properly in light mode (fix).** A mostly black logo could look washed out or disappear.
+- **A user name box and a password box.** Apps that sign in with a name and a password (NZBGet,
+  qBittorrent, Frigate, FreshRSS, UniFi, Nextcloud and others) no longer take both in one box as
+  `name:password`, when you connect one or add its tile. Connections you have saved keep working.
+- **The key's hint is the chosen app's own.** Where an app has its own words for where to find its
+  key, they replace the general line instead of following it. For NZBGet the form says it has no
+  API key and where its restricted user is set.
+- **The heartbeats on Status move again when there are more than 20 checks.** However many there
+  are, they all move; a device that can't keep up draws fewer pictures a second instead of
+  standing still. **Less motion**, on the device or on your account page, keeps them still, and
+  they keep their colour then.
+- **Groups on Status use the whole width of the page**, with cards as wide as everywhere else. Checks
+  without a group have a heading of their own, **No group**, when there are groups.
+- **Groups on Status are a board.** A panel per group and one line per check, down ones first, with
+  "7 of 8 up" in the heading; checks in no group come last under **No group**. Groups can sit inside
+  groups. Add, rename, order, nest and delete them on the page; move checks by ticking them and
+  choosing **Move to**, or by dragging. Deleting a group moves its checks and groups up a level, and
+  there can now be 200 groups. The list comes in pages of 100 checks that never cut a group in two.
+  A maintenance time on a group also covers the groups inside it, and the Uptime Kuma import keeps
+  Kuma's groups inside groups. Without any group the list looks as before.
+- **The heartbeats on Status beat half as fast**, about one every two seconds.
+- **Plugins can name a line's small graph and set its scale.** Two optional line settings, `graph_name` (in place of "The last 24 hours") and `graph_least_top` (50 without it), so a graph of small numbers, such as five birds in an hour, isn't drawn flat. Files and dashboards that don't use them are as before.
+- **Type Jellyfin's address and key once.** When you save Jellyfin sign-in with a key, Jellyfin is also set up under Settings, Apps, where dashboards, invites, account requests and Status use it. If your sign-in is already set up, type the key there once more. A key you type for sign-in replaces a different one saved under Apps for the same address, and when sign-in moves to a new address with a new key, the app at the old address moves with it (unless you confirmed its certificate). If you remove the app, it stays removed until you type the key in sign-in again. It works that way round only: saving a key under Apps never turns sign-in on.
+- **A new dashboard widget uses the app you already connected.** Leave the address and key empty: if one of that app is connected, it reads through the one saved under Settings, Apps. With several, it takes the one at the item's own Address, or asks you to choose.
+- **A host no longer reports an old warning again after Bottleship restarts.** The alert about the time a host couldn't reach Bottleship now leaves out disks, sensors and containers you were already told about, unless they got worse. New ones and worse ones are still in it; a warning that came and went meanwhile is, as before, only in the activity log. Disks and sensors are judged by the limits set for that host, and a new one isn't alerted a second time by the next reading.
+- **Jellyfin's newest films and series come quicker (fix).** On a big library the read could take longer than Bottleship waits for an answer; it now asks Jellyfin for less.
+- **Apps get their icon, and keep it (fix).** Every way of adding an app now looks for its icon, and so does renaming or moving one that has none: in the icon library by the app's name, then the app's own favicon. That includes **Add a tile** and sites found in Caddy, which never looked. Saving a tile's form no longer throws away an icon that was found. If there is none, the first letter stays, and **Get its icon** on the app tries again and says why. An app that has an icon keeps it, and an import's unticked icons stay off. An app on a subdomain and the same app on a dashboard share one icon. The search runs behind the page, so saving an app never waits for it. With **Download app icons** off (Settings, General), nothing is asked. An app you chose the standard icon for keeps its letter when you rename or move it. (#673)
+- **The pairing page lists `docker ps` too (fix).** "How do your apps run?" offers Docker, but its commands only asked Podman.
+- **Imports say at the start that they need two-factor (fix).** Signed in with a password alone, the Uptime Kuma and Homarr imports took the file first and said so afterwards, so you had to upload it again. Import and the Uptime Kuma page now say it before you choose a file, for every choice that needs it.
+- **Clicks right after a page opens are no longer lost in LibreWolf (fix).** They landed on the animation from page to page, for up to a second. The animation is the same.
+- **"Less motion" on the account page also stops the animation from page to page (fix).** It hid the movement, but clicks were still held back for about half a second.
+- **In Chrome, Edge and other Chromium browsers, a click right after a page opens reaches links, tabs and menus (fix).** It was lost on the animation from page to page; now a press ends that. A button that does something, a list or a text field needs a second click.
+- **App tiles too small for a name show the picture alone, larger, in every theme (change).** Only Default did; other themes cut the name to a few letters. The name is still read out and shows when you point at the tile.
+- **One container Podman hasn't tidied up no longer hides the whole list (fix).** After a container
+  ended, Podman can call it "stopped" for a while, or for good if tidying up after it failed. A host
+  then showed "could not read the containers". It now lists as exited. Update Ghostship on your hosts
+  to get this.
+- **Updating an app that uses keep-id works (fix).** In Podman in your own account, a container made
+  with `--userns=keep-id` couldn't be updated or recreated: Podman refused the new one and the old one
+  came back. A container with its own user ID mapping (`--uidmap`) still can't be made again here: it
+  now says so before anything stops. Update Ghostship on your hosts to get this.
+- **An update is no longer undone when the link to Bottleship drops (fix).** In 0.0.6 too: if the link dropped during an update, the old version could be put back although the new one was fine. Ghostship now leaves a running update to end by itself, and a result that may have gone into the dead link is sent again when the link is back. Update Ghostship on your hosts to get this.
+- **The end of an update reaches the page that asked for it (fix).** After a Ghostship restart in the middle of an update, Recreate or Edit, the page stayed at "Working" and no alert was sent; Bottleship is now told whether the old version was put back. A result can no longer end a later update of the same container, and one sent twice is written down once. Update Ghostship on your hosts to get this.
+- **On Podman, an update that is put back says why in plain words (fix).** When the new version stopped right away, the reason could be an unreadable engine error.
+- **A failed start or update no longer confuses the mark for a newer image (fix).** When a container's image was downloaded but the container then didn't start or was put back, others on that image could read as out of date for a day; that is now put right for Add, Edit, Recreate and Update. When nothing was downloaded, a correct mark stays.
+- **The mark for a newer image stays right on Podman 5 (fix).** This is about images whose registry Ghostship can't ask, where it goes by the timer's file. After a restart of Ghostship, a time without that file, a stopped quadlet or an Edit to another tag, a container already updated could say again that a newer image waits.
+- **An update that is put back while Ghostship checks for newer images no longer hides the mark later (fix).** On Podman 5, for images whose registry Ghostship can't ask, a container made again on its old image could lose a correct mark until the next timer file.
+- **An app's own icon is still tried where the icon library can't be reached (fix).** Behind a firewall that drops outgoing traffic, waiting for the library used up the whole search. It now gets 6 seconds at most and is asked only until it first fails to answer. (#673)
+- **A container that never answers no longer holds up its host's pages (fix).** They could wait half a minute, again and again.
+- **One silent container no longer costs the others their image names (fix).** On Docker, those after it showed as protected.
+- **A container made from an image's full name gets the mark for a newer image (fix).** On Docker, one made from `docker.io/library/nginx:alpine` never did.
+- **A port Docker picked stays picked by Docker (fix).** Edit and Duplicate fixed the number the container happened to have. The new one is now set up as the old one was, ranges too.
+- **No ports listed for a container on the host's own network (fix).** It publishes none, and Edit wouldn't save until they were taken out.
+- **Editing on a Podman host no longer closes a port to IPv6 (fix).** It happened while the host hadn't said yet which engine it has.
+- **Copies made for an import are also cleared when Bottleship or Ghostship starts.** They were already deleted once read.
+- **Ghostship's own log on the host also says when an app's file was copied for an import**, from which container and how it ended.
+- **Importing the database of an app that is running waits for a quiet moment (fix).** This is about apps that keep no separate file of newest changes. If the app keeps writing, the page says to try again.
+- **The Network pages name every app that can list your devices (#682).** With nothing connected they said to add an OpenWrt router, as if UniFi and others weren't supported. They now link to each one, say which UniFi entry is for a controller you run yourself, and that a plain modem needs no connection.
+- **An app card with graphs starts tall enough to show them.** Adding an app widget from a dashboard's form now picks its height by itself (Automatic), and the board editor gives a new app card the same room, so graphs and longer lists aren't out of sight until you resize. A height you choose stays yours, and cards already on a board don't change.
+- **Leaving the page during an import from a host ends it there too (fix).** The host removes its copy right away. Imports and image downloads and uploads no longer wait for each other, and a slow one that is still going keeps its place.
+- **A long import from a host, or a big image to download, is no longer stopped after a minute (fix).** The page now waits while the host is still copying.
+- **A file that is too big for its import says so (fix),** with the most it takes, the file's size if known, and what helps. It said the copy wasn't whole, or that it was the wrong file.
+- **Every check can be deleted (fix).** A check that came from a dashboard app, a connection or a site, including the ones an Uptime Kuma import made, was refused. Now it goes, the app stays, and **Removed checks** can turn it on again. A web page check of your own at the same address goes with it, however the address is spelled. Ticking many checks now pauses, resumes or deletes all of them, not only the first 64. Taking an app off its last dashboard stops its check, unless something else shows it (the public status page too), and keeps the history for 30 days. One app is checked once: not also at the address a click opens when it has an address to check, and not twice because an address is spelled two ways. Where two checks become one this way, the one at the address that is checked stays with its history, and takes over the other's place on the status page, group, tags, alert choices and how often it is asked. Two spellings of one address also share accepted codes, health page and proxy; the address a click opens keeps those to itself, as it is often another server. A pause on the other one is not carried over, so the check that stays keeps running; pause it again if you want it quiet. Connections to public services (weather, GitHub releases and the like) are no longer checked unless they already were.
+- **A host AppArmor blocks is told so (fix).** On Ubuntu, AppArmor can keep Ghostship off systemd and the system bus. The host's page now shows the one line to add, in place of the system's error text, and the warning stands wherever Update is offered. See [the guide](docs/GHOSTSHIP.md#apparmor-ubuntu-and-the-system-bus).
+- **A new Ghostship file keeps what the host has (fix).** Its data stays where it is and Podman goes on updating it, so the host stays paired; settings of your own that the new file leaves out are listed, variables both files set are named so you can compare their values, and where Bottleship can't read them the page says so before you replace yours.
+- **The list for several containers at once can be read (#684).** Host names no longer break inside a word, a long error shows its start with the whole of it behind "Show details", and when every container was refused for the same reason that is said once above the list. A host's message is now kept up to 1000 characters, not 300, so it no longer stops mid-word.
+- **Stop, Start and Restart come back to a page that says what happened (fix).** Stopping a container systemd runs could land on "Page not found". Its page now has it as stopped, with Start.
+- **A host without NetworkManager or AccountsService says so in plain words (fix).** It showed the system bus's own error text.
+- **The Add form no longer waits long for a slow host (fix).** Where the engine wasn't known yet, the blank form could wait half a minute to hear it; it now opens after a few seconds.
+- **Pods are groups in the Containers list.** A pod has a row of its own that opens and closes, with its containers under it: how many there are, the worst state among them, its ports and address, and whether one of them has a newer image. It works for pods from Quadlet files and pods made by hand. Ticking a pod ticks its containers; Stop, Kill, Restart, Pause and Update then name them and ask first while they are out of sight. A search or filter that finds a container inside opens its pod, and a pod is never split over two pages. The small extra container Podman makes for each pod is no longer listed. Needs Ghostship 0.0.7 on the host; until then the list is as before.
+- **Podman hosts now say when a container is unhealthy, and alert about it (fix).** Podman leaves the health check out of the list Ghostship read, so an unhealthy container looked like any other running one there. The Containers list and the pods now show it, and Podman hosts send the same "unhealthy" alert as Docker hosts: one when it starts, and one when the container has been well for five minutes. A container that is only starting isn't unhealthy. After the update, a container that has been unhealthy for a while is told once.
+- **A slow Podman is named in Ghostship's log (fix).** When Podman takes more than 3 seconds to list its containers, Bottleship can miss which pod they are in and which are unhealthy. The log now says so once, and again when it is over.
+- **An unhealthy container's row is red (fix).** In the Containers list it had the page's own green behind it.
+- **The Containers list on a phone takes two or three short lines for each container** instead of one for every column: its tick, name and state, then host, image and quick links. The rest is on the container's page.
+- **Quadlets can be updated, started and stopped on Ubuntu (fix).** The files and commands Bottleship shows now take AppArmor's limit off Ghostship where it is given the system bus, so a new host needs no line added by hand. AppArmor then no longer limits Ghostship, which holds the container socket there already; [the guide](docs/GHOSTSHIP.md#apparmor-ubuntu-and-the-system-bus) says how to leave the line out.
+- **Choose a file for an import from a host.** Beside each file box on Import, **Choose from a host** lists the files that import knows by name (compose files, a Caddyfile, `kuma.db` and others) in one folder you give Ghostship. It is off until someone allows it on the host itself, is read only, and ends by itself after 24 hours. A file with another name is still uploaded.
+- **Room for more of what a newer Ghostship can do (fix).** A host tells Bottleship what its Ghostship can do; past 64 entries the rest were dropped without a word. Bottleship now reads 96, and newer entries are listed last so an older Bottleship still sees the ones it knows.
+- **A new Ghostship file keeps AppArmor's limit off in either spelling (fix).** A host set up with Docker's older `apparmor:unconfined` lost it in the file Bottleship offered.
+- **A container list that arrives early isn't lost (fix).** Two lists within a few seconds could leave a host's containers out of date for up to five minutes.
+- **A slow host isn't said to have the Add form off (fix).** On a Podman host that writes stacks but doesn't make containers directly, a slow answer showed that the host doesn't allow it. The form now waits, and if the host stays silent it says that.
+- **The new Ghostship file is more careful with what a host reports (fix).** A data folder or volume goes into it only when it is named for Ghostship, the page asks you to compare a folder with your own file, and lines to add back are yours to copy from your own file.
+- **Dashboards have a fine mesh behind the widgets, on darker navy (Default theme, dark mode).** It
+  replaces the weave and its patches of light. The widgets glow more softly, and the strip with the
+  globe has no pattern. A dashboard's own picture still shows everywhere; light mode is unchanged.
+
 ## 0.0.6 (2026-12-25)
 
 ### Updating from 0.0.5

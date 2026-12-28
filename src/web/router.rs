@@ -6,19 +6,19 @@ use super::*;
 pub fn router(state: AppState) -> Router {
     use pages::common::{
         ACCOUNT, ACCOUNT_EMAIL, ADMIN_ACTIVITY, ADMIN_ALERTS_DISMISS, ADMIN_APP, ADMIN_APP_ADD,
-        ADMIN_APP_DELETE, ADMIN_APPS_DELETE_MANY, ADMIN_APPS_MOVE_MANY, ADMIN_APPS_ORGANISE,
-        ADMIN_BACKUPS, ADMIN_BACKUPS_DOWNLOAD, ADMIN_BACKUPS_PASSPHRASE, ADMIN_BACKUPS_SCHEDULE,
-        ADMIN_CADDY, ADMIN_CADDY_ACCESS_LOG, ADMIN_CADDY_ADMIN_HOME_ONLY, ADMIN_CADDY_DOMAIN,
-        ADMIN_CADDY_DOMAIN_TAKE_OVER, ADMIN_CADDY_FORGET_CHECK, ADMIN_CADDY_OFFLINE,
-        ADMIN_CADDY_ONLINE, ADMIN_CADDY_OTHER_PROXIES, ADMIN_CADDY_OUTSIDE_CHECK,
-        ADMIN_CADDY_OWN_EXTRA, ADMIN_CADDY_SAFETY_HEADERS, ADMIN_CADDY_SEND,
-        ADMIN_CADDY_STRICT_LIMITS, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY, ADMIN_DASHBOARD,
-        ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_GROUP_DELETE, ADMIN_GROUPS, ADMIN_HOME,
-        ADMIN_INVITES, ADMIN_INVITES_CANCEL, ADMIN_JELLYFIN, ADMIN_JELLYFIN_CHECK,
-        ADMIN_JELLYFIN_FORGET, ADMIN_JELLYFIN_IMPORT, ADMIN_LANDING, ADMIN_LOOK, ADMIN_LOOK_CSS,
-        ADMIN_LOOK_CSS_REMOVE, ADMIN_MAIL, ADMIN_MAIL_FORGET, ADMIN_MAIL_TEST, ADMIN_PAGE,
-        ADMIN_PAGE_DELETE, ADMIN_PAGE_MOVE, ADMIN_PAGE_PICTURE_DELETE, ADMIN_PAGES,
-        ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT, ADMIN_PLEX_FORGET,
+        ADMIN_APP_DELETE, ADMIN_APP_ICON, ADMIN_APPS_DELETE_MANY, ADMIN_APPS_MOVE_MANY,
+        ADMIN_APPS_ORGANISE, ADMIN_BACKUPS, ADMIN_BACKUPS_DOWNLOAD, ADMIN_BACKUPS_PASSPHRASE,
+        ADMIN_BACKUPS_SCHEDULE, ADMIN_CADDY, ADMIN_CADDY_ACCESS_LOG, ADMIN_CADDY_ADMIN_HOME_ONLY,
+        ADMIN_CADDY_DOMAIN, ADMIN_CADDY_DOMAIN_TAKE_OVER, ADMIN_CADDY_FORGET_CHECK,
+        ADMIN_CADDY_OFFLINE, ADMIN_CADDY_ONLINE, ADMIN_CADDY_OTHER_PROXIES,
+        ADMIN_CADDY_OUTSIDE_CHECK, ADMIN_CADDY_OWN_EXTRA, ADMIN_CADDY_SAFETY_HEADERS,
+        ADMIN_CADDY_SEND, ADMIN_CADDY_STRICT_LIMITS, ADMIN_CADDY_TUNNEL, ADMIN_CADDY_WRITE_ONLY,
+        ADMIN_DASHBOARD, ADMIN_DASHBOARD_DELETE, ADMIN_DASHBOARDS, ADMIN_GROUP_DELETE,
+        ADMIN_GROUPS, ADMIN_HOME, ADMIN_INVITES, ADMIN_INVITES_CANCEL, ADMIN_JELLYFIN,
+        ADMIN_JELLYFIN_CHECK, ADMIN_JELLYFIN_FORGET, ADMIN_JELLYFIN_IMPORT, ADMIN_LANDING,
+        ADMIN_LOOK, ADMIN_LOOK_CSS, ADMIN_LOOK_CSS_REMOVE, ADMIN_MAIL, ADMIN_MAIL_FORGET,
+        ADMIN_MAIL_TEST, ADMIN_PAGE, ADMIN_PAGE_DELETE, ADMIN_PAGE_MOVE, ADMIN_PAGE_PICTURE_DELETE,
+        ADMIN_PAGES, ADMIN_PLEX_BACK, ADMIN_PLEX_CHECK, ADMIN_PLEX_CONNECT, ADMIN_PLEX_FORGET,
         ADMIN_PLEX_IMPORT, ADMIN_PLEX_SERVER, ADMIN_SETTINGS, ADMIN_SIGN_IN_MESSAGE, ADMIN_SITE,
         ADMIN_SITE_ACCESS, ADMIN_SITE_ADD, ADMIN_SITE_DELETE, ADMIN_SITE_HIDDEN, ADMIN_SITE_MOVE,
         ADMIN_SITE_UPLOAD, ADMIN_SITE_USE_VERSION, ADMIN_SUBDOMAIN_NEW, ADMIN_SUBDOMAINS,
@@ -434,6 +434,10 @@ pub fn router(state: AppState) -> Router {
             pages::admin_board_apps::test,
         )
         .admin_post_with(
+            pages::common::ADMIN_BOARD_APPS_ICON,
+            pages::admin_board_apps::get_icon,
+        )
+        .admin_post_with(
             pages::common::ADMIN_BOARD_EDIT,
             pages::admin_board_edit::edit,
         )
@@ -493,6 +497,15 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_IMPORT_HOST,
             pages::admin_import_host::bring,
+        )
+        // A file an import knows by name, from the folder a host gave for it.
+        .two_step_admin_get_with(
+            pages::common::ADMIN_IMPORT_KNOWN,
+            pages::admin_import_known::show,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_IMPORT_KNOWN,
+            pages::admin_import_known::bring,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_IMPORT_TRAEFIK,
@@ -684,6 +697,7 @@ pub fn router(state: AppState) -> Router {
         )
         .admin_get_with(ADMIN_LANDING, admin_landing::show)
         .admin_post_with(ADMIN_LANDING, admin_landing::save)
+        .admin_post_with(pages::common::ADMIN_LANDING_MAKE, admin_landing::make)
         .admin_post_with(
             pages::common::ADMIN_LANDING_BACKDROPS,
             admin_landing::save_backdrops,
@@ -1140,6 +1154,10 @@ pub fn router(state: AppState) -> Router {
             pages::uptime_actions::organise_check,
         )
         .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_GROUPS,
+            pages::uptime_actions::change_group,
+        )
+        .two_step_admin_post_with(
             pages::common::ADMIN_MONITOR_ORGANISE,
             pages::uptime_actions::delete_label,
         )
@@ -1151,13 +1169,19 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MONITOR_DELETE,
             pages::uptime_actions::delete,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MONITOR_BULK,
             pages::uptime_actions::bulk,
+            pages::uptime_actions::LIST_FORM,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MONITOR_BULK_DELETE,
             pages::uptime_actions::bulk_delete,
+            pages::uptime_actions::LIST_FORM,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MONITOR_RESTORE,
+            pages::uptime_actions::restore,
         )
         .admin_get_with(pages::common::ADMIN_MACHINES, pages::admin_machines::show)
         .admin_get_with(
@@ -1529,9 +1553,11 @@ pub fn router(state: AppState) -> Router {
             pages::common::ADMIN_MACHINES_CONTAINER_NEW,
             pages::container_new::new_form,
         )
-        .two_step_admin_post_with(
+        .two_step_admin_post_limited(
             pages::common::ADMIN_MACHINES_CONTAINER_NEW,
             pages::container_new::new_post,
+            // An Edit sends every box twice: as typed, and as it was.
+            MAX_EDIT_FORM_BYTES,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_RECREATE,
@@ -1572,6 +1598,14 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_ALLOW,
             pages::admin_machines::allow,
+        )
+        .two_step_admin_post_with(
+            pages::common::ADMIN_MACHINES_OWN_UPDATE,
+            pages::machines_own_update::start,
+        )
+        .two_step_admin_get_with(
+            pages::common::ADMIN_MACHINES_OWN_UPDATE,
+            pages::machines_own_update::show,
         )
         .two_step_admin_post_with(
             pages::common::ADMIN_MACHINES_ALLOW_PASSKEY,
@@ -2017,6 +2051,7 @@ pub fn router(state: AppState) -> Router {
         .two_step_admin_post_with(ADMIN_APP, admin_apps::save)
         .admin_get_with(ADMIN_APP_DELETE, admin_apps::confirm_delete)
         .two_step_admin_post_with(ADMIN_APP_DELETE, admin_apps::delete)
+        .admin_post_with(ADMIN_APP_ICON, admin_apps::get_icon)
         .two_step_admin_post_with(ADMIN_APPS_ORGANISE, pages::admin_apps_many::organise)
         .two_step_admin_post_with(ADMIN_APPS_DELETE_MANY, pages::admin_apps_many::delete_many)
         .two_step_admin_post_with(ADMIN_APPS_MOVE_MANY, pages::admin_apps_many::move_many)
@@ -2043,6 +2078,9 @@ pub(super) const LOGO_REQUEST_BYTES: usize = crate::auth::MAX_LOGO_BYTES + 64 * 
 pub(super) const PLUGIN_REQUEST_BYTES: usize = crate::plugins::MAX_UPLOAD_BYTES + 64 * 1024;
 /// The longest Look form: a background picture and room for the rest.
 pub(super) const LOOK_REQUEST_BYTES: usize = crate::theme::look::MAX_BACKGROUND_BYTES + 64 * 1024;
+/// The most the container form may send.
+const MAX_EDIT_FORM_BYTES: usize = 512 * 1024;
+
 /// The longest edit-mode save request: the board's JSON and the form around it.
 pub(super) const BOARD_SAVE_REQUEST_BYTES: usize = crate::boards::save::MAX_SAVE_BYTES + 16 * 1024;
 

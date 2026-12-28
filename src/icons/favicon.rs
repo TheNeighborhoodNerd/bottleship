@@ -181,7 +181,15 @@ impl Icons {
     /// refused; the home network is allowed, as it is for the uptime checks.
     pub async fn from_service(
         &self,
-        who: &AdminSession,
+        _who: &AdminSession,
+        address: &str,
+        now: i64,
+    ) -> Result<Result<i64, IconProblem>, AuthError> {
+        self.service_icon(address, now).await
+    }
+
+    pub(super) async fn service_icon(
+        &self,
         address: &str,
         now: i64,
     ) -> Result<Result<i64, IconProblem>, AuthError> {
@@ -222,7 +230,7 @@ impl Icons {
             };
             let drawn = tokio::task::spawn_blocking(move || to_icon(&body)).await;
             if let Ok(Some(icon)) = drawn {
-                return self.upload(who, icon, now).await;
+                return self.keep_upload(icon, now).await;
             }
         }
         Ok(Err(IconProblem::NoWebsiteIcon))

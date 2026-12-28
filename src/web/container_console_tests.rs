@@ -34,6 +34,7 @@ fn machine(features: &[&str], allowed: &[&str]) -> Machine {
 fn container(state: &str, protected: bool) -> ghostship_proto::Container {
     ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         name: "web".into(),
         image: "nginx:1".into(),
         state: state.into(),

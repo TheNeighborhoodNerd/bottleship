@@ -3,6 +3,7 @@
   "key": "prowlarr",
   "name": "Prowlarr",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Prowlarr: Settings, General, Security, API Key."},
   "find": {
     "images": [
       "linuxserver/prowlarr",
@@ -10,8 +11,7 @@
       "ghcr.io/linuxserver/prowlarr",
       "ghcr.io/hotio/prowlarr"
     ],
-    "port": 9696,
-    "key_hint": "In Prowlarr: Settings, General"
+    "port": 9696
   },
   "needs_key": true,
   "sign_in": {

@@ -290,6 +290,29 @@ impl Auth {
         .await
     }
 
+    /// Whether nobody has chosen a homepage yet: none is picked for anyone
+    /// signed in, and the choices were never saved as they are.
+    pub async fn homepage_unchosen(&self) -> Result<bool, AuthError> {
+        let site = self.site();
+        self.read(move |db, _| {
+            Ok(
+                settings::read_site_value(db, site, settings::HOME_CHOSEN_KEY)?.is_none()
+                    && !settings::read_home(db, site)?.homepage_was_tended(),
+            )
+        })
+        .await
+    }
+
+    /// An admin saved the homepage choices: Home stops asking.
+    pub async fn homepage_chosen(&self, _who: &AdminSession) -> Result<(), AuthError> {
+        let site = self.site();
+        self.run(move |db, _| {
+            settings::write_site_value(db, site, settings::HOME_CHOSEN_KEY, "1")?;
+            Ok(())
+        })
+        .await
+    }
+
     /// The admin's message on the sign-in screen. Anyone may read it: it is
     /// shown to people who aren't signed in.
     pub async fn sign_in_message(&self) -> Result<String, AuthError> {

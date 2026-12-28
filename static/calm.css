@@ -1,0 +1,3 @@
+/* "Less motion" on the account page: no animation from page to page. Its own file, linked only for
+   who asked: this rule can't be tied to a class, and even a still one held clicks back. */
+@view-transition { navigation: none; }

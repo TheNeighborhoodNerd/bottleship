@@ -3,6 +3,7 @@
   "key": "timetable",
   "name": "Public transport timetable (search.ch)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Stop or station"], "hint": "The name of a stop or station.", "plain": true},
   "needs_key": true,
   "sign_in": {
     "style": "path"

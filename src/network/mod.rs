@@ -904,6 +904,22 @@ pub fn machine_names(db: &Connection) -> rusqlite::Result<Vec<MachineName>> {
         .collect()
 }
 
+/// Whether a connection to an app of this kind adds devices to the list.
+fn lists_devices(integration: &crate::integrations::Integration) -> bool {
+    integration.reads.iter().any(|read| read.devices.is_some())
+}
+
+/// The apps whose connections add devices to the list, as (key, name) by
+/// name: what the hints say to connect, so they can't leave one out or name
+/// one that doesn't (#682).
+pub fn source_apps(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    Ok(crate::integrations::registry::available(db)?
+        .into_iter()
+        .filter(|item| item.on && lists_devices(&item.integration))
+        .map(|item| (item.integration.key, item.integration.name))
+        .collect())
+}
+
 /// The app connections that give devices, with how their last look went.
 /// Connections not yet looked at show too, if their kind makes devices.
 pub fn sources(db: &Connection) -> rusqlite::Result<Vec<Source>> {
@@ -936,7 +952,7 @@ pub fn sources(db: &Connection) -> rusqlite::Result<Vec<Source>> {
     }
     for (name, kind, last_look, problem) in rows {
         let makes_devices = crate::integrations::registry::find(db, &kind)?
-            .is_some_and(|integration| integration.reads.iter().any(|read| read.devices.is_some()));
+            .is_some_and(|integration| lists_devices(&integration));
         if makes_devices {
             found.push(Source {
                 name,
@@ -999,7 +1015,7 @@ pub async fn look_once(db: &Db, sealer: &WidgetSealer, now: i64) {
                 continue;
             }
         };
-        if !integration.reads.iter().any(|read| read.devices.is_some()) {
+        if !lists_devices(&integration) {
             continue;
         }
         let id = connection.id;

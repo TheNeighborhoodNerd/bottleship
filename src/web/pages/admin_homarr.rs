@@ -21,11 +21,13 @@ use crate::homepage::homarr_db::{self, App, Engine, Homarr, Refused};
 use crate::homepage::homarr_plan::{self, BoardPlan, Connection, What, Why};
 use crate::web::confirm::Confirmed;
 use crate::web::pages::admin::table_box;
+use crate::web::pages::admin_connections::connection_form_url;
 use crate::web::pages::common::{
-    ADMIN_CONNECTIONS, ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_IMPORT, answer,
-    redirect, server_error, tell_admin_after,
+    ADMIN_DASHBOARDS, ADMIN_HOMARR_IMPORT_CONFIRM, ADMIN_IMPORT, answer, redirect, server_error,
+    tell_admin_after,
 };
 use crate::web::pages::dashboards::dashboard_url;
+use crate::web::pages::sign_in_boxes::login_words;
 use crate::web::text::Text;
 use crate::web::ui::{NoticeKind, Ui, hidden_field, notice, page, submit_button};
 use crate::web::{Context, Posted, now};
@@ -298,13 +300,14 @@ fn counted(left_out: &[(String, Why)]) -> Vec<((&str, Why), usize)> {
 }
 
 /// Gives the new app items their icons: the library's own, by name, kept as
-/// when an admin picks one (and only downloaded while that is switched on).
-/// Nothing from Homarr's addresses is fetched. One that isn't found, or isn't
-/// in time, is left without.
+/// when an admin picks one, else the app's own favicon (and only downloaded
+/// while icon downloads are switched on). Nothing is fetched from the icon
+/// addresses Homarr had. An app with neither, or not done in time, is left
+/// without.
 async fn fetch_icons(
     who: &TwoStepAdminSession,
     context: &Context,
-    names: &[Vec<String>],
+    apps: &[(Vec<String>, String)],
     items: &[(i64, usize)],
 ) -> usize {
     let who = who.as_admin();
@@ -313,31 +316,29 @@ async fn fetch_icons(
         return given;
     };
     let until = tokio::time::Instant::now() + ICONS;
-    let mut found: HashMap<usize, Option<String>> = HashMap::new();
+    // Only the apps that have an item.
+    let wanted: Vec<usize> = items
+        .iter()
+        .map(|(_, app)| *app)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|app| *app < apps.len())
+        .collect();
+    let asked: Vec<(Vec<String>, String)> = wanted.iter().map(|app| apps[*app].clone()).collect();
+    let icons = context
+        .state
+        .icons
+        .find_all(&who, &asked, on, until, now())
+        .await;
+    let found: HashMap<usize, String> = wanted
+        .into_iter()
+        .zip(icons)
+        .filter_map(|(app, icon)| Some((app, icon?)))
+        .collect();
     for (tile, app) in items {
-        if !found.contains_key(app) {
-            let mut kept = None;
-            for name in names.get(*app).into_iter().flatten() {
-                let picking = context.state.icons.pick(&who, name, on, now());
-                match tokio::time::timeout_at(until, picking).await {
-                    Ok(Ok(Ok(()))) => {
-                        kept = Some(name.clone());
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(_) => return given,
-                }
-            }
-            found.insert(*app, kept);
-        }
-        if let Some(Some(name)) = found.get(app) {
-            let icon = crate::sidebar::Icon::Selfhst(name.clone()).word();
+        if let Some(icon) = found.get(app) {
             let tile = crate::dashboards::TileId::new(*tile);
-            if let Err(error) = context
-                .dashboards()
-                .set_tile_icon(&who, tile, Some(&icon))
-                .await
-            {
+            if let Err(error) = context.dashboards().give_tile_icon(&who, tile, icon).await {
                 crate::web::log_problem(&error);
                 return given;
             }
@@ -368,10 +369,13 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
     if plans.is_empty() {
         return redirect(&[ADMIN_IMPORT, "?notice=none_kept"].concat());
     }
-    let app_icons: Vec<Vec<String>> = pending
+    let app_icons: Vec<(Vec<String>, String)> = pending
         .apps
         .iter()
-        .map(|app| crate::icons::names_for(&app.icon, &app.name))
+        .map(|app| {
+            let names = crate::icons::names_for(&app.icon, &app.name);
+            (names, app.address.clone())
+        })
         .collect();
     let made = match context
         .dashboards()
@@ -389,7 +393,7 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
         Err(error) => return server_error(error),
     };
     let with_icons = fetch_icons(&who, &context, &app_icons, &made.app_items).await;
-    for name in made.connections.clone() {
+    for name in made.connections.iter().map(|made| made.name.clone()) {
         tell_admin_after(&context, who.account_id(), move |co_admin| {
             crate::auth::co_admin::said::connection(
                 co_admin,
@@ -411,15 +415,27 @@ pub async fn confirm(who: TwoStepAdminSession, Confirmed(posted): Confirmed) -> 
         @if with_icons < made.app_items.len() {
             p { (ui.t(Text::HomarrDoneIcons { given: with_icons, of: made.app_items.len() })) }
         }
+        @if made.connections.iter().any(|new| new.login.is_some()) {
+            h2 { (ui.t(Text::AdminConnectionsLink)) }
+            p { (ui.t(Text::HomarrDoneKeys)) }
+            ul {
+                @for new in &made.connections {
+                    @if let Some(login) = &new.login {
+                        li {
+                            a href=(connection_form_url(new.id)) {
+                                (ui.t(Text::HomarrAdd)
+                                    .replacen("{what}", &login_words(&ui, login), 1)
+                                    .replacen("{app}", &new.name, 1))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (crate::web::pages::admin_kuma::stays_off_markup(&ui, &made.stays_off))
         p { (ui.t(Text::HomarrDoneAccess)) }
         @if let Some(board) = made.board {
             p { a href=(dashboard_url(crate::dashboards::DashboardId::new(board))) { (ui.t(Text::HomarrOpenBoard)) } }
-        }
-        @if !made.connections.is_empty() {
-            h2 { (ui.t(Text::AdminConnectionsLink)) }
-            p { (ui.t(Text::HomarrDoneKeys)) }
-            ul { @for name in &made.connections { li { (name) } } }
-            p { a href=(ADMIN_CONNECTIONS) { (ui.t(Text::AdminConnectionsLink)) } }
         }
         p { a href=(ADMIN_DASHBOARDS) { (ui.t(Text::DashboardsTitle)) } }
     };

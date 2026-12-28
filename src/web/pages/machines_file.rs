@@ -4,6 +4,8 @@
 //! same steps.
 
 use axum::response::Response;
+use ghostship_proto::own_file::OwnFile;
+use ghostship_proto::self_update::WORD_UPDATE_GHOSTSHIP;
 use maud::{Markup, html};
 
 use super::admin_machines::{address_ok, code_changes, own_address, owners_machine_for_co_admin};
@@ -23,7 +25,7 @@ use crate::web::ui::{
 /// they are now, and a button that shows the file. A form of its own, so the
 /// permissions form above never sends them.
 pub(super) fn host_group(machine: &Machine, by_code: Option<&[String]>) -> Markup {
-    let words: Vec<&str> = file_words(by_code).collect();
+    let words: Vec<&str> = file_words(machine, by_code).collect();
     let looks = words
         .iter()
         .any(|word| ghostship_proto::CODE_ONLY_WORDS.contains(word));
@@ -50,17 +52,21 @@ pub(super) fn host_group(machine: &Machine, by_code: Option<&[String]>) -> Marku
 
 /// The words only this host's file changes: the powerful ones, and what its
 /// code can't turn on there yet ([`machines::Hub::by_code`], #628).
-fn file_words(by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> {
+/// Updating Ghostship itself is left out for one that doesn't know the word:
+/// it wouldn't start with it.
+fn file_words(machine: &Machine, by_code: Option<&[String]>) -> impl Iterator<Item = &'static str> {
+    let knows = machines::own_update_run::has_it(machine);
     ghostship_proto::CODE_ONLY_WORDS
         .into_iter()
+        .filter(move |word| knows || *word != WORD_UPDATE_GHOSTSHIP)
         .filter(move |word| !code_changes(word, by_code))
-        .chain(ghostship_proto::HOST_ONLY_WORDS)
+        .chain(words::powerful())
 }
 
 /// The page with the file for what the host allows now (#623).
 pub(super) fn link(machine: &Machine) -> String {
     let mut link = [ADMIN_MACHINES_FILE, "?id=", machine.id.as_str()].concat();
-    for word in file_words(None) {
+    for word in file_words(machine, None) {
         if machine.allowed.iter().any(|allowed| allowed == word) {
             link.push_str("&word=");
             link.push_str(word);
@@ -91,7 +97,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         Ok(Some(machine)) => machine,
     };
     let by_code = machines::Hub::new(context.state.db.clone()).by_code(&id);
-    let host_words: Vec<&str> = file_words(by_code.as_deref()).collect();
+    let host_words: Vec<&str> = file_words(&machine, by_code.as_deref()).collect();
     let host_only = |word: &str| host_words.contains(&word);
     // The rest stays as the host has it: its code changes those.
     let ticked: Vec<&str> = context
@@ -159,6 +165,11 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         Ok(Some(reading)) => reading.disks.into_iter().map(|disk| disk.name).collect(),
     };
 
+    // #685: what the host was started with, so the new file keeps it.
+    let own = machines::Hub::new(context.state.db.clone())
+        .own_file(&machine)
+        .await;
+
     let to_copy = host_file::disks_with_a_line(&disks);
     let wanted = Wanted {
         disks: host_file::disks_known(&disks),
@@ -169,6 +180,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         allow,
         subnet,
         units,
+        own,
     };
     let ui = Ui::current();
     let field = |name, label, hint, value: &str| {
@@ -194,7 +206,10 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let main = html! {
         h1 { (words::file_heading(&machine.name)) }
         p { (words::FILE_INTRO) }
-        p { (words::FILE_OWN_LINES) }
+        @if wanted.own.as_ref().is_none_or(|own| own.lines.is_empty()) {
+            p { (words::FILE_OWN_LINES) }
+        }
+        (kept(wanted.own.as_ref()))
         @if !to_copy.is_empty() && wanted.allow.iter().any(|word| word == "disks") {
             p.notice.notice-important { (words::file_disks_to_copy(&to_copy)) }
         }
@@ -224,13 +239,63 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             (before_you_start(&wanted, &added))
             h2 { (words::HOW_LEGEND) }
             p { (words::HOW_NOT_SURE) }
-            pre.snippet { code { (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) } }
+            pre.snippet { code {
+                (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) "\n"
+                (words::HOW_NOT_SURE_DOCKER)
+            } }
             (ways(&wanted))
             (socket_note())
         }
         p { a href=([ADMIN_MACHINE, "?id=", id.as_str(), "#allow"].concat()) { (words::FILE_BACK) } }
     };
     page_titled(&ui, words::FILE_TITLE, !problems.is_empty(), main)
+}
+
+/// What the new file keeps of the host's own, what it can't, and how to keep
+/// a copy (#685).
+fn kept(own: Option<&OwnFile>) -> Markup {
+    html! {
+        @match own {
+            None => p.notice.notice-important { (words::FILE_NOT_READ) },
+            Some(own) => {
+                @match (host_file::data_source(own), &own.data) {
+                    (Some(folder), _) if folder.starts_with('/') => p.notice.notice-important { (words::file_keeps_folder(folder)) },
+                    (Some(volume), _) => p { (words::file_keeps_data(volume)) },
+                    (None, Some(odd)) => p.notice.notice-important { (words::file_data_odd(odd)) },
+                    (None, None) => p.notice.notice-important { (words::FILE_DATA_UNKNOWN) },
+                }
+                @if host_file::auto_update(own).is_some() { p { (words::FILE_KEEPS_UPDATE) } }
+                @if own.lines.is_empty() { p { (words::FILE_NO_LINES) } }
+            },
+        }
+        p { (words::FILE_COPY_FIRST) }
+        pre.snippet { code { (words::FILE_COPY_ROOT) "\n" (words::FILE_COPY_OWN) "\n" (words::FILE_COPY_DOCKER) } }
+    }
+}
+
+/// The settings of the host's own file that this one leaves out (#685).
+fn left_out_of(own: Option<&OwnFile>, file: &str) -> Markup {
+    let lines = own
+        .filter(|own| !own.lines.is_empty())
+        .map(|own| host_file::yours_left_out(own, file))
+        .unwrap_or_default();
+    let compare = own
+        .map(|own| host_file::yours_to_compare(own, file))
+        .unwrap_or_default();
+    html! {
+        @if !compare.is_empty() {
+            p.hint { (words::file_compare(&compare)) }
+        }
+        @if !lines.is_empty() {
+            div.notice.notice-important {
+                p { (words::FILE_YOURS) }
+                pre.snippet { code { @for line in &lines { (line) "\n" } } }
+                @if lines.iter().any(|line| line.contains('…')) {
+                    p.hint { (words::FILE_VALUES_UNSEEN) }
+                }
+            }
+        }
+    }
 }
 
 /// What was added to the ticks, and what the host must have before the file
@@ -274,6 +339,11 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
     let own = host_file::steps(Kind::OwnPodman, wanted);
     let docker = host_file::steps(Kind::Docker, wanted);
     let block = |text: &str| html! { pre.snippet { code { (text) } } };
+    let apparmor = |file: &str| {
+        html! {
+            @if file.contains("apparmor=unconfined") { p.hint { (words::APPARMOR_DEFAULT) } }
+        }
+    };
     let disks = |kind: Kind| {
         html! {
             @if wanted.allow.iter().any(|word| word == "disks") {
@@ -304,7 +374,9 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 (block(&root.prepare))
             }
             p { (if new { words::CODE_ROOTFUL_FILE } else { words::FILE_ROOT_PUT }) }
+            (left_out_of(wanted.own.as_ref(), &root.file))
             (block(&root.file))
+            (apparmor(&root.file))
             (disks(Kind::RootPodman))
             p { (if new { words::CODE_ROOTFUL_START } else { words::FILE_START_ROOT }) }
             (block(&root.start))
@@ -332,7 +404,9 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 (block(&own.prepare))
             }
             p { (if new { words::CODE_PODMAN_FILE } else { words::FILE_OWN_PUT }) }
+            (left_out_of(wanted.own.as_ref(), &own.file))
             (block(&own.file))
+            (apparmor(&own.file))
             @if !own.disks_left_out.is_empty() {
                 p { (words::disks_left_out(&own.disks_left_out)) }
             }
@@ -364,6 +438,7 @@ pub(super) fn ways(wanted: &Wanted) -> Markup {
                 p { (words::FILE_DOCKER_PUT) }
             }
             (block(&docker.file))
+            (apparmor(&docker.file))
             (disks(Kind::Docker))
             @if new {
                 p { (words::CODE_PAIR) }

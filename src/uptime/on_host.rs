@@ -156,6 +156,7 @@ mod tests {
     fn container(name: &str, ports: &[&str]) -> Container {
         Container {
             oom_killed: false,
+            pod: None,
             name: name.into(),
             image: String::new(),
             state: "running".into(),

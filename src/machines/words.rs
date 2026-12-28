@@ -77,7 +77,7 @@ pub const LOOKS_SURICATA: &str = "Intrusion alerts: every line with suricata or 
 pub const LOOKS_BUS: &str = "Disks, network settings and accounts, with Docker: the line with system_bus_socket. Podman as root has that line for restarting containers, and Podman in your own account doesn't have it.";
 pub const READINGS_ONLY: &str = "These lines are in the file even when you allow only readings, so that you can turn containers and what only looks on later with a code. If you only want readings, leave them out:";
 /// Which lines, for each file: every line with one of the texts it names.
-pub const READINGS_ONLY_ROOT: &str = "Podman as root: every line with podman.socket, /run/podman, system_bus_socket, /quadlets, journal, suricata or _GROUP.";
+pub const READINGS_ONLY_ROOT: &str = "Podman as root: every line with podman.socket, /run/podman, system_bus_socket, /quadlets, journal, suricata, apparmor or _GROUP.";
 pub const READINGS_ONLY_OWN: &str = "Podman in your own account: every line with /run/podman, /run/user-bus, /quadlets, journal, suricata or keep-groups.";
 pub const READINGS_ONLY_DOCKER: &str =
     "Docker: every line with docker.sock, journal, suricata or system_bus_socket.";
@@ -234,7 +234,7 @@ pub const PROBLEM_FILE: &str = "Show the whole corrected file";
 /// The host's Ghostship runs with an older file
 /// ([`ghostship_proto::FEATURE_OLD_FILE`]).
 pub const OLD_FILE: &str = "Replace Ghostship's file on this host.";
-pub const OLD_FILE_WHY: &str = "The one it runs with is an old one, and gives Ghostship more of the host than it needs. The new one leaves that part out. The container socket is still in it, for the container list: if you only want readings, the page with the file says which lines to leave out. Pairing, history and what you allow stay as they are.";
+pub const OLD_FILE_WHY: &str = "The one it runs with is an old one, and gives Ghostship more of the host than it needs. The new one leaves that part out. The container socket is still in it, for the container list: if you only want readings, the page with the file says which lines to leave out. History and what you allow stay as they are; the page with the file says first what else would change.";
 pub const OLD_FILE_SHOW: &str = "Show the new file";
 pub const PROBLEM_FILE_HINT: &str =
     "Made for what this host allows now, with the commands to reload and restart Ghostship.";
@@ -703,6 +703,58 @@ polkit.addRule(function(action, subject) {
 });
 RULES"##;
 
+/// AppArmor's own line (#683), in the files and commands wherever a root
+/// engine's Ghostship is given the system bus: Ubuntu's bus daemon refuses a
+/// program AppArmor confines, and an engine confines every container unless
+/// told not to. Where there is no AppArmor (Fedora) it does nothing. Debian 13
+/// has it, but its bus doesn't ask it: there the line takes the protection off
+/// and gains nothing, and can be left out.
+pub const APPARMOR_PODMAN: &str = "PodmanArgs=--security-opt=apparmor=unconfined";
+/// Under a file or command that has the line.
+pub const APPARMOR_DEFAULT: &str = "The apparmor=unconfined line takes AppArmor's protection off Ghostship, so that it can use the system bus on Ubuntu. A host that doesn't need that, such as Debian or Fedora, can leave the line out.";
+/// The same for `docker run`.
+pub const APPARMOR_DOCKER: &str = "--security-opt apparmor=unconfined";
+
+/// What a host's page says where Ubuntu's AppArmor keeps Ghostship off the
+/// system bus (#683), in place of the bus's own words.
+pub const APPARMOR_BUS: &str = "This host's AppArmor blocks Ghostship from systemd. The host's own page shows the line to add.";
+
+/// The host page's notice for [`APPARMOR_BUS`]: the line to add and where.
+/// It offers no new file, which would drop lines of the host's own (#685).
+pub const APPARMOR_HEADING: &str = "This host's AppArmor blocks Ghostship from systemd.";
+pub const APPARMOR_WHY: &str = "Until Ghostship's file has one more line, containers that systemd runs can't be started, stopped or updated, and with Docker the host's disks, network settings and accounts can't be read.";
+pub const APPARMOR_PODMAN_WHERE: &str = "With Podman run as root, add this line to /etc/containers/systemd/ghostship.container, under NoNewPrivileges=true:";
+pub const APPARMOR_THEN: &str = "Then run:";
+pub const APPARMOR_RESTART: &str = "systemctl daemon-reload && systemctl restart ghostship";
+pub const APPARMOR_DOCKER_WHERE: &str = "With Docker, add this to the command that makes Ghostship's container, then make the container again (in a compose file, apparmor=unconfined under security_opt):";
+pub const APPARMOR_TAKES: &str =
+    "AppArmor then no longer limits Ghostship, which holds the container socket already.";
+/// Beside an Update button.
+pub const APPARMOR_BEFORE_UPDATE: &str =
+    "Starting, stopping or updating a container that systemd runs will be refused.";
+pub const APPARMOR_SHOW: &str = "Show the line to add";
+
+/// A container the host's list doesn't have, on the page an action came back
+/// to.
+pub fn container_not_listed(name: &str, host: &str) -> String {
+    format!("{name} isn't on {host} right now.")
+}
+pub const CONTAINER_NOT_LISTED_WHY: &str = "A container that systemd runs is removed while it is stopped or restarting, and is back once it starts.";
+pub const CONTAINER_LOOK_AGAIN: &str = "Look again";
+/// How Ghostship's status for a stopped quadlet begins.
+pub const STOPPED_UNIT: &str = "Stopped (";
+pub const CONTAINER_REMOVED_NO_LOG: &str = "systemd removed this container when it stopped, so there is no log to read here until it starts again.";
+
+/// The plain sentence for a refusal Ghostship passes on in the machine's own
+/// words, where Bottleship knows it. Matched on the text: a Ghostship of any
+/// version sends it.
+#[must_use]
+pub fn short_reason(raw: &str) -> Option<&'static str> {
+    // The bus daemon's own words for a program AppArmor confines.
+    raw.contains("An AppArmor policy prevents")
+        .then_some(APPARMOR_BUS)
+}
+
 /// The quadlet file for Podman run as root, in
 /// `/etc/containers/systemd/ghostship.container`. It works with Podman as
 /// installed: the socket is `root:root 0660` in a root-only folder, so
@@ -738,6 +790,7 @@ ContainerName=ghostship
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
+{APPARMOR_PODMAN}
 User={user}:{user}
 SecurityLabelDisable=true
 Volume=/run/podman:/run/podman
@@ -772,17 +825,33 @@ pub const ROOTFUL_START: &str = "systemctl daemon-reload && systemctl start ghos
 pub const FIRST_ALLOW: [&str; 4] = ["stats", "temperatures", "disks", "containers"];
 /// What "Look after my containers" ticks on top (#629): nothing that makes,
 /// changes or removes one.
-pub const CARE_ALLOW: [&str; 5] = ["start", "stop", "restart", "update", "logs"];
+pub const CARE_ALLOW: [&str; 6] = [
+    "start",
+    "stop",
+    "restart",
+    "update",
+    "logs",
+    "update_ghostship",
+];
 pub const ADD_CHOICE_LOOK: &str = "Only look";
 pub const ADD_CHOICE_CARE: &str = "Look after my containers";
 pub const ADD_CHOICE_EACH: &str = "Choose myself";
-pub const ADD_CHOICE_HINT: &str = "Look after my containers also lets Bottleship start, stop, restart and update them, and read their logs. The boxes below show what each choice ticks, and you can change them.";
+pub const ADD_CHOICE_HINT: &str = "Look after my containers also lets Bottleship start, stop, restart and update them, read their logs, and update Ghostship when you press the button. The boxes below show what each choice ticks, and you can change them.";
 /// [`FIRST_ALLOW`] as the command writes it.
 pub const FIRST_ALLOW_LIST: &str = "stats,temperatures,disks,containers";
 pub const ADD_ALLOW_HEADING: &str = "What this host may do";
 pub const ADD_ALLOW_HINT: &str = "Ticked things go into the start command you copy to the host.";
 pub const ADD_ALLOW_POWER: &str = "Powerful ones: can only ever be set here or on the host";
 pub const ADD_ALLOW_POWER_HINT: &str = "Bottleship can't change these later. Before you run the command, check its GHOSTSHIP_ALLOW line: it should name only what you ticked. The next page adds the other lines each one needs.";
+
+/// The powerful words a new host's command or file can be given. Not
+/// `import_files`: it is for one import, needs a folder and ends by itself,
+/// so "Choose from a host" on Import says how to add it.
+pub fn powerful() -> impl Iterator<Item = &'static str> {
+    ghostship_proto::HOST_ONLY_WORDS
+        .into_iter()
+        .filter(|word| *word != ghostship_proto::import_files::WORD)
+}
 
 /// What the host must have, or do, before `word` works. Shown beside its
 /// box; what the file itself needs, [`super::host_file`] writes.
@@ -944,6 +1013,40 @@ pub fn allow_names(list: &[&str]) -> String {
 
 pub const FILE_INTRO: &str = "This is the whole file for what you ticked. Bottleship hasn't changed anything: it counts once you put it on the host and restart Ghostship.";
 pub const FILE_OWN_LINES: &str = "It replaces the file you have. If you added lines of your own, such as more disks or a graphics card, copy them over.";
+/// What a new file keeps of the host's own, and what it can't (#685).
+pub fn file_keeps_data(source: &str) -> String {
+    format!("Read from this host: the new file keeps Ghostship's data in {source}, as now.")
+}
+/// A folder can be a link on the host, which its name doesn't show.
+pub fn file_keeps_folder(source: &str) -> String {
+    format!(
+        "This host says Ghostship's data is in {source}. Check that the :/data line in the file you have says the same before you use this one. With Docker, it is the Source of /data in the docker inspect you saved."
+    )
+}
+pub const FILE_KEEPS_UPDATE: &str = "Podman goes on updating it by itself (AutoUpdate=).";
+pub const FILE_NOT_READ: &str = "Bottleship couldn't read what this host's Ghostship was started with. The new file keeps the data in the volume ghostship-data, has no AutoUpdate= and none of your own lines. If your data is somewhere else, put your own :/data line into the new file first, or the host loses its pairing.";
+pub const FILE_DATA_UNKNOWN: &str = "Bottleship couldn't read where this host keeps Ghostship's data. The new file uses the volume ghostship-data: if yours is somewhere else, put your own :/data line into it first, or the host loses its pairing.";
+pub fn file_data_odd(source: &str) -> String {
+    format!(
+        "This host keeps Ghostship's data in {source}, which Bottleship won't write into a file. Put your own :/data line, copied from the file you have, into the new one first, or the host loses its pairing."
+    )
+}
+pub const FILE_NO_LINES: &str = "Bottleship couldn't read a file of this host's own, so it can't tell which of your settings the new one leaves out. Compare them before you replace yours.";
+pub const FILE_YOURS: &str = "The host says its file also has these lines. Add back the ones you still want, copied from your own file, not from here:";
+pub fn file_compare(names: &[String]) -> String {
+    let names = names.join(", ");
+    format!(
+        "Your file and this one both set {names}. Bottleship doesn't see your values, so check that the file below says what you want."
+    )
+}
+pub const FILE_VALUES_UNSEEN: &str =
+    "… stands for a value Bottleship doesn't see: copy it from your file.";
+pub const FILE_COPY_FIRST: &str = "Keep a copy of what you have before you replace it:";
+pub const FILE_COPY_ROOT: &str =
+    "cp /etc/containers/systemd/ghostship.container ~/ghostship.container.old";
+pub const FILE_COPY_OWN: &str =
+    "cp ~/.config/containers/systemd/ghostship.container ~/ghostship.container.old";
+pub const FILE_COPY_DOCKER: &str = "docker inspect ghostship > ~/ghostship.old.json";
 /// Disks that already have a line in the host's file: Bottleship knows their
 /// names, not their folders, so it can't write the lines again.
 pub fn file_disks_to_copy(names: &[&str]) -> String {
@@ -987,8 +1090,7 @@ pub const FILE_ROOT_PUT: &str =
     "Put this in /etc/containers/systemd/ghostship.container, in place of what is there:";
 pub const FILE_OWN_PUT: &str =
     "Put this in ~/.config/containers/systemd/ghostship.container, in place of what is there:";
-pub const FILE_DOCKER_PUT: &str =
-    "Run this as root. It replaces the Ghostship that runs now; its data and pairing stay:";
+pub const FILE_DOCKER_PUT: &str = "Run this as root. It replaces the Ghostship that runs now:";
 /// The old command goes with the old container.
 pub const FILE_DOCKER_LINES: &str = "First, look at what Ghostship is given now: this lists its address for Bottleship, after GHOSTSHIP_BOTTLESHIP=, and its folders, so you can write the lines of your other disks again.";
 pub const FILE_DOCKER_LINES_COMMAND: &str = "docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' ghostship";
@@ -1046,9 +1148,11 @@ pub fn passkey_add_command(key: &str) -> String {
 pub const HOW_LEGEND: &str = "How do your apps run?";
 pub const HOW_ROOTFUL: &str = "In Podman, as root";
 pub const HOW_ROOTLESS: &str = "In Podman, as your own user";
-pub const HOW_NOT_SURE: &str = "Not sure? Run these two. Whichever lists your apps is your answer:";
+pub const HOW_NOT_SURE: &str =
+    "Not sure? Run these three. Whichever lists your apps is your answer:";
 pub const HOW_NOT_SURE_ROOT: &str = "sudo podman ps";
 pub const HOW_NOT_SURE_USER: &str = "podman ps";
+pub const HOW_NOT_SURE_DOCKER: &str = "docker ps";
 pub const CODE_ROOTFUL_FILE: &str = "Put this in /etc/containers/systemd/ghostship.container:";
 pub const CODE_ROOTFUL_START: &str = "Start it as root. It pairs itself:";
 pub const CODE_FULL_CONTROL: &str =
@@ -1069,6 +1173,18 @@ pub fn podman_pair_command(code: &str) -> String {
 }
 
 pub const IMAGE: &str = "ghcr.io/theneighborhoodnerd/ghostship:latest";
+/// What a nightly Bottleship names instead: `latest` is the last release.
+pub const IMAGE_NIGHTLY: &str = "ghcr.io/theneighborhoodnerd/ghostship:nightly";
+
+/// The image for a new Ghostship, to go with this Bottleship.
+#[must_use]
+pub fn image() -> &'static str {
+    if crate::nightly() {
+        IMAGE_NIGHTLY
+    } else {
+        IMAGE
+    }
+}
 
 pub fn labelled(label: &str, value: &str) -> String {
     format!("{label}: {value}")
@@ -1307,6 +1423,7 @@ pub fn allow_short(word: &str) -> &'static str {
         "stack_powers" => "Stacks with power over the host",
         "console" => "Console in a container",
         "app_files" => "Copy an app's own files",
+        "import_files" => "Find files to import",
         "system_logs" => "Read the host's system logs",
         "vms" => "List a libvirt host's virtual machines",
         "disks_read" => "List the host's disks and what is on them",
@@ -1315,6 +1432,7 @@ pub fn allow_short(word: &str) -> &'static str {
         "disks_change" => "Mount, unmount and format disks",
         "network_change" => "Change the host's network settings",
         "accounts_change" => "Add, change and remove accounts",
+        "update_ghostship" => "Update Ghostship",
         _ => allow_word(word),
     }
 }
@@ -1325,7 +1443,8 @@ pub const ALLOW_CODE_HINT: &str = "Six digits from this host's own entry in your
 pub const CODE_BAD: &str = "The code should be six digits. Nothing was sent.";
 pub const ALLOW_SAVE: &str = "Save what this host allows";
 pub const NOT_CONNECTED: &str = "The host isn't connected, so nothing was done.";
-pub const NO_ANSWER: &str = "The host didn't answer in 30 seconds. It may or may not have happened: look at the container list in a minute.";
+// Said when the wait ran out, and when the connection broke off during it.
+pub const NO_ANSWER: &str = "No answer came from the host. It may or may not have happened: look at the container list in a minute.";
 pub const DONE: &str = "Done";
 pub const REFUSED: &str = "Refused";
 
@@ -1369,6 +1488,9 @@ pub fn allow_word(word: &str) -> &'static str {
         "console" => {
             "Open a shell in a container and show a hidden value, one at a time (only someone on this host can allow this)"
         }
+        "import_files" => {
+            "Find and copy the files Import knows by name, in one folder given for it, for 24 hours (set on the host only: such a file can hold passwords)"
+        }
         "app_files" => {
             "Copy an app's own file to import it, such as Uptime Kuma's checks (set on the host only: such a file can hold passwords)"
         }
@@ -1386,6 +1508,9 @@ pub fn allow_word(word: &str) -> &'static str {
         }
         "network_change" => {
             "Change the address, router and name servers of the host's network cards (set on the host only)"
+        }
+        "update_ghostship" => {
+            "Update Ghostship itself when you press the button: the newest version of its own image, put back if it fails (needs the host's own code)"
         }
         "accounts_change" => {
             "Add, change, lock and remove people's accounts on the host, administrators too (set on the host only)"
@@ -1450,7 +1575,8 @@ pub fn outcome_log(what: &str, answer: &super::Answer) -> String {
 pub fn outcome_log_with_reason(what: &str, answer: &super::Answer) -> String {
     match answer {
         super::Answer::Refused(why) if !why.trim().is_empty() => {
-            format!("{what} ({REFUSED}: {})", redact(why.trim()))
+            let why = short_reason(why).map_or_else(|| redact(why.trim()), str::to_string);
+            format!("{what} ({REFUSED}: {why})")
         }
         other => outcome_log(what, other),
     }
@@ -1473,11 +1599,17 @@ pub fn container_name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
+/// An older Ghostship's refusal of a compose stack's `.env`.
+pub const STACK_DOT_ENV_OLD: &str = "Update Ghostship on this host first: it can't take a file named .env yet, so nothing was done.";
+
 /// What a request to Ghostship came to, in words.
 pub fn answer(answer: &super::Answer) -> (bool, String) {
     match answer {
         super::Answer::Done(said) => (true, format!("{DONE}: {said}")),
-        super::Answer::Refused(why) => (false, format!("{REFUSED}: {why}")),
+        super::Answer::Refused(why) => (
+            false,
+            format!("{REFUSED}: {}", short_reason(why).unwrap_or(why)),
+        ),
         super::Answer::NotConnected => (false, NOT_CONNECTED.to_string()),
         super::Answer::NoAnswer => (false, NO_ANSWER.to_string()),
     }
@@ -1643,13 +1775,20 @@ pub const LOG_HELP_SUMMARY: &str = "What this means:";
 pub const LOG_HELP_TRY: &str = "Try:";
 pub const LOGS_REFRESH: &str = "Refresh";
 pub const LOGS_OFF: &str =
-    "This host doesn't allow reading logs (add \"logs\" in What this host allows).";
+    "This host doesn't allow reading logs. Tick “Read logs” under What this host allows.";
 
 pub const LOGS_STOPPED: &str = "New lines stopped: ";
 
-/// "This machine doesn't allow \"update\"."
+/// Why a host is sent nothing, after "Refused: " or a name: it doesn't allow
+/// this word. The ones only the host's own file sets have no tick to name.
 pub fn not_allowed(word: &str) -> String {
-    format!("this host doesn't allow \"{word}\" (add it in What this host allows).")
+    let name = allow_short(word);
+    if ghostship_proto::HOST_ONLY_WORDS.contains(&word) {
+        return format!(
+            "this host doesn't allow “{name}”. It can only be turned on there: add \"{word}\" to GHOSTSHIP_ALLOW and restart Ghostship."
+        );
+    }
+    format!("this host doesn't allow it. Tick “{name}” under What this host allows.")
 }
 
 /// A system service's state as a plain word.
@@ -1896,6 +2035,7 @@ pub fn condition_cleared(machine: &str, kind: &str, subject: &str) -> String {
 }
 
 /// One thing that went wrong while a machine was away.
+#[derive(Clone)]
 pub struct AwayLine {
     pub detail: String,
     pub level: ghostship_proto::conditions::Level,
@@ -2126,9 +2266,9 @@ pub const REACH_REFUSED: &str = "That isn't a name or number an address can star
 
 pub const WATCHER_HEADING: &str = "Watch Bottleship";
 pub const WATCHER_INTRO: &str = "When Bottleship itself stops answering, it can't send its own alerts. One host can do it instead: its Ghostship sends \"Bottleship isn't answering\" after 5 minutes, and \"answering again\" when it's back, to the notification services that ticked \"Bottleship itself stops answering\" (not email). Those services' addresses and tokens are copied to that host.";
-pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows \"watch\", so it has dropped its copy and won't send the alert. Add \"watch\" back, or choose another host.";
+pub const WATCHER_NOT_ALLOWED_NOW: &str = "But it no longer allows “Watch Bottleship”, so it has dropped its copy and won't send the alert. Tick it again under What this host allows, or choose another host.";
 pub const WATCHER_NOT_ALLOWED: &str =
-    "This host doesn't allow it: add \"watch\" to what it allows first.";
+    "This host doesn't allow it. Tick “Watch Bottleship” under What this host allows first.";
 
 /// The Co-Admin notice for the Admin.
 /// What the Admin is told when a Co-Admin makes a new pairing code (#125).
@@ -2170,12 +2310,6 @@ pub fn logs_log(container: &str) -> String {
     format!("read {container}'s logs")
 }
 
-/// Hides the values of what look like secrets in web addresses in a log
-/// line, so a proxy's access log can't hand them to whoever reads it:
-/// `?code=abc` → `?code=…`. A name counts as secret if it contains token,
-/// key, secret, pass, code, sig, auth or session (X-Plex-Token,
-/// access_token, X-Amz-Signature…); encoded and HTML-escaped addresses are
-/// read too. Not every secret can be recognised.
 /// A container's log line, for the Logs tab, a search and the download:
 /// secrets in addresses hidden ([`redact`]), then Ghostship's own rule for
 /// log lines (names, Bearer and Basic, secret-looking words). Activity and
@@ -2184,65 +2318,8 @@ pub fn hide_log(line: &str) -> String {
     ghostship_proto::inspect::hide_log_line(&redact(line))
 }
 
-pub fn redact(line: &str) -> String {
-    const SECRET_PARTS: [&str; 8] = [
-        "token", "key", "secret", "pass", "code", "sig", "auth", "session",
-    ];
-    // Encoded separators read as plain ones (a redirect address inside an
-    // address), and HTML's &amp; as &.
-    let mut plain = String::with_capacity(line.len());
-    let mut rest = line;
-    while !rest.is_empty() {
-        let lower = rest
-            .get(..5)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        let (swap, skip) = if lower.starts_with("%3f") {
-            ("?", 3)
-        } else if lower.starts_with("%26") {
-            ("&", 3)
-        } else if lower.starts_with("%3d") {
-            ("=", 3)
-        } else if lower == "&amp;" {
-            ("&", 5)
-        } else {
-            let first = rest.chars().next().map_or(1, char::len_utf8);
-            plain.push_str(rest.get(..first).unwrap_or(""));
-            rest = rest.get(first..).unwrap_or("");
-            continue;
-        };
-        plain.push_str(swap);
-        rest = rest.get(skip..).unwrap_or("");
-    }
-    let mut out = String::with_capacity(plain.len());
-    let mut rest = plain.as_str();
-    while let Some(at) = rest.find(['?', '&', '#', ';']) {
-        let (before, from) = rest.split_at(at);
-        out.push_str(before);
-        let (mark, after) = from.split_at(1);
-        out.push_str(mark);
-        let name_end = after.find('=').unwrap_or(0);
-        let name = after.get(..name_end).unwrap_or("");
-        let lower = name.to_ascii_lowercase();
-        let is_secret = name_end > 0
-            && name.len() <= 64
-            && !name.contains(|c: char| c.is_whitespace() || "?&#;".contains(c))
-            && SECRET_PARTS.iter().any(|part| lower.contains(part));
-        if is_secret {
-            out.push_str(name);
-            out.push_str("=…");
-            let value = after.get(name_end + 1..).unwrap_or("");
-            let end = value
-                .find(|c: char| "&#;\"'<>".contains(c) || c.is_whitespace())
-                .unwrap_or(value.len());
-            rest = value.get(end..).unwrap_or("");
-        } else {
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
+/// Secrets in addresses hidden, the same on both sides.
+pub use ghostship_proto::inspect::redact;
 
 /// "Logs: sonarr on Media server".
 pub fn logs_heading(container: &str, machine: &str) -> String {
@@ -3962,12 +4039,43 @@ pub const FORM_DUPLICATE: &str = "Duplicate";
 pub const FORM_EDIT: &str = "Edit";
 pub const FORM_RECREATE: &str = "Recreate";
 pub const FORM_RECREATE_PULL: &str = "Download its image again first";
+pub const FORM_ENGINE_SILENT: &str = "This host didn't say which engine it runs, so the form can't be shown yet. Try again in a moment.";
 pub const FORM_OFF: &str = "This host doesn't let Bottleship make containers: allow \"create\" on it, or \"stack_write\" and \"stack_powers\" on a Podman host.";
+/// A line of the review: a folder that may hold Ghostship's own data.
+pub fn over_engine_data(folder: &str) -> String {
+    format!(
+        "{folder} can hold Ghostship's own data: this host's key and what it allows could be read there"
+    )
+}
 pub const FORM_QUADLET_SAYS: &str = "On this host it becomes a .container file in Stacks: you see the file and what it may do before anything is written, and systemd starts it again after a restart.";
 pub const FORM_PORT_ADDRESS_OLD: &str = "Update Ghostship on this host first: a port here names an address, which its Ghostship can't keep yet. Take the address out only if the port should be open on every address.";
 pub const FORM_STOPPED_OLD: &str = "Update Ghostship on this host first: it can't yet read the ports of a stopped container, and saving would leave them out.";
-pub const FORM_EDIT_SAYS: &str = "Saving makes it again with these settings in its place. If the new one doesn't start, the old one is put back.";
-pub const FORM_KEPT_SAYS: &str = "A variable written as its name alone keeps the value it has now: it is hidden here and copied on the host.";
+pub const FORM_EDIT_OFF: &str = "Edit is off on this host until its Ghostship is updated: the one it runs keeps only what the form shows, so saving would drop the container's other settings.";
+pub const FORM_COPY_OFF: &str = "Duplicate is off for now: the copy would be made from what the form shows, without the container's other settings. Make the new one with Add container, or where the first was made on the host.";
+pub const FORM_EDIT_SAYS: &str = "Saving makes it again with what you change here; the rest stays as it is. Devices typed here are added to the ones it has. If the new one doesn't start, the old one is put back.";
+pub const FORM_EDIT_UNSEEN: &str = "Devices and kernel settings given where the container was first made may not be readable. Ones that can't be seen aren't kept.";
+pub const FORM_KEPT_SAYS: &str = "A variable or label written as its name alone isn't shown whole here, and keeps the value it has. Write name=value to replace it, or delete the line to remove it.";
+pub const FORM_WORDS_KEPT: &str =
+    "Not all of it can be shown, so it stays as it is unless you type a whole new one. It reads:";
+/// Before an Edit is saved: which hidden variables have to be typed again.
+pub fn retype_variables(names: &str) -> String {
+    format!(
+        "To change any other variable (except TZ, PUID, PGID, UMASK, LANG and LC_ALL) or a folder, type these again too: {names}."
+    )
+}
+/// And what is hidden where nothing can be typed.
+pub fn retype_elsewhere(places: &str) -> String {
+    format!(
+        "A value that isn't shown is kept in the {places}, so variables and folders can't change here until that is typed anew, or changed where the container was made."
+    )
+}
+/// The hint of a command that can't be filled in: how it reads now.
+pub fn words_kept(shown: &str) -> String {
+    format!("{FORM_WORDS_KEPT} {shown}")
+}
+pub const FORM_TWICE: &str = "A name is written twice.";
+pub const FORM_NAME_ALONE: &str = "A new variable or label needs a value: name=value.";
+pub const FORM_TOO_MANY: &str = "Too much changes at once: do it in two edits.";
 pub const FORM_TO_STACKS: &str = "Review the file";
 pub const FORM_MAKE: &str = "Make it";
 pub const FORM_WHAT: &str = "Image and command";
@@ -4043,7 +4151,7 @@ pub fn recreate_log(name: &str, pull: bool) -> String {
 
 // C5 Task 7: showing a hidden value.
 pub const REVEAL_BUTTON: &str = "Show";
-pub const REVEALED_SAYS: &str = "Shown once: this page isn't kept, and Settings → Activity names the variable, never its value. Going back or reloading doesn't show it again.";
+pub const REVEALED_SAYS: &str = "Shown once: this page isn't kept, and Activity names the variable, never its value. Going back or reloading doesn't show it again.";
 pub const REVEALED_BACK: &str = "Back to Details";
 
 /// "Show API_TOKEN" (the button's name for screen readers).
@@ -4136,8 +4244,7 @@ pub const DETAILS_NONE: &str = "None.";
 pub const DETAILS_HIDDEN_NOTE: &str = "Values that look like passwords, tokens or keys are hidden by Ghostship and never leave the host. To hide more, give the container the label ghostship.hide-env=NAME,NAME.";
 pub const DETAILS_CUT: &str =
     "This container has more settings than fit on one page; the rest were left out.";
-pub const DETAILS_OFF: &str =
-    "This host doesn't allow container details. Add inspect in What this host allows.";
+pub const DETAILS_OFF: &str = "This host doesn't allow container details. Tick “See settings (secrets hidden)” under What this host allows.";
 pub const DETAILS_UPDATE: &str = "Update Ghostship on this host to use container details.";
 pub const STATS_UPDATE: &str = "Update Ghostship on this host to use live container stats.";
 pub const DETAILS_ID: &str = "ID";
@@ -4154,6 +4261,9 @@ pub const DETAILS_WORKDIR: &str = "Working folder";
 pub const DETAILS_USER: &str = "User";
 pub const DETAILS_NETWORK_MODE: &str = "Network mode";
 pub const DETAILS_POD: &str = "Pod";
+/// Beside the pod of a container systemd doesn't run.
+pub const DETAILS_POD_LEFT: &str =
+    "Update and Recreate take it out of the pod, or say why they can't.";
 pub const DETAILS_QUADLET: &str = "Quadlet unit";
 pub const DETAILS_AUTO_UPDATE: &str = "Podman auto-update";
 pub const DETAILS_PRIVILEGED: &str = "Privileged";
@@ -4386,8 +4496,7 @@ pub const STORAGE_UNTAGGED: &str = "untagged";
 pub const STORAGE_ANONYMOUS: &str = "no name";
 pub const STORAGE_NONE: &str = "Nothing here.";
 pub const STORAGE_TRUNCATED: &str = "This host has more than fit; the rest were left out.";
-pub const STORAGE_OFF: &str =
-    "This host doesn't allow the container list. Add containers in What this host allows.";
+pub const STORAGE_OFF: &str = "This host doesn't allow the container list. Tick “Container list” under What this host allows.";
 pub const STORAGE_UPDATE: &str =
     "Update Ghostship on this host to use the images, volumes and networks lists.";
 pub const STORAGE_TOTAL_IMAGES: &str = "Images";
@@ -4420,7 +4529,7 @@ pub const PRUNE_PICKED_BUTTON: &str = "Remove these volumes";
 pub const PRUNE_VOLUMES_WRONG_NAME: &str = "That isn't this host's name. Nothing was removed.";
 pub const PRUNE_VOLUMES_MACHINE_ONLY: &str =
     "Removing volumes needs prune_volumes in GHOSTSHIP_ALLOW on the host itself.";
-pub const PRUNE_OFF: &str = "Removing needs prune in What this host allows.";
+pub const PRUNE_OFF: &str = "This host doesn't allow removing unused images and networks. Tick “Remove unused images and networks” under What this host allows.";
 pub const PRUNE_NOTHING: &str = "Nothing unused to remove.";
 pub const PRUNE_KEPT_LIST: &str = "Kept:";
 /// "Removed 3 and freed 1.2 GB."
@@ -4461,11 +4570,21 @@ pub const UPDATES_SHOW_CANT: &str = "Can't update";
 pub const UPDATES_SHOW_ALL: &str = "Everything checked";
 pub const UPDATES_CHECK_NOW: &str = "Check now";
 pub const UPDATES_NEVER_CHECKED: &str = "Not checked yet";
+pub const UPDATES_NOTHING_TO_CHECK: &str = "No containers";
 pub const UPDATES_NONE: &str = "Every checked container is up to date.";
 pub const UPDATES_NOTHING_SHOWN: &str = "Nothing matches.";
 pub const UPDATES_NO_REPORTS: &str =
     "No host has reported an update check yet. Press Check now, or wait for the daily check.";
 pub const UPDATES_MACHINES: &str = "Hosts";
+/// The fold above the Containers list's "Needs update" view.
+pub const UPDATES_CHECKS_HEADING: &str = "Update checks";
+pub const UPDATES_COL_CHECKED: &str = "Last checked";
+pub const UPDATES_COL_WINDOW: &str = "Update window";
+pub const UPDATES_SOME_UNCHECKED: &str = "not every host has been checked yet";
+pub const FILTER_CANT_UPDATE: &str = "Can't be updated";
+pub fn updates_all_checked(when: &str) -> String {
+    format!("last checked {when}")
+}
 pub const UPDATES_OLDER_GHOSTSHIP: &str = "Update Ghostship on this host to use update checks.";
 pub const UPDATES_CHECK_ASKED: &str = "asked for an update check";
 
@@ -4505,7 +4624,7 @@ pub const REGISTRIES_ADD: &str = "Add login";
 pub const REGISTRIES_REMOVE: &str = "Remove";
 pub const REGISTRIES_NONE: &str = "No registry logins.";
 pub const REGISTRIES_OFF: &str =
-    "This host doesn't allow registry logins. Add registries in What this host allows.";
+    "This host doesn't allow registry logins. Tick “Registry logins” under What this host allows.";
 pub const REGISTRIES_OLDER: &str = "Update Ghostship on this host to use registry logins.";
 pub const REGISTRIES_NOT_SENT: &str =
     "The host hasn't sent its list yet. It sends it when it connects.";
@@ -4545,9 +4664,8 @@ pub const BULK_REFUSED: &str = "refused";
 pub const BULK_NO_ANSWER: &str = "no answer";
 pub const BULK_COL_STATE: &str = "State";
 pub const BULK_RUN_TITLE: &str = "Several containers";
-pub const BULK_RUN_GONE: &str =
-    "This run is no longer known. Each action is in Settings → Activity.";
-pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Settings → Activity.";
+pub const BULK_RUN_GONE: &str = "This run is no longer known. Each action is in Activity.";
+pub const BULK_RUN_FINISHED: &str = "Finished. Each action is in Activity.";
 pub const BULK_BACK: &str = "Back to Hosts";
 pub const UPDATES_NOW: &str = "Update now";
 
@@ -4588,6 +4706,9 @@ pub fn changes_intro(newer: usize, can: usize) -> String {
         1 => "1 container has a newer image".to_string(),
         _ => format!("{newer} containers have a newer image"),
     };
+    if can == 0 {
+        return format!("{have}; none can be updated here. Each says why below.");
+    }
     format!("{have}; {can} can be updated here. Untick any you want to leave.")
 }
 
@@ -4610,6 +4731,74 @@ pub fn changes_cant(name: &str, why: &str) -> String {
 /// `BulkSelect`: the tick box's name for a screen reader.
 pub fn bulk_select(container: &str) -> String {
     format!("Select {container}")
+}
+
+/// The fold with a host's whole message, under a row of the run.
+pub const BULK_DETAILS: &str = "Show details";
+/// Read out after it, so each fold says whose it is.
+pub const BULK_DETAILS_FOR_ALL: &str = "for all of them";
+
+pub fn bulk_details_for(container: &str, machine: &str) -> String {
+    format!("for {container} on {machine}")
+}
+
+/// Said once above the run when every row was refused alike.
+pub fn bulk_all_refused(count: usize, why: &str) -> String {
+    format!("All {count} were refused for the same reason: {why}")
+}
+
+/// Before an action on ticked containers some of which are in a closed pod:
+/// their names follow, one on each line.
+pub fn bulk_ask(action: &str) -> String {
+    format!("{action} these containers?")
+}
+
+// The pods in the Containers list.
+pub fn pod_select(pod: &str) -> String {
+    format!("Select the containers in {pod}")
+}
+pub const POD_PROTECTED: &str = "None of the containers in this pod can be selected";
+/// After how many are ticked in a closed pod.
+pub const POD_TICKED: &str = "ticked";
+pub const POD_ALL_TICKED: &str = "all ticked";
+
+/// Under a pod's name: how many containers it has, or how many of them the
+/// search or the filter leaves.
+pub fn pod_note(shown: usize, all: usize) -> String {
+    match (shown, all) {
+        (shown, all) if shown < all => format!("{shown} of {all} containers shown"),
+        (_, 1) => "Pod, 1 container".to_string(),
+        (_, all) => format!("Pod, {all} containers"),
+    }
+}
+
+/// A pod's state: the word alone when it is so for all of it.
+pub fn pod_state(word: &str, how_many: usize, all: usize) -> String {
+    if how_many == all {
+        return word.to_string();
+    }
+    let short = match word {
+        STATE_FAILED => "failed".to_string(),
+        STATE_OOM => "out of memory".to_string(),
+        _ => word.to_lowercase(),
+    };
+    format!("{how_many} of {all} {short}")
+}
+
+pub fn pod_newer(how_many: usize) -> String {
+    if how_many == 1 {
+        "1 newer image".to_string()
+    } else {
+        format!("{how_many} newer images")
+    }
+}
+
+pub fn pod_newer_title(containers: &[&str]) -> String {
+    format!("A newer image is waiting for {}", names_list(containers))
+}
+
+pub fn names_list(names: &[&str]) -> String {
+    names.join(", ")
 }
 
 /// `BulkRunHeading`.
@@ -4644,6 +4833,7 @@ pub const WINDOW_QUEUE_NONE: &str = "Nothing is waiting.";
 pub const WINDOW_ZONE_NOTE: &str = "In this site's time zone (Settings).";
 pub const WINDOW_DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const UPDATES_IN_WINDOW: &str = "Update in the window";
+pub const UPDATES_ASK_WINDOW: &str = "Update these containers in the window?";
 pub const UPDATES_NO_WINDOW: &str = "No update window";
 pub const UPDATES_MISSED: &str = "Missed the last window: the host was offline.";
 pub const NO_ANSWER_WINDOW: &str = "no answer from the host in the window";
@@ -4681,6 +4871,7 @@ pub fn window_queued_one(container: &str) -> String {
 
 // Separators and small pieces pages use between words (the screens test keeps typed text
 // out of src/web/pages).
+pub const SPACE_DOT: &str = " · ";
 pub const SPACE: &str = " ";
 /// An SVG `viewBox` from the origin: `0 0 {width} {height}`.
 pub fn view_box(width: f64, height: f64) -> String {
@@ -4985,6 +5176,7 @@ mod tests {
             "User=0:0",
             "DropCapability=ALL",
             "NoNewPrivileges=true",
+            APPARMOR_PODMAN,
             "SecurityLabelDisable=true",
             "Wants=podman.socket",
             "After=podman.socket",
@@ -5120,6 +5312,16 @@ mod tests {
         // Three files stand for the system disk, each only where it is there.
         assert!(!command.contains("src=/,"));
         assert!(command.contains("  $(for f in machine-id os-release passwd; do test -e /etc/$f && echo \"--mount type=bind,src=/etc/$f,dst=/disks/system/etc/$f,readonly\"; done) \\\n"));
+    }
+
+    #[test]
+    fn an_apparmor_refusal_is_said_plainly_and_nothing_else_is() {
+        let raw = "can't reach systemd at unix:path=/run/dbus/system_bus_socket: org.freedesktop.DBus.Error.AccessDenied: An AppArmor policy prevents this sender from sending this message to this recipient";
+        assert_eq!(short_reason(raw), Some(APPARMOR_BUS));
+        assert_eq!(
+            short_reason("systemd said: org.freedesktop.DBus.Error.AccessDenied: no"),
+            None
+        );
     }
 }
 
@@ -5340,5 +5542,178 @@ pub fn graph_unit(shares: bool, speeds: bool) -> &'static str {
         "Speeds"
     } else {
         "Numbers"
+    }
+}
+
+// #686: the page of an update's progress.
+pub const RUN_TITLE: &str = "Update progress";
+pub const RUN_PAUSE: &str = "Pause";
+pub const RUN_RESUME: &str = "Resume";
+pub const RUN_FAILED: &str = "Couldn't read the page again. Reload to see how it goes.";
+pub const RUN_RELOAD: &str = "Reload for the newest.";
+pub const RUN_WAITING_TURN: &str = "Waiting for its turn";
+pub const RUN_ASKING: &str = "Asking the host";
+pub const RUN_CHECKING: &str = "Looking at it and its registry";
+pub const RUN_NAMING: &str = "Asking what the image holds";
+pub const RUN_UPDATED: &str = "Done";
+pub const RUN_NOT_UPDATED: &str = "not updated";
+/// An update that broke, or whose end isn't known: it may well be running the
+/// new version, so it is not called "not updated".
+pub const RUN_BY_HAND: &str = "check by hand";
+pub const RUN_BACK_STACK: &str = "Back to the stack";
+pub const RUN_BACK_CONTAINER: &str = "Back to the container";
+pub const RUN_STEP_DOWNLOAD: &str = "Download";
+pub const RUN_STEP_STOP: &str = "Stopping";
+pub const RUN_STEP_MAKE: &str = "Making new";
+pub const RUN_STEP_START: &str = "Starting";
+pub const RUN_STEP_WATCH: &str = "Stays up";
+pub const RUN_STEP_BACK: &str = "Putting back";
+pub const RUN_STEP_RESTART: &str = "Restart";
+pub const RUN_STEP_RETURN: &str = "Comes back";
+pub const RUN_NOW_RESTART: &str = "Restarting Ghostship";
+pub const RUN_NOW_RETURN: &str = "Waiting for it to reach Bottleship";
+pub const RUN_NOW_DOWNLOAD: &str = "Downloading";
+pub const RUN_NOW_STOP: &str = "Stopping";
+pub const RUN_NOW_MAKE: &str = "Making new";
+pub const RUN_NOW_START: &str = "Starting";
+pub const RUN_NOW_WATCH: &str = "Checking that it stays up";
+pub const RUN_NOW_BACK: &str = "Putting the old one back";
+pub const RUN_PART_WAITING: &str = "waiting";
+pub const RUN_PART_STARTED: &str = "started";
+pub const RUN_PART_GOT: &str = "downloaded";
+pub const RUN_PART_UNPACKING: &str = "unpacking";
+pub const RUN_PART_DONE: &str = "done";
+
+// The engines' own words for a part, under "Show details", and class names.
+pub const ENGINE_HERE: &str = "Already exists";
+pub const ENGINE_WAITING: &str = "Waiting";
+pub const ENGINE_STARTED: &str = "Pulling fs layer";
+pub const ENGINE_GETTING: &str = "Downloading";
+pub const ENGINE_GOT: &str = "Download complete";
+pub const ENGINE_UNPACKING: &str = "Extracting";
+pub const ENGINE_DONE: &str = "Pull complete";
+pub const RUN_SEG_CLASS: &str = "run-seg ";
+pub const RUN_CELL_CLASS: &str = "run-cell ";
+pub const RUN_PART_CLASS: &str = "run-part ";
+
+pub fn run_heading(action: &str, names: &[&str]) -> String {
+    let doing = match action {
+        "recreate" => "Making again:",
+        "deploy" => "Deploying",
+        _ => "Updating",
+    };
+    match names {
+        [one] => format!("{doing} {one}"),
+        more => format!("{doing} {} containers", more.len()),
+    }
+}
+
+pub fn run_count(finished: usize, all: usize) -> String {
+    format!("{finished} of {all} finished")
+}
+
+pub fn run_on(host: &str) -> String {
+    format!(" on {host}")
+}
+
+pub fn run_waiting_for(name: &str) -> String {
+    format!("Waiting for {name}")
+}
+
+pub fn run_update_ghostship(host: &str) -> String {
+    format!("Update Ghostship on {host} to see progress")
+}
+
+/// How long, so far or in all.
+pub fn run_time(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min {} s", seconds / 60, seconds % 60)
+    }
+}
+
+pub fn run_took(seconds: i64) -> String {
+    format!("took {}", run_time(seconds))
+}
+
+/// Bytes as megabytes, as Docker counts them.
+pub fn run_megabytes(bytes: u64) -> String {
+    let tenths = bytes / 100_000;
+    if tenths < 100 {
+        format!("{}.{}", tenths / 10, tenths % 10)
+    } else {
+        (bytes / 1_000_000).to_string()
+    }
+}
+
+pub fn run_size(bytes: u64) -> String {
+    format!("{} MB", run_megabytes(bytes))
+}
+
+pub fn run_size_of(got: u64, total: u64) -> String {
+    format!("{} / {} MB", run_megabytes(got), run_megabytes(total))
+}
+
+pub fn run_speed(bytes_a_second: u64) -> String {
+    format!("{} MB/s", run_megabytes(bytes_a_second))
+}
+
+pub fn run_left(seconds: u64) -> String {
+    format!(
+        "{} left",
+        run_time(i64::try_from(seconds).unwrap_or(i64::MAX))
+    )
+}
+
+pub fn run_percent(percent: u64) -> String {
+    format!("{percent}%")
+}
+
+/// What the parts named so far come to.
+pub fn run_parts(all_listed: bool, named: usize, here: usize, done: usize) -> String {
+    let rest = named.saturating_sub(here);
+    if all_listed {
+        format!("{here} of {named} parts already here, {done} of {rest} done")
+    } else {
+        let parts = if named == 1 { "part" } else { "parts" };
+        format!("{named} {parts} so far: {here} already here, {done} of {rest} done")
+    }
+}
+
+pub fn run_parts_done(named: usize, here: usize, bytes: u64) -> String {
+    let rest = named.saturating_sub(here);
+    let size = if bytes == 0 {
+        String::new()
+    } else {
+        format!(", {}", run_size(bytes))
+    };
+    let parts = if named == 1 { "part" } else { "parts" };
+    let already = match here {
+        0 => String::new(),
+        1 => " 1 was already here,".to_string(),
+        _ => format!(" {here} were already here,"),
+    };
+    format!("{named} {parts},{already} {rest} downloaded{size}")
+}
+
+pub fn run_so_far(line: &str, bytes: u64) -> String {
+    format!("{line}, {} downloaded", run_size(bytes))
+}
+
+pub fn run_then(step: &str, parts: &str) -> String {
+    format!("{step} · {parts}")
+}
+
+/// A line of "Show details": a step as it was taken.
+pub fn run_step_line(step: &str, name: &str) -> String {
+    match step {
+        RUN_NOW_STOP => format!("Stopping {name} ..."),
+        RUN_NOW_MAKE => format!("Making the new {name}, with the old one's settings ..."),
+        RUN_NOW_START => format!("Starting {name} ..."),
+        RUN_NOW_WATCH => format!("Checking that {name} stays up ..."),
+        RUN_NOW_BACK => format!("Putting the old {name} back ..."),
+        other => format!("{other} {name} ..."),
     }
 }

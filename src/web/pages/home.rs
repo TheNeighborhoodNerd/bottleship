@@ -28,7 +28,8 @@ use crate::home::{Audience, Choice, TileGroup};
 use crate::sidebar::{Icon, Kind, Sidebar, assemble};
 use crate::sites::SiteId;
 use crate::web::pages::common::{
-    ADMIN_HOME, ADMIN_LANDING, SETUP, SIGN_IN, redirect, server_error, sign_in_then,
+    ADMIN_DASHBOARDS, ADMIN_HOME, ADMIN_LANDING, SETUP, SIGN_IN, redirect, server_error,
+    sign_in_then,
 };
 use crate::web::pages::dashboards::dashboard_url;
 use crate::web::pages::home_services;
@@ -208,7 +209,47 @@ async fn builtin_for(context: &Context, viewer: &Viewer) -> Response {
                 }
                 None => Vec::new(),
             };
-            draw_builtin(viewer, &welcome, &groups, &ready, crate::web::now())
+            let pick = match homepage_box(context, viewer).await {
+                Err(error) => return server_error(error),
+                Ok(pick) => pick,
+            };
+            draw_builtin(viewer, &welcome, &groups, &ready, pick, crate::web::now())
+        }
+    }
+}
+
+/// The box to draw, if this viewer is asked for a homepage: whether there is
+/// a dashboard to choose.
+async fn homepage_box(context: &Context, viewer: &Viewer) -> Result<Option<bool>, AuthError> {
+    if !asks_for_a_homepage(context, viewer).await? {
+        return Ok(None);
+    }
+    let boards = context.state.dashboards().menu(viewer, true).await?;
+    Ok(Some(!boards.is_empty()))
+}
+
+/// Whether this is an admin of a site whose homepage nobody has chosen.
+async fn asks_for_a_homepage(context: &Context, viewer: &Viewer) -> Result<bool, AuthError> {
+    Ok(*viewer == Viewer::Admin
+        && Ui::chosen_site() == crate::hub_site::HubSiteId::MAIN
+        && context.state.auth.homepage_unchosen().await?)
+}
+
+/// The box an admin sees on Home until a homepage is chosen.
+fn pick_a_homepage(ui: &Ui, has_dashboard: bool) -> Markup {
+    html! {
+        section.empty-state.home-pick aria-labelledby="home-pick" {
+            h2 #home-pick { (ui.t(Text::HomePickHeading)) }
+            p { (ui.t(Text::HomePickBody)) }
+            p.button-row {
+                @if has_dashboard {
+                    a.button href=(concat!("/admin/landing", "#homepage")) { (ui.t(Text::HomePickDashboard)) }
+                } @else {
+                    a.button href=(ADMIN_DASHBOARDS) { (ui.t(Text::HomePickMakeDashboard)) }
+                }
+                a.button.button-secondary href=(concat!("/admin/landing", "#build-your-own")) { (ui.t(Text::HomePickUpload)) }
+            }
+            p.hint { (ui.t(Text::HomePickOnlyAdmins)) }
         }
     }
 }
@@ -289,6 +330,7 @@ fn draw_builtin(
     welcome: &str,
     groups: &[(TileGroup, Vec<HomeTile>)],
     ready: &[String],
+    pick: Option<bool>,
     now: i64,
 ) -> Response {
     let ui = Ui::current();
@@ -313,6 +355,7 @@ fn draw_builtin(
     let greeted = is_default(&ui) && ui.shell.signed_in();
     let main = html! {
         div.home {
+            @if let Some(has_dashboard) = pick { (pick_a_homepage(&ui, has_dashboard)) }
             @for app in ready {
                 div.notice.notice-important {
                     p {

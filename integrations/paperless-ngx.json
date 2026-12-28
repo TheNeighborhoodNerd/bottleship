@@ -3,6 +3,7 @@
   "key": "paperless-ngx",
   "name": "Paperless-ngx",
   "version": "1.0.0",
+  "ask": {"boxes": ["API token"], "hint": "In Paperless-ngx: your user menu, My Profile, API Auth Token.", "other": {"boxes": ["User name", "Password"], "hint": "A Paperless-ngx user without two-factor sign-in.", "sign_in": {"style": "basic"}}},
   "needs_key": true,
   "private": true,
   "sign_in": {

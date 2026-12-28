@@ -280,6 +280,7 @@ async fn import_tile(heading: Option<&str>, title: &str) -> ImportTile {
         heading,
         tile: checked(&app(title, "http://192.168.1.5")).await,
         icon: None,
+        letter: false,
     }
 }
 
@@ -739,6 +740,7 @@ fn a_lines_link_is_for_admins_only() {
         view: "movies",
         lines: Some(vec![linked("/movie/alien-1979")]),
         problem: None,
+        missing: None,
         fetched_at: Some(AT),
     });
     for (viewer, at_home) in [

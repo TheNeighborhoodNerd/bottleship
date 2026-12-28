@@ -3,9 +3,9 @@
   "key": "nextcloud-info",
   "name": "Nextcloud (server info token)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Token"], "hint": "In Nextcloud: Administration settings, System, External monitoring API. Run the command shown there to set the token."},
   "find": {
-    "images": ["nextcloud"],
-    "key_hint": "In Nextcloud: the serverinfo token from Settings, System"
+    "images": ["nextcloud"]
   },
   "needs_key": true,
   "sign_in": {

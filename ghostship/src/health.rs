@@ -122,6 +122,11 @@ fn read(path: &Path) -> Result<Beat, String> {
     serde_json::from_slice(&bytes).map_err(|_| "The heartbeat file isn't usable.".to_string())
 }
 
+/// The heartbeat in this data folder, if there is a usable one.
+pub fn beat(data: &Path) -> Option<Beat> {
+    read(&data.join("health.json")).ok()
+}
+
 /// `ghostship healthcheck`: healthy (with words) or why not.
 pub fn check(settings: &Settings) -> Result<String, String> {
     let beat = read(&file(settings))?;

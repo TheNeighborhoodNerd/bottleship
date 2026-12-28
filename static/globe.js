@@ -50,6 +50,9 @@
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   // Set when redraws keep arriving late: the soft edge of the coasts goes.
   let lean = false, late = 0;
+  // The planet's own colours, where the page gives it some (Default's light
+  // dashboards): [its middle, its edge].
+  let sea = null;
   let ink = "", rgb = [0.5, 0.45, 0.95], dark = true, shown = true, inView = true, geo = null;
   // It goes on turning from where the last page left it.
   let lon = 12;
@@ -58,6 +61,14 @@
     try { sessionStorage.setItem("globe-lon", String(lon)); } catch (e) { /* no storage */ }
   });
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  // A colour as the page works it out, in numbers from 0 to 1.
+  function numbers(colour) {
+    paint.clearRect(0, 0, 1, 1);
+    paint.fillStyle = colour;
+    paint.fillRect(0, 0, 1, 1);
+    return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v / 255);
+  }
 
   function colours() {
     // --on-dark is the stylesheet's own word for which side the page is on.
@@ -68,12 +79,11 @@
       body.style.setProperty("--here", own);
       body.style.setProperty("--here-2", own);
     }
-    probe.style.color = "var(--here, var(--link))";
-    ink = getComputedStyle(probe).color;
-    paint.clearRect(0, 0, 1, 1);
-    paint.fillStyle = ink;
-    paint.fillRect(0, 0, 1, 1);
-    rgb = [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v / 255);
+    const worked = (colour) => { probe.style.color = colour; return getComputedStyle(probe).color; };
+    sea = day && getComputedStyle(body).getPropertyValue("--globe-sea").trim()
+      ? [worked("var(--globe-sea)"), worked("var(--globe-sea-edge)")] : null;
+    ink = sea ? "#ffffff" : worked("var(--here, var(--link))");
+    rgb = numbers(ink);
   }
 
   function measure() {
@@ -164,14 +174,16 @@
   function cobeState() {
     const { W, H, R, cx, cy, lat } = geo, scale = (2.5 * R) / H;
     const mix = (to, k) => rgb.map((v) => v * (1 - k) + to * k);
+    // On a planet of its own colour the dots are light laid over it (light.css).
+    const bright = dark || sea;
     return {
       width: W, height: H, devicePixelRatio: dpr, scale,
       offset: [(2 * (cx - W / 2)) / scale, (2 * (cy - H / 2)) / scale],
       phi: Math.PI * 1.5 - (lon * Math.PI) / 180, theta: (lat * Math.PI) / 180,
-      dark: dark ? 1 : 0, diffuse: dark ? 1.4 : 0.6, mapSamples: place === "horizon" ? 160000 : 24000,
-      mapBrightness: (dark ? 7 : 1.3) * strength, mapBaseBrightness: dark ? 0.02 : 0,
-      baseColor: dark ? mix(1, 0.1) : mix(1, 0.3), markerColor: rgb,
-      glowColor: dark ? rgb.map((v) => v * 0.55) : mix(1, 0.7), markers: [],
+      dark: bright ? 1 : 0, diffuse: bright ? 1.4 : 0.6, mapSamples: place === "horizon" ? 160000 : 24000,
+      mapBrightness: (bright ? 7 : 1.3) * strength, mapBaseBrightness: bright ? 0.02 : 0,
+      baseColor: bright ? mix(1, 0.1) : mix(1, 0.3), markerColor: rgb,
+      glowColor: sea ? [0, 0, 0] : dark ? rgb.map((v) => v * 0.55) : mix(1, 0.7), markers: [],
     };
   }
 
@@ -180,14 +192,16 @@
     if (style === "dots") {
       if (globe) globe.update(cobeState());
       else if (cobe) globe = cobe(dots, cobeState());
-      return;
+      flat.hidden = Boolean(cobe && !sea);
+      if (!sea) return;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const proj = d3.geoOrthographic().translate([cx, cy]).scale(R).rotate([-lon, -lat])
       .clipAngle(90).clipExtent([[-4, -4], [W + 4, H + 4]]);
     // On a light page the lines are dark, as the words are: drawn faintly.
-    const k = strength * (dark ? 1.45 : 0.5);
+    // White on a planet of its own colour: as strong as the picture the owner picked.
+    const k = strength * (dark ? 1.45 : sea ? 0.72 : 0.5);
     // Each shape is worked out once, then filled or stroked as often as needed.
     const shape = (thing) => { const made = new Path2D(); d3.geoPath(proj, made)(thing); return made; };
     const stroke = (made, alpha, width) => {
@@ -218,9 +232,21 @@
       proj.precision(0.7);
       return made;
     };
-    // The sea.
-    fill(sphere, style === "solid" ? 0.1 : 0.05);
-    if (style === "solid") {
+    // The sea. On a planet of its own colour the lines alone are lost, so its
+    // land is filled too.
+    const filled = style === "solid" || (sea && style === "lines");
+    if (sea) {
+      const deep = ctx.createRadialGradient(cx, cy, R * 0.97, cx, cy, R);
+      deep.addColorStop(0, sea[0]);
+      deep.addColorStop(1, sea[1]);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = deep;
+      ctx.fill(sphere);
+    }
+    fill(sphere, filled ? 0.1 : 0.05);
+    if (style === "dots") {
+      // The dots are cobe's.
+    } else if (filled) {
       stroke(grid(30), 0.09, 1);
       if (shapes) {
         const land = flatShape("MultiPolygon", shapes);
@@ -230,7 +256,7 @@
       const lit = ctx.createRadialGradient(cx - R * 0.45, cy - R * 0.85, 0, cx, cy, R);
       lit.addColorStop(0, "rgb(255 255 255/.16)");
       lit.addColorStop(0.55, "transparent");
-      lit.addColorStop(1, dark ? "rgb(0 0 0/.14)" : "rgb(0 0 0/.45)");
+      lit.addColorStop(1, dark ? "rgb(0 0 0/.14)" : sea ? "rgb(255 255 255/.36)" : "rgb(0 0 0/.45)");
       ctx.globalAlpha = 1;
       ctx.fillStyle = lit;
       ctx.fill(sphere);
@@ -287,7 +313,6 @@
         dots = document.createElement("canvas");
         dotsBox.appendChild(dots);
         stage.appendChild(dotsBox);
-        flat.hidden = true;
       } catch (e) {
         style = "lines";
       }

@@ -2150,8 +2150,17 @@ async fn the_network_page_lists_devices_for_admins_only_and_names_stay_text() {
     assert!(
         empty
             .body
-            .contains("No router or controller is connected yet")
+            .contains("Nothing that lists your devices is connected yet")
     );
+    // Every app that lists devices is named (#682), on the map too.
+    let map = server.get(&mut admin, "/admin/network-map").await;
+    for key in [
+        "mikrotik", "omada", "openwrt", "opnsense", "pfsense", "pihole", "unifi", "unifi-os",
+    ] {
+        let link = format!("/admin/connections?kind={key}#connection-form");
+        assert!(empty.body.contains(&link), "{key}");
+        assert!(map.body.contains(&link), "{key}");
+    }
     seen_by_router(
         &server,
         vec![a_device("02:00:00:00:00:01", "<script>alert(1)</script>")],
@@ -3465,9 +3474,9 @@ async fn the_settings_start_page_lists_every_page_with_a_line_and_finds_them() {
     assert!(tokens.contains("href=\"/admin/tokens\""), "{tokens}");
     // Words people use for what they want find the page (#524 task 7).
     for (q, wanted) in [
-        ("html", "Homepage"),
-        ("own+design", "Homepage"),
-        ("ai", "Homepage"),
+        ("html", "Landing and homepage"),
+        ("own+design", "Landing and homepage"),
+        ("ai", "Landing and homepage"),
         ("uptime", "Status checks"),
     ] {
         let page = main_of(&server.get(&mut admin, &format!("/admin?q={q}")).await.body);

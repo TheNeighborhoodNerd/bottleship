@@ -7,7 +7,7 @@
 //! they are known by and the one file of each are the list here, checked on
 //! the host. The app is only read, never stopped or changed. The copy waits
 //! in Ghostship's own folder, is read in pages, and is removed at the end
-//! (or after [`crate::images::MOVE_SECONDS`]).
+//! (or once nothing was read for [`IDLE_SECONDS`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,10 @@ pub const WORD: &str = "app_files";
 pub const FEATURE_APP_FILES: &str = "app_files";
 /// The biggest copy: a status history can be hundreds of megabytes.
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+/// A copy nothing is read from for this long is dropped. Bottleship waits
+/// far shorter for any one page, so an import still going never gets there.
+pub const IDLE_SECONDS: u64 = 2 * 60;
 
 /// An app whose own file Bottleship can import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -116,6 +120,37 @@ impl App {
             Part::File => Some(self.path().to_string()),
             Part::Log => self.is_database().then(|| [self.path(), "-wal"].concat()),
         }
+    }
+}
+
+const TOO_BIG: &str = " is too big to copy";
+
+/// A host's refusal of a file over [`MAX_BYTES`], with its size.
+pub fn too_big(file: &str, size: u64) -> String {
+    format!("{file}{TOO_BIG} ({size} bytes)")
+}
+
+/// Whether a refusal is [`too_big`], and the size if it says so: a Ghostship
+/// before 0.0.7 doesn't.
+pub fn said_too_big(why: &str) -> Option<Option<u64>> {
+    let (_, rest) = why.rsplit_once(TOO_BIG)?;
+    let size = rest
+        .trim()
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(" bytes)"));
+    Some(size.and_then(|size| size.parse().ok()))
+}
+
+/// Whether the database copied between these two logs goes with the second:
+/// both are of the same round (the salts, bytes 16 to 24 of a log's header).
+pub fn same_round(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
+    match (before, after) {
+        // Nothing waiting, or the first changes of a new round: the
+        // database was still.
+        (None, _) => true,
+        // Written into the database in between.
+        (Some(_), None) => false,
+        (Some(before), Some(after)) => before.get(16..24) == after.get(16..24),
     }
 }
 
@@ -249,5 +284,12 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_refusal_for_size_is_known_with_or_without_the_size() {
+        assert_eq!(said_too_big(&too_big("kuma's file", 9)), Some(Some(9)));
+        assert_eq!(said_too_big("kuma's file is too big to copy"), Some(None));
+        assert_eq!(said_too_big("the engine didn't answer"), None);
     }
 }

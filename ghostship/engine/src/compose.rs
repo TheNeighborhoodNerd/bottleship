@@ -6,17 +6,23 @@
 //! folder, never a path inside a container), and the engine's socket. It
 //! never builds images and never removes volumes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
 use bollard::Docker;
-use bollard::models::{ContainerCreateBody, HostConfig};
+use bollard::models::{
+    ContainerCreateBody, ContainerSummary, ContainerSummaryStateEnum, CreateImageInfo, HostConfig,
+    ProgressDetail,
+};
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder,
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
+use ghostship_proto::progress::Step;
+
+use crate::progress::Tracker;
 
 /// The helper image: the official Docker CLI image, pinned by the digest of
 /// its multi-arch index (version 29.10.2-cli, looked up on Docker Hub on
@@ -61,6 +67,11 @@ pub fn command(dir: &Path, stack: &str, verb: ComposeVerb) -> Vec<String> {
     .iter()
     .map(|word| (*word).to_string())
     .collect();
+    // Stop and Down reach every profile, so that a container of a profile
+    // that is off now is stopped and removed too.
+    if matches!(verb, ComposeVerb::Stop | ComposeVerb::Down) {
+        words.extend(["--profile".to_string(), "*".to_string()]);
+    }
     let rest: &[&str] = match verb {
         ComposeVerb::Up => &["up", "-d", "--no-build", "--remove-orphans"],
         ComposeVerb::Stop => &["stop"],
@@ -68,7 +79,83 @@ pub fn command(dir: &Path, stack: &str, verb: ComposeVerb) -> Vec<String> {
         ComposeVerb::Down => &["down"],
     };
     words.extend(rest.iter().map(|word| (*word).to_string()));
+    // Up downloads: asked as JSON so each part's bytes are said (#686);
+    // [`plain_line`] turns the lines back into compose's usual words.
+    if verb == ComposeVerb::Up {
+        words.splice(1..1, ["--progress".to_string(), "json".to_string()]);
+    }
     words
+}
+
+/// A Stop or a Down once more, for the profiles that are on only: with every
+/// profile on, a fault in a service that is off fails the whole command.
+/// `None` for any other command.
+pub fn without_every_profile(config: &ContainerCreateBody) -> Option<ContainerCreateBody> {
+    let mut words = config.cmd.clone()?;
+    let at = words.iter().position(|word| word == "--profile")?;
+    words.drain(at..=at + 1);
+    Some(ContainerCreateBody {
+        cmd: Some(words),
+        ..config.clone()
+    })
+}
+
+/// One line of compose's JSON output as compose would have printed it, with
+/// what it says of a download part, and whether containers are starting. A
+/// line that isn't one is kept as it is.
+pub fn plain_line(raw: &str) -> (String, Option<CreateImageInfo>, Option<Step>) {
+    let Ok(line) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return (raw.to_string(), None, None);
+    };
+    let word = |key: &str| line.get(key).and_then(serde_json::Value::as_str);
+    let (Some(id), Some(text)) = (word("id"), word("text")) else {
+        // Errors carry `message`; compose's own log lines, `msg`.
+        let said = match (word("message"), word("msg"), word("level")) {
+            (Some(message), _, _) => message.to_string(),
+            (None, Some(msg), Some(level)) => format!("{level}: {msg}"),
+            _ => raw.to_string(),
+        };
+        return (said, None, None);
+    };
+    let part = ghostship_proto::progress::part_id_ok(id);
+    let mut plain = format!(" {id} {text}");
+    // A part's details are its running byte count, which the bars show.
+    if let Some(details) = word("details").filter(|_| !part) {
+        plain.push(' ');
+        plain.push_str(details);
+    }
+    let number = |key: &str| line.get(key).and_then(serde_json::Value::as_i64);
+    let info = part.then(|| CreateImageInfo {
+        id: Some(id.to_string()),
+        status: Some(text.to_string()),
+        progress_detail: Some(ProgressDetail {
+            current: number("current"),
+            total: number("total"),
+        }),
+        ..CreateImageInfo::default()
+    });
+    let step = (id.starts_with("Container ") && matches!(text, "Creating" | "Starting"))
+        .then_some(Step::Starting);
+    (plain, info, step)
+}
+
+/// Whether a line is worth keeping: compose tells each change of a part
+/// many times over, and once for every service that uses it.
+pub fn first_time(raw: &str, plain: &str, seen: &mut HashSet<String>) -> bool {
+    !(raw.starts_with('{') && plain.starts_with(' ')) || seen.insert(plain.to_string())
+}
+
+/// What one line says, written to `progress`.
+fn note(line: &str, progress: &Tracker) -> String {
+    let (plain, info, step) = plain_line(line);
+    if let Some(info) = info {
+        progress.step_from(Step::Checking, Step::Downloading);
+        progress.pulled(&info);
+    }
+    if let Some(step) = step {
+        progress.step(step);
+    }
+    plain
 }
 
 /// `uid:gid` from `/proc/self/status` text (the effective ids, the second
@@ -85,6 +172,69 @@ pub fn ids_of(status: &str) -> Option<String> {
     Some(format!("{}:{}", effective("Uid:")?, effective("Gid:")?))
 }
 
+/// What marks a helper, and how its name begins.
+const HELPER_LABEL: &str = "ghostship.compose-helper";
+const HELPER_NAME: &str = "ghostship-compose-";
+
+/// A helper left over: one of ours, made before `before` (this start of
+/// Ghostship: a later one is being made or read now), that has ended or was
+/// never started. A running one may be finishing somebody's deploy.
+fn ended_helper(found: &ContainerSummary, before: i64) -> bool {
+    found.created.is_some_and(|created| created < before)
+        && matches!(
+            found.state,
+            Some(
+                ContainerSummaryStateEnum::CREATED
+                    | ContainerSummaryStateEnum::EXITED
+                    | ContainerSummaryStateEnum::DEAD
+            )
+        )
+        && found
+            .labels
+            .as_ref()
+            .is_some_and(|labels| labels.contains_key(HELPER_LABEL))
+        && found
+            .names
+            .iter()
+            .flatten()
+            .any(|name| name.trim_start_matches('/').starts_with(HELPER_NAME))
+}
+
+/// Removes the helpers a stop or a restart left behind, once they aren't
+/// running (nothing else would: they are protected), saying how each ended.
+pub async fn sweep_helpers(docker: &Docker, before: i64) {
+    let filters = HashMap::from([("label".to_string(), vec![HELPER_LABEL.to_string()])]);
+    let options = ListContainersOptionsBuilder::default()
+        .all(true)
+        .filters(&filters)
+        .build();
+    let Ok(found) = docker.list_containers(Some(options)).await else {
+        return;
+    };
+    for helper in found.iter().filter(|found| ended_helper(found, before)) {
+        let Some(id) = helper.id.as_deref() else {
+            continue;
+        };
+        // Not forced: one that runs after all stays.
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(false)
+            .v(false)
+            .build();
+        if docker.remove_container(id, Some(options)).await.is_ok() {
+            eprintln!(
+                "Removed a compose helper left behind: {} ({}).",
+                helper
+                    .names
+                    .iter()
+                    .flatten()
+                    .next()
+                    .map_or("", |name| name.trim_start_matches('/')),
+                helper.status.as_deref().unwrap_or("")
+            );
+        }
+    }
+}
+
 /// The helper container's settings. `socket`: the engine's socket on the
 /// host; `socket_gid`: its group, so the helper may use it.
 pub fn helper_config(
@@ -97,7 +247,7 @@ pub fn helper_config(
     let folder = dir.to_string_lossy().to_string();
     let labels = HashMap::from([
         ("ghostship.protected".to_string(), "true".to_string()),
-        ("ghostship.compose-helper".to_string(), stack.to_string()),
+        (HELPER_LABEL.to_string(), stack.to_string()),
     ]);
     let tmpfs = HashMap::from([("/tmp".to_string(), "rw,noexec,nosuid,size=16m".to_string())]);
     ContainerCreateBody {
@@ -156,6 +306,7 @@ pub async fn run_helper(
     docker: &Docker,
     stack: &str,
     config: ContainerCreateBody,
+    progress: &Tracker,
 ) -> Result<Vec<String>, (String, Vec<String>)> {
     if docker.inspect_image(COMPOSE_HELPER).await.is_err() {
         let slow = docker
@@ -175,7 +326,7 @@ pub async fn run_helper(
         }
     }
     let name = format!(
-        "ghostship-compose-{stack}-{}",
+        "{HELPER_NAME}{stack}-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |time| time.as_millis())
@@ -193,8 +344,11 @@ pub async fn run_helper(
             )
         })?;
     let id = made.id;
-    let outcome = run_made(docker, &id).await;
-    let output = read_output(docker, &id).await;
+    let outcome = run_made(docker, &id, progress).await;
+    let output = read_output(docker, &id, progress).await;
+    if outcome.is_ok() {
+        progress.pull_done();
+    }
     let _ = docker
         .remove_container(
             &id,
@@ -212,14 +366,46 @@ pub async fn run_helper(
     }
 }
 
-async fn run_made(docker: &Docker, id: &str) -> Result<(), String> {
+/// Reads the helper's lines while it runs; ends only with it.
+async fn follow(docker: &Docker, id: &str, progress: &Tracker) {
+    let options = LogsOptionsBuilder::new()
+        .stdout(true)
+        .stderr(true)
+        .follow(true)
+        .build();
+    let mut stream = docker.logs(id, Some(options));
+    let mut held = Vec::new();
+    while let Some(Ok(item)) = stream.next().await {
+        held.extend_from_slice(&item.into_bytes());
+        while let Some(end) = held.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = held.drain(..=end).collect();
+            note(String::from_utf8_lossy(&line).trim_end(), progress);
+        }
+        // A line this long is not one of compose's.
+        if held.len() > 16 * 1024 {
+            held.clear();
+        }
+    }
+}
+
+async fn run_made(docker: &Docker, id: &str, progress: &Tracker) -> Result<(), String> {
     docker
         .start_container(id, None)
         .await
         .map_err(|e| format!("the compose helper didn't start ({})", said(&e)))?;
     let mut waiting =
         docker.wait_container(id, None::<bollard::query_parameters::WaitContainerOptions>);
-    let waited = tokio::time::timeout(Duration::from_secs(HELPER_SECONDS), waiting.next()).await;
+    let reading = async {
+        follow(docker, id, progress).await;
+        std::future::pending::<()>().await;
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(HELPER_SECONDS), async {
+        tokio::select! {
+            ended = waiting.next() => ended,
+            () = reading => None,
+        }
+    })
+    .await;
     match waited {
         Err(_) => {
             let _ = docker.stop_container(id, None).await;
@@ -241,11 +427,18 @@ async fn run_made(docker: &Docker, id: &str) -> Result<(), String> {
     }
 }
 
-async fn read_output(docker: &Docker, id: &str) -> Vec<String> {
-    let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
+async fn read_output(docker: &Docker, id: &str, progress: &Tracker) -> Vec<String> {
+    // The end of the log: a long download writes many lines, and why it
+    // failed is the last of them.
+    let options = LogsOptionsBuilder::new()
+        .stdout(true)
+        .stderr(true)
+        .tail("2000")
+        .build();
     let mut stream = docker.logs(id, Some(options));
     let mut lines: Vec<String> = Vec::new();
     let mut read = 0usize;
+    let mut seen = HashSet::new();
     while let Some(Ok(item)) = stream.next().await {
         let bytes = match item {
             bollard::container::LogOutput::StdErr { message }
@@ -258,7 +451,10 @@ async fn read_output(docker: &Docker, id: &str) -> Vec<String> {
             break;
         }
         for line in String::from_utf8_lossy(&bytes).lines() {
-            lines.push(line.to_string());
+            let plain = note(line, progress);
+            if first_time(line, &plain, &mut seen) {
+                lines.push(plain);
+            }
         }
         if lines.len() > MOST_LINES * 4 {
             lines.drain(..lines.len() - MOST_LINES);

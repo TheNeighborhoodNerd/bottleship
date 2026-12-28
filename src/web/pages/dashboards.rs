@@ -15,16 +15,19 @@ use crate::auth::{Session, UserSession};
 use crate::boards::shape::{self, Child, Shape};
 use crate::boards::{faces, notes, reads};
 use crate::dashboards::{Dashboard, DashboardId, Tile, TileKind};
+use crate::integrations::Login;
 use crate::web::Context;
 use crate::web::board_day;
 use crate::web::clock::Moment;
 use crate::web::now;
+use crate::web::pages::admin_connections::connection_form_url;
 use crate::web::pages::common::{
     ADMIN_BOARD_CARD, ADMIN_BOARD_ITEM, ADMIN_BOARD_REFRESH, ADMIN_BOARD_SAVE,
     ADMIN_BOARD_SETTINGS, ADMIN_BOARD_TASK, ADMIN_DASHBOARD, ADMIN_TILE_SIZE, ADMIN_TILES_ARRANGE,
     DASHBOARD, DASHBOARD_CSS, DASHBOARD_STATUS, DASHBOARDS, TILE_ICON, redirect, server_error,
     sign_in_then, with_status,
 };
+use crate::web::pages::sign_in_boxes::login_words;
 use crate::web::text::Text;
 use crate::web::ui::{
     BOARD_EDIT_SCRIPT_PATH, DASHBOARD_SCRIPT_PATH, NEW_TAB_REL, Ui, hidden_field, page,
@@ -1936,19 +1939,11 @@ fn own_alerts_view(ui: &Ui, rows: &[crate::notifications::Notification]) -> Widg
     WidgetView::Drawn(Box::new(html! {
         ul.bell-list {
             @for row in rows {
-                @let when = Moment::in_zone(row.created_at, &ui.time_zone);
-                @let words = html! {
-                    span.bell-title { (row.title) }
-                    time.bell-when datetime=(when.machine) { (when.shown) }
-                    span.bell-body { (row.body) }
-                };
                 li.bell-new[row.unread] {
                     input.bell-tick type="checkbox" hidden data-ids=(row.id) data-count="1"
                         aria-label={ (ui.t(Text::BellSelect)) (' ') (row.title) };
-                    @match crate::web::pages::common::next_page(&row.link) {
-                        Some(open) => a href=(open) { (words) },
-                        None => div.bell-item { (words) },
-                    }
+                    (crate::web::shell::bell_words(ui, &[row]))
+                    (crate::web::shell::bell_whole(ui, &[row]))
                 }
             }
         }
@@ -2500,9 +2495,9 @@ fn widget_view(ui: &Ui, tile: &Tile) -> WidgetView {
     shown_lines(ui, showing)
 }
 
-/// A line's own numbers as a graph, from nothing to at least fifty, so a low
-/// quiet line stays low.
-fn day_graph(numbers: &[i64], title: &str) -> Option<(String, String)> {
+/// A line's own numbers as a graph, from nothing to at least `least_top`
+/// (fifty, unless its file says otherwise), so a low quiet line stays low.
+fn day_graph(numbers: &[i64], title: &str, least_top: Option<u64>) -> Option<(String, String)> {
     if numbers.len() < 2 {
         return None;
     }
@@ -2514,7 +2509,9 @@ fn day_graph(numbers: &[i64], title: &str) -> Option<(String, String)> {
             (at, number)
         })
         .collect();
-    crate::machines::words::number_graph(title, &points, 50.0, "")
+    #[allow(clippy::cast_precision_loss)]
+    let least_top = least_top.map_or(50.0, |top| top as f64);
+    crate::machines::words::number_graph(title, &points, least_top, "")
 }
 
 /// One reading of every host over the last day, on one chart.
@@ -2617,16 +2614,72 @@ fn shown_lines(ui: &Ui, lines: Vec<crate::widgets::Line>) -> WidgetView {
                     &line
                         .graph_label
                         .unwrap_or_else(|| ui.t(Text::WidgetLastDay).into_owned()),
+                    line.graph_top,
                 )),
             })
             .collect(),
     )
 }
 
+/// Which connections of an item still need a login, with the way to each
+/// one's form. For admins, who can add it; visitors learn nothing.
+fn missing_logins(ui: &Ui, tile: &Tile) -> Option<Markup> {
+    if ui.shell.who != crate::web::shell::Who::Admin {
+        return None;
+    }
+    let missing: std::collections::BTreeMap<i64, (&str, &Login)> = tile
+        .reads
+        .iter()
+        .filter_map(|read| {
+            Some((
+                read.connection,
+                (read.name.as_str(), read.missing.as_ref()?),
+            ))
+        })
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    Some(html! {
+        @for (connection, (name, login)) in &missing {
+            @let needs = ui
+                .t(Text::ConnectionNeeds)
+                .replacen("{what}", &login_words(ui, login), 1)
+                .replacen("{app}", name, 1);
+            @let add = if matches!(login, Login::NameAndPassword | Login::Two(..)) {
+                Text::ConnectionAddThem
+            } else {
+                Text::ConnectionAddIt
+            };
+            p.widget-note {
+                (needs) (crate::imports::words::SPACE)
+                a href=(connection_form_url(*connection)) {
+                    (ui.t(add))
+                    span.visually-hidden { (crate::imports::words::SPACE) (name) }
+                }
+            }
+        }
+    })
+}
+
 /// What a weather, feeds or calendar item shows (step 48, 64e), from what
 /// its connections last said. One that fails leaves the others showing;
-/// why is for the App connections page, not for visitors.
+/// why is for the App connections page, not for visitors. An admin is also
+/// told, above what the others show, which app still needs its login: under
+/// it, a small item would hide the line below its scroll.
 fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
+    let view = lines_view(ui, tile, now, dashboard);
+    // Where nothing else shows, `lines_view` has drawn the asking itself.
+    match missing_logins(ui, tile) {
+        Some(asks) if !matches!(view, WidgetView::Drawn(_)) => {
+            WidgetView::Drawn(Box::new(html! { (asks) (view_markup(view)) }))
+        }
+        _ => view,
+    }
+}
+
+/// The item's own lines, or why there are none.
+fn lines_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
     let note = |text: Text| WidgetView::Note(ui.t(text).into_owned());
     if tile.reads.is_empty() {
         // Neither the missing nor the queued: nothing is asked for.
@@ -2651,7 +2704,11 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
     let waiting = |read: &&reads::Read| {
         read.lines.is_none() && !(read.view == "library" && read.problem.is_none())
     };
+    let asks = missing_logins(ui, tile);
     if tile.reads.iter().all(|read| read.lines.is_none()) {
+        if let Some(asks) = asks {
+            return WidgetView::Drawn(Box::new(asks));
+        }
         return note(if tile.reads.iter().any(|read| read.problem.is_some()) {
             Text::WidgetUnavailable
         } else {
@@ -2705,6 +2762,9 @@ fn reads_view(ui: &Ui, tile: &Tile, now: i64, dashboard: i64) -> WidgetView {
         ),
     };
     if lines.is_empty() {
+        if let Some(asks) = asks {
+            return WidgetView::Drawn(Box::new(asks));
+        }
         // An app that can't be read isn't one with nothing to show.
         return note(if tile.reads.iter().any(|read| read.problem.is_some()) {
             Text::WidgetUnavailable
@@ -3005,6 +3065,12 @@ pub async fn status(context: Context) -> Response {
         Ok(day) => day.into_string(),
     };
     let at = now();
+    // This request loads no page frame, so `ui` doesn't say who is asking.
+    // An admin's items must say the same after a refresh as on the page.
+    let mut for_reads = ui.clone();
+    if is_admin(context.session.as_ref()) {
+        for_reads.shell.who = crate::web::shell::Who::Admin;
+    }
     let widgets: Vec<Value> = dashboard
         .tiles
         .iter()
@@ -3016,7 +3082,7 @@ pub async fn status(context: Context) -> Response {
             | TileKind::Containers
             | TileKind::Alerts
             | TileKind::Graph => Some((tile, local_view(&ui, tile, at))),
-            kind if kind.is_connected() => Some((tile, reads_view(&ui, tile, at, id.get()))),
+            kind if kind.is_connected() => Some((tile, reads_view(&for_reads, tile, at, id.get()))),
             _ => None,
         })
         .map(|(tile, view)| {
@@ -3260,3 +3326,19 @@ pub async fn tile_icon(context: Context) -> Response {
 #[cfg(test)]
 #[path = "../local_item_tests.rs"]
 mod local_item_tests;
+
+#[cfg(test)]
+mod graph_scale_tests {
+    use super::day_graph;
+
+    #[test]
+    fn a_graph_scales_to_fifty_unless_told_otherwise() {
+        let few = [0, 2, 5];
+        let usual = day_graph(&few, "t", None);
+        assert_eq!(usual, day_graph(&few, "t", Some(50)));
+        // With a least top of one, the highest number sets the scale.
+        let own = day_graph(&few, "t", Some(1));
+        assert_eq!(own, day_graph(&few, "t", Some(5)));
+        assert_ne!(own, usual);
+    }
+}

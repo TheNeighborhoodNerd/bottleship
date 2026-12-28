@@ -194,6 +194,145 @@ fn table(rows: &[&UpdateRow], ticked_all: bool) -> Markup {
     }
 }
 
+/// Each machine's "Next window" line, with what is queued for it.
+pub fn window_lines(
+    db: &rusqlite::Connection,
+    ids: &[String],
+    at: i64,
+) -> rusqlite::Result<HashMap<String, String>> {
+    use crate::machines::update_window;
+    let zone = crate::uptime::maintenance::site_zone(db)?;
+    let mut windows = HashMap::new();
+    for id in ids {
+        let mut line = match update_window::get(db, id)? {
+            Some(window) => update_window::next_open(&window, at, &zone)
+                .map(|next| words::updates_next_window(&update_window::shown(next, &zone)))
+                .unwrap_or_else(|| words::UPDATES_NO_WINDOW.to_string()),
+            None => words::UPDATES_NO_WINDOW.to_string(),
+        };
+        let waiting = update_window::waiting(db, id)?;
+        if !waiting.is_empty() {
+            line.push_str(words::SENTENCE_GAP);
+            line.push_str(&words::updates_queued(waiting.len()));
+        }
+        if waiting.iter().any(|item| item.missed) {
+            line.push(' ');
+            line.push_str(words::UPDATES_MISSED);
+        }
+        windows.insert(id.clone(), line);
+    }
+    Ok(windows)
+}
+
+/// Above the Containers list where updates are looked at: folded to one
+/// line, open to each host's last check, its window and Check now.
+pub fn checks(
+    machines: &[Machine],
+    rows: &[UpdateRow],
+    windows: &HashMap<String, String>,
+    back: &str,
+) -> Markup {
+    let hosts: Vec<&Machine> = machines
+        .iter()
+        .filter(|machine| machine.paired && allows(machine, "update"))
+        .collect();
+    if hosts.is_empty() {
+        return html! {};
+    }
+    let checked = updates::checked_at(rows);
+    let able: Vec<Option<i64>> = hosts
+        .iter()
+        .filter(|machine| has_feature(machine, FEATURE_UPDATE_CHECK))
+        .filter(|machine| checked.contains_key(&machine.id) || !holds_nothing(machine))
+        .map(|machine| checked.get(&machine.id).copied())
+        .collect();
+    // The oldest of them: every host has been looked at since then.
+    let oldest = able.iter().copied().collect::<Option<Vec<i64>>>();
+    let summary =
+        (!able.is_empty()).then(|| match oldest.and_then(|times| times.into_iter().min()) {
+            Some(at) => words::updates_all_checked(&shown_time(Some(at))),
+            None => words::UPDATES_SOME_UNCHECKED.to_string(),
+        });
+    let failed = hosts
+        .iter()
+        .any(|machine| updates::podman_error(&machine.id).is_some());
+    html! {
+        @for machine in &hosts {
+            (crate::web::pages::machines_cards::apparmor_before_update(machine))
+        }
+        // Kept fresh after Check now; `data-keep` leaves the fold as it was.
+        div data-live="update-checks" {
+        details.ct-box.ct-checks data-keep="update-checks" open[failed] {
+            summary.ct-boxhead {
+                h2 { (words::UPDATES_CHECKS_HEADING) }
+                @if let Some(summary) = &summary { (crate::machines::words::SPACE) span.muted { (summary) } }
+            }
+            div.table-scroll {
+                table.container-table {
+                    thead {
+                        tr {
+                            th scope="col" { (words::UPDATES_COL_MACHINE) }
+                            th scope="col" { (words::UPDATES_COL_CHECKED) }
+                            th scope="col" { (words::UPDATES_COL_WINDOW) }
+                            // A heading, so a theme's header bar reaches the end.
+                            th scope="col" { span.visually-hidden { (words::UPDATES_CHECK_NOW) } }
+                        }
+                    }
+                    tbody {
+                        @for machine in &hosts {
+                            (check_row(machine, checked.get(&machine.id).copied(), windows, back))
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+/// A host whose containers were read and there are none: its check leaves
+/// no row, so there is no time to show and none to wait for.
+fn holds_nothing(machine: &Machine) -> bool {
+    machine.containers_at.is_some()
+        && machine.containers_problem.is_none()
+        && machine.containers.is_empty()
+}
+
+fn check_row(
+    machine: &Machine,
+    checked: Option<i64>,
+    windows: &HashMap<String, String>,
+    back: &str,
+) -> Markup {
+    html! {
+        tr {
+            th scope="row" { (machine.name) }
+            @if !has_feature(machine, FEATURE_UPDATE_CHECK) {
+                td colspan="3" { span.muted { (words::UPDATES_OLDER_GHOSTSHIP) } }
+            } @else {
+                td {
+                    @match checked {
+                        Some(at) => (shown_time(Some(at))),
+                        None if holds_nothing(machine) => (words::UPDATES_NOTHING_TO_CHECK),
+                        None => (words::UPDATES_NEVER_CHECKED),
+                    }
+                    @if let Some(why) = updates::podman_error(&machine.id) {
+                        p.notice.notice-important { (words::updates_podman_failed(&why)) }
+                    }
+                }
+                td { @if let Some(window) = windows.get(&machine.id) { (window) } }
+                td {
+                    form.inline-form method="post" action=(ADMIN_MACHINES_CHECK_UPDATES) {
+                        (hidden_field("id", &machine.id))
+                        (hidden_field("back", back))
+                        button.button.button-secondary type="submit" { (words::UPDATES_CHECK_NOW) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The tab: shown only when some machine allows `update` (the caller
 /// checks the reach). `windows`: each machine's "Next window" line, from
 /// task 14; empty until then.
@@ -213,6 +352,9 @@ pub fn updates_tab(
     let any_newer = rows.iter().any(|row| row.state == UpdateState::Newer);
     html! {
         p.lead { (words::UPDATES_INTRO) }
+        @for machine in machines.iter().filter(|machine| machine.paired && allows(machine, "update")) {
+            (crate::web::pages::machines_cards::apparmor_before_update(machine))
+        }
         section.update-machines aria-label=(words::UPDATES_MACHINES) {
             ul.plain-list {
                 @for machine in machines.iter().filter(|machine| machine.paired && allows(machine, "update")) {
@@ -261,9 +403,15 @@ pub async fn check_now(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
+    // Back where it was pressed: the Containers list sends its own address,
+    // the Updates tab none.
+    let to = match super::common::answer(&answers, "back") {
+        "" => super::machines_bulk::back_address("updates"),
+        from => super::machines_bulk::back_address(from),
+    };
     let back = |ok: bool, said: String| {
         let token = machines::keep_answer(ok, said);
-        redirect(&[MACHINES, "?tab=updates&answer=", &token].concat())
+        redirect(&super::machines_bulk::with_answer(&to, &token))
     };
     // On the Admin's machine, the Admin's alone (#211).
     if crate::web::pages::admin_machines::owners_machine_for_co_admin(
@@ -284,7 +432,7 @@ pub async fn check_now(who: TwoStepAdminSession, posted: Posted) -> Response {
         .await
     {
         Ok(Some(machine)) => machine,
-        Ok(None) => return redirect(&[MACHINES, "?tab=updates"].concat()),
+        Ok(None) => return redirect(&to),
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
     let hub = machines::Hub::new(context.state.db.clone());

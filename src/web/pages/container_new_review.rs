@@ -9,10 +9,12 @@ use maud::html;
 
 use super::container_new::{load, log};
 use crate::auth::TwoStepAdminSession;
-use crate::machines::{self, words};
+use crate::machines::{self, bulk, words};
 use crate::web::Posted;
 use crate::web::confirm::Confirmed;
-use crate::web::pages::common::{ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, answer, redirect};
+use crate::web::pages::common::{
+    ADMIN_MACHINES, ADMIN_MACHINES_CONTAINER_NEW, MACHINES_BULK, answer, redirect,
+};
 use crate::web::pages::container_form::Fields;
 use crate::web::pages::container_page::container_address;
 use crate::web::ui::{Ui, hidden_field, page_titled};
@@ -25,7 +27,13 @@ pub(super) struct Asked<'a> {
     pub back: &'a str,
 }
 
-pub(super) fn page(asked: &Asked<'_>, form: &Fields, power: &[String], allowed: bool) -> Response {
+pub(super) fn page(
+    asked: &Asked<'_>,
+    form: &Fields,
+    was: Option<&Fields>,
+    power: &[String],
+    allowed: bool,
+) -> Response {
     let ui = Ui::current();
     let title = words::FORM_POWER_TITLE;
     let main = html! {
@@ -39,6 +47,7 @@ pub(super) fn page(asked: &Asked<'_>, form: &Fields, power: &[String], allowed: 
                 (hidden_field("mode", asked.mode))
                 @if let Some(from) = asked.from { (hidden_field("from", from)) }
                 (form.hidden())
+                @if let Some(was) = was { (was.was_hidden()) }
                 (hidden_field("sure", "yes"))
                 button.button.button-danger type="submit" { (words::FORM_POWER_GO) }
             }
@@ -58,12 +67,29 @@ pub async fn recreate(who: TwoStepAdminSession, Confirmed(posted): Confirmed) ->
     if !words::container_name_ok(&container) {
         return redirect(ADMIN_MACHINES);
     }
-    let loaded = match load(&context, &who, &id).await {
+    let loaded = match load(&context, &who, &id, None).await {
         Ok(loaded) => loaded,
         Err(response) => return response,
     };
     let pull = answer(&answers, "pull") == "yes";
     let hub = machines::Hub::new(context.state.db.clone());
+    // #686: on a page of its own, which shows how far it is.
+    let pick = bulk::Pick {
+        machine: id.clone(),
+        container: container.clone(),
+        refused: None,
+    };
+    if let Some(token) = bulk::start(
+        hub.clone(),
+        context.state.db.clone(),
+        who.as_admin(),
+        context.from,
+        bulk::Job::Recreate { pull },
+        vec![pick],
+        Some(container_address(&id, &container, None)),
+    ) {
+        return redirect(&[MACHINES_BULK, "?run=", &token].concat());
+    }
     let came = hub.recreate(&id, &container, pull).await;
     log(
         &context,

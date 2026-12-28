@@ -3,6 +3,7 @@
   "key": "nextcloud-calendar",
   "name": "Nextcloud Calendar",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "App password"], "hint": "The calendar user's app password, from Personal settings, Security."},
   "needs_key": true,
   "private": true,
   "every": 300,

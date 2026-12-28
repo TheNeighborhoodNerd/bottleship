@@ -3,6 +3,7 @@
   "key": "tautulli",
   "name": "Tautulli",
   "version": "1.0.0",
+  "ask": {"boxes": []},
   "find": {
     "images": [
       "tautulli/tautulli",

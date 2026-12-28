@@ -188,6 +188,8 @@ pub const ADMIN_IMPORT_HOMELABLE: &str = "/admin/import/homelable";
 pub const ADMIN_IMPORT_HOMELABLE_CONFIRM: &str = "/admin/import/homelable/confirm";
 /// An app's own file, brought from the host it runs on (2026-12-17).
 pub const ADMIN_IMPORT_HOST: &str = "/admin/import/from-host";
+/// A file an import knows by name, found on a host (2026-12-25).
+pub const ADMIN_IMPORT_KNOWN: &str = "/admin/import/known";
 /// Asks a running Traefik for its addresses; the list after it is the
 /// Caddyfile's.
 pub const ADMIN_IMPORT_TRAEFIK: &str = "/admin/import/traefik";
@@ -231,9 +233,11 @@ pub const ADMIN_MONITOR_PAUSE: &str = "/admin/monitor/pause";
 pub const ADMIN_MONITOR_DELETE: &str = "/admin/monitor/delete";
 pub const ADMIN_MONITOR_BULK: &str = "/admin/monitor/bulk";
 pub const ADMIN_MONITOR_BULK_DELETE: &str = "/admin/monitor/bulk-delete";
+pub const ADMIN_MONITOR_RESTORE: &str = "/admin/monitor/restore";
 pub const ADMIN_MONITOR_MAINTENANCE: &str = "/admin/monitor/maintenance";
 pub const ADMIN_MONITOR_MAINTENANCE_DELETE: &str = "/admin/monitor/maintenance/delete";
 pub const ADMIN_MONITOR_GROUP: &str = "/admin/monitor/group";
+pub const ADMIN_MONITOR_GROUPS: &str = "/admin/monitor/groups";
 pub const ADMIN_MONITOR_ORGANISE: &str = "/admin/monitor/organise";
 pub const ADMIN_MACHINES: &str = "/admin/machines";
 /// The machines view for admins (#323), and one machine in it.
@@ -348,6 +352,8 @@ pub const ADMIN_MACHINES_REVEAL: &str = "/admin/machines/reveal";
 /// Start, stop or restart a system service on a machine (step 49d-2).
 pub const ADMIN_MACHINES_UNIT: &str = "/admin/machines/unit";
 pub const ADMIN_MACHINES_ALLOW: &str = "/admin/machines/allow";
+/// "Update Ghostship": pressing it, and the page of a run.
+pub const ADMIN_MACHINES_OWN_UPDATE: &str = "/admin/machines/update-ghostship";
 /// Ghostship's whole file for what is ticked (#624). Shows it; changes nothing.
 pub const ADMIN_MACHINES_FILE: &str = "/admin/machines/file";
 /// The host's own code and Bottleship's, told apart (#622).
@@ -547,6 +553,7 @@ pub const ADMIN_OUTSIDE_KEEP_LOCAL: &str = "/admin/outside/keep-local";
 pub const ADMIN_LANDING: &str = "/admin/landing";
 pub const ADMIN_LANDING_GROUPS: &str = "/admin/landing/groups";
 pub const ADMIN_LANDING_HTML: &str = "/admin/landing/html";
+pub const ADMIN_LANDING_MAKE: &str = "/admin/landing/make";
 pub const ADMIN_LANDING_AI_RULES: &str = "/admin/landing/ai-rules";
 pub const ADMIN_LANDING_BACKDROPS: &str = "/admin/landing/backdrops";
 pub const DASHBOARD: &str = "/dashboard";
@@ -586,6 +593,8 @@ pub const ADMIN_DASHBOARDS: &str = "/admin/dashboards";
 pub const ADMIN_BOARD_APPS: &str = "/admin/board-apps";
 pub const ADMIN_BOARD_APPS_DELETE: &str = "/admin/board-apps/delete";
 pub const ADMIN_BOARD_APPS_TEST: &str = "/admin/board-apps/test";
+/// The same for an app on dashboards.
+pub const ADMIN_BOARD_APPS_ICON: &str = "/admin/board-apps/icon";
 pub const ADMIN_DASHBOARD_DELETE: &str = "/admin/dashboards/delete";
 /// Asks for every connected item to be read again now.
 pub const ADMIN_BOARD_REFRESH: &str = "/admin/dashboards/refresh";
@@ -694,6 +703,8 @@ pub const ADMIN_BACKUPS_PASSPHRASE: &str = "/admin/backups/passphrase";
 pub const ADMIN_BACKUPS_SCHEDULE: &str = "/admin/backups/schedule";
 pub const ADMIN_BACKUPS_DOWNLOAD: &str = "/admin/backups/download";
 pub const ADMIN_APP_DELETE: &str = "/admin/pages/subdomains/app/delete";
+/// Tries again to get an app's icon (#673).
+pub const ADMIN_APP_ICON: &str = "/admin/pages/subdomains/app/icon";
 /// Tick several entries: the question before deleting or moving them.
 pub const ADMIN_APPS_ORGANISE: &str = "/admin/pages/subdomains/organise";
 pub const ADMIN_APPS_DELETE_MANY: &str = "/admin/pages/subdomains/delete-many";

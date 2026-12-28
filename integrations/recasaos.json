@@ -3,9 +3,9 @@
   "key": "recasaos",
   "name": "ReCasaOS",
   "version": "1.0.0",
+  "ask": {"boxes": ["Token"], "hint": "In ReCasaOS: the AI access card, New token, level Read only."},
   "find": {
-    "port": 80,
-    "key_hint": "A Read only token from the AI access card, see docs/INTEGRATIONS.md"
+    "port": 80
   },
   "needs_key": true,
   "private": true,

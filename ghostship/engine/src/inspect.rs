@@ -5,12 +5,13 @@
 use bollard::Docker;
 use bollard::models::{ContainerInspectResponse, HostConfig};
 use ghostship_proto::inspect::{
-    ContainerDetails, DetailMount, DetailNetwork, EnvVar, HIDDEN, Health, MAX_VALUE, PortLine, fit,
-    hide_args, hide_value,
+    ContainerDetails, DetailMount, DetailNetwork, EnvVar, HIDDEN, Health, MAX_ENV, MAX_VALUE,
+    PortLine, fit, hide_args, hide_value, shown_in_full, words_shown_whole,
 };
 use ghostship_proto::inventory::{ContainerNetwork, Mount};
 
 use crate::containers::{Target, is_protected};
+use crate::edit_rules::{ImageSets, unseen};
 
 /// The allow word for this page.
 pub const WORD: &str = "inspect";
@@ -91,15 +92,23 @@ fn ports(found: &ContainerInspectResponse) -> Vec<PortLine> {
     let bound = live.is_some_and(|map| map.values().flatten().any(|list| !list.is_empty()));
     // A stopped container lists none: what it is set to publish counts then,
     // or an Edit would leave its ports out.
+    // On the machine's own network nothing is published, whatever the
+    // settings say: the engine ignores them there.
+    let own_network = found
+        .host_config
+        .as_ref()
+        .and_then(|host| host.network_mode.as_deref())
+        == Some("host");
     let set = found
         .host_config
         .as_ref()
         .and_then(|host| host.port_bindings.as_ref())
-        .filter(|map| !bound && !map.is_empty());
+        .filter(|map| !bound && !own_network && !map.is_empty());
     let from_settings = set.is_some();
     // Set to publish every exposed port, and stopped: none is listed with a
     // number.
     let all_exposed = !bound
+        && !own_network
         && found
             .host_config
             .as_ref()
@@ -220,6 +229,27 @@ fn limits(host: Option<&HostConfig>) -> (u64, u64, Option<i64>) {
     )
 }
 
+/// Whether [`details_from`] hides this value of `target`'s, so the form never
+/// had it to send back.
+pub fn value_hidden(target: &Target, own_id: &str, name: &str, value: &str) -> bool {
+    let withheld = is_protected(target, own_id) && !label_lists(target, "ghostship.allow", WORD);
+    let named = target
+        .labels
+        .get("ghostship.hide-env")
+        .is_some_and(|names| {
+            names
+                .split(',')
+                .any(|hidden| hidden.trim().eq_ignore_ascii_case(name))
+        });
+    withheld || named || hide_value(name, value).is_none()
+}
+
+/// Whether some of the value goes unseen: hidden altogether, in part (a
+/// password inside an address) or cut short.
+pub fn value_unseen(target: &Target, own_id: &str, name: &str, value: &str) -> bool {
+    value_hidden(target, own_id, name, value) || !shown_in_full(name, value)
+}
+
 /// The details of `found` (the engine's inspect answer for `target`), with
 /// values hidden by rule, the `ghostship.hide-env` names hidden too, and a
 /// protected container's environment and labels withheld unless it has
@@ -305,6 +335,30 @@ pub fn details_from(
             .map(|output| output.chars().take(MAX_VALUE).collect::<String>()),
     });
     let (memory_limit, nano_cpus, pids_limit) = limits(host);
+    // Said here, from the values themselves: what a form may not send back.
+    let mut not_whole = Vec::new();
+    if !withheld {
+        for line in config.and_then(|c| c.env.as_ref()).into_iter().flatten() {
+            let (name, value) = line.split_once('=').unwrap_or((line.as_str(), ""));
+            if value_unseen(target, own_id, name, value) || value.contains(['\n', '\r']) {
+                not_whole.push(format!("env:{name}"));
+            }
+        }
+        for (name, value) in config.and_then(|c| c.labels.as_ref()).into_iter().flatten() {
+            if value_unseen(target, own_id, name, value) || value.contains(['\n', '\r']) {
+                not_whole.push(format!("label:{name}"));
+            }
+        }
+    }
+    for (field, words) in [
+        ("command", config.and_then(|c| c.cmd.as_deref())),
+        ("entrypoint", config.and_then(|c| c.entrypoint.as_deref())),
+    ] {
+        if words.is_some_and(|words| !words_shown_whole(words)) {
+            not_whole.push(field.to_string());
+        }
+    }
+    not_whole.sort();
     let mut details = ContainerDetails {
         name: target.name.clone(),
         id: short(found.id.as_deref().unwrap_or(&target.id)),
@@ -361,9 +415,36 @@ pub fn details_from(
         auto_update: target.labels.get("io.containers.autoupdate").cloned(),
         hidden,
         cut: false,
+        not_whole,
+        retype: Vec::new(),
     };
     fit(&mut details);
     details
+}
+
+/// What an Edit would keep unseen of `found`, as [`ContainerDetails::retype`]
+/// says it.
+fn retype(
+    found: &ContainerInspectResponse,
+    image: &ImageSets,
+    target: &Target,
+    own_id: &str,
+) -> Vec<String> {
+    let hidden = |name: &str, value: &str| value_unseen(target, own_id, name, value);
+    let kept = unseen(
+        found,
+        found,
+        image,
+        &hidden,
+        &|_, _, _| false,
+        (false, false),
+    );
+    kept.variables
+        .iter()
+        .take(MAX_ENV)
+        .map(|name| format!("env:{name}"))
+        .chain(kept.places.iter().map(ToString::to_string))
+        .collect()
 }
 
 /// Reads `target`'s details from the engine (with its image's digests) and
@@ -373,6 +454,7 @@ pub async fn inspect(
     target: &Target,
     own_id: &str,
     quadlet_unit: Option<String>,
+    console: bool,
 ) -> Result<ContainerDetails, String> {
     let found = docker
         .inspect_container(
@@ -382,11 +464,20 @@ pub async fn inspect(
         .await
         .map_err(|error| format!("can't read {}'s details: {error}", target.name))?;
     let image = found.image.clone().unwrap_or_default();
-    let digests = match docker.inspect_image(&image).await {
-        Ok(image) => image.repo_digests.unwrap_or_default(),
-        Err(_) => Vec::new(),
+    let (digests, sets) = match docker.inspect_image(&image).await {
+        Ok(image) => (
+            image.repo_digests.unwrap_or_default(),
+            image.config.map(ImageSets::of),
+        ),
+        Err(_) => (Vec::new(), None),
     };
-    Ok(details_from(&found, target, own_id, &digests, quadlet_unit))
+    let mut details = details_from(&found, target, own_id, &digests, quadlet_unit);
+    let withheld = is_protected(target, own_id) && !label_lists(target, "ghostship.allow", WORD);
+    // Where hidden values may be read anyway, nothing has to be typed again.
+    if !console && !withheld {
+        details.retype = retype(&found, &sets.unwrap_or_default(), target, own_id);
+    }
+    Ok(details)
 }
 
 #[cfg(test)]

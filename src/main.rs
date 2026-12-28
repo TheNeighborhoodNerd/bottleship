@@ -382,6 +382,7 @@ async fn run(
     if let Err(error) = bottleship::backup::make::clear_work(&config.data_dir) {
         eprintln!("Bottleship could not tidy its backup work folder: {error}");
     }
+    bottleship::imports::from_host::clear_all(&config.data_dir);
     // Step 29: widget tiles from before app connections move onto them (their
     // keys sealed again for the connection). Tried again at every start.
     match bottleship::connections::Connections::new(db.clone(), auth.widget_sealer())
@@ -448,6 +449,7 @@ async fn run(
         )),
         tokio::spawn(bottleship::updates::keep_checking(updates.clone())),
         tokio::spawn(bottleship::icons::Icons::new(db.clone()).look_at_all()),
+        tokio::spawn(bottleship::icons::Icons::new(db.clone()).keep_giving()),
         // Job 8: each person who has something new to read is told once.
         tokio::spawn(bottleship::privacy::keep_telling(db.clone())),
         tokio::spawn(bottleship::announcements::keep_tidy(db.clone())),
@@ -493,6 +495,9 @@ async fn run(
         // Step 49b: widgets' numbers' daily summaries and tidying.
         tokio::spawn(bottleship::history::keep_tidy(db.clone())),
         tokio::spawn(bottleship::machines::watch_offline(db.clone())),
+        tokio::spawn(bottleship::machines::own_update_run::keep_looking(
+            db.clone(),
+        )),
         // Containers C2: queued updates run in each machine's window.
         tokio::spawn(bottleship::machines::update_window::keep_running(
             db.clone(),

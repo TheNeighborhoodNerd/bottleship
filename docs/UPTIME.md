@@ -1,7 +1,7 @@
 # Uptime and the status page
 
-**Settings → Status checks** lists every address Bottleship checks: each app tile, each app connection,
-and each subdomain once Bottleship is online. Every minute it asks each for its front page:
+**Settings → Status checks** lists every address Bottleship checks: each dashboard app, each app
+connection, and each website once Bottleship is online. Every minute it asks each for its front page:
 
 - **Up**: any answer below 500 within ten seconds. **Down**: no answer, a time-out, or an error
   5xx, twice in a row (so one lost packet isn't a false alarm).
@@ -28,9 +28,9 @@ takes the whole screen with a link back.
 - The heartbeat is real: every beat is one saved result. A sharp beat answered, a lower one
   answered slowly, a tiny bump missed and is tried again, and a flat line is down. In the list
   the last 48 results play again and again, with a break in the line where they start over; a
-  check that is down stands still. With less motion asked for, nothing moves. With more than 20
-  checks the list stands still too, so a slow device isn't busy drawing it; a check you open
-  moves.
+  check that is down stands still. With less motion asked for, on the device or on your account
+  page, nothing moves. Otherwise they all move, however many there are: a slow device draws
+  fewer pictures a second.
 - Under the line on a check's own page are the same results as bars: solid answered, stripes
   rising missed, stripes falling down. Hover one, or Tab to them and use the arrow keys, to
   read the time and the answer. Time up, downtime and missed checks are for the last 24 hours;
@@ -64,25 +64,53 @@ On an open check:
 - **Clone** opens the Add a check form with the kind and the name filled in and no address. It
   saves nothing until you add it.
 - **Delete** asks first, then removes the check, its history and its alert choices. A check that
-  comes from an app or a site can't be deleted here (the app or site owns it): pause it instead.
+  comes from an app, an app connection or a site can be deleted too: that thing stays, and the
+  check is listed under **Removed checks**, where **Check again** turns it back on (a connection
+  to a public service, below, is not listed: add it again with **Add a check**). Its address is
+  changed on the app itself (the check's **Edit** page links there).
+
+One address has one check, however it is spelled (`https://name` and `https://name:443` are the
+same). An app with an **Address to check** is checked there only, not also at the address a click
+opens.
+
+- **Taking an app off its last dashboard stops its check**, unless something else shows it (the
+  menu, a subdomain, a connection, a website, a check of your own, a group, the public status
+  page). It is listed under
+  **Removed checks**, and its history is kept for 30 days: put the app back and it carries on.
+  Apps that were never on a dashboard, such as imported ones, are checked as before.
+- **Connections to public services** that widgets read (weather, air quality, share prices,
+  Minecraft server status, GitHub releases) are not checked. One that already was stays until you
+  delete it.
 
 Tick boxes on the list pause, resume or delete several checks at once; deleting asks first.
 Pausing, deleting and changing an address need two-factor and go in the activity log.
 
 ### Groups and tags
 
-Open a check and choose **Group and tags**. A check has one group and any tags. Make a new group
-or tag in the same form; tags take one of the theme's colours, and always show their name too.
+With at least one group, **Status → Monitor** shows a panel per group and one line per check, the
+down ones first. A heading says how many are up ("7 of 8 up · 1 paused"), counting the groups
+inside it, and a group is down when any check in it is. Checks in no group come last, under
+**No group**.
 
-- Groups are shown in the list with their own light: a group is down when any check in it is.
-- Click a tag above the list to show only the checks with it.
-- Deleting a group or a tag never deletes a check.
-- The Uptime Kuma import turns Kuma's groups into groups here.
+- **New group** makes one, inside another if you like (up to ten levels, 200 groups). Two groups
+  may have one name if they sit in different places.
+- **Rename**, **Move** and **Delete** are in each heading. Move changes the order, or puts the
+  group inside another. Deleting a group keeps its checks: they, and the groups inside it, move up
+  a level.
+- To move checks, tick them, choose a group beside **Move to** and press **Move selected**. With a
+  mouse you can also drag a check onto a group (a ticked one takes the other ticked ones along),
+  or drag a group's heading onto another to put it before that one.
+- A page holds about 100 checks (the pager can change that) and never cuts a top-level group in two.
+
+Open a check and choose **Group and tags** to set both there. A check has one group and any tags.
+Tags take one of the theme's colours, and always show their name too; click a tag above the list to
+show only the checks with it. The Uptime Kuma import keeps Kuma's groups, with their nesting.
 
 ### Maintenance times
 
 **Status → Monitor → Maintenance times.** Choose a one-off time (a start and an end) or a weekly
 one (days, a start time and a length in minutes), then the checks, or whole groups, it covers.
+A group covers the groups inside it too.
 Times are in the site's time zone, and a weekly time keeps its clock time when the clocks change.
 
 While one is on, its checks are not asked, send no alerts and are not counted against uptime.
@@ -185,7 +213,7 @@ checks** (an admin signed in with two-factor; you are asked to confirm it's you)
   machine's front page, or at the address's own page as its health page, with the keyword as the
   word to find. Bottleship looks for one whole word, in any case, in the first 16 KB, and doesn't
   follow redirects, so a keyword of several words is left out. Several checks on one machine become
-  several apps sharing that machine's one check.
+  several apps sharing that machine's one check. Deleting such a check leaves the app.
 - **TCP port checks**, **DNS checks** (A, AAAA, CNAME, MX and TXT records) and **ping checks** become TCP, DNS and ping checks.
 - How often, retries, upside-down mode, the status codes, a time limit you chose, and "tell again
   every" come with each check; one paused in Kuma (or in a paused group) comes in paused. Kuma

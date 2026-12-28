@@ -410,6 +410,40 @@ pub fn old_file(machine: &Machine) -> Markup {
     }
 }
 
+/// AppArmor keeps this host's Ghostship off the system bus (#683): the line
+/// to add, and where.
+pub fn apparmor(machine: &Machine) -> Markup {
+    html! {
+        @if machine.bus_blocked() {
+            div.notice.notice-important role="status" {
+                p { strong { (words::APPARMOR_HEADING) } (' ') (words::APPARMOR_WHY) }
+                p { (words::APPARMOR_PODMAN_WHERE) }
+                pre.snippet { code { (words::APPARMOR_PODMAN) } }
+                p { (words::APPARMOR_THEN) }
+                pre.snippet { code { (words::APPARMOR_RESTART) } }
+                p { (words::APPARMOR_DOCKER_WHERE) }
+                pre.snippet { code { (words::APPARMOR_DOCKER) } }
+                p.hint { (words::APPARMOR_TAKES) }
+            }
+        }
+    }
+}
+
+/// The short one, where Update is pressed.
+pub fn apparmor_before_update(machine: &Machine) -> Markup {
+    html! {
+        @if machine.bus_blocked() {
+            div.notice.notice-important role="status" {
+                p {
+                    strong { (machine.name) (words::DOT) (words::APPARMOR_HEADING) } (' ')
+                    (words::APPARMOR_BEFORE_UPDATE) (' ')
+                    a href=(host_page(machine)) { (words::APPARMOR_SHOW) }
+                }
+            }
+        }
+    }
+}
+
 /// A short notice for each host that could not read its containers.
 pub fn read_problems<'a>(machines: impl IntoIterator<Item = &'a Machine>) -> Markup {
     html! {

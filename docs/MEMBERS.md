@@ -139,9 +139,9 @@ come as integration files.
 |---|---|---|
 | Jellyfin | an API key | the account is deleted |
 | Immich | an API key of an admin with the **admin user** permissions (create, read, update, delete) | **locked** (a new password nobody knows): their photos stay. Immich has no way for Bottleship to sign out phones and browsers already signed in: they keep working until you delete the user in Immich, so do that soon if they shouldn't keep access. |
-| Nextcloud | `name:password` of a Nextcloud **admin made just for Bottleship** (Nextcloud only lets a real password, not an app password, make users) | **disabled**: their files stay |
+| Nextcloud | The name and password of a Nextcloud **admin made just for Bottleship** (Nextcloud only lets a real password, not an app password, make users) | **disabled**: their files stay |
 | Komga | an API key of an admin | deleted |
-| PeerTube | `name:password` of an admin | **blocked**: their videos stay |
+| PeerTube | The name and password of an admin | **blocked**: their videos stay |
 | Audiobookshelf | an API key of an admin | deleted |
 | Seerr | its API key (local sign-in switched on) | deleted |
 | Vaultwarden | the admin token; Vaultwarden must be able to send mail (SMTP), or anyone who knows the address could take the invite | **disabled**: their vault stays |

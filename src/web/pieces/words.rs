@@ -112,12 +112,16 @@ pub const PREVIOUS: &str = "Previous";
 pub const NEXT: &str = "Next";
 pub const PER_PAGE: &str = "Rows a page";
 
+/// The choice that shows every row.
+pub const ALL_ROWS: &str = "All";
+
 pub fn size_label(size: usize) -> &'static str {
     match size {
         10 => "10",
         25 => "25",
         50 => "50",
         100 => "100",
+        crate::web::user_table::ALL => ALL_ROWS,
         _ => "",
     }
 }

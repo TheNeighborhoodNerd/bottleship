@@ -18,6 +18,9 @@ use crate::web::pages::common::{
     ADMIN_CONNECTIONS_TEST, ADMIN_DASHBOARDS, ADMIN_INTEGRATIONS, DASHBOARD, answer,
     button_with_value, redirect, server_error,
 };
+use crate::web::pages::sign_in_boxes::{
+    AppBoxes, BoxesByKind, SignInBoxes, boxes_of, sign_in_boxes, sign_in_data, typed_secret,
+};
 use crate::web::text::Text;
 use crate::web::ui::{
     CheckboxField, InputKind, NoticeKind, PageHead, Problem, TextField, Ui, checkbox_field,
@@ -291,12 +294,11 @@ async fn render(
                         .map(|item| item.integration.key.clone())
                         .collect(),
                     AboutApps {
-                        hints: on
+                        boxes: on
                             .iter()
-                            .filter_map(|item| {
-                                let hint = &item.integration.find.as_ref()?.key_hint;
-                                (!hint.is_empty())
-                                    .then(|| (item.integration.key.clone(), hint.clone()))
+                            .map(|item| {
+                                let boxes = boxes_of(&ui, &item.integration);
+                                (item.integration.key.clone(), boxes)
                             })
                             .collect(),
                         domain: on
@@ -327,10 +329,23 @@ async fn render(
         Some(editing) => super::connection_zones::section(context, &ui, editing).await,
         None => html! {},
     };
+    // A secret's problem points to the first box the app shows.
+    let first_box = about.boxes.get(&shown.form.kind).map(AppBoxes::first_box);
+    let listed: Vec<Problem> = problems
+        .iter()
+        .map(|problem| Problem {
+            field: match first_box {
+                Some(first) if problem.field == "secret" => first,
+                _ => problem.field,
+            },
+            text: problem.text,
+        })
+        .collect();
     let main = html! {
-        (problem_list(&ui, problems))
+        (problem_list(&ui, &listed))
         (page_head(&ui, &ui.t(Text::AppsTitle), PageHead::lead(ui.t(Text::ConnectionsIntro)).more(ui.t(Text::ConnectionsIntroMore)).id("connections-heading")))
         (apps_tabs(&ui, ADMIN_CONNECTIONS))
+        (sign_in_data(&about.boxes))
         @if let Some((kind, text, detail)) = &message {
             @if let Some(next) = &shown.next {
                 (notice_and(&ui, *kind, *text, html! {
@@ -610,7 +625,7 @@ fn row(
             td { (ui.t(if connection.has_secret { Text::ConnectionKeySaved } else { Text::NoneShort })) }
             td { (connection.tiles) }
             td.users-actions {
-                a.button.button-secondary href=([ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()) {
+                a.button.button-secondary href=(connection_form_url(connection.id)) {
                     (ui.t(Text::ConnectionEditLink))
                     (screen_reader_context(ui, Text::ForName, &connection.name))
                 }
@@ -641,14 +656,18 @@ fn row(
 
 /// What the form says about each app, by its kind.
 struct AboutApps {
-    hints: KeyHints,
+    /// The boxes each app asks for.
+    boxes: BoxesByKind,
     /// The apps that make accounts under a domain: only they show that box
     /// (#633).
     domain: Vec<String>,
 }
 
-/// Where each app keeps its key and how to type it, by its kind.
-type KeyHints = std::collections::BTreeMap<String, String>;
+/// A connection's own form, where its login is added or changed.
+pub(super) fn connection_form_url(id: i64) -> String {
+    let id = id.to_string();
+    [ADMIN_CONNECTIONS_EDIT, "?id=", &id, "#connection-form"].concat()
+}
 
 fn form(
     ui: &Ui,
@@ -722,24 +741,14 @@ fn form(
                 autocomplete: "off",
                 input: InputKind::Text,
             }))
-            (text_field(ui, &TextField {
-                name: "secret",
-                label: Text::ConnectionSecretLabel,
-                hint: Some(if editing.is_some_and(|c| c.has_secret) {
-                    Text::ConnectionSecretKeepHint
-                } else {
-                    Text::ConnectionSecretHint
-                }),
-                value: "",
+            (sign_in_boxes(ui, &SignInBoxes {
+                boxes: &about.boxes,
+                chosen,
+                from: Some("kind"),
+                prefix: "",
+                saved: editing.is_some_and(|c| c.has_secret),
                 problem: problem("secret"),
-                autocomplete: "off",
-                input: InputKind::secret(editing.is_some_and(|c| c.has_secret)),
             }))
-            // Where the chosen app keeps its key, in its own file's words; the
-            // page's script says it again when another app is chosen.
-            p.hint role="status" data-key-hints=(serde_json::json!(about.hints)) {
-                (about.hints.get(chosen).map(String::as_str).unwrap_or_default())
-            }
             // Hidden by the page's script for an app that has no use for it;
             // one already filled in, or refused, always shows.
             div data-for-kinds=[(shown.form.account_domain.is_empty() && problem("account_domain").is_none())
@@ -791,6 +800,12 @@ fn form(
             (submit_button(ui, if shown.id.is_some() { Text::ConnectionSaveButton } else { Text::ConnectionAddButton }))
             (' ')
             button.button.button-secondary type="submit" formaction=(ADMIN_CONNECTIONS_TEST) { (ui.t(Text::ConnectionTestButton)) }
+            // Without scripts nothing changes until the form is sent.
+            noscript {
+                (' ')
+                button.button.button-secondary type="submit" name="show_boxes" value="1"
+                    formaction=(ADMIN_CONNECTIONS_TEST) { (ui.t(Text::SignInShowBoxes)) }
+            }
             p.hint { (ui.t(Text::ConnectionTestHint)) }
         }
         @if shown.id.is_some() {
@@ -806,22 +821,55 @@ fn hex_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn form_from(answers: &crate::web::form::FormAnswers) -> ConnectionForm {
+/// The form as typed, and what is wrong with its two boxes if they can't be
+/// joined.
+fn form_from(answers: &crate::web::form::FormAnswers) -> (ConnectionForm, Option<Text>) {
+    let (secret, wrong) = match typed_secret(answers, answer(answers, "kind")) {
+        Ok(secret) => (secret, None),
+        Err(text) => (String::new(), Some(text)),
+    };
     let confirmed = (answer(answers, "certificate_is_mine") == "1")
         .then(|| answer(answers, "confirmed_certificate").to_string())
         .filter(|hex| !hex.is_empty());
-    ConnectionForm {
+    let form = ConnectionForm {
         name: answer(answers, "name").to_string(),
         kind: answer(answers, "kind").to_string(),
         address: answer(answers, "address").to_string(),
-        secret: answer(answers, "secret").to_string(),
+        secret,
         own_certificate: answer(answers, "own_certificate") == "1",
         confirmed_certificate: confirmed,
         account_domain: answer(answers, "account_domain")
             .trim()
             .to_ascii_lowercase(),
         public_address: answer(answers, "public_address").trim().to_string(),
-    }
+    };
+    (form, wrong)
+}
+
+/// The form again, saying what is wrong with what was typed to sign in.
+async fn answer_boxes(
+    context: &Context,
+    id: Option<i64>,
+    form: &ConnectionForm,
+    text: Text,
+) -> Response {
+    render(
+        context,
+        None,
+        &[Problem {
+            field: "secret",
+            text,
+        }],
+        &Shown {
+            id,
+            form,
+            confirm: None,
+            waiting: false,
+            found: None,
+            next: None,
+        },
+    )
+    .await
 }
 
 /// A refusal as a problem on a field, or a certificate to confirm.
@@ -900,7 +948,10 @@ async fn answer_refusal(
 /// `POST /admin/connections`: add one.
 pub async fn add(who: crate::auth::TwoStepAdminSession, Confirmed(posted): Confirmed) -> Response {
     let Posted { context, answers } = posted;
-    let form = form_from(&answers);
+    let (form, wrong) = form_from(&answers);
+    if let Some(text) = wrong {
+        return answer_boxes(&context, None, &form, text).await;
+    }
     match context
         .state
         .connections()
@@ -993,7 +1044,10 @@ pub async fn save(who: crate::auth::TwoStepAdminSession, Confirmed(posted): Conf
     let Some(id) = answer(&answers, "id").parse::<i64>().ok() else {
         return redirect(ADMIN_CONNECTIONS);
     };
-    let mut form = form_from(&answers);
+    let (mut form, wrong) = form_from(&answers);
+    if let Some(text) = wrong {
+        return answer_boxes(&context, Some(id), &form, text).await;
+    }
     // Unchanged trust in the same certificate needs no new confirmation.
     if form.own_certificate
         && form.confirmed_certificate.is_none()
@@ -1134,7 +1188,22 @@ fn why_problem(why: &str) -> crate::widgets::Problem {
 pub async fn test(_who: crate::auth::TwoStepAdminSession, posted: Posted) -> Response {
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").parse::<i64>().ok();
-    let mut form = form_from(&answers);
+    let (mut form, wrong) = form_from(&answers);
+    // Without scripts: the form again, with the boxes of the app picked.
+    if !answer(&answers, "show_boxes").is_empty() {
+        let shown = Shown {
+            id,
+            form: &form,
+            confirm: None,
+            waiting: false,
+            found: None,
+            next: None,
+        };
+        return render(&context, None, &[], &shown).await;
+    }
+    if let Some(text) = wrong {
+        return answer_boxes(&context, id, &form, text).await;
+    }
     // Unchanged trust in the same certificate needs no new confirmation.
     if form.own_certificate
         && form.confirmed_certificate.is_none()

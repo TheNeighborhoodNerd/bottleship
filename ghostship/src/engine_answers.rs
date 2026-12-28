@@ -7,6 +7,7 @@ use std::path::Path;
 
 use bollard::Docker;
 use ghostship_engine::storage::{self, QuadletNames};
+use ghostship_proto::stacks::powers::Limits;
 use ghostship_proto::{FromGhostship, ToGhostship};
 
 use crate::config::Settings;
@@ -92,7 +93,10 @@ async fn work(
                 return Err(why);
             }
             let unit = quadlet_unit(settings, &target).await;
-            let details = inspect::inspect(docker, &target, own_id, unit).await?;
+            let console = allowed
+                .iter()
+                .any(|word| word == ghostship_proto::reveal::WORD);
+            let details = inspect::inspect(docker, &target, own_id, unit, console).await?;
             Ok(vec![FromGhostship::Inspected {
                 id: asked.id,
                 details: Box::new(details),
@@ -131,16 +135,24 @@ async fn work(
             Ok(vec![FromGhostship::Processes { id: asked.id, list }])
         }
         ToGhostship::StorageCreate(asked) => {
-            // A volume that is a folder of the machine: never through a link.
+            // A volume that is a folder of the machine: never through a link,
+            // and never Ghostship's own data.
             if let ghostship_proto::storage_create::Made::Volume(volume) = &asked.made {
                 let devices = volume
                     .options
                     .iter()
                     .filter(|(key, _)| key == "device")
                     .map(|(_, value)| value.as_str());
-                if let Some(why) =
-                    crate::stack_change::folder_link(devices, allowed, &settings.stack_bind_roots)
-                {
+                if let Some(why) = crate::stack_change::folder_link(
+                    devices.clone(),
+                    allowed,
+                    &settings.stack_bind_roots,
+                ) {
+                    return Err(why);
+                }
+                let own = crate::own_data::read(settings, Some(docker), own_id).await;
+                let powers = Limits::new(allowed, &settings.stack_bind_roots).powers;
+                if let Some(why) = own.device_refusal(devices, powers) {
                     return Err(why);
                 }
             }
@@ -424,7 +436,7 @@ pub async fn images(
                 }),
         ),
         ImageAct::End { name } => {
-            work::end(data, &name).await;
+            work::end_asked(data, &name).await;
             said(Ok("done".to_string()))
         }
         ImageAct::ImportStart { size, import } => said(
@@ -451,6 +463,48 @@ pub async fn images(
         ImageAct::ImportEnd { import } => {
             said(work::import_end(docker, data, &import, named).await)
         }
+    }
+}
+
+/// What the machine's own log says a request to copy an app's file asked
+/// for; `None` for the pages of a copy and its end.
+pub fn copy_asked(act: &ghostship_proto::app_files::AppFilesAct) -> Option<String> {
+    use ghostship_proto::app_files::{AppFilesAct, Part};
+    let AppFilesAct::Start {
+        container,
+        app,
+        part,
+        ..
+    } = act
+    else {
+        return None;
+    };
+    let what = match part {
+        Part::File => "file",
+        Part::Log => "newest changes",
+    };
+    Some(format!(
+        "copy {}'s {what} from {container}, to import it",
+        app.word()
+    ))
+}
+
+/// How it ended, for the same line.
+pub fn copy_outcome(answer: &FromGhostship) -> String {
+    use ghostship_proto::app_files::AppFilesDone;
+    match answer {
+        FromGhostship::AppFiles {
+            done: AppFilesDone::Ready { size },
+            ..
+        } => format!("done ({size} bytes)"),
+        FromGhostship::AppFiles {
+            done: AppFilesDone::Missing,
+            ..
+        } => "it isn't there".to_string(),
+        FromGhostship::Result {
+            ok: false, message, ..
+        } => format!("refused ({message})"),
+        _ => "done".to_string(),
     }
 }
 
@@ -555,6 +609,41 @@ mod tests {
             crate::config::KNOWN.len() <= 64,
             "allow words are a 64-bit set"
         );
+    }
+
+    #[test]
+    fn each_copy_of_an_apps_file_gets_one_line_in_the_log() {
+        use ghostship_proto::app_files::{App, AppFilesAct, AppFilesDone, Part};
+        let copy = "0123456789abcdef0123456789abcdef".to_string();
+        let start = |part| AppFilesAct::Start {
+            container: "kuma".into(),
+            app: App::UptimeKuma,
+            part,
+            copy: copy.clone(),
+        };
+        let said = copy_asked(&start(Part::File)).unwrap();
+        assert_eq!(said, "copy uptime_kuma's file from kuma, to import it");
+        assert!(
+            copy_asked(&start(Part::Log))
+                .unwrap()
+                .contains("newest changes")
+        );
+        let page = AppFilesAct::Page {
+            copy: copy.clone(),
+            offset: 0,
+        };
+        assert_eq!(copy_asked(&page), None);
+        assert_eq!(copy_asked(&AppFilesAct::End { copy }), None);
+
+        let done = |done| copy_outcome(&FromGhostship::AppFiles { id: 1, done });
+        assert_eq!(done(AppFilesDone::Ready { size: 5 }), "done (5 bytes)");
+        assert_eq!(done(AppFilesDone::Missing), "it isn't there");
+        let refused = FromGhostship::Result {
+            id: 1,
+            ok: false,
+            message: "kuma isn't that app".into(),
+        };
+        assert_eq!(copy_outcome(&refused), "refused (kuma isn't that app)");
     }
 
     #[test]

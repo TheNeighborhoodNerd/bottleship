@@ -3,9 +3,9 @@
   "key": "bookshelf",
   "name": "Bookshelf",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Bookshelf: Settings, General, Security, API Key."},
   "find": {
-    "images": ["ghcr.io/pennydreadful/bookshelf"],
-    "key_hint": "In Bookshelf: Settings, General"
+    "images": ["ghcr.io/pennydreadful/bookshelf"]
   },
   "needs_key": true,
   "sign_in": {

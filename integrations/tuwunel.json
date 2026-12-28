@@ -3,6 +3,7 @@
   "key": "tuwunel",
   "name": "Matrix (Tuwunel)",
   "version": "1.0.0",
+  "ask": {"boxes": ["Access token"], "hint": "An admin account's access token, from an admin's client."},
   "find": {
     "images": [
       "ghcr.io/matrix-construct/tuwunel"

@@ -3,6 +3,7 @@
   "key": "whisparr",
   "name": "Whisparr (v2)",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Whisparr: Settings, General, Security, API Key."},
   "needs_key": true,
   "private": true,
   "sign_in": {

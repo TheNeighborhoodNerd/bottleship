@@ -6,7 +6,7 @@
 //! its volumes given to another. Without `console`, kept values go only
 //! into a container that runs what the first one runs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bollard::Docker;
 use bollard::models::{
@@ -14,13 +14,15 @@ use bollard::models::{
     RestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{CreateContainerOptionsBuilder, CreateImageOptionsBuilder};
-use ghostship_proto::create::{Bind, ContainerSpec, CreateRequest, refusal};
+use ghostship_proto::create::{Bind, ContainerSpec, CreateRequest, refusal, shape_refusal};
 use ghostship_proto::podman::PodPort;
+use ghostship_proto::stacks::reach::Reach;
 
 use crate::containers::{Target, is_protected, is_quadlet};
+use crate::own_data::OwnData;
 use crate::update::Outcome;
 
-fn policy(name: &str) -> Option<RestartPolicy> {
+pub(crate) fn policy(name: &str) -> Option<RestartPolicy> {
     let name = match name {
         "always" => RestartPolicyNameEnum::ALWAYS,
         "unless-stopped" => RestartPolicyNameEnum::UNLESS_STOPPED,
@@ -33,57 +35,9 @@ fn policy(name: &str) -> Option<RestartPolicy> {
     })
 }
 
-/// An older Bottleship names no addresses: an Edit or a Duplicate from it
-/// takes them from the container it started from. A port keeps them where
-/// its container port, protocol and host port are all as before. Any other
-/// port can't be placed where that container has a port on one address:
-/// nothing is made then. `podman`: it gives 0.0.0.0 for every address.
-fn keep_addresses(host: &mut HostConfig, old: &HostConfig, podman: bool) -> Result<(), String> {
-    let Some(old) = &old.port_bindings else {
-        return Ok(());
-    };
-    let open = |binding: &PortBinding| {
-        let ip = binding.host_ip.as_deref().unwrap_or_default();
-        ip.is_empty() || (podman && ip == "0.0.0.0")
-    };
-    let one_address = old
-        .values()
-        .flatten()
-        .flatten()
-        .any(|binding| !open(binding));
-    for (key, wanted) in host.port_bindings.iter_mut().flatten() {
-        let before = old.get(key).and_then(Option::as_deref).unwrap_or_default();
-        let mut kept: Vec<PortBinding> = Vec::new();
-        for asked in wanted.iter().flatten() {
-            let mut addresses: Vec<Option<String>> = before
-                .iter()
-                .filter(|binding| binding.host_port == asked.host_port)
-                .map(|binding| binding.host_ip.clone())
-                .collect();
-            if addresses.is_empty() {
-                if one_address {
-                    return Err("update Bottleship first: this container has a port on one address, and this Bottleship can't say which address a changed or new port is for".to_string());
-                }
-                addresses.push(None);
-            }
-            for host_ip in addresses {
-                let one = PortBinding {
-                    host_ip,
-                    host_port: asked.host_port.clone(),
-                };
-                if !kept.contains(&one) {
-                    kept.push(one);
-                }
-            }
-        }
-        *wanted = Some(kept);
-    }
-    Ok(())
-}
-
 /// Whether a request leaves every port's address unsaid (an older
 /// Bottleship) rather than saying each. A mix of the two is refused.
-fn addresses_unsaid(ports: &[PodPort]) -> Result<bool, String> {
+pub(crate) fn addresses_unsaid(ports: &[PodPort]) -> Result<bool, String> {
     let unsaid = ports.iter().filter(|port| port.host_ip.is_none()).count();
     if unsaid != 0 && unsaid != ports.len() {
         return Err("some ports name an address and some don't: nothing is made".to_string());
@@ -510,7 +464,10 @@ pub async fn note_protected(
     protected: &[(String, String)],
     others: &[(String, String)],
 ) {
-    note_volumes(docker, data, protected).await;
+    // The list is read in the loop that answers Bottleship: what isn't read
+    // in time is tried again at a later list.
+    let until = tokio::time::Instant::now() + crate::containers::DETAILS_LIMIT;
+    note_volumes(docker, data, protected, until).await;
     let Ok(kept) = kept_volumes(data) else {
         return;
     };
@@ -519,7 +476,7 @@ pub async fn note_protected(
         if !kept.values().any(|containers| containers.contains(name)) {
             continue;
         }
-        let Ok(found) = docker.inspect_container(id, None).await else {
+        let Some(found) = crate::containers::details_by(docker, id, until).await else {
             continue;
         };
         freed.extend(freed_by(&kept, name, &named_mounts(&found)));
@@ -533,7 +490,12 @@ pub async fn note_protected(
 /// Each container is read once; one that can't be read or remembered is
 /// tried again at the next list. When the list is full, the volumes the
 /// engine says are gone make room.
-async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(String, String)]) {
+async fn note_volumes(
+    docker: &Docker,
+    data: &std::path::Path,
+    protected: &[(String, String)],
+    until: tokio::time::Instant,
+) {
     let known = |id: &String| {
         NOTED
             .lock()
@@ -543,7 +505,7 @@ async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(Str
     let mut now = KeptVolumes::new();
     let mut read = Vec::new();
     for (id, name) in protected.iter().filter(|(id, _)| !known(id)) {
-        let Ok(found) = docker.inspect_container(id, None).await else {
+        let Some(found) = crate::containers::details_by(docker, id, until).await else {
             continue;
         };
         for volume in named_mounts(&found) {
@@ -565,8 +527,10 @@ async fn note_volumes(docker: &Docker, data: &std::path::Path, protected: &[(Str
         Ok(true) => {
             // Full: the volumes the engine says are gone make room, once.
             let mut gone = Vec::new();
+            let until = tokio::time::Instant::now() + crate::containers::DETAILS_LIMIT;
             for volume in kept_volumes(data).unwrap_or_default().into_keys() {
-                if volume_exists(docker, &volume).await == Ok(false) {
+                let there = tokio::time::timeout_at(until, volume_exists(docker, &volume)).await;
+                if matches!(there, Ok(Ok(false))) {
                     gone.push(volume);
                 }
             }
@@ -662,20 +626,18 @@ async fn volume_refusal(
             .filter_map(|mount| mount.name.clone())
             .filter(|name| named.contains(&name.as_str()))
             .collect();
-        let Some(volume) = volumes.first() else {
+        if volumes.is_empty() {
             continue;
-        };
+        }
         let name = found
             .name
             .clone()
             .unwrap_or_default()
             .trim_start_matches('/')
             .to_string();
-        // Ghostship's own volume first, whatever the container is called.
+        // Ghostship's own were refused before ([`OwnData`]).
         if own_id.len() >= 12 && id.starts_with(own_id) {
-            return Ok(Some(format!(
-                "the volume {volume} is {name}'s, which is protected: another container can't have it"
-            )));
+            continue;
         }
         // The very container an Edit makes again keeps its own volumes,
         // and so does one that shares a volume with a protected container.
@@ -766,8 +728,16 @@ pub async fn pull(
     Ok(())
 }
 
+/// The most words of a command typed into an Edit.
+const MAX_WORDS: usize = 256;
+
+/// The login for an image's registry, asked for the image really downloaded.
+pub type Login<'a> = &'a (dyn Fn(&str) -> Option<bollard::auth::DockerCredentials> + Sync);
+
 /// Does what `asked` says. `bind_roots`: the machine's
 /// `GHOSTSHIP_STACK_BIND_ROOTS`. Edit answers the update's outcome words.
+// Each is a separate thing the caller knows.
+#[allow(clippy::too_many_arguments)]
 pub async fn create(
     docker: &Docker,
     asked: &CreateRequest,
@@ -775,10 +745,23 @@ pub async fn create(
     bind_roots: &[String],
     own_id: &str,
     data: &std::path::Path,
-    login: Option<&bollard::auth::DockerCredentials>,
+    login: Login<'_>,
+    socket: &str,
+    walk: &(dyn Fn(&str) -> Option<String> + Sync),
+    // Ghostship's own volumes and data folder, given to nothing.
+    own: &OwnData,
+    // An Edit: called once it has passed every check, before anything is
+    // changed.
+    under_way: &(dyn Fn() + Sync),
 ) -> Result<String, String> {
     let spec = &asked.spec;
-    if let Some(why) = refusal(spec, allowed, bind_roots) {
+    // An Edit's powers and folders are judged on the finished container.
+    let why = if asked.replace {
+        shape_refusal(spec, allowed)
+    } else {
+        refusal(spec, allowed, bind_roots)
+    };
+    if let Some(why) = why {
         return Err(why);
     }
     if spec.pod.is_some() {
@@ -786,35 +769,57 @@ pub async fn create(
             "a container joins a pod through Stacks (a .container file with Pod=)".to_string(),
         );
     }
+    // A copy would be made from the form alone and lose every other setting.
+    if asked.from.is_some() && !asked.replace {
+        return Err(
+            "Duplicate is off: a copy would lose the settings the form doesn't show".to_string(),
+        );
+    }
+    let changed = match (&asked.changed, asked.replace) {
+        (Some(changed), true) => changed.clone(),
+        (None, true) => {
+            return Err(
+                "update Bottleship first: it doesn't say what was changed, so settings could be lost"
+                    .to_string(),
+            );
+        }
+        (_, false) => Vec::new(),
+    };
     let from = match &asked.from {
         Some(name) => Some(crate::containers::find(docker, name).await?),
         None => None,
     };
     let has = |word: &str| allowed.iter().any(|allowed| allowed == word);
-    let unsaid = addresses_unsaid(&spec.ports)?;
+    // A mix of said and unsaid port addresses is refused before anything else.
+    addresses_unsaid(&spec.ports)?;
     let old = from.as_ref().filter(|_| asked.replace);
+    // An Edit's are judged on the finished container.
+    if !asked.replace
+        && let Some(why) = spec.binds.iter().find_map(|bind| {
+            let source = bind.source.clone();
+            let reach = if source.starts_with('/') {
+                Reach::Path(source)
+            } else {
+                Reach::Volume(source)
+            };
+            own.refusal(&reach, has("stack_powers"))
+        })
+    {
+        return Err(why);
+    }
     if let Some(why) = volume_refusal(docker, data, spec, old, own_id, has("stack_powers")).await? {
         return Err(why);
     }
-    let needs_kept = spec.env.iter().any(|setting| setting.value.is_none());
+    if let Some(why) = asked.removed.refusal() {
+        return Err(why);
+    }
+    // An Edit sends only what it sets; the rest stays in the container.
+    let needs_kept = !asked.replace && spec.env.iter().any(|setting| setting.value.is_none());
     let kept = match (&from, needs_kept) {
         (Some(from), true) => kept_values(docker, from, own_id, spec, has(VALUES_WORD)).await?,
         (None, true) => return Err("a value to keep needs the container it came from".to_string()),
         (_, false) => HashMap::new(),
     };
-    let (mut body, later) = body_for(spec, &kept);
-    if unsaid && let (Some(from), Some(host)) = (&from, body.host_config.as_mut()) {
-        let found = docker
-            .inspect_container(&from.id, None)
-            .await
-            .map_err(|error| format!("can't read {} ({error})", from.name))?;
-        let podman = crate::update::is_podman(docker).await;
-        keep_addresses(host, &found.host_config.unwrap_or_default(), podman)?;
-    }
-    // Only now: a request refused above has downloaded nothing.
-    if spec.pull {
-        pull(docker, &spec.image, login).await?;
-    }
     if asked.replace {
         let Some(target) = from else {
             return Err("Edit needs the container it changes".to_string());
@@ -831,17 +836,24 @@ pub async fn create(
         if target.name != spec.name {
             return Err("Edit keeps the name: rename it on its own".to_string());
         }
-        return match crate::update::replace_with(docker, &target, body, later, data).await {
-            Outcome::Updated | Outcome::UpToDate => {
-                Ok(format!("made {} again with the new settings", spec.name))
-            }
-            Outcome::PutBack(why) => Err(format!(
-                "the new settings failed ({why}); the old container is back"
-            )),
-            Outcome::NotUpdated(why) => Err(why),
-            Outcome::Broken(why) => Err(why),
+        let machine = Machine {
+            own_id,
+            data,
+            socket,
+            bind_roots,
+            walk,
+            own,
+            powers: has("stack_powers"),
+            console: has(VALUES_WORD),
         };
+        return edit(docker, asked, &changed, &target, &machine, login, under_way).await;
     }
+    // Only now: a request refused above has downloaded nothing.
+    if spec.pull {
+        pull(docker, &spec.image, login(&spec.image).as_ref()).await?;
+    }
+    let (body, later) = body_for(spec, &kept);
+    let set = crate::unreported::Unreported::set_on(body.host_config.as_ref());
     let made = docker
         .create_container(
             Some(
@@ -853,6 +865,12 @@ pub async fn create(
         )
         .await
         .map_err(|error| format!("the container couldn't be made ({error})"))?;
+    // The container is made either way. Only Podman leaves things unsaid.
+    if crate::update::is_podman(docker).await
+        && let Err(why) = crate::unreported::remember(docker, data, &made.id, &set).await
+    {
+        eprintln!("{why}");
+    }
     for (network, endpoint) in later {
         docker
             .connect_network(
@@ -881,6 +899,253 @@ pub async fn create(
         return Ok(format!("made and started {}", spec.name));
     }
     Ok(format!("made {}", spec.name))
+}
+
+/// What this machine says about an Edit.
+struct Machine<'a> {
+    own_id: &'a str,
+    data: &'a std::path::Path,
+    socket: &'a str,
+    bind_roots: &'a [String],
+    walk: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    own: &'a OwnData,
+    /// `stack_powers`.
+    powers: bool,
+    /// `console`.
+    console: bool,
+}
+
+/// The Edit itself, once the request has passed [`create`]'s own checks.
+async fn edit(
+    docker: &Docker,
+    asked: &CreateRequest,
+    changed: &[String],
+    target: &Target,
+    machine: &Machine<'_>,
+    login: Login<'_>,
+    under_way: &(dyn Fn() + Sync),
+) -> Result<String, String> {
+    let spec = &asked.spec;
+    // An Edit stops the container, removes it and makes another: a label
+    // that refuses one of those refuses the Edit.
+    let denied = target.labels.get("ghostship.deny").and_then(|words| {
+        words.split(',').map(str::trim).find(|denied| {
+            ["create", "edit", "update", "remove", "stop"]
+                .iter()
+                .any(|word| denied.eq_ignore_ascii_case(word))
+        })
+    });
+    if let Some(word) = denied {
+        return Err(format!(
+            "{}'s label ghostship.deny refuses \"{word}\", which an Edit does",
+            target.name
+        ));
+    }
+    let new_image = changed.iter().any(|field| field == "image");
+    let found = docker
+        .inspect_container(&target.id, None)
+        .await
+        .map_err(|error| format!("can't read {} ({error})", target.name))?;
+    let new_words = changed
+        .iter()
+        .any(|field| field == "command" || field == "entrypoint");
+    if new_words && spec.command.len() + spec.entrypoint.len() > MAX_WORDS {
+        return Err("the command has too many words to be typed here".to_string());
+    }
+    let had = found
+        .config
+        .and_then(|config| config.image)
+        .unwrap_or_default();
+    // What the form holds counts only where the image was changed.
+    let image = if new_image { &spec.image } else { &had };
+    if spec.pull {
+        // The same name downloaded again only where the image it runs came
+        // from there: one built here would be swapped for a stranger's.
+        if crate::images::plain_name(image) == crate::images::plain_name(&had)
+            && crate::update::reference(&had).is_some()
+            && let Some(why) =
+                crate::update::refusal_for(docker, target, login(image).as_ref(), true).await?
+        {
+            return Err(why);
+        }
+        pull(docker, image, login(image).as_ref()).await?;
+    }
+    let held = held_volumes(docker, machine.data, machine.own_id).await?;
+    // The volumes the containers it borrows folders from have now.
+    let mut borrowed = BTreeSet::new();
+    let from = found.host_config.and_then(|host| host.volumes_from);
+    for other in from.into_iter().flatten() {
+        let other = other.split(':').next().unwrap_or_default();
+        let other = docker
+            .inspect_container(other, None)
+            .await
+            .map_err(|error| {
+                format!(
+                    "can't read a container {} borrows folders from ({error})",
+                    target.name
+                )
+            })?;
+        borrowed.extend(named_mounts(&other));
+        // The folders it borrows aren't in the finished container's list.
+        let theirs = other
+            .id
+            .iter()
+            .map(|id| Reach::Container(id.clone()))
+            .chain(
+                other
+                    .mounts
+                    .iter()
+                    .flatten()
+                    .filter(|mount| mount.typ.as_deref() == Some("bind"))
+                    .filter_map(|mount| mount.source.clone())
+                    .map(Reach::Path),
+            );
+        // One above the data folder it borrows already: an edit that reaches
+        // further is refused for the borrowing itself ([`crate::edit_rules`]).
+        for reach in theirs {
+            if let Some(why) = machine.own.refusal(&reach, true) {
+                return Err(format!("{}: {why}", target.name));
+            }
+        }
+    }
+    let podman = crate::update::is_podman(docker).await;
+    // The rules count a value shown only in part as not seen.
+    let unseen =
+        |name: &str, value: &str| crate::inspect::value_unseen(target, machine.own_id, name, value);
+    let outcome = crate::update::edit(
+        docker,
+        machine.socket,
+        target,
+        machine.data,
+        image,
+        changed,
+        |old| crate::edit::patch(old, spec, &asked.removed, changed, podman),
+        |judge| {
+            if !judge.same_image && !new_image && !spec.pull {
+                return Err(format!(
+                    "{}'s image name now means another image than the one it runs: update it first, or tick download",
+                    target.name
+                ));
+            }
+            crate::edit_rules::check(&crate::edit_rules::Judged {
+                name: &target.name,
+                was: judge.was,
+                will: judge.will,
+                body: judge.body,
+                spec,
+                changed,
+                same_image: judge.same_image,
+                powers: machine.powers,
+                console: machine.console,
+                bind_roots: machine.bind_roots,
+                walk: machine.walk,
+                own: machine.own,
+                borrowed: &borrowed,
+                image: judge.image,
+                guarded: &held.guarded,
+                hidden: &unseen,
+            })
+        },
+        under_way,
+    )
+    .await;
+    match outcome {
+        Outcome::Updated | Outcome::UpToDate => {
+            Ok(format!("made {} again with the new settings", spec.name))
+        }
+        Outcome::UpdatedWith(left) => Ok(format!(
+            "made {} again with the new settings; {left}",
+            spec.name
+        )),
+        Outcome::PutBack(why) => Err(format!(
+            "the new settings failed ({why}); the old container is back"
+        )),
+        Outcome::NotUpdated(why) | Outcome::Broken(why) | Outcome::Unsettled(why) => Err(why),
+    }
+}
+
+/// What [`held_volumes`] found.
+#[derive(Default)]
+struct Held {
+    guarded: BTreeMap<String, String>,
+}
+
+/// The volumes of protected containers with the container's name: those there
+/// now, and those remembered that still exist. Ghostship's own aren't among
+/// them ([`OwnData`] has those). What can't be read refuses.
+async fn held_volumes(
+    docker: &Docker,
+    data: &std::path::Path,
+    own_id: &str,
+) -> Result<Held, String> {
+    let unread = |error: bollard::errors::Error| {
+        format!("can't read this machine's containers, so their volumes aren't known: {error}")
+    };
+    let containers = docker
+        .list_containers(Some(
+            bollard::query_parameters::ListContainersOptionsBuilder::default()
+                .all(true)
+                .build(),
+        ))
+        .await
+        .map_err(unread)?;
+    let mut held = Held::default();
+    for id in containers.into_iter().filter_map(|container| container.id) {
+        let found = match docker.inspect_container(&id, None).await {
+            Ok(found) => found,
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => continue,
+            Err(error) => return Err(unread(error)),
+        };
+        let volumes: Vec<String> = named_mounts(&found);
+        if own_id.len() >= 12 && id.starts_with(own_id) {
+            continue;
+        }
+        if volumes.is_empty() {
+            continue;
+        }
+        let name = found
+            .name
+            .clone()
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_string();
+        let config = found.config.unwrap_or_default();
+        let mut images = vec![config.image.unwrap_or_default()];
+        if let Some(image) = found.image.as_deref().filter(|image| !image.is_empty()) {
+            match docker.inspect_image(image).await {
+                Ok(inspected) => {
+                    images.extend(inspected.repo_tags.unwrap_or_default());
+                    images.extend(inspected.repo_digests.unwrap_or_default());
+                }
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404, ..
+                }) => {}
+                Err(error) => return Err(unread(error)),
+            }
+        }
+        let target = Target {
+            id: id.clone(),
+            name: name.clone(),
+            images,
+            labels: config.labels.unwrap_or_default(),
+        };
+        if is_protected(&target, own_id) {
+            for volume in volumes {
+                held.guarded.insert(volume, name.clone());
+            }
+        }
+    }
+    for (volume, containers) in kept_volumes(data)? {
+        if !held.guarded.contains_key(&volume) && volume_exists(docker, &volume).await? {
+            let container = containers
+                .first()
+                .map_or("a protected container", String::as_str);
+            held.guarded.insert(volume.clone(), container.to_string());
+        }
+    }
+    Ok(held)
 }
 
 #[cfg(test)]

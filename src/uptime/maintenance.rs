@@ -220,7 +220,7 @@ pub fn site_zone(db: &Connection) -> rusqlite::Result<TimeZone> {
 }
 
 /// The addresses of every check in maintenance at `now`: named directly or
-/// through a group.
+/// through a group, or through a group its group sits in.
 pub fn active_addresses(db: &Connection, now: i64) -> rusqlite::Result<HashSet<String>> {
     let windows = list(db)?;
     if windows.is_empty() {
@@ -231,7 +231,8 @@ pub fn active_addresses(db: &Connection, now: i64) -> rusqlite::Result<HashSet<S
     for window in windows.iter().filter(|window| is_on(window, now, &zone)) {
         let (addresses, groups) = targets(db, window.id)?;
         found.extend(addresses);
-        for group in groups {
+        // A time said of a group covers the groups inside it.
+        for group in super::groups::covered(db, &groups)? {
             let members: Vec<String> = db
                 .prepare("SELECT address FROM check_group_members WHERE group_id = ?1")?
                 .query_map([group], |row| row.get(0))?
@@ -370,7 +371,7 @@ mod tests {
             [],
         )
         .unwrap();
-        let group = super::super::groups::add_group(&db, "Media")
+        let group = super::super::groups::add_group(&db, "Media", None)
             .unwrap()
             .unwrap();
         super::super::groups::assign(&db, "https://a.lan/", Some(group), &[]).unwrap();

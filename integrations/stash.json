@@ -3,11 +3,11 @@
   "key": "stash",
   "name": "Stash",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Stash: Settings, Security, Generate API key.", "optional": true},
   "find": {
-    "images": ["stashapp/stash"],
-    "key_hint": "In Stash: Settings, Security"
+    "images": ["stashapp/stash"]
   },
-  "needs_key": true,
+  "needs_key": false,
   "private": true,
   "sign_in": {
     "style": "header",

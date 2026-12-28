@@ -3,6 +3,7 @@
   "key": "stalwart-lock",
   "name": "Stalwart (mail, locks automatically)",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Stalwart: Account, Credentials, API Keys."},
   "needs_key": true,
   "every": 600,
   "sign_in": {

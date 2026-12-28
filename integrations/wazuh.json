@@ -3,6 +3,7 @@
   "key": "wazuh",
   "name": "Wazuh",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "A read-only user of the Wazuh manager API."},
   "needs_key": true,
   "private": true,
   "sign_in": {
@@ -19,8 +20,7 @@
     "images": [
       "wazuh/wazuh-manager"
     ],
-    "port": 55000,
-    "key_hint": "A Wazuh API user and its password, typed as username:password"
+    "port": 55000
   },
   "reads": [
     {

@@ -123,6 +123,7 @@ pub const FEATURE_FOR_ALLOW: &[(&str, &str)] = &[
     ("stack_write", ghostship_proto::stacks::FEATURE_STACK_FILES),
     ("stack_powers", ghostship_proto::stacks::FEATURE_STACK_FILES),
     ("app_files", ghostship_proto::app_files::FEATURE_APP_FILES),
+    ("import_files", ghostship_proto::import_files::FEATURE),
     // S4: the virtual machines of a libvirt host.
     ("vms", ghostship_proto::vms::FEATURE_VMS),
     // P3 Scan: "Scan now" and the runs' history.

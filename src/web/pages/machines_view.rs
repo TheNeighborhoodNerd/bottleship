@@ -76,29 +76,7 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
             .state
             .db
             .read(move |db| {
-                use machines::update_window;
-                let zone = crate::uptime::maintenance::site_zone(db)?;
-                let mut windows = std::collections::HashMap::new();
-                for id in ids {
-                    let mut line = match update_window::get(db, &id)? {
-                        Some(window) => update_window::next_open(&window, at, &zone)
-                            .map(|next| {
-                                words::updates_next_window(&update_window::shown(next, &zone))
-                            })
-                            .unwrap_or_else(|| words::UPDATES_NO_WINDOW.to_string()),
-                        None => words::UPDATES_NO_WINDOW.to_string(),
-                    };
-                    let waiting = update_window::waiting(db, &id)?;
-                    if !waiting.is_empty() {
-                        line.push_str(words::SENTENCE_GAP);
-                        line.push_str(&words::updates_queued(waiting.len()));
-                    }
-                    if waiting.iter().any(|item| item.missed) {
-                        line.push(' ');
-                        line.push_str(words::UPDATES_MISSED);
-                    }
-                    windows.insert(id, line);
-                }
+                let windows = crate::web::pages::machines_updates::window_lines(db, &ids, at)?;
                 Ok((machines::updates::all(db)?, windows))
             })
             .await;
@@ -175,17 +153,6 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
     } else {
         None
     };
-    // Hosts > Containers: the Containers section's own list, for every host.
-    let containers_part = if top == machines_all::Top::Containers {
-        let shown: Vec<(Machine, Option<Reading>)> = found
-            .iter()
-            .filter(|(machine, ..)| machine.paired)
-            .map(|(machine, latest, ..)| (machine.clone(), latest.clone()))
-            .collect();
-        crate::web::pages::containers_section::containers_part(&context, &who, &shown, None).await
-    } else {
-        html! {}
-    };
     // Kept system services, counted for the table's column.
     let services_counts = if top == machines_all::Top::Machines && as_list {
         let ids: Vec<String> = machine_list.iter().map(|m| m.id.clone()).collect();
@@ -244,8 +211,6 @@ pub async fn list(who: AdminSession, context: Context) -> Response {
                 ))
             } @else if let Some(usage) = usage_part {
                 (usage)
-            } @else if top == machines_all::Top::Containers {
-                (containers_part)
             } @else {
             // M2: the servers at the top and centre; the view and live
             // updates in a side panel on the right. M4: the Usage switch is
@@ -507,19 +472,32 @@ pub(crate) async fn table_extra(
         })
         .await;
     let newer = context.state.db.read(machines::updates::all).await;
+    let hub = machines::Hub::new(context.state.db.clone());
     if let Ok(rows) = newer {
-        extra.newer = rows
-            .into_iter()
-            .filter(|row| row.state == ghostship_proto::updates::UpdateState::Newer)
-            // Only where updating is still allowed, as on "What is changing".
-            .filter(|row| {
-                found.iter().any(|machine| {
-                    machine.id == row.machine_id
-                        && machine.allowed.iter().any(|word| word == "update")
-                })
+        // Only where updating is still allowed, as on "What is changing".
+        for row in rows.into_iter().filter(|row| {
+            found.iter().any(|machine| {
+                machine.id == row.machine_id && machine.allowed.iter().any(|word| word == "update")
             })
-            .map(|row| (row.machine_id, row.container))
-            .collect();
+        }) {
+            let held = machines::updates::held_reason(&row);
+            let away = held.is_none()
+                && machines::updates::held_now(&row, hub.is_connected(&row.machine_id)).is_some();
+            let key = (row.machine_id, row.container);
+            if let Some(why) = held {
+                extra.held.insert(key.clone(), why);
+            }
+            if away {
+                extra.away.insert(key.clone());
+            }
+            if row.state == ghostship_proto::updates::UpdateState::Newer {
+                if !row.volumes.is_empty() {
+                    let volumes = row.volumes.join(machines::words::COMMA);
+                    extra.volumes.insert(key.clone(), volumes);
+                }
+                extra.newer.insert(key);
+            }
+        }
     }
     if let Ok((created, stack, ip)) = created {
         extra.created = created;

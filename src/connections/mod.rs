@@ -17,6 +17,7 @@
 //!   and the activity log names them (never their keys).
 
 pub mod find;
+mod sign_in;
 
 use std::net::IpAddr;
 

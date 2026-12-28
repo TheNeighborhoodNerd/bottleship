@@ -3,9 +3,9 @@
   "key": "warpgate",
   "name": "Warpgate",
   "version": "1.1.0",
+  "ask": {"boxes": ["API token"], "hint": "In Warpgate: Profile, API tokens."},
   "find": {
-    "images": ["ghcr.io/warp-tech/warpgate"],
-    "key_hint": "In Warpgate: Profile, API tokens"
+    "images": ["ghcr.io/warp-tech/warpgate"]
   },
   "needs_key": true,
   "private": true,

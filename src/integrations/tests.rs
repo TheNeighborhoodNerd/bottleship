@@ -2346,6 +2346,55 @@ async fn the_key_is_in_no_stored_problem() {
     }
 }
 
+#[test]
+fn a_total_the_app_left_out_is_missing_and_not_0() {
+    let numbers = |key: &str, view: &str, answer: Value| {
+        let integration = built_in(key).unwrap();
+        let read = match view {
+            "" => &integration.reads[0],
+            view => &integration.views[view][0],
+        };
+        lines_and_numbers(&integration, read, &answer, 0).map(|(lines, numbers)| {
+            let main = lines.first().map(|line| line.main.clone());
+            (main, numbers)
+        })
+    };
+    let named = |name: &str, value: f64| (name.to_string(), value);
+    let speeds = |answer| numbers("qbittorrent", "graph", answer).unwrap().1;
+    // A real 0 is kept.
+    assert_eq!(
+        speeds(serde_json::json!({"dl_info_speed": 0, "up_info_speed": 7})),
+        [
+            named("count", 1.0),
+            named("download", 0.0),
+            named("upload", 7.0)
+        ]
+    );
+    // Left out, null or not a number: missing, and the other one stays.
+    for answer in [
+        serde_json::json!({"up_info_speed": 7}),
+        serde_json::json!({"dl_info_speed": null, "up_info_speed": 7}),
+        serde_json::json!({"dl_info_speed": "?", "up_info_speed": 7}),
+    ] {
+        assert_eq!(speeds(answer), [named("count", 1.0), named("upload", 7.0)]);
+    }
+    let sizes = |answer| numbers("ollama", "", answer).unwrap();
+    // Rows without it don't hide the ones that have it.
+    let some = sizes(serde_json::json!({"models": [{"size": 5}, {"name": "a"}]}));
+    assert_eq!(some.1, [named("count", 2.0), named("disk", 5.0)]);
+    // In none of them: the tile still says how many there are.
+    let none = sizes(serde_json::json!({"models": [{"name": "a"}, {"name": "b"}]}));
+    assert_eq!(none, (Some("2".to_string()), vec![named("count", 2.0)]));
+    // Nothing to add up is still 0.
+    let empty = sizes(serde_json::json!({"models": []}));
+    assert_eq!(empty.1, [named("count", 0.0), named("disk", 0.0)]);
+    // A tile whose main number is missing says so rather than showing 0.
+    assert_eq!(
+        numbers("matomo", "", serde_json::json!([{"idsite": 1}])).unwrap_err(),
+        Problem::Unreadable
+    );
+}
+
 /// Widget faces, part 4: a picture's template, and what a value may add.
 #[test]
 fn a_pictures_path_is_only_ever_a_plain_path_on_the_app() {
@@ -2446,6 +2495,16 @@ fn an_image_is_one_name_whatever_its_tag_digest_or_start() {
     assert_eq!(image_name("reg:5000/a/b:1"), "reg:5000/a/b");
     assert_eq!(image_name("docker.io/library/nginx"), "nginx");
     assert_eq!(image_name("nginx:1.27"), "nginx");
+}
+
+/// Jellyfin counts every match unless told not to, which on a big library is most of half the
+/// time this read takes; the count is never shown.
+#[test]
+fn jellyfins_newest_items_are_asked_for_without_a_total() {
+    let file: serde_json::Value =
+        serde_json::from_str(include_str!("../../integrations/jellyfin.json")).unwrap();
+    let path = file["views"]["latest"][0]["path"].as_str().unwrap();
+    assert!(path.contains("&EnableTotalRecordCount=false"), "{path}");
 }
 
 #[test]
@@ -2917,4 +2976,171 @@ async fn the_mastodon_tiles_read_what_their_key_may() {
         run(&plain, &target, key, 0).await,
         Err(Problem::Unreachable(_))
     ));
+}
+
+/// Every app, the library's too, says what its forms ask for.
+#[test]
+fn every_app_says_what_it_asks_for() {
+    let library = [
+        include_str!("../../library/adguardhome/integrations/adguardhome.json"),
+        include_str!("../../library/bazarr/integrations/bazarr.json"),
+        include_str!("../../library/evershop/integrations/evershop.json"),
+        include_str!("../../library/transmission/integrations/transmission.json"),
+    ];
+    let files = BUILT_IN.iter().map(|(_, text)| *text).chain(library);
+    let mut two = Vec::new();
+    for text in files {
+        let app = read_any(text.as_bytes()).unwrap();
+        let ask = app.ask.as_ref();
+        assert!(ask.is_some(), "{} doesn't say what it asks for", app.key);
+        let ask = ask.cloned().unwrap_or_default();
+        // Nothing to type means nothing is sent and none is required.
+        if ask.boxes.is_empty() {
+            assert!(!app.needs_key, "{}", app.key);
+            assert!(matches!(app.sign_in, SignIn::None), "{}", app.key);
+        } else {
+            assert!(!ask.hint.is_empty(), "{} says where to find it", app.key);
+        }
+        if ask.optional {
+            assert!(!app.needs_key, "{}", app.key);
+        }
+        if ask.boxes.len() == 2 {
+            two.push(app.key);
+        }
+    }
+    two.sort_unstable();
+    assert_eq!(
+        two,
+        [
+            "adguardhome",
+            "archiveteam-warrior",
+            "evershop",
+            "freshrss",
+            "frigate",
+            "glances",
+            "mikrotik",
+            "nextcloud",
+            "nextcloud-calendar",
+            "nzbget",
+            "omada",
+            "openwrt",
+            "opnsense",
+            "patchmon",
+            "peanut",
+            "peertube",
+            "prometheus",
+            "proxmox",
+            "traefik",
+            "transmission",
+            "unifi",
+            "wazuh",
+        ]
+    );
+}
+
+/// Where two ways work, a key saved as `name:password` before keeps being
+/// sent that way, and one without a colon is sent the app's better way.
+#[test]
+fn a_saved_name_and_password_is_still_sent_as_one() {
+    for (kind, password_way, key_way) in [
+        (
+            "qbittorrent",
+            "POST /api/v2/auth/login (a form), then its cookie",
+            "Authorization: Bearer",
+        ),
+        ("gluetun", "Authorization: Basic", "header X-API-Key"),
+        ("wud", "Authorization: Basic", "Authorization: Bearer"),
+        ("grafana", "Authorization: Basic", "Authorization: Bearer"),
+    ] {
+        let app = built_in(kind).unwrap();
+        assert_eq!(
+            app.signing_in_with("sam:pa:ss").sign_in_shown(),
+            password_way,
+            "{kind}"
+        );
+        assert_eq!(
+            app.signing_in_with("abc123").sign_in_shown(),
+            key_way,
+            "{kind}"
+        );
+        assert_eq!(app.signing_in_with("").sign_in_shown(), key_way, "{kind}");
+    }
+}
+
+/// Where two ways work, only the name and password way takes a password's
+/// characters; the other goes into a header and stays plain.
+#[test]
+fn a_key_with_a_second_way_is_still_a_plain_key() {
+    for kind in [
+        "gluetun",
+        "grafana",
+        "komga",
+        "paperless-ngx",
+        "pfsense",
+        "qbittorrent",
+        "wud",
+    ] {
+        let app = built_in(kind).unwrap();
+        assert!(app.signing_in_with("sam:pa ss").key_is_password(), "{kind}");
+        assert!(!app.signing_in_with("abc 123").key_is_password(), "{kind}");
+    }
+}
+
+/// A custom app's file as the first 0.0.7 nightly stored it, byte for byte:
+/// it still reads, and its saved `name:password` is sent as before.
+const FIRST_NIGHTLY_CUSTOM: &str = r#"{"actions":[],"format":1,"key":"custom-my-thing","name":"My Thing","name_and_password":{},"needs_key":true,"reads":[{"lines":[{"main":["v0"],"needed":true}],"path":"/stats"}],"sign_in":{"style":"basic"},"version":"1.0.0","words":{"v0":"Count: {count|string}"}}"#;
+
+#[test]
+fn a_file_from_the_first_nightly_of_0_0_7_still_reads() {
+    let app = read(FIRST_NIGHTLY_CUSTOM.as_bytes()).unwrap();
+    assert_eq!(app.ask.as_ref().unwrap().boxes, ["User name", "Password"]);
+    assert_eq!(app.login(), Some(Login::NameAndPassword));
+    assert_eq!(
+        app.signing_in_with("sam:pa:ss").sign_in_shown(),
+        "Authorization: Basic"
+    );
+    // With the labels a plugin's file could give them.
+    let labelled = FIRST_NIGHTLY_CUSTOM.replace(
+        r#""name_and_password":{}"#,
+        r#""name_and_password":{"name_label":"Email","hint":"Yours."}"#,
+    );
+    let ask = read(labelled.as_bytes()).unwrap().ask.unwrap();
+    assert_eq!(ask.boxes, ["Email", "Password"]);
+    assert_eq!(ask.hint, "Yours.");
+}
+
+/// A library app installed before 0.0.7 gets the boxes Bottleship's own file
+/// says, unless it signs in another way.
+#[test]
+fn an_installed_library_app_gets_its_boxes() {
+    for (key, text) in LIBRARY_FILES {
+        let own = read_any(text.as_bytes()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(text).unwrap();
+        file.as_object_mut().unwrap().remove("ask");
+        let mut old = read_any(file.to_string().as_bytes()).unwrap();
+        old.borrow_ask();
+        assert_eq!(
+            old.ask.map(|ask| ask.boxes),
+            own.ask.map(|ask| ask.boxes),
+            "{key}"
+        );
+    }
+    let theirs = FIRST_NIGHTLY_CUSTOM
+        .replace("custom-my-thing", "bazarr")
+        .replace(r#""name_and_password":{},"#, "")
+        .replace(r#""style":"basic""#, r#""style":"bearer""#);
+    let mut other = read(theirs.as_bytes()).unwrap();
+    other.borrow_ask();
+    assert!(other.ask.is_none());
+}
+
+/// A second way to sign in is for built-in files only.
+#[test]
+fn an_uploaded_file_cant_offer_a_second_way() {
+    let file = BUILT_IN
+        .iter()
+        .find(|(key, _)| *key == "grafana")
+        .map(|(_, text)| *text)
+        .unwrap();
+    assert!(read(file.as_bytes()).is_err_and(|why| why.0.contains("second way")));
 }

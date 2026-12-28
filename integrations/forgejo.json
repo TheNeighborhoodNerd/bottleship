@@ -3,11 +3,11 @@
   "key": "forgejo",
   "name": "Forgejo or Gitea",
   "version": "1.0.0",
+  "ask": {"boxes": ["Metrics token"], "hint": "The TOKEN under [metrics] in app.ini.", "optional": true},
   "find": {
-    "images": ["codeberg.org/forgejo/forgejo", "docker.gitea.com/gitea"],
-    "key_hint": "The metrics token set in app.ini"
+    "images": ["codeberg.org/forgejo/forgejo", "docker.gitea.com/gitea"]
   },
-  "needs_key": true,
+  "needs_key": false,
   "health": {
     "path": "/api/healthz"
   },

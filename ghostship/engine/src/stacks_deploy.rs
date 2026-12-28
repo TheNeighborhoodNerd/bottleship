@@ -8,12 +8,63 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use bollard::Docker;
 use ghostship_proto::ContainerAction;
 use ghostship_proto::stacks::files::{file_kind, pod_of, stem, unit_names};
-use ghostship_proto::stacks::{MAX_OUTPUT_LINES, StackFile};
+use ghostship_proto::stacks::{MAX_OUTPUT_LINES, PRE_PULL_SECONDS, StackFile};
 use zbus::Connection;
 
+use crate::progress::Tracker;
 use crate::systemd::Acted;
+
+/// Which of `images` the host doesn't have.
+pub async fn lacking(docker: &Docker, images: &[String]) -> Vec<String> {
+    let mut lacking = Vec::new();
+    for image in images {
+        if let Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) = docker.inspect_image(image).await
+        {
+            lacking.push(image.clone());
+        }
+    }
+    lacking
+}
+
+/// Downloads `images` ahead of the units that would, saying each part as it
+/// comes: the run's page can then show it, and systemd's limit on a start
+/// doesn't cut a long one off. What fails here is left to Podman as the unit
+/// starts, which then says why.
+pub async fn fetch(docker: &Docker, images: &[String], progress: &Tracker) {
+    use futures_util::StreamExt;
+    let slow = docker
+        .clone()
+        .with_timeout(Duration::from_secs(PRE_PULL_SECONDS));
+    progress.all_listed(false);
+    let all = tokio::time::timeout(Duration::from_secs(PRE_PULL_SECONDS), async {
+        let mut whole = true;
+        for image in images {
+            let options = bollard::query_parameters::CreateImageOptionsBuilder::new()
+                .from_image(image)
+                .build();
+            let mut pulling = slow.create_image(Some(options), None, None);
+            while let Some(line) = pulling.next().await {
+                match line {
+                    Ok(line) => progress.pulled(&line),
+                    Err(_) => {
+                        whole = false;
+                        break;
+                    }
+                }
+            }
+        }
+        whole
+    })
+    .await;
+    if matches!(all, Ok(true)) {
+        progress.pull_done();
+    }
+}
 
 /// What deploying needs of systemd.
 #[allow(async_fn_in_trait)]
@@ -25,6 +76,16 @@ pub trait Systemd {
     /// Clears a stopped unit's `failed` state, so a removed file's unit
     /// doesn't stay listed as `not-found failed`. Best effort.
     async fn reset_failed(&self, _unit: &str) {}
+    /// Whether the unit runs now, or is on its way to. `Err`: systemd
+    /// couldn't be asked.
+    async fn runs(&self, _unit: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// The container and pod names the unit would take over as it starts
+    /// ([`crate::systemd::replaced_names`]): `(pod, name)`.
+    async fn replaced_names(&self, _unit: &str) -> Result<Vec<(bool, String)>, String> {
+        Ok(Vec::new())
+    }
 }
 
 impl Systemd for Connection {
@@ -39,6 +100,12 @@ impl Systemd for Connection {
     }
     async fn reset_failed(&self, unit: &str) {
         crate::systemd::reset_failed(self, unit).await;
+    }
+    async fn runs(&self, unit: &str) -> Result<bool, String> {
+        crate::systemd::runs(self, unit).await
+    }
+    async fn replaced_names(&self, unit: &str) -> Result<Vec<(bool, String)>, String> {
+        crate::systemd::replaced_names(self, unit).await
     }
 }
 

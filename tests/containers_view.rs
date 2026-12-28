@@ -579,12 +579,15 @@ async fn only_a_container_with_a_newer_image_is_marked() {
     for shown in [
         "Image update available",
         "#circle-arrow-up",
-        "/containers/changes#c-machine-0001-sonarr",
+        // The row's arrow keeps the way back to this list.
+        "/containers/changes?list=",
+        "#c-machine-0001-sonarr",
         "Needs update",
-        "Update all",
     ] {
         assert!(page.body.contains(shown), "{shown}: {}", page.body);
     }
+    // The host isn't connected, so there is nothing for "Update all" to do.
+    assert!(!page.body.contains("Update all"), "{}", page.body);
     // "Needs update" lists only what needs it.
     let only = server
         .get(&mut admin, "/containers?part=containers&show=updates")
@@ -608,14 +611,17 @@ async fn only_a_container_with_a_newer_image_is_marked() {
     assert_eq!(changes.status, StatusCode::OK, "{}", changes.body);
     for shown in [
         "What is changing",
-        "1 container has a newer image; 1 can be updated here.",
-        "value=\"machine-0001/sonarr\"",
+        "1 container has a newer image; none can be updated here.",
+        "(can't be updated here: Not connected)",
         "3.0 → 4.0",
         "This image publishes no release notes.",
         "keeps data in volume tv",
-        "Update 1 container",
     ] {
         assert!(changes.body.contains(shown), "{shown}: {}", changes.body);
+    }
+    // No tick and no button for a host that can be sent nothing.
+    for hidden in ["value=\"machine-0001/sonarr\"", "data-change-go"] {
+        assert!(!changes.body.contains(hidden), "{hidden}: {}", changes.body);
     }
     assert!(
         !changes.body.contains("machine-0001/pihole"),
@@ -970,7 +976,7 @@ async fn apps_on_machines_are_found_added_by_a_prefilled_form_and_hidden_for_goo
     // Nothing is chosen, so no app's key is spoken of yet; the page's script
     // has the words for when one is.
     assert!(!odd.body.contains(">In Sonarr:"), "{}", odd.body);
-    assert!(odd.body.contains("client id:client secret"), "{}", odd.body);
+    assert!(odd.body.contains("Client secret"), "{}", odd.body);
 
     // Hide it: gone from the list, counted, and kept after another look.
     let hide = server

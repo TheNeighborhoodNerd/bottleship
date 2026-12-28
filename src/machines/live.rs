@@ -139,10 +139,14 @@ pub(super) enum Reply {
     /// C5 Task 9: search hits (cleaned again here), a download's size or page.
     Images(ghostship_proto::images::ImagesDone),
     AppFiles(ghostship_proto::app_files::AppFilesDone),
+    ImportFiles(ghostship_proto::import_files::Done),
     /// C5 Task 14: the machine's own templates (cleaned again here), or one's text.
     Templates(ghostship_proto::custom_templates::TemplatesDone),
     /// C5 Task 12: the machine's engine, cleaned again here.
     EngineInfo(Box<ghostship_proto::engine_info::EngineInfo>),
+    OwnFile(Box<ghostship_proto::own_file::OwnFile>),
+    /// "Update Ghostship": started, or why not.
+    OwnUpdate(Option<ghostship_proto::self_update::Blocked>),
 }
 /// The passkeys a host accepts (public `pk1:` lines) and the number the next
 /// approval must name (#610).
@@ -220,7 +224,19 @@ fn keep_passkeys(db: &Db, machine: &str, keys: &[String], once: Option<&str>) {
 /// Requests waiting for their answer, by id (process-wide).
 pub(super) static WAITING: std::sync::LazyLock<Mutex<HashMap<u64, Waiting>>> =
     std::sync::LazyLock::new(Mutex::default);
-pub(super) static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Starts somewhere new each time: a Ghostship may say an id back long
+/// after, and it must not name a request made since a restart.
+pub(super) static NEXT_REQUEST: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+    std::sync::LazyLock::new(|| {
+        let mut bytes = [0u8; 4];
+        // Without randomness: from 1, as ever.
+        let start = getrandom::fill(&mut bytes).map_or(0, |()| u32::from_le_bytes(bytes));
+        std::sync::atomic::AtomicU64::new((u64::from(start) << 16) + 1)
+    });
+
+fn next_request() -> u64 {
+    NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 /// How long Bottleship waits for a Ghostship's answer.
 pub const ANSWER_SECONDS: u64 = 30;
 
@@ -318,7 +334,17 @@ impl Hub {
     /// Sends a request that is answered and waits for the answer. `make`
     /// gets the request's id.
     pub async fn ask(&self, machine: &str, make: impl FnOnce(u64) -> ToGhostship) -> Answer {
-        match self.ask_reply(machine, make).await {
+        self.ask_as(next_request(), machine, make).await
+    }
+
+    /// [`Hub::ask`] under an id already taken.
+    async fn ask_as(
+        &self,
+        id: u64,
+        machine: &str,
+        make: impl FnOnce(u64) -> ToGhostship,
+    ) -> Answer {
+        match self.ask_reply_as(id, machine, ANSWER_SECONDS, make).await {
             Ok(Reply::Result(true, said)) => Answer::Done(said),
             Ok(Reply::Result(false, why)) => Answer::Refused(why),
             Ok(_) => Answer::Done(String::new()),
@@ -354,7 +380,7 @@ impl Hub {
         }
     }
 
-    async fn ask_reply(
+    pub(super) async fn ask_reply(
         &self,
         machine: &str,
         make: impl FnOnce(u64) -> ToGhostship,
@@ -375,7 +401,18 @@ impl Hub {
         seconds: u64,
         make: impl FnOnce(u64) -> ToGhostship,
     ) -> Result<Reply, Answer> {
-        let id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.ask_reply_as(next_request(), machine, seconds, make)
+            .await
+    }
+
+    /// [`Hub::ask_reply_within`] under an id already taken.
+    async fn ask_reply_as(
+        &self,
+        id: u64,
+        machine: &str,
+        seconds: u64,
+        make: impl FnOnce(u64) -> ToGhostship,
+    ) -> Result<Reply, Answer> {
         let (tell, told) = tokio::sync::oneshot::channel();
         WAITING
             .lock()
@@ -409,6 +446,17 @@ impl Hub {
 
     /// Start, stop or restart a container on a machine.
     pub async fn act(&self, machine: &str, action: ContainerAction, container: &str) -> Answer {
+        self.act_as(next_request(), machine, action, container)
+            .await
+    }
+
+    async fn act_as(
+        &self,
+        request: u64,
+        machine: &str,
+        action: ContainerAction,
+        container: &str,
+    ) -> Answer {
         let is_update = action == ContainerAction::Update;
         if is_update {
             expect_update(machine, container);
@@ -416,7 +464,7 @@ impl Hub {
         let asked_for = container.to_string();
         let container = container.to_string();
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::Action(ActionRequest {
                     id,
                     at: crate::web::now(),
@@ -464,7 +512,8 @@ impl Hub {
         self.send(machine, message)
     }
 
-    /// Make a container, or make one again with new settings (C5 Task 4).
+    /// Make a container, or make one again with new settings (C5 Task 4):
+    /// `changed` names the settings an Edit changes, `None` for a new one.
     /// Answered when it starts; the outcome follows like an update's (in
     /// the activity log, alerts if put back or broken).
     pub async fn create(
@@ -472,14 +521,25 @@ impl Hub {
         machine: &str,
         spec: ghostship_proto::create::ContainerSpec,
         from: Option<String>,
-        replace: bool,
+        edit: Option<(Vec<String>, ghostship_proto::create::Removed)>,
         start: bool,
     ) -> Answer {
         let name = spec.name.clone();
         expect_update(machine, &name);
+        let replace = edit.is_some();
+        let (changed, removed) = match edit {
+            Some((changed, removed)) => (Some(changed), removed),
+            None => (None, ghostship_proto::create::Removed::default()),
+        };
+        let request = next_request();
+        if replace {
+            super::note_remake(machine, request);
+        }
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::ContainerCreate(Box::new(ghostship_proto::create::CreateRequest {
+                    changed,
+                    removed,
                     id,
                     at: crate::web::now(),
                     spec,
@@ -498,11 +558,23 @@ impl Hub {
     /// Make a container again from its own settings (C5 Task 4), like
     /// [`Hub::create`].
     pub async fn recreate(&self, machine: &str, container: &str, pull: bool) -> Answer {
+        self.recreate_as(next_request(), machine, container, pull)
+            .await
+    }
+
+    async fn recreate_as(
+        &self,
+        request: u64,
+        machine: &str,
+        container: &str,
+        pull: bool,
+    ) -> Answer {
         expect_update(machine, container);
+        super::note_remake(machine, request);
         let asked_for = container.to_string();
         let container = container.to_string();
         let answer = self
-            .ask(machine, |id| {
+            .ask_as(request, machine, |id| {
                 ToGhostship::Recreate(ghostship_proto::create::RecreateRequest {
                     id,
                     at: crate::web::now(),
@@ -515,6 +587,56 @@ impl Hub {
             forget_update(machine, &asked_for);
         }
         answer
+    }
+
+    /// [`Hub::recreate`], and waits for its outcome as
+    /// [`Hub::act_and_wait`] does.
+    pub async fn recreate_and_wait(&self, machine: &str, container: &str, pull: bool) -> Answer {
+        let (answer, outcome) = self.recreate_started(machine, container, pull).await;
+        self.outcome(answer, outcome).await
+    }
+
+    /// [`Hub::recreate`], with its place in line for the outcome.
+    pub async fn recreate_started(
+        &self,
+        machine: &str,
+        container: &str,
+        pull: bool,
+    ) -> (Answer, Outcome) {
+        let request = next_request();
+        let outcome = self.await_update(machine, container, request);
+        let answer = self.recreate_as(request, machine, container, pull).await;
+        (answer, outcome)
+    }
+
+    /// An update's request, with its place in line for the outcome.
+    pub async fn update_started(&self, machine: &str, container: &str) -> (Answer, Outcome) {
+        let request = next_request();
+        let outcome = self.await_update(machine, container, request);
+        let answer = self
+            .act_as(request, machine, ContainerAction::Update, container)
+            .await;
+        (answer, outcome)
+    }
+
+    /// Waits in line for the outcome of `request`; called before it is sent.
+    fn await_update(&self, machine: &str, container: &str, request: u64) -> Outcome {
+        let connection = OPEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&self.place(machine))
+            .map_or(0, |(number, _)| *number);
+        await_update(machine, container, request, connection)
+    }
+
+    /// What came of an update that `answer` says started (or didn't).
+    pub async fn outcome(&self, answer: Answer, outcome: Outcome) -> Answer {
+        outcome_of(answer, outcome).await.0
+    }
+
+    /// [`Hub::outcome`], and whether a person has to look: see [`answered`].
+    pub async fn outcome_told(&self, answer: Answer, outcome: Outcome) -> (Answer, bool) {
+        outcome_of(answer, outcome).await
     }
 
     /// Rename or remove a container (C5 Task 2).
@@ -545,30 +667,22 @@ impl Hub {
         action: ContainerAction,
         container: &str,
     ) -> Answer {
+        self.act_and_wait_told(machine, action, container).await.0
+    }
+
+    /// [`Hub::act_and_wait`], and whether a person has to look: see
+    /// [`answered`].
+    pub async fn act_and_wait_told(
+        &self,
+        machine: &str,
+        action: ContainerAction,
+        container: &str,
+    ) -> (Answer, bool) {
         if action != ContainerAction::Update {
-            return self.act(machine, action, container).await;
+            return (self.act(machine, action, container).await, false);
         }
-        let (told, outcome) = tokio::sync::oneshot::channel();
-        update_waiters()
-            .entry((machine.to_string(), container.to_string()))
-            .or_default()
-            .push(told);
-        let answer = self.act(machine, action, container).await;
-        if !matches!(answer, Answer::Done(_)) {
-            // No outcome will follow: the receiver goes, so its sender is
-            // dropped at the next outcome.
-            return answer;
-        }
-        match tokio::time::timeout(Duration::from_secs(UPDATE_ANSWER_SECONDS), outcome).await {
-            Ok(Ok((outcome, message))) => {
-                use ghostship_proto::UpdateOutcome;
-                match outcome {
-                    UpdateOutcome::Updated | UpdateOutcome::UpToDate => Answer::Done(message),
-                    _ => Answer::Refused(message),
-                }
-            }
-            _ => Answer::NoAnswer,
-        }
+        let (answer, outcome) = self.update_started(machine, container).await;
+        outcome_of(answer, outcome).await
     }
 
     /// Asks a machine to wake a device (step 52, f154). Only a Ghostship that
@@ -660,10 +774,12 @@ impl Hub {
             .db
             .call(move |db| {
                 let name = machine_name(db, &id)?;
-                crate::events::record(
+                crate::events::record_about(
                     db,
                     crate::events::EventKind::MachineWarning,
                     &words::wrong_codes_alert(&name, for_the_day),
+                    &[crate::events::HOST, id.as_str()].concat(),
+                    false,
                     now,
                 )
             })
@@ -873,12 +989,51 @@ pub const HANDSHAKES_AT_ONCE: usize = 16;
 pub const OUTSIDE_AT_ONCE: usize = 10;
 /// And how many one address (an IPv6 /64) may hold.
 pub const PER_ADDRESS: usize = 3;
+/// Whether a container list is kept. One that comes too soon is dropped,
+/// unless an action or change asked from here still owes it: Ghostship sends
+/// the list it left behind ahead of the answer, whenever that is.
+fn take_list(too_soon: bool, owed: &mut u8) -> bool {
+    if !too_soon {
+        return true;
+    }
+    let due = *owed > 0;
+    *owed = owed.saturating_sub(1);
+    due
+}
+
+/// A container list that came too soon, with when it may be stored. The newest
+/// is kept, at the time the first one set: Ghostship takes a list it sent as
+/// known, and sends an unchanged one again only after 300 s.
+type HeldList = Option<(tokio::time::Instant, FromGhostship)>;
+
+/// Holds `message` back where it wasn't `taken`; a taken list is newer than
+/// any held one, which goes.
+fn hold_list(held: &mut HeldList, taken: bool, message: &FromGhostship) {
+    let due = held.take().map_or_else(
+        || tokio::time::Instant::now() + Duration::from_secs(CONTAINERS_EVERY),
+        |(due, _)| due,
+    );
+    if !taken {
+        *held = Some((due, message.clone()));
+    }
+}
+
+/// A held list goes once the host no longer allows containers: stored after
+/// that, it would bring back the list the new allow list made forgotten.
+fn drop_unallowed_list(held: &mut HeldList, containers_allowed: bool) {
+    if !containers_allowed {
+        *held = None;
+    }
+}
+
 /// Open, proven sessions (a few more than machines, for reconnects).
 pub const SESSIONS_AT_ONCE: usize = 64;
 /// The fewest seconds between two stored readings per machine, and between
 /// two container lists per connection: more often is dropped.
 pub(super) const READINGS_EVERY: u64 = 10;
 pub(super) const CONTAINERS_EVERY: u64 = 5;
+/// The most early container lists a connection is owed at once.
+const LISTS_OWED: u8 = 8;
 /// Seconds between two update reports, or two registry lists, kept from
 /// one machine.
 pub(super) const SHORT_LISTS_EVERY: u64 = 3;
@@ -927,7 +1082,13 @@ pub(super) fn updates_asked() -> std::sync::MutexGuard<'static, UpdatesAsked> {
 
 /// Bulk runs waiting for an update's outcome (C2 task 13), by machine and
 /// container: told the outcome and Ghostship's words once it is accepted.
-type UpdateWaiter = tokio::sync::oneshot::Sender<(ghostship_proto::UpdateOutcome, String)>;
+struct UpdateWaiter {
+    /// The request's id, which a newer Ghostship says back.
+    request: u64,
+    /// The number of the connection it was asked on.
+    connection: u64,
+    told: tokio::sync::oneshot::Sender<(ghostship_proto::UpdateOutcome, String)>,
+}
 #[allow(clippy::type_complexity)]
 static UPDATE_WAITERS: std::sync::LazyLock<Mutex<HashMap<(String, String), Vec<UpdateWaiter>>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -939,24 +1100,86 @@ fn update_waiters() -> std::sync::MutexGuard<'static, HashMap<(String, String), 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// An accepted outcome goes to whoever waits for it (the oldest first).
+/// An update's place in line for its outcome.
+pub struct Outcome(tokio::sync::oneshot::Receiver<(ghostship_proto::UpdateOutcome, String)>);
+
+/// Waits in line for an update's outcome; called before the request is sent.
+pub(super) fn await_update(
+    machine: &str,
+    container: &str,
+    request: u64,
+    connection: u64,
+) -> Outcome {
+    let (told, outcome) = tokio::sync::oneshot::channel();
+    update_waiters()
+        .entry((machine.to_string(), container.to_string()))
+        .or_default()
+        .push(UpdateWaiter {
+            request,
+            connection,
+            told,
+        });
+    Outcome(outcome)
+}
+
+/// What came of an update: `answer` says whether it started.
+async fn outcome_of(answer: Answer, outcome: Outcome) -> (Answer, bool) {
+    if !matches!(answer, Answer::Done(_)) {
+        // No outcome will follow: the receiver goes, so its sender is
+        // dropped at the next outcome.
+        return (answer, false);
+    }
+    match tokio::time::timeout(Duration::from_secs(UPDATE_ANSWER_SECONDS), outcome.0).await {
+        Ok(Ok((outcome, message))) => answered(outcome, message),
+        _ => (Answer::NoAnswer, false),
+    }
+}
+
+/// A host's result as an answer, and whether a person has to look: the update
+/// broke, or how it ended isn't known.
+pub(crate) fn answered(outcome: ghostship_proto::UpdateOutcome, message: String) -> (Answer, bool) {
+    use ghostship_proto::UpdateOutcome;
+    match outcome {
+        UpdateOutcome::Updated | UpdateOutcome::UpToDate => (Answer::Done(message), false),
+        UpdateOutcome::Broken => (Answer::Refused(message), true),
+        _ => (Answer::Refused(message), false),
+    }
+}
+
+/// The most of a host's answer that is kept: enough for a whole refusal from
+/// systemd or an engine, which a page folds away (#684).
+const MAX_SAID: usize = 1000;
+
+/// An accepted outcome goes to whoever waits for it: the one that asked
+/// `request`. An older Ghostship says no id: the oldest waiter then, and for
+/// one from a summary of time away (`away_on`, its connection's number) only
+/// one asked before that connection.
 pub(super) fn update_finished(
     machine: &str,
     container: &str,
+    request: Option<u64>,
+    away_on: Option<u64>,
     outcome: ghostship_proto::UpdateOutcome,
     message: &str,
 ) {
     let mut waiters = update_waiters();
     // Those who stopped waiting are dropped on the way.
     waiters.retain(|_, list| {
-        list.retain(|waiter| !waiter.is_closed());
+        list.retain(|waiter| !waiter.told.is_closed());
         !list.is_empty()
     });
     let key = (machine.to_string(), container.to_string());
     if let Some(list) = waiters.get_mut(&key) {
-        if !list.is_empty() {
-            let waiter = list.remove(0);
-            let _ = waiter.send((outcome, words::redact(message).chars().take(300).collect()));
+        let theirs = list.iter().position(|waiter| match request {
+            Some(request) => waiter.request == request,
+            None => away_on.is_none_or(|on| waiter.connection < on),
+        });
+        if let Some(at) = theirs {
+            let waiter = list.remove(at);
+            let _ = waiter.told.send((
+                outcome,
+                words::redact(message).chars().take(MAX_SAID).collect(),
+            ));
         }
         if list.is_empty() {
             waiters.remove(&key);
@@ -1278,7 +1501,20 @@ pub(super) async fn store(
                 outcome,
                 message,
                 keeps_mark,
-            } => record_update(db, &id, &key, container, *outcome, message, *keeps_mark, now),
+                request,
+            } => record_update(
+                db,
+                &id,
+                &key,
+                &ghostship_proto::AwayUpdate {
+                    container: container.clone(),
+                    outcome: *outcome,
+                    message: message.clone(),
+                    request: *request,
+                },
+                *keeps_mark,
+                now,
+            ),
             FromGhostship::Away(summary) => record_away(db, &id, &key, summary, now),
             FromGhostship::Devices { devices, .. } => record_devices(db, &id, &key, devices, now),
             FromGhostship::Security(report) => record_security(db, &id, &key, report, now),
@@ -1302,6 +1538,10 @@ pub(super) async fn store(
                 Ok(ok)
             }),
             FromGhostship::Forgotten
+            | FromGhostship::UpdateProgress(_)
+            | FromGhostship::SelfUpdateStatus(_)
+            | FromGhostship::SelfUpdateAnswer { .. }
+            | FromGhostship::SelfUpdateDone(_)
             | FromGhostship::Result { .. }
             | FromGhostship::LogLines { .. }
             | FromGhostship::Inventory(_)
@@ -1331,9 +1571,11 @@ pub(super) async fn store(
             | FromGhostship::StackFiles(_)
             | FromGhostship::StackDone(_)
             | FromGhostship::EngineInfo { .. }
+            | FromGhostship::OwnFile { .. }
             | FromGhostship::Events { .. }
             | FromGhostship::Images { .. }
             | FromGhostship::AppFiles { .. }
+            | FromGhostship::ImportFiles { .. }
             | FromGhostship::Templates { .. }
             // C5 Task 8: relayed to the console's browser, never stored.
             | FromGhostship::TerminalOutput(_)
@@ -1452,7 +1694,7 @@ pub async fn serve_session(
     // Step 52: device names only from a Ghostship that says it sends them.
     let wants_names = names_understood(&greeting);
     // Step 52: the service check and wake, only for a Ghostship that knows them.
-    let features = |word: &str| matches!(&greeting, FromGhostship::Hello { features, .. } if features.iter().take(crate::machines::MAX_WORDS).any(|w| w == word));
+    let features = |word: &str| matches!(&greeting, FromGhostship::Hello { features, .. } if features.iter().take(crate::machines::MAX_FEATURES).any(|w| w == word));
     let knows_services = features(ghostship_proto::services::FEATURE_SERVICES);
     let mut checks_services = knows_services
         && matches!(&greeting, FromGhostship::Hello { allowed, .. } if allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "services"));
@@ -1460,6 +1702,9 @@ pub async fn serve_session(
     let wakes = features(ghostship_proto::services::FEATURE_WAKE);
     keep_code_ready(&db, &machine, None);
     keep_by_code(&db, &machine, None);
+    super::own_update_run::keep_status(&db, &machine, None);
+    super::own_update_run::came_back(&db, &machine).await;
+    let mut last_outcome: Option<(u64, Instant)> = None;
     {
         let mut known = PASSKEYS
             .lock()
@@ -1475,7 +1720,7 @@ pub async fn serve_session(
     let listed: Vec<String> = match &greeting {
         FromGhostship::Hello { features, .. } => features
             .iter()
-            .take(crate::machines::MAX_WORDS)
+            .take(crate::machines::MAX_FEATURES)
             .cloned()
             .collect(),
         _ => Vec::new(),
@@ -1545,6 +1790,21 @@ pub async fn serve_session(
     if !send_within(&mut socket, Message::Binary(sealed.into())).await {
         return;
     }
+    // Before anything that brings a summary of time away, so its update
+    // results can say which request each ends.
+    if listed
+        .iter()
+        .any(|word| word == ghostship_proto::FEATURE_UPDATE_IDS)
+    {
+        let Ok(sealed) = channel.seal(&ToGhostship::UpdateIds(Ping {
+            at: crate::web::now(),
+        })) else {
+            return;
+        };
+        if !send_within(&mut socket, Message::Binary(sealed.into())).await {
+            return;
+        }
+    }
     if let Some(security) = security {
         let Ok(sealed) = channel.seal(&security) else {
             return;
@@ -1604,6 +1864,16 @@ pub async fn serve_session(
         (
             ghostship_proto::registries::FEATURE_REGISTRIES,
             ToGhostship::RegistriesWanted,
+        ),
+        // #686: without this, Ghostship tells nothing of its updates.
+        (
+            ghostship_proto::progress::FEATURE_UPDATE_PROGRESS,
+            ToGhostship::ProgressAsk,
+        ),
+        // After progress, so a run going on is told of from the start.
+        (
+            ghostship_proto::self_update::FEATURE_SELF_UPDATE,
+            ToGhostship::SelfUpdateAsk,
         ),
     ] {
         if !listed.iter().any(|given| given == feature) {
@@ -1714,6 +1984,9 @@ pub async fn serve_session(
     let mut last_allowed: Option<(Vec<String>, Option<i64>)> = None;
     let mut allowed_stores: Vec<Instant> = Vec::new();
     let mut pending_allowed: Option<FromGhostship> = None;
+    // Lists an action or change asked from here may send ahead of its answer.
+    let mut lists_owed: u8 = 0;
+    let mut held_list: HeldList = None;
     let too_soon = |last: &Option<Instant>, every: u64| {
         last.is_some_and(|at| at.elapsed() < Duration::from_secs(every))
     };
@@ -1741,6 +2014,14 @@ pub async fn serve_session(
                 let Ok(sealed) = channel.seal(&ToGhostship::Ping(Ping { at: crate::web::now() })) else { break };
                 if !send_within(&mut socket, Message::Binary(sealed.into())).await {
                     break;
+                }
+            }
+            () = tokio::time::sleep_until(held_list.as_ref().map_or_else(tokio::time::Instant::now, |held| held.0)), if held_list.is_some() => {
+                if let Some((_, held)) = held_list.take() {
+                    last_containers = Some(Instant::now());
+                    if store(&db, &machine, key, held).await == Some(false) {
+                        break;
+                    }
                 }
             }
             _ = host_watch_timer.tick(), if watches_host => {
@@ -1832,6 +2113,9 @@ pub async fn serve_session(
                 if let ToGhostship::ScanAsk(ask) = &request {
                     scan_asked.push_front(ask.id);
                     scan_asked.truncate(4);
+                }
+                if matches!(request, ToGhostship::Action(_) | ToGhostship::ContainerChange(_)) {
+                    lists_owed = lists_owed.saturating_add(1).min(LISTS_OWED);
                 }
                 let forget = matches!(request, ToGhostship::Forget(_));
                 let Ok(sealed) = channel.seal(&request) else { break };
@@ -2039,6 +2323,39 @@ pub async fn serve_session(
                     }
                     continue;
                 }
+                // #686: an update's progress is kept in memory, for the run
+                // that asked for that update.
+                if let FromGhostship::UpdateProgress(progress) = message {
+                    super::progress::take(&machine, progress);
+                    continue;
+                }
+                // "Update Ghostship": whether it can, and what the last one did.
+                if let FromGhostship::SelfUpdateStatus(status) = message {
+                    super::own_update_run::keep_status(&db, &machine, Some(status));
+                    continue;
+                }
+                if let FromGhostship::SelfUpdateDone(outcome) = message {
+                    // Said once a session: the same one again at once, or a
+                    // stream of them, is dropped.
+                    let run = outcome.run;
+                    if last_outcome.is_some_and(|(last, at)| {
+                        at.elapsed() < Duration::from_millis(if last == run { 5000 } else { 200 })
+                    }) {
+                        continue;
+                    }
+                    last_outcome = Some((run, Instant::now()));
+                    match super::own_update_run::take_outcome(&db, &machine, outcome).await {
+                        Ok(kept) => {
+                            let Ok(sealed) = channel.seal(&kept) else { break };
+                            if !send_within(&mut socket, Message::Binary(sealed.into())).await {
+                                break;
+                            }
+                        }
+                        // Not confirmed: the host says it again.
+                        Err(error) => eprintln!("How a Ghostship's update ended couldn't be stored: {error}"),
+                    }
+                    continue;
+                }
                 // C3: a stack's files go to the admin who asked, never stored.
                 if let FromGhostship::StackFiles(page) = message {
                     if asked_here(page.id) {
@@ -2049,10 +2366,21 @@ pub async fn serve_session(
                 // Readings too often are dropped; Hello came once already,
                 // and "forgotten" only ever follows a Forget (which ends the
                 // connection), so neither is kept here.
+                // #683: a Ghostship older than the check says it only as it
+                // refuses.
+                if let FromGhostship::Result { ok: false, message: said, .. }
+                | FromGhostship::Updated { message: said, .. } = &message
+                    && words::short_reason(said).is_some()
+                {
+                    let id = machine.clone();
+                    if let Err(error) = db.call(move |db| crate::machines::note_bus_blocked(db, &id)).await {
+                        eprintln!("A machine's AppArmor refusal couldn't be noted: {error}");
+                    }
+                }
                 // An answer goes to whoever is waiting for it (only answers
                 // to this machine's own requests count).
                 let reply = match &message {
-                    FromGhostship::Result { id, ok, message: said } => Some((*id, Reply::Result(*ok, clean(said, 300)))),
+                    FromGhostship::Result { id, ok, message: said } => Some((*id, Reply::Result(*ok, clean(said, MAX_SAID)))),
                     FromGhostship::LogLines { id, lines } => Some((
                         *id,
                         Reply::Lines(
@@ -2123,10 +2451,17 @@ pub async fn serve_session(
                     FromGhostship::AppFiles { id, done } => {
                         Some((*id, Reply::AppFiles(done.clone())))
                     }
+                    FromGhostship::ImportFiles { id, done } => {
+                        Some((*id, Reply::ImportFiles(done.clone())))
+                    }
                     FromGhostship::Events { id, events, cut } => {
                         let (kept, also_cut) = ghostship_proto::events::clean(events);
                         Some((*id, Reply::Events(kept, *cut || also_cut)))
                     }
+                    FromGhostship::OwnFile { id, file } => Some((
+                        *id,
+                        Reply::OwnFile(Box::new(ghostship_proto::own_file::clean(file))),
+                    )),
                     FromGhostship::EngineInfo { id, info } => Some((
                         *id,
                         Reply::EngineInfo(Box::new(ghostship_proto::engine_info::clean(info))),
@@ -2136,6 +2471,7 @@ pub async fn serve_session(
                         Reply::Pruned(super::asks::cleaned_pruned(removed, kept, *freed)),
                     )),
                     FromGhostship::Pods { id, pods } => Some((*id, Reply::Pods(super::asks::cleaned_pods(pods)))),
+                    FromGhostship::SelfUpdateAnswer { id, refused } => Some((*id, Reply::OwnUpdate(*refused))),
                     FromGhostship::StackDone(done) => Some((done.id, Reply::StackDone(Box::new(super::asks::cleaned_done(done))))),
                     _ => None,
                 };
@@ -2181,12 +2517,18 @@ pub async fn serve_session(
                     | FromGhostship::LogsPage(_)
                     | FromGhostship::Pods { .. }
                     | FromGhostship::Stacks(_)
+                    | FromGhostship::UpdateProgress(_)
+                    | FromGhostship::SelfUpdateStatus(_)
+                    | FromGhostship::SelfUpdateAnswer { .. }
+                    | FromGhostship::SelfUpdateDone(_)
                     | FromGhostship::StackFiles(_)
                     | FromGhostship::StackDone(_)
                     | FromGhostship::EngineInfo { .. }
+                    | FromGhostship::OwnFile { .. }
                     | FromGhostship::Events { .. }
                     | FromGhostship::Images { .. }
                     | FromGhostship::AppFiles { .. }
+                    | FromGhostship::ImportFiles { .. }
                     | FromGhostship::Templates { .. } => false,
                     // C5 Task 8: straight to the console's browser, only
                     // for a console opened on this machine; never stored.
@@ -2203,6 +2545,7 @@ pub async fn serve_session(
                         // Turned on or off with the host's code (#628):
                         // asked from now on, or not any more.
                         let has = |word: &str| allowed.iter().take(crate::machines::MAX_WORDS).any(|one| one == word);
+                        drop_unallowed_list(&mut held_list, has("containers"));
                         watches_host = knows_host_watch && has("hostwatch");
                         checks_services = knows_services && has("services");
                         reads_lldp = knows_lldp && has("lldp");
@@ -2247,17 +2590,21 @@ pub async fn serve_session(
                         .and_then(|kind| last_matches.get(kind).copied())
                         .flatten()
                         .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)),
-                    FromGhostship::Containers { .. } => !too_soon(&last_containers, CONTAINERS_EVERY),
+                    FromGhostship::Containers { .. } => {
+                        let taken = take_list(too_soon(&last_containers, CONTAINERS_EVERY), &mut lists_owed);
+                        hold_list(&mut held_list, taken, &message);
+                        taken
+                    }
                     // Sent every 10 minutes: one a few minutes is plenty.
                     FromGhostship::Devices { .. } => {
                         !too_soon(&last_devices, DEVICES_EVERY) && take_devices(&machine)
                     }
                     // An update's outcome: a few a minute at most (a
                     // Ghostship can't fill the activity log).
-                    FromGhostship::Updated { container, outcome, message, .. } => {
+                    FromGhostship::Updated { container, outcome, message, request, .. } => {
                         let taken = take_update(&machine, container);
                         if taken {
-                            update_finished(&machine, container, *outcome, message);
+                            update_finished(&machine, container, *request, None, *outcome, message);
                         }
                         taken
                     }
@@ -2268,7 +2615,13 @@ pub async fn serve_session(
                     // per machine (kept across reconnections). One already
                     // stored is only confirmed again.
                     FromGhostship::Away(summary) => match away_gate(&machine, summary.id) {
-                        AwayGate::Store => true,
+                        AwayGate::Store => {
+                            // An update that ended while the link was down.
+                            for update in summary.updates.iter().take(ghostship_proto::MAX_AWAY_UPDATES) {
+                                update_finished(&machine, &update.container, update.request, Some(number), update.outcome, &update.message);
+                            }
+                            true
+                        }
                         AwayGate::AlreadyStored => {
                             let Ok(sealed) = channel.seal(&ToGhostship::AwayKept(ghostship_proto::AwayKept { at: crate::web::now(), id: summary.id })) else { break };
                             if !send_within(&mut socket, Message::Binary(sealed.into())).await {
@@ -2320,4 +2673,66 @@ pub async fn serve_session(
     }
     hub.close(&machine, number);
     send_within(&mut socket, Message::Close(None)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_early_list_is_taken_only_as_often_as_one_was_asked_for() {
+        let mut owed = 0;
+        assert!(take_list(false, &mut owed));
+        assert!(!take_list(true, &mut owed));
+        owed = 1;
+        assert!(take_list(false, &mut owed), "a due list uses nothing");
+        assert!(take_list(true, &mut owed));
+        assert!(!take_list(true, &mut owed));
+    }
+
+    #[test]
+    fn a_list_that_comes_too_soon_is_held_and_the_newest_wins() {
+        let list = |why: &str| FromGhostship::Containers {
+            at: 0,
+            containers: Vec::new(),
+            problem: Some(why.to_string()),
+        };
+        let mut held: HeldList = None;
+        hold_list(&mut held, false, &list("first"));
+        let due = held.as_ref().map(|held| held.0);
+        hold_list(&mut held, false, &list("second"));
+        assert_eq!(
+            held.as_ref().map(|held| held.0),
+            due,
+            "no later than before"
+        );
+        assert_eq!(held.as_ref().map(|held| &held.1), Some(&list("second")));
+        hold_list(&mut held, true, &list("third"));
+        assert!(held.is_none());
+        hold_list(&mut held, false, &list("fourth"));
+        drop_unallowed_list(&mut held, true);
+        assert!(held.is_some(), "still allowed");
+        drop_unallowed_list(&mut held, false);
+        assert!(held.is_none(), "containers were withdrawn");
+    }
+
+    #[test]
+    fn a_result_goes_to_the_request_it_ends() {
+        use ghostship_proto::UpdateOutcome::{PutBack, Updated};
+        let got = |waiting: &mut Outcome| waiting.0.try_recv().ok().map(|(outcome, _)| outcome);
+        let mut first = await_update("m-ids", "web", 1, 5);
+        let mut second = await_update("m-ids", "web", 2, 5);
+        update_finished("m-ids", "web", Some(2), None, Updated, "");
+        assert_eq!(got(&mut first), None);
+        assert_eq!(got(&mut second), Some(Updated));
+        // One of a request nobody waits for ends nothing.
+        update_finished("m-ids", "web", Some(9), Some(8), PutBack, "");
+        assert_eq!(got(&mut first), None);
+        // Without an id, a summary can't end what was asked on its own
+        // connection, only what was asked before it.
+        update_finished("m-ids", "web", None, Some(5), PutBack, "");
+        assert_eq!(got(&mut first), None);
+        update_finished("m-ids", "web", None, Some(6), PutBack, "");
+        assert_eq!(got(&mut first), Some(PutBack));
+    }
 }

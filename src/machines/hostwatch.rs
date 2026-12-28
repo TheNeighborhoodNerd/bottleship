@@ -64,7 +64,7 @@ pub fn short(key: &str) -> String {
 /// allows it.
 pub fn wanted(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, allowed, .. }
-        if features.iter().take(crate::machines::MAX_WORDS).any(|w| w == ghostship_proto::inventory::FEATURE_HOSTWATCH)
+        if features.iter().take(crate::machines::MAX_FEATURES).any(|w| w == ghostship_proto::inventory::FEATURE_HOSTWATCH)
             && allowed.iter().take(crate::machines::MAX_WORDS).any(|w| w == "hostwatch"))
 }
 

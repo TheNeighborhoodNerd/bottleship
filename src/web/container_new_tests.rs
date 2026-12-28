@@ -2,6 +2,7 @@
 
 use super::*;
 use ghostship_proto::create::FEATURE_CREATE as CREATE_FEATURE;
+use ghostship_proto::create::FEATURE_EDIT_KEEPS;
 
 fn machine(features: &[&str], allowed: &[&str]) -> Machine {
     Machine {
@@ -30,6 +31,7 @@ fn machine(features: &[&str], allowed: &[&str]) -> Machine {
 fn container(protected: bool) -> ghostship_proto::Container {
     ghostship_proto::Container {
         oom_killed: false,
+        pod: None,
         name: "web".into(),
         image: "nginx:1".into(),
         state: "running".into(),
@@ -154,4 +156,38 @@ fn a_port_written_with_0_is_said_on_the_form() {
     for ports in ["", "8080:80/tcp", "127.0.0.1:8080:80"] {
         assert!(!unnumbered(&form(ports)), "{ports}");
     }
+}
+
+#[test]
+fn the_engine_is_waited_for_where_only_its_name_says_there_is_a_form() {
+    let short = Some(std::time::Duration::from_secs(4));
+    let creates = machine(&[CREATE_FEATURE], &["containers", "create"]);
+    assert_eq!(engine_wait(short, &creates), short);
+    let nothing = machine(&[], &["containers"]);
+    assert_eq!(engine_wait(short, &nothing), short);
+    let stacks = machine(&[], &["containers", "stack_write", "stack_powers"]);
+    assert_eq!(engine_wait(short, &stacks), None);
+    assert_eq!(engine_wait(None, &creates), None);
+}
+
+#[test]
+fn edit_waits_for_a_ghostship_that_keeps_the_settings_and_duplicate_stays_off() {
+    let older = vec![CREATE_FEATURE.to_string()];
+    let newer = vec![FEATURE_EDIT_KEEPS.to_string()];
+    for from in [Some("web"), None] {
+        assert_eq!(
+            copying_off(Mode::Edit, from, &older),
+            Some(words::FORM_EDIT_OFF)
+        );
+        assert_eq!(copying_off(Mode::Edit, from, &newer), None);
+        for features in [&older, &newer] {
+            assert_eq!(
+                copying_off(Mode::Duplicate, from, features),
+                Some(words::FORM_COPY_OFF)
+            );
+        }
+    }
+    // A request made by hand: Add that names a container to copy from.
+    assert!(copying_off(Mode::Add, Some("web"), &newer).is_some());
+    assert_eq!(copying_off(Mode::Add, None, &older), None);
 }

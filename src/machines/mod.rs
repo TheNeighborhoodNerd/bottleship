@@ -30,8 +30,12 @@ pub mod limits;
 pub mod links;
 pub mod map;
 pub mod notes;
+pub mod own_update;
+pub mod own_update_run;
+pub mod own_update_words;
 pub mod portainer;
 pub mod portainer_words;
+pub mod progress;
 pub mod range;
 pub mod reach;
 pub mod registries;
@@ -83,9 +87,10 @@ const PING_SECONDS: u64 = 45;
 /// The largest WebSocket message accepted.
 pub const MAX_MESSAGE: usize = ghostship_proto::MAX_MESSAGE + 1024;
 const DAY: i64 = 24 * 60 * 60;
-/// The most allow words or feature words read from one hello (Ghostship's
-/// lists grow with the container work, so there is room to spare).
+/// The most allow words read from one hello (Ghostship's list grows with the
+/// container work, so there is room to spare).
 pub const MAX_WORDS: usize = 64;
+pub use ghostship_proto::MAX_FEATURES;
 
 /// One machine, as the pages show it.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +145,14 @@ impl Machine {
         self.features
             .iter()
             .any(|feature| feature == ghostship_proto::FEATURE_OLD_FILE)
+    }
+
+    /// Whether AppArmor keeps its Ghostship off the system bus (#683): it
+    /// said so at its Hello, or a refusal did since.
+    pub fn bus_blocked(&self) -> bool {
+        self.features
+            .iter()
+            .any(|feature| feature == ghostship_proto::FEATURE_BUS_BLOCKED)
     }
 
     /// Whether the machine allows a rename or remove (`word`) and its
@@ -427,6 +440,18 @@ fn wrong_try(db: &Connection, code_id: &str) -> rusqlite::Result<()> {
 /// The most characters of a machine's stored allow list (migration 0167).
 pub const MAX_ALLOWED_CHARS: usize = 2000;
 
+/// A refusal in AppArmor's words says what a Ghostship older than this check
+/// didn't (#683). Kept with the host's features, so its next Hello, after the
+/// line is added, takes it away again.
+pub fn note_bus_blocked(db: &Connection, machine: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE machines SET features = CASE WHEN features = '' THEN ?2 ELSE features || ',' || ?2 END
+          WHERE id = ?1 AND instr(',' || features || ',', ',' || ?2 || ',') = 0",
+        (machine, ghostship_proto::FEATURE_BUS_BLOCKED),
+    )?;
+    Ok(())
+}
+
 /// Words joined with commas, whole words only: one that would not fit is
 /// left out with those after it, never cut in two (a cut word could read as
 /// another).
@@ -576,7 +601,7 @@ fn hello(
         .collect();
     let features: Vec<String> = features
         .iter()
-        .take(MAX_WORDS)
+        .take(MAX_FEATURES)
         .map(|word| clean(word, 30).replace(',', ""))
         .filter(|word| !word.is_empty())
         .collect();
@@ -593,7 +618,7 @@ fn hello(
             clean(arch, 20),
             join_words(&allowed, MAX_ALLOWED_CHARS),
             now,
-            join_words(&features, 1000),
+            join_words(&features, ghostship_proto::MAX_FEATURES_LENGTH),
         ),
     )? == 1;
     // No longer allowed while it was away: its inventory goes (step 51).
@@ -711,7 +736,7 @@ fn take_devices(machine: &str) -> bool {
 /// it may be sent [`ToGhostship::NamesWanted`].
 pub fn names_understood(hello: &FromGhostship) -> bool {
     matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_NAMES))
+        if features.iter().take(crate::machines::MAX_FEATURES).any(|word| word == ghostship_proto::FEATURE_NAMES))
 }
 
 /// The name a machine found for a device, and how (step 52): the one the
@@ -865,7 +890,7 @@ const MAX_ADDRESSES: usize = 6;
 /// connection on a message it doesn't know).
 fn security_wanted(hello: &FromGhostship, now: i64) -> Option<ToGhostship> {
     let listed = matches!(hello, FromGhostship::Hello { features, .. }
-        if features.iter().take(crate::machines::MAX_WORDS).any(|word| word == ghostship_proto::FEATURE_SECURITY));
+        if features.iter().take(crate::machines::MAX_FEATURES).any(|word| word == ghostship_proto::FEATURE_SECURITY));
     listed.then_some(ToGhostship::SecurityWanted(Ping { at: now }))
 }
 
@@ -1137,9 +1162,7 @@ fn record_update(
     db: &Connection,
     machine: &str,
     key: &[u8; KEY_LEN],
-    container: &str,
-    outcome: ghostship_proto::UpdateOutcome,
-    message: &str,
+    update: &ghostship_proto::AwayUpdate,
     keeps_mark: bool,
     now: i64,
 ) -> rusqlite::Result<bool> {
@@ -1147,13 +1170,19 @@ fn record_update(
     if !seen(&transaction, machine, key, now)? {
         return Ok(false);
     }
+    // Sent again (a dropped link leaves a Ghostship unsure it arrived).
+    if already_recorded(db, machine, update.request) {
+        transaction.commit()?;
+        return Ok(true);
+    }
+    let outcome = update.outcome;
     let name: String = transaction.query_row(
         "SELECT name FROM machines WHERE id = ?1",
         [machine],
         |row| row.get(0),
     )?;
-    let container = clean(container, 128);
-    let message = clean(message, 300);
+    let container = clean(&update.container, 128);
+    let message = clean(&update.message, 300);
     crate::auth::record_system_change(
         &transaction,
         now,
@@ -1175,6 +1204,17 @@ fn record_update(
             (machine, &container),
         )?;
     }
+    let remade = update
+        .request
+        .is_some_and(|request| was_remake(machine, request));
+    updates::note_outcome(
+        &transaction,
+        machine,
+        &container,
+        outcome,
+        remade,
+        keeps_mark,
+    )?;
     let alert = match outcome {
         ghostship_proto::UpdateOutcome::PutBack => Some(crate::events::EventKind::UpdatePutBack),
         ghostship_proto::UpdateOutcome::Broken => Some(crate::events::EventKind::UpdateBroken),
@@ -1192,14 +1232,73 @@ fn record_update(
         )?;
     }
     transaction.commit()?;
+    recorded(db, machine, update.request);
     Ok(true)
 }
 
-/// How often one machine's summary of time away is accepted.
-const AWAY_EVERY: Duration = Duration::from_secs(10 * 60);
+/// The requests lately sent that make a container again rather than update
+/// it (a Recreate, an Edit), by machine.
+static REMAKES: std::sync::LazyLock<Mutex<VecDeque<(String, u64)>>> =
+    std::sync::LazyLock::new(Mutex::default);
 
-/// Per machine: when a summary was last stored, and the ids lately stored.
-type Aways = HashMap<String, (Instant, VecDeque<u64>)>;
+fn note_remake(machine: &str, request: u64) {
+    let mut remakes = REMAKES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    remakes.push_back((machine.to_string(), request));
+    while remakes.len() > 200 {
+        remakes.pop_front();
+    }
+}
+
+fn was_remake(machine: &str, request: u64) -> bool {
+    REMAKES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|(of, id)| of == machine && *id == request)
+}
+
+/// The request ids of the update results lately written down, by database
+/// and machine.
+type Recorded = HashMap<(std::path::PathBuf, String), VecDeque<u64>>;
+static RECORDED: std::sync::LazyLock<Mutex<Recorded>> = std::sync::LazyLock::new(Mutex::default);
+
+fn already_recorded(db: &Connection, machine: &str, request: Option<u64>) -> bool {
+    let (Some(request), Some(path)) = (request, db.path()) else {
+        return false;
+    };
+    RECORDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(path.into(), machine.to_string()))
+        .is_some_and(|ids| ids.contains(&request))
+}
+
+fn recorded(db: &Connection, machine: &str, request: Option<u64>) {
+    let (Some(request), Some(path)) = (request, db.path()) else {
+        return;
+    };
+    let mut recorded = RECORDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ids = recorded
+        .entry((path.into(), machine.to_string()))
+        .or_default();
+    ids.push_back(request);
+    while ids.len() > 100 {
+        ids.pop_front();
+    }
+}
+
+/// A machine's summaries of time away are accepted [`AWAY_MOST`] times in
+/// this long: the one after a reconnection, and what settled just after it.
+const AWAY_EVERY: Duration = Duration::from_secs(10 * 60);
+const AWAY_MOST: usize = 3;
+
+/// Per machine: the summaries taken lately (when, which), and the ids lately
+/// stored.
+type Aways = HashMap<String, (VecDeque<(Instant, u64)>, VecDeque<u64>)>;
 static AWAYS: std::sync::LazyLock<Mutex<Aways>> = std::sync::LazyLock::new(Mutex::default);
 
 enum AwayGate {
@@ -1208,47 +1307,127 @@ enum AwayGate {
     TooSoon,
 }
 
-/// Whether to store a summary: once per id, at most one every few minutes
-/// per machine. Storing takes the place at once (under the lock), so
-/// several connections at the same moment can't all pass.
+/// Whether to store a summary: once per id, and only so many in a while per
+/// machine. Storing takes a place at once (under the lock), so several
+/// connections at the same moment can't all pass.
 fn away_gate(machine: &str, id: u64) -> AwayGate {
     let mut aways = AWAYS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match aways.get(machine) {
-        Some((_, ids)) if ids.contains(&id) => AwayGate::AlreadyStored,
-        Some((at, _)) if at.elapsed() < AWAY_EVERY => AwayGate::TooSoon,
-        _ => {
-            aways
-                .entry(machine.to_string())
-                .or_insert_with(|| (Instant::now(), VecDeque::new()))
-                .0 = Instant::now();
-            AwayGate::Store
-        }
+    let (taken, stored) = aways.entry(machine.to_string()).or_default();
+    if stored.contains(&id) {
+        return AwayGate::AlreadyStored;
     }
+    taken.retain(|(at, _)| at.elapsed() < AWAY_EVERY);
+    // The same one, still being stored, or too many.
+    if taken.len() >= AWAY_MOST || taken.iter().any(|(_, one)| *one == id) {
+        return AwayGate::TooSoon;
+    }
+    taken.push_back((Instant::now(), id));
+    AwayGate::Store
 }
 
 fn away_stored(machine: &str, id: u64) {
     let mut aways = AWAYS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (at, ids) = aways
-        .entry(machine.to_string())
-        .or_insert_with(|| (Instant::now(), VecDeque::new()));
-    *at = Instant::now();
+    let (_, ids) = aways.entry(machine.to_string()).or_default();
     ids.push_back(id);
     while ids.len() > 10 {
         ids.pop_front();
     }
 }
 
+/// A disk, sensor or container in an away summary, set against what
+/// Bottleship has already told of it.
+struct AwayCondition {
+    kind: conditions::Kind,
+    /// As the live readings keep it, with how bad it is by this machine's own
+    /// limits. `None`: under them, so not a problem here.
+    found: Option<conditions::Found>,
+    /// The level already told, if it was.
+    kept: Option<conditions::Level>,
+}
+
+impl AwayCondition {
+    /// Not told before, or worse than what was.
+    fn news(&self) -> Option<&conditions::Found> {
+        self.found
+            .as_ref()
+            .filter(|found| self.kept.is_none_or(|kept| found.level > kept))
+    }
+}
+
+/// The condition an away item is about. `None`: not one Bottleship keeps
+/// (host watch, Suricata).
+fn away_condition(
+    db: &Connection,
+    machine: &str,
+    limits: &limits::Limits,
+    item: &ghostship_proto::AwayItem,
+) -> rusqlite::Result<Option<AwayCondition>> {
+    use conditions::{Found, Kind, Level};
+    use ghostship_proto::AwayKind;
+    let (kind, subject) = match item.kind {
+        AwayKind::Disk { .. } => (Kind::Disk, clean(&item.subject, 60)),
+        AwayKind::Temperature { .. } => (Kind::Temperature, clean(&item.subject, 60)),
+        AwayKind::Container { .. } => (Kind::Container, clean(&item.subject, 100)),
+        _ => return Ok(None),
+    };
+    let kept = conditions::levels(db, machine, kind)?
+        .get(&subject)
+        .copied();
+    let judged = match item.kind {
+        AwayKind::Disk { percent } => ghostship_proto::conditions::disk_level_with(
+            percent,
+            kept,
+            limits.disk.warning,
+            limits.disk.critical,
+        )
+        .map(|level| (level, words::condition_disk(&subject, percent))),
+        AwayKind::Temperature { celsius } => {
+            // The host already saw it held; here only the limits differ.
+            let margin = if kept.is_some() {
+                f64::from(ghostship_proto::conditions::HOT_MARGIN)
+            } else {
+                0.0
+            };
+            let reading = f64::from(celsius);
+            if reading >= limits.hot.critical {
+                Some(Level::Critical)
+            } else if reading >= limits.hot.warning - margin {
+                Some(Level::Warning)
+            } else {
+                None
+            }
+            .map(|level| (level, words::condition_hot(&subject, celsius)))
+        }
+        AwayKind::Container { trouble } => {
+            Some((item.worst, words::condition_trouble(&subject, trouble)))
+        }
+        _ => None,
+    };
+    Ok(Some(AwayCondition {
+        kind,
+        found: judged.map(|(level, detail)| Found {
+            subject,
+            level,
+            detail,
+        }),
+        kept,
+    }))
+}
+
 /// What happened while a machine's Ghostship couldn't reach Bottleship
 /// (step 44e): one activity entry for the whole time, in Bottleship's words
-/// from Ghostship's facts, and one alert if anything is still wrong or got
-/// critical (within the machine's hourly limit). Updates that finished
-/// meanwhile are in the same entry; their alerts go out only for updates
-/// Bottleship asked for, like live ones. Only for the machine whose key this
-/// connection proved.
+/// from Ghostship's facts, and one alert (within the machine's hourly limit)
+/// for what is news. A disk, sensor or container already told of, and no
+/// worse, stays out of it; a new or worse one is in it if it is still so or
+/// got critical (a warning that came and went is only in the activity log).
+/// Anything else is in the alert, which goes out if something is still wrong
+/// or got critical. Updates that finished meanwhile are in the same entry; their
+/// alerts go out only for updates Bottleship asked for, like live ones. Only
+/// for the machine whose key this connection proved.
 fn record_away(
     db: &Connection,
     machine: &str,
@@ -1274,7 +1453,14 @@ fn record_away(
         )
         .optional()?
         .is_some_and(|allowed| allowed.split(',').any(|word| word == "hostwatch"));
+    let limits = limits::get(&transaction, machine)?;
+    let longest = 366 * 24 * 60 * 60;
     let mut lines: Vec<words::AwayLine> = Vec::new();
+    // What the alert says, whether that is worth one, and the conditions it
+    // tells of as still so (with when each began).
+    let mut news: Vec<words::AwayLine> = Vec::new();
+    let mut worth_an_alert = false;
+    let mut still_so: Vec<(conditions::Kind, conditions::Found, i64)> = Vec::new();
     // Suricata's alerts are one count in the words (no rule names: the
     // words go in the activity log and, as an alert's subject, to tokens
     // and webhooks); the rules are only on the Security page.
@@ -1300,7 +1486,6 @@ fn record_away(
                 severity,
             } if suricata => {
                 let times = item.times.clamp(1, 1_000_000);
-                let longest = 366 * 24 * 60 * 60;
                 transaction.execute(
                     "INSERT INTO security_alerts (machine_id, kind, event_at, first_at, last_at,
                          times, signature_id, signature, category, severity, proto, in_iface,
@@ -1327,26 +1512,54 @@ fn record_away(
             }
             _ => continue,
         };
-        lines.push(words::AwayLine {
+        let mut line = words::AwayLine {
             detail,
             level: item.worst,
             times: item.times.min(10_000),
             still: item.still,
-        });
+        };
+        match away_condition(&transaction, machine, &limits, item)? {
+            Some(condition) => {
+                if let Some(found) = &condition.found {
+                    line.level = found.level;
+                }
+                // One that is over again is worth it only if it got critical.
+                if let Some(found) = condition.news()
+                    && (item.still || found.level == Level::Critical)
+                {
+                    worth_an_alert = true;
+                    news.push(line.clone());
+                    if item.still {
+                        let began = now - item.first_ago.clamp(0, longest);
+                        still_so.push((condition.kind, found.clone(), began));
+                    }
+                }
+            }
+            None => {
+                worth_an_alert |= line.still || line.level == Level::Critical;
+                news.push(line.clone());
+            }
+        }
+        lines.push(line);
     }
     if intrusions > 0 {
-        lines.push(words::AwayLine {
+        let line = words::AwayLine {
             detail: words::away_intrusions(intrusions),
             level: intrusion_level,
             times: 1,
             still: false,
-        });
+        };
+        worth_an_alert |= line.level == Level::Critical;
+        news.push(line.clone());
+        lines.push(line);
     }
     let updates: Vec<&ghostship_proto::AwayUpdate> = summary
         .updates
         .iter()
         .take(ghostship_proto::MAX_AWAY_UPDATES)
         .filter(|update| words::container_name_ok(&update.container))
+        // One already written down as it happened isn't again.
+        .filter(|update| !already_recorded(db, machine, update.request))
         .collect();
     // In Bottleship's words, from the outcome and the checked name.
     let update_words: Vec<String> = updates
@@ -1368,28 +1581,41 @@ fn record_away(
         (&name, &text),
         None,
     )?;
-    // Something still wrong, critical, or an update put back or broken:
-    // one alert for the whole summary.
-    let worth_an_alert = lines
-        .iter()
-        .any(|line| line.still || line.level == Level::Critical)
-        || updates.iter().any(|update| {
-            matches!(
-                update.outcome,
-                ghostship_proto::UpdateOutcome::PutBack | ghostship_proto::UpdateOutcome::Broken
-            )
-        });
+    // News, or an update put back or broken: one alert for the whole summary.
+    worth_an_alert |= updates.iter().any(|update| {
+        matches!(
+            update.outcome,
+            ghostship_proto::UpdateOutcome::PutBack | ghostship_proto::UpdateOutcome::Broken
+        )
+    });
     if worth_an_alert {
-        conditions::alert(
+        // About one ongoing problem and nothing else: its later "fixed" is
+        // matched to it, as for one told as it happened. Otherwise the host
+        // alone, which the alert then opens.
+        let about = match still_so.as_slice() {
+            [(kind, found, _)] if news.len() == 1 && update_words.is_empty() => {
+                conditions::thing(machine, *kind, &found.subject)
+            }
+            _ => [crate::events::HOST, machine].concat(),
+        };
+        conditions::alert_as(
             &transaction,
             machine,
             &name,
             crate::events::EventKind::MachineWarning,
-            &text,
+            &words::away_summary(&name, seconds, now, &news, &update_words),
+            &about,
+            false,
             now,
         )?;
+        for (kind, found, began) in &still_so {
+            conditions::told(&transaction, machine, *kind, found, *began, now)?;
+        }
     }
     transaction.commit()?;
+    for update in &updates {
+        recorded(db, machine, update.request);
+    }
     Ok(true)
 }
 
@@ -2479,6 +2705,11 @@ fn record_containers(
         .take(200)
         .map(|c| Container {
             oom_killed: c.oom_killed,
+            pod: c
+                .pod
+                .as_deref()
+                .map(|pod| clean(pod, 100))
+                .filter(|pod| !pod.is_empty()),
             protected: c.protected,
             labels: c
                 .labels
@@ -3262,6 +3493,7 @@ pub fn tidy(db: &Connection, now: i64) -> rusqlite::Result<()> {
         [now - SUMMARY_DAYS * DAY],
     )?;
     usage::tidy(db, now)?;
+    own_update::tidy(db, now)?;
     drive_attributes::tidy(db, now - SUMMARY_DAYS * DAY)?;
     db.execute("DELETE FROM machine_codes WHERE expires_at <= ?1", [now])?;
     // Step 50b: Suricata's alerts past 30 days become counts, for every

@@ -28,6 +28,11 @@ static LAST_HEARD: AtomicI64 = AtomicI64::new(0);
 /// whichever session started them).
 static SESSION: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<FromGhostship>>> =
     std::sync::Mutex::new(None);
+/// The open session's sender, once its Bottleship asked for update progress
+/// (#686): the sender itself is kept, so progress can never go into a session
+/// that didn't ask.
+static PROGRESS_SESSION: std::sync::Mutex<Option<tokio::sync::mpsc::Sender<FromGhostship>>> =
+    std::sync::Mutex::new(None);
 /// This session's Bottleship said it knows Suricata's messages (step 50,
 /// `ToGhostship::SecurityWanted`). Forgotten with the session: an older
 /// Bottleship never gets them.
@@ -35,6 +40,12 @@ static SECURITY_WANTED: AtomicBool = AtomicBool::new(false);
 /// This session's Bottleship asked for host watch (#73), so it knows host
 /// watch's away lines. Forgotten with the session.
 static HOST_WATCH_WANTED: AtomicBool = AtomicBool::new(false);
+/// Update results given to a session Bottleship hasn't been heard on since: a
+/// link can be dead a while before the session notices, and what went into it
+/// is lost.
+static UNHEARD: std::sync::Mutex<Unheard> = std::sync::Mutex::new(Unheard(Vec::new()));
+/// Anything heard this long after a result was sent shows the link outlived it.
+const HEARD_AFTER: i64 = 2;
 /// One change to the log files at a time.
 static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// How often the machine is looked at.
@@ -51,11 +62,32 @@ const MAX_FILE: u64 = 1024 * 1024;
 const MAX_SUBJECT: usize = 128;
 const MAX_MESSAGE: usize = 300;
 
+/// Something was kept for the summary that shouldn't wait for its timer.
+static NEWS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The open session sends its summary now.
+pub fn tell_soon() {
+    NEWS.notify_one();
+}
+
+/// Ends when [`tell_soon`] was called.
+pub async fn news() {
+    NEWS.notified().await;
+}
+
 /// The session opened (with its sender) or ended.
 pub fn set_session(sender: Option<tokio::sync::mpsc::Sender<FromGhostship>>) {
     SECURITY_WANTED.store(false, Ordering::SeqCst);
     HOST_WATCH_WANTED.store(false, Ordering::SeqCst);
+    *PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     CONNECTED.store(sender.is_some(), Ordering::SeqCst);
+    // A call to send kept from while there was no session: the new one sends
+    // once it has heard what Bottleship reads.
+    if sender.is_some() {
+        let _ = futures_util::FutureExt::now_or_never(NEWS.notified());
+    }
     *SESSION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = sender;
@@ -81,6 +113,27 @@ pub fn host_watch_wanted() -> bool {
     HOST_WATCH_WANTED.load(Ordering::SeqCst)
 }
 
+/// This session's Bottleship shows update progress (#686).
+pub fn want_progress(sender: tokio::sync::mpsc::Sender<FromGhostship>) {
+    *PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+}
+
+/// Sends an update's progress if the open session asked for it and has room
+/// now; it never waits.
+pub fn send_progress(progress: &ghostship_proto::progress::UpdateProgress) -> bool {
+    PROGRESS_SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|sender| {
+            sender
+                .try_send(FromGhostship::UpdateProgress(progress.clone()))
+                .is_ok()
+        })
+}
+
 fn is_host_watch(entry: &Entry) -> bool {
     matches!(entry.kind, AwayKind::HostWatch { .. })
 }
@@ -93,8 +146,281 @@ fn is_suricata(entry: &Entry) -> bool {
 }
 
 /// Bottleship was heard just now.
-pub fn heard(now: i64) {
+pub fn heard(data: &Path, now: i64) {
     LAST_HEARD.store(now, Ordering::SeqCst);
+    let arrived = unheard().heard(now);
+    // Results that outlived the link need no note on disk any more.
+    for request in arrived {
+        finished_running(data, request);
+    }
+}
+
+/// Results sent, each with when.
+struct Unheard(Vec<(i64, UpdateEntry)>);
+
+impl Unheard {
+    fn sent(&mut self, entry: UpdateEntry, now: i64) {
+        if self.0.len() >= MAX_AWAY_UPDATES {
+            self.0.remove(0);
+        }
+        self.0.push((now, entry));
+    }
+
+    /// It never went into the session after all. `false`: the session's end
+    /// took it first, and has kept it.
+    fn unsent(&mut self, entry: &UpdateEntry, at: i64) -> bool {
+        let found = self
+            .0
+            .iter()
+            .position(|(sent, one)| *sent == at && one == entry);
+        if let Some(found) = found {
+            self.0.remove(found);
+        }
+        found.is_some()
+    }
+
+    /// Lets go of what arrived: the request ids.
+    fn heard(&mut self, now: i64) -> Vec<u64> {
+        let mut arrived = Vec::new();
+        self.0.retain(|(sent, result)| {
+            let waiting = now < sent + HEARD_AFTER;
+            if !waiting {
+                arrived.extend(result.request);
+            }
+            waiting
+        });
+        arrived
+    }
+
+    fn take(&mut self) -> Vec<(i64, UpdateEntry)> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+fn unheard() -> std::sync::MutexGuard<'static, Unheard> {
+    UNHEARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Tells Bottleship how an update ended: through whichever session is open
+/// now; with none, kept for when Bottleship is back. `request`: the id of
+/// the request it ends.
+pub async fn tell_update(
+    data: &Path,
+    request: Option<u64>,
+    container: &str,
+    outcome: UpdateOutcome,
+    message: String,
+    keeps_mark: bool,
+) {
+    let entry = UpdateEntry {
+        container: container.to_string(),
+        outcome,
+        message: message.clone(),
+        request,
+    };
+    // Noted first: until Bottleship has it, a restart says it again.
+    if let Some(request) = request {
+        running_done(data, request, outcome, &entry.message);
+    }
+    // Listed before it is sent: the session can end right after taking it.
+    let at = crate::link::now();
+    unheard().sent(entry.clone(), at);
+    let told = send_now(FromGhostship::Updated {
+        container: container.to_string(),
+        outcome,
+        message,
+        keeps_mark,
+        request,
+    })
+    .await;
+    if !told && unheard().unsent(&entry, at) && keep_update(data, entry, crate::link::now()) {
+        // Kept for the summary.
+        if let Some(request) = request {
+            finished_running(data, request);
+        }
+    }
+}
+
+/// The session is over: results Bottleship wasn't heard after are kept, to go
+/// again with the summary.
+pub fn keep_unheard(data: &Path) {
+    let results = unheard().take();
+    for (sent, result) in results {
+        let request = result.request;
+        if keep_update(data, result, sent)
+            && let Some(request) = request
+        {
+            finished_running(data, request);
+        }
+    }
+}
+
+/// An update this Ghostship is in the middle of: kept on disk, so one that a
+/// restart cuts short is still told of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Running {
+    /// Which start of Ghostship noted it.
+    run: u64,
+    request: u64,
+    container: String,
+    /// It had begun to change its container.
+    #[serde(default)]
+    changing: bool,
+    /// How it ended, once that is known.
+    #[serde(default)]
+    done: Option<(UpdateOutcome, String)>,
+}
+
+/// Tells this start of Ghostship apart from the ones before.
+static RUN: std::sync::LazyLock<u64> =
+    std::sync::LazyLock::new(|| u64::from_le_bytes(rand_bytes()));
+
+fn running_path(data: &Path) -> PathBuf {
+    data.join("updates-running.json")
+}
+
+/// `false`: it couldn't be written.
+fn keep_running(data: &Path, running: &[Running]) -> bool {
+    if running.is_empty() {
+        let _ = std::fs::remove_file(running_path(data));
+        true
+    } else {
+        write(&running_path(data), &running)
+    }
+}
+
+/// Notes that the update of `request` has begun.
+pub fn note_running(data: &Path, request: u64, container: &str) {
+    let _one = lock();
+    let mut running: Vec<Running> = read(&running_path(data)).unwrap_or_default();
+    if running.len() >= MAX_AWAY_UPDATES {
+        running.remove(0);
+    }
+    running.push(Running {
+        run: *RUN,
+        request,
+        container: container.chars().take(MAX_SUBJECT).collect(),
+        changing: false,
+        done: None,
+    });
+    keep_running(data, &running);
+}
+
+/// For [`ghostship_engine::update::CHANGING`]: notes that the update of
+/// `request` is about to change its container.
+pub fn changing_of(data: &Path, request: u64) -> ghostship_engine::update::Changing {
+    let data = data.to_path_buf();
+    std::sync::Arc::new(move || {
+        // One still downloading when the stop came doesn't begin to change.
+        if crate::winding_down::GATE.closed() {
+            return Err("Ghostship is stopping, so nothing was changed".to_string());
+        }
+        note_changing(&data, request)
+    })
+}
+
+fn note_changing(data: &Path, request: u64) -> Result<(), String> {
+    let _one = lock();
+    let mut running: Vec<Running> = read(&running_path(data)).unwrap_or_default();
+    for one in &mut running {
+        if one.run == *RUN && one.request == request {
+            one.changing = true;
+        }
+    }
+    if keep_running(data, &running) {
+        Ok(())
+    } else {
+        Err("the update couldn't be noted down, so nothing was changed".to_string())
+    }
+}
+
+/// Notes how the update of `request` ended.
+fn running_done(data: &Path, request: u64, outcome: UpdateOutcome, message: &str) {
+    let _one = lock();
+    let Some(mut running) = read::<Vec<Running>>(&running_path(data)) else {
+        return;
+    };
+    for one in &mut running {
+        if one.run == *RUN && one.request == request {
+            one.done = Some((outcome, message.chars().take(MAX_MESSAGE).collect()));
+        }
+    }
+    keep_running(data, &running);
+}
+
+fn finished_running(data: &Path, request: u64) {
+    let _one = lock();
+    let Some(mut running) = read::<Vec<Running>>(&running_path(data)) else {
+        return;
+    };
+    running.retain(|one| !(one.run == *RUN && one.request == request));
+    keep_running(data, &running);
+}
+
+/// Keeps what came of updates that an earlier start of Ghostship left
+/// unfinished, for the next summary. `ended`: the one that the engine's
+/// journal settled. `left`: the one still to be put back, told of later.
+pub fn end_cut_short(
+    data: &Path,
+    ended: Option<(String, UpdateOutcome, String)>,
+    left: Option<&str>,
+    now: i64,
+) {
+    let mut cut_short: Vec<Running> = {
+        let _one = lock();
+        let mut running: Vec<Running> = read(&running_path(data)).unwrap_or_default();
+        running.retain(|one| {
+            one.run != *RUN && (one.done.is_some() || Some(one.container.as_str()) != left)
+        });
+        running
+    };
+    // The journal is of one that had begun to change its container.
+    cut_short.sort_by_key(|one| !one.changing);
+    let mut ended = ended;
+    for one in cut_short {
+        let (outcome, message) = if let Some(done) = one.done {
+            done
+        } else if let Some((_, outcome, message)) =
+            ended.take_if(|(name, ..)| *name == one.container)
+        {
+            (outcome, message)
+        } else if one.changing {
+            (
+                UpdateOutcome::Broken,
+                format!(
+                    "Ghostship stopped while it was changing {}, so how that ended isn't known: check it by hand",
+                    one.container
+                ),
+            )
+        } else {
+            (
+                UpdateOutcome::NotUpdated,
+                format!(
+                    "Ghostship stopped before {} was changed: update it again",
+                    one.container
+                ),
+            )
+        };
+        let entry = UpdateEntry {
+            container: one.container,
+            outcome,
+            message,
+            request: Some(one.request),
+        };
+        // The note goes only once the result is safely kept.
+        if keep_update(data, entry, now) {
+            let _one = lock();
+            let mut running: Vec<Running> = read(&running_path(data)).unwrap_or_default();
+            running.retain(|kept| !(kept.run == one.run && kept.request == one.request));
+            keep_running(data, &running);
+        }
+    }
+    // Begun by a Ghostship that noted nothing.
+    if let Some((container, outcome, message)) = ended {
+        note_update(data, &container, outcome, &message, now);
+    }
 }
 
 /// Whether a session is open, and when Bottleship was last heard (0: not
@@ -145,6 +471,9 @@ pub struct UpdateEntry {
     pub container: String,
     pub outcome: UpdateOutcome,
     pub message: String,
+    /// The id of the request it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
 }
 
 /// The log: since when, the things, the updates.
@@ -207,10 +536,22 @@ pub fn forget(data: &Path) {
     let _one = lock();
     let _ = std::fs::remove_file(log_path(data));
     let _ = std::fs::remove_file(sending_path(data));
+    let _ = std::fs::remove_file(running_path(data));
 }
 
 /// Notes an update's outcome that couldn't be sent (no session).
 pub fn note_update(data: &Path, container: &str, outcome: UpdateOutcome, message: &str, now: i64) {
+    let entry = UpdateEntry {
+        container: container.to_string(),
+        outcome,
+        message: message.to_string(),
+        request: None,
+    };
+    keep_update(data, entry, now);
+}
+
+/// `false`: it couldn't be written.
+fn keep_update(data: &Path, entry: UpdateEntry, now: i64) -> bool {
     let _one = lock();
     let mut log: Log = read(&log_path(data)).unwrap_or(Log {
         since: now,
@@ -220,11 +561,11 @@ pub fn note_update(data: &Path, container: &str, outcome: UpdateOutcome, message
         log.updates.remove(0);
     }
     log.updates.push(UpdateEntry {
-        container: container.chars().take(MAX_SUBJECT).collect(),
-        outcome,
-        message: message.chars().take(MAX_MESSAGE).collect(),
+        container: entry.container.chars().take(MAX_SUBJECT).collect(),
+        message: entry.message.chars().take(MAX_MESSAGE).collect(),
+        ..entry
     });
-    write(&log_path(data), &log);
+    write(&log_path(data), &log)
 }
 
 /// Takes the log for sending: merged into anything sent before and not yet
@@ -355,6 +696,7 @@ pub fn take_for_sending(
                 container: update.container.clone(),
                 outcome: update.outcome,
                 message: update.message.clone(),
+                request: update.request,
             })
             .collect(),
     })
@@ -364,8 +706,19 @@ pub fn take_for_sending(
 /// first, then the oldest updates, then the rest; dropped (with a line in
 /// the log) if nothing fits. Measured, never sealed (sealing moves the
 /// channel's counter on).
-pub fn summary_to_send(data: &Path, allowed: &[String], now: i64) -> Option<FromGhostship> {
+pub fn summary_to_send(
+    data: &Path,
+    allowed: &[String],
+    ids: bool,
+    now: i64,
+) -> Option<FromGhostship> {
     let mut summary = take_for_sending(data, allowed, security_wanted(), host_watch_wanted(), now)?;
+    // Only for a Bottleship that said it reads them.
+    if !ids {
+        for update in &mut summary.updates {
+            update.request = None;
+        }
+    }
     loop {
         let message = FromGhostship::Away(summary.clone());
         let fits = serde_json::to_vec(&message)
@@ -814,6 +1167,7 @@ impl Watcher {
 pub async fn watch(settings: crate::config::Settings) {
     let mut watcher = Watcher::default();
     let mut docker: Option<bollard::Docker> = None;
+    let mut pods = ghostship_engine::pods::PodNames::default();
     let mut every = tokio::time::interval(Duration::from_secs(WATCH_SECONDS));
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -845,7 +1199,15 @@ pub async fn watch(settings: crate::config::Settings) {
                     .map(|docker| docker.with_timeout(Duration::from_secs(20)));
             }
             match &docker {
-                Some(docker) => crate::containers::list(docker).await.ok(),
+                Some(docker) => match crate::containers::list(docker).await {
+                    Ok(mut found) => {
+                        // Podman says the health only in its own list.
+                        pods.refresh(std::path::Path::new(&current.socket)).await;
+                        pods.fill(&mut found);
+                        Some(found)
+                    }
+                    Err(_) => None,
+                },
                 None => None,
             }
         } else {
@@ -916,6 +1278,30 @@ mod tests {
     }
 
     #[test]
+    fn a_result_nothing_was_heard_after_is_kept() {
+        let entry = |name: &str| UpdateEntry {
+            request: None,
+            container: name.to_string(),
+            outcome: UpdateOutcome::Updated,
+            message: String::new(),
+        };
+        let mut unheard = Unheard(Vec::new());
+        unheard.sent(entry("heard"), 100);
+        unheard.sent(entry("lost"), 140);
+        unheard.sent(entry("never-sent"), 140);
+        unheard.unsent(&entry("never-sent"), 140);
+        // A ping well after the first, at the moment the second went.
+        unheard.heard(140);
+        let kept: Vec<String> = unheard
+            .take()
+            .into_iter()
+            .map(|(_, one)| one.container)
+            .collect();
+        assert_eq!(kept, ["lost"]);
+        assert!(unheard.take().is_empty());
+    }
+
+    #[test]
     fn changes_are_merged_never_repeated() {
         let mut watcher = Watcher::default();
         let mut log = Log::default();
@@ -943,6 +1329,7 @@ mod tests {
     fn a_crash_loop_is_one_problem() {
         let c = |state: &str| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "sonarr".into(),
@@ -1249,5 +1636,227 @@ mod tests {
         forget(&data);
         assert!(take_for_sending(&data, &["disks".to_string()], true, true, 40).is_none());
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_result_the_sessions_end_kept_is_not_kept_twice() {
+        let mut unheard = Unheard(Vec::new());
+        let entry = UpdateEntry {
+            container: "web".to_string(),
+            outcome: UpdateOutcome::PutBack,
+            message: String::new(),
+            request: Some(7),
+        };
+        unheard.sent(entry.clone(), 1);
+        assert!(unheard.unsent(&entry, 1), "still this one's to keep");
+        unheard.sent(entry.clone(), 1);
+        unheard.take();
+        assert!(!unheard.unsent(&entry, 1), "the session's end has it");
+    }
+
+    #[test]
+    fn an_update_cut_short_by_a_restart_is_told_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let earlier = |request: u64, container: &str| Running {
+            run: *RUN ^ 1,
+            request,
+            container: container.to_string(),
+            changing: false,
+            done: None,
+        };
+        keep_running(
+            &data,
+            &[earlier(3, "web"), earlier(4, "db"), earlier(5, "waiting")],
+        );
+        // One still being done by this start is left alone.
+        note_running(&data, 6, "now");
+
+        let ended = (
+            "web".to_string(),
+            UpdateOutcome::PutBack,
+            "put back".to_string(),
+        );
+        end_cut_short(&data, Some(ended), Some("waiting"), 100);
+        end_cut_short(&data, None, Some("waiting"), 110);
+
+        let log: Log = read(&log_path(&data)).unwrap();
+        let told: Vec<(&str, UpdateOutcome, Option<u64>)> = log
+            .updates
+            .iter()
+            .map(|one| (one.container.as_str(), one.outcome, one.request))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("web", UpdateOutcome::PutBack, Some(3)),
+                ("db", UpdateOutcome::NotUpdated, Some(4)),
+            ]
+        );
+        let kept: Vec<Running> = read(&running_path(&data)).unwrap();
+        let left: Vec<u64> = kept.iter().map(|one| one.request).collect();
+        assert_eq!(left, [5, 6]);
+    }
+
+    #[test]
+    fn a_journal_with_nothing_noted_is_still_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let ended = (
+            "web".to_string(),
+            UpdateOutcome::PutBack,
+            "put back".to_string(),
+        );
+        end_cut_short(&data, Some(ended), None, 100);
+        let log: Log = read(&log_path(&data)).unwrap();
+        assert_eq!(log.updates.len(), 1);
+        assert_eq!(log.updates.first().unwrap().request, None);
+    }
+
+    #[test]
+    fn request_ids_go_only_to_a_bottleship_that_reads_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        keep_update(
+            &data,
+            UpdateEntry {
+                container: "web".to_string(),
+                outcome: UpdateOutcome::PutBack,
+                message: "put back".to_string(),
+                request: Some(9),
+            },
+            5,
+        );
+        let old = summary_to_send(&data, &[], false, 10).unwrap();
+        // 0.0.6 refuses a field it doesn't know.
+        assert!(!serde_json::to_string(&old).unwrap().contains("request"));
+        let new = summary_to_send(&data, &[], true, 20).unwrap();
+        assert!(
+            serde_json::to_string(&new)
+                .unwrap()
+                .contains("\"request\":9")
+        );
+    }
+
+    #[test]
+    fn a_restart_says_only_what_it_knows_of_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let earlier = |request: u64, container: &str, done| Running {
+            run: *RUN ^ 1,
+            request,
+            container: container.to_string(),
+            changing: request == 1,
+            done,
+        };
+        let back = Some((UpdateOutcome::PutBack, "put back".to_string()));
+        keep_running(
+            &data,
+            &[
+                earlier(1, "quad", None),
+                earlier(2, "web", back),
+                earlier(3, "db", None),
+            ],
+        );
+        // "quad" had restarted its quadlet: no journal says how it went.
+        end_cut_short(&data, None, None, 100);
+        let log: Log = read(&log_path(&data)).unwrap();
+        let told: Vec<(&str, UpdateOutcome)> = log
+            .updates
+            .iter()
+            .map(|one| (one.container.as_str(), one.outcome))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("quad", UpdateOutcome::Broken),
+                ("web", UpdateOutcome::PutBack),
+                ("db", UpdateOutcome::NotUpdated),
+            ]
+        );
+        assert!(
+            log.updates
+                .first()
+                .unwrap()
+                .message
+                .ends_with("check it by hand")
+        );
+        assert!(!running_path(&data).exists());
+    }
+
+    #[test]
+    fn a_result_keeps_its_note_until_bottleship_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        note_running(&data, 11, "web");
+        running_done(&data, 11, UpdateOutcome::Updated, "updated web");
+        let kept: Vec<Running> = read(&running_path(&data)).unwrap();
+        assert_eq!(
+            kept.first().unwrap().done,
+            Some((UpdateOutcome::Updated, "updated web".to_string()))
+        );
+        let mut unheard = Unheard(Vec::new());
+        unheard.sent(
+            UpdateEntry {
+                container: "web".to_string(),
+                outcome: UpdateOutcome::Updated,
+                message: String::new(),
+                request: Some(11),
+            },
+            50,
+        );
+        assert!(unheard.heard(51).is_empty(), "it may be in a dead link");
+        assert_eq!(unheard.heard(50 + HEARD_AFTER), [11]);
+    }
+
+    #[tokio::test]
+    async fn an_earlier_update_says_nothing_of_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        // "web" was updated, and the end of it told.
+        note_running(&data, 21, "web");
+        note_changing(&data, 21).unwrap();
+        tell_update(
+            &data,
+            Some(21),
+            "web",
+            UpdateOutcome::Updated,
+            "updated web".to_string(),
+            false,
+        )
+        .await;
+        // Then an Edit of it, cut short while downloading.
+        keep_running(
+            &data,
+            &[Running {
+                run: *RUN ^ 1,
+                request: 22,
+                container: "web".to_string(),
+                changing: false,
+                done: None,
+            }],
+        );
+        std::fs::remove_file(log_path(&data)).ok();
+        end_cut_short(&data, None, None, 100);
+        let log: Log = read(&log_path(&data)).unwrap();
+        assert_eq!(
+            log.updates.first().unwrap().outcome,
+            UpdateOutcome::NotUpdated
+        );
+    }
+
+    #[test]
+    fn a_change_is_noted_on_its_own_request_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        // Two of "web": one at work, one to be refused.
+        note_running(&data, 31, "web");
+        note_running(&data, 32, "web");
+        changing_of(&data, 31)().unwrap();
+        running_done(&data, 32, UpdateOutcome::NotUpdated, "busy");
+        let kept: Vec<Running> = read(&running_path(&data)).unwrap();
+        let changing: Vec<(u64, bool)> =
+            kept.iter().map(|one| (one.request, one.changing)).collect();
+        assert_eq!(changing, [(31, true), (32, false)]);
     }
 }

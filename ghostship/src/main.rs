@@ -25,6 +25,7 @@ mod host_accounts;
 mod host_change;
 mod host_disks;
 mod host_live;
+mod host_log;
 mod host_network;
 mod host_trial;
 mod hostwatch;
@@ -36,11 +37,14 @@ mod names;
 mod neighbours;
 mod neighbours6;
 mod own_addresses;
+mod own_data;
 mod own_file;
+mod progress;
 mod registries;
 mod registry;
 mod scans;
 mod seat;
+mod self_update;
 mod services;
 mod snmp;
 mod stack_change;
@@ -56,6 +60,7 @@ mod vms;
 mod wake;
 mod watch;
 mod wifi;
+mod winding_down;
 
 const HELP: &str = "Ghostship, the Bottleship agent.
 
@@ -132,8 +137,28 @@ fn help() -> String {
     )
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+/// What is still being written when Ghostship is told to stop gets this long.
+const WRITING: Duration = Duration::from_secs(1);
+
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Ghostship couldn't start: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(command());
+    // Waiting work is dropped where it is; a file being put in place on
+    // another thread is finished first.
+    runtime.shutdown_timeout(WRITING);
+    code
+}
+
+async fn command() -> std::process::ExitCode {
     // TLS for a Bottleship behind https.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -150,7 +175,26 @@ async fn main() -> std::process::ExitCode {
     }
     let done = match args.first().map(String::as_str) {
         None | Some("run") => {
-            run(settings).await;
+            // An update cut short by this is put right at the next start,
+            // from its journal, as after a kill. Work with no journal gets a
+            // few seconds to end.
+            let data = settings.data.clone();
+            let mut running = std::pin::pin!(run(settings));
+            let told = tokio::select! {
+                biased;
+                () = told_to_stop() => true,
+                () = &mut running => false,
+            };
+            if told {
+                eprintln!("Ghostship was told to stop.");
+                // Asked to, by the host's own people or by an update: noted,
+                // so that the next start doesn't take it for a crash.
+                ghostship_engine::import_files::stopping(&data);
+                winding_down::GATE.close();
+                winding_down::GATE
+                    .finish(winding_down::WAIT, running)
+                    .await;
+            }
             Ok(())
         }
         Some("pair") => match args.get(1) {
@@ -209,6 +253,15 @@ async fn main() -> std::process::ExitCode {
             _ => Err("ghostship passkey add <pk1: line>, list, or forget".to_string()),
         },
         Some("status") => status(&settings),
+        // The helper container's own command ("Update Ghostship").
+        Some(self_update::COMMAND) => match (args.get(1), args.get(2)) {
+            (Some(socket), Some(data)) => {
+                let mut settings = settings.clone();
+                settings.data = data.into();
+                self_update::helper::run(&settings, socket).await
+            }
+            _ => Err("ghostship self-update is what the update's helper runs".to_string()),
+        },
         Some("healthcheck") => health::check(&settings).map(|said| println!("{said}")),
         // Asked for: not a failure.
         Some("help" | "--help" | "-h") => {
@@ -244,6 +297,15 @@ async fn run(settings: config::Settings) {
             .is_ok();
         std::process::exit(i32::from(!stopped));
     }
+    if let Err(error) = ghostship_engine::images::clear_moves(&settings.data) {
+        eprintln!("Ghostship could not remove old copies from its data folder: {error}");
+    }
+    if let Err(error) = ghostship_engine::import_files::begin(
+        &settings.data,
+        self_update::started_by_update(&settings.data, link::now()),
+    ) {
+        eprintln!("Ghostship could not remove old copies from its data folder: {error}");
+    }
     own_file::started();
     if stats::started_with_old_file(&settings.disks_dir) {
         eprintln!("{OLD_FILE}");
@@ -266,6 +328,8 @@ async fn run(settings: config::Settings) {
     // The owner's own network checks, if any are listed.
     tokio::spawn(checks::keep_checking(settings.clone()));
     tokio::spawn(checks::keep_beating(settings.clone()));
+    // "Update Ghostship": a run whose helper is gone gets one again.
+    tokio::spawn(self_update::host::keep_resumed(settings.clone()));
     // The heartbeat `ghostship healthcheck` reads.
     tokio::spawn(health::keep_writing(settings.clone()));
     // #444: the code from Bottleship's start file pairs this machine on
@@ -276,16 +340,16 @@ async fn run(settings: config::Settings) {
     {
         pair_on_first_start(&settings, &code).await;
     }
+    tokio::spawn(keep_settling(settings.clone()));
+    // A stop in the middle of a stack change leaves its compose helper.
+    tokio::spawn(sweep_helpers(settings.clone()));
+    tokio::spawn(say_roots_over_data(settings.clone()));
     let mut wait = 1;
     let mut said_unpaired = false;
     loop {
         // An update cut short (Ghostship or the machine stopped) is undone
-        // first, and tried again each time until it is.
-        if let Ok(docker) = containers::connect(&settings.socket)
-            && let Some(said) = update::recover(&docker, &settings.data).await
-        {
-            eprintln!("{said}");
-        }
+        // first.
+        settle_cut_short(&settings).await;
         let Some(paired) = config::Paired::load(&settings.state_file()) else {
             if !said_unpaired {
                 eprintln!(
@@ -305,6 +369,7 @@ async fn run(settings: config::Settings) {
         }
         let ended = link::connect(&settings, &paired).await;
         away::set_session(None);
+        away::keep_unheard(&settings.data);
         consoles::close_all();
         match ended {
             link::Ended::Forgotten => {
@@ -327,6 +392,100 @@ async fn run(settings: config::Settings) {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
                 wait = (wait * 2).min(60);
             }
+        }
+    }
+}
+
+/// A bind root that holds Ghostship's own data is said in the log, once. It
+/// still starts: a stack or container can't have the data folder itself.
+async fn say_roots_over_data(settings: config::Settings) {
+    if settings.stack_bind_roots.is_empty() {
+        return;
+    }
+    let own = own_data::read(&settings, None, &containers::own_id()).await;
+    for root in own.roots_over_data(&settings.stack_bind_roots) {
+        eprintln!(
+            "The bind root {root} holds Ghostship's own data folder, or is in it. That folder is given to no stack or container, and one above it only with \"stack_powers\": better keep them apart."
+        );
+    }
+}
+
+/// The helper a stop left may still be at work at the next start: looked for
+/// again a minute later, and once no helper runs that long.
+async fn sweep_helpers(settings: config::Settings) {
+    let started = link::now();
+    for wait in [0, 60, ghostship_engine::compose::HELPER_SECONDS] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        if settings.allows_now("containers")
+            && let Ok(docker) = containers::connect(&settings.socket)
+        {
+            ghostship_engine::compose::sweep_helpers(&docker, started).await;
+        }
+    }
+}
+
+/// Undoes (or finishes) an update that was cut short and keeps what came of
+/// it for Bottleship; `true` once one is settled. One at a time: a result
+/// still being found mustn't be told as unknown.
+async fn settle_cut_short(settings: &config::Settings) -> bool {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static SAID: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let _one = ONE.lock().await;
+    let mut ended = None;
+    if let Ok(docker) = containers::connect(&settings.socket)
+        && let Some(found) = update::recover(&docker, &settings.data).await
+    {
+        let mut said = SAID
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if worth_saying(said.as_ref(), &found.said, std::time::Instant::now()) {
+            eprintln!("{}", found.said);
+            *said = Some((found.said, std::time::Instant::now()));
+        }
+        ended = found.ended.map(|(name, outcome)| {
+            let (outcome, message) = outcome.report(&name);
+            (name, outcome, message)
+        });
+    }
+    let settled = ended.is_some();
+    // Bottleship is told what came of it with the next summary.
+    away::end_cut_short(
+        &settings.data,
+        ended,
+        update::left_over(&settings.data).as_deref(),
+        link::now(),
+    );
+    settled
+}
+
+/// The same words again only once an hour.
+fn worth_saying(
+    last: Option<&(String, std::time::Instant)>,
+    said: &str,
+    now: std::time::Instant,
+) -> bool {
+    last.is_none_or(|(before, at)| before != said || now.duration_since(*at) >= SAY_AGAIN)
+}
+const SAY_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// How soon an update left half way is tried again, and how far apart at most.
+const SETTLE_AGAIN: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(10 * 60));
+
+/// The loop above stays in its session while connected: an update left half
+/// way then is tried again from here, only while there is one.
+async fn keep_settling(settings: config::Settings) {
+    let (first, most) = SETTLE_AGAIN;
+    let mut wait = first;
+    loop {
+        tokio::time::sleep(wait).await;
+        if update::running() || update::left_over(&settings.data).is_none() {
+            wait = first;
+        } else if settle_cut_short(&settings).await {
+            away::tell_soon();
+            wait = first;
+        } else {
+            wait = (wait * 2).min(most);
         }
     }
 }
@@ -473,10 +632,16 @@ fn show_qr(settings: &config::Settings) -> Result<(), String> {
 /// authority over this machine).
 fn change_state(
     settings: &config::Settings,
-    change: impl FnOnce(&mut config::Paired, i64) -> &'static str,
+    change: impl Fn(&mut config::Paired, i64) -> &'static str,
 ) -> Result<(), String> {
     let path = settings.state_file();
     let mut paired = config::Paired::load(&path).ok_or("Not paired.")?;
+    // The same in the copy a put-back would use, or it would be undone.
+    let copy = self_update::copy_of(&settings.data, "ghostship.json");
+    if let Some(mut kept) = config::Paired::load(&copy) {
+        change(&mut kept, link::now());
+        kept.save(&copy).map_err(|error| error.to_string())?;
+    }
     let said = change(&mut paired, link::now());
     paired.save(&path).map_err(|error| error.to_string())?;
     println!("{said}");
@@ -543,6 +708,23 @@ fn qr(text: &str) -> String {
         y += 2;
     }
     out
+}
+
+#[cfg(test)]
+mod settle_tests {
+    #[test]
+    fn the_same_words_are_logged_again_only_after_a_while() {
+        let start = std::time::Instant::now();
+        let last = ("still left".to_string(), start);
+        assert!(super::worth_saying(None, "still left", start));
+        assert!(!super::worth_saying(Some(&last), "still left", start));
+        assert!(super::worth_saying(Some(&last), "another reason", start));
+        assert!(super::worth_saying(
+            Some(&last),
+            "still left",
+            start + super::SAY_AGAIN
+        ));
+    }
 }
 
 #[cfg(test)]

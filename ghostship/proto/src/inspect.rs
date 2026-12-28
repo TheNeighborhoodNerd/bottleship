@@ -129,6 +129,16 @@ pub struct ContainerDetails {
     pub hidden: u32,
     /// Something was cut to fit one message.
     pub cut: bool,
+    /// What isn't shown exactly as it is: `env:NAME`, `label:NAME`,
+    /// `command`, `entrypoint`. A form never sends such a value back.
+    #[serde(default)]
+    pub not_whole: Vec<String>,
+    /// What an Edit that changes another setting needs typed again, as
+    /// nobody was shown it: `env:NAME`, and where nothing can be typed,
+    /// `command`, `entrypoint`, `health check`, `log settings`, `network
+    /// settings`.
+    #[serde(default)]
+    pub retype: Vec<String>,
 }
 
 const SECRET_PARTS: [&str; 20] = [
@@ -240,6 +250,99 @@ pub fn hide_value(name: &str, value: &str) -> Option<String> {
         return None;
     }
     Some(without_url_password(value).unwrap_or_else(|| value.to_owned()))
+}
+
+/// Hides the values of what look like secrets in web addresses in a log
+/// line, so a proxy's access log can't hand them to whoever reads it:
+/// `?code=abc` → `?code=…`. A name counts as secret if it contains token,
+/// key, secret, pass, code, sig, auth or session (X-Plex-Token,
+/// access_token, X-Amz-Signature…); encoded and HTML-escaped addresses are
+/// read too. Not every secret can be recognised.
+pub fn redact(line: &str) -> String {
+    const SECRET_PARTS: [&str; 8] = [
+        "token", "key", "secret", "pass", "code", "sig", "auth", "session",
+    ];
+    // Encoded separators read as plain ones (a redirect address inside an
+    // address), and HTML's &amp; as &.
+    let mut plain = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        let lower = rest
+            .get(..5)
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let (swap, skip) = if lower.starts_with("%3f") {
+            ("?", 3)
+        } else if lower.starts_with("%26") {
+            ("&", 3)
+        } else if lower.starts_with("%3d") {
+            ("=", 3)
+        } else if lower == "&amp;" {
+            ("&", 5)
+        } else {
+            let first = rest.chars().next().map_or(1, char::len_utf8);
+            plain.push_str(rest.get(..first).unwrap_or(""));
+            rest = rest.get(first..).unwrap_or("");
+            continue;
+        };
+        plain.push_str(swap);
+        rest = rest.get(skip..).unwrap_or("");
+    }
+    let mut out = String::with_capacity(plain.len());
+    let mut rest = plain.as_str();
+    while let Some(at) = rest.find(['?', '&', '#', ';']) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let (mark, after) = from.split_at(1);
+        out.push_str(mark);
+        let name_end = after.find('=').unwrap_or(0);
+        let name = after.get(..name_end).unwrap_or("");
+        let lower = name.to_ascii_lowercase();
+        let is_secret = name_end > 0
+            && name.len() <= 64
+            && !name.contains(|c: char| c.is_whitespace() || "?&#;".contains(c))
+            && SECRET_PARTS.iter().any(|part| lower.contains(part));
+        if is_secret {
+            out.push_str(name);
+            out.push_str("=…");
+            let value = after.get(name_end + 1..).unwrap_or("");
+            let end = value
+                .find(|c: char| "&#;\"'<>".contains(c) || c.is_whitespace())
+                .unwrap_or(value.len());
+            rest = value.get(end..).unwrap_or("");
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether nothing of `value` goes unseen on a page: it isn't hidden, masked
+/// or cut.
+pub fn shown_in_full(name: &str, value: &str) -> bool {
+    hide_value(name, value).as_deref() == Some(value)
+        && redact(value) == value
+        && value.chars().count() < MAX_VALUE
+}
+
+/// Whether nothing of these words goes unseen.
+pub fn words_shown_in_full(words: &[String]) -> bool {
+    hide_args(words) == words
+        && words
+            .iter()
+            .all(|word| redact(word) == *word && word.chars().count() < MAX_VALUE)
+}
+
+/// Whether a form can hold `value` and send it back exactly: seen in full,
+/// and on one line.
+pub fn shown_whole(name: &str, value: &str) -> bool {
+    shown_in_full(name, value) && !value.contains(['\n', '\r'])
+}
+
+/// The same for a program's words.
+pub fn words_shown_whole(words: &[String]) -> bool {
+    words_shown_in_full(words) && !words.iter().any(|word| word.contains(['\n', '\r']))
 }
 
 /// One log line with its secrets hidden (containers C1, logs). Shown and

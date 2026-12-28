@@ -52,7 +52,7 @@ impl FromRequest<AppState> for Confirmed {
     async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
         let path = path_of(&request);
         let posted = Posted::from_request(request, state).await?;
-        check(posted, &path, Sure::Lately).await.map(Self)
+        check(posted, &path, &[], Sure::Lately).await.map(Self)
     }
 }
 
@@ -72,14 +72,14 @@ enum Sure {
 // The error is the page to answer with, as it is.
 #[allow(clippy::result_large_err)]
 pub async fn password_now(posted: Posted, path: &str) -> Result<Posted, Response> {
-    check(posted, path, Sure::PasswordNow).await
+    check(posted, path, &[], Sure::PasswordNow).await
 }
 
 /// [`Confirmed`] for a handler that only sometimes needs more.
 // The error is the page to answer with, as it is.
 #[allow(clippy::result_large_err)]
 pub async fn confirmed(posted: Posted, path: &str) -> Result<Posted, Response> {
-    check(posted, path, Sure::Lately).await
+    check(posted, path, &[], Sure::Lately).await
 }
 
 /// [`confirmed`], except when `safe`: an everyday action, or the side of a
@@ -92,7 +92,7 @@ pub async fn confirmed_unless(posted: Posted, safe: bool) -> Result<Posted, Resp
         return Ok(posted);
     }
     let path = posted.context.here.clone();
-    check(posted, &path, Sure::Lately).await
+    check(posted, &path, &[], Sure::Lately).await
 }
 
 /// A form for a high-risk change (#514), from someone who just proved it's
@@ -105,7 +105,7 @@ impl FromRequest<AppState> for HighRisk {
     async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
         let path = path_of(&request);
         let posted = Posted::from_request(request, state).await?;
-        check(posted, &path, Sure::HighRisk).await.map(Self)
+        check(posted, &path, &[], Sure::HighRisk).await.map(Self)
     }
 }
 
@@ -114,7 +114,19 @@ impl FromRequest<AppState> for HighRisk {
 // The error is the page to answer with, as it is.
 #[allow(clippy::result_large_err)]
 pub async fn high_risk(posted: Posted, path: &str) -> Result<Posted, Response> {
-    check(posted, path, Sure::HighRisk).await
+    check(posted, path, &[], Sure::HighRisk).await
+}
+
+/// [`high_risk`] with what is about to happen said on the page, a paragraph
+/// each, the first as its question.
+// The error is the page to answer with, as it is.
+#[allow(clippy::result_large_err)]
+pub async fn high_risk_about(
+    posted: Posted,
+    path: &str,
+    about: &[String],
+) -> Result<Posted, Response> {
+    check(posted, path, about, Sure::HighRisk).await
 }
 
 /// [`high_risk`] for an account that has a second step; any other goes
@@ -150,7 +162,12 @@ fn path_of(request: &Request) -> String {
 
 // The error is the page to answer with, as it is.
 #[allow(clippy::result_large_err)]
-async fn check(posted: Posted, path: &str, sure: Sure) -> Result<Posted, Response> {
+async fn check(
+    posted: Posted,
+    path: &str,
+    about: &[String],
+    sure: Sure,
+) -> Result<Posted, Response> {
     let high_risk = sure == Sure::HighRisk;
     let context = &posted.context;
     let (Some(session), Some(token)) = (&context.session, &context.token) else {
@@ -237,7 +254,7 @@ async fn check(posted: Posted, path: &str, sure: Sure) -> Result<Posted, Respons
         }
     }
     if ask.password || ask.code || ask.passkey_only {
-        return Err(confirm_page(path, &posted, &ask, has_passkey));
+        return Err(confirm_page(path, &posted, about, &ask, has_passkey));
     }
     Ok(if sure != Sure::Lately {
         without_proof(posted)
@@ -345,7 +362,13 @@ fn shell_for(ui: Ui, back: Option<&str>) -> Ui {
     }
 }
 
-fn confirm_page(path: &str, posted: &Posted, ask: &Ask, passkey: bool) -> Response {
+fn confirm_page(
+    path: &str,
+    posted: &Posted,
+    about: &[String],
+    ask: &Ask,
+    passkey: bool,
+) -> Response {
     let intro = if ask.passkey_only {
         Text::ConfirmIntroPasskey
     } else if ask.high_risk {
@@ -361,6 +384,9 @@ fn confirm_page(path: &str, posted: &Posted, ask: &Ask, passkey: bool) -> Respon
     let ui = shell_for(Ui::current(), back.as_deref());
     let main = html! {
         h1 { (ui.t(Text::ConfirmTitle)) }
+        @for (n, said) in about.iter().enumerate() {
+            p { @if n == 0 { strong { (said) } } @else { (said) } }
+        }
         p { (ui.t(intro)) }
         @if let Some(problem) = ask.problem {
             (notice(&ui, NoticeKind::Important, problem))

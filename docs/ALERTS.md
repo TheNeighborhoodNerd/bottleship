@@ -11,8 +11,11 @@ is changed in the list itself.
 The bell at the top of every page holds all of your own alerts, one short line each. **New**
 shows the unread ones, **All** every one, newest first, with **Older** and **Newest** to go back
 and forth. Mark each one read or delete it right there, or use **Mark all read** and **Delete
-read ones**. An alert about something (an app, a host, a container, a check, a report) opens
-it; the others just stay in the list.
+read ones**. An alert about an app, a host or a report opens it (for an app, its page under
+**Status**); the others just stay in the list. Alerts with the same title share a line that names every
+app or host, and deleting that line asks first. Alerts from before 0.0.6 don't open their app or
+host, and neither do some of 0.0.6's own about a host: a restart, updates waiting, a disk filling
+up or wrong codes.
 
 Admins also have **Activity → Alerts** (the bell's **See all alerts**): the same alerts on one
 line, in the order they came, newest or oldest first, with their whole messages. Alerts within

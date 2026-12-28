@@ -1442,6 +1442,40 @@ const MIGRATIONS: &[Migration] = &[
         name: "board_glow_off",
         sql: include_str!("../migrations/0251_board_glow_off.sql"),
     },
+    // Checks an admin removed from an app or a website stay removed.
+    Migration {
+        version: 252,
+        name: "removed_checks",
+        sql: include_str!("../migrations/0252_removed_checks.sql"),
+    },
+    Migration {
+        version: 253,
+        name: "check_group_parents",
+        sql: include_str!("../migrations/0253_check_group_parents.sql"),
+    },
+    Migration {
+        version: 254,
+        name: "rows_a_page",
+        sql: include_str!("../migrations/0254_rows_a_page.sql"),
+    },
+    // "Update Ghostship": each host's update of its own Ghostship.
+    Migration {
+        version: 255,
+        name: "ghostship_updates",
+        sql: include_str!("../migrations/0255_ghostship_updates.sql"),
+    },
+    // Apps an admin chose the letter for, so no icon is looked for.
+    Migration {
+        version: 256,
+        name: "letter_chosen",
+        sql: include_str!("../migrations/0256_letter_chosen.sql"),
+    },
+    // What the update window leaves alone after a put-back.
+    Migration {
+        version: 257,
+        name: "update_held_back",
+        sql: include_str!("../migrations/0257_update_held_back.sql"),
+    },
 ];
 
 /// Rust code a migration needs after its SQL, run in the same transaction so
@@ -1553,6 +1587,9 @@ const READERS: usize = 4;
 #[derive(Clone)]
 pub struct Db {
     connection: Arc<Mutex<Option<Connection>>>,
+    /// The one place at the writer, waited for before a helper thread is
+    /// taken ([`Db::call`]). First come, first served.
+    writing: Arc<tokio::sync::Semaphore>,
     readers: Arc<Readers>,
     /// The database file, for a connection of its own ([`Db::on_own_connection`]).
     path: Arc<std::path::PathBuf>,
@@ -1630,30 +1667,49 @@ impl Db {
 
     /// Runs `work` against the database on a helper thread, on the one
     /// connection that may write. Use [`Db::read`] when nothing changes.
+    ///
+    /// Waiting for the writer takes no helper thread, so reads, which need
+    /// one, go on however many writes wait. The wait is a task of its own:
+    /// `work` is still done when the caller goes away meanwhile (a closed
+    /// browser, a time limit), so what was already done outside the database
+    /// is always written down. Never call this from inside `work`: it would
+    /// wait for itself. And as the wait is a task, the runtime must keep
+    /// turning: never block a one-thread runtime on a write's answer.
     pub async fn call<F, R>(&self, work: F) -> Result<R, DbError>
     where
         F: FnOnce(&mut Connection) -> rusqlite::Result<R> + Send + 'static,
         R: Send + 'static,
     {
         let shared = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            // A poisoned lock only means another call panicked; SQLite itself
-            // rolls back unfinished work, so the connection is still usable.
-            let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-            let connection = guard.as_mut().ok_or(DbError::Closed)?;
-            work(connection).map_err(DbError::Query)
+        let writing = Arc::clone(&self.writing);
+        tokio::spawn(async move {
+            let turn = writing.acquire_owned().await.map_err(|_| DbError::Closed)?;
+            tokio::task::spawn_blocking(move || {
+                // Given back last, once the connection is free again.
+                let _turn = turn;
+                // A poisoned lock only means another call panicked; SQLite itself
+                // rolls back unfinished work, so the connection is still usable.
+                let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                let connection = guard.as_mut().ok_or(DbError::Closed)?;
+                work(connection).map_err(DbError::Query)
+            })
+            .await
+            .map_err(|_| DbError::Interrupted)?
         })
         .await
         .map_err(|_| DbError::Interrupted)?
     }
 
-    /// Closes the database, finishing pending writes. After a clean close the
-    /// data folder holds just the one database file. Later calls on any clone
-    /// return [`DbError::Closed`].
+    /// Closes the database, once the writes already waiting are done. After a
+    /// clean close the data folder holds just the one database file. Later
+    /// calls on any clone return [`DbError::Closed`].
     pub async fn close(&self) {
         let shared = Arc::clone(&self.connection);
         let readers = Arc::clone(&self.readers);
         readers.permits.close();
+        // Behind the writes that came first. It is never closed, so this
+        // can't fail.
+        let turn = Arc::clone(&self.writing).acquire_owned().await;
         // If the helper thread can't run there is nothing left to tidy up.
         let _ = tokio::task::spawn_blocking(move || {
             // Readers first: the writer, closing last, tidies the WAL away.
@@ -1662,6 +1718,7 @@ impl Db {
             }
             let connection = shared.lock().unwrap_or_else(PoisonError::into_inner).take();
             drop(connection);
+            drop(turn);
         })
         .await;
     }
@@ -1761,6 +1818,8 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
         // run on the server.
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
         migrate(&mut connection)?;
+        // Every save from here on notes the apps that need an icon (#673).
+        crate::icons::queue::watch(&connection).map_err(DbError::Open)?;
         // Opened after the layout is up to date, and after WAL is on.
         let readers = (0..READERS)
             .map(|_| connect_reader(&database_path).map(|reader| Mutex::new(Some(reader))))
@@ -1774,6 +1833,7 @@ pub async fn open(config: &Config) -> Result<Db, DbError> {
 
     Ok(Db {
         connection: Arc::new(Mutex::new(Some(connection))),
+        writing: Arc::new(tokio::sync::Semaphore::new(1)),
         readers: Arc::new(Readers {
             slots: readers,
             permits: Arc::new(tokio::sync::Semaphore::new(READERS)),
@@ -2515,6 +2575,132 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(seen, 1);
+    }
+
+    /// Writes waiting for the writer take no helper thread, so reads go on
+    /// however many wait; and each is still done, in the order they came,
+    /// though nobody waits for its answer any more.
+    #[test]
+    fn waiting_writes_leave_the_reads_their_threads_and_are_all_done() {
+        const THREADS: usize = 4;
+        const WAITING: i64 = 40;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(THREADS)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (db, _folder) = temporary_db().await;
+            let (holding, held) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let writer = db.clone();
+            let slow_write = tokio::spawn(async move {
+                writer
+                    .call(move |_| {
+                        let _ = holding.send(());
+                        // Only a read stuck behind the writes lets the time run out.
+                        Ok(released.recv_timeout(Duration::from_secs(60)).is_ok())
+                    })
+                    .await
+            });
+            held.await.unwrap();
+            let waiting: Vec<_> = (0..WAITING)
+                .map(|number| {
+                    let db = db.clone();
+                    tokio::spawn(async move {
+                        db.call(move |connection| {
+                            connection.execute(
+                                "INSERT INTO settings (key, value) VALUES ('waited-' || ?1, ?1)",
+                                [number],
+                            )
+                        })
+                        .await
+                    })
+                })
+                .collect();
+            // On this one thread, each turn lets every task go as far as it can.
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            let read = db
+                .read(|connection| connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0)))
+                .await;
+            assert_eq!(read.unwrap(), 1);
+            // Their callers go away while they wait.
+            for task in &waiting {
+                task.abort();
+            }
+            for task in waiting {
+                assert!(task.await.unwrap_err().is_cancelled());
+            }
+            let _ = release.send(());
+            assert!(
+                slow_write.await.unwrap().unwrap(),
+                "the read waited for the writer"
+            );
+            // This one came last, so all the others are done by now.
+            let done: Vec<i64> = db
+                .call(|connection| {
+                    connection
+                        .prepare(
+                            "SELECT CAST(value AS INTEGER) FROM settings
+                             WHERE key LIKE 'waited-%' ORDER BY rowid",
+                        )?
+                        .query_map([], |row| row.get(0))?
+                        .collect()
+                })
+                .await
+                .unwrap();
+            assert_eq!(done, (0..WAITING).collect::<Vec<_>>());
+        });
+    }
+
+    /// Closing lets the writes already waiting go first.
+    #[tokio::test]
+    async fn closing_waits_for_the_writes_before_it() {
+        let (db, folder) = temporary_db().await;
+        let (holding, held) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let writer = db.clone();
+        let slow_write = tokio::spawn(async move {
+            writer
+                .call(move |_| {
+                    let _ = holding.send(());
+                    Ok(released.recv_timeout(Duration::from_secs(60)).is_ok())
+                })
+                .await
+        });
+        held.await.unwrap();
+        let writer = db.clone();
+        let waiting = tokio::spawn(async move {
+            writer
+                .call(|connection| {
+                    connection.execute("INSERT INTO settings (key, value) VALUES ('last', 'x')", [])
+                })
+                .await
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let closer = db.clone();
+        let closing = tokio::spawn(async move { closer.close().await });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let _ = release.send(());
+        assert!(slow_write.await.unwrap().unwrap());
+        assert_eq!(waiting.await.unwrap().unwrap(), 1);
+        closing.await.unwrap();
+        assert!(matches!(db.call(|_| Ok(())).await, Err(DbError::Closed)));
+        let again = connect(&Config::with_data_dir(folder.path()).database_path()).unwrap();
+        let kept: i64 = again
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key = 'last'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1);
     }
 
     /// A read can never change anything.
@@ -3405,6 +3591,7 @@ mod tests {
         "edge_events",
         "email_links",
         "event_outbox",
+        "ghostship_updates",
         "group_members",
         "groups",
         "heartbeats",
@@ -3470,6 +3657,7 @@ mod tests {
         "stack_notes",
         "stack_git",
         "container_jobs",
+        "update_held_back",
         "machines",
         "mail_settings",
         "maintenance",
@@ -3557,6 +3745,8 @@ mod tests {
         // When each checked address's certificate runs out (Status, 0.0.5):
         // keyed by the address, as monitors are.
         "check_certificates",
+        // Deleted checks of the hub's, by their address.
+        "removed_checks",
         // The badges of the hub's checks, keyed by their address.
         "check_badges",
         // A heartbeat's pings, kept with the heartbeat they belong to, and
@@ -3848,6 +4038,57 @@ mod tests {
             [],
         )?;
         assert_eq!(main(&connection)?.1, "again.example.com");
+        Ok(())
+    }
+
+    /// Groups inside groups: every group keeps its number, name and
+    /// place and its checks, at the top; after it a name is new only among
+    /// the groups beside it.
+    #[test]
+    fn groups_carry_over_to_the_top_and_keep_their_checks() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut connection = Connection::open_in_memory()?;
+        // Found by name, so that a change of number at a merge costs nothing here.
+        let own = MIGRATIONS
+            .iter()
+            .find(|migration| migration.name == "check_group_parents")
+            .ok_or("the migration is listed")?;
+        migrate_to(&mut connection, own.version - 1)?;
+        connection.execute_batch(
+            "INSERT INTO check_groups (id, name, position) VALUES (3, 'Media', 1), (7, 'House', 0);
+             INSERT INTO check_group_members (address, group_id) VALUES
+                 ('https://a.lan/', 3), ('https://b.lan/', 7);",
+        )?;
+        migrate(&mut connection)?;
+        let groups: Vec<(i64, String, i64, Option<i64>)> = connection
+            .prepare("SELECT id, name, position, parent_id FROM check_groups ORDER BY id")?
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            groups,
+            [
+                (3, "Media".to_string(), 1, None),
+                (7, "House".to_string(), 0, None)
+            ]
+        );
+        let members: i64 = connection.query_row(
+            "SELECT count(*) FROM check_group_members m JOIN check_groups g ON g.id = m.group_id",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(members, 2);
+        let add = |name: &str, parent: Option<i64>| {
+            connection.execute(
+                "INSERT INTO check_groups (name, parent_id) VALUES (?1, ?2)",
+                (name, parent),
+            )
+        };
+        assert!(add("media", None).is_err(), "taken at the top");
+        add("Media", Some(7))?;
+        add("Media", Some(3))?;
+        assert!(add("MEDIA", Some(7)).is_err(), "taken beside it");
         Ok(())
     }
 }

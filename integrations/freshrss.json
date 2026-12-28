@@ -3,12 +3,12 @@
   "key": "freshrss",
   "name": "FreshRSS",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "API password"], "hint": "In FreshRSS: turn on Allow API access under Authentication, then set the API password under Profile."},
   "find": {
     "images": [
       "freshrss/freshrss",
       "linuxserver/freshrss"
-    ],
-    "key_hint": "Your FreshRSS user name and its API password, written username:password"
+    ]
   },
   "needs_key": true,
   "health": {

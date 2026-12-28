@@ -354,7 +354,9 @@ pub fn alert(
     said: &str,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    alert_as(db, machine, machine_name, kind, said, None, false, now)
+    // The host alone: nothing says this one is over.
+    let host = [crate::events::HOST, machine].concat();
+    alert_as(db, machine, machine_name, kind, said, &host, false, now)
 }
 
 /// Whether a condition is worth waking someone for: quiet hours can let it
@@ -364,18 +366,18 @@ fn is_urgent(kind: Kind, level: Level) -> bool {
 }
 
 /// What a condition's alerts are about, the same from its start to its end.
-fn thing(machine: &str, kind: Kind, subject: &str) -> String {
+pub fn thing(machine: &str, kind: Kind, subject: &str) -> String {
     [crate::events::HOST, machine, "/", kind.key(), "/", subject].concat()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn alert_as(
+pub fn alert_as(
     db: &Connection,
     machine: &str,
     machine_name: &str,
     kind: crate::events::EventKind,
     said: &str,
-    about: Option<&str>,
+    about: &str,
     urgent: bool,
     now: i64,
 ) -> rusqlite::Result<bool> {
@@ -387,16 +389,13 @@ fn alert_as(
         may_alert(machine, now)
     };
     match counted {
-        Ok(()) => match about {
-            Some(thing) => crate::events::record_about(db, kind, said, thing, urgent, now),
-            None if urgent => crate::events::record_urgent(db, kind, said, now),
-            None => crate::events::record(db, kind, said, now),
-        }
-        .map(|()| true),
-        Err(true) => crate::events::record(
+        Ok(()) => crate::events::record_about(db, kind, said, about, urgent, now).map(|()| true),
+        Err(true) => crate::events::record_about(
             db,
             crate::events::EventKind::MachineWarning,
             &words::condition_too_many(machine_name),
+            &[crate::events::HOST, machine].concat(),
+            false,
             now,
         )
         .map(|()| false),
@@ -462,7 +461,7 @@ pub fn apply(
                     machine_name,
                     EventKind::MachineWarning,
                     &said,
-                    Some(&thing(machine, kind, &item.subject)),
+                    &thing(machine, kind, &item.subject),
                     is_urgent(kind, item.level),
                     now,
                 )?;
@@ -488,7 +487,7 @@ pub fn apply(
                         machine_name,
                         EventKind::MachineWarning,
                         &said,
-                        Some(&thing(machine, kind, &item.subject)),
+                        &thing(machine, kind, &item.subject),
                         is_urgent(kind, item.level),
                         now,
                     )?;
@@ -536,12 +535,44 @@ pub fn apply(
                 machine_name,
                 EventKind::MachineCleared,
                 &said,
-                Some(&thing(machine, kind, subject)),
+                &thing(machine, kind, subject),
                 woke,
                 now,
             )?;
         }
     }
+    Ok(())
+}
+
+/// Keeps a condition that an away summary has just told of as still so, so
+/// the next reading doesn't tell it again. One already kept takes the new
+/// level and words, and is still as old as it was.
+pub fn told(
+    db: &Connection,
+    machine: &str,
+    kind: Kind,
+    found: &Found,
+    first_seen: i64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let subject: String = found.subject.chars().take(100).collect();
+    let detail: String = found.detail.chars().take(200).collect();
+    db.execute(
+        "INSERT INTO machine_conditions
+           (machine_id, kind, subject, level, detail, first_seen, last_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (machine_id, kind, subject)
+         DO UPDATE SET level = ?4, detail = ?5, last_seen = ?7",
+        (
+            machine,
+            kind.key(),
+            subject,
+            level_key(found.level),
+            detail,
+            first_seen,
+            now,
+        ),
+    )?;
     Ok(())
 }
 
@@ -573,6 +604,7 @@ mod tests {
     fn the_watchdog_sees_what_skips_the_gate() {
         let c = |name: &str, image: &str, ports: &[&str]| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: name.into(),
@@ -737,6 +769,7 @@ mod tests {
     fn container_trouble_is_news_only_when_it_is() {
         let c = |state: &str, status: &str, health: Option<&str>| ghostship_proto::Container {
             oom_killed: false,
+            pod: None,
             protected: false,
             labels: Vec::new(),
             name: "sonarr".into(),

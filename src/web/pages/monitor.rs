@@ -15,10 +15,11 @@ use crate::uptime::{self, Beat, Monitor};
 use crate::web::clock::Moment;
 use crate::web::pages::common::{
     ADMIN_ALERTS_PAGE, ADMIN_MONITOR, ADMIN_MONITOR_ALERTS, ADMIN_MONITOR_BULK,
-    ADMIN_MONITOR_CHECK, ADMIN_MONITOR_DELETE, ADMIN_MONITOR_GROUP, ADMIN_MONITOR_ITEM,
-    ADMIN_MONITOR_ORGANISE, ADMIN_MONITOR_PAUSE, ADMIN_UPTIME, ADMIN_UPTIME_CHECK,
-    ADMIN_UPTIME_NEW, STATUS, answer, redirect, server_error,
+    ADMIN_MONITOR_CHECK, ADMIN_MONITOR_DELETE, ADMIN_MONITOR_GROUP, ADMIN_MONITOR_GROUPS,
+    ADMIN_MONITOR_ITEM, ADMIN_MONITOR_ORGANISE, ADMIN_MONITOR_PAUSE, ADMIN_MONITOR_RESTORE,
+    ADMIN_UPTIME, ADMIN_UPTIME_CHECK, ADMIN_UPTIME_NEW, STATUS, answer, redirect, server_error,
 };
+use crate::web::pages::monitor_board;
 use crate::web::pages::pulse;
 use crate::web::pages::uptime_actions::Own;
 use crate::web::pages::uptime_pages::{light, percent_of, strip};
@@ -77,8 +78,8 @@ impl Showing {
     fn text(self) -> Text {
         match self {
             Self::All => Text::MonitorAllFilter,
-            Self::Up => Text::MonitorUpCount,
-            Self::Down => Text::MonitorDownCount,
+            Self::Up => Text::UptimeUp,
+            Self::Down => Text::UptimeDown,
             Self::Paused => Text::MonitorPausedFilter,
         }
     }
@@ -287,6 +288,7 @@ fn host_links(
 
 /// `GET /admin/monitor`.
 pub async fn show(_who: AdminSession, context: Context) -> Response {
+    let may_change = crate::web::pages::uptime_actions::may_change(&context);
     let status_page_on = context
         .state
         .db
@@ -296,12 +298,38 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     let message = match context.query.get("notice") {
         Some("checking") => Some((NoticeKind::Done, Text::MonitorCheckingNotice)),
         Some("deleted") => Some((NoticeKind::Done, Text::MonitorDeletedNotice)),
+        Some("deleted-kept") => Some((NoticeKind::Done, Text::MonitorDeletedKeptNotice)),
+        Some("gone") => Some((NoticeKind::Important, Text::MonitorGoneNotice)),
+        Some("restored") => Some((NoticeKind::Done, Text::MonitorRestoredNotice)),
         Some("label-deleted") => Some((NoticeKind::Done, Text::MonitorLabelDeletedNotice)),
         Some("wait") => Some((NoticeKind::Important, Text::MonitorWaitNotice)),
         Some("bulk-none") => Some((NoticeKind::Important, Text::MonitorBulkNoneNotice)),
+        Some("bulk-many") => Some((NoticeKind::Important, Text::MonitorBulkTooManyNotice)),
+        Some("moved") => Some((NoticeKind::Done, Text::MonitorMovedNotice)),
+        Some("move-none") => Some((NoticeKind::Important, Text::MonitorMoveNoneNotice)),
+        Some("group-saved") => Some((NoticeKind::Done, Text::MonitorGroupSavedNotice)),
+        Some("group-refused") if context.query.get("address").is_none() => {
+            Some((NoticeKind::Important, Text::MonitorGroupRefusedNotice))
+        }
         Some("bulk-paused") => Some((NoticeKind::Done, Text::MonitorBulkPausedNotice)),
         Some("bulk-resumed") => Some((NoticeKind::Done, Text::MonitorBulkResumedNotice)),
-        Some("bulk-deleted") => Some((NoticeKind::Done, Text::MonitorBulkDeletedNotice)),
+        Some("bulk-deleted") => {
+            let count = |word| {
+                context
+                    .query
+                    .get(word)
+                    .and_then(|number| number.parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            Some((
+                NoticeKind::Done,
+                Text::MonitorBulkDeletedNotice {
+                    gone: count("gone"),
+                    kept: count("kept"),
+                    missing: count("missing"),
+                },
+            ))
+        }
         _ => None,
     };
     let at = now();
@@ -340,13 +368,15 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                 uptime::groups::groups(db)?,
                 uptime::groups::tags(db)?,
                 uptime::groups::memberships(db)?,
+                uptime::removed::list(db)?,
             ))
         })
         .await;
-    let (host, mut monitors, last, mut beats, recent, usual, groups, tags, members) = match found {
-        Ok(found) => found,
-        Err(error) => return server_error(crate::auth::AuthError::Db(error)),
-    };
+    let (host, mut monitors, last, mut beats, recent, usual, groups, tags, members, removed) =
+        match found {
+            Ok(found) => found,
+            Err(error) => return server_error(crate::auth::AuthError::Db(error)),
+        };
     // A host that isn't there (removed since the link was made) is not found;
     // so is a container it doesn't have.
     if host_id.is_some() && host.is_none() {
@@ -359,6 +389,16 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             .any(|container| &container.name == name)
     {
         return crate::web::pages::not_found::missing(&context).await;
+    }
+    // Counted before a host's filter: deleting a group moves them all.
+    let mut direct = std::collections::HashMap::new();
+    for monitor in &monitors {
+        if let Some(group) = members
+            .get(&monitor.address)
+            .and_then(|member| member.group)
+        {
+            *direct.entry(group).or_insert(0) += 1;
+        }
     }
     if let Some((own, machine)) = &host {
         let names = uptime::on_host::HostNames::new(
@@ -433,7 +473,8 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         .collect();
     // The shared list's place (search, page, rows a page); its other
     // choices ride along in the base address.
-    let view = crate::web::pieces::list::View::read(
+    let boarded = !groups.is_empty();
+    let asked = crate::web::pieces::list::View::read_usually(
         &[
             ADMIN_MONITOR,
             "?show=",
@@ -444,21 +485,17 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             &scope,
         ]
         .concat(),
+        if boarded {
+            monitor_board::PAGE
+        } else {
+            crate::web::pieces::list::DEFAULT_SIZE
+        },
         |key| context.query.get(key).map(str::to_string),
     );
-    // Paged in the order shown: the groups' checks first, then the rest.
-    let in_group = |m: &Monitor| {
-        labels(m)
-            .group
-            .filter(|id| groups.iter().any(|g| g.id == *id))
-    };
-    let mut order: Vec<&Monitor> = Vec::with_capacity(matched.len());
-    for group in &groups {
-        order.extend(matched.iter().filter(|m| in_group(m) == Some(group.id)));
-    }
-    order.extend(matched.iter().filter(|m| in_group(m).is_none()));
-    let paging = crate::web::pieces::list::Page::of(order.len(), &view);
-    let listed: Vec<&Monitor> = paging.rows(&order).to_vec();
+    // No "All" here: hundreds of heartbeat lines took many seconds to open
+    // (2026-12-25). To be looked at again when they are drawn anew.
+    let all_held = asked.size == crate::web::pieces::list::ALL;
+    let view = asked.without_all(monitor_board::PAGE);
     let round = last.iter().map(|(_, at)| *at).max();
     let up = monitors.iter().filter(|m| m.up == Some(true)).count();
     let down = monitors.iter().filter(|m| m.up == Some(false)).count();
@@ -471,6 +508,58 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     let pending = monitors.iter().filter(|m| m.pending).count();
     let late = beats.iter().filter(|beat| beat.late).count();
     let ui = Ui::current();
+    let narrowed =
+        showing != Showing::All || tag_filter.is_some() || !wanted.is_empty() || host.is_some();
+    let line = |monitor: &Monitor| {
+        monitor_row(
+            &ui,
+            at,
+            monitor,
+            &seen(monitor),
+            selected,
+            &tail,
+            &chips(&tags, labels(monitor)),
+        )
+    };
+    let group_of = |monitor: &Monitor| labels(monitor).group;
+    let board = monitor_board::Board {
+        groups: &groups,
+        all: &monitors,
+        direct: &direct,
+        shown: &matched,
+        group_of: &group_of,
+        row: &line,
+        narrowed,
+        may_change,
+    };
+    // The board pages by whole panels; with no groups, the list by checks.
+    let panels = if boarded { board.panels() } else { Vec::new() };
+    let counts: Vec<usize> = panels.iter().map(|(_, checks)| *checks).collect();
+    let panel_pages = monitor_board::pages(&counts, view.size);
+    let paging = if boarded {
+        crate::web::pieces::list::Page {
+            page: view.page.min(panel_pages.len()),
+            pages: panel_pages.len(),
+            total: matched.len(),
+            size: view.size,
+        }
+    } else {
+        crate::web::pieces::list::Page::of(matched.len(), &view)
+    };
+    let on_page = panel_pages
+        .get(paging.page.saturating_sub(1))
+        .cloned()
+        .unwrap_or_default();
+    let before: usize = counts.iter().take(on_page.start).sum();
+    let held: usize = counts
+        .get(on_page.clone())
+        .map_or(0, |counts| counts.iter().sum());
+    let listed: &[&Monitor] = if boarded { &[] } else { paging.rows(&matched) };
+    let nothing = if boarded {
+        panels.is_empty()
+    } else {
+        listed.is_empty()
+    };
     // The state filters with how many each holds (the shared choice).
     let choice_words: Vec<(Showing, std::borrow::Cow<'static, str>, usize)> =
         [Showing::All, Showing::Up, Showing::Down, Showing::Paused]
@@ -506,6 +595,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         @if let Some((kind, text)) = message {
             (notice(&ui, kind, text))
         }
+        @if !may_change && !monitors.is_empty() {
+            (crate::web::ui::two_factor_gate(&ui, Text::MonitorNeedsTwoStep))
+        }
         @if let Some((_, machine)) = &host {
             p.status-scope {
                 @match &container_name {
@@ -528,7 +620,10 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
             data-own-page=(ui.t(Text::MonitorOwnPage))
             data-said-down=(ui.t(Text::MonitorSaidDown))
             data-said-up=(ui.t(Text::MonitorSaidUp))
-            data-said-open=(ui.t(Text::MonitorSaidOpened)) {
+            data-said-open=(ui.t(Text::MonitorSaidOpened))
+            data-may-change[may_change && boarded]
+            data-bulk=(ADMIN_MONITOR_BULK)
+            data-groups=(ADMIN_MONITOR_GROUPS) {
             @if !monitors.is_empty() {
                 div.monitor-side {
             div.monitor-tools {
@@ -546,6 +641,9 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                     own_columns: &[],
                     actions: html! {},
                 }))
+                @if may_change {
+                    (new_group_form(&ui, &groups))
+                }
                 @if !tags.is_empty() {
                     nav.net-filters aria-label=(ui.t(Text::MonitorTagsLabel)) {
                         ul {
@@ -568,41 +666,55 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                     }
                 }
             }
-            @if listed.is_empty() {
+            @if nothing {
                 p { (ui.t(Text::MonitorNoMatch)) }
             }
-            form.monitor-bulk method="post" action=(ADMIN_MONITOR_BULK) {
-            @if !listed.is_empty() {
-                p.monitor-bulk-bar {
-                    button.button.button-secondary type="submit" name="do" value="pause" { (ui.t(Text::MonitorBulkPause)) }
-                    button.button.button-secondary type="submit" name="do" value="resume" { (ui.t(Text::MonitorBulkResume)) }
-                    button.button.button-secondary type="submit" name="do" value="delete" { (ui.t(Text::MonitorBulkDelete)) }
-                }
-            }
-            ul.monitor-rows {
-                @for group in &groups {
-                    @let inside: Vec<&&Monitor> = listed.iter().filter(|m| labels(m).group == Some(group.id)).collect();
-                    @if !inside.is_empty() {
-                        @let states: Vec<Option<bool>> = monitors.iter().filter(|m| labels(m).group == Some(group.id)).map(|m| m.up).collect();
-                        li.monitor-group {
-                            p.monitor-group-head {
-                                (light(&ui, if states.iter().all(Option::is_none) { None } else { Some(!uptime::groups::is_down(&states)) }))
-                                (' ') strong { (group.name) }
-                            }
-                            ul.monitor-rows {
-                                @for monitor in inside {
-                                    (monitor_row(&ui, at, monitor, &seen(monitor), selected, &tail, &chips(&tags, labels(monitor))))
+            // Its boxes are in the rows below and name it: the panels have
+            // forms of their own, and a form can't hold another.
+            form.monitor-bulk id=(BULK_FORM) method="post" action=(ADMIN_MONITOR_BULK) {
+                @if may_change && !nothing {
+                    p.monitor-bulk-bar {
+                        button.button.button-secondary type="submit" name="do" value="pause" { (ui.t(Text::MonitorBulkPause)) }
+                        button.button.button-secondary type="submit" name="do" value="resume" { (ui.t(Text::MonitorBulkResume)) }
+                        button.button.button-secondary type="submit" name="do" value="delete" { (ui.t(Text::MonitorBulkDelete)) }
+                        @if boarded {
+                            span.monitor-move {
+                                label for="monitor-move-into" { (ui.t(Text::MonitorMoveTo)) }
+                                select.text-input #monitor-move-into name="into" {
+                                    option value="" { (ui.t(Text::MonitorMoveChoose)) }
+                                    @for group in &groups {
+                                        option value=(group.id) { (uptime::groups::path(&groups, group.id)) }
+                                    }
+                                    option value="none" { (ui.t(Text::MonitorGroupNone)) }
                                 }
+                                button.button.button-secondary type="submit" name="do" value="move" { (ui.t(Text::MonitorMove)) }
                             }
                         }
                     }
                 }
-                @for monitor in listed.iter().filter(|m| labels(m).group.is_none_or(|id| !groups.iter().any(|g| g.id == id))) {
-                    (monitor_row(&ui, at, monitor, &seen(monitor), selected, &tail, &chips(&tags, labels(monitor))))
+            }
+            @if boarded {
+                (board.draw(&ui, panels.get(on_page.clone()).unwrap_or_default(), !narrowed))
+            } @else {
+                ul.monitor-rows {
+                    @for monitor in listed {
+                        (line(monitor))
+                    }
                 }
             }
+            @if boarded {
+                (crate::web::pieces::list::pager_without_all(&view, &paging, before + 1, before + held))
+            } @else {
+                (crate::web::pieces::list::pager_without_all(
+                    &view,
+                    &paging,
+                    (paging.page - 1) * paging.size + 1,
+                    (paging.page * paging.size).min(paging.total),
+                ))
             }
-            (crate::web::pieces::list::pager(&view, &paging))
+            @if all_held && paging.pages > 1 {
+                p.hint { (ui.t(Text::MonitorAllHeld)) }
+            }
                 }
             }
             div.monitor-pane.lit {
@@ -644,15 +756,20 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
                     @if !monitors.is_empty() {
                         (pulse::overall_strip(&ui, &everything))
                     }
-                    @if !groups.is_empty() || !tags.is_empty() {
-                        (crate::web::ui::section(&ui, "monitor-labels", Text::MonitorManageHeading, None, html! {
+                    // Groups are managed on the board; with no checks there
+                    // is none, so they can still be deleted here.
+                    @let bare = monitors.is_empty() && !groups.is_empty();
+                    @if bare || !tags.is_empty() {
+                        (crate::web::ui::section(&ui, "monitor-labels", if bare { Text::MonitorManageHeading } else { Text::MonitorTagsHeading }, None, html! {
                             ul.monitor-label-list {
-                                @for group in &groups {
-                                    li {
-                                        strong { (group.name) }
-                                        form method="post" action=(ADMIN_MONITOR_ORGANISE) {
-                                            (hidden_field("group", &group.id.to_string()))
-                                            button.button.button-secondary type="submit" aria-label=(ui.t_with(Text::MonitorDeleteGroupNamed, &group.name)) { (ui.t(Text::MonitorDelete)) }
+                                @if bare {
+                                    @for group in &groups {
+                                        li {
+                                            strong { (uptime::groups::path(&groups, group.id)) }
+                                            form method="post" action=(ADMIN_MONITOR_ORGANISE) {
+                                                (hidden_field("group", &group.id.to_string()))
+                                                button.button.button-secondary type="submit" aria-label=(ui.t_with(Text::MonitorDeleteGroupNamed, &group.name)) { (ui.t(Text::MonitorDelete)) }
+                                            }
                                         }
                                     }
                                 }
@@ -673,6 +790,24 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
         }
                 }
             }
+        }
+        @if host.is_none() && !removed.is_empty() {
+            (crate::web::ui::section(&ui, "monitor-removed", Text::MonitorRemovedHeading, Some(html! { (ui.t(Text::MonitorRemovedIntro)) }), html! {
+                ul.monitor-label-list {
+                    @for check in &removed {
+                        li {
+                            strong { (check.name) }
+                            code { (check.address) }
+                            @if may_change {
+                                form method="post" action=(ADMIN_MONITOR_RESTORE) {
+                                    (hidden_field("address", &check.address))
+                                    button.button.button-secondary type="submit" aria-label=(ui.t_with(Text::MonitorRestoreNamed, &check.name)) { (ui.t(Text::MonitorRestore)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }))
         }
         @if !beats.is_empty() {
             (crate::web::ui::section(&ui, "monitor-heartbeats", Text::MonitorHeartbeatsHeading, None, html! {
@@ -708,6 +843,33 @@ pub async fn show(_who: AdminSession, context: Context) -> Response {
     page(&ui, Text::MonitorTitle, false, main)
 }
 
+/// The form the ticked checks are sent with (their boxes name it).
+const BULK_FORM: &str = "monitor-bulk";
+
+/// "New group", folded: its name and the group to put it inside.
+fn new_group_form(ui: &Ui, groups: &[uptime::groups::Group]) -> Markup {
+    html! {
+        details.monitor-new-group {
+            summary.button.button-secondary { (ui.t(Text::MonitorGroupNew)) }
+            form method="post" action=(ADMIN_MONITOR_GROUPS) {
+                (hidden_field("do", "add"))
+                label.label for="new-group-name" { (ui.t(Text::MonitorGroupName)) }
+                input.text-input #new-group-name type="text" name="name" maxlength=(uptime::groups::MOST_NAME_CHARS) required;
+                @if !groups.is_empty() {
+                    label.label for="new-group-inside" { (ui.t(Text::MonitorGroupInside)) }
+                    select.text-input #new-group-inside name="inside" {
+                        option value="" { (ui.t(Text::MonitorGroupTop)) }
+                        @for group in groups {
+                            option value=(group.id) { (uptime::groups::path(groups, group.id)) }
+                        }
+                    }
+                }
+                (submit_button(ui, Text::MonitorGroupAdd))
+            }
+        }
+    }
+}
+
 /// The open check's group and tags: a group to pick, tags to tick, and a
 /// new group or tag to make on the spot.
 fn labels_form(
@@ -727,7 +889,7 @@ fn labels_form(
                     select.text-input #label-group name="group" {
                         option value="" selected[labels.group.is_none()] { (ui.t(Text::MonitorGroupNone)) }
                         @for group in groups {
-                            option value=(group.id) selected[labels.group == Some(group.id)] { (group.name) }
+                            option value=(group.id) selected[labels.group == Some(group.id)] { (uptime::groups::path(groups, group.id)) }
                         }
                     }
                 }
@@ -803,8 +965,8 @@ fn actions(ui: &Ui, monitor: &Monitor, own: Own) -> Markup {
             a.button.button-secondary href=([ADMIN_UPTIME_CHECK, "?address=", &address].concat()) { (ui.t(Text::MonitorEdit)) }
             @if let Some(kind) = kind {
                 a.button.button-secondary href=([ADMIN_UPTIME_NEW, "?kind=", kind, "&name=", &crate::web::form::percent_encode(&monitor.name)].concat()) { (ui.t(Text::MonitorClone)) }
-                a.button.button-secondary href=([ADMIN_MONITOR_DELETE, "?address=", &address].concat()) { (ui.t(Text::MonitorDelete)) }
             }
+            a.button.button-secondary href=([ADMIN_MONITOR_DELETE, "?address=", &address].concat()) { (ui.t(Text::MonitorDelete)) }
         }
     }
 }
@@ -833,10 +995,10 @@ fn monitor_row(
     html! {
         li.monitor-row.monitor-down[monitor.up == Some(false)] data-checks=(checks_word(&items)) {
             label.monitor-tick {
-                input type="checkbox" name="address" value=(monitor.address);
+                input type="checkbox" name="address" value=(monitor.address) form=(BULK_FORM);
                 span.visually-hidden { (ui.t(Text::MonitorTickLabel)) (' ') (monitor.name) }
             }
-            a.monitor-row-link.lit href=(link) aria-current=[here.then_some("page")] {
+            a.monitor-row-link.lit href=(link) title=(monitor.address) aria-current=[here.then_some("page")] {
                 span.monitor-row-top {
                     (state_light(ui, monitor)) (' ')
                     strong.monitor-row-name { (monitor.name) }
@@ -1006,7 +1168,6 @@ async fn pane(
         Some("alerts-none") => Some((NoticeKind::Important, Text::MonitorAlertsNoneNotice)),
         Some("paused") => Some((NoticeKind::Done, Text::MonitorPausedNotice)),
         Some("resumed") => Some((NoticeKind::Done, Text::MonitorResumedNotice)),
-        Some("keep") => Some((NoticeKind::Important, Text::MonitorKeepNotice)),
         Some("organised") => Some((NoticeKind::Done, Text::MonitorOrganisedNotice)),
         Some("group-refused") => Some((NoticeKind::Important, Text::MonitorGroupRefusedNotice)),
         Some("tag-refused") => Some((NoticeKind::Important, Text::MonitorTagRefusedNotice)),
@@ -1019,7 +1180,9 @@ async fn pane(
             (pulse::line(&ui, &items, monitor.skip, at))
             (pulse::bars(&ui, &items))
             p.monitor-address { code { (monitor.address) } }
-            (actions(&ui, &monitor, own))
+            @if crate::web::pages::uptime_actions::may_change(context) {
+                (actions(&ui, &monitor, own))
+            }
             @if let Some(last) = last_at {
                 p.monitor-seen { (ui.t(Text::MonitorLastChecked)) (' ') (ago(&ui, at, last)) }
             }

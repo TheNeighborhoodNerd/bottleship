@@ -267,7 +267,7 @@ pub async fn from_stack_form(who: TwoStepAdminSession, context: Context) -> Resp
                 div.field {
                     label for="template-key" { (words::TEMPLATE_KEY) }
                     p.hint #template-key-hint { (words::TEMPLATE_KEY_HINT) }
-                    input.text-input #template-key type="text" name="key" value=(key) maxlength="40" required pattern="[a-z0-9][a-z0-9-]{0,39}" autocomplete="off" spellcheck="false" aria-describedby="template-key-hint";
+                    input.text-input #template-key type="text" name="key" value=(key) maxlength="40" required pattern="[a-z0-9][a-z0-9\\-]{0,39}" autocomplete="off" spellcheck="false" aria-describedby="template-key-hint";
                 }
                 div.field {
                     label for="template-keeper" { (words::TEMPLATE_KEPT_ON) }

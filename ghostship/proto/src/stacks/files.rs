@@ -135,6 +135,14 @@ pub fn quadlet_values(text: &str, section: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// The value Podman takes for a key that has one: the last line's, without
+/// the quotes around it (`Lookup`, Podman 5.4.2).
+pub fn quadlet_value(text: &str, section: &str, key: &str) -> Option<String> {
+    quadlet_values(text, section, key)
+        .pop()
+        .map(|value| value.trim_matches('"').to_string())
+}
+
 /// The section of a quadlet file's kind (`[Container]` for `.container`).
 fn section_of(kind: &str) -> &'static str {
     match kind {
@@ -158,7 +166,7 @@ pub fn unit_names(kind: &str, stem: &str, text: &str) -> Vec<String> {
     if section.is_empty() {
         return Vec::new();
     }
-    if let Some(name) = quadlet_values(text, section, "ServiceName").pop()
+    if let Some(name) = quadlet_value(text, section, "ServiceName")
         && !name.is_empty()
     {
         return vec![format!("{name}.service")];
@@ -328,6 +336,85 @@ pub fn images(kind: &str, text: &str) -> Vec<String> {
     quadlet_values(text, section_of(kind), "Image")
 }
 
+/// The images a quadlet stack's containers would download as they start, if
+/// the host lacks them: each full registry `Image=`, with its tag, of a unit
+/// that says nothing to change how or whether Podman pulls it. A `.image` or
+/// `.build` unit, a variable, a short name, `localhost/`, a unit with a
+/// condition and one with its own pull or platform arguments are left to
+/// Podman.
+pub fn fetched_at_start(files: &[super::StackFile]) -> Vec<String> {
+    let mut wanted: Vec<String> = files
+        .iter()
+        .filter(|file| file_kind(&file.name) == Some("container"))
+        .filter_map(|file| {
+            if !pulls_as_usual(&file.text) {
+                return None;
+            }
+            let name = quadlet_values(&file.text, "Container", "Image").pop()?;
+            full_name(name.strip_prefix("docker://").unwrap_or(&name))
+        })
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    wanted
+}
+
+/// Whether Podman would pull this unit's image as it starts, the plain way.
+fn pulls_as_usual(text: &str) -> bool {
+    let usual_policy = quadlet_values(text, "Container", "Pull")
+        .pop()
+        .is_none_or(|policy| policy == "missing");
+    let own_arguments = quadlet_values(text, "Container", "PodmanArgs")
+        .iter()
+        .any(|args| {
+            ["--pull", "--platform", "--arch", "--os", "--variant"]
+                .iter()
+                .any(|flag| args.contains(flag))
+        });
+    let elsewhere = ["GlobalArgs", "ContainersConfModule"]
+        .iter()
+        .any(|key| !quadlet_values(text, "Container", key).is_empty());
+    let may_not_start = entries(text).iter().any(|entry| {
+        entry.section == "Unit"
+            && (entry.key.starts_with("Condition") || entry.key.starts_with("Assert"))
+    });
+    usual_policy && !own_arguments && !elsewhere && !may_not_start
+}
+
+/// `name` with its tag, when it says which registry it is on.
+fn full_name(name: &str) -> Option<String> {
+    let (host, rest) = name.split_once('/')?;
+    // A registry is a name, with a port at most: `dir:./x` and the like
+    // aren't one.
+    let (domain, port) = match host.split_once(':') {
+        Some((domain, port)) => (domain, Some(port)),
+        None => (host, None),
+    };
+    let registry = !domain.is_empty()
+        && domain
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-'))
+        && port.is_none_or(|port| !port.is_empty() && port.chars().all(|d| d.is_ascii_digit()))
+        && (port.is_some() || domain.contains('.'));
+    if !registry
+        || !super::powers::image_ok(name)
+        || name.ends_with(".image")
+        || name.ends_with(".build")
+    {
+        return None;
+    }
+    let tagged = name.contains('@')
+        || rest
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains(':'));
+    Some(if tagged {
+        name.to_string()
+    } else {
+        [name, ":latest"].concat()
+    })
+}
+
 /// Every image name a stack file can make a container from, for the names
 /// Ghostship keeps on their images (2026-12-24): [`images`], a quadlet
 /// build's `ImageTag=`, and each `image:` of a pod's YAML. Never a name
@@ -413,6 +500,167 @@ pub fn marked_protected(kind: &str, text: &str) -> bool {
                 .split_whitespace()
                 .any(|pair| protects(pair.trim_matches('"')))
         })
+}
+
+/// A name the engine gives something a quadlet file makes. Starting the
+/// file's unit replaces what has that name already: `podman run`, `pod
+/// create` and `kube play` are each run with `--replace` (Podman 5.4.2,
+/// `pkg/systemd/quadlet`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub file: String,
+    /// The file's unit, with `.service`.
+    pub unit: String,
+    /// A pod's name; else a container's.
+    pub pod: bool,
+    pub name: String,
+}
+
+impl Named {
+    /// Whether the name is the one the engine will be given: false when
+    /// something in it is only filled in as the unit runs.
+    pub fn known(&self) -> bool {
+        !self.name.contains(['%', '$'])
+    }
+}
+
+/// The container and pod names of a stack's quadlet files. A `.kube` file
+/// names the pods of its YAML, which must be among `files`.
+pub fn named(files: &[super::StackFile]) -> Vec<Named> {
+    let mut out = Vec::new();
+    for file in files {
+        let kind = file_kind(&file.name).unwrap_or("");
+        let file_stem = stem(&file.name);
+        let Some(unit) = unit_names(kind, file_stem, &file.text).pop() else {
+            continue;
+        };
+        let mut add = |pod: bool, name: String| {
+            out.push(Named {
+                file: file.name.clone(),
+                unit: unit.clone(),
+                pod,
+                name,
+            });
+        };
+        match kind {
+            "container" => {
+                let name = own_name(&file.text, "Container", "ContainerName")
+                    .unwrap_or_else(|| "systemd-%N".to_string());
+                add(false, filled(&name, &unit));
+            }
+            // Without `PodName=` it is the file's name, not the unit's.
+            "pod" => {
+                let name = own_name(&file.text, "Pod", "PodName")
+                    .unwrap_or_else(|| format!("systemd-{file_stem}"));
+                add(true, filled(&name, &unit));
+            }
+            "kube" => {
+                let Some(yaml) = quadlet_value(&file.text, "Kube", "Yaml") else {
+                    continue;
+                };
+                let yaml = yaml.trim_start_matches("./");
+                for found in files.iter().filter(|other| other.name == yaml) {
+                    for name in kube_pods(&found.text) {
+                        add(true, name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name a file asks for itself: a `--name` in `PodmanArgs=` comes after
+/// quadlet's own, so it wins (`-n` too for a pod); else `key=`. An option
+/// written with escapes is given as the name, which no check can then tell.
+fn own_name(text: &str, section: &str, key: &str) -> Option<String> {
+    let arguments = quadlet_values(text, section, "PodmanArgs").join(" ");
+    let mut words = arguments
+        .split_whitespace()
+        .map(|word| word.trim_matches(['"', '\'']));
+    let pod = section == "Pod";
+    let plain = |name: &str| name.trim_matches(['"', '\'']).to_string();
+    let mut given = None;
+    while let Some(word) = words.next() {
+        let option = word.split_once('=').map_or(word, |(option, _)| option);
+        if option.starts_with('-') && option.contains('\\') {
+            return Some(option.to_string());
+        }
+        if word == "--name" || (pod && word == "-n") {
+            given = words.next().map(str::to_string);
+        } else if let Some(name) = word.strip_prefix("--name=") {
+            given = Some(plain(name));
+        } else if pod && let Some(name) = word.strip_prefix("-n") {
+            given = Some(plain(name.strip_prefix('=').unwrap_or(name)));
+        }
+    }
+    given
+        .or_else(|| quadlet_value(text, section, key))
+        .filter(|name| !name.is_empty())
+}
+
+/// `%N`, `%p` (the unit's name, for a unit that is no template), `%n` and
+/// `%%` as systemd fills them in; any other specifier is left as it is.
+fn filled(name: &str, unit: &str) -> String {
+    let short = unit.trim_end_matches(".service");
+    let mut out = String::new();
+    let mut letters = name.chars();
+    while let Some(letter) = letters.next() {
+        if letter != '%' {
+            out.push(letter);
+            continue;
+        }
+        match letters.next() {
+            Some('N' | 'p') => out.push_str(short),
+            Some('n') => out.push_str(unit),
+            Some('%') => out.push('%'),
+            other => {
+                out.push('%');
+                out.extend(other);
+            }
+        }
+    }
+    out
+}
+
+/// The pods `podman kube play` makes of this YAML, and removes first: a
+/// `Pod`'s name, and `<name>-pod` for a `Deployment`, `DaemonSet` or `Job`
+/// (Podman 5.4.2, `PlayKubeDown`).
+fn kube_pods(text: &str) -> Vec<String> {
+    YamlLoader::load_from_str(text)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|document| {
+            let name = document["metadata"]["name"].as_str()?;
+            match document["kind"].as_str()? {
+                "Pod" => Some(name.to_string()),
+                "Deployment" | "DaemonSet" | "Job" => Some(format!("{name}-pod")),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// What `Description=` ends with in a file Bottleship made from a compose
+/// project, and the project's name after it.
+const CONVERTED_FROM: &str = " (from ";
+
+/// The `Description=` of a container converted from a compose project.
+pub fn converted_description(service: &str, project: &str) -> String {
+    format!("{service}{CONVERTED_FROM}{project})")
+}
+
+/// The compose project a file says it was converted from.
+pub fn converted_from(text: &str) -> Option<String> {
+    let description = quadlet_values(text, "Unit", "Description").pop()?;
+    project_in(&description).map(str::to_string)
+}
+
+/// The same from the description alone, as systemd gives a unit's.
+pub fn project_in(description: &str) -> Option<&str> {
+    let (_, project) = description.strip_suffix(')')?.rsplit_once(CONVERTED_FROM)?;
+    (!project.is_empty()).then_some(project)
 }
 
 /// The pod a `.container` file joins (`Pod=media.pod` gives `media`).

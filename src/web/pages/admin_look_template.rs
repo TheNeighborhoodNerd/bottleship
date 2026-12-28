@@ -102,6 +102,7 @@ fn list_address(notice: &str) -> String {
 
 /// `GET /admin/look/template`.
 pub async fn list(_who: AdminSession, context: Context) -> Response {
+    crate::web::pages::admin_look_more::ask_behind(&context);
     let message = match context.query.get("notice") {
         Some("deleted") => Some((NoticeKind::Done, Text::TemplateDeletedNotice)),
         Some("applied") => Some((NoticeKind::Done, Text::LookAppliedNotice)),

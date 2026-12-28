@@ -67,7 +67,7 @@ if [ "$engine" = podman ]; then
     else
         version=$(podman version --format '{{.Client.Version}}' 2>/dev/null)
         case "$version" in
-            [0-3].*|4.[0-3]|4.[0-3].*) warn "Podman $version: the guide's quadlet needs 4.4 or newer" ;;
+            [0-3].*|4.[0-5]|4.[0-5].*) warn "Podman $version: the guide's quadlet needs 4.6 or newer" ;;
             *) pass "Podman $version" ;;
         esac
         if [ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ]; then

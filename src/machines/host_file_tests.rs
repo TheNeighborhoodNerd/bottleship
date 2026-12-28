@@ -1,4 +1,5 @@
 use super::*;
+use ghostship_proto::own_file::OwnFile;
 
 fn wanted(words: &[&str]) -> Wanted {
     let (allow, _) = words_asked(words);
@@ -103,6 +104,16 @@ fn every_file_has_what_the_hosts_code_can_turn_on() {
     }
     assert!(!own.file.contains(BUS), "{}", own.file);
     assert!(docker.file.contains(BUS), "{}", docker.file);
+    // Where a root engine gives the bus, AppArmor's limit is off (#683).
+    // Rootless Podman confines nothing.
+    let bus_line = docker.file.lines().find(|line| line.contains(BUS));
+    assert!(
+        bus_line.is_some_and(|line| line.contains(words::APPARMOR_DOCKER)),
+        "{}",
+        docker.file
+    );
+    assert!(has(&root.file, words::APPARMOR_PODMAN), "{}", root.file);
+    assert!(!own.file.contains("apparmor"), "{}", own.file);
     let ticked = steps(Kind::OwnPodman, &wanted(&["stats", "network_read"]));
     assert!(ticked.file.contains(BUS), "{}", ticked.file);
     for word in ["sweep", "services", "hostwatch"] {
@@ -510,6 +521,7 @@ fn without_the_lines_the_note_names_only_readings_are_left() {
             "suricata",
             "_GROUP",
             "keep-groups",
+            "apparmor",
             "SUBNET",
             "etwork",
         ] {
@@ -523,5 +535,190 @@ fn without_the_lines_the_note_names_only_readings_are_left() {
         ] {
             assert!(left.contains(kept), "{kind:?} lost {kept}: {left}");
         }
+    }
+}
+
+/// #685: a made-up setup kept by hand. The new file keeps its data folder and
+/// auto-update, and names the lines it would drop.
+#[test]
+fn a_new_file_keeps_what_the_host_has() {
+    let old = "[Unit]\nAfter=my-own.target\n[Container]\nImage=ghcr.io/theneighborhoodnerd/ghostship:0.0.3\nVolume=/opt/ghostship/data:/data:U,Z\nAutoUpdate=registry\nEnvironment=GHOSTSHIP_PAIR_CODE=used\n";
+    let own = OwnFile {
+        data: Some("/opt/ghostship/data".to_string()),
+        auto_update: Some("registry".to_string()),
+        lines: ghostship_proto::own_file::settings(old),
+        ..OwnFile::default()
+    };
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(own.clone());
+    for kind in [Kind::RootPodman, Kind::OwnPodman] {
+        let file = steps(kind, &asked).file;
+        assert!(has(&file, "Volume=/opt/ghostship/data:/data:U"));
+        assert!(!file.contains("ghostship-data"));
+        assert!(has(&file, "AutoUpdate=registry"));
+        assert_eq!(yours_left_out(&own, &file), ["After=my-own.target"]);
+    }
+    let docker = steps(Kind::Docker, &asked).file;
+    assert!(docker.contains("-v /opt/ghostship/data:/data"));
+    assert!(!docker.contains("AutoUpdate"));
+}
+
+/// #685: a variable both files set may differ, so it is named; one only the
+/// host has is listed.
+#[test]
+fn variables_the_page_cannot_compare_are_named() {
+    let own = OwnFile {
+        lines: ghostship_proto::own_file::settings(
+            "Environment=GHOSTSHIP_SUBNET=192.168.5.0/24 GHOSTSHIP_OWN=1\n",
+        ),
+        ..OwnFile::default()
+    };
+    let file = steps(Kind::RootPodman, &wanted(&["sweep"])).file;
+    assert_eq!(yours_to_compare(&own, &file), ["GHOSTSHIP_SUBNET"]);
+    assert_eq!(yours_left_out(&own, &file), ["Environment=GHOSTSHIP_OWN=…"]);
+}
+
+/// Docker's older spelling is the same line, not one the file leaves out.
+#[test]
+fn the_older_apparmor_spelling_is_the_same_line() {
+    let own = OwnFile {
+        unconfined: true,
+        lines: ghostship_proto::own_file::settings(
+            "PodmanArgs=--security-opt=apparmor:unconfined\n",
+        ),
+        ..OwnFile::default()
+    };
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(own.clone());
+    let file = steps(Kind::RootPodman, &asked).file;
+    assert_eq!(file.matches("apparmor=unconfined").count(), 1, "{file}");
+    assert!(yours_left_out(&own, &file).is_empty());
+}
+
+/// The line for `/data` is never offered to add back, however it is written.
+#[test]
+fn the_data_line_is_never_offered_back() {
+    let own = OwnFile {
+        data: Some("/etc".to_string()),
+        lines: ghostship_proto::own_file::settings(
+            "Volume=/etc:/data:U\nVolume=/etc:/data/\nMount=type=bind,src=/etc,dst=/data\nMount=type=bind,src=/etc,target=/data/\nVolume=/etc://data\nVolume=/etc:/data/.\nMount=type=bind,src=/etc,dst=/./data/x/..\nVolume=/data\nVolume=/srv/x:%h/../data\nMount=type=bind,src=/etc,dst=%h/../data\n",
+        ),
+        ..OwnFile::default()
+    };
+    let file = steps(Kind::RootPodman, &wanted(&["stats"])).file;
+    assert!(yours_left_out(&own, &file).is_empty());
+    // A specifier further in names no other place than the line says.
+    let own = OwnFile {
+        lines: ghostship_proto::own_file::settings("Volume=/srv/films:/media/%H\n"),
+        ..OwnFile::default()
+    };
+    assert_eq!(yours_left_out(&own, &file), ["Volume=/srv/films:/media/%H"]);
+}
+
+/// #683: where the host has AppArmor's limit off, the new file keeps it off.
+#[test]
+fn a_new_file_keeps_apparmors_limit_off() {
+    let mut asked = wanted(&["stats", "disks_read"]);
+    asked.own = Some(OwnFile {
+        unconfined: true,
+        ..OwnFile::default()
+    });
+    for (kind, line) in [
+        (Kind::RootPodman, words::APPARMOR_PODMAN),
+        (Kind::OwnPodman, words::APPARMOR_PODMAN),
+        (Kind::Docker, words::APPARMOR_DOCKER),
+    ] {
+        let file = steps(kind, &asked).file;
+        assert_eq!(file.matches(line).count(), 1, "{kind:?}: {file}");
+    }
+}
+
+#[test]
+fn only_a_plain_data_place_goes_into_a_file() {
+    let at = |data: &str| OwnFile {
+        data: Some(data.to_string()),
+        ..OwnFile::default()
+    };
+    for plain in [
+        "ghostship-data",
+        "stack_ghostship-data",
+        "/opt/ghostship/data",
+        "/srv/ghostship",
+        "/mnt/tank/ghostship",
+        "/mnt/user/appdata/ghostship",
+        "/home/sam/ghostship",
+        "/var/lib/ghostship",
+    ] {
+        assert_eq!(data_source(&at(plain)), Some(plain));
+    }
+    for odd in [
+        "",
+        "/",
+        "a b",
+        "/opt/my data",
+        "/x:/y",
+        "$(id)",
+        "a\nb",
+        "-v",
+        "%h/data",
+        "my_volume.1",
+        "/opt/data",
+        "/opt/ghostship/../x",
+        "/etc",
+        "/etc/ghostship",
+        "/etc/polkit-1/rules.d/50-ghostship.rules",
+        "/etc/containers/systemd/ghostship.container",
+        "/home/ghostship",
+        "/home/ghostship/x",
+        "/home/ghostship/.ssh",
+        "/lib64/ghostship",
+        "/var/ghostship",
+        "/var/lib/docker/volumes/ghostship",
+        "/opt/ghostship.d",
+    ] {
+        assert_eq!(data_source(&at(odd)), None, "{odd}");
+    }
+    let long = ["/opt/ghostship/", &"a".repeat(200)].concat();
+    assert_eq!(data_source(&at(&long)), None);
+    let mut asked = wanted(&["stats"]);
+    asked.own = Some(at("/opt/my data"));
+    assert!(
+        steps(Kind::RootPodman, &asked)
+            .file
+            .contains("Volume=ghostship-data:/data:U")
+    );
+}
+
+#[test]
+fn a_paired_host_stays_on_the_tag_it_has() {
+    let name = "ghcr.io/theneighborhoodnerd/ghostship";
+    let shown = |tag: &str| {
+        let line = format!("Image={name}:{tag}");
+        let own = OwnFile {
+            lines: ghostship_proto::own_file::settings(&line),
+            ..OwnFile::default()
+        };
+        let wanted = Wanted {
+            own: Some(own.clone()),
+            ..wanted(&["stats"])
+        };
+        let root = steps(Kind::RootPodman, &wanted).file;
+        let docker = steps(Kind::Docker, &wanted).file;
+        (line, own, root, docker)
+    };
+    for tag in ["latest", "nightly"] {
+        let (line, own, root, docker) = shown(tag);
+        assert!(has(&root, &line), "{root}");
+        assert!(
+            docker.trim_end().ends_with(&format!("{name}:{tag}")),
+            "{docker}"
+        );
+        assert!(yours_left_out(&own, &root).is_empty());
+    }
+    // A tag that never moves is replaced, and isn't offered back.
+    for tag in ["0.0.3", "nightly-241b54e9"] {
+        let (_, own, root, _) = shown(tag);
+        assert!(has(&root, &format!("Image={}", words::image())), "{root}");
+        assert!(yours_left_out(&own, &root).is_empty());
     }
 }

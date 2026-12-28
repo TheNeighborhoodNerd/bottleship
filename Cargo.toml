@@ -1,6 +1,6 @@
 [package]
 name = "bottleship"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 rust-version = "1.99"
 description = "Bottleship: a self-hosted website, dashboard, sign-in gate and system monitor for your home server"
@@ -216,7 +216,7 @@ quick-xml = { version = "=0.42.0", default-features = false }
 tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 
 # Ghostship's channel (step 44a): the messages and Noise handshakes, shared with the agent.
-ghostship-proto = { version = "=0.0.6", path = "ghostship/proto" }
+ghostship-proto = { version = "=0.0.7", path = "ghostship/proto" }
 
 [dev-dependencies]
 # Checksums for the hand-made test zips (already in Cargo.lock through zip).
@@ -258,3 +258,10 @@ opt-level = 3
 # a fixed release is out (extism/extism#925).
 [patch.crates-io]
 extism = { path = "vendor/extism" }
+# Podman's Docker API calls a container that has ended, and that it hasn't tidied up after, "stopped"
+# (Podman 5.4; it stays so when the tidying fails). Docker's types, which bollard reads answers with,
+# have no such word, so one such container made the whole container list unreadable.
+# vendor/bollard-stubs is the published crate with "stopped" read as "exited" in its two state lists
+# (src/models.rs). The code generator's templates are left out and one sample address in a comment is
+# changed. Remove once Podman answers with Docker's words only.
+bollard-stubs = { path = "vendor/bollard-stubs" }

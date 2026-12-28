@@ -3,6 +3,7 @@
   "key": "umami",
   "name": "Umami",
   "version": "1.0.0",
+  "ask": {"boxes": ["API key"], "hint": "In Umami 3.4.0 or newer: your profile, Settings, API keys."},
   "needs_key": true,
   "private": true,
   "sign_in": {

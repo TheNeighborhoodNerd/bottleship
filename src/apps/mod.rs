@@ -21,7 +21,9 @@ use std::net::IpAddr;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::access::Access;
-use crate::auth::{AuthError, Event, GroupId, TwoStepAdminSession, record_admin_change};
+use crate::auth::{
+    AdminSession, AuthError, Event, GroupId, TwoStepAdminSession, record_admin_change,
+};
 use crate::db::Db;
 use crate::hub_site::HubSiteId;
 use crate::sites::visitors::{Pass, TICKET_SECONDS, fingerprint, new_token, safe_return_path};
@@ -400,6 +402,25 @@ impl Apps {
     pub async fn get(&self, id: AppId) -> Result<Option<App>, AuthError> {
         let site = self.site;
         self.read(move |db| one(db, site, id)).await
+    }
+
+    /// Whether an app shows an icon (its menu entry's, or a dashboard's).
+    pub async fn has_icon(&self, id: AppId) -> Result<bool, AuthError> {
+        let site = self.site;
+        self.read(move |db| crate::sidebar::app_has_icon(db, site, id.get()))
+            .await
+    }
+
+    /// Gives an app an icon Bottleship has kept, unless it has one.
+    pub async fn give_icon(
+        &self,
+        _who: &AdminSession,
+        id: AppId,
+        word: String,
+    ) -> Result<(), AuthError> {
+        let site = self.site;
+        self.run(move |db| crate::sidebar::give_app_icon(db, site, id.get(), &word))
+            .await
     }
 
     /// Adds an app (already checked with [`check`]). `Ok(None)` if the

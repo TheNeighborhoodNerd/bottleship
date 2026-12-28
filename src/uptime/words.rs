@@ -33,6 +33,8 @@ pub const UTC: &str = "UTC";
 
 /// Between two names in a list.
 pub const LIST_JOIN: &str = ", ";
+/// Between the counts in a group's heading.
+pub const COUNT_JOIN: &str = " · ";
 
 /// The classes of a tag chip: its look, and its colour when it is a known one.
 pub fn tag_classes(colour: &str) -> String {

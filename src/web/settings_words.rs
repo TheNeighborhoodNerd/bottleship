@@ -10,7 +10,7 @@ pub fn extra_words(link: Text) -> Option<&'static str> {
     Some(match link {
         Text::AdminSiteDetailsLink => "name,title,domain,subdomain,address,site",
         Text::AdminLandingLink => {
-            "homepage,home page,start page,front page,own design,custom html,html,ai,upload,landing,mode,prebuilt,build your own"
+            "homepage,home page,start page,front page,own design,custom html,html,ai,upload,landing,mode,prebuilt,build your own,welcome,sign-in page,pictures,backdrops"
         }
         Text::AdminDashboardsLink => "board,boards,widgets,tiles,home screen,grid",
         Text::AdminPagesLink => {

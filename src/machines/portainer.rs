@@ -721,7 +721,7 @@ impl Job {
     }
 
     async fn try_one(&self, row: usize, host: &Host) -> Result<Progress, String> {
-        let image = host_words::IMAGE;
+        let image = host_words::image();
         self.say(row, Progress::Working(words::STAGE_DOWNLOAD));
         // A host that can't reach the internet may have been given the image.
         if let Err(why) = self.portainer.pull(host.id, image).await
@@ -1075,6 +1075,12 @@ fn ghostship(host: &Host, look: &Look, image: &str, ours: &str, code: &str, allo
                 groups.push(group.to_string());
             }
         }
+    }
+    // Docker confines it, and Ubuntu's bus daemon then refuses it (#683).
+    if binds.iter().any(|bind| bind.starts_with(BUS))
+        && let Some(options) = settings["SecurityOpt"].as_array_mut()
+    {
+        options.push(json!("apparmor=unconfined"));
     }
     if look.there.iter().any(|(path, _)| path.contains("suricata")) {
         env.push("GHOSTSHIP_SURICATA_EVE=/suricata/eve.json".to_string());

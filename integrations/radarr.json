@@ -3,6 +3,7 @@
   "key": "radarr",
   "name": "Radarr",
   "version": "1.1.0",
+  "ask": {"boxes": ["API key"], "hint": "In Radarr: Settings, General, Security, API Key."},
   "find": {
     "images": [
       "linuxserver/radarr",
@@ -10,8 +11,7 @@
       "ghcr.io/linuxserver/radarr",
       "ghcr.io/hotio/radarr"
     ],
-    "port": 7878,
-    "key_hint": "In Radarr: Settings, General"
+    "port": 7878
   },
   "needs_key": true,
   "sign_in": {

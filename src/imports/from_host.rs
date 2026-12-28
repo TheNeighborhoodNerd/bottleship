@@ -12,6 +12,8 @@
 //! round (the same salts, bytes 16 to 24 of its header), every page the
 //! database may have been missing or halfway through is in the second log
 //! too, and SQLite puts the two together. Otherwise it is copied again.
+//! An app that keeps no such log writes into the database itself: there the
+//! host makes sure nothing was written meanwhile (`ghostship_engine::still`).
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -19,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use ghostship_proto::app_files::{App, MAX_BYTES, Part};
+use ghostship_proto::app_files::{App, MAX_BYTES, Part, same_round};
 use ghostship_proto::images::PAGE_BYTES;
 
 use super::tar::first_file;
@@ -29,7 +31,7 @@ use crate::machines::{Answer, Hub};
 const TRIES: usize = 3;
 /// Pages asked for at once.
 const AT_ONCE: usize = 4;
-/// What a copy's folder is called, for [`clear_old`].
+/// What a copy's folder is called, for [`clear_older`].
 const FOLDER: &str = "import-";
 /// A tar file around it.
 const AROUND: u64 = 64 * 1024;
@@ -40,6 +42,20 @@ pub struct Copied {
 }
 
 impl Copied {
+    /// An empty folder for one. Only this account can open it: it can hold
+    /// the app's passwords.
+    pub(super) fn new(data_dir: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        clear_older(data_dir, Duration::from_secs(60 * 60));
+        let folder = tempfile::Builder::new()
+            .prefix(FOLDER)
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(data_dir)?;
+        Ok(Self { folder })
+    }
+    pub(super) fn folder(&self) -> &Path {
+        self.folder.path()
+    }
     pub fn path(&self) -> PathBuf {
         self.folder.path().join("file")
     }
@@ -53,12 +69,18 @@ impl Copied {
 pub enum Problem {
     /// What the host, or the way to it, said.
     Host(Answer),
+    /// Why the host doesn't give the file ([`super::from_known`]).
+    Refused(ghostship_proto::import_files::Why),
     /// The app has no such file there.
     Missing,
     /// It kept changing while it was copied.
     Busy,
+    /// Bigger than its import takes ([`most`]); its size, if the host said.
+    TooBig(Option<u64>),
     /// Not a file that can be read.
     Odd,
+    /// Nobody waits for it any more ([`super::from_known`]).
+    Left,
     Io(std::io::Error),
 }
 
@@ -70,11 +92,31 @@ impl From<std::io::Error> for Problem {
 
 impl From<Answer> for Problem {
     fn from(answer: Answer) -> Self {
+        if let Answer::Refused(why) = &answer
+            && let Some(size) = ghostship_proto::app_files::said_too_big(why)
+        {
+            return Self::TooBig(size);
+        }
         Self::Host(answer)
     }
 }
 
-/// Copies an app's file here.
+/// The biggest file the import from `app` reads, uploaded or from a host;
+/// for Portainer, its folder of stacks.
+pub fn most(app: App) -> u64 {
+    match app {
+        App::UptimeKuma => MAX_BYTES.min(crate::uptime::kuma::MAX_DB_BYTES),
+        App::Beszel => MAX_BYTES.min(super::beszel::MAX_BYTES),
+        App::Portainer => MAX_BYTES,
+        App::Homarr => crate::homepage::homarr_db::MAX_BYTES as u64,
+        App::Homepage => crate::homepage::MAX_BYTES as u64,
+        App::Dozzle => super::dozzle::MAX_BYTES as u64,
+        App::Caddy => crate::caddy::bring::MAX_BYTES as u64,
+        App::Homelable => super::homelable::MAX_BYTES as u64,
+    }
+}
+
+/// Copies an app's file here, if its import takes one that big.
 pub async fn fetch(
     hub: &Hub,
     data_dir: &Path,
@@ -82,12 +124,24 @@ pub async fn fetch(
     container: &str,
     app: App,
 ) -> Result<Copied, Problem> {
-    clear_old(data_dir);
-    // Only this account can open it: it can hold the app's passwords.
-    let folder = tempfile::Builder::new()
-        .prefix(FOLDER)
-        .tempdir_in(data_dir)?;
-    let copied = Copied { folder };
+    let copied = bring(hub, data_dir, machine, container, app).await?;
+    if app != App::Portainer {
+        let size = tokio::fs::metadata(copied.path()).await?.len();
+        if size > most(app) {
+            return Err(Problem::TooBig(Some(size)));
+        }
+    }
+    Ok(copied)
+}
+
+async fn bring(
+    hub: &Hub,
+    data_dir: &Path,
+    machine: &str,
+    container: &str,
+    app: App,
+) -> Result<Copied, Problem> {
+    let copied = Copied::new(data_dir)?;
     let from = Source {
         hub,
         machine,
@@ -133,17 +187,83 @@ struct Source<'a> {
     into: &'a Path,
 }
 
+/// A copy on the host. Dropped before its end, because whoever asked for the
+/// import went away or something failed, it still has the host remove it.
+struct OnHost {
+    hub: Hub,
+    machine: String,
+    copy: String,
+    /// The host's answer to making it, until it is there.
+    starting: Option<tokio::task::JoinHandle<Result<Option<u64>, Answer>>>,
+    ended: bool,
+}
+
+impl OnHost {
+    /// In a task of its own: a copy that is dropped while it is being made
+    /// can only be removed once it is there.
+    fn start(from: &Source<'_>, part: Part, copy: &str) -> Self {
+        let (hub, app) = (from.hub.clone(), from.app);
+        let (machine, container) = (from.machine.to_string(), from.container.to_string());
+        let name = copy.to_string();
+        let starting = tokio::spawn(async move {
+            hub.app_file_start(&machine, &container, app, part, &name)
+                .await
+        });
+        Self {
+            hub: from.hub.clone(),
+            machine: from.machine.to_string(),
+            copy: copy.to_string(),
+            starting: Some(starting),
+            ended: false,
+        }
+    }
+
+    /// Its size once it is there, or `None` when there is no such file.
+    async fn size(&mut self) -> Result<Option<u64>, Problem> {
+        let Some(starting) = self.starting.as_mut() else {
+            return Err(Problem::Odd);
+        };
+        let answer = starting.await;
+        self.starting = None;
+        Ok(answer.map_err(|_| Problem::Odd)??)
+    }
+
+    async fn end(mut self) {
+        self.hub.app_file_end(&self.machine, &self.copy).await;
+        self.ended = true;
+    }
+}
+
+impl Drop for OnHost {
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        // None while Bottleship itself is stopping: the host drops it later.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (hub, starting) = (self.hub.clone(), self.starting.take());
+        let machine = std::mem::take(&mut self.machine);
+        let copy = std::mem::take(&mut self.copy);
+        runtime.spawn(async move {
+            if let Some(starting) = starting {
+                let _ = starting.await;
+            }
+            hub.app_file_end(&machine, &copy).await;
+        });
+    }
+}
+
 impl Source<'_> {
     /// Copies one part to `name.tar`; whether the container has it.
     async fn part(&self, part: Part, name: &str, start_only: bool) -> Result<bool, Problem> {
         let copy = crate::auth::random_bytes::<16>()
             .map(|bytes| crate::auth::hex(&bytes))
             .map_err(|_| Problem::Odd)?;
-        let started = self
-            .hub
-            .app_file_start(self.machine, self.container, self.app, part, &copy)
-            .await?;
-        let Some(size) = started else {
+        let mut on_host = OnHost::start(self, part, &copy);
+        let Some(size) = on_host.size().await? else {
+            on_host.ended = true;
             return Ok(false);
         };
         // Only the first page: enough for how a log begins.
@@ -152,8 +272,18 @@ impl Source<'_> {
         } else {
             size
         };
-        let read = self.pages(&copy, size, name).await;
-        self.hub.app_file_end(self.machine, &copy).await;
+        // Before any of it comes over. A database's log is counted with it
+        // once the two are put together.
+        let most = match part {
+            Part::File => most(self.app),
+            Part::Log => MAX_BYTES,
+        };
+        let read = if size > most + AROUND {
+            Err(Problem::TooBig(Some(size)))
+        } else {
+            self.pages(&copy, size, name).await
+        };
+        on_host.end().await;
         read.map(|()| true)
     }
 
@@ -161,9 +291,6 @@ impl Source<'_> {
     /// thousands of them.
     async fn pages(&self, copy: &str, size: u64, name: &str) -> Result<(), Problem> {
         use tokio::io::AsyncWriteExt;
-        if size > MAX_BYTES + AROUND {
-            return Err(Problem::Odd);
-        }
         let path = self.into.join([name, ".tar"].concat());
         let mut file = tokio::fs::File::create(path).await?;
         let whole = PAGE_BYTES as u64;
@@ -247,39 +374,38 @@ async fn unpack(folder: PathBuf, name: &str) -> Result<(), Problem> {
     .map_err(|_| Problem::Odd)?
 }
 
-/// Whether the database copied between these two logs goes with the second.
-fn same_round(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
-    match (before, after) {
-        // Nothing waiting, or the first changes of a new round: the
-        // database was still.
-        (None, _) => true,
-        // Written into the database in between.
-        (Some(_), None) => false,
-        (Some(before), Some(after)) => before.get(16..24) == after.get(16..24),
-    }
-}
-
 /// Has SQLite put a database and its log together; whether the result is
 /// whole. The file is somebody else's: the same care as an uploaded one.
-fn put_together(path: &Path) -> bool {
+pub(super) fn put_together(path: &Path) -> bool {
     crate::upload_db::put_log_in(path, Duration::from_secs(120)).unwrap_or(false)
 }
 
-/// Folders a stop in the middle of an import left behind.
-fn clear_old(data_dir: &Path) {
+/// Removes what a stop in the middle of an import left behind. For the
+/// start, before anything can be importing.
+pub fn clear_all(data_dir: &Path) {
+    clear_older(data_dir, Duration::ZERO);
+}
+
+/// Copies' folders of at least this age.
+fn clear_older(data_dir: &Path, least: Duration) {
     let Ok(entries) = std::fs::read_dir(data_dir) else {
         return;
     };
     for entry in entries.flatten() {
         let ours = entry.file_name().to_string_lossy().starts_with(FOLDER);
-        let old = entry
+        // A time from the future (a clock put back) counts as new.
+        let age = entry
             .metadata()
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(60 * 60));
-        if ours && old && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            .unwrap_or_default();
+        if ours
+            && age >= least
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Err(error) = std::fs::remove_dir_all(entry.path())
+        {
+            eprintln!("Bottleship could not remove an old copy from its data folder: {error}");
         }
     }
 }
@@ -336,7 +462,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mine = folder.path().join("import-abc");
         std::fs::create_dir(&mine).unwrap();
-        clear_old(folder.path());
+        std::fs::write(folder.path().join("import-notes"), "a file").unwrap();
+        std::fs::create_dir(folder.path().join("site-files")).unwrap();
+        clear_older(folder.path(), Duration::from_secs(60 * 60));
         assert!(mine.is_dir(), "another import may be using it");
+        clear_all(folder.path());
+        assert!(!mine.exists(), "none can be at the start");
+        assert!(folder.path().join("import-notes").exists());
+        assert!(folder.path().join("site-files").exists());
     }
 }

@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
 
 use crate::auth::{AdminSession, Event, TwoStepAdminSession, record_admin_change};
-use crate::machines::{self, AddRefused, Machine, host_file, words};
+use crate::machines::{self, AddRefused, Machine, bulk, host_file, words};
 use crate::security;
 use crate::web::clock::Moment;
 use crate::web::confirm::Confirmed;
@@ -21,7 +21,7 @@ use crate::web::pages::common::{
     ADMIN_MACHINES_CARD_HIDE, ADMIN_MACHINES_CODE, ADMIN_MACHINES_CODES, ADMIN_MACHINES_EXPECTED,
     ADMIN_MACHINES_LIMITS, ADMIN_MACHINES_REACH, ADMIN_MACHINES_RECHECK, ADMIN_MACHINES_REMOVE,
     ADMIN_MACHINES_STAND_IN, ADMIN_MACHINES_UNIT, ADMIN_MACHINES_WATCHER, ADMIN_SECURITY,
-    DASHBOARDS, answer, is_owner, problem_for, redirect, server_error,
+    DASHBOARDS, MACHINES_BULK, answer, is_owner, problem_for, redirect, server_error,
 };
 use crate::web::pages::common::{MACHINES, MACHINES_ONE};
 use crate::web::pages::machines_shared::{machines_table, row_state, shown_time, state_words};
@@ -173,27 +173,35 @@ async fn list_page(
     passkey: bool,
 ) -> Response {
     let has_passkey = !own_keys(context).await.is_empty();
+    let viewer = context
+        .session
+        .as_ref()
+        .map(crate::auth::Session::account_id);
     let found = context
         .state
         .db
-        .read(|db| {
+        .read(move |db| {
             let list = machines::list(db)?;
+            let not_theirs = super::machines_own_update::not_theirs(db, viewer, &list)?;
             let mut latest = Vec::with_capacity(list.len());
             let mut limits = Vec::with_capacity(list.len());
             for machine in &list {
                 latest.push(machines::latest(db, &machine.id)?);
                 limits.push(machines::limits::get(db, &machine.id)?);
             }
-            Ok::<_, rusqlite::Error>(
+            let going = super::machines_own_update::going(db)?;
+            Ok::<_, rusqlite::Error>((
                 list.into_iter()
                     .zip(latest)
                     .zip(limits)
                     .map(|((machine, reading), limits)| (machine, reading, limits))
                     .collect::<Vec<_>>(),
-            )
+                going,
+                not_theirs,
+            ))
         })
         .await;
-    let found = match found {
+    let (found, going, not_theirs) = match found {
         Ok(found) => found,
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
     };
@@ -225,6 +233,7 @@ async fn list_page(
             (pair_card(&ui, false))
         }
         @if !found.is_empty() {
+            @if can_change { (super::machines_own_update::all_hosts(&hub, found.iter().map(|(machine, ..)| machine).filter(|machine| !not_theirs.contains(&machine.id)), going.as_deref())) }
             (machines_table(rows, &view, |machine| [ADMIN_MACHINE, "?id=", machine.id.as_str()].concat(), true, html! {}, None))
             (crate::web::ui::gated(&ui, can_change, limits_all_form(&ui, None)))
             p { a href=(ADMIN_MACHINES_STAND_IN) { (words::STAND_IN_LINK) } (' ') (words::STAND_IN_HINT) }
@@ -278,7 +287,7 @@ fn add_allow(ticked: &[&str]) -> Markup {
             }
         }
     };
-    let powerful = ghostship_proto::HOST_ONLY_WORDS;
+    let powerful: Vec<&str> = words::powerful().collect();
     let choices = [
         (
             "choice-look",
@@ -324,7 +333,7 @@ fn add_allow(ticked: &[&str]) -> Markup {
                 summary { (words::ADD_ALLOW_POWER) }
                 p.hint { (words::ADD_ALLOW_POWER_HINT) }
                 div.perm-grid {
-                    @for word in powerful { (tick(word)) }
+                    @for word in &powerful { (tick(word)) }
                 }
             }
         }
@@ -367,7 +376,7 @@ pub(super) fn allow_list<S: AsRef<str>>(ticked: &[S]) -> String {
         .iter()
         .flat_map(|(_, group)| group.iter())
         .copied()
-        .chain(ghostship_proto::HOST_ONLY_WORDS)
+        .chain(words::powerful())
         .filter(|word| ticked.iter().any(|one| one.as_ref() == *word))
         .collect::<Vec<_>>()
         .join(",")
@@ -480,6 +489,7 @@ fn code_page(
     let ticked: Vec<&str> = allow.split(',').collect();
     let (allow, added) = host_file::words_asked(&ticked);
     let wanted = host_file::Wanted {
+        own: None,
         address: address.to_string(),
         code: code.to_string(),
         keys: keys.unwrap_or_default().to_string(),
@@ -493,7 +503,10 @@ fn code_page(
         p.pairing-code { strong { (code) } }
         h2 { (words::HOW_LEGEND) }
         p { (words::HOW_NOT_SURE) }
-        pre.snippet { code { (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) } }
+        pre.snippet { code {
+            (words::HOW_NOT_SURE_ROOT) "\n" (words::HOW_NOT_SURE_USER) "\n"
+            (words::HOW_NOT_SURE_DOCKER)
+        } }
         p { (words::CODE_FULL_CONTROL) }
         @if keys.is_none() { p { strong { (words::FILE_KEYS_UNKNOWN) } } }
         (super::machines_file::before_you_start(&wanted, &added))
@@ -768,10 +781,13 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 machines::update_window::waiting(db, &id)?,
                 crate::uptime::maintenance::site_zone(db)?,
             );
-            Ok::<_, rusqlite::Error>(Some((machine, conditions, doors, services, window)))
+            let own_update = machines::own_update::newest(db, &id)?;
+            Ok::<_, rusqlite::Error>(Some((
+                machine, conditions, doors, services, window, own_update,
+            )))
         })
         .await;
-    let (machine, conditions, doors, services, window) = match found {
+    let (machine, conditions, doors, services, window, own_update) = match found {
         Err(error) => return server_error(crate::auth::AuthError::Db(error)),
         Ok(None) => {
             let ui = Ui::current();
@@ -832,6 +848,7 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 (said)
             }
         }
+        (super::machines_cards::apparmor(&machine))
         (old_file_notice(&machine, locked, two_step))
         (containers_notice(&ui, &machine, locked, two_step, hub.is_connected(&machine.id)))
         @if !conditions.is_empty() {
@@ -868,6 +885,7 @@ pub async fn machine(who: AdminSession, context: Context) -> Response {
                 }
             }
         }
+        @if !locked { (super::machines_own_update::section(&ui, &hub, &machine, own_update.as_ref(), two_step)) }
         (update_lines(&ui, &machine))
         @if locked {
             p.hint { (ui.t(Text::MachineOwnerOnlyHint)) }
@@ -1962,6 +1980,7 @@ pub(super) const ALLOW_GROUPS: [(&str, &[&str]); 4] = [
             "remove",
             "healthcheck",
             "reconfigure",
+            "update_ghostship",
         ],
     ),
     (
@@ -2304,7 +2323,11 @@ pub async fn allow_passkey(who: TwoStepAdminSession, posted: Posted) -> Response
 }
 
 /// `to` with what the person ticked when the change was refused.
-fn back_to(id: &str, token: &str, kept: Option<&[String]>) -> Response {
+fn back_to(id: &str, token: &str, kept: Option<&[String]>, from: &str) -> Response {
+    // Sent from "Update Ghostship": its answer is said above that part.
+    if from == super::machines_own_update::BACK_HERE {
+        return redirect(&[ADMIN_MACHINE, "?id=", id, "&answer=", token].concat());
+    }
     let mut to = [ADMIN_MACHINE, "?id=", id, "&answer=", token, "&from=allow"].concat();
     if let Some(words) = kept {
         to.push_str("&ticked=");
@@ -2353,6 +2376,31 @@ pub async fn action(who: TwoStepAdminSession, posted: Posted) -> Response {
         )));
         let token = machines::keep_answer(ok, said);
         return redirect(&action_back(&answers, &id, &container, &token));
+    }
+    // #686: an update goes on its own page, which shows how far it is.
+    if action == ContainerAction::Update {
+        let pick = bulk::Pick {
+            machine: id.clone(),
+            container: container.clone(),
+            refused: None,
+        };
+        let back = action_back(&answers, &id, &container, "")
+            .trim_end_matches("&answer=")
+            .to_string();
+        let hub = machines::Hub::new(context.state.db.clone());
+        let db = context.state.db.clone();
+        if let Some(token) = bulk::start(
+            hub,
+            db,
+            admin.clone(),
+            context.from,
+            bulk::Job::Act(action),
+            vec![pick],
+            Some(back),
+        ) {
+            return redirect(&[MACHINES_BULK, "?run=", &token].concat());
+        }
+        // Too many runs are kept: as before, without the page.
     }
     let db = context.state.db.clone();
     let (from, machine) = (context.from, id.clone());
@@ -2419,8 +2467,9 @@ fn action_back(
     token: &str,
 ) -> String {
     if answer(answers, "back") == "container" {
-        let page = crate::web::pages::container_page::container_address(id, container, None);
-        return [page.as_str(), "&answer=", token].concat();
+        use crate::web::pages::container_page::{AFTER_ACTION, container_address};
+        let page = container_address(id, container, None);
+        return [page.as_str(), AFTER_ACTION, "&answer=", token].concat();
     }
     [ADMIN_MACHINE, "?id=", id, "&answer=", token].concat()
 }
@@ -2537,6 +2586,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
     let admin = who.as_admin();
     let Posted { context, answers } = posted;
     let id = answer(&answers, "id").to_string();
+    let from_part = answer(&answers, "back").to_string();
     // On the Admin's machine, the Admin's alone (#211).
     if owners_machine_for_co_admin(&context, admin.account_id(), &id)
         .await
@@ -2559,7 +2609,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
         .collect();
     if !code.is_empty() && !(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())) {
         let token = machines::keep_answer(false, words::CODE_BAD.to_string());
-        return back_to(&id, &token, Some(&typed));
+        return back_to(&id, &token, Some(&typed), &from_part);
     }
     let db = context.state.db.clone();
     let (from, machine) = (context.from, id.clone());
@@ -2615,7 +2665,7 @@ pub async fn allow(who: TwoStepAdminSession, posted: Posted) -> Response {
     let came = done.unwrap_or(machines::Answer::NoAnswer);
     let (ok, said) = words::answer(&came);
     let token = machines::keep_answer(ok, said);
-    back_to(&id, &token, (!ok).then_some(typed.as_slice()))
+    back_to(&id, &token, (!ok).then_some(typed.as_slice()), &from_part)
 }
 
 /// The machine and container a logs page is for, checked: the machine

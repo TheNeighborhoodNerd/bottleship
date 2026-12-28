@@ -42,6 +42,9 @@ pub const ALERTS_FORM: usize = 128 * 1024;
 
 /// One app's part of the Import page: a file to upload.
 struct Part {
+    /// What a host is asked for, if its file has a name of its own
+    /// ([`super::admin_import_known`]).
+    known: Option<&'static str>,
     id: &'static str,
     heading: &'static str,
     lead: &'static str,
@@ -55,6 +58,7 @@ struct Part {
 const PARTS: [Part; 4] = [
     Part {
         id: "import-stacks",
+        known: Some("stacks"),
         heading: words::STACKS,
         lead: words::STACKS_LEAD,
         how: words::STACKS_HOW,
@@ -65,6 +69,7 @@ const PARTS: [Part; 4] = [
     },
     Part {
         id: "import-alerts",
+        known: Some("alerts"),
         heading: words::ALERTS,
         lead: words::ALERTS_LEAD,
         how: words::ALERTS_HOW,
@@ -75,6 +80,7 @@ const PARTS: [Part; 4] = [
     },
     Part {
         id: "import-devices",
+        known: None,
         heading: words::DEVICES,
         lead: words::DEVICES_LEAD,
         how: words::DEVICES_HOW,
@@ -85,6 +91,7 @@ const PARTS: [Part; 4] = [
     },
     Part {
         id: "import-homelable",
+        known: Some("homelable"),
         heading: words::HOMELABLE,
         lead: words::HOMELABLE_LEAD,
         how: words::HOMELABLE_HOW,
@@ -126,6 +133,7 @@ fn file_form(part: &Part, problem: Option<&str>) -> Markup {
                 }
                 input.file-input type="file" id=(file) name="file" accept=(part.accept) autocomplete="off" aria-describedby=[described_by] aria-invalid=[problem.map(|_| "true")];
             }
+            @if let Some(what) = part.known { (super::admin_import_known::button(what)) }
             button.button type="submit" { (words::OPEN) }
         }
     }
@@ -195,10 +203,14 @@ pub async fn alerts(_who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = uploaded.file else {
         return refused(
             ADMIN_IMPORT_ALERTS,
-            if uploaded.too_big {
-                words::ALERTS_NOT_READ
+            &if uploaded.too_big {
+                words::too_big(
+                    words::ALERTS_FROM,
+                    None,
+                    crate::imports::dozzle::MAX_BYTES as u64,
+                )
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -293,10 +305,10 @@ pub async fn devices(_who: AdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_DEVICES,
-            if too_big {
-                words::DEVICES_NOT_READ
+            &if too_big {
+                words::too_big(words::DEVICES_FROM, None, scanopy::MAX_BYTES as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -429,10 +441,10 @@ pub async fn stacks(who: TwoStepAdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_STACKS,
-            if too_big {
-                words::STACKS_NOT_READ
+            &if too_big {
+                words::too_big(words::STACKS_FROM, None, portainer::MAX_UPLOAD as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };
@@ -459,6 +471,23 @@ pub(super) async fn stacks_copy(
     })
     .await;
     match read {
+        Ok(Ok(found)) => stacks_found(who, context, &found).await,
+        Ok(Err(why)) => refused(ADMIN_IMPORT_STACKS, why),
+        Err(_) => server_error(crate::auth::AuthError::Interrupted),
+    }
+}
+
+/// The same for one compose file found on a host.
+pub(super) async fn stacks_file(
+    who: &TwoStepAdminSession,
+    context: &Context,
+    path: &str,
+    bytes: Vec<u8>,
+) -> Response {
+    // Its own folder says which one it is.
+    let name = path.rsplitn(3, '/').take(2).collect::<Vec<_>>();
+    let name = name.into_iter().rev().collect::<Vec<_>>().join("/");
+    match tokio::task::spawn_blocking(move || portainer::read(&name, &bytes)).await {
         Ok(Ok(found)) => stacks_found(who, context, &found).await,
         Ok(Err(why)) => refused(ADMIN_IMPORT_STACKS, why),
         Err(_) => server_error(crate::auth::AuthError::Interrupted),
@@ -521,7 +550,7 @@ fn stack_form(asked: &Asked<'_>, hosts: &[(String, String)]) -> Markup {
         form.stack-edit method="post" action=(ADMIN_IMPORT_STACKS_OPEN) {
             div.field {
                 label for=(id("name")) { (words::STACK_NAME) }
-                input.text-input id=(id("name")) type="text" name="stack" value=(asked.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off";
+                input.text-input id=(id("name")) type="text" name="stack" value=(asked.name) maxlength="40" required pattern="[a-z0-9][a-z0-9_\\-]{0,39}" autocomplete="off";
             }
             div.field {
                 label for=(id("host")) { (words::STACK_HOST) }
@@ -716,10 +745,10 @@ pub async fn homelable(_who: AdminSession, uploaded: Uploaded) -> Response {
     let Some(file) = file else {
         return refused(
             ADMIN_IMPORT_HOMELABLE,
-            if too_big {
-                words::HOMELABLE_NOT_READ
+            &if too_big {
+                words::too_big(words::HOMELABLE_APP, None, homelable::MAX_BYTES as u64)
             } else {
-                words::NO_FILE
+                words::NO_FILE.to_string()
             },
         );
     };

@@ -34,6 +34,7 @@ use crate::boards::apps;
 use crate::hub_site::HubSiteId;
 use crate::uptime::health;
 use crate::uptime::probes::{self, Probe};
+use crate::uptime::removed::{self, Removed};
 use crate::uptime::timing::{self, Timing};
 
 /// The biggest `kuma.db` read (its history lives in the same file).
@@ -701,6 +702,9 @@ pub enum Why {
     DnsConditions,
     /// Bottleship already checks this address (as the named check).
     AlreadyChecked(String),
+    /// It is here already, with its check switched off (deleted, or its app
+    /// is on no dashboard): nothing is made a second time.
+    CheckRemoved(Removed),
     /// Another check in the file has the same address.
     SameAs(String),
     /// Bottleship's limit of TCP and DNS checks.
@@ -755,6 +759,15 @@ pub struct Planned {
 pub struct Existing {
     /// Monitor address → its name.
     pub checked: HashMap<String, String>,
+    /// Address → the switched-off check that stands for it, as
+    /// [`crate::uptime::same_check`] spells it.
+    pub off: HashMap<String, Removed>,
+    /// An app's whole click address, path included, as
+    /// [`crate::uptime::same_check`] spells it → its name: an app checked
+    /// at another address than the one a click opens.
+    pub apps: HashMap<String, String>,
+    /// The same for an app whose check is switched off.
+    pub apps_off: HashMap<String, Removed>,
     /// TCP and DNS check names.
     pub names: HashSet<String>,
     /// How many TCP and DNS checks there are.
@@ -774,9 +787,39 @@ impl Existing {
             }
             checked.insert(target.address, target.name);
         }
+        // A check that is off isn't a target, but its app is still here.
+        let off: HashMap<String, Removed> = removed::list(db)?
+            .into_iter()
+            .map(|gone| (crate::uptime::same_check(&gone.address), gone))
+            .collect();
+        // An app with an address to check is also here at the one a click
+        // opens, which is what an import reads: the whole address, so that
+        // another app under the same name isn't taken for it.
+        let here = removed::app_addresses(db)?;
+        let mut apps = HashMap::new();
+        for app in here.iter().filter(|app| !off.contains_key(&app.checked)) {
+            if let Some(clicked) = &app.clicked {
+                apps.entry(clicked.clone())
+                    .or_insert_with(|| app.name.clone());
+            }
+        }
+        let mut apps_off = HashMap::new();
+        for app in &here {
+            if let Some(clicked) = &app.clicked
+                && !apps.contains_key(clicked)
+                && let Some(gone) = off.get(&app.checked)
+            {
+                apps_off
+                    .entry(clicked.clone())
+                    .or_insert_with(|| gone.clone());
+            }
+        }
         let list = probes::list(db)?;
         Ok(Self {
             checked,
+            off,
+            apps,
+            apps_off,
             names: list.iter().map(|check| check.name.clone()).collect(),
             checks: list.len() as i64,
         })
@@ -800,7 +843,25 @@ pub fn plan(checks: &[KumaCheck], existing: &Existing) -> Vec<Planned> {
         let outcome = match outcome {
             Ok(becomes) => {
                 let monitor = becomes.monitor();
-                if let Some(name) = existing.checked.get(&monitor) {
+                let key = crate::uptime::same_check(&monitor);
+                // An app is here only at its whole address: another path of
+                // the same name is another app.
+                let whole = match &becomes {
+                    Becomes::App { address, .. } => Some(crate::uptime::same_check(address)),
+                    Becomes::Check { .. } => None,
+                };
+                if let Some(gone) = existing
+                    .off
+                    .get(&key)
+                    .or_else(|| whole.as_ref().and_then(|at| existing.apps_off.get(at)))
+                {
+                    Err(Why::CheckRemoved(gone.clone()))
+                } else if let Some(name) = existing
+                    .checked
+                    .get(&monitor)
+                    .or_else(|| existing.checked.get(&key))
+                    .or_else(|| whole.as_ref().and_then(|at| existing.apps.get(at)))
+                {
                     Err(Why::AlreadyChecked(name.clone()))
                 } else if let Some(first) = seen.get(&monitor) {
                     match becomes {
@@ -1201,6 +1262,25 @@ pub struct Made {
     pub checks: Vec<String>,
     /// Planned at review, refused now (the Kuma name).
     pub refused_now: Vec<String>,
+    /// Addresses in the file that stay unchecked: their check is off.
+    pub stays_off: Vec<Removed>,
+}
+
+/// The addresses an import leaves unchecked because their check is off, each
+/// once.
+pub fn stays_off(planned: &[Planned]) -> Vec<Removed> {
+    let mut seen = HashSet::new();
+    planned
+        .iter()
+        .filter_map(|one| match &one.outcome {
+            Err(Why::CheckRemoved(gone))
+                if seen.insert(crate::uptime::same_check(&gone.address)) =>
+            {
+                Some(gone.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 impl Made {
@@ -1238,19 +1318,28 @@ pub fn apply(
     let existing = Existing::read(db)?;
     let mut planned = plan(checks, &existing);
     mark_forbidden(&mut planned, forbidden);
-    let mut made = Made::default();
+    // Confirm no longer holds the address of a check left out at review
+    // ([`forget_secrets`]), so those come from the review, if still off.
+    let mut still_off = stays_off(&[reviewed, &planned].concat());
+    still_off.retain(|gone| {
+        existing
+            .off
+            .contains_key(&crate::uptime::same_check(&gone.address))
+    });
+    let mut made = Made {
+        stays_off: still_off,
+        ..Made::default()
+    };
     // `plan` takes the checks that aren't groups, in order; each one's
     // Kuma group (its parent) becomes a group here.
     let kuma_checks: Vec<&KumaCheck> = checks
         .iter()
         .filter(|check| check.kind != "group")
         .collect();
-    let group_of = |index: usize| -> Option<&str> {
-        let parent = kuma_checks.get(index)?.parent?;
-        checks
-            .iter()
-            .find(|check| check.id == parent && check.kind == "group")
-            .map(|group| group.name.as_str())
+    let group_of = |index: usize| -> Vec<&str> {
+        kuma_checks
+            .get(index)
+            .map_or_else(Vec::new, |check| group_names(check, checks))
     };
     for (index, one) in planned.iter().enumerate() {
         let was_ok = reviewed
@@ -1297,13 +1386,13 @@ pub fn apply(
                     .any(|note| matches!(note, Note::SharedWith(_)))
                 {
                     save_monitor(db, monitor, name, one, page.as_ref(), now)?;
-                    put_in_group(db, monitor, group_of(index))?;
+                    put_in_group(db, monitor, &group_of(index))?;
                 }
             }
             Becomes::Check { name, probe } => match probes::save(db, name, probe.clone(), now)? {
                 Ok(added) => {
                     save_monitor(db, &added.address(), name, one, None, now)?;
-                    put_in_group(db, &added.address(), group_of(index))?;
+                    put_in_group(db, &added.address(), &group_of(index))?;
                     made.checks.push(name.clone());
                 }
                 Err(_) => made.refused_now.push(one.kuma_name.clone()),
@@ -1313,13 +1402,28 @@ pub fn apply(
     Ok(made)
 }
 
-/// Puts a check in the group Kuma had it in, making the group if needed.
-/// Nothing happens when it had none, or the group can't be made.
-fn put_in_group(db: &Connection, address: &str, group: Option<&str>) -> rusqlite::Result<()> {
-    if let Some(name) = group
-        && let Some(id) = super::groups::group_named(db, name)?
+/// The names of the Kuma groups a check sits in, outermost first
+/// ([`MAX_DEPTH`] at most).
+fn group_names<'a>(check: &KumaCheck, all: &'a [KumaCheck]) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    let mut parent = check.parent;
+    while names.len() < MAX_DEPTH
+        && let Some(group) =
+            parent.and_then(|id| all.iter().find(|one| one.id == id && one.kind == "group"))
     {
-        super::groups::assign(db, address, Some(id), &[])?;
+        names.push(group.name.as_str());
+        parent = group.parent;
+    }
+    names.reverse();
+    names
+}
+
+/// Puts a check in the group Kuma had it in, inside the groups that one sat
+/// in, making any that aren't there. Nothing happens when it had none, or no
+/// group can be made.
+fn put_in_group(db: &Connection, address: &str, names: &[&str]) -> rusqlite::Result<()> {
+    if let Some(id) = super::groups::group_path(db, names)? {
+        super::groups::move_check(db, address, Some(id))?;
     }
     Ok(())
 }
@@ -1944,6 +2048,98 @@ mod saving {
         );
     }
 
+    /// The same file again after a delete, or after an address to check was
+    /// added, makes no second app and names what stays unchecked.
+    #[test]
+    fn the_same_file_again_makes_no_second_app() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let checks = kuma2();
+        let import = |db: &Connection| {
+            let mut held = checks.clone();
+            let planned = plan(&held, &Existing::read(db).unwrap());
+            // As the review does, before Confirm.
+            forget_secrets(&mut held, &planned);
+            apply(db, &held, &planned, &HashSet::new(), HubSiteId::MAIN, 1_000).unwrap()
+        };
+        assert_eq!(import(&db).apps.len(), 7);
+        db.execute_batch(
+            "INSERT INTO removed_checks (address, name, removed_at)
+             VALUES ('https://cloud.home:443', 'Nextcloud', 2);
+             DELETE FROM monitors WHERE address = 'https://cloud.home:443';",
+        )
+        .unwrap();
+        let again = import(&db);
+        assert!(
+            again.apps.is_empty() && again.checks.is_empty(),
+            "{again:?}"
+        );
+        assert_eq!(again.stays_off.len(), 1, "{again:?}");
+        assert_eq!(again.stays_off[0].address, "https://cloud.home:443");
+        // Checked at another address now: still the same app.
+        db.execute_batch(
+            "DELETE FROM removed_checks;
+             UPDATE board_apps SET ping_address = 'http://cloud-lan:80'
+              WHERE address LIKE 'https://cloud.home%';",
+        )
+        .unwrap();
+        assert!(import(&db).apps.is_empty());
+    }
+
+    /// Two apps behind one name are told apart by their paths: the one that
+    /// is here, checked at an address of its own, doesn't stand for the other.
+    #[test]
+    fn an_app_at_another_path_of_the_same_name_is_still_new() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut db).unwrap();
+        let first = KumaCheck {
+            id: 1,
+            name: "Thing".into(),
+            kind: "http".into(),
+            active: true,
+            url: "https://proxy.home/sonarr".into(),
+            interval: 60.0,
+            ..KumaCheck::default()
+        };
+        let second = KumaCheck {
+            id: 2,
+            name: "Other".into(),
+            url: "https://proxy.home/radarr".into(),
+            ..first.clone()
+        };
+        let one = std::slice::from_ref(&first);
+        let planned = plan(one, &Existing::read(&db).unwrap());
+        let made = apply(&db, one, &planned, &HashSet::new(), HubSiteId::MAIN, 1_000).unwrap();
+        assert_eq!(made.apps.len(), 1, "{made:?}");
+        db.execute_batch("UPDATE board_apps SET ping_address = 'http://sonarr-lan:8989'")
+            .unwrap();
+        let both = [first, second];
+        let again = plan(&both, &Existing::read(&db).unwrap());
+        assert_eq!(again[0].outcome, Err(Why::AlreadyChecked("Thing".into())));
+        assert!(
+            matches!(&again[1].outcome, Ok(Becomes::App { .. })),
+            "{:?}",
+            again[1].outcome
+        );
+        // The same with the first one's check switched off.
+        db.execute_batch(
+            "INSERT INTO removed_checks (address, name, removed_at)
+             VALUES ('http://sonarr-lan:8989', 'Thing', 2)",
+        )
+        .unwrap();
+        let off = plan(&both, &Existing::read(&db).unwrap());
+        assert!(
+            matches!(&off[0].outcome, Err(Why::CheckRemoved(_))),
+            "{:?}",
+            off[0].outcome
+        );
+        assert!(
+            matches!(&off[1].outcome, Ok(Becomes::App { .. })),
+            "{:?}",
+            off[1].outcome
+        );
+    }
+
     /// Kuma's groups come in as groups, with the checks that were in them.
     #[test]
     fn kumas_groups_become_groups() {
@@ -1984,6 +2180,28 @@ mod saving {
         let members = crate::uptime::groups::memberships(&db).unwrap();
         assert!(!members.is_empty());
         assert!(members.len() <= in_groups);
+    }
+
+    /// A group inside a group comes in as that, and two of one name under
+    /// different parents stay two.
+    #[test]
+    fn kumas_nesting_is_kept() {
+        let mut checks = kuma2();
+        let group = checks.iter().find(|check| check.kind == "group").cloned();
+        let check = checks.iter().find(|check| check.kind != "group").cloned();
+        let (Some(group), Some(check)) = (group, check) else {
+            panic!("the fixture has a group and a check");
+        };
+        let mut top = group.clone();
+        (top.id, top.name, top.parent) = (90_001, "House".into(), None);
+        let mut inside = group.clone();
+        (inside.id, inside.name, inside.parent) = (90_002, "Cellar".into(), Some(90_001));
+        let mut within = check.clone();
+        within.parent = Some(90_002);
+        checks.extend([top, inside]);
+        assert_eq!(group_names(&within, &checks), ["House", "Cellar"]);
+        within.parent = None;
+        assert!(group_names(&within, &checks).is_empty());
     }
 
     /// Something added between the review and Confirm is left out, and said.

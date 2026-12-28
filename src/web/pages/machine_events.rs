@@ -14,7 +14,6 @@ use maud::{Markup, html};
 use crate::auth::TwoStepAdminSession;
 use crate::machines::{self, Machine, words};
 use crate::web::pages::machine_storage::{Part, engine_nav, storage_address};
-use crate::web::pages::machines_tabs::{Tab, tab_address};
 use crate::web::ui::{Ui, page_titled};
 use crate::web::{Context, now};
 
@@ -237,7 +236,10 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let body = html! {
         div.storage-page {
             @if !section {
-                p.view-choice { a href=(tab_address(&machine.id, Tab::Containers)) { (words::CONTAINER_BACK) } }
+                p.view-choice { a href=(crate::web::pages::containers_section::address(
+                    crate::web::pages::containers_section::Part::Containers,
+                    Some(&machine.id),
+                )) { (words::CONTAINER_BACK) } }
                 h1 { (title) }
                 (engine_nav(&machine.id, Part::Events))
             }

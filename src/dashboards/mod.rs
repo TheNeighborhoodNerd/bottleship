@@ -818,7 +818,7 @@ fn secret_fits(service: Option<&Service>, secret: &str) -> bool {
         return crate::integrations::path_key_ok(secret);
     }
     secret.len() <= MAX_SECRET_BYTES
-        && if password_style(service) {
+        && if password_style(service, secret) {
             !secret.chars().any(char::is_control)
         } else {
             secret
@@ -830,12 +830,12 @@ fn secret_fits(service: Option<&Service>, secret: &str) -> bool {
 /// Whether this app's key is a password (Pi-hole's): kept as typed, spaces
 /// allowed, never sent in a header. Known from the built-in integration
 /// file; a plugin's integration takes plain keys.
-fn password_style(service: Option<&Service>) -> bool {
+fn password_style(service: Option<&Service>, secret: &str) -> bool {
     // A built-in file says; a plugin's is checked again where the database
     // is at hand ([`key_fits`]), so here it is let through.
     service.is_some_and(|service| {
         crate::integrations::built_in(service.key())
-            .is_none_or(|integration| integration.key_is_password())
+            .is_none_or(|integration| integration.signing_in_with(secret).key_is_password())
     })
 }
 
@@ -851,7 +851,9 @@ fn key_fits(db: &Connection, service: &Service, secret: &str) -> rusqlite::Resul
     if crate::integrations::key_is_path_for(service.key(), integration.as_ref()) {
         return Ok(crate::integrations::path_key_ok(secret));
     }
-    let password = integration.is_some_and(|integration| integration.key_is_password());
+    // Where two ways work, the one this secret is sent by.
+    let password = integration
+        .is_some_and(|integration| integration.signing_in_with(secret).key_is_password());
     Ok(if password {
         !secret.chars().any(char::is_control)
     } else {
@@ -891,7 +893,7 @@ fn check_widget(form: Option<&WidgetForm>, refused: &mut Vec<TileRefused>) -> Wi
     };
     let secret = match &form.secret {
         SecretChange::Set(typed) if !typed.trim().is_empty() => {
-            let typed = if password_style(form.service.as_ref()) {
+            let typed = if password_style(form.service.as_ref(), typed) {
                 // A password: kept as typed (spaces are allowed in it), and
                 // sent inside escaped JSON, never in a header.
                 typed.as_str()
@@ -1073,6 +1075,9 @@ struct NewTile<'a> {
     after: Option<TileId>,
     /// An app or link as Homarr places one: a square, one cell on a phone.
     square: bool,
+    /// No height was chosen on the form: an app widget starts as tall as
+    /// what it shows ([`crate::boards::card_height`]).
+    fit: bool,
 }
 
 /// Who is writing, from where and when.
@@ -1093,7 +1098,22 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         form,
         after,
         square,
+        fit,
     } = *new;
+    let fitted = match form.widget.as_ref().and_then(|w| w.service.as_ref()) {
+        Some(service) if fit => Some(
+            crate::integrations::registry::find(db, service.key())?
+                .map_or(crate::boards::card_height::LEAST, |found| {
+                    crate::boards::card_height::starting_cells(&found)
+                }),
+        ),
+        _ => None,
+    };
+    // The old form's height goes no further than its own choices; the board
+    // takes all of a fitted one.
+    let height = fitted.map_or(form.height, |cells| {
+        u8::try_from(cells).map_or(MAX_HEIGHT, |cells| cells.min(MAX_HEIGHT))
+    });
     db.prepare(
         "INSERT INTO tiles (dashboard_id, position, kind, title, address, body, width, height,
                             machine_id)
@@ -1107,7 +1127,7 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
         &form.address,
         &form.body,
         form.width,
-        form.height,
+        height,
         &form.machine,
     ))?;
     let tile = TileId::new(db.last_insert_rowid());
@@ -1122,12 +1142,14 @@ fn insert_tile(db: &Connection, by: &Writing<'_>, new: &NewTile<'_>) -> rusqlite
     } else {
         (
             u16::from(form.width) * crate::boards::OLD_FORM_WIDTH_FACTOR,
-            u16::from(form.height),
+            fitted.unwrap_or_else(|| u16::from(form.height)),
         )
     };
     let square = square && matches!(form.kind, TileKind::App | TileKind::Link);
     let (size, on_phone) = if square {
         ((w, h.max(w)), (1, 1))
+    } else if fitted.is_some() {
+        ((w, h), (w, crate::boards::card_height::phone_rows(h)))
     } else {
         ((w, h), (w, h))
     };
@@ -1204,6 +1226,9 @@ pub struct ImportTile {
     /// The icon word (`selfhst:sonarr`) for the tile, already kept. Left off
     /// if no such icon is kept by the time the tile is saved.
     pub icon: Option<String>,
+    /// An icon was matched and the admin left it out: the app keeps its
+    /// letter.
+    pub letter: bool,
 }
 
 /// What an import saved.
@@ -1480,7 +1505,12 @@ impl Dashboards {
                 from,
                 now,
             };
-            write(db, &saving, &plans, &apps, &engines)
+            let made = write(db, &saving, &plans, &apps, &engines)?;
+            // The import looks for these itself, as soon as they are saved.
+            for (tile, _) in &made.app_items {
+                crate::icons::queue::skip_tile(db, *tile)?;
+            }
+            Ok(made)
         })
         .await
     }
@@ -1771,6 +1801,27 @@ impl Dashboards {
             .await
     }
 
+    /// How tall, in Base's cells, a new app card reading this connection
+    /// starts ([`crate::boards::card_height`]).
+    pub async fn app_card_cells(
+        &self,
+        _who: &AdminSession,
+        connection: i64,
+    ) -> Result<Option<u16>, AuthError> {
+        self.read(move |db| {
+            let kind: Option<String> = db
+                .prepare("SELECT kind FROM app_connections WHERE id = ?1")?
+                .query_row([connection], |row| row.get(0))
+                .optional()?;
+            let Some(kind) = kind else {
+                return Ok(None);
+            };
+            Ok(crate::integrations::registry::find(db, &kind)?
+                .map(|found| crate::boards::card_height::starting_cells(&found)))
+        })
+        .await
+    }
+
     /// The connections of one kind of app, for a new card that starts with it.
     pub async fn connections_of_app(
         &self,
@@ -1897,6 +1948,7 @@ impl Dashboards {
                     form: &form,
                     after: None,
                     square: false,
+                    fit: false,
                 };
                 let tile = insert_tile(db, &by, &new)?;
                 crate::boards::store::write_item(
@@ -2274,6 +2326,10 @@ impl Dashboards {
         let site = self.site;
         self.run(move |db| {
             let made = crate::uptime::kuma::apply(db, &checks, &reviewed, &forbidden, site, now)?;
+            // The import looks for these itself, as soon as they are saved.
+            for (app, _, _) in &made.apps {
+                crate::icons::queue::skip(db, *app)?;
+            }
             if !made.apps.is_empty() || !made.checks.is_empty() {
                 record_admin_change(
                     db,
@@ -2291,7 +2347,9 @@ impl Dashboards {
     }
 
     /// Gives an app of this site an icon that Bottleship has (#486: the
-    /// import's matched icons); `false` if the app or the icon isn't there.
+    /// import's matched icons), only where it has none: the search for one
+    /// runs behind the page (#673), and never replaces what an admin chose
+    /// meanwhile. `false` if nothing was written.
     pub async fn set_board_app_icon(
         &self,
         _who: &AdminSession,
@@ -2307,7 +2365,8 @@ impl Dashboards {
                 return Ok(false);
             }
             let changed = db.execute(
-                "UPDATE board_apps SET icon = ?1 WHERE id = ?2 AND hub_site_id = ?3",
+                "UPDATE board_apps SET icon = ?1
+                  WHERE id = ?2 AND hub_site_id = ?3 AND icon IS NULL",
                 rusqlite::params![icon, id, site],
             )?;
             Ok(changed == 1)
@@ -2580,6 +2639,8 @@ impl Dashboards {
         now: i64,
     ) -> Result<Result<Option<TileId>, Vec<TileRefused>>, AuthError> {
         let site = self.site;
+        // A height of 0 is the form's "Automatic"; the check makes it 1.
+        let fit = form.height == 0;
         let form = match check_tile(&form) {
             Ok(form) => form,
             Err(refused) => return Ok(Err(refused)),
@@ -2612,6 +2673,7 @@ impl Dashboards {
                 form: &form,
                 after: None,
                 square: false,
+                fit,
             };
             Ok(Ok(Some(insert_tile(db, &by, &new)?)))
         })
@@ -2688,6 +2750,7 @@ impl Dashboards {
                         form: &heading.form,
                         after: heading_tile,
                         square: false,
+                        fit: false,
                     };
                     heading_tile = Some(insert_tile(db, &by, &new)?);
                     under = Some(&heading.form.title);
@@ -2698,8 +2761,14 @@ impl Dashboards {
                     form: &item.tile.form,
                     after: heading_tile,
                     square: true,
+                    fit: false,
                 };
                 let tile = insert_tile(db, &by, &new)?;
+                // The review chose its icon, or none.
+                crate::icons::queue::skip_tile(db, tile.get())?;
+                if item.letter {
+                    crate::boards::apps::clear_icon(db, tile.get())?;
+                }
                 if let Some(word) = &item.icon
                     && crate::sidebar::icon_exists(db, word)?
                 {
@@ -3047,6 +3116,26 @@ impl Dashboards {
         tile: TileId,
         icon: Option<&str>,
     ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
+        self.put_tile_icon(tile, icon, false).await
+    }
+
+    /// An import's icon for a tile it made. An app that has one already keeps
+    /// it, and the tile shows that one.
+    pub async fn give_tile_icon(
+        &self,
+        _who: &AdminSession,
+        tile: TileId,
+        icon: &str,
+    ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
+        self.put_tile_icon(tile, Some(icon), true).await
+    }
+
+    async fn put_tile_icon(
+        &self,
+        tile: TileId,
+        icon: Option<&str>,
+        only_if_bare: bool,
+    ) -> Result<Result<DashboardId, crate::sidebar::Refused>, AuthError> {
         use crate::sidebar::{Icon, Refused};
         let icon = match icon.filter(|icon| !icon.is_empty()) {
             None => None,
@@ -3078,11 +3167,17 @@ impl Dashboards {
             {
                 return Ok(Err(Refused::Icon));
             }
+            if only_if_bare && crate::boards::apps::tile_app_has_icon(db, tile.get())? {
+                return Ok(Ok(dashboard));
+            }
             db.execute(
                 "UPDATE tiles SET icon = ?1 WHERE id = ?2",
                 (&icon, tile.get()),
             )?;
             crate::boards::apps::sync_from_tile(db, tile.get())?;
+            if icon.is_none() {
+                crate::boards::apps::clear_icon(db, tile.get())?;
+            }
             Ok(Ok(dashboard))
         })
         .await

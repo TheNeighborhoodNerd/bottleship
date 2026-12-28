@@ -23,7 +23,7 @@ use ghostship_proto::storage::{
 
 use ghostship_proto::stacks::{
     FEATURE_STACK_FILES, FEATURE_STACKS, StackAction, StackDone, StackFile, StackFileMark,
-    StackPlace,
+    StackKind, StackPlace,
 };
 
 use super::live::{Answer, Hub, Reply};
@@ -31,6 +31,14 @@ use super::live::{Answer, Hub, Reply};
 /// How long a stack write or action may take (Ghostship gives up at five
 /// minutes and still answers).
 pub const STACK_ANSWER_SECONDS: u64 = 310;
+
+/// A deploy's or an undo's host may first download what it lacks (#686).
+fn stack_wait(downloads: bool) -> u64 {
+    match downloads {
+        true => STACK_ANSWER_SECONDS + ghostship_proto::stacks::PRE_PULL_SECONDS,
+        false => STACK_ANSWER_SECONDS,
+    }
+}
 
 /// A stack write as a page asks for it (the request without its id and time).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,23 +54,38 @@ use ghostship_proto::system::{SystemAsk, SystemPart};
 
 use super::{Machine, words};
 
+/// How long [`super::Hub::own_file`] waits.
+const OWN_FILE_SECONDS: u64 = 10;
+
 /// The feature word a Ghostship must list for `request`, for the requests
 /// of C1 and C5; `None` for every other request.
 pub fn feature_for(request: &ToGhostship) -> Option<&'static str> {
     match request {
         ToGhostship::ApproveAllowed(_) => Some(ghostship_proto::passkey::FEATURE_PASSKEY),
+        ToGhostship::ProgressAsk(_) => Some(ghostship_proto::progress::FEATURE_UPDATE_PROGRESS),
+        ToGhostship::UpdateIds(_) => Some(ghostship_proto::FEATURE_UPDATE_IDS),
+        ToGhostship::SelfUpdateAsk(_)
+        | ToGhostship::SelfUpdate(_)
+        | ToGhostship::SelfUpdateKept(_) => Some(ghostship_proto::self_update::FEATURE_SELF_UPDATE),
         ToGhostship::Inspect(_) => Some(FEATURE_INSPECT),
         ToGhostship::RawInspect(_) => Some(ghostship_proto::raw_inspect::FEATURE_RAW_INSPECT),
         ToGhostship::Processes(_) => Some(ghostship_proto::processes::FEATURE_PROCESSES),
         ToGhostship::Reveal(_) => Some(ghostship_proto::reveal::FEATURE_REVEAL),
         ToGhostship::PodCreate(_) => Some(ghostship_proto::podman::FEATURE_POD_CREATE),
+        // One that replaces a container needs a Ghostship that keeps what
+        // the form doesn't show.
+        ToGhostship::ContainerCreate(asked) if asked.replace || asked.from.is_some() => {
+            Some(ghostship_proto::create::FEATURE_EDIT_KEEPS)
+        }
         ToGhostship::ContainerCreate(_) | ToGhostship::Recreate(_) => {
             Some(ghostship_proto::create::FEATURE_CREATE)
         }
         ToGhostship::EngineInfo(_) => Some(ghostship_proto::engine_info::FEATURE_ENGINE_INFO),
+        ToGhostship::OwnFile(_) => Some(ghostship_proto::own_file::FEATURE_OWN_FILE),
         ToGhostship::Events(_) => Some(ghostship_proto::events::FEATURE_EVENTS),
         ToGhostship::Images(_) => Some(ghostship_proto::images::FEATURE_IMAGES),
         ToGhostship::AppFiles(_) => Some(ghostship_proto::app_files::FEATURE_APP_FILES),
+        ToGhostship::ImportFiles(_) => Some(ghostship_proto::import_files::FEATURE),
         ToGhostship::Templates(_) => {
             Some(ghostship_proto::custom_templates::FEATURE_CUSTOM_TEMPLATES)
         }
@@ -132,24 +155,50 @@ fn shown_value(name: &str, value: &str) -> Option<String> {
 /// health output through the hiding rules and the redaction Bottleship uses
 /// for log lines, then cut to fit as Ghostship would have.
 pub fn cleaned(mut details: ContainerDetails) -> ContainerDetails {
+    // What is altered here isn't shown exactly either: marked like what
+    // Ghostship marks, so that no form sends it back.
+    let mut not_whole: std::collections::BTreeSet<String> = details
+        .not_whole
+        .iter()
+        .map(|what| super::clean(what, 220))
+        .collect();
     for variable in &mut details.env {
-        variable.name = super::clean(&variable.name, 200);
-        variable.value = variable
-            .value
-            .as_deref()
-            .and_then(|value| shown_value(&variable.name, value));
+        let name = super::clean(&variable.name, 200);
+        let value = variable.value.take();
+        variable.value = value.as_deref().and_then(|value| shown_value(&name, value));
+        if name != variable.name || variable.value != value {
+            not_whole.insert(format!("env:{name}"));
+        }
+        variable.name = name;
     }
     for (name, value) in &mut details.labels {
-        *name = super::clean(name, 200);
-        *value = value.as_deref().and_then(|value| shown_value(name, value));
+        let clean = super::clean(name, 200);
+        let had = value.take();
+        *value = had.as_deref().and_then(|value| shown_value(&clean, value));
+        if clean != *name || *value != had {
+            not_whole.insert(format!("label:{clean}"));
+        }
+        *name = clean;
     }
-    details.command = hide_args(&details.command)
+    for (field, words) in [
+        ("command", &mut details.command),
+        ("entrypoint", &mut details.entrypoint),
+    ] {
+        let safe: Vec<String> = hide_args(words)
+            .iter()
+            .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
+            .collect();
+        if safe != *words {
+            not_whole.insert(field.to_string());
+        }
+        *words = safe;
+    }
+    details.not_whole = not_whole.into_iter().collect();
+    details.retype = details
+        .retype
         .iter()
-        .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
-        .collect();
-    details.entrypoint = hide_args(&details.entrypoint)
-        .iter()
-        .map(|arg| shown(arg, ghostship_proto::inspect::MAX_VALUE))
+        .take(ghostship_proto::inspect::MAX_ENV)
+        .map(|what| super::clean(what, 220))
         .collect();
     if let Some(health) = &mut details.health {
         health.last_output = health
@@ -193,6 +242,19 @@ pub fn cleaned_pods(pods: &[Pod]) -> Vec<Pod> {
 }
 
 // ------------------------------------------------------------ pages
+
+/// A Ghostship from before 2026-12-26 refuses a compose stack's `.env` as a
+/// bad name: said as what to do about it instead. (A newer one never does.)
+pub fn older_dot_env(kind: StackKind, done: &mut StackDone) {
+    if kind == StackKind::Compose
+        && !done.ok
+        && done
+            .message
+            .contains("\".env\" isn't a name Bottleship writes")
+    {
+        done.message = words::STACK_DOT_ENV_OLD.to_string();
+    }
+}
 
 /// A stack write's or action's answer, cleaned: words short, output capped
 /// and redacted, the summary made safe as the stored list's are.
@@ -979,6 +1041,87 @@ impl Hub {
         .await
     }
 
+    /// Asks a host for the files an import knows there. Also when it doesn't
+    /// allow that: it says then what is missing.
+    pub async fn import_files_look(
+        &self,
+        machine: &str,
+        list: ghostship_proto::import_files::List,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        use ghostship_proto::import_files::{Act, SEARCH_SECONDS};
+        self.import_files(machine, Act::Look { list }, SEARCH_SECONDS + 5)
+            .await
+    }
+
+    /// Has the host copy a found file, by the number it gave.
+    pub async fn import_file_copy(
+        &self,
+        machine: &str,
+        number: &str,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        use ghostship_proto::import_files::{Act, FEATURE, WORD};
+        self.checked(machine, FEATURE, WORD).await?;
+        let number = number.to_string();
+        self.import_files(machine, Act::Copy { number }, LONG_IMAGE_SECONDS)
+            .await
+    }
+
+    pub async fn import_file_page(
+        &self,
+        machine: &str,
+        copy: &str,
+        part: ghostship_proto::import_files::Part,
+        offset: u64,
+    ) -> Result<Vec<u8>, Answer> {
+        use ghostship_proto::import_files::{Act, Done};
+        let act = Act::Page {
+            copy: copy.to_string(),
+            part,
+            offset,
+        };
+        match self
+            .import_files(machine, act, super::live::ANSWER_SECONDS)
+            .await?
+        {
+            Done::Page { data, .. } => {
+                let most = ghostship_proto::images::PAGE_BYTES;
+                ghostship_proto::terminal::decode(&data, most).ok_or(Answer::NoAnswer)
+            }
+            _ => Err(Answer::NoAnswer),
+        }
+    }
+
+    /// Has the host drop a copy. It does so by itself soon, if this is lost.
+    pub async fn import_file_end(&self, machine: &str, copy: &str) {
+        let act = ghostship_proto::import_files::Act::End {
+            copy: copy.to_string(),
+        };
+        let _ = self
+            .import_files(machine, act, super::live::ANSWER_SECONDS)
+            .await;
+    }
+
+    async fn import_files(
+        &self,
+        machine: &str,
+        act: ghostship_proto::import_files::Act,
+        seconds: u64,
+    ) -> Result<ghostship_proto::import_files::Done, Answer> {
+        let reply = self
+            .ask_reply_within(machine, seconds, |id| {
+                ToGhostship::ImportFiles(ghostship_proto::import_files::Request {
+                    id,
+                    at: crate::web::now(),
+                    act,
+                })
+            })
+            .await?;
+        match reply {
+            Reply::ImportFiles(done) => Ok(done),
+            other => Err(unexpected(other)),
+        }
+    }
+
     async fn image_reply(
         &self,
         machine: &str,
@@ -1081,6 +1224,33 @@ impl Hub {
         match reply {
             Reply::EngineInfo(info) => Ok(*info),
             other => Err(unexpected(other)),
+        }
+    }
+
+    /// What the host's Ghostship was started with (#685), for a new file
+    /// that keeps it. No allow word: it is only about itself, and only the
+    /// Admin's page with the file asks. `None`: an older Ghostship, one that
+    /// isn't connected, or no answer.
+    pub async fn own_file(
+        &self,
+        machine: &super::Machine,
+    ) -> Option<ghostship_proto::own_file::OwnFile> {
+        use ghostship_proto::own_file::{FEATURE_OWN_FILE, OwnFileRequest};
+        if !machine.paired || !machine.features.iter().any(|one| one == FEATURE_OWN_FILE) {
+            return None;
+        }
+        // A page waits for this, and it is quick to answer.
+        let reply = self
+            .ask_reply_within(&machine.id, OWN_FILE_SECONDS, |id| {
+                ToGhostship::OwnFile(OwnFileRequest {
+                    id,
+                    at: crate::web::now(),
+                })
+            })
+            .await;
+        match reply {
+            Ok(Reply::OwnFile(file)) => Some(*file),
+            _ => None,
         }
     }
 
@@ -1328,8 +1498,9 @@ impl Hub {
         self.checked(machine, FEATURE_STACK_FILES, "stack_write")
             .await?;
         let place = request.place.clone();
+        let wait = stack_wait(request.deploy);
         let reply = self
-            .ask_reply_within(machine, STACK_ANSWER_SECONDS, |id| {
+            .ask_reply_within(machine, wait, |id| {
                 ToGhostship::StackWrite(ghostship_proto::stacks::StackWriteRequest {
                     id,
                     at: crate::web::now(),
@@ -1357,8 +1528,9 @@ impl Hub {
         self.checked(machine, FEATURE_STACK_FILES, "stack_write")
             .await?;
         let asked = place.clone();
+        let wait = stack_wait(action.may_download());
         let reply = self
-            .ask_reply_within(machine, STACK_ANSWER_SECONDS, |id| {
+            .ask_reply_within(machine, wait, |id| {
                 ToGhostship::StackAct(ghostship_proto::stacks::StackActRequest {
                     id,
                     at: crate::web::now(),
@@ -1381,7 +1553,8 @@ impl Hub {
         let Reply::StackDone(done) = reply else {
             return Err(unexpected(reply));
         };
-        let done = *done;
+        let mut done = *done;
+        older_dot_env(place.kind, &mut done);
         let (id, place, kept) = (machine.to_string(), place.clone(), done.clone());
         let now = crate::web::now();
         let stored = self

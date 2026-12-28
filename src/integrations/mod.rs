@@ -105,6 +105,45 @@ pub struct Find {
     pub key_hint: String,
 }
 
+/// What the forms ask for when an app is connected: as many boxes as the
+/// app takes, called what the app calls them (`docs/SIGN-IN.md`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    /// None, one, or two. Two are saved as one key, with `join` between.
+    pub boxes: Vec<String>,
+    /// Where in the app to find or make it.
+    #[serde(default)]
+    pub hint: String,
+    /// `:` (the default) or `=`.
+    #[serde(default)]
+    pub join: Option<String>,
+    /// The app asks for nothing as it comes: the boxes stay folded away.
+    #[serde(default)]
+    pub optional: bool,
+    /// Not a secret (a place, a stock symbol): typed where it can be read.
+    #[serde(default)]
+    pub plain: bool,
+    /// A second way that also works, offered under a link.
+    #[serde(default)]
+    pub other: Option<OtherWay>,
+}
+
+/// A name and a password, for an app whose one box is the better way. Built-in
+/// files only.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherWay {
+    pub boxes: Vec<String>,
+    #[serde(default)]
+    pub hint: String,
+    pub sign_in: SignIn,
+}
+
+/// The longest name of a box, and the longest hint.
+pub const MAX_BOX_LABEL_CHARS: usize = 40;
+pub const MAX_BOX_HINT_CHARS: usize = 250;
+
 /// The most image names one app may list, and the longest.
 pub const MAX_FIND_IMAGES: usize = 10;
 pub const MAX_FIND_IMAGE_CHARS: usize = 200;
@@ -125,6 +164,64 @@ pub fn image_name(image: &str) -> String {
     name.to_string()
 }
 
+/// The two boxes as the first 0.0.7 builds wrote them.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamePassword {
+    #[serde(default)]
+    name_label: Option<String>,
+    #[serde(default)]
+    password_label: Option<String>,
+    #[serde(default)]
+    hint: String,
+}
+
+impl From<NamePassword> for Ask {
+    fn from(old: NamePassword) -> Self {
+        Ask {
+            boxes: vec![
+                old.name_label.unwrap_or_else(|| "User name".into()),
+                old.password_label.unwrap_or_else(|| "Password".into()),
+            ],
+            hint: old.hint,
+            ..Ask::default()
+        }
+    }
+}
+
+/// The library apps' own files, by key.
+const LIBRARY_FILES: [(&str, &str); 4] = [
+    (
+        "adguardhome",
+        include_str!("../../library/adguardhome/integrations/adguardhome.json"),
+    ),
+    (
+        "bazarr",
+        include_str!("../../library/bazarr/integrations/bazarr.json"),
+    ),
+    (
+        "evershop",
+        include_str!("../../library/evershop/integrations/evershop.json"),
+    ),
+    (
+        "transmission",
+        include_str!("../../library/transmission/integrations/transmission.json"),
+    ),
+];
+
+/// What an app signs in with, where it asks for something and none is saved:
+/// the words for "it still needs one".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Login {
+    /// A file that doesn't say what it asks for.
+    Key,
+    NameAndPassword,
+    /// One thing, by the app's name for it.
+    One(String),
+    /// Two that aren't a name and a password.
+    Two(String, String),
+}
+
 /// An integration, read and checked.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +233,14 @@ pub struct Integration {
     /// The app needs a key or password to answer.
     #[serde(default)]
     pub needs_key: bool,
+    /// What the forms ask for. Left out: one "Key or password" box.
+    #[serde(default)]
+    pub ask: Option<Ask>,
+    /// What the first 0.0.7 builds said in place of `ask`: every custom app
+    /// with a name and a password kept this, and a plugin's file written
+    /// from their documentation may. Read into `ask` ([`read_any`]).
+    #[serde(default)]
+    name_and_password: Option<NamePassword>,
     #[serde(default)]
     pub sign_in: SignIn,
     /// Empty only for a recognise-only file (see [`Integration::recognise_only`]).
@@ -193,6 +298,48 @@ pub struct Integration {
     /// round 2). Built-in files only; every sentence has evidence.
     #[serde(default)]
     pub privacy: Option<PrivacySheet>,
+}
+
+impl Integration {
+    /// What to ask for when a connection to this app has nothing saved.
+    pub fn login(&self) -> Option<Login> {
+        match self.ask.as_ref().map(|ask| ask.boxes.as_slice()) {
+            Some([]) => None,
+            Some([one]) => Some(Login::One(one.clone())),
+            Some([_, second]) if second.ends_with("assword") => Some(Login::NameAndPassword),
+            Some([first, second, ..]) => Some(Login::Two(first.clone(), second.clone())),
+            None => (self.needs_key || !matches!(self.sign_in, SignIn::None)).then_some(Login::Key),
+        }
+    }
+
+    /// A library app installed before 0.0.7 keeps the file it came with,
+    /// which says nothing about its boxes. Bottleship's own file does, where
+    /// both sign in the same way: an admin's file in its place stays as it is.
+    pub(crate) fn borrow_ask(&mut self) {
+        if self.ask.is_some() {
+            return;
+        }
+        self.ask = LIBRARY_FILES
+            .iter()
+            .find(|(key, _)| *key == self.key)
+            .and_then(|(_, text)| read_any(text.as_bytes()).ok())
+            .filter(|own| own.sign_in_shown() == self.sign_in_shown())
+            .and_then(|own| own.ask);
+    }
+
+    /// The app as it is signed in to with `key`. Where two ways work, the
+    /// saved key's shape says which: a name and a password are saved
+    /// `name:password`, and no key or token holds a colon.
+    pub fn signing_in_with(&self, key: &str) -> std::borrow::Cow<'_, Self> {
+        match self.ask.as_ref().and_then(|ask| ask.other.as_ref()) {
+            Some(other) if key.contains(':') => {
+                let mut acting = self.clone();
+                acting.sign_in = other.sign_in.clone();
+                std::borrow::Cow::Owned(acting)
+            }
+            _ => std::borrow::Cow::Borrowed(self),
+        }
+    }
 }
 
 /// What an app records about each person, in short sentences the privacy
@@ -728,7 +875,9 @@ pub struct Read {
     pub summary: bool,
     /// With `summary`: totals over every row of the answer, each under its
     /// name in the summary row (`{"down": "dlspeed"}` → `{down|speed}`).
-    /// Numbers only; anything else counts as 0. At most [`MAX_SUMS`].
+    /// Only what is a number is added. With rows but no number in any of
+    /// them, the total is missing, not 0; with no rows it is 0. At most
+    /// [`MAX_SUMS`].
     #[serde(default)]
     pub sums: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -937,6 +1086,14 @@ pub struct LineShape {
     /// as a small graph under the line.
     #[serde(default)]
     pub graph: Option<String>,
+    /// The word key naming that graph, in place of "The last 24 hours". The
+    /// word is plain text ([`crate::widgets::graph_name_ok`]).
+    #[serde(default)]
+    pub graph_name: Option<String>,
+    /// The least the top of the graph's scale may be, 1 to
+    /// [`crate::widgets::MAX_GRAPH_TOP`]; 50 without it.
+    #[serde(default)]
+    pub graph_least_top: Option<u64>,
     /// A template for where the line is from, in the answer's own words (a
     /// news feed's title).
     #[serde(default)]
@@ -1312,6 +1469,18 @@ pub fn read(bytes: &[u8]) -> Result<Integration, Refused> {
             "fixed headers (only built-in integrations may)".into(),
         ));
     }
+    // It sends what was typed another way, which no "wants to" page lists.
+    if found.ask.as_ref().is_some_and(|ask| ask.other.is_some()) {
+        return Err(Refused(
+            "a second way to sign in (only built-in integrations may)".into(),
+        ));
+    }
+    // The forms join a plugin's two boxes with a colon, whatever it says.
+    if found.ask.as_ref().is_some_and(|ask| ask.join.is_some()) {
+        return Err(Refused(
+            "another way to join two boxes (only built-in integrations may)".into(),
+        ));
+    }
     // The privacy notice speaks for what an app keeps, so only Bottleship's
     // own, researched sheets may be on it.
     if found.privacy.is_some() || found.recognise_only() {
@@ -1423,6 +1592,11 @@ pub(crate) fn read_any(bytes: &[u8]) -> Result<Integration, Refused> {
     }
     let mut found: Integration =
         serde_json::from_slice(bytes).map_err(|error| Refused(error.to_string()))?;
+    if let Some(old) = found.name_and_password.take()
+        && found.ask.is_none()
+    {
+        found.ask = Some(old.into());
+    }
     check(&found)?;
     // What is posted is sent exactly as shown: written out again plainly
     // (no escapes, repeated keys or padding to hide behind).
@@ -1607,6 +1781,7 @@ async fn sign_in(
     target: &Target,
     key: &str,
 ) -> Result<Session, Problem> {
+    let integration = &*integration.signing_in_with(key);
     let mut headers: Vec<(String, String)> = integration
         .headers
         .iter()
@@ -3767,7 +3942,7 @@ pub fn lines_and_numbers(
         #[allow(clippy::cast_precision_loss)]
         numbers.push(("count".to_string(), count as f64));
         for (name, path) in &read.sums {
-            let total: f64 = all
+            let mut found = all
                 .iter()
                 .filter_map(|row| template::lookup(row.as_ref(), path))
                 .filter_map(|value| {
@@ -3776,7 +3951,13 @@ pub fn lines_and_numbers(
                         .or_else(|| value.as_str()?.trim().parse().ok())
                 })
                 .filter(|number: &f64| number.is_finite())
-                .sum();
+                .peekable();
+            // The app left it out: missing, so a graph has a gap there
+            // and not a fall to 0. Nothing to add up is still 0.
+            if !all.is_empty() && found.peek().is_none() {
+                continue;
+            }
+            let total: f64 = found.sum();
             if total.is_finite() {
                 summary.insert(name.clone(), Value::from(total));
                 numbers.push((name.clone(), total));
@@ -3982,6 +4163,14 @@ fn line(integration: &Integration, shape: &LineShape, row: &Value, now: i64) -> 
                     .and_then(|path| template::lookup(row, path))
                     .map(graph_numbers)
                     .unwrap_or_default(),
+            )
+            .graph_shown_as(
+                shape
+                    .graph_name
+                    .as_ref()
+                    .and_then(|key| integration.words.get(key))
+                    .map(String::as_str),
+                shape.graph_least_top,
             )
             .named_from(
                 shape

@@ -13,7 +13,10 @@ use super::homarr_plan::{BoardPlan, Connection, Parent, What};
 use crate::auth::{AdminSession, Event, WidgetSealer, record_admin_change};
 use crate::boards::reads::CONNECTIONS;
 use crate::hub_site::HubSiteId;
+use crate::integrations::Login;
 use crate::search::EngineForm;
+use crate::uptime::removed::{self, Removed};
+use crate::uptime::same_check;
 use crate::widgets::Service;
 
 /// What an import made.
@@ -24,11 +27,23 @@ pub struct Made {
     pub boards: usize,
     pub items: usize,
     pub apps: usize,
-    /// The names of the connections made (those already here aren't).
-    pub connections: Vec<String>,
+    /// The connections made (those already here aren't).
+    pub connections: Vec<NewConnection>,
     pub engines: usize,
     /// The app items made, each with its app's place in the list.
     pub app_items: Vec<(i64, usize)>,
+    /// Imported addresses that stay unchecked: their check is off.
+    pub stays_off: Vec<Removed>,
+}
+
+/// A connection the import made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewConnection {
+    pub id: i64,
+    pub name: String,
+    /// What it still needs before the app answers. `None`: nothing is asked
+    /// for, or what it needs came across (a repository's name).
+    pub login: Option<Login>,
 }
 
 /// Where and by whom.
@@ -50,6 +65,7 @@ pub fn write(
 ) -> rusqlite::Result<Made> {
     let mut made = Made::default();
     let mut app_ids: Vec<Option<i64>> = vec![None; apps.len()];
+    let mut used: Vec<i64> = Vec::new();
     for plan in plans {
         let board = add_board(db, saving, plan)?;
         made.board.get_or_insert(board);
@@ -103,6 +119,7 @@ pub fn write(
                         let mut placed = Vec::new();
                         for connection in connections {
                             let id = connection_id(db, saving, connection, &mut made)?;
+                            used.push(id);
                             placed.push(id);
                             if !ids.contains(&id) {
                                 ids.push(id);
@@ -125,6 +142,7 @@ pub fn write(
                     let tile =
                         add_tile(db, board, position, "widget", &cut(title), "", &Map::new())?;
                     let id = connection_id(db, saving, connection, &mut made)?;
+                    used.push(id);
                     db.execute(
                         "INSERT INTO widgets (tile_id, service, fetch_from, connection_id)
                          VALUES (?1, ?2, ?3, ?4)",
@@ -177,7 +195,38 @@ pub fn write(
             made.engines += 1;
         }
     }
+    made.stays_off = stays_off(db, &app_ids, &used)?;
     Ok(made)
+}
+
+/// Of the apps and connections the boards use, those whose check is off: an
+/// import doesn't turn on what an admin deleted.
+fn stays_off(
+    db: &Sql,
+    apps: &[Option<i64>],
+    connections: &[i64],
+) -> rusqlite::Result<Vec<Removed>> {
+    let mut here = std::collections::HashSet::new();
+    for id in apps.iter().flatten() {
+        let (address, ping): (String, String) = db.query_row(
+            "SELECT address, ping_address FROM board_apps WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        here.extend(crate::boards::apps::check_address(&address, &ping).map(|at| same_check(&at)));
+    }
+    for id in connections {
+        let address: String = db.query_row(
+            "SELECT address FROM app_connections WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        here.insert(same_check(&address));
+    }
+    Ok(removed::list(db)?
+        .into_iter()
+        .filter(|gone| here.contains(&same_check(&gone.address)))
+        .collect())
 }
 
 fn cut(name: &str) -> String {
@@ -478,7 +527,19 @@ fn connection_id(
         Some(("", name.as_str())),
         saving.from,
     )?;
-    made.connections.push(name);
+    let login = if connection.place.is_some() {
+        None
+    } else {
+        crate::integrations::registry::find(db, connection.kind)?
+            .filter(|found| {
+                !found
+                    .ask
+                    .as_ref()
+                    .is_some_and(|ask| ask.optional || ask.plain)
+            })
+            .and_then(|found| found.login())
+    };
+    made.connections.push(NewConnection { id, name, login });
     Ok(id)
 }
 

@@ -17,7 +17,10 @@ use crate::machines::{self, words};
 use crate::web::Context;
 use crate::web::assets::CHANGES_SCRIPT_PATH;
 use crate::web::pages::admin_machines::owners_machine_for_co_admin;
-use crate::web::pages::common::{ADMIN_MACHINES_BULK, CONTAINERS, server_error};
+use crate::web::pages::common::{
+    ADMIN_MACHINES_BULK, CONTAINERS, CONTAINERS_CHANGES, next_page, server_error,
+};
+use crate::web::pages::containers_section::{self, Part};
 use crate::web::ui::{NEW_TAB_REL, Ui, hidden_field, page_titled};
 
 /// The longest the page waits for release notes.
@@ -111,6 +114,22 @@ pub fn anchor(machine: &str, container: &str) -> String {
     ["c-", machine, "-", container].concat()
 }
 
+/// Why a listed container gets no tick: it isn't this admin's to update, it
+/// can't be updated from here, or its host isn't connected.
+fn why_no_tick(row: &UpdateRow, locked: bool, connected: bool) -> Option<String> {
+    if locked {
+        Some(words::LOGS_OWNER_ONLY.to_string())
+    } else if row.can_update && words::container_name_ok(&row.container) {
+        updates::held_now(row, connected)
+    } else {
+        Some(
+            row.why_not
+                .clone()
+                .unwrap_or_else(|| words::CHANGES_NOT_CHECKED.to_string()),
+        )
+    }
+}
+
 /// The containers with a newer image on machines that still allow updating,
 /// or on the one host named.
 async fn items(
@@ -126,6 +145,7 @@ async fn items(
         .map_err(AuthError::Db)?;
     let mut owners: Vec<(String, bool)> = Vec::new();
     let mut found = Vec::new();
+    let hub = machines::Hub::new(context.state.db.clone());
     for row in rows {
         let allowed = list.iter().any(|machine| {
             machine.id == row.machine_id
@@ -148,17 +168,7 @@ async fn items(
                 locked
             }
         };
-        let why = if locked {
-            Some(words::LOGS_OWNER_ONLY.to_string())
-        } else if row.can_update && words::container_name_ok(&row.container) {
-            None
-        } else {
-            Some(
-                row.why_not
-                    .clone()
-                    .unwrap_or_else(|| words::CHANGES_NOT_CHECKED.to_string()),
-            )
-        };
+        let why = why_no_tick(&row, locked, hub.is_connected(&row.machine_id));
         found.push(Item { row, why });
     }
     Ok(found)
@@ -280,6 +290,18 @@ fn card(group: &Group, read: Option<&Read>, left: &mut usize) -> Markup {
     }
 }
 
+/// The address of this page for one host or all, remembering the list it
+/// was opened from.
+pub fn address(host: Option<&str>, list: &str) -> String {
+    use crate::web::form::percent_encode;
+    let mut address = [CONTAINERS_CHANGES, "?list=", &percent_encode(list)].concat();
+    if let Some(host) = host {
+        address.push_str("&host=");
+        address.push_str(&percent_encode(host));
+    }
+    address
+}
+
 /// `GET /containers/changes`.
 pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let admin = who.as_admin();
@@ -287,6 +309,24 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
     let found = match items(&context, admin.account_id(), host).await {
         Ok(found) => found,
         Err(error) => return server_error(error),
+    };
+    // #683: said before Update is pressed, for each host shown here.
+    let listed: Vec<String> = found
+        .iter()
+        .map(|item| item.row.machine_id.clone())
+        .collect();
+    let blocked = match context
+        .state
+        .db
+        .read(move |db| {
+            let mut all = machines::list(db)?;
+            all.retain(|machine| machine.bus_blocked() && listed.contains(&machine.id));
+            Ok(all)
+        })
+        .await
+    {
+        Ok(all) => all,
+        Err(error) => return server_error(AuthError::Db(error)),
     };
     let newer = found.len();
     let can = found.iter().filter(|item| item.why.is_none()).count();
@@ -337,7 +377,13 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
         answers.push(answer);
     }
 
-    let back = [CONTAINERS, "?part=containers"].concat();
+    // The list this was opened from, with its filters; else the host's.
+    let list = context
+        .query
+        .get("list")
+        .and_then(next_page)
+        .filter(|list| list.split('?').next() == Some(CONTAINERS))
+        .unwrap_or_else(|| containers_section::address(Part::Containers, host));
     let said = context.query.get("answer").and_then(machines::take_answer);
     let ui = Ui::current();
     let mut left = MAX_PICKS;
@@ -360,12 +406,14 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
             }
             @if newer == 0 {
                 p { (words::CHANGES_NONE) }
-                p { a href=(back) { (words::CHANGES_BACK) } }
+                p { a href=(list) { (words::CHANGES_BACK) } }
             } @else {
                 p.lead { (words::changes_intro(newer, can)) }
+                @for machine in &blocked { (crate::web::pages::machines_cards::apparmor_before_update(machine)) }
                 @if can > MAX_PICKS { p.notice role="status" { (words::CHANGES_AT_MOST) } }
                 form method="post" action=(ADMIN_MACHINES_BULK) {
-                    (hidden_field("back", "changes"))
+                    (hidden_field("back", &address(host, &list)))
+                    (hidden_field("list", &list))
                     (hidden_field("action", "update"))
                     @for card in &cards { (card) }
                     div.changes-foot {
@@ -376,7 +424,7 @@ pub async fn show(who: TwoStepAdminSession, context: Context) -> Response {
                                 (words::changes_update(first))
                             }
                         }
-                        a href=(back) { (words::CHANGES_BACK) }
+                        a href=(list) { (words::CHANGES_BACK) }
                         @if can > 0 { span.muted { (words::CHANGES_PUT_BACK) } }
                     }
                 }

@@ -151,7 +151,12 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
         Some("gone") => Some(Text::SidebarItemGone),
         _ => None,
     };
+    let borrowed = match borrowed(&context).await {
+        Err(error) => return server_error(error),
+        Ok(borrowed) => borrowed,
+    };
     let view = View {
+        borrowed: &borrowed,
         rows: &rows,
         names: &names,
         groups: &groups,
@@ -159,11 +164,33 @@ pub async fn show(who: AdminSession, context: Context) -> Response {
     list(&Ui::current(), &view, saved, &[], None, None)
 }
 
+/// The icon a row shows: its own, else the one its app borrows from a
+/// dashboard.
+fn shown_icon(row: &Row, borrowed: &HashMap<i64, Icon>) -> Icon {
+    match (&row.icon, row.kind, row.target) {
+        (None, Kind::App, Some(app)) => borrowed.get(&app).cloned(),
+        _ => None,
+    }
+    .unwrap_or_else(|| row_icon(row))
+}
+
+/// The icons apps borrow from dashboards, by the app's number.
+async fn borrowed(context: &Context) -> Result<HashMap<i64, Icon>, crate::auth::AuthError> {
+    let site = Ui::chosen_site();
+    context
+        .state
+        .db
+        .read(move |db| crate::sidebar::borrowed_app_icons(db, site))
+        .await
+        .map_err(crate::auth::AuthError::Db)
+}
+
 /// What the editor draws.
 struct View<'a> {
     rows: &'a [Row],
     names: &'a HashMap<(Kind, i64), String>,
     groups: &'a [GroupInfo],
+    borrowed: &'a HashMap<i64, Icon>,
 }
 
 /// The choices for who sees a link: never "everyone", since a visitor sees
@@ -290,7 +317,7 @@ fn menu_row(
                 }
                 div.menu-name {
                     a.icon-button href=(format!("{}?id={}", ADMIN_SIDEBAR_ICON, id)) title=(ui.t(Text::SidebarChooseIcon)) {
-                        (item_icon(&row_icon(row)))
+                        (item_icon(&shown_icon(row, view.borrowed)))
                         span.visually-hidden { (for_name(Text::SidebarChooseIcon)) }
                     }
                     label.visually-hidden for=(label_id) { (for_name(Text::SidebarColName)) }
@@ -379,7 +406,12 @@ pub async fn save(who: AdminSession, posted: Posted) -> Response {
                 Err(error) => return server_error(error),
                 Ok(groups) => groups,
             };
+            let borrowed = match borrowed(&context).await {
+                Err(error) => return server_error(error),
+                Ok(borrowed) => borrowed,
+            };
             let view = View {
+                borrowed: &borrowed,
                 rows: &rows,
                 names: &names,
                 groups: &groups,
@@ -444,7 +476,12 @@ pub async fn add_link(who: AdminSession, posted: Posted) -> Response {
                 Err(error) => return server_error(error),
                 Ok(groups) => groups,
             };
+            let borrowed = match borrowed(&context).await {
+                Err(error) => return server_error(error),
+                Ok(borrowed) => borrowed,
+            };
             let view = View {
+                borrowed: &borrowed,
                 rows: &rows,
                 names: &names,
                 groups: &groups,

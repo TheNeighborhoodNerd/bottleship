@@ -10,7 +10,7 @@ Pi-hole, qBittorrent, Transmission, Seerr, Sonarr, Radarr, Lidarr, Prowlarr,
 OpenWrt, UniFi Network, Whisparr (v2 and v3), Sportarr, Bookshelf, Kapowarr, Listenarr, Komga, Stash,
 Audiobookshelf, Vaultwarden, NZBGet, Immich, Nextcloud (and its calendar), PeerTube, Invoice Ninja, Tuwunel, Grimoire,
 Logchef, Warpgate, Proxmox VE, Home Assistant, Forgejo or Gitea, Matomo, Ollama, OctoPrint, World Monitor, Glances, Netdata, Prometheus, Grafana, ReCasaOS, Frigate, FreshRSS, Dockhand, Youtarr, a news feed, the weather and the air quality): copy one to start. AdGuard Home signs in with its username and password
-as the key, written `username:password`.
+in the **User name** and **Password** boxes.
 
 **Bazarr and AdGuard Home moved to the plugin library** (step 45g), which comes with Bottleship
 (#426): get them from Settings → Plugins → See the library. No internet is needed. An install that already used one keeps it: Bottleship installs the
@@ -20,6 +20,9 @@ the app, which only Bottleship's own files may do.
 
 ### The key each app needs (step 45)
 
+The forms show each app's own boxes. Every app's boxes, and where that was read, are in
+[SIGN-IN.md](SIGN-IN.md).
+
 For Sonarr, Radarr and the other *arr apps, and how to run them with a VPN, see [ARR.md](ARR.md).
 
 | App | Key | Notes |
@@ -27,18 +30,18 @@ For Sonarr, Radarr and the other *arr apps, and how to run them with a VPN, see 
 | Whisparr | API key (Settings → General) | Pick **Whisparr (v2)** or **Whisparr (v3)** to match yours; the wrong one says the answer isn't what that app sends. |
 | Sportarr, Bookshelf | API key (Settings → General) | |
 | Kapowarr | API key (Settings → General) | Sent as `?api_key=` in the address, Kapowarr's own way, so it can show up in Kapowarr's or a proxy's access logs. |
-| Listenarr | API key (in its `config.json`) | Turn on **authentication required**, or anyone who can reach Listenarr can read it without a key. |
-| Komga | An API key (your account → API keys; Komga 1.21 or newer) | |
-| Mastodon | An access token (Preferences → Development) | Version and active people. **Mastodon (with admin reads)** also shows reports and sign-ups waiting and needs `admin:read:reports` and `admin:read:accounts`. See [MASTODON.md](MASTODON.md). |
+| Listenarr | API key (Settings → General Settings → Authentication → API Key (Server)) | Turn on **authentication required**, or anyone who can reach Listenarr can read it without a key. |
+| Komga | An API key (your account → API keys; Komga 1.21 or newer), or a user's email address and password | |
+| Mastodon | None for most servers. One that shows its numbers only to signed-in people needs an access token (Preferences → Development) | Version and active people. **Mastodon (with admin reads)** also shows reports and sign-ups waiting and needs `admin:read:reports` and `admin:read:accounts`. See [MASTODON.md](MASTODON.md). |
 | Matrix (Tuwunel 2) | An admin account's access token (from an admin's client, or `POST /_matrix/client/v3/login`). Log that session out and the key stops working, so use one made for this. | Shows accounts (deactivated ones not counted), rooms and the server's version. **Don't add a Tuwunel as Synapse:** the numbers would read, but making accounts would fail with a warning, because Tuwunel answers differently. |
 | Stash | API key (Settings → Security; needs a username and password set first) | |
 | Audiobookshelf | An API key (Settings → API Keys; 2.26 or newer) for an **admin** user | "Listening now" needs an admin's key. |
 | Vaultwarden | The admin token (`ADMIN_TOKEN`) | Read every 10 minutes: Vaultwarden allows 3 admin sign-ins, then one more each 5 minutes, and your own admin sign-ins from the same address share that. Use one Vaultwarden tile. |
-| NZBGet | `username:password` of its **restricted user** (Settings → Security: RestrictedUsername) | The restricted user can read status but not change settings. |
+| NZBGet | The name and password of its **restricted user** (Settings → Security: RestrictedUsername, RestrictedPassword); it has no API key | The restricted user can read status but not change settings. |
 | Immich | An API key of an **admin** with only **server.statistics** and **server.storage** (account settings → API keys) | |
-| Nextcloud | Best: pick **Nextcloud (server info token)** and use the token from Settings → System (serverinfo); no admin password needed. | **Nextcloud** (with an admin's app password, written `yourname:app-password`) is only needed for making accounts (step 45d): an app password is a full admin session. |
+| Nextcloud | Best: pick **Nextcloud (server info token)** and use the token from Settings → System (serverinfo); no admin password needed. | **Nextcloud** (with an admin's user name and password) is only needed for making accounts (step 45d). Nextcloud lets only the real password make or disable users, not an app password (tried on 35.0.4), so use an admin made just for Bottleship. |
 | PeerTube | None: its server statistics are public. | |
-| Nextcloud Calendar | `username:app-password` of a Nextcloud user made just for Bottleship (Personal settings → Security → **Create new app password**). Share the calendar with that user, read-only. | The connection's address is the calendar's address *as that user sees it*: sign in to Nextcloud as that user, open Calendar, and use the shared calendar's ⋯ menu → **Copy internal link** (it looks like `https://cloud.example.org/remote.php/dav/calendars/<that user>/personal_shared_by_<you>/`). Shows the next two weeks, read every 5 minutes; Nextcloud works out repeating events itself. An app password can do everything its user can, so never use your own. The tile starts admins-only. |
+| Nextcloud Calendar | The user name and an app password of a Nextcloud user made just for Bottleship (Personal settings → Security → **Create new app password**). Share the calendar with that user, read-only. | The connection's address is the calendar's address *as that user sees it*: sign in to Nextcloud as that user, open Calendar, and use the shared calendar's ⋯ menu → **Copy internal link** (it looks like `https://cloud.example.org/remote.php/dav/calendars/<that user>/personal_shared_by_<you>/`). Shows the next two weeks, read every 5 minutes; Nextcloud works out repeating events itself. An app password can do everything its user can, so never use your own. The tile starts admins-only. |
 | Stalwart (mail) | An API key of an account made just for Bottleship, with no password and allowed only from Bottleship's address. Two kinds: **Stalwart (mail)** (can only make mailboxes) and **Stalwart (mail, locks automatically)** (also changes accounts). | Counts mail domains (needs only `sysDomainQuery`). Set **Account domain** to the mail domain. The set-up, what the key can do and the steps after a leak are in [MEMBERS.md](MEMBERS.md#stalwart-mailboxes). Use `https://`, or an address on your own network: the connection page warns about plain `http://` to anything else. |
 | Invoice Ninja | An API token (Settings → Account Management → Integrations → API tokens) | Shows what's owed in each currency, over all time. |
 | Grimoire (1.x) | None: Grimoire 1.x answers reads without a key. Leave the key empty. | Shows bookmarks in all, unread and read later, and the five newest (a bookmark without a title shows its address). **Keep it private:** Grimoire's own setup listens only on the machine itself. For Bottleship to reach it, it has to listen on a private network, and then nothing protects it: anyone who can reach it can read and change your bookmarks. Keep it on a private network that only Bottleship and your devices share, put it behind Bottleship's gate, and never open it to the internet. |
@@ -53,27 +56,27 @@ For Sonarr, Radarr and the other *arr apps, and how to run them with a VPN, see 
 | Ollama | None. | Ollama has no sign-in at all: anyone who can reach its port can use and delete models, so keep it on a private network. Bottleship only reads: models installed and what is loaded now. |
 | OctoPrint | An application key (Settings → Application Keys) of a user in a group with **only Status**: Settings → Access Control → Groups. | The default "Read-only Access" group can also download files and see the webcam; a Status-only group can't. Shows Printing, Ready or Offline, and while printing a bar, the time left and the file name (never who started it). |
 | World Monitor | None. | Shows how fresh its data feeds are. A fresh install without its seed scripts run shows most feeds missing. |
-| Glances (4 and 5) | None, or `glances:<password>` when Glances has a password (4: `--password`; 5: `password` under `[outputs]` in `glances.conf`). | In Docker, Glances sees the host's disks only with the host's file systems mounted in. For machines Bottleship runs on, Ghostship is the way; this is for machines that already run Glances. Glances 5 answers only its own machine unless started with `-B 0.0.0.0` (or `bind_address` in `glances.conf`). |
-| Frigate (tried on 0.16.2) | `username:password` of a Frigate user; one with the **viewer** role is enough. Address: `https://server:8971`. | Port 8971 has a certificate Frigate made itself: open **More options** and tick **This app uses its own certificate (https)** when adding it. Frigate makes a new one each time its container is made again (an update, say), and Bottleship then asks you to confirm it again; give Frigate a certificate of your own to avoid that. Port 5000 has no sign-in; use it only where nobody else can reach it, with the key left empty. Shows which cameras are online and what they saw last. To be told when something is in a zone, edit the connection and tick zones under **Alerts for zones**. |
+| Glances (4 and 5) | None, or the user name `glances` and its password when Glances has one (4: `--password`; 5: `password` under `[outputs]` in `glances.conf`). | In Docker, Glances sees the host's disks only with the host's file systems mounted in. For machines Bottleship runs on, Ghostship is the way; this is for machines that already run Glances. Glances 5 answers only its own machine unless started with `-B 0.0.0.0` (or `bind_address` in `glances.conf`). |
+| Frigate (tried on 0.16.2) | The name and password of a Frigate user; one with the **viewer** role is enough. Address: `https://server:8971`. | Port 8971 has a certificate Frigate made itself: open **More options** and tick **This app uses its own certificate (https)** when adding it. Frigate makes a new one each time its container is made again (an update, say), and Bottleship then asks you to confirm it again; give Frigate a certificate of your own to avoid that. Port 5000 has no sign-in; use it only where nobody else can reach it, with both boxes left empty. Shows which cameras are online and what they saw last. To be told when something is in a zone, edit the connection and tick zones under **Alerts for zones**. |
 | ReCasaOS (0.5.285 or later; tried on 0.5.339) | A **Read only** token from the AI access card (see below). Address: ReCasaOS's web page, such as `http://server`. | Shows processor, memory, network speed and the free space of each volume. |
 | Netdata | None. | The agent's port (`19999`) must be reachable from Bottleship. **Keep it private:** Netdata's read API needs no key and shows the whole machine, so only Bottleship and you should reach that port. Shows its own alerts, processor, memory and root disk. |
 | Speedtest Tracker | An API token (profile → API tokens, ability **results:read** only). | Shows the latest download, upload and ping, the last 24 hours and 7 days (average, best, worst) and a graph of the download. The address is the app's own. |
-| Paperless-ngx | An API token of a user who can only view documents (Profile → API token). | Shows how many documents there are and how many wait in the inbox. |
-| Traefik | None, or `user:password` if its API sits behind basic auth. | Shows routers, services and the routers with errors or warnings. Traefik's API (`api@internal`) must be reachable from Bottleship and not from the internet. |
-| WUD (What's up, Docker) | None, or `user:password` if WUD uses basic auth. | Counts the containers WUD watches. |
+| Paperless-ngx | An API token of a user who can only view documents (Profile → API token), or that user's name and password. | Shows how many documents there are and how many wait in the inbox. |
+| Traefik | None, or a name and password if its API sits behind basic auth. | Shows routers, services and the routers with errors or warnings. Traefik's API (`api@internal`) must be reachable from Bottleship and not from the internet. |
+| WUD (What's up, Docker) | WUD 9 and newer: a personal API token with read access, or a user's name and password. Older ones may need nothing. | Counts the containers WUD watches. |
 | Dockhand (tried on 1.0.62) | **None.** Leave the key empty. Address: Dockhand's web page, such as `http://dockhand:3000`. | Shows containers running and not running, stacks, containers with an update waiting, and any Dockhand environment (Docker host) that is not answering. Read from Dockhand's metrics page, which is off until you set `EXPORT_METRICS=true`; it is open to anyone who can reach Dockhand when its sign-in is off, and otherwise needs `EXPORT_METRICS_PUBLIC=true` too (see below). |
 | Youtarr (tried on 1.97.2) | A **status key**: in Youtarr, Settings → API keys, make a key with the role **status_read** (Youtarr shows it once). Address: Youtarr's web page, such as `http://youtarr:3011`. | Shows channels followed, videos on disk, the space they use, whether downloads are paused by Youtarr's storage limit, downloads in progress, the last run (how many downloaded and failed) and the three newest downloads. A status key can only read Youtarr's status summary: tried against a real Youtarr, it was refused on its settings, its channel list and the download route. The summary has titles of recent downloads, so the tile starts admins-only. |
-| Prometheus (tried on 3) | None, or `user:password` if it asks for one. Address: its web page, such as `http://prometheus:9090`. | Shows how many targets are up and down and how many alerts are firing. The **Graphs** tab under Status draws anything it keeps. |
-| Grafana (tried on 13.0.2) | The token of a **service account** (Administration → Users and access → Service accounts); the role **Viewer** is enough. | Shows how many dashboards there are and how many alerts are firing. The **Graphs** tab under Status draws its panels, whatever they read from, and asks the Prometheus behind it. |
-| FreshRSS (1.31) | `username:API password`: your FreshRSS user name and the **API password** from your profile (not the one you sign in with); Bottleship asks FreshRSS for its own key every time it looks. | Shows unread articles, how many feeds have something new, how many feeds there are, and the five newest unread articles. Only reads: nothing is marked read. In FreshRSS turn on **Allow API access** (Settings → Authentication) and set the API password first. |
+| Prometheus (tried on 3) | None, or a name and password if it asks for one. Address: its web page, such as `http://prometheus:9090`. | Shows how many targets are up and down and how many alerts are firing. The **Graphs** tab under Status draws anything it keeps. |
+| Grafana (tried on 13.0.2) | The token of a **service account** (Administration → Users and access → Service accounts); the role **Viewer** is enough. A Grafana user's name and password work too. | Shows how many dashboards there are and how many alerts are firing. The **Graphs** tab under Status draws its panels, whatever they read from, and asks the Prometheus behind it. |
+| FreshRSS (1.31) | Your FreshRSS user name and the **API password** from your profile (not the one you sign in with); Bottleship asks FreshRSS for its own key every time it looks. | Shows unread articles, how many feeds have something new, how many feeds there are, and the five newest unread articles. Only reads: nothing is marked read. In FreshRSS turn on **Allow API access** (Settings → Authentication) and set the API password first. |
 | Archive Team Warrior | None. Address: the Warrior's web page, such as `http://warrior:8001`. | Shows its status, project, items in progress, finished and failed, download speed and broadcast message. Plain `http://` only. |
-| Wazuh | `user:password` of a Wazuh API user (read-only). | Shows how many agents are connected, disconnected or never connected. |
+| Wazuh | The name and password of a Wazuh API user (read-only). | Shows how many agents are connected, disconnected or never connected. |
 | Stock price (Yahoo Finance) | A stock symbol, such as `AAPL`. Address: `https://query1.finance.yahoo.com`. | Shows the latest price and the day before. An unofficial interface that may change; one connection per symbol. |
 | Minecraft server (mcsrvstat.us) | The server's name, such as `play.example.org`. Address: `https://api.mcsrvstat.us`. | Shows online or offline, players and version (Java servers). |
 | Latest release (GitHub) | `owner/repo`, such as `homarr-labs/homarr`. Address: `https://api.github.com`. | Shows the newest release's version and when it came out. GitHub allows 60 reads an hour without a key; each read is hourly. |
-| Gluetun (VPN) | None, or `user:password` if its control server uses basic auth. | Shows whether the VPN is connected and the public address and place it exits from. Gluetun's control port must stay on your own network. |
+| Gluetun (VPN) | The API key of a role in its control server's settings, or a basic role's name and password. None if its routes are public. | Shows whether the VPN is connected and the public address and place it exits from. Gluetun's control port must stay on your own network. |
 | Coolify | An API token with **read** access only (Keys & Tokens). | Counts servers and applications. |
-| SABnzbd | The API key (Config → General). **Use the key, not the full-access one if you made a second.** | Shows its state, speed, what is left and how many are queued. |
+| SABnzbd | The API key (Config → General), not the NZB Key: that one may only add downloads and is refused. | Shows its state, speed, what is left and how many are queued. |
 
 **ReCasaOS's token.** The summary this tile reads belongs to the optional AI access module (`sudo casaos module install mcp`, or add it in ReCasaOS). Make a token there with the level **Read only**, never a higher one: Bottleship only needs the summary, and a Read only token changes nothing. It can still read more than the summary through ReCasaOS's assistant connection, so treat it as private. Tried against ReCasaOS 0.5.339 in a virtual machine (2026-12-22).
 
@@ -153,7 +156,7 @@ wins; issue #60).
 ## Make your own (a custom API)
 
 **Settings → Apps → Built in → Make your own** writes an integration file for you from a form, for
-any app that answers with JSON: a name, how the key is sent (none, bearer, name:password, a
+any app that answers with JSON: a name, how the key is sent (none, bearer, a user name and password, a
 header or a parameter you name), the path to ask (`/api/stats`), where a list is in the answer
 (optional, `data.items`), and up to six values to show, each a label, a dotted path in the answer
 (`data.users`, `items.0.name`) and how to write it (text, numbers, a size, a time). The form can
@@ -204,6 +207,7 @@ carried over (its display code isn't); the import leaves a note.
 | `key` | Lower-case letters, digits and `-`, up to 32. An app connection of this kind uses it. |
 | `name`, `version` | Shown to admins. |
 | `needs_key` | The app answers nothing without a key: Bottleship says "enter the key" instead of asking. |
+| `ask` | What the forms ask for: `boxes` (the app's own names for none, one or two; two are saved as one key with a `:` between; built-in files may say `join`, `=`, instead), `hint` (250 characters: where to find it), `optional` (the app asks for nothing unless set to: the boxes stay folded), `plain` (not a secret: a place, a symbol). Built-in files may add `other`: a second way, `boxes`, `hint` and `sign_in`, used when the saved key holds a colon. Left out: one **Key or password** box. `name_and_password`, from early 0.0.7 builds, is still read as two boxes. |
 | `sign_in` | How Bottleship proves itself (below). |
 | `reads` | Up to 8 requests, each making lines. |
 | `words` | Every sentence shown, by key. Templates (below). Translations replace whole sentences. |
@@ -237,7 +241,7 @@ integration that is switched on.
   be**, for you to decide. Apps that share a port share one row, and apps
   Bottleship can't connect to are never guessed. Leave `port` out when it is
   one many apps use (80, 3000, 9000).
-- `key_hint`: a few words on where to find the key.
+- `key_hint`: a few words on where to find the key, for a file without `ask`.
 
 Finding never sends a key, signs in, scans the network or reads an app's
 files. **Add** opens the form filled in (kind, address from the machine's
@@ -271,7 +275,7 @@ offered. A Co-Admin doesn't see apps on the Admin's own machines.
 | `path` | Path and query on the connection's address. `{time:-3600}` is now minus an hour, as `2026-11-18T07:00:00Z`. `{seconds:-3600}` is the same moment in seconds since 1970 (`1795388400`). `{day:0}` is today as `2026-11-18` (UTC). Empty (`""`): the connection's address itself (a news feed). |
 | `reader` | `json` (default), `xml`, `rss` (RSS 2.0 or Atom), `calendar` (iCalendar) or `metrics` (Prometheus's text format, an app's `/metrics`). Built-in files only: `warrior` (Archive Team Warrior's websocket, listened to for 2.5 seconds and made into one answer: `status`, `project`, `running`, `completed`, `failed`, `canceled`, `receiving`, `sending`, `broadcast`). |
 | `summary` | Instead of a line per row, one row `{"count": …}` (how many rows, all of them). |
-| `sums` | With `summary`: totals over every row, each under its name: `{"down": "dlspeed"}` → `{down|speed}`. At most 8. |
+| `sums` | With `summary`: totals over every row, each under its name: `{"down": "dlspeed"}` → `{down|speed}`. Only numbers are added. If there are rows but none has the number, the total is missing (not 0): its words don't fill in and graphs show a gap. With no rows it is 0. An app that leaves a number out when it is 0 (many apps written in Go do) reads as missing too. At most 8. |
 | `expect` | Templates the answer must fill, or the widget says the answer isn't what this app sends (`{version|starts:2.}`). A read may have only these, no lines. |
 | `only` | With `rows`: templates each row must fill, or the row is left out before lines are made or counted (Logchef: `{is_active\|true}` and `{last_state\|is:firing}`). At most 8. |
 | `rows` | Where the list of rows is (`""`: the answer is the list; `items.list`: a list inside). Leave it out when the answer is one row. |
@@ -419,6 +423,21 @@ for items showing "Cards with pictures", and keeps it in memory only (see PRIVAC
 A line may have `"graph"`: the place of a list of numbers in the answer, such as `hourly.us_aqi`. The
 newest 48 are drawn as a small line under it (Air quality uses it for the last 24 hours). What isn't
 a number is left out.
+
+Two settings change how that graph is shown, for numbers that aren't the last day's or stay small.
+Both need `graph`, and without them it is drawn as above.
+
+- `"graph_name"`: a key from `words` naming the graph (its tooltip and screen-reader text), in
+  place of "The last 24 hours". The word is fixed text of 1 to 60 characters, with no `{…}`.
+- `"graph_least_top"`: the lowest the top of the scale may be, a whole number from 1 to
+  1000000000000 (50 without it). With 1, the graph always reaches its own highest number.
+
+```json
+{"main": ["bird"], "graph": "hourly_counts", "graph_name": "by_hour", "graph_least_top": 1}
+```
+
+with `"by_hour": "Today, by hour"` in `words`. Bottleship older than 0.0.7 refuses a file that uses
+either.
 
 A line may have `"from"`: a template for where it is from in the answer's own words, such as a news
 feed's title. The News item shows it when the connection is only named after its address; a name

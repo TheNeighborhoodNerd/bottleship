@@ -3,6 +3,7 @@
   "key": "transmission",
   "name": "Transmission",
   "version": "1.0.0",
+  "ask": {"boxes": ["User name", "Password"], "hint": "Transmission's remote access: Preferences, Remote, Use authentication.", "optional": true},
   "needs_key": false,
   "sign_in": { "style": "basic" },
   "reads": [

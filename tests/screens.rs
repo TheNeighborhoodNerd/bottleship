@@ -615,12 +615,14 @@ fn screens_contain_no_words_typed_straight_in() {
     );
 }
 
-/// Bottleship's own script tag (`static/shell.js`, which only makes the top
-/// bar's buttons instant). It is the one script a page may carry, so tests
-/// that look for scripts written by a visitor take exactly this out first.
-/// Any other `<script` still fails them.
+/// Bottleship's own script tags: `static/shell.js`, which only makes the top
+/// bar's buttons instant, and `static/arrive.js`, which passes a press on
+/// while a page comes in. They are the only scripts a page may carry, so tests
+/// that look for scripts written by a visitor take exactly these out first,
+/// once each. Any other `<script` still fails them.
 fn without_shell_script(html: &str) -> String {
-    html.replacen("<script src=\"/static/shell.js\" defer></script>", "", 1)
+    html.replacen("<script src=\"/static/arrive.js\"></script>", "", 1)
+        .replacen("<script src=\"/static/shell.js\" defer></script>", "", 1)
 }
 
 #[test]
@@ -650,4 +652,47 @@ fn no_page_text_says_your_own_home() {
     // #524 task 7: the go-to-Pages sentence and its heading are gone.
     let text = std::fs::read_to_string("src/web/text.rs").unwrap();
     assert!(!text.contains("Your own Home"));
+}
+
+/// Browsers compile `pattern=` with the `v` flag, where a bare `-` at the end
+/// of a class is an error: the whole check is then dropped, silently.
+#[test]
+fn every_pattern_escapes_a_closing_dash() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut folders = vec![root.join("src/web/pages")];
+    let mut files = vec![root.join("src/machines/words.rs")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (number, line) in source.lines().enumerate() {
+            let Some((_, after)) = line
+                .split_once("pattern=\"")
+                .or_else(|| line.split_once("_PATTERN: &str = \""))
+            else {
+                continue;
+            };
+            let value = after.split('"').next().unwrap_or("");
+            if value
+                .match_indices("-]")
+                .any(|(at, _)| !value[..at].ends_with('\\'))
+            {
+                found.push(format!("{}:{}: {value}", path.display(), number + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "write \\- before ]:\n{}",
+        found.join("\n")
+    );
 }

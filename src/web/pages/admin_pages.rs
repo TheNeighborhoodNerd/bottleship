@@ -434,7 +434,7 @@ pub async fn create(who: AdminSession, posted: Posted) -> Response {
                     Template::SignIn => {
                         crate::home::templates::sign_in(&ui.site_name, ui.language.code())
                     }
-                    _ => match welcome_html(&context, &ui, answer(&answers, "about")).await {
+                    _ => match welcome_html(&context, &ui, answer(&answers, "about"), id).await {
                         Err(error) => return server_error(error),
                         Ok(html) => html,
                     },
@@ -445,7 +445,14 @@ pub async fn create(who: AdminSession, posted: Posted) -> Response {
                 .await
                 {
                     Err(error) => server_error(error),
-                    Ok(_) => redirect(&editor_url(id, "made")),
+                    Ok(true) => redirect(&editor_url(id, "made")),
+                    Ok(false) => {
+                        let problems = [Problem {
+                            field: "title",
+                            text: Text::PageNotMade,
+                        }];
+                        render_list(&who, &context, None, &problems).await
+                    }
                 };
             }
             Ok(SaveOutcome::Saved(id)) => {
@@ -478,13 +485,74 @@ pub async fn create(who: AdminSession, posted: Posted) -> Response {
     render_list(&who, &context, None, &problems).await
 }
 
+/// A ready-made page the Landing page screen makes in one click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadyPage {
+    /// The sign-in box over pictures.
+    SignIn,
+    /// General information, with a Sign in button.
+    Information,
+}
+
+/// Makes one of the Home templates, open to everyone, with its HTML in place,
+/// and says which page it is. `None`: it couldn't be made.
+pub(super) async fn make_ready_page(
+    who: &AdminSession,
+    context: &Context,
+    ready: ReadyPage,
+) -> Result<Option<PageId>, crate::auth::AuthError> {
+    let ui = Ui::current();
+    let template = match ready {
+        ReadyPage::SignIn => Template::SignIn,
+        ReadyPage::Information => Template::Welcome,
+    };
+    let (layout, title, _) = template.starts_as(0);
+    let title = ui.t(title).into_owned();
+    let pages = context.pages();
+    let base = crate::content::slugify(&title);
+    for attempt in 1..=20 {
+        let slug = if attempt == 1 || base.is_empty() {
+            String::new()
+        } else {
+            format!("{base}-{attempt}")
+        };
+        let form = PageForm {
+            title: title.clone(),
+            slug,
+            body: String::new(),
+            layout,
+            draft: false,
+            access: Access::Everyone,
+            description: String::new(),
+        };
+        match pages.create(who, form, false, context.from, now()).await? {
+            SaveOutcome::Saved(id) => {
+                let html = match ready {
+                    ReadyPage::SignIn => {
+                        crate::home::templates::sign_in(&ui.site_name, ui.language.code())
+                    }
+                    ReadyPage::Information => welcome_html(context, &ui, "", id).await?,
+                };
+                let made =
+                    super::admin_page_html::start_with_html(who, context, id, &title, html).await?;
+                return Ok(made.then_some(id));
+            }
+            SaveOutcome::SlugTaken => {}
+            SaveOutcome::Refused(_) | SaveOutcome::Gone => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 /// The Welcome template's HTML (#461): the site's name, what the admin wrote
 /// about it, the sign-in message, a Sign in button and the pages open to
-/// everyone, as they are now.
+/// everyone, as they are now. `own` is the page being made, which doesn't
+/// list itself.
 async fn welcome_html(
     context: &Context,
     ui: &Ui,
     about: &str,
+    own: PageId,
 ) -> Result<String, crate::auth::AuthError> {
     let message = context.state.auth.sign_in_message().await?;
     let open: Vec<crate::home::templates::Open> = context
@@ -493,6 +561,7 @@ async fn welcome_html(
         .menu(&crate::access::Viewer::Anonymous)
         .await?
         .into_iter()
+        .filter(|page| page.id != own && page.in_menu())
         .map(|page| crate::home::templates::Open {
             address: super::site_pages::page_url(&page.slug),
             name: page.title,
