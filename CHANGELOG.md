@@ -1,8 +1,8 @@
 # Changes
 
-## Unreleased (0.0.7)
+## 0.0.7 (2026-12-27)
 
-- On a host with more than 50 images, some containers were never checked for updates. All are now.
+- On a host with more than 50 images, some containers were never checked for updates. Now up to 500 images a host are checked, the ones containers run first.
   Update Ghostship on your hosts to get this.
 - **Ghostship's own data is given to no stack, container or volume (fix).** The folder or volume
   with its keys and what the host allows is refused by name, as a folder or anything in it and
@@ -103,12 +103,12 @@
   which words went on or off in what the host allows, with the host's code or a passkey. These lines
   give names only, never a value or a file's text. With Docker's usual log, updating Ghostship starts
   an empty one; the guide says how to keep older lines. Update Ghostship on your hosts to get this.
-- **Edit of a container is back, and keeps its settings (fix).** Edit, **Update**, updating
+- **Edit of a container keeps its settings (fix).** Edit, **Update**, updating
   several, the update window and **Recreate** keep the settings the form doesn't show. What can't
   be kept is refused by name before anything is stopped, and the container is left as it is; the
-  guide ([Containers](docs/CONTAINERS.md)) lists which. If something is still missing once the new
+  guide ([Containers](docs/CONTAINERS.md)) lists which. On Podman, if something is still missing once the new
   container is made, the old one is put back. Duplicate stays off. Update Ghostship on
-  your hosts to get this: until then Edit says it is off there. One limit: Podman doesn't tell the
+  your hosts to get this: until then Edit says it is off there, while Update, Recreate and the update window still work the old way. One limit: Podman doesn't tell the
   sysctls, fixed addresses and device settings of a container made over its interface (docker
   compose on the Podman socket, or Add container in an older Ghostship); an update can't carry
   those over, Bottleship says so when it's done, and they need setting again. On Docker, a MAC
@@ -121,8 +121,8 @@
   could keep the old image's check, or split the words of a check written as a list. Update
   Ghostship on your hosts to get this.
 - **Podman: names from the machine's hosts file (known limit).** A container made again by Edit,
-  Update or Recreate doesn't get the names in the machine's own hosts file, unless systemd runs it
-  from a quadlet file. If it needs one, add it as an extra host.
+  Update or Recreate doesn't get the names in the machine's own hosts file. If it needs one, add
+  it as an extra host.
 - **Containers that share an image tag can all be updated on Docker's newer image store (fix).**
   Once the first had been updated, the others could be refused as built on that machine. Update
   Ghostship on your hosts to get this.
